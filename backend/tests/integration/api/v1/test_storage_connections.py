@@ -17,7 +17,11 @@ from app.modules.backups.backup_destination import BackupDestinationError
 from app.modules.identity.auth import create_access_token
 from app.modules.sources.library_source import LibrarySourceError
 from app.modules.storage.storage_providers import PRESETS
-from tests.factories import build_storage_connection, build_user
+from tests.factories import (
+    build_owned_storage_object,
+    build_storage_connection,
+    build_user,
+)
 from tests.integration.modules.sources.external_library._helpers import enable_feature
 
 
@@ -703,6 +707,52 @@ class TestStorageConnections:
     ) -> None:
         monkeypatch.setitem(sys.modules, "opendal", None)
         connection = build_storage_connection(db_session)
+
+        response = TestClient(app, raise_server_exceptions=False).delete(
+            f"/api/v1/storage-connections/{connection.id}", headers=auth_headers
+        )
+
+        assert response.status_code == 204, response.text
+
+    @pytest.mark.parametrize("operation", ["delete", "stop-backing-up"])
+    def test_keeps_a_connection_that_may_own_backups_without_its_transport(
+        self,
+        app: FastAPI,
+        db_session: Session,
+        auth_headers: dict[str, str],
+        monkeypatch: pytest.MonkeyPatch,
+        operation: str,
+    ) -> None:
+        monkeypatch.setitem(sys.modules, "opendal", None)
+        connection = build_storage_connection(db_session)
+        build_owned_storage_object(
+            db_session, backend="backup-opendal-s3", object_kind="backup"
+        )
+        api = TestClient(app, raise_server_exceptions=False)
+        url = f"/api/v1/storage-connections/{connection.id}"
+
+        response = (
+            api.delete(url, headers=auth_headers)
+            if operation == "delete"
+            else api.patch(url, headers=auth_headers, json={"purpose": "library"})
+        )
+
+        assert response.status_code == 409, response.text
+        assert response.json()["detail"] == "storage_connection_in_use"
+        assert db_session.get(StorageConnection, connection.id) is not None
+
+    def test_a_receipt_of_another_kind_does_not_keep_the_connection(
+        self,
+        app: FastAPI,
+        db_session: Session,
+        auth_headers: dict[str, str],
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        monkeypatch.setitem(sys.modules, "opendal", None)
+        connection = build_storage_connection(db_session)
+        build_owned_storage_object(
+            db_session, backend="backup-opendal-webdav", object_kind="backup"
+        )
 
         response = TestClient(app, raise_server_exceptions=False).delete(
             f"/api/v1/storage-connections/{connection.id}", headers=auth_headers

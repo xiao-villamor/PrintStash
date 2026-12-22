@@ -329,19 +329,26 @@ def _has_library_references(row: StorageConnection, session: Session) -> bool:
 
 
 def _has_backup_objects(row: StorageConnection, session: Session) -> bool:
+    """Whether a receipt still depends on this profile.
+
+    The exact target cannot be resolved without its transport, which the lite
+    image omits. Any receipt of the same kind then counts as a dependency.
+    """
     if not row.purpose.allows(StorageConnectionPurpose.BACKUP):
         return False
-    destination = destination_from_connection(row, require_enabled=False)
-    return (
-        session.exec(
-            select(OwnedStorageObject.id).where(
-                OwnedStorageObject.backend == destination.backend.backend_name,
-                OwnedStorageObject.namespace == destination.namespace,
-                OwnedStorageObject.provider_ref == destination.provider_ref,
-            )
-        ).first()
-        is not None
-    )
+    try:
+        destination = destination_from_connection(row, require_enabled=False)
+    except BackupDestinationError, StorageConfigurationError, ValueError:
+        receipts = select(OwnedStorageObject.id).where(
+            OwnedStorageObject.backend == f"backup-opendal-{row.kind.value}"
+        )
+    else:
+        receipts = select(OwnedStorageObject.id).where(
+            OwnedStorageObject.backend == destination.backend.backend_name,
+            OwnedStorageObject.namespace == destination.namespace,
+            OwnedStorageObject.provider_ref == destination.provider_ref,
+        )
+    return session.exec(receipts).first() is not None
 
 
 def _assert_removed_uses_are_free(
@@ -380,16 +387,4 @@ def _has_target_dependencies(row: StorageConnection, session: Session) -> bool:
         is not None
     ):
         return True
-    try:
-        return _has_backup_objects(row, session)
-    except BackupDestinationError, StorageConfigurationError, ValueError:
-        # Older receipts may predate run history, while an unavailable transport
-        # prevents resolving their locator. Retain the target conservatively.
-        return (
-            session.exec(
-                select(OwnedStorageObject.id).where(
-                    OwnedStorageObject.backend == f"backup-opendal-{row.kind.value}"
-                )
-            ).first()
-            is not None
-        )
+    return _has_backup_objects(row, session)
