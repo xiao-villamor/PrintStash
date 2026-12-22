@@ -563,7 +563,7 @@ def claim_pairing_code(
         select(BrowserDevice).where(
             BrowserDevice.user_id == row.user_id,
             BrowserDevice.name == name,
-            BrowserDevice.revoked_at.is_(None),  # type: ignore[union-attr]
+            col(BrowserDevice.revoked_at).is_(None),
         )
     ).first()
     if existing is not None:
@@ -571,7 +571,7 @@ def claim_pairing_code(
     active = session.exec(
         select(BrowserDevice).where(
             BrowserDevice.user_id == row.user_id,
-            BrowserDevice.revoked_at.is_(None),  # type: ignore[union-attr]
+            col(BrowserDevice.revoked_at).is_(None),
         )
     ).all()
     if len(active) >= _MAX_DEVICES:

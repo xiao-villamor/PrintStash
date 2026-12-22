@@ -123,7 +123,7 @@ def _finish_resolve(
             )
             .values(**values)
         )
-        if result.rowcount != 1:  # type: ignore[attr-defined]
+        if result.rowcount != 1:
             session.rollback()
             _discard_resolve_staging(session, item_id, managed)
             session.commit()

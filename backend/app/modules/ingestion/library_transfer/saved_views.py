@@ -11,6 +11,7 @@ import json
 from sqlmodel import Session, select
 
 from app.db.models import SavedView, User
+from app.db.stored_ids import stored_id
 
 
 def _retired_group_filter(row: dict) -> bool:
@@ -47,7 +48,7 @@ def import_saved_views(session: Session, user: User, rows: list[dict]) -> None:
             continue
         session.add(
             SavedView(
-                user_id=int(user.id),
+                user_id=stored_id(user),
                 name=row["name"],
                 filters_json=json.dumps(row.get("filters", {})),
             )

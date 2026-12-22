@@ -6,6 +6,7 @@ and status views of a browser capture. Nothing here changes an item.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from datetime import timedelta
 from typing import Literal, cast
 
@@ -48,7 +49,7 @@ _inbox_manifest_adapter = TypeAdapter(InboxManifestRead)
 def read(
     row: InboxItem,
     session: Session | None = None,
-    results: list[InboxItemResult] | None = None,
+    results: Sequence[InboxItemResult] | None = None,
 ) -> InboxItemRead:
     """One item as the Pending Imports client reads it.
 
@@ -61,7 +62,7 @@ def read(
         results = session.exec(
             select(InboxItemResult)
             .where(InboxItemResult.inbox_item_id == row.id)
-            .order_by(InboxItemResult.id)  # type: ignore[attr-defined]
+            .order_by(col(InboxItemResult.id))
         ).all()
     result_reads = [InboxItemResultRead.model_validate(item) for item in results or []]
     empty_manifest = {
@@ -197,7 +198,7 @@ def list_visible(
     if not include_completed:
         stmt = stmt.where(InboxItem.state != InboxItemState.COMPLETED)
     rows = session.exec(
-        stmt.order_by(col(InboxItem.updated_at).desc(), col(InboxItem.id).desc())  # type: ignore[attr-defined]
+        stmt.order_by(col(InboxItem.updated_at).desc(), col(InboxItem.id).desc())
     ).all()
     if not rows:
         return []

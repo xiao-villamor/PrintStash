@@ -7,7 +7,7 @@ import json
 import uuid
 from dataclasses import dataclass, replace
 
-from sqlmodel import Session, select
+from sqlmodel import Session, col, select
 
 from app.core.logging import get_logger
 from app.core.time import utcnow
@@ -211,7 +211,9 @@ def attach_candidate(
 
 def adopt_candidate(session: Session, candidate: SourceCoverCandidate) -> None:
     """Attach and retire exact receipts after every caller domain lock/mutation."""
-    operations = [(candidate.publication.receipt.key, candidate.publication)]
+    operations: list[tuple[str, PendingPublication | PreparedOwnedDeletion]] = [
+        (candidate.publication.receipt.key, candidate.publication)
+    ]
     if candidate.previous is not None:
         operations.append((candidate.previous.receipt.key, candidate.previous))
     for _key, operation in sorted(operations, key=lambda item: item[0]):
@@ -244,7 +246,7 @@ def prepare_stale_images(
                 ModelSourceCover.provenance_source_id == provenance_source_id,
                 ModelSourceCover.position >= image_count,
             )
-            .order_by(ModelSourceCover.position)
+            .order_by(col(ModelSourceCover.position))
         ).all()
         prepared: list[StaleSourceImage] = []
         for cover in stale:
@@ -319,10 +321,7 @@ def _backend_scope(backend: StorageBackend, key: str) -> tuple[str, str, str]:
     try:
         namespace = str(backend.namespace_for(key))
     except AttributeError, NotImplementedError, TypeError, ValueError:
-        try:
-            namespace = str(backend.namespace)
-        except AttributeError:
-            namespace = "unknown"
+        namespace = "unknown"
     return name, namespace, provider_ref_for_backend(backend, namespace=namespace)
 
 
@@ -638,7 +637,9 @@ def reconcile_pending(session: Session, backend: StorageBackend) -> int:
     """Recover legacy cover leases; immutable candidates remain private orphans."""
     leases = list(
         session.exec(
-            select(StagingLease).where(StagingLease.model_source_cover_id.is_not(None))
+            select(StagingLease).where(
+                col(StagingLease.model_source_cover_id).is_not(None)
+            )
         ).all()
     )
     return expire_pending_many(session, backend, leases=leases)

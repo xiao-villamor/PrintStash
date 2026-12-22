@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
 from pydantic import ValidationError
-from sqlmodel import Session, select
+from sqlmodel import Session, col, select
 
 from app.db.models import CollectionRole, File, FileType, Model, User
 from app.db.scopes import live
@@ -68,11 +68,11 @@ def resolve_source_model(
     accessible_ids = accessible_live_model_ids_stmt(session, user)
     rows = session.exec(
         select(Model)
-        .join(File, File.model_id == Model.id)  # pyright: ignore[reportArgumentType]
+        .join(File, col(File.model_id) == Model.id)
         .where(
-            Model.id.in_(accessible_ids),  # type: ignore[union-attr]
+            col(Model.id).in_(accessible_ids),
             File.original_filename == filename,
-            File.file_type.in_(SOURCE_FILE_TYPES),  # type: ignore[union-attr]
+            col(File.file_type).in_(SOURCE_FILE_TYPES),
             live(File),
             live(Model),
         )

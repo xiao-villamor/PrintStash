@@ -19,6 +19,7 @@ from sqlmodel import Session, col, select
 from app.core.config import settings
 from app.core.metrics import record_artifact_upload_bytes, record_artifact_upload_event
 from app.core.time import ensure_utc, utcnow
+from app.db.affected import affected
 from app.db.models import (
     ArtifactUploadPart,
     ArtifactUploadSession,
@@ -135,7 +136,7 @@ class SqlArtifactUploadManager:
                         request.client_sha256.lower() if request.client_sha256 else None
                     ),
                     ArtifactUploadSession.request_json == request_json,
-                    ArtifactUploadSession.state.in_(_ACTIVE),
+                    col(ArtifactUploadSession.state).in_(_ACTIVE),
                 )
                 .order_by(
                     col(ArtifactUploadSession.created_at).desc(),
@@ -225,7 +226,7 @@ class SqlArtifactUploadManager:
 
         pre_ingestion = self.session.exec(
             select(ArtifactUploadSession).where(
-                ArtifactUploadSession.state.in_(
+                col(ArtifactUploadSession.state).in_(
                     {
                         ArtifactUploadState.CREATED,
                         ArtifactUploadState.UPLOADING,
@@ -237,17 +238,17 @@ class SqlArtifactUploadManager:
         ingesting_api = self.session.exec(
             select(ArtifactUploadSession).where(
                 ArtifactUploadSession.state == ArtifactUploadState.INGESTING,
-                ArtifactUploadSession.adapter_id.in_(_API_MODES),
+                col(ArtifactUploadSession.adapter_id).in_(_API_MODES),
             )
         ).all()
         lease_count, leased_bytes = self.session.exec(
             select(
-                func.count(StagingLease.id).filter(holds_a_slot()),
+                func.count(col(StagingLease.id)).filter(holds_a_slot()),
                 func.coalesce(func.sum(StagingLease.size_bytes), 0),
             )
         ).one()
         owner_leases = self.session.exec(
-            select(func.count(StagingLease.id)).where(
+            select(func.count(col(StagingLease.id))).where(
                 holds_a_slot(),
                 StagingLease.owner_user_id == owner_user_id,
             )
@@ -296,7 +297,7 @@ class SqlArtifactUploadManager:
             self.session.exec(
                 select(ArtifactUploadPart)
                 .where(ArtifactUploadPart.session_id == upload.id)
-                .order_by(ArtifactUploadPart.part_number)
+                .order_by(col(ArtifactUploadPart.part_number))
             )
         )
 
@@ -596,12 +597,13 @@ class SqlArtifactUploadManager:
         current = ArtifactUploadState(upload.state)
         require_transition(current, target, retryable=upload.retryable)
         expected_version = upload.version
-        result = self.session.execute(
+        moved = affected(
+            self.session,
             update(ArtifactUploadSession)
             .where(
-                ArtifactUploadSession.id == upload.id,
-                ArtifactUploadSession.version == expected_version,
-                ArtifactUploadSession.state == current.value,
+                col(ArtifactUploadSession.id) == upload.id,
+                col(ArtifactUploadSession.version) == expected_version,
+                col(ArtifactUploadSession.state) == current.value,
             )
             .values(
                 state=target.value,
@@ -609,9 +611,9 @@ class SqlArtifactUploadManager:
                 updated_at=utcnow(),
                 **changes,
             )
-            .execution_options(synchronize_session=False)
+            .execution_options(synchronize_session=False),
         )
-        if result.rowcount != 1:
+        if moved != 1:
             self.session.rollback()
             raise ArtifactUploadError("artifact_upload_state_conflict")
         self.session.commit()

@@ -11,7 +11,7 @@ malformed part never leaves an empty composition behind.
 
 from __future__ import annotations
 
-from sqlmodel import Session, delete, select
+from sqlmodel import Session, col, delete, select
 
 from app.db.models import (
     Collection,
@@ -24,6 +24,7 @@ from app.db.models import (
     MultipartPart,
     User,
 )
+from app.db.stored_ids import stored_id
 from app.db.text_bounds import column_length
 from app.modules.ingestion.library_transfer.manifest import (
     PortableMultipartModel,
@@ -60,13 +61,13 @@ def import_compositions(
                 session, existing, aggregate_data, source_models, source_files
             )
         ):
-            if aggregate_data.starred and _star(session, user, existing.id):
+            if aggregate_data.starred and _star(session, user, stored_id(existing)):
                 session.commit()
             continue
         aggregate = _create_composition(
             session, aggregate_data, imported_slug, collection, user
         )
-        aggregate_id = int(aggregate.id)
+        aggregate_id = stored_id(aggregate)
         used_models = _replace_parts(
             session, aggregate_id, aggregate_data, source_models, source_files
         )
@@ -87,7 +88,7 @@ def import_compositions(
         session.commit()
 
 
-def _star(session: Session, user: User, aggregate_id: int | None) -> bool:
+def _star(session: Session, user: User, aggregate_id: int) -> bool:
     """Stage the user's star, and return whether it was missing."""
     starred = session.exec(
         select(MultipartModelStar).where(
@@ -99,8 +100,8 @@ def _star(session: Session, user: User, aggregate_id: int | None) -> bool:
         return False
     session.add(
         MultipartModelStar(
-            user_id=int(user.id),
-            multipart_model_id=int(aggregate_id),
+            user_id=stored_id(user),
+            multipart_model_id=aggregate_id,
         )
     )
     return True
@@ -142,7 +143,7 @@ def _create_composition(
     for tag in aggregate_tags:
         session.add(
             MultipartModelTagLink(
-                multipart_model_id=int(aggregate.id), tag_id=int(tag.id)
+                multipart_model_id=stored_id(aggregate), tag_id=stored_id(tag)
             )
         )
     return aggregate
@@ -179,11 +180,13 @@ def _replace_parts(
     """
     session.exec(
         delete(MultipartModelChoice).where(
-            MultipartModelChoice.multipart_model_id == aggregate_id
+            col(MultipartModelChoice.multipart_model_id) == aggregate_id
         )
     )
     session.exec(
-        delete(MultipartPart).where(MultipartPart.multipart_model_id == aggregate_id)
+        delete(MultipartPart).where(
+            col(MultipartPart.multipart_model_id) == aggregate_id
+        )
     )
     session.flush()
     used_models: set[int] = set()
@@ -201,17 +204,16 @@ def _replace_parts(
         session.flush()
         assert part_row.id is not None
         for model_order, (model_id, source_file_id, label) in enumerate(choice_rows):
-            kwargs: dict[str, object] = {
-                "multipart_model_id": aggregate_id,
-                "multipart_part_id": part_row.id,
-                "model_id": model_id,
-                "sort_order": model_order,
-            }
-            if hasattr(MultipartModelChoice, "source_file_id"):
-                kwargs["source_file_id"] = source_file_id
-            if hasattr(MultipartModelChoice, "label"):
-                kwargs["label"] = label
-            session.add(MultipartModelChoice(**kwargs))
+            session.add(
+                MultipartModelChoice(
+                    multipart_model_id=aggregate_id,
+                    multipart_part_id=part_row.id,
+                    model_id=model_id,
+                    sort_order=model_order,
+                    source_file_id=source_file_id,
+                    label=label,
+                )
+            )
             used_models.add(model_id)
     return used_models
 
@@ -293,7 +295,7 @@ def _portable_aggregate_matches(
     parts = session.exec(
         select(MultipartPart)
         .where(MultipartPart.multipart_model_id == aggregate.id)
-        .order_by(MultipartPart.sort_order.asc())  # type: ignore[attr-defined]
+        .order_by(col(MultipartPart.sort_order).asc())
     ).all()
     portable_parts = aggregate_data.parts
     if len(parts) != len(portable_parts):
@@ -304,7 +306,7 @@ def _portable_aggregate_matches(
         choices = session.exec(
             select(MultipartModelChoice)
             .where(MultipartModelChoice.multipart_part_id == part.id)
-            .order_by(MultipartModelChoice.sort_order.asc())  # type: ignore[attr-defined]
+            .order_by(col(MultipartModelChoice.sort_order).asc())
         ).all()
         expected: list[tuple[int, int | None, str | None]] = []
         if part_data.choices is not None:

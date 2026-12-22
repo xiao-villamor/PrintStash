@@ -1434,6 +1434,35 @@ class TestDamagedPendingImport:
         assert row.error_code == "pending_import_data_unreadable"
         assert row.retryable is False
 
+    def test_import_job_refuses_an_item_that_lost_its_page(
+        self, db_session: Session, work_engine: InlineJobEngine
+    ) -> None:
+        owner = _make_user(db_session, "pageless-job")
+        row = _make_item(
+            db_session,
+            owner,
+            state=InboxItemState.REVIEW,
+            source_url=None,
+            manifest_json=json.dumps({"kind": "direct"}),
+        )
+        job_id = review.begin_import(db_session, row, [])
+
+        import_execution.run_import_job(row.id, build_job_context(job_id or ""))
+
+        status = jobs.get(job_id or "")
+        assert status is not None
+        assert (status.state, status.error) == (
+            "failed",
+            "pending_import_data_unreadable",
+        )
+        db_session.refresh(row)
+        assert (row.state, row.error_code, row.retryable) == (
+            InboxItemState.FAILED,
+            "pending_import_data_unreadable",
+            False,
+        )
+        assert row.resulting_model_id is None
+
 
 class TestRunImportJob:
     def test_cancels_a_job_whose_item_moved_on(

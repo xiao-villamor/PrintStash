@@ -992,7 +992,7 @@ def hard_delete_file(
                 File.file_type == FileType.GCODE,
                 live(File),
             )
-            .order_by(File.version.desc())  # type: ignore[attr-defined]
+            .order_by(col(File.version).desc())
         ).first()
         if replacement is not None:
             replacement.is_recommended = True
@@ -1224,7 +1224,7 @@ def _release_collection_references(session: Session, collection_id: int) -> None
     for table in (Model, MultipartModel, Document):
         session.execute(
             update(table)
-            .where(table.collection_id == collection_id, trashed(table))
+            .where(col(table.collection_id) == collection_id, trashed(table))
             .values(collection_id=None)
             .execution_options(synchronize_session="fetch")
         )
@@ -1529,7 +1529,7 @@ def hard_delete_expired_models(
     models = session.exec(
         select(Model).where(
             trashed(Model),
-            Model.deleted_at <= cutoff,  # type: ignore[operator]
+            col(Model.deleted_at) <= cutoff,
         )
     ).all()
     prepared = prepare_purge_deletions(
@@ -1601,19 +1601,19 @@ def gc_soft_deleted(
         expired_models = session.exec(
             select(Model).where(
                 trashed(Model),
-                Model.deleted_at <= cutoff,  # type: ignore[operator]
+                col(Model.deleted_at) <= cutoff,
             )
         ).all()
         expired_documents = session.exec(
             select(Document).where(
                 trashed(Document),
-                Document.deleted_at < cutoff,  # type: ignore[operator]
+                col(Document.deleted_at) < cutoff,
             )
         ).all()
         expired_files = session.exec(
             select(File).where(
                 trashed(File),
-                File.deleted_at < cutoff,  # type: ignore[operator]
+                col(File.deleted_at) < cutoff,
             )
         ).all()
 
@@ -1678,7 +1678,7 @@ def gc_soft_deleted(
         expired_collections = session.exec(
             select(Collection).where(
                 trashed(Collection),
-                Collection.deleted_at < cutoff,  # type: ignore[operator]
+                col(Collection.deleted_at) < cutoff,
             )
         ).all()
         # Children first: a parent purges only once nothing points at it.
@@ -1725,7 +1725,7 @@ def gc_soft_deleted(
             result = session.exec(
                 delete(model).where(
                     trashed(model),
-                    model.deleted_at < cutoff,  # type: ignore[attr-defined]
+                    col(model.deleted_at) < cutoff,
                 )
             )
             purged["rows"] += int(result.rowcount or 0)
