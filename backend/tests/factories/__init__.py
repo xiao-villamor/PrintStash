@@ -207,6 +207,7 @@ from tests.factories.similarity import (
     surface_cloud_blob,
 )
 from tests.factories.storage import (
+    build_blocked_backup_deletion,
     build_owned_storage_object,
     build_storage_delete_intent,
     build_storage_publication_locator,
@@ -291,6 +292,7 @@ __all__ = [
     "build_backup_destination_result",
     "build_backup_retry_attempt",
     "build_stored_file",
+    "build_blocked_backup_deletion",
     "build_storage_delete_intent",
     "build_storage_publication_locator",
     "build_tag",
