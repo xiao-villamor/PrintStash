@@ -158,6 +158,8 @@ let tasks: TaskItem[] = loadTasks();
 const dismissedJobIds = loadDismissedJobIds();
 const emittedTerminalJobIds = loadIdSet(EMITTED_TERMINALS_KEY);
 const terminalJobs = new Map<string, JobStatus>();
+let jobsEndedBeforePageOpened: ReadonlySet<string> | null = null;
+let pageOpenedAt = Date.now();
 interface TerminalWaiter {
   resolve: (job: JobStatus) => void;
   reject: (error: Error) => void;
@@ -483,6 +485,8 @@ function retireTasks(errorForWaiter: (jobId: string) => Error): void {
   dismissedJobIds.clear();
   emittedTerminalJobIds.clear();
   terminalJobs.clear();
+  jobsEndedBeforePageOpened = null;
+  pageOpenedAt = Date.now();
   const waiters = [...terminalWaiters.entries()];
   terminalWaiters.clear();
   for (const [jobId, entries] of waiters)
@@ -640,7 +644,10 @@ function applyJob(
   // freshly queued browser-local uploads before they receive their job IDs.
   // The latest recent scheduled backup is the exception: it may have finished
   // before this browser saw it running.
-  if (!existing && isTerminal(job) && job.job_id !== recentScheduledTerminalId) return;
+  if (!existing && isTerminal(job) && job.job_id !== recentScheduledTerminalId) {
+    if (!jobsEndedBeforePageOpened?.has(job.job_id)) publishTerminal(job, scope);
+    return;
+  }
   if (existing?.status === "completed" || existing?.status === "failed") {
     if (isTerminal(job)) publishTerminal(job, scope);
     return;
@@ -960,6 +967,11 @@ async function readSnapshot(
     Date.now() - Date.parse(latestScheduledTerminal.updated_at) <= SCHEDULED_BACKUP_NOTICE_MS
       ? latestScheduledTerminal.job_id
       : null;
+  jobsEndedBeforePageOpened ??= new Set(
+    response
+      .filter((job) => isTerminal(job) && Date.parse(job.updated_at) < pageOpenedAt)
+      .map((job) => job.job_id),
+  );
   const jobs = response.filter((job) => !dismissedJobIds.has(job.job_id));
   const jobsById = new Map(jobs.map((job) => [job.job_id, job]));
   const claimedJobIds = new Set<string>();

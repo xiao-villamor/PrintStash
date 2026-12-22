@@ -15,6 +15,7 @@ import {
   libraryWrites,
   refreshAfterBackgroundImport,
   refreshVaultAfterIngest,
+  SLOWEST_IMPORT_REFRESH_MS,
   savedEntry,
   type LibraryChange,
 } from "@/lib/library-changes";
@@ -620,10 +621,29 @@ describe("refreshAfterBackgroundImport", () => {
     await finishImports(40, 250);
     const during = tree.reads.length;
 
-    await vi.advanceTimersByTimeAsync(IMPORT_REFRESH_MS);
+    await vi.advanceTimersByTimeAsync(SLOWEST_IMPORT_REFRESH_MS);
 
-    expect(during).toBe(6);
-    expect(tree.reads).toHaveLength(8);
+    expect(during).toBe(4);
+    expect(tree.reads).toHaveLength(6);
+  });
+
+  it("reads less often the longer a batch lasts", async () => {
+    const { tree } = aLibraryTab();
+
+    await finishImports(240, 250);
+
+    expect(tree.reads).toHaveLength(2 * 6);
+  });
+
+  it("shows the first import after a quiet spell at once", async () => {
+    const { tree } = aLibraryTab();
+    await finishImports(40, 250);
+    await vi.advanceTimersByTimeAsync(SLOWEST_IMPORT_REFRESH_MS * 2);
+    const before = tree.reads.length;
+
+    await finishImports(1, 0);
+
+    expect(tree.reads).toHaveLength(before + 2);
   });
 
   it("leaves the Library's own pages to the catalog revision", async () => {

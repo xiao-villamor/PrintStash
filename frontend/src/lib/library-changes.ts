@@ -515,13 +515,15 @@ export function refreshVaultAfterIngest(): Promise<void> {
   return libraryChanged(queryClient, { kind: "ingest" });
 }
 
-/** The least time between two refreshes for background imports. */
+/** The least time between the first two refreshes of a batch of background imports. */
 export const IMPORT_REFRESH_MS = 4_000;
+/** What that time grows to, doubling, so a long batch leaves the server to its reader. */
+export const SLOWEST_IMPORT_REFRESH_MS = 16_000;
 let importRefresh: { session: number; again: boolean } | null = null;
 
 /**
  * Follow one import that finished in the background. The first is shown at once.
- * Those that finish while it is read, or within `IMPORT_REFRESH_MS` of it, share one
+ * Those that finish while it is read, or within the interval after it, share one
  * more refresh after that, so a batch of any size costs one per interval and its
  * last import always shows.
  *
@@ -537,8 +539,11 @@ export async function refreshAfterBackgroundImport(): Promise<void> {
   }
   const current = { session, again: true };
   importRefresh = current;
+  let interval = IMPORT_REFRESH_MS;
   while (current.again && session === getSessionVersion()) {
     current.again = false;
+    const pause = interval;
+    interval = Math.min(interval * 2, SLOWEST_IMPORT_REFRESH_MS);
     await Promise.all([
       apply(queryClient, describe({ kind: "ingest" }), {
         tab: "another",
@@ -550,7 +555,7 @@ export async function refreshAfterBackgroundImport(): Promise<void> {
         type: "inactive",
         refetchType: "none",
       }),
-      new Promise((resolve) => setTimeout(resolve, IMPORT_REFRESH_MS)),
+      new Promise((resolve) => setTimeout(resolve, pause)),
     ]);
   }
   if (importRefresh === current) importRefresh = null;
