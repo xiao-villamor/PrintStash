@@ -357,11 +357,10 @@ def begin_group(
     attempts = {}
     for kind, recipe in recipes.items():
         row = current.get(kind)
-        # Replaying the exact preview Job after process death must fence its
-        # stranded token even if that attempt still counts as recent.
+        # Replaying the exact Job after process death must fence its stranded
+        # token even if that attempt still counts as recent.
         replay = (
-            definition is JobKind.DERIVATIVES_PREVIEWS
-            and execution is not None
+            execution is not None
             and row is not None
             and row.state is DerivativeState.RUNNING
         )
