@@ -30,6 +30,9 @@ Artifact bytes. Historical release archives are checked separately by the
 To start, reset, inspect and clean a disposable installation from a command or a spec,
 use the [installation harness](harness/README.md).
 
+To look for unknown defects with random but repeatable journeys, use the
+[explorer](explorer/README.md).
+
 The former Model Overview caption editor flow is replaced by the hash display;
 caption conflict handling remains covered by the caption API and component suites.
 

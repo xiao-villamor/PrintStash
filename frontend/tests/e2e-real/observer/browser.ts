@@ -8,6 +8,7 @@ const MAX_TEXT = 400;
 declare global {
   interface Window {
     reportNoticeToObserver?: (text: string) => void;
+    observedDocument?: Document;
   }
 }
 
@@ -16,7 +17,8 @@ function reportNotices() {
     '[role="alert"], [aria-live="assertive"], [aria-invalid="true"], [data-sonner-toast][data-type="error"]';
   const told = new WeakMap<Element, string>();
   const report = window.reportNoticeToObserver;
-  if (!report) return;
+  if (!report || window.observedDocument === document) return;
+  window.observedDocument = document;
   const scan = () => {
     for (const element of document.querySelectorAll(selector)) {
       const field = element.getAttribute("aria-invalid") === "true";
@@ -45,6 +47,9 @@ export type Evidence = { problems: Problem[]; notices: string[] };
  * It keeps methods, addresses without their query values, status codes and messages. It
  * never reads headers, cookies or bodies. A request that the page cancelled itself is not
  * a failure, and one that succeeds later is marked as recovered.
+ *
+ * A tab opened by a page keeps its window and changes its document after the init script ran,
+ * so it is asked for notices again once it has loaded.
  */
 export async function watchBrowser(context: BrowserContext, secrets: readonly string[] = []) {
   const flying = new Map<Request, { page: Page | null; notices: number }>();
@@ -119,6 +124,10 @@ export async function watchBrowser(context: BrowserContext, secrets: readonly st
   context.on("weberror", onError);
   context.on("console", onConsole);
   context.on("page", (page) => {
+    page
+      .waitForLoadState()
+      .then(() => page.evaluate(reportNotices))
+      .catch(() => undefined);
     page.on("close", () => {
       for (const [request, owner] of flying) if (owner.page === page) flying.delete(request);
     });

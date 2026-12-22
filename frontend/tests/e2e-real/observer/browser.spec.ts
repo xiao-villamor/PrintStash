@@ -123,6 +123,15 @@ test.describe("browser evidence", () => {
     await expect.poll(() => watch.evidence().notices).toEqual(["Name already in use"]);
   });
 
+  test("records a notice of a tab that the page opened", async ({ context, page, watch }) => {
+    const opening = context.waitForEvent("page");
+    await page.evaluate(() => void window.open(location.href));
+    const tab = await opening;
+    await tab.waitForLoadState();
+    await alert(tab, "That name is taken");
+    await expect.poll(() => watch.evidence().notices).toEqual(["That name is taken"]);
+  });
+
   test("keeps no credential", async ({ context, page, watch }) => {
     const cookie = "cookie-value-123";
     await context.addCookies([{ name: "printstash_session", value: cookie, url: ORIGIN }]);

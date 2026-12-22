@@ -547,6 +547,29 @@ describe("observer", () => {
     world.reload.absent = ["total"];
     expect(kindsOf(await observer.check())).toEqual(["page-incomplete"]);
   });
+  it("waits longer when one check asks for it", async () => {
+    const world = installation();
+    const observer = await createObserver(world.views, LIMITS);
+    world.show();
+    later(() => world.show(cards("Gear")));
+    expect(await observer.check({ patienceMs: 5_000, timeoutMs: 5_000 })).toMatchObject({
+      verdict: "agrees",
+    });
+  });
+  it("says what it holds true after a verdict", async () => {
+    const world = installation();
+    const observer = await createObserver(world.views, LIMITS);
+    observer.record(add, "done");
+    world.stored.models.push(bracket());
+    world.show(cards("Gear", "Bracket"));
+    await observer.check();
+    const { world: held, stored } = observer.state();
+    expect(held.models.map(({ id, name }) => [id, name])).toEqual([
+      [1, "Gear"],
+      [2, "Bracket"],
+    ]);
+    expect(stored.models).toHaveLength(2);
+  });
   it("names the page facts it judged", async () => {
     const world = installation();
     const observer = await createObserver(world.views, LIMITS);

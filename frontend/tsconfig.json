@@ -25,6 +25,7 @@
     "tools/oxlint/anti-slop/**/*.ts",
     "vite.config.ts",
     "playwright.explore.config.ts",
+    "scripts/explore.ts",
     "scripts/library-explore.ts"
   ],
   "exclude": ["node_modules", "dist"]

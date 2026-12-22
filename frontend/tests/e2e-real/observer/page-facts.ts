@@ -129,10 +129,10 @@ function readModel(main: Node): Reading {
   const titles = find(main, "heading")
     .filter(({ states }) => states.includes("[level=1]"))
     .map(({ name }) => name);
-  if (!editing && titles.length) facts.push(fact("name", titles));
   const [favorite] = find(main, "button", /^(?:Add|Remove) .* (?:to|from) favorites$/);
   if (favorite) facts.push(fact("favorite", [String(favorite.name.startsWith("Remove"))]));
   const [print] = find(main, "tab", /^Print(?: \d+)?$/);
+  if (!editing && titles.length && (favorite || print)) facts.unshift(fact("name", titles));
   if (print) facts.push(fact("revisions", [print.name.split(" ")[1] ?? "0"]));
   const description = definition(main, "Description");
   const collection = definition(main, "Collection");
@@ -142,7 +142,7 @@ function readModel(main: Node): Reading {
     facts.push(fact("description", empty ? [] : [wording(description)]));
   }
   if (collection) facts.push(fact("collection", matches(find(collection, "link"), /^(.*)$/)));
-  if (tags) facts.push(fact("tags", tagsOf(tags)));
+  if (tags) facts.push(fact("tags", tagsOf(tags).flatMap(wordsIn)));
   const elsewhere = find(main, "tab").some(
     ({ name, states }) => name !== "Overview" && states.includes("[selected]"),
   );
@@ -154,6 +154,8 @@ function readModel(main: Node): Reading {
   ].filter((name) => !facts.some((one) => one.name === name));
   return { facts, absent };
 }
+
+const wordsIn = (text: string) => text.split(/\s+/).filter(Boolean);
 
 const tagsOf = (tags: Node): string[] =>
   tags.children

@@ -1,0 +1,63 @@
+[
+  {
+    "id": "stale-sidebar-tree",
+    "reason": "The Library tree in the sidebar keeps the old name or place of a Model that was renamed, moved or deleted on its own page, until the page is loaded again.",
+    "kind": "page-disagrees",
+    "subject": "^tree at ",
+    "after": [
+      {
+        "act": "rename"
+      },
+      {
+        "act": "move"
+      },
+      {
+        "act": "delete"
+      }
+    ]
+  },
+  {
+    "id": "stale-after-lost-answer",
+    "reason": "When the server saves an edit of a Model and its answer is lost, the Model page keeps the old value until the page is loaded again.",
+    "kind": "page-disagrees",
+    "subject": "^(?:name|description|tags|favorite|collection) at /models/",
+    "after": [
+      {
+        "act": "rename",
+        "trouble": "answer-lost"
+      },
+      {
+        "act": "describe",
+        "trouble": "answer-lost"
+      },
+      {
+        "act": "tag",
+        "trouble": "answer-lost"
+      },
+      {
+        "act": "favorite",
+        "trouble": "answer-lost"
+      },
+      {
+        "act": "move",
+        "trouble": "answer-lost"
+      }
+    ]
+  },
+  {
+    "id": "refused-tag-stays",
+    "reason": "When a new tag of a Model is refused or never reaches the server, the Model page tells the user and still shows the tag until the page is loaded again.",
+    "kind": "page-disagrees",
+    "subject": "^tags at /models/",
+    "after": [
+      {
+        "act": "tag",
+        "trouble": "refused"
+      },
+      {
+        "act": "tag",
+        "trouble": "request-lost"
+      }
+    ]
+  }
+]

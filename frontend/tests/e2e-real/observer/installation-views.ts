@@ -11,14 +11,14 @@ import { connectPrinter } from "./printer.ts";
 const POLL_MS = 10;
 const PAGE_TIMEOUT_MS = 20_000;
 
-/** Read the four views of an installation of the harness, through the user's own page. */
+/** Read the four views of an installation of the harness, through the tab its user works in. */
 export async function installationViews(
   installation: Installation,
-  page: Page,
+  current: () => Page,
 ): Promise<{ views: Views; close: () => Promise<void> }> {
   const { admin, api } = installation;
   if (!admin) throw new Error("The observer needs the administrator of the installation");
-  const context: BrowserContext = page.context();
+  const context: BrowserContext = current().context();
   const [{ stored, work, secrets }, printer] = await Promise.all([
     connect(api, admin),
     connectPrinter(installation),
@@ -26,7 +26,9 @@ export async function installationViews(
   const browser = await watchBrowser(context, secrets);
   let copy: { page: Page | null; opened: Promise<Page> } | null = null;
   let crashed = false;
-  page.on("crash", () => (crashed = true));
+  const watchCrash = (page: Page) => page.on("crash", () => (crashed = true));
+  context.pages().forEach(watchCrash);
+  context.on("page", watchCrash);
 
   const unread = (error: Error): never => {
     throw new Unread(error.message);
@@ -42,7 +44,7 @@ export async function installationViews(
   const open = async () => {
     const [opened] = await Promise.all([
       context.waitForEvent("page", { timeout: PAGE_TIMEOUT_MS }),
-      page.evaluate(() => {
+      current().evaluate(() => {
         window.open(location.href);
       }),
     ]);
@@ -53,7 +55,7 @@ export async function installationViews(
     stored,
     work,
     printed: printer.read,
-    shown: () => read(page),
+    shown: () => read(current()),
     reloaded: async () => {
       copy ??= { page: null, opened: open() };
       const visit = copy;
@@ -65,7 +67,7 @@ export async function installationViews(
     },
     evidence: browser.evidence,
     waiting: () => {
-      const waited = browser.flying(page) + (copy?.page ? browser.flying(copy.page) : 0);
+      const waited = browser.flying(current()) + (copy?.page ? browser.flying(copy.page) : 0);
       return waited ? `${waited} requests of the page` : null;
     },
     activity: browser.started,
@@ -79,7 +81,7 @@ export async function installationViews(
       const opened = await visit?.opened.catch(() => null);
       await opened?.close();
     },
-    lost: () => crashed || page.isClosed() || !context.browser()?.isConnected(),
+    lost: () => crashed || current().isClosed() || !context.browser()?.isConnected(),
   };
   const close = async () => {
     browser.close();
@@ -94,6 +96,15 @@ export async function observeInstallation(
   page: Page,
   limits: Partial<Limits> = {},
 ) {
-  const { views, close } = await installationViews(installation, page);
+  return observeTabs(installation, () => page, limits);
+}
+
+/** Observe an installation whose user changes tabs. `current` is the tab they work in now. */
+export async function observeTabs(
+  installation: Installation,
+  current: () => Page,
+  limits: Partial<Limits> = {},
+) {
+  const { views, close } = await installationViews(installation, current);
   return { ...(await createObserver(views, limits)), close };
 }

@@ -205,6 +205,16 @@ describe("page facts", () => {
     it("do not include a Model that no longer exists", () => {
       expect(kinds("/models/3", `${TREE}- main`)).toEqual([]);
     });
+    it.each([
+      { model: "a deleted Model", address: "/models/3", reported: [] },
+      { model: "a stored Model", address: "/models/2", reported: ["page-incomplete"] },
+    ])("are $reported when $model is said not to exist", ({ address, reported }) => {
+      const missing = `${TREE}- main:\n  - heading "Model not found" [level=1]\n`;
+      expect(kinds(address, missing)).toEqual(reported);
+    });
+    it("do not hide a deleted Model that is still drawn", () => {
+      expect(subjects("/models/3", DETAIL)).toContain("name");
+    });
     it("do not include the collection of a Model outside collections", () => {
       const outside = DETAIL.replace(/ {4}- term: Collection\n.*\n.*\n.*\n/, "")
         .replaceAll('gear: \\"big\\"', "bracket")
@@ -241,6 +251,16 @@ describe("page facts", () => {
   it("does not take a title being edited for a missing name", () => {
     const editing = DETAIL.replace(/ {2}- 'heading.*\n/, '  - textbox "Model name": gear\n');
     expect(subjects("/models/2", editing)).toEqual([]);
+  });
+  it.each([
+    { shown: "petg spare", wrong: [] },
+    { shown: "spare petg", wrong: [] },
+    { shown: "petg", wrong: ["tags"] },
+    { shown: "petg spare old", wrong: ["tags"] },
+  ])("reads the tags of a Model from one line, $shown", ({ shown, wrong }) => {
+    const line = DETAIL.replace("- text: petg\n      - text: spare", `- text: ${shown}`);
+    expect(line).not.toBe(DETAIL);
+    expect(subjects("/models/2", line)).toEqual(wrong);
   });
   it("reports the alerts of a page", () => {
     const { alerts } = factsOf("/", `${ROOT}  - alert:\n    - text: Could not load\n`);

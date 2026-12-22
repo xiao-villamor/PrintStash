@@ -50,7 +50,7 @@ export type Limits = {
   timeoutMs: number;
 };
 const LIMITS: Limits = { patienceMs: 5_000, timeoutMs: 60_000 };
-const POLL_MS = 25;
+const POLL_MS = 100;
 
 type Inconclusive = "unsettled" | "unreachable" | "browser-lost";
 
@@ -87,10 +87,11 @@ const describe = ({ kind, subject, expected, found }: Discrepancy) =>
  * needs nothing else, and may record several before a check. Keep an action to `retry` it,
  * which must not take effect twice. After a verdict against the product, the observer takes
  * what is stored as its new starting point, so a stored defect is reported once. An
- * inconclusive check forgets nothing: the next one judges it again.
+ * inconclusive check forgets nothing: the next one judges it again. `state` is what the
+ * observer holds true since the last verdict, for whoever chooses the next action.
  */
 export async function createObserver(views: Views, limits: Partial<Limits> = {}) {
-  const { patienceMs, timeoutMs } = { ...LIMITS, ...limits };
+  const usual = { ...LIMITS, ...limits };
   let candidates: Candidate[] = [];
   let outcomes: Outcome[] = [];
   let refused: Told[] = [];
@@ -247,7 +248,8 @@ export async function createObserver(views: Views, limits: Partial<Limits> = {})
     }
   };
 
-  const check = async (): Promise<Verdict> => {
+  const check = async (special: Partial<Limits> = {}): Promise<Verdict> => {
+    const { patienceMs, timeoutMs } = { ...usual, ...special };
     const begun = performance.now();
     const elapsed = () => performance.now() - begun;
     let disagreed = 0;
@@ -303,7 +305,7 @@ export async function createObserver(views: Views, limits: Partial<Limits> = {})
     trashedCollections: [],
     orders: [],
   };
-  const deadline = performance.now() + timeoutMs;
+  const deadline = performance.now() + usual.timeoutMs;
   for (;;) {
     const { open, failed } = await views.work();
     for (const { id } of failed) failures.add(id);
@@ -312,13 +314,15 @@ export async function createObserver(views: Views, limits: Partial<Limits> = {})
       throw new Unreachable(`The installation did not settle: ${open.join(", ")}`);
     await pause(POLL_MS);
   }
-  previous = await views.stored();
-  candidates = [{ world: adopt(nothing, previous), landed: new Set() }];
+  const initial = await views.stored();
+  previous = initial;
+  candidates = [{ world: adopt(nothing, initial), landed: new Set() }];
 
   return {
     record: (intent: Intent, outcome: Outcome): Action => note({ intent }, outcome),
     retry: (action: Action, outcome: Outcome): Action => note(action, outcome),
     check,
+    state: () => ({ world: candidates[0].world, stored: previous ?? initial }),
   };
 }
 

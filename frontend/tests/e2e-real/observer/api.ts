@@ -3,6 +3,7 @@ import type { Stored, StoredModel } from "./judge.ts";
 
 /** The view could not be read, for a reason that says nothing about the product. */
 export class Unreachable extends Error {}
+class SignedOut extends Unreachable {}
 /** The product is running and failed to answer a read. */
 export class ReadFailed extends Error {}
 
@@ -10,7 +11,7 @@ const PAGE = 200;
 const READ_TIMEOUT_MS = 15_000;
 const OPEN_JOB = new Set(["queued", "running", "interrupted"]);
 const OPEN_DERIVATIVE = new Set(["pending", "queued", "running"]);
-const NOT_ALLOWED = new Set([401, 403, 429]);
+const NOT_ALLOWED = new Set([403, 429]);
 
 export const sha256 = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
 
@@ -23,6 +24,7 @@ export async function reach(url: string, init: RequestInit = {}): Promise<Respon
   } catch (error) {
     throw new Unreachable(`${pathname} did not answer`, { cause: error });
   }
+  if (response.status === 401) throw new SignedOut(`${pathname} refused the observer: 401`);
   if (NOT_ALLOWED.has(response.status))
     throw new Unreachable(`${pathname} refused the observer: ${response.status}`);
   if (!response.ok) throw new ReadFailed(`${pathname} answered ${response.status}`);
@@ -45,14 +47,31 @@ export type Work = { open: string[]; failed: { id: string; kind: string; error: 
 
 /** The public API, read as an administrator with a session of its own. */
 export async function connect(api: string, admin: { username: string; password: string }) {
-  const login = await reach(`${api}/api/v1/auth/login`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(admin),
-  });
-  const { access_token: token }: { access_token: string } = await login.json();
-  const read = (path: string) =>
-    reach(`${api}/api/v1/${path}`, { headers: { Authorization: `Bearer ${token}` } });
+  const secrets = [admin.password];
+  const signIn = async (): Promise<string> => {
+    const login = await reach(`${api}/api/v1/auth/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(admin),
+    });
+    const { access_token: token }: { access_token: string } = await login.json();
+    secrets.push(token);
+    return token;
+  };
+  let session = signIn();
+  await session;
+  const read = async (path: string) => {
+    const used = session;
+    const ask = async (token: string) =>
+      reach(`${api}/api/v1/${path}`, { headers: { Authorization: `Bearer ${token}` } });
+    try {
+      return await ask(await used);
+    } catch (error) {
+      if (!(error instanceof SignedOut)) throw error;
+      if (session === used) session = signIn();
+      return ask(await session);
+    }
+  };
   const json = async <T>(path: string): Promise<T> => (await read(path)).json();
   const all = async <T>(path: string): Promise<T[]> => {
     const entries: T[] = [];
@@ -123,5 +142,5 @@ export async function connect(api: string, admin: { username: string; password: 
       .map(({ kind }) => `derived ${kind}`);
     return { open: unfinished, failed };
   };
-  return { stored, work, secrets: [token, admin.password] };
+  return { stored, work, secrets };
 }

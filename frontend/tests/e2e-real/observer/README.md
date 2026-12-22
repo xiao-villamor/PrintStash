@@ -85,7 +85,10 @@ it may show the whole state from before. The page loaded again must show what is
 ## The same file twice
 
 Stored bytes never make a second Model. If the user uploads the same file again on purpose,
-the Model that holds it may keep one copy or gain another. A `retry` may add nothing.
+the Model that holds it may keep one copy or gain another. If that Model is in no collection,
+it is put in the one asked for; otherwise it stays where it is. A Model with a mesh is known
+by its mesh, so G-code that only such Models hold may also begin a Model of its own. A `retry`
+may add nothing.
 
 ## What it cannot see
 
@@ -95,6 +98,7 @@ the Model that holds it may keep one copy or gain another. A `retry` may add not
 - The content of a page it has no reader for, such as Search or Statistics. `judged` then has
   no `page` entry. With filters, a page is only checked for Models that do not exist.
 - Models beyond those a long page has drawn, except by their count.
+- Where one tag of a Model ends on its page: the words of its tags are compared.
 - Multipart Models, documents, Revision labels and recommendations, print history and
   deleted single files. The model does not hold them, and a page listing multipart Models
   would be reported as wrong.

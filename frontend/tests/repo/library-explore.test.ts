@@ -324,7 +324,8 @@ describe("Exploration command", () => {
     const links = sandbox.isolated ? "echo lo" : "echo lo; echo eth0";
     const tools = {
       ip: `[ "$1" = link ] || { ${links}; }`,
-      journey: `${sandbox.report ? `cp '${recorded}' "$PLAYWRIGHT_JSON_OUTPUT_FILE"` : ""}
+      journey: `printf %s "$LD_LIBRARY_PATH" > '${join(checkout, "libraries")}'
+${sandbox.report ? `cp '${recorded}' "$PLAYWRIGHT_JSON_OUTPUT_FILE"` : ""}
 exit ${sandbox.code}`,
       unshare: `echo '${PRIVATE}'; echo '${PRIVATE}' >&2
 ${before}
@@ -342,6 +343,7 @@ exec bash -ec "$2" playwright journey`,
         PATH: `${join(checkout, "bin")}:${process.env.PATH}`,
         HOME: checkout,
         TMPDIR: temporary,
+        LD_LIBRARY_PATH: "/opt/chromium-libraries",
       },
     };
   }
@@ -431,6 +433,10 @@ exec bash -ec "$2" playwright journey`,
       stderr: "",
     });
     expect(readdirSync(temporary)).toEqual([]);
+  });
+  it("passes on where the browser finds its libraries", () => {
+    explore({ isolated: true, code: 1 });
+    expect(readFileSync(join(checkout, "libraries"), "utf8")).toBe("/opt/chromium-libraries");
   });
   it.each(Object.entries(INCONCLUSIVE))("keeps the %s message short", (_cause, message) => {
     expect(message.length).toBeLessThanOrEqual(160);

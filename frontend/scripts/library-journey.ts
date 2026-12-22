@@ -39,7 +39,8 @@ export type PrintAction =
   | "send-double-enter"
   | "send-same-tick";
 
-function mulberry32(seed: number) {
+/** A stream of unsigned 32-bit numbers that a seed decides. */
+export function mulberry32(seed: number) {
   let state = seed;
   return () => {
     state = (state + 0x6d2b79f5) >>> 0;

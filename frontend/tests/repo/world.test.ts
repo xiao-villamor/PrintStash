@@ -95,6 +95,43 @@ describe("world", () => {
     expect(worlds.map(({ models }) => models[0].files.length)).toEqual([1, 2]);
     expect(results(after(add("gear")), add("cap"))).toHaveLength(1);
   });
+  it.each([
+    { from: null, to: "Parts", at: "Parts" },
+    { from: "Parts", to: "Other", at: "Parts" },
+    { from: "Parts", to: null, at: "Parts" },
+  ])("keeps a Model uploaded again at $at from $from to $to", ({ from, to, at }) => {
+    const held = after(create("Parts"), create("Other"), add("gear", from));
+    const filed = (world: World) =>
+      results(world, add("again", to, "gear")).map(({ models }) =>
+        models.map((one) => one.collection),
+      );
+    expect(filed(held)).toEqual([[at], [at]]);
+    expect(filed(apply(held, { do: "delete", models: ["gear"] }))).toEqual([[at], [at]]);
+  });
+  it("moves only the Model that is known by the bytes uploaded again", () => {
+    const gcode = { name: "gear.gcode", sha256: "sliced" };
+    const sliced: Intent = { do: "add-model", details: details("sliced"), files: [gcode] };
+    const pair: Intent = { ...sliced, details: details("gear"), files: [file("gear"), gcode] };
+    const [, , both] = results(after(create("Parts"), pair), sliced);
+    const [filed] = results(both, { ...sliced, details: details("again", "Parts") });
+    expect(places(filed)).toEqual([
+      ["gear", null],
+      ["sliced", "Parts"],
+    ]);
+  });
+  it("allows G-code of a Model with a mesh to begin a Model of its own", () => {
+    const gcode = { name: "gear.gcode", sha256: "sliced" };
+    const sliced: Intent = { do: "add-model", details: details("copy"), files: [gcode] };
+    const pair: Intent = {
+      do: "add-model",
+      details: details("gear"),
+      files: [file("gear"), gcode],
+    };
+    const counts = (first: Intent) =>
+      results(after(first), sliced).map(({ models }) => models.length);
+    expect(counts(pair)).toEqual([1, 1, 2]);
+    expect(counts({ ...pair, files: [gcode] })).toEqual([1, 1]);
+  });
   it("edits every chosen Model", () => {
     const world = after(add("a"), add("b"), add("c"), {
       do: "edit",
