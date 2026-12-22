@@ -1,15 +1,15 @@
-"""A statement never reaches the database with an integer no column can hold."""
+"""An integer no column can hold is refused by name, however it is bound."""
 
 import asyncio
 
 import pytest
 from sqlalchemy import (
     BigInteger,
-    Boolean,
     Column,
     MetaData,
     Table,
     create_engine,
+    event,
     select,
     text,
 )
@@ -28,12 +28,7 @@ from app.db.session import (
     get_session_factory,
 )
 
-_values = Table(
-    "probe",
-    MetaData(),
-    Column("n", BigInteger, primary_key=True),
-    Column("flag", Boolean),
-)
+_values = Table("probe", MetaData(), Column("n", BigInteger, primary_key=True))
 
 
 @pytest.fixture
@@ -47,51 +42,120 @@ def database():
         engine.dispose()
 
 
+def _rows(value: int) -> list[dict[str, int]]:
+    return [{"n": 1}, {"n": value}]
+
+
+_BINDINGS = [
+    pytest.param(
+        lambda connection, value: connection.execute(_values.insert().values(n=value)),
+        id="one-row",
+    ),
+    pytest.param(
+        lambda connection, value: connection.execute(_values.insert(), _rows(value)),
+        id="batch",
+    ),
+    pytest.param(
+        lambda connection, value: connection.execute(
+            _values.insert().returning(_values.c.n), _rows(value)
+        ).all(),
+        id="multi-row-insert",
+    ),
+    pytest.param(
+        lambda connection, value: connection.execute(
+            select(_values).where(_values.c.n == value)
+        ),
+        id="comparison",
+    ),
+    pytest.param(
+        lambda connection, value: connection.execute(
+            select(_values).where(_values.c.n.in_([1, value]))
+        ),
+        id="expanding-list",
+    ),
+    pytest.param(
+        lambda connection, value: connection.execute(text("SELECT :n"), {"n": value}),
+        id="text",
+    ),
+    pytest.param(
+        lambda connection, value: connection.exec_driver_sql("SELECT ?", (value,)),
+        id="driver-positional",
+    ),
+    pytest.param(
+        lambda connection, value: connection.exec_driver_sql("SELECT :n", {"n": value}),
+        id="driver-named",
+    ),
+    pytest.param(
+        lambda connection, value: connection.exec_driver_sql(
+            "INSERT INTO probe (n) VALUES (?)", [(1,), (value,)]
+        ),
+        id="driver-batch",
+    ),
+]
+
+
 class TestRefuseUnstorableIntegers:
     @pytest.mark.parametrize("value", [MIN_INTEGER, 0, MAX_INTEGER])
     def test_stores_every_integer_a_column_can_hold(self, database, value):
         with database.begin() as connection:
-            connection.execute(_values.insert().values(n=value, flag=True))
+            connection.execute(_values.insert().values(n=value))
 
             assert connection.scalar(select(_values.c.n)) == value
 
+    @pytest.mark.parametrize("bind", _BINDINGS)
+    def test_runs_a_statement_whose_integers_fit(self, database, bind):
+        with database.begin() as connection:
+            bind(connection, MAX_INTEGER)
+
     @pytest.mark.parametrize("value", [MIN_INTEGER - 1, MAX_INTEGER + 1, 10**100])
-    @pytest.mark.parametrize(
-        "statement",
-        [
-            pytest.param(
-                lambda value: select(_values).where(_values.c.n == value), id="read"
-            ),
-            pytest.param(
-                lambda value: select(_values).where(_values.c.n.in_([1, value])),
-                id="read-many",
-            ),
-            pytest.param(lambda value: _values.insert().values(n=value), id="write"),
-            pytest.param(
-                lambda value: text("SELECT :n").bindparams(n=value), id="raw-sql"
-            ),
-        ],
-    )
-    def test_refuses_an_integer_past_the_column(self, database, statement, value):
+    @pytest.mark.parametrize("bind", _BINDINGS)
+    def test_refuses_an_integer_past_the_column(self, database, bind, value):
         with (
-            database.connect() as connection,
             pytest.raises(IntegerOutOfRangeError) as refusal,
+            database.begin() as connection,
         ):
-            connection.execute(statement(value))
+            bind(connection, value)
 
         assert refusal.value.detail == "integer_out_of_range"
         assert refusal.value.kind is ErrorKind.UNPROCESSABLE
-
-    def test_a_refused_batch_writes_none_of_its_rows(self, database):
         with database.connect() as connection:
-            with pytest.raises(IntegerOutOfRangeError):
-                connection.execute(_values.insert(), [{"n": 1}, {"n": MAX_INTEGER + 1}])
-
             assert connection.scalars(select(_values.c.n)).all() == []
+
+    @pytest.mark.parametrize("listens_first", [True, False])
+    def test_other_failure_listeners_still_hear_the_refusal(self, listens_first):
+        engine = create_engine("sqlite://")
+        heard = []
+
+        def listen():
+            event.listen(
+                engine, "handle_error", lambda context: heard.append(context.statement)
+            )
+
+        if listens_first:
+            listen()
+        refuse_unstorable_integers(engine)
+        if not listens_first:
+            listen()
+
+        with engine.connect() as connection, pytest.raises(IntegerOutOfRangeError):
+            connection.exec_driver_sql("SELECT ?", (MAX_INTEGER + 1,))
+
+        assert heard == ["SELECT ?"]
+
+    def test_leaves_an_overflow_with_another_cause_alone(self, database):
+        @event.listens_for(database, "before_cursor_execute")
+        def overflow(*_):
+            raise OverflowError("cannot convert float infinity to integer")
+
+        with (
+            database.connect() as connection,
+            pytest.raises(OverflowError, match="float infinity"),
+        ):
+            connection.execute(text("SELECT :n"), {"n": MAX_INTEGER})
 
 
 class TestApplicationSessions:
-    """Every session the application hands out carries the check."""
+    """Every session the application hands out names the refusal."""
 
     @pytest.mark.parametrize(
         "sessions",
