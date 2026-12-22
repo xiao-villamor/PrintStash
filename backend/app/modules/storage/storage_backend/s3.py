@@ -16,7 +16,7 @@ from contextlib import closing
 from dataclasses import replace
 from datetime import timedelta
 from pathlib import Path
-from typing import IO, TYPE_CHECKING, BinaryIO, Iterator, NoReturn
+from typing import IO, TYPE_CHECKING, BinaryIO, Iterator, NoReturn, TypeGuard
 
 from app.core.config import settings
 from app.core.errors import ErrorKind, OperationError
@@ -33,6 +33,7 @@ if TYPE_CHECKING:
 
 
 from .contracts import (
+    ByteSource,
     CreationReceipt,
     NativeMultipartCapability,
     NativeMultipartHandle,
@@ -89,6 +90,11 @@ def _is_precondition_failure(exc: Exception) -> bool:
     code = str(response.get("Error", {}).get("Code", ""))
     status = response.get("ResponseMetadata", {}).get("HTTPStatusCode")
     return code in _S3_PRECONDITION_CODES or status in {409, 412}
+
+
+def _has_descriptor(src: ByteSource) -> TypeGuard[IO[bytes]]:
+    """Whether *src* is a file object rather than a bare source of bytes."""
+    return hasattr(src, "tell") and hasattr(src, "fileno")
 
 
 def _file_backed_size(src: IO[bytes]) -> int | None:
@@ -846,7 +852,7 @@ class S3StorageBackend(StorageBackend):
     def write_bytes(self, data: bytes, key: str) -> int:
         return self.create_bytes(data, key).size
 
-    def create_stream(self, src: BinaryIO, key: str) -> CreationReceipt:
+    def create_stream(self, src: ByteSource, key: str) -> CreationReceipt:
         import botocore.exceptions
 
         self._validate_managed_key(key)
@@ -855,10 +861,12 @@ class S3StorageBackend(StorageBackend):
 
         token = uuid.uuid4().hex
         threshold = int(settings.s3_multipart_threshold_mb) * 1024 * 1024
-        size = _file_backed_size(src)
         spool: tempfile.SpooledTemporaryFile[bytes] | None = None
-        body: IO[bytes] = src
-        if size is None:
+        body: IO[bytes]
+        size = _file_backed_size(src) if _has_descriptor(src) else None
+        if size is not None and _has_descriptor(src):
+            body = src
+        else:
             # An arbitrary stream has no size and may not seek back, so it is
             # spooled; a staged file is uploaded from where it already is.
             spool = tempfile.SpooledTemporaryFile(max_size=threshold)

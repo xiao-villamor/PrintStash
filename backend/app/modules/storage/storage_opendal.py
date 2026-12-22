@@ -5,10 +5,10 @@ from __future__ import annotations
 import hashlib
 import uuid
 from pathlib import Path
-from typing import BinaryIO
 
 from app.modules.storage.remote_io_adapters import _RemoteAdapter
 from app.modules.storage.storage_backend.contracts import (
+    ByteSource,
     CreationReceipt,
     ObjectIdentity,
     StorageBackend,
@@ -325,7 +325,7 @@ class OpenDALStorageBackend(_RemoteAdapter, StorageBackend):
         # let the ownership ledger record a durable blocked cleanup outcome.
         return False
 
-    def create_stream(self, src: BinaryIO, key: str) -> CreationReceipt:
+    def create_stream(self, src: ByteSource, key: str) -> CreationReceipt:
         extension = self.managed_creation
         if extension is None:
             raise StorageConfigurationError("atomic_create_not_supported")
