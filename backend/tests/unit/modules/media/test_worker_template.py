@@ -65,6 +65,26 @@ class TestTemplateInput:
 
 
 class TestVerifier:
+    def test_refuses_verification_when_its_threads_cannot_be_counted(self, monkeypatch):
+        monkeypatch.setattr(template.threading, "active_count", lambda: 1)
+        monkeypatch.setattr(template.os, "listdir", Mock(side_effect=OSError))
+        blocked = Mock(side_effect=AssertionError("unexpected fork"))
+        monkeypatch.setattr(template.os, "fork", blocked)
+
+        assert template._isolated_probe(lambda: 0) is None
+        blocked.assert_not_called()
+
+    def test_reaps_a_verifier_that_ended_before_it_was_stopped(self, monkeypatch):
+        monkeypatch.setattr(template, "_single_threaded", lambda: True)
+        monkeypatch.setattr(template.os, "fork", lambda: 81)
+        monkeypatch.setattr(template.os, "pidfd_open", Mock(side_effect=OSError))
+        monkeypatch.setattr(template.os, "kill", Mock(side_effect=ProcessLookupError))
+        wait = Mock(return_value=(81, 0))
+        monkeypatch.setattr(template.os, "waitpid", wait)
+
+        assert template._isolated_probe(lambda: 0, 1) is None
+        wait.assert_called_once_with(81, 0)
+
     def test_refuses_verification_when_a_native_thread_is_present(self, monkeypatch):
         monkeypatch.setattr(template.threading, "active_count", lambda: 1)
         monkeypatch.setattr(template.os, "listdir", lambda _: ["12", "13"])
