@@ -93,19 +93,19 @@ def destination(request, db_session: Session) -> Iterator[Destination]:
             locator = f"bucket/{key}"
             connection = None
         else:
-            connection = build_storage_connection(
-                db_session,
-                config_json=json.dumps(
-                    {
-                        "provider": "s3_self_hosted",
-                        "bucket": "bucket",
-                        "root": "offsite",
-                        "region": "us-east-1",
-                        "endpoint_url": store.endpoint,
-                        "addressing_style": "path",
-                    }
-                ),
+            connection = build_storage_connection(db_session)
+            connection.config_json = json.dumps(
+                {
+                    "provider": "s3_self_hosted",
+                    "bucket": "bucket",
+                    "root": "offsite",
+                    "region": "us-east-1",
+                    "endpoint_url": store.endpoint,
+                    "addressing_style": "path",
+                }
             )
+            db_session.add(connection)
+            db_session.commit()
             saved = backup_destination.destination_from_connection(connection)
             binding = {
                 "backend": saved.backend.backend_name,
