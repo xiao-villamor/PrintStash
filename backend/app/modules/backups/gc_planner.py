@@ -286,7 +286,7 @@ def _purgeable_collections(
     eligible: list[Collection] = []
     purging: set[int] = set()
     for row in sorted(collections, key=lambda item: item.path.count("/"), reverse=True):
-        collection_id, _ = _trash_snapshot(row)
+        collection_id = stored_id(row)
         blocker = collection_purge_blocker(session, collection_id, purging=purging)
         if blocker is None:
             eligible.append(row)

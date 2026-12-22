@@ -348,14 +348,14 @@ def _merge_sources(
                 update(ArtifactProvenanceLink)
                 .where(col(ArtifactProvenanceLink.capture_id) == row.id)
                 .values(capture_id=duplicate.id)
-                .execution_options(synchronize_session=False, autoflush=False)
+                .execution_options(synchronize_session=False)
             )
             session.delete(row)
     session.exec(
         update(ArtifactProvenanceLink)
         .where(col(ArtifactProvenanceLink.provenance_source_id) == obsolete.id)
         .values(provenance_source_id=target.id)
-        .execution_options(synchronize_session=False, autoflush=False)
+        .execution_options(synchronize_session=False)
     )
     session.flush()
 
