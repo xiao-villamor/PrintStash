@@ -19,7 +19,7 @@ def source_view(m: BackupMeta) -> dict:
         "provider_ref": m.provider_ref,
         "namespace": m.namespace,
         "key": m.path,
-        "prefix": backup_targets._s3_prefix_for_key(m.path),
+        "prefix": backup_targets.s3_key_prefix(m.path),
         "canonical": m.canonical,
         "precedence": m.precedence,
         "operations": backup_operations(m),

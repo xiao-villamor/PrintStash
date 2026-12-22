@@ -15,7 +15,7 @@ from sqlmodel import select
 from app.core.errors import OperationError
 from app.db.models import AuditLog, OwnedStorageObject, StorageObjectState
 from app.modules.backups import backup_destination
-from app.modules.backups.backup import blocked_deletions, receipt_cleanup
+from app.modules.backups.backup import blocked_deletions, targets
 
 BACKENDS = ["backup-s3", "backup-opendal-s3"]
 ARCHIVE = "printstash-backup-20260101-000000-abc123.tar.gz"
@@ -30,12 +30,10 @@ def provider_calls(monkeypatch) -> list[str]:
         def delete_object(self, **kwargs) -> None:
             calls.append(kwargs["VersionId"])
 
-    target = receipt_cleanup.targets._BackupS3Target(
+    target = targets.BackupS3Target(
         client=Client(), bucket="bucket", signature="test", provider_ref="saved-profile"
     )
-    monkeypatch.setattr(
-        receipt_cleanup.targets, "_get_backup_s3_target", lambda: target
-    )
+    monkeypatch.setattr(targets, "configured_s3_target", lambda: target)
     return calls
 
 

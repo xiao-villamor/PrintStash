@@ -29,7 +29,7 @@ class TestArchiveOwnership:
         with pytest.raises(
             contracts.BackupOwnershipError, match="ownership_unverified"
         ):
-            downloads._require_backup_archive_owned(proof.meta)
+            downloads.require_backup_archive_owned(proof.meta)
 
     @pytest.mark.parametrize(
         "response",
@@ -46,7 +46,7 @@ class TestArchiveOwnership:
         with pytest.raises(
             contracts.BackupOwnershipError, match="ownership_unverified"
         ):
-            downloads._require_backup_archive_owned(proof.meta)
+            downloads.require_backup_archive_owned(proof.meta)
 
     def test_remote_head_failure_does_not_authorize_download(self, remote_archive):
         proof = remote_archive()
@@ -56,7 +56,7 @@ class TestArchiveOwnership:
         with pytest.raises(
             contracts.BackupOwnershipError, match="ownership_unverified"
         ):
-            downloads._require_backup_archive_owned(proof.meta)
+            downloads.require_backup_archive_owned(proof.meta)
 
     @pytest.mark.parametrize(
         "case", ["no-target", "foreign-namespace", "outside-prefix"]
@@ -64,13 +64,13 @@ class TestArchiveOwnership:
     def test_rejects_a_changed_destination(self, remote_archive, monkeypatch, case):
         proof = remote_archive()
         if case == "no-target":
-            monkeypatch.setattr(targets, "_get_backup_s3_target", lambda: None)
+            monkeypatch.setattr(targets, "configured_s3_target", lambda: None)
         elif case == "foreign-namespace":
             proof.meta.namespace = "other-bucket/printstash-backups/"
         else:
             proof.meta.path = "unrelated/archive.tar.gz"
         with pytest.raises(contracts.BackupOwnershipError):
-            downloads._require_backup_archive_owned(proof.meta)
+            downloads.require_backup_archive_owned(proof.meta)
 
     def test_snapshot_without_bucket_uses_the_selected_namespace(
         self, remote_archive, monkeypatch
@@ -78,9 +78,9 @@ class TestArchiveOwnership:
         proof = remote_archive()
         proof.head()
         monkeypatch.setattr(
-            targets, "_get_backup_s3_target", lambda: replace(proof.target, bucket="")
+            targets, "configured_s3_target", lambda: replace(proof.target, bucket="")
         )
-        assert downloads._require_backup_archive_owned(proof.meta).id == proof.row_id
+        assert downloads.require_backup_archive_owned(proof.meta).id == proof.row_id
 
 
 class TestVerifiedDownload:
@@ -92,7 +92,7 @@ class TestVerifiedDownload:
         monkeypatch.setitem(_overlay, "storage_min_free_bytes", 10**18)
 
         with pytest.raises(OperationError, match="storage_capacity_exceeded"):
-            downloads._download_backup_to_local(proof.meta)
+            downloads.download_backup_to_local(proof.meta)
 
         assert list(proof.env.backup_dir.glob(".printstash-backup-download-*")) == []
 
@@ -114,7 +114,7 @@ class TestVerifiedDownload:
         if corruption == "changed-after-read":
             proof.head(ETag='"replaced"')
         with pytest.raises(RuntimeError, match="backup_(download|remote)_"):
-            downloads._download_backup_to_local(proof.meta)
+            downloads.download_backup_to_local(proof.meta)
         assert body.closed
         assert list(proof.env.backup_dir.glob(".printstash-backup-download-*")) == []
         assert list((proof.env.backup_dir / ".cloud-cache").iterdir()) == []
@@ -133,10 +133,10 @@ class TestVerifiedDownload:
         proof.head()
         body = proof.get()
         proof.head()
-        cached = downloads._download_backup_to_local(proof.meta)
+        cached = downloads.download_backup_to_local(proof.meta)
         assert body.closed and cached.read_bytes() == proof.payload
         proof.head()
-        assert downloads._download_backup_to_local(proof.meta) == cached
+        assert downloads.download_backup_to_local(proof.meta) == cached
 
     @pytest.mark.parametrize(
         "cache_kind", ["foreign-bytes", "unowned", "wrong-ledger-hash"]
@@ -185,7 +185,7 @@ class TestVerifiedDownload:
             contracts.BackupOwnershipError,
             match="backup_(local_destination_conflict|cache_ownership_unverified|cache_identity_mismatch)",
         ):
-            downloads._download_backup_to_local(proof.meta)
+            downloads.download_backup_to_local(proof.meta)
         assert cached.read_bytes() == payload
 
     def test_missing_local_archive_has_no_remote_fallback(self, remote_archive):
@@ -193,7 +193,7 @@ class TestVerifiedDownload:
         proof.meta.location = "local"
         proof.meta.path = str(proof.env.backup_dir / "missing.tar.gz")
         with pytest.raises(FileNotFoundError):
-            downloads._download_backup_to_local(proof.meta)
+            downloads.download_backup_to_local(proof.meta)
 
 
 class TestAuthoritativeAuditDownload:
@@ -202,12 +202,12 @@ class TestAuthoritativeAuditDownload:
         proof.head()
         proof.get()
         proof.head()
-        cached = downloads._download_backup_to_local(proof.meta)
+        cached = downloads.download_backup_to_local(proof.meta)
         assert cached.read_bytes() == proof.payload
         proof.head()
         corrupted_body = proof.get(payload=b"x" * len(proof.payload))
         with pytest.raises(RuntimeError, match="backup_download_digest_mismatch"):
-            downloads._download_backup_to_local(proof.meta, fresh_remote=True)
+            downloads.download_backup_to_local(proof.meta, fresh_remote=True)
         assert corrupted_body.closed
         assert not cached.exists()
 
@@ -220,6 +220,6 @@ class TestAuthoritativeAuditDownload:
             raise RuntimeError("audit_window_expired")
 
         with pytest.raises(RuntimeError, match="audit_window_expired"):
-            downloads._download_backup_to_local(proof.meta, progress=cancel)
+            downloads.download_backup_to_local(proof.meta, progress=cancel)
         assert body.closed
         assert list(proof.env.backup_dir.glob(".printstash-backup-download-*")) == []

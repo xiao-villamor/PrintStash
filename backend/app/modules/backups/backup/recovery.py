@@ -6,10 +6,10 @@ import json
 import shutil
 from pathlib import Path
 
-import app.modules.backups.backup.restore_journal as _restore_journal_module
 from app.core.config import settings
 from app.core.logging import get_logger
-from app.modules.backups.backup.contracts import RESTORE_STAGING_PREFIX
+from app.modules.backups.backup import restore_journal
+from app.modules.backups.backup.restore_staging import RESTORE_STAGING_PREFIX
 from app.runtime.maintenance import hold_restore_maintenance
 
 logger = get_logger(__name__)
@@ -20,7 +20,7 @@ def _started_journals() -> list[Path]:
     return [
         path
         for path in sorted(settings.backup_dir.glob(".restore-*.journal"))
-        if not _restore_journal_module.journal_never_started(path)
+        if not restore_journal.journal_never_started(path)
     ]
 
 
@@ -51,7 +51,7 @@ def inspect_restore_recovery() -> bool:
     """
     _discard_dead_staging()
     try:
-        _restore_journal_module.discard_unstarted_journals(settings.backup_dir)
+        restore_journal.discard_unstarted_journals(settings.backup_dir)
         journals = _started_journals()
     except OSError:
         # An unreadable backup directory cannot prove that no restore journal
@@ -69,7 +69,7 @@ def inspect_restore_recovery() -> bool:
     unresolved = bool(journals)
     for path in journals:
         try:
-            state = _restore_journal_module._load_restore_journal(path)
+            state = restore_journal.load_restore_journal(path)
         except Exception:
             unresolved = True
             continue
@@ -78,17 +78,7 @@ def inspect_restore_recovery() -> bool:
             # A marker query failure is intentionally indistinguishable from
             # an active marker here: both require administrator recovery.
         if state.database_swap_intent:
-            nonce = state.started.get("operation_nonce")
-            archive_sha = state.started.get("archive_sha256")
-            if not isinstance(nonce, str) or not isinstance(archive_sha, str):
-                # An un-upgraded v1 journal cannot authorise a marker lookup;
-                # leave maintenance active until the normal resume upgrades it.
-                continue
-            _restore_journal_module._active_restore_marker(
-                str(state.started.get("backup_id", "")),
-                operation_nonce=nonce,
-                archive_sha256=archive_sha,
-            )
+            restore_journal.marker_is_active(state)
     if unresolved:
         hold_restore_maintenance()
     return unresolved
@@ -133,7 +123,7 @@ def unresolved_restore_backup_id() -> str | None:
     return backup_id
 
 
-def _restore_journal_pending() -> bool:
+def restore_journal_pending() -> bool:
     """Return whether any restore evidence still requires maintenance.
 
     The sidecar is the durable source of truth for the process gate.  A local

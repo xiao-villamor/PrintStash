@@ -17,7 +17,6 @@ import pytest
 import app.db.models as backup_db_models
 import app.modules.backups.backup.adoption as backup_adoption
 import app.modules.backups.backup.archive_format as backup_archive_format
-import app.modules.backups.backup.caches as backup_caches
 import app.modules.backups.backup.catalogue as backup_catalogue
 import app.modules.backups.backup.contracts as backup_contracts
 import app.modules.backups.backup.creation as backup_creation
@@ -32,6 +31,7 @@ import app.modules.backups.backup.targets as backup_targets
 import app.modules.backups.backup.verification as backup_verification
 import app.runtime.maintenance as backup_maintenance
 from app.core.config import _overlay
+from app.modules.backups.backup import restore_staging as backup_restore_staging
 from app.modules.backups.backup_catalogue import BackupIdentityConflictError
 from tests.integration._backup_harness import BackupEnv, seed_model_with_blob
 
@@ -146,7 +146,7 @@ class TestBackupManifestStream:
     def test_nonmanifest_first_member_is_not_discovered(self) -> None:
         body = _stream_archive("db.sqlite3", b"database")
 
-        assert backup_archive_format._read_manifest_from_stream(body) is None
+        assert backup_archive_format.describe_archive_stream(body) is None
 
     @pytest.mark.parametrize(
         "payload",
@@ -158,7 +158,7 @@ class TestBackupManifestStream:
     def test_malformed_manifest_is_not_discovered(self, payload: bytes) -> None:
         body = _stream_archive("manifest.json", payload)
 
-        assert backup_archive_format._read_manifest_from_stream(body) is None
+        assert backup_archive_format.describe_archive_stream(body) is None
 
     def test_unreadable_journal_directory_keeps_cache_pinned(
         self, monkeypatch: pytest.MonkeyPatch
@@ -168,7 +168,7 @@ class TestBackupManifestStream:
 
         monkeypatch.setattr(Path, "glob", fail_glob)
 
-        assert backup_caches._cache_path_pinned_by_restore_journal("cache") is True
+        assert backup_restore_journal.pins_cache("cache") is True
 
     def test_opendal_webdav_provider_ref_rejects_secret_endpoint_components(
         self,
@@ -412,7 +412,7 @@ class TestRestoreJournalStateMachine:
         monkeypatch.setattr(backup_restore_journal, "get_backend", lambda: backend)
         path = tmp_path / ".restore-provider-bound.journal"
 
-        state = backup_restore_journal._prepare_restore_journal(
+        state = backup_restore_journal.prepare_restore_journal(
             path,
             backup_id="provider-bound",
             archive_sha256="a" * 64,
@@ -459,7 +459,7 @@ class TestRestoreJournalStateMachine:
         with pytest.raises(
             backup_maintenance.RestoreConflictError, match="restore_journal_mismatch"
         ):
-            backup_restore_journal._prepare_restore_journal(
+            backup_restore_journal.prepare_restore_journal(
                 path,
                 backup_id="provider-switch",
                 archive_sha256="a" * 64,
@@ -490,7 +490,7 @@ class TestRestoreJournalStateMachine:
         with pytest.raises(
             backup_maintenance.RestoreConflictError, match="restore_journal_mismatch"
         ):
-            backup_restore_journal._prepare_restore_journal(
+            backup_restore_journal.prepare_restore_journal(
                 path,
                 backup_id="remote-v1",
                 archive_sha256="a" * 64,
@@ -535,7 +535,7 @@ class TestRestoreJournalStateMachine:
         monkeypatch.setitem(_overlay, "backup_dir", tmp_path)
         monkeypatch.setattr(backup_restore_journal, "get_backend", lambda: new_backend)
         monkeypatch.setattr(
-            backup_snapshot, "_require_database_backup_support", lambda **_: None
+            backup_snapshot, "require_database_backup_support", lambda **_: None
         )
         discovered = False
 
@@ -578,7 +578,7 @@ class TestRestoreJournalStateMachine:
         with pytest.raises(
             backup_maintenance.RestoreConflictError, match="restore_journal_invalid"
         ):
-            backup_restore_journal._load_restore_journal(path)
+            backup_restore_journal.load_restore_journal(path)
 
     @pytest.mark.parametrize(
         "field",
@@ -619,7 +619,7 @@ class TestRestoreJournalStateMachine:
         with pytest.raises(
             backup_maintenance.RestoreConflictError, match="restore_journal_invalid"
         ):
-            backup_restore_journal._load_restore_journal(path)
+            backup_restore_journal.load_restore_journal(path)
 
     def test_rejects_blob_lifecycle_after_swap_intent(self, tmp_path: Path) -> None:
         started = {
@@ -651,7 +651,7 @@ class TestRestoreJournalStateMachine:
         with pytest.raises(
             backup_maintenance.RestoreConflictError, match="restore_journal_invalid"
         ):
-            backup_restore_journal._load_restore_journal(path)
+            backup_restore_journal.load_restore_journal(path)
 
     def test_rejects_database_active_without_swap_intent(self, tmp_path: Path) -> None:
         binding = {
@@ -668,7 +668,7 @@ class TestRestoreJournalStateMachine:
         with pytest.raises(
             backup_maintenance.RestoreConflictError, match="restore_journal_invalid"
         ):
-            backup_restore_journal._load_restore_journal(path)
+            backup_restore_journal.load_restore_journal(path)
 
     def test_rejects_duplicate_blob_intent(self, tmp_path: Path) -> None:
         binding = {
@@ -701,7 +701,7 @@ class TestRestoreJournalStateMachine:
         with pytest.raises(
             backup_maintenance.RestoreConflictError, match="restore_journal_invalid"
         ):
-            backup_restore_journal._load_restore_journal(path)
+            backup_restore_journal.load_restore_journal(path)
 
     def test_rejects_database_swap_before_all_blobs_are_published(
         self, tmp_path: Path
@@ -737,7 +737,7 @@ class TestRestoreJournalStateMachine:
         with pytest.raises(
             backup_maintenance.RestoreConflictError, match="restore_journal_invalid"
         ):
-            backup_restore_journal._load_restore_journal(path)
+            backup_restore_journal.load_restore_journal(path)
 
     def test_rejects_blob_transition_after_database_active(
         self, tmp_path: Path
@@ -781,7 +781,7 @@ class TestRestoreJournalStateMachine:
         with pytest.raises(
             backup_maintenance.RestoreConflictError, match="restore_journal_invalid"
         ):
-            backup_restore_journal._load_restore_journal(path)
+            backup_restore_journal.load_restore_journal(path)
 
     def test_rejects_database_swap_until_every_blob_is_published(
         self, tmp_path: Path
@@ -823,7 +823,7 @@ class TestRestoreJournalStateMachine:
         with pytest.raises(
             backup_maintenance.RestoreConflictError, match="restore_journal_invalid"
         ):
-            backup_restore_journal._load_restore_journal(path)
+            backup_restore_journal.load_restore_journal(path)
 
 
 class TestUnsafeMemberName:
@@ -1026,7 +1026,7 @@ class TestRestoreJournalV2:
         with pytest.raises(
             backup_maintenance.RestoreConflictError, match="restore_journal_invalid"
         ):
-            backup_restore_journal._load_restore_journal(path)
+            backup_restore_journal.load_restore_journal(path)
 
     def test_reports_no_recovery_when_journal_directory_is_unreadable(
         self, monkeypatch: pytest.MonkeyPatch
@@ -1093,7 +1093,7 @@ class TestRestoreJournalV2:
         monkeypatch.setitem(_overlay, "backup_dir", tmp_path)
         monkeypatch.setattr(
             backup_restore_journal,
-            "_load_restore_journal",
+            "load_restore_journal",
             lambda _path: SimpleNamespace(
                 started={"backup_id": "legacy-swap"},
                 database_swap_intent=True,
@@ -1189,7 +1189,7 @@ class TestRestoreJournalV2:
             encoding="utf-8",
         )
 
-        state = backup_restore_journal._prepare_restore_journal(  # noqa: SLF001
+        state = backup_restore_journal.prepare_restore_journal(  # noqa: SLF001
             path,
             backup_id="abc",
             archive_sha256="a" * 64,
@@ -1230,7 +1230,7 @@ class TestRestoreJournalV2:
         with pytest.raises(
             backup_maintenance.RestoreConflictError, match="restore_journal_invalid"
         ):
-            backup_restore_journal._load_restore_journal(path)
+            backup_restore_journal.load_restore_journal(path)
 
     def test_projects_v1_upgrade_identity_into_marker_proof(
         self, tmp_path: Path
@@ -1261,7 +1261,7 @@ class TestRestoreJournalV2:
             + "\n",
             encoding="utf-8",
         )
-        state = backup_restore_journal._load_restore_journal(path)
+        state = backup_restore_journal.load_restore_journal(path)
         assert state.started["version"] == 2
         assert state.started["operation_nonce"] == "b" * 64
 
@@ -1310,7 +1310,7 @@ class TestRestoreJournalV2:
             + "\n",
             encoding="utf-8",
         )
-        state = backup_restore_journal._load_restore_journal(path)
+        state = backup_restore_journal.load_restore_journal(path)
         assert state.started["version"] == 2
         assert state.intents == {}
         assert state.published == {}
@@ -1351,7 +1351,7 @@ class TestRestoreJournalV2:
             "get_backend",
             lambda: SimpleNamespace(backend_name="local"),
         )
-        blob = backup_contracts._StagedBlob(
+        blob = backup_restore_staging.StagedBlob(
             key=key,
             path=tmp_path / "blob.stl",
             size=3,
@@ -1359,7 +1359,7 @@ class TestRestoreJournalV2:
             namespace="local",
         )
 
-        state = backup_restore_journal._prepare_restore_journal(
+        state = backup_restore_journal.prepare_restore_journal(
             path,
             backup_id="prepare-v1",
             archive_sha256=archive_hash,
@@ -1421,7 +1421,7 @@ class TestRestoreJournalV2:
             encoding="utf-8",
         )
 
-        state = backup_restore_journal._load_restore_journal(path)
+        state = backup_restore_journal.load_restore_journal(path)
 
         assert set(state.intents) == {"models/blob.stl"}
         assert (
@@ -1490,7 +1490,7 @@ class TestRestoreJournalV2:
 
         monkeypatch.setattr(Path, "glob", fail_glob)
 
-        assert backup_recovery._restore_journal_pending() is True
+        assert backup_recovery.restore_journal_pending() is True
 
     def test_rejects_an_unbalanced_mutating_operation(self) -> None:
         backup_maintenance._active_mutations = 0
@@ -1528,7 +1528,7 @@ class TestRestoreJournalV2:
 
 class TestBackupStorageHelpers:
     def test_backup_s3_target_repr_does_not_expose_credentials(self) -> None:
-        target = backup_targets._BackupS3Target(
+        target = backup_targets.BackupS3Target(
             client=object(),
             bucket="backup-bucket",
             signature="fingerprint",
@@ -1540,7 +1540,7 @@ class TestBackupStorageHelpers:
         assert "secret-key" not in rendered
 
     def test_s3_archive_download_requires_an_immutable_identity(self) -> None:
-        target = backup_targets._BackupS3Target(
+        target = backup_targets.BackupS3Target(
             client=object(),
             bucket="backup-bucket",
             signature="fingerprint",
@@ -1565,7 +1565,7 @@ class TestBackupStorageHelpers:
                 calls.append(kwargs)
                 return {"Body": body, "ETag": '"etag"'}
 
-        target = backup_targets._BackupS3Target(
+        target = backup_targets.BackupS3Target(
             client=Store(),
             bucket="backup-bucket",
             signature="fingerprint",
@@ -1596,7 +1596,7 @@ class TestBackupStorageHelpers:
     def test_unconfigured_remote_provider_has_no_adoption_candidates(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        monkeypatch.setattr(backup_targets, "_get_backup_s3_target", lambda: None)
+        monkeypatch.setattr(backup_targets, "configured_s3_target", lambda: None)
 
         assert backup_adoption.discover_unowned_s3_backups() == []
 
@@ -1620,10 +1620,10 @@ class TestBackupStorageHelpers:
             path="printstash-backups/remote.tar.gz",
             location="s3",
         )
-        monkeypatch.setattr(backup_targets, "_get_backup_s3_target", lambda: None)
+        monkeypatch.setattr(backup_targets, "configured_s3_target", lambda: None)
 
         with pytest.raises(RuntimeError, match="no S3 client"):
-            backup_downloads._download_backup_to_local(meta)
+            backup_downloads.download_backup_to_local(meta)
 
     def test_unknown_source_reference_never_falls_back_to_a_sibling(
         self, monkeypatch: pytest.MonkeyPatch
@@ -1654,7 +1654,7 @@ class TestBackupStorageHelpers:
             backup_contracts.DatabaseBackupNotSupportedError,
             match="database_backup_not_supported",
         ):
-            backup_snapshot._require_database_backup_support()
+            backup_snapshot.require_database_backup_support()
 
     def test_returns_none_when_cloud_backups_are_not_configured(
         self, monkeypatch: pytest.MonkeyPatch
@@ -1678,9 +1678,9 @@ class TestBackupStorageHelpers:
         )
         monkeypatch.setattr(backup_targets, "_backup_s3", None)
         monkeypatch.setattr(backup_targets, "_backup_s3_target", None)
-        first = backup_targets._get_backup_s3_target()
+        first = backup_targets.configured_s3_target()
         monkeypatch.setitem(_overlay, "backup_s3_bucket", "second-bucket")
-        second = backup_targets._get_backup_s3_target()
+        second = backup_targets.configured_s3_target()
 
         assert first is not None and second is not None
         assert first.bucket == "first-bucket"
@@ -1723,9 +1723,9 @@ class TestBackupStorageHelpers:
         for name, value in baseline.items():
             monkeypatch.setitem(_overlay, name, value)
 
-        first_target = backup_targets._get_backup_s3_target()
+        first_target = backup_targets.configured_s3_target()
         monkeypatch.setitem(_overlay, field, second)
-        second_target = backup_targets._get_backup_s3_target()
+        second_target = backup_targets.configured_s3_target()
 
         assert first_target is not None and second_target is not None
         assert first_target.client is not second_target.client
@@ -1756,10 +1756,10 @@ class TestBackupStorageHelpers:
         }.items():
             monkeypatch.setitem(_overlay, name, value)
 
-        first = backup_targets._get_backup_s3_target()
+        first = backup_targets.configured_s3_target()
         monkeypatch.setitem(_overlay, "backup_s3_access_key", "")
         monkeypatch.setitem(_overlay, "backup_s3_secret_key", "")
-        second = backup_targets._get_backup_s3_target()
+        second = backup_targets.configured_s3_target()
 
         assert first is not None and second is not None
         assert first.client is not second.client
@@ -1786,9 +1786,9 @@ class TestBackupStorageHelpers:
         monkeypatch.setattr(backup_targets, "_backup_s3_last_signature", None)
         monkeypatch.setitem(_overlay, "backup_s3_bucket", "target-bucket")
 
-        assert backup_targets._get_backup_s3_target() is None
+        assert backup_targets.configured_s3_target() is None
         monkeypatch.setitem(_overlay, "backup_s3_bucket", "repaired-bucket")
-        repaired = backup_targets._get_backup_s3_target()
+        repaired = backup_targets.configured_s3_target()
 
         assert repaired is not None
         assert attempts == 2
@@ -1856,7 +1856,7 @@ class TestBackupStorageHelpers:
                 calls.append(kwargs)
                 return {"ContentLength": 1, "ETag": '"etag"'}
 
-        target = backup_targets._BackupS3Target(
+        target = backup_targets.BackupS3Target(
             client=Store(),
             bucket="bucket-a",
             signature="a",
@@ -1872,7 +1872,7 @@ class TestBackupStorageHelpers:
         )
         monkeypatch.setitem(_overlay, "backup_s3_bucket", "bucket-b")
 
-        backup_targets._s3_head_owned(target, row)
+        target.head_owned(row)
 
         assert calls == [{"Bucket": "bucket-a", "Key": row.key, "IfMatch": '"etag"'}]
 
@@ -1972,15 +1972,13 @@ class TestListS3BackupsSafety:
     ) -> None:
         key = "nexus3d-backups/archive-legacy.tar.gz"
         store = self._Store(key)
-        target = backup_targets._BackupS3Target(
+        target = backup_targets.BackupS3Target(
             client=store,
             bucket="archive-bucket",
             signature="target",
         )
-        monkeypatch.setattr(backup_targets, "_get_backup_s3_target", lambda: target)
-        monkeypatch.setattr(
-            backup_catalogue, "_backup_ownership_rows", lambda **_kwargs: []
-        )
+        monkeypatch.setattr(backup_targets, "configured_s3_target", lambda: target)
+        monkeypatch.setattr(backup_catalogue, "s3_ownership_rows", lambda **_kwargs: [])
 
         assert backup_catalogue._list_s3_backups() == []
         assert store.head_calls == 0
@@ -1990,7 +1988,7 @@ class TestListS3BackupsSafety:
     ) -> None:
         key = "printstash-backups/archive-legacy.tar.gz"
         store = self._Store(key)
-        target = backup_targets._BackupS3Target(
+        target = backup_targets.BackupS3Target(
             client=store,
             bucket="archive-bucket",
             signature="target",
@@ -2004,9 +2002,9 @@ class TestListS3BackupsSafety:
             size_bytes=1,
             sha256="a" * 64,
         )
-        monkeypatch.setattr(backup_targets, "_get_backup_s3_target", lambda: target)
+        monkeypatch.setattr(backup_targets, "configured_s3_target", lambda: target)
         monkeypatch.setattr(
-            backup_catalogue, "_backup_ownership_rows", lambda **_kwargs: [row]
+            backup_catalogue, "s3_ownership_rows", lambda **_kwargs: [row]
         )
 
         assert backup_catalogue._list_s3_backups() == []
@@ -2027,7 +2025,7 @@ class TestListS3BackupsSafety:
     ) -> None:
         key = "printstash-backups/archive-legacy.tar.gz"
         store = self._Store(key, head_overrides)
-        target = backup_targets._BackupS3Target(
+        target = backup_targets.BackupS3Target(
             client=store,
             bucket="archive-bucket",
             signature="target",
@@ -2043,9 +2041,9 @@ class TestListS3BackupsSafety:
             sha256="a" * 64,
             etag='"etag"',
         )
-        monkeypatch.setattr(backup_targets, "_get_backup_s3_target", lambda: target)
+        monkeypatch.setattr(backup_targets, "configured_s3_target", lambda: target)
         monkeypatch.setattr(
-            backup_catalogue, "_backup_ownership_rows", lambda **_kwargs: [row]
+            backup_catalogue, "s3_ownership_rows", lambda **_kwargs: [row]
         )
 
         assert backup_catalogue._list_s3_backups() == []
@@ -2153,7 +2151,7 @@ class TestListBackupsSafety:
         )
 
         with pytest.raises(FileNotFoundError):
-            with backup_snapshot._sqlite_snapshot_file():
+            with backup_snapshot.sqlite_snapshot_file():
                 pass
 
     def test_rejects_a_snapshot_with_a_failed_integrity_check(
@@ -2180,7 +2178,7 @@ class TestListBackupsSafety:
         )
 
         with pytest.raises(RuntimeError, match="integrity_check_failed"):
-            backup_snapshot._validate_sqlite_snapshot(tmp_path / "snapshot.sqlite")
+            backup_snapshot.validate_sqlite_snapshot(tmp_path / "snapshot.sqlite")
 
     def test_restores_database_bytes_through_a_temporary_snapshot(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -2196,7 +2194,7 @@ class TestListBackupsSafety:
             assert path.read_bytes() == b"snapshot-bytes"
 
         monkeypatch.setattr(
-            backup_snapshot, "_restore_database_from_path", capture_snapshot
+            backup_snapshot, "restore_database_from_path", capture_snapshot
         )
 
         backup_snapshot._restore_database(b"snapshot-bytes")
@@ -2286,7 +2284,7 @@ class TestListBackupsSafety:
         with pytest.raises(
             backup_maintenance.RestoreConflictError, match="restore_journal_invalid"
         ):
-            backup_restore_journal._load_restore_journal(path)
+            backup_restore_journal.load_restore_journal(path)
 
     def test_rejects_a_v2_journal_with_an_invalid_nonce(self, tmp_path: Path) -> None:
         path = tmp_path / ".restore-invalid-nonce.journal"
@@ -2306,7 +2304,7 @@ class TestListBackupsSafety:
         with pytest.raises(
             backup_maintenance.RestoreConflictError, match="restore_journal_invalid"
         ):
-            backup_restore_journal._load_restore_journal(path)
+            backup_restore_journal.load_restore_journal(path)
 
     def test_rejects_a_duplicate_database_swap_event(self, tmp_path: Path) -> None:
         path = tmp_path / ".restore-duplicate-swap.journal"
@@ -2328,7 +2326,7 @@ class TestListBackupsSafety:
         with pytest.raises(
             backup_maintenance.RestoreConflictError, match="restore_journal_invalid"
         ):
-            backup_restore_journal._load_restore_journal(path)
+            backup_restore_journal.load_restore_journal(path)
 
     def test_accepts_a_terminal_complete_journal_with_identity(
         self, tmp_path: Path
@@ -2373,7 +2371,7 @@ class TestListBackupsSafety:
             + "\n"
         )
 
-        state = backup_restore_journal._load_restore_journal(path)
+        state = backup_restore_journal.load_restore_journal(path)
         assert state.started["backup_id"] == "complete"
 
     def test_rejects_events_after_terminal_complete(self, tmp_path: Path) -> None:
@@ -2400,13 +2398,13 @@ class TestListBackupsSafety:
         with pytest.raises(
             backup_maintenance.RestoreConflictError, match="restore_journal_invalid"
         ):
-            backup_restore_journal._load_restore_journal(path)
+            backup_restore_journal.load_restore_journal(path)
 
     def test_removes_a_completed_journal_file(self, tmp_path: Path) -> None:
         path = tmp_path / ".restore-cleanup.journal"
         path.write_text("complete\n")
 
-        backup_restore_journal._remove_restore_journal(path)
+        backup_restore_journal.remove_restore_journal(path)
 
         assert not path.exists()
 

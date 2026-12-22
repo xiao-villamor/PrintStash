@@ -413,7 +413,7 @@ class TestBlockedBackupDeletion:
                     "backup_s3_secret_key": "test-secret",
                 }
             )
-            target = targets._get_backup_s3_target()
+            target = targets.configured_s3_target()
             assert target is not None
             intent = build_blocked_backup_deletion(
                 e2e_db, provider_ref=target.provider_ref, version_id="old"

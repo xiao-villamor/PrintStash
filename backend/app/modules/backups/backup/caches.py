@@ -7,7 +7,6 @@ from pathlib import Path
 
 from sqlmodel import select
 
-import app.modules.backups.backup.restore_journal as _restore_journal_module
 from app.core.config import settings
 from app.core.logging import get_logger
 from app.core.time import utcnow
@@ -16,6 +15,7 @@ from app.db.models import (
     StorageObjectState,
 )
 from app.db.session import get_session_factory
+from app.modules.backups.backup import restore_journal
 from app.modules.storage.storage_backend.local import LocalStorageBackend
 from app.modules.storage.storage_ownership import (
     complete_publication,
@@ -24,7 +24,6 @@ from app.modules.storage.storage_ownership import (
     settle_observed_publication,
 )
 from app.modules.storage.storage_publication import PublicationReservation
-from app.runtime.maintenance import RestoreConflictError
 
 logger = get_logger(__name__)
 
@@ -32,27 +31,6 @@ logger = get_logger(__name__)
 # Once it is no longer referenced by a valid restore journal, retain it only
 # for a bounded recovery window before reclaiming the rebuildable derivative.
 _BACKUP_CACHE_STALE_AFTER_S = 24 * 60 * 60
-
-
-def _cache_path_pinned_by_restore_journal(path: str) -> bool:
-    """Return whether an unresolved restore names this exact cache locator."""
-    try:
-        journals = settings.backup_dir.glob(".restore-*.journal")
-        for journal in journals:
-            try:
-                state = _restore_journal_module._load_restore_journal(journal)
-            except RestoreConflictError:
-                # Arbitrary or malformed text is not ownership evidence for a
-                # cache.  It may keep restore maintenance fail-closed, but it
-                # must not pin an unrelated derivative forever.
-                continue
-            if str(path) in state.cache_paths:
-                return True
-        return False
-    except OSError:
-        # An unreadable journal directory is already fail-closed for restore;
-        # retaining the cache is the safe choice for reconciliation as well.
-        return True
 
 
 def reconcile_backup_caches(limit: int = 100) -> int:
@@ -97,7 +75,7 @@ def reconcile_backup_caches(limit: int = 100) -> int:
                 )
                 session.commit()
 
-            if _cache_path_pinned_by_restore_journal(row.key):
+            if restore_journal.pins_cache(row.key):
                 continue
             path = Path(row.key).resolve(strict=False)
             cache_root = (settings.backup_dir / ".cloud-cache").resolve(strict=False)
@@ -159,7 +137,7 @@ def reconcile_backup_caches(limit: int = 100) -> int:
     return reconciled
 
 
-def _cache_ownership_for_path(path: Path) -> OwnedStorageObject | None:
+def cache_ownership_for_path(path: Path) -> OwnedStorageObject | None:
     """Load the exact committed/pending receipt for one cache path."""
     backend = LocalStorageBackend()
     namespace = backend.namespace_for(str(path))
@@ -188,7 +166,7 @@ def cleanup_backup_cache(path: Path) -> None:
     candidate = path.resolve(strict=False)
     if candidate.parent != cache_root or not candidate.name:
         return
-    if _cache_path_pinned_by_restore_journal(str(candidate)):
+    if restore_journal.pins_cache(str(candidate)):
         return
     with get_session_factory().session() as session:
         delete_owned_key(session, LocalStorageBackend(), str(candidate))

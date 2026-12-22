@@ -563,9 +563,9 @@ class TestVerifiedOpenDalDownload:
         from app.modules.backups.backup import downloads
 
         meta, _, _, payload = owned_opendal_archive
-        cached = downloads._download_backup_to_local(meta)
+        cached = downloads.download_backup_to_local(meta)
         assert cached.read_bytes() == payload
-        assert downloads._download_backup_to_local(meta) == cached
+        assert downloads.download_backup_to_local(meta) == cached
 
     @pytest.mark.parametrize(
         "case", ["different-bytes", "unowned", "wrong-ledger-hash"]
@@ -616,7 +616,7 @@ class TestVerifiedOpenDalDownload:
         else:
             path.write_bytes(content)
         with pytest.raises(BackupOwnershipError):
-            downloads._download_backup_to_local(meta)
+            downloads.download_backup_to_local(meta)
         assert path.read_bytes() == content
 
     @pytest.mark.parametrize(
@@ -653,7 +653,7 @@ class TestVerifiedOpenDalDownload:
         with pytest.raises(
             (BackupOwnershipError, backup_destination.BackupDestinationError, OSError)
         ):
-            downloads._download_backup_to_local(meta)
+            downloads.download_backup_to_local(meta)
         assert list(backup_env.backup_dir.glob(".printstash-backup-download-*")) == []
         with backup_env.new_session() as session:
             assert (

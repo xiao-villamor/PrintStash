@@ -13,7 +13,7 @@ from sqlmodel import Session, select
 from app.core.time import utcnow
 from app.db.models import StorageDeleteIntent
 from app.modules.backups import backup_destination
-from app.modules.backups.backup import receipt_cleanup
+from app.modules.backups.backup import receipt_cleanup, targets
 from app.modules.backups.backup_destination import RemoteBackupDestination
 from app.modules.backups.gc_planner import run_scheduled_gc
 from app.modules.storage.remote_io import RemoteIO
@@ -46,10 +46,10 @@ class TestReclaimReceipt:
 
         store = Store()
         monkeypatch.setattr(
-            receipt_cleanup.targets,
-            "_get_backup_s3_target",
-            lambda: SimpleNamespace(
-                client=store, bucket="bucket", provider_ref="profile"
+            targets,
+            "configured_s3_target",
+            lambda: targets.BackupS3Target(
+                client=store, bucket="bucket", signature="test", provider_ref="profile"
             ),
         )
         receipt = CreationReceipt(
@@ -83,10 +83,10 @@ class TestReclaimReceipt:
 
         store = Store()
         monkeypatch.setattr(
-            receipt_cleanup.targets,
-            "_get_backup_s3_target",
-            lambda: SimpleNamespace(
-                client=store, bucket="bucket", provider_ref="profile"
+            targets,
+            "configured_s3_target",
+            lambda: targets.BackupS3Target(
+                client=store, bucket="bucket", signature="test", provider_ref="profile"
             ),
         )
         receipt = CreationReceipt(
@@ -124,15 +124,13 @@ def backup_s3_stub(monkeypatch):
         aws_access_key_id="test-key",
         aws_secret_access_key="test-secret",
     )
-    target = receipt_cleanup.targets._BackupS3Target(
+    target = targets.BackupS3Target(
         client=client,
         bucket="bucket",
         signature="test",
         provider_ref="saved-profile",
     )
-    monkeypatch.setattr(
-        receipt_cleanup.targets, "_get_backup_s3_target", lambda: target
-    )
+    monkeypatch.setattr(targets, "configured_s3_target", lambda: target)
     with Stubber(client) as stub:
         yield stub
         stub.assert_no_pending_responses()
@@ -143,9 +141,7 @@ class TestReclaimReceiptProviderSafety:
     def test_preserves_receipt_when_s3_provider_is_unavailable(
         self, monkeypatch, versioned_receipt
     ):
-        monkeypatch.setattr(
-            receipt_cleanup.targets, "_get_backup_s3_target", lambda: None
-        )
+        monkeypatch.setattr(targets, "configured_s3_target", lambda: None)
 
         with pytest.raises(RuntimeError, match="backup_delete_provider_unavailable"):
             receipt_cleanup.reclaim_receipt(versioned_receipt)
@@ -184,15 +180,13 @@ class TestReclaimReceiptProviderSafety:
                 del self.versions[kwargs["VersionId"]]
 
         store = Store()
-        target = receipt_cleanup.targets._BackupS3Target(
+        target = targets.BackupS3Target(
             client=store,
             bucket="",
             signature="test",
             provider_ref="saved-profile",
         )
-        monkeypatch.setattr(
-            receipt_cleanup.targets, "_get_backup_s3_target", lambda: target
-        )
+        monkeypatch.setattr(targets, "configured_s3_target", lambda: target)
 
         assert (
             receipt_cleanup.reclaim_receipt(versioned_receipt)
@@ -485,9 +479,7 @@ class TestScheduledReceiptCleanup:
     def test_keeps_the_authorization_while_the_provider_is_unconfigured(
         self, db_session, monkeypatch, versioned_receipt, authorize_deletion
     ):
-        monkeypatch.setattr(
-            receipt_cleanup.targets, "_get_backup_s3_target", lambda: None
-        )
+        monkeypatch.setattr(targets, "configured_s3_target", lambda: None)
         authorize_deletion(versioned_receipt)
 
         run_scheduled_gc()

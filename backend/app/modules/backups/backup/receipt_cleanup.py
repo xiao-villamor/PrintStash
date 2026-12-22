@@ -44,12 +44,10 @@ def can_reclaim_receipt(receipt: CreationReceipt) -> bool:
     if receipt.backend != "backup-s3":
         destination = _destination(receipt)
         return destination is not None and destination.can_delete_receipt(receipt)
-    target = targets._get_backup_s3_target()
-    prefix = targets._s3_prefix_for_key(receipt.key)
+    target = targets.configured_s3_target()
     return (
         target is not None
-        and prefix is not None
-        and receipt.namespace == f"{target.bucket}/{prefix}"
+        and receipt.namespace == target.namespace_for(receipt.key)
         and receipt.provider_ref == target.provider_ref
         and receipt.version_id not in (None, "", "null")
     )
@@ -57,7 +55,7 @@ def can_reclaim_receipt(receipt: CreationReceipt) -> bool:
 
 def reclaim_receipt(receipt: CreationReceipt) -> ReceiptReclaimResult:
     if receipt.backend == "backup-s3":
-        target = targets._get_backup_s3_target()
+        target = targets.configured_s3_target()
         if target is None:
             raise RuntimeError("backup_delete_provider_unavailable")
         bucket = receipt.namespace.split("/", 1)[0]

@@ -167,7 +167,7 @@ class TestVerifyBackup:
         def refuse(_meta, **_options):
             raise failure
 
-        monkeypatch.setattr(backup_downloads, "_download_backup_to_local", refuse)
+        monkeypatch.setattr(backup_downloads, "download_backup_to_local", refuse)
 
         with pytest.raises(OperationError) as refused:
             verify_backup(stored.id)
@@ -262,7 +262,7 @@ class TestVerifyBackupOwnership:
         def broken(_meta):
             raise RuntimeError("programming error")
 
-        monkeypatch.setattr(backup_downloads, "_download_backup_to_local", broken)
+        monkeypatch.setattr(backup_downloads, "download_backup_to_local", broken)
 
         with pytest.raises(RuntimeError, match="^programming error$"):
             verify_backup_ownership(proof.row_id)

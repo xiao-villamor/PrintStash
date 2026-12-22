@@ -11,10 +11,6 @@ from pathlib import Path
 
 from sqlmodel import select
 
-import app.modules.backups.backup.caches as _caches_module
-import app.modules.backups.backup.snapshot as _snapshot_module
-import app.modules.backups.backup.targets as _targets_module
-import app.modules.backups.backup_destination as _backup_destination_module
 from app.core.config import settings
 from app.core.logging import get_logger
 from app.db.models import (
@@ -22,6 +18,8 @@ from app.db.models import (
     StorageObjectState,
 )
 from app.db.session import get_session_factory
+from app.modules.backups import backup_destination
+from app.modules.backups.backup import archive_format, caches, targets
 from app.modules.storage.storage_backend.contracts import CreationReceipt
 from app.modules.storage.storage_backend.local import LocalStorageBackend
 from app.modules.storage.storage_ownership import (
@@ -48,7 +46,7 @@ def reconcile_backup_publications(
     # Cache projections have a separate lifecycle from remote backup
     # publications.  Reconcile them before touching backup rows so an absent
     # cloud target can never make a cache row look like a root backup.
-    _caches_module.reconcile_backup_caches(limit=limit)
+    caches.reconcile_backup_caches(limit=limit)
     reconciled = 0
     with get_session_factory().session() as session:
         statement = select(OwnedStorageObject).where(
@@ -60,7 +58,7 @@ def reconcile_backup_publications(
         pending = session.exec(
             statement.order_by(OwnedStorageObject.id.asc()).limit(limit)
         ).all()
-        target = _targets_module._get_backup_s3_target()
+        target = targets.configured_s3_target()
         s3 = target.client if target else None
         bucket = target.bucket if target else ""
         for row in pending:
@@ -157,7 +155,7 @@ def reconcile_backup_publications(
                             body.close()
                         if digest.hexdigest() != row.sha256:
                             raise RuntimeError("backup_publication_digest_mismatch")
-                        _snapshot_module._validate_archive_payload(candidate)
+                        archive_format.validate_archive_payload(candidate)
                     finally:
                         candidate.unlink(missing_ok=True)
                     confirm_kwargs: dict[str, str] = {
@@ -189,9 +187,7 @@ def reconcile_backup_publications(
                         ),
                     )
                 elif row.backend.startswith("backup-opendal-"):
-                    destination = _backup_destination_module.destination_for_ownership(
-                        row
-                    )
+                    destination = backup_destination.destination_for_ownership(row)
                     if destination is None:
                         settle(
                             StorageObjectState.PENDING,
@@ -229,7 +225,7 @@ def reconcile_backup_publications(
                         committed.etag = info.etag
                         committed.version_id = info.version_id
                         destination.download_owned(committed, candidate)
-                        _snapshot_module._validate_archive_payload(candidate)
+                        archive_format.validate_archive_payload(candidate)
                     finally:
                         candidate.unlink(missing_ok=True)
                     receipt = CreationReceipt(

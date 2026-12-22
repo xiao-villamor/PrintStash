@@ -48,7 +48,7 @@ class Destination:
             _overlay.update(
                 {"backup_s3_endpoint_url": endpoint, "backup_s3_region": "auto"}
             )
-            target = targets._get_backup_s3_target()
+            target = targets.configured_s3_target()
             assert target is not None
             _overlay.update(saved)
             return {**self.binding, "provider_ref": target.provider_ref}
@@ -141,9 +141,9 @@ def destination(request, db_session: Session) -> Iterator[Destination]:
                     "backup_s3_secret_key": "test-secret",
                 }
             )
-            target = targets._get_backup_s3_target()
+            target = targets.configured_s3_target()
             assert target is not None
-            key = targets._backup_s3_key(ARCHIVE)
+            key = targets.s3_key(ARCHIVE)
             binding = {
                 "backend": "backup-s3",
                 "namespace": "bucket/printstash-backups/",

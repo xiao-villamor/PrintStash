@@ -439,7 +439,7 @@ class TestVersionedBackupRetirement:
         store = Store()
         monkeypatch.setattr(
             targets,
-            "_get_backup_s3_target",
+            "configured_s3_target",
             lambda: SimpleNamespace(
                 client=store, bucket="bucket", provider_ref="profile"
             ),
@@ -509,7 +509,7 @@ class TestVersionedBackupRetirement:
 
         monkeypatch.setattr(
             targets,
-            "_get_backup_s3_target",
+            "configured_s3_target",
             lambda: SimpleNamespace(
                 client=Store(), bucket="bucket", provider_ref="profile"
             ),

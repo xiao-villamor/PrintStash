@@ -29,7 +29,7 @@ class TestBackupS3:
         meta = backup_creation.create_backup()
 
         s3 = backup_targets._get_backup_s3()
-        key = backup_targets._backup_s3_key(Path(meta.path).name)
+        key = backup_targets.s3_key(Path(meta.path).name)
         head = s3.head_object(Bucket=backup_targets.settings.backup_s3_bucket, Key=key)
         assert head["ContentLength"] == meta.size_bytes
 
@@ -92,7 +92,7 @@ class TestBackupS3:
             VersioningConfiguration={"Status": "Enabled"},
         )
         meta = backup_creation.create_backup()
-        key = backup_targets._backup_s3_key(Path(meta.path).name)
+        key = backup_targets.s3_key(Path(meta.path).name)
         published = s3.head_object(
             Bucket=backup_targets.settings.backup_s3_bucket, Key=key
         )
@@ -128,7 +128,7 @@ class TestBackupS3:
         meta = backup_creation.create_backup()
         s3 = backup_targets._get_backup_s3()
         bucket = backup_targets.settings.backup_s3_bucket
-        key = backup_targets._backup_s3_key(Path(meta.path).name)
+        key = backup_targets.s3_key(Path(meta.path).name)
         Path(meta.path).unlink()
         remote = backup_catalogue.get_backup(meta.id)
         assert remote is not None

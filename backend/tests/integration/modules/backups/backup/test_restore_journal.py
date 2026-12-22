@@ -501,7 +501,7 @@ class TestAppendRestoreJournal:
             raise KeyboardInterrupt
 
         with monkeypatch.context() as dying:
-            dying.setattr(snapshot, "_restore_database_from_path", die)
+            dying.setattr(snapshot, "restore_database_from_path", die)
             with pytest.raises(KeyboardInterrupt):
                 restore.restore_backup(backup_id)
         journal = backup_env.backup_dir / f".restore-{backup_id}.journal"

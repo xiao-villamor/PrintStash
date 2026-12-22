@@ -386,7 +386,7 @@ class TestApproveGcPlan:
         )
         assert active.capabilities.tier is StorageTier.VERIFIED
         monkeypatch.setattr(gc_planner, "get_backend", lambda: active)
-        target = backup_targets._BackupS3Target(
+        target = backup_targets.BackupS3Target(
             None,
             backup_bucket,
             "signature",
@@ -415,7 +415,7 @@ class TestApproveGcPlan:
             source_ref="backup-profile-source",
             namespace="backup-prefix",
         )
-        monkeypatch.setattr(backup_targets, "_get_backup_s3_target", lambda: target)
+        monkeypatch.setattr(backup_targets, "configured_s3_target", lambda: target)
         monkeypatch.setattr(backup_catalogue, "list_backup_sources", lambda: [meta])
         monkeypatch.setattr(
             backup_verification,
@@ -460,11 +460,11 @@ class TestApproveGcPlan:
             backup_catalogue, "list_backup_sources", lambda: [candidate]
         )
         target = (
-            backup_targets._BackupS3Target(None, "backups", "signature", "2" * 64)
+            backup_targets.BackupS3Target(None, "backups", "signature", "2" * 64)
             if configured
             else None
         )
-        monkeypatch.setattr(backup_targets, "_get_backup_s3_target", lambda: target)
+        monkeypatch.setattr(backup_targets, "configured_s3_target", lambda: target)
         monkeypatch.setattr(
             backup_verification,
             "verify_backup",
@@ -530,8 +530,8 @@ class TestApproveGcPlan:
         monkeypatch.setattr(backup_catalogue, "list_backup_sources", lambda: candidates)
         monkeypatch.setattr(
             backup_targets,
-            "_get_backup_s3_target",
-            lambda: backup_targets._BackupS3Target(
+            "configured_s3_target",
+            lambda: backup_targets.BackupS3Target(
                 None, "backups", "signature", valid_ref, ""
             ),
         )
@@ -624,8 +624,8 @@ class TestApproveGcPlan:
         monkeypatch.setattr(backup_catalogue, "list_backup_sources", lambda: candidates)
         monkeypatch.setattr(
             backup_targets,
-            "_get_backup_s3_target",
-            lambda: backup_targets._BackupS3Target(
+            "configured_s3_target",
+            lambda: backup_targets.BackupS3Target(
                 None, "backups", "signature", "2" * 64, ""
             ),
         )
@@ -850,7 +850,7 @@ class TestFinalizeGcPlan:
     ) -> None:
         admin = build_user(db_session, "gc-domain-admin", superuser=True)
         candidate = _expired_model(db_session, f"gc-domain-{mutation}")
-        target = backup_targets._BackupS3Target(
+        target = backup_targets.BackupS3Target(
             None, "backups", "signature", "e" * 64, "https://offsite.example.test"
         )
         assert target.storage_target is not None
@@ -874,7 +874,7 @@ class TestFinalizeGcPlan:
         verification = backup_contracts.BackupVerification(
             "backup", True, True, "3", 1, []
         )
-        monkeypatch.setattr(backup_targets, "_get_backup_s3_target", lambda: target)
+        monkeypatch.setattr(backup_targets, "configured_s3_target", lambda: target)
         monkeypatch.setattr(backup_catalogue, "list_backup_sources", lambda: [meta])
         monkeypatch.setattr(
             backup_verification, "verify_backup", lambda *_args, **_kwargs: verification
@@ -1217,8 +1217,8 @@ class TestBackupReverification:
         monkeypatch.setattr(backup_catalogue, "list_backup_sources", lambda: [meta])
         monkeypatch.setattr(
             backup_targets,
-            "_get_backup_s3_target",
-            lambda: backup_targets._BackupS3Target(
+            "configured_s3_target",
+            lambda: backup_targets.BackupS3Target(
                 None, "backups", "signature", "e" * 64, ""
             ),
         )

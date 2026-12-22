@@ -8,17 +8,11 @@ import secrets
 import shutil
 import tarfile
 import tempfile
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import BinaryIO
 
 from sqlmodel import select
 
-import app.modules.backups.backup.archive_format as _archive_format_module
-import app.modules.backups.backup.catalogue as _catalogue_module
-import app.modules.backups.backup.contracts as _contracts_module
-import app.modules.backups.backup.targets as _targets_module
-import app.modules.backups.backup.verification as _verification_module
-import app.modules.backups.backup_destination as _backup_destination_module
 from app.core.config import settings
 from app.core.errors import ErrorKind, OperationError
 from app.core.logging import get_logger
@@ -28,6 +22,14 @@ from app.db.models import (
 )
 from app.db.session import get_session_factory
 from app.modules.administration import audit
+from app.modules.backups import backup_destination
+from app.modules.backups.backup import archive_format, catalogue, targets, verification
+from app.modules.backups.backup.archive_names import (
+    backup_id_from_archive_name,
+    has_archive_prefix,
+    is_archive_name,
+)
+from app.modules.backups.backup.contracts import BackupMeta, BackupOwnershipError
 from app.modules.storage import storage
 from app.modules.storage.capacity import CapacityManager, CapacityResource
 from app.modules.storage.storage_backend.contracts import CreationReceipt
@@ -43,7 +45,7 @@ from app.runtime.maintenance import exclusive_backup_operation
 logger = get_logger(__name__)
 
 
-def _validate_archive_for_adoption(archive_path: Path) -> _contracts_module.BackupMeta:
+def _validate_archive_for_adoption(archive_path: Path) -> BackupMeta:
     """Admit an archive this installation does not own yet.
 
     Legacy archives are intentionally not auto-adopted during listing: an
@@ -54,8 +56,8 @@ def _validate_archive_for_adoption(archive_path: Path) -> _contracts_module.Back
     from outside has to account for them.
     """
     try:
-        meta = _archive_format_module._read_manifest(archive_path)
-    except _archive_format_module._CORRUPTION as exc:
+        meta = archive_format.describe_archive(archive_path)
+    except archive_format.ARCHIVE_CORRUPTION as exc:
         raise RuntimeError("backup_archive_invalid") from exc
     except OSError as exc:
         raise OperationError(
@@ -63,20 +65,19 @@ def _validate_archive_for_adoption(archive_path: Path) -> _contracts_module.Back
         ) from exc
     if meta is None:
         raise RuntimeError("backup_manifest_invalid")
-    verification = _verification_module.verify_backup(
+    judged = verification.verify_backup(
         meta.id, archive_path=archive_path, record_audit=False
     )
-    if not verification.valid:
-        raise RuntimeError(str(verification.findings[0]["code"]))
+    if not judged.valid:
+        raise RuntimeError(str(judged.findings[0]["code"]))
     with tarfile.open(archive_path, mode="r:gz") as tar:
-        _, entries, _ = _archive_format_module._read_restore_archive(tar)
-        if _archive_format_module._undeclared_members(tar.getmembers(), entries):
+        if archive_format.read_restorable_archive(tar).undeclared_members():
             raise RuntimeError("backup_manifest_invalid")
     return meta
 
 
 def _download_s3_archive(
-    target: _targets_module._BackupS3Target,
+    target: targets.BackupS3Target,
     key: str,
     row: OwnedStorageObject | None = None,
     *,
@@ -85,7 +86,7 @@ def _download_s3_archive(
 ) -> tuple[Path, dict]:
     """Download one exact remote object into a private temporary file."""
     if row is not None:
-        response = _targets_module._s3_get_owned(target, row)
+        response = target.get_owned(row)
     else:
         kwargs: dict[str, str] = {"Bucket": target.bucket, "Key": key}
         if version_id:
@@ -93,9 +94,7 @@ def _download_s3_archive(
         elif etag:
             kwargs["IfMatch"] = etag
         else:
-            raise _contracts_module.BackupOwnershipError(
-                "backup_remote_identity_unavailable"
-            )
+            raise BackupOwnershipError("backup_remote_identity_unavailable")
         response = target.client.get_object(**kwargs)
     body = response["Body"]
     try:
@@ -126,10 +125,10 @@ def _download_s3_archive(
 
 def discover_unowned_s3_backups() -> list[dict[str, object]]:
     """Find valid tokenless archives, without making them listable."""
-    target = _targets_module._get_backup_s3_target()
+    target = targets.configured_s3_target()
     if target is None:
         return []
-    rows = _catalogue_module._backup_ownership_rows(bucket=target.bucket)
+    rows = catalogue.s3_ownership_rows(bucket=target.bucket)
     committed = {
         (row.namespace, row.key, row.provider_ref)
         for row in rows
@@ -142,111 +141,90 @@ def discover_unowned_s3_backups() -> list[dict[str, object]]:
     }
     result: list[dict[str, object]] = []
     try:
-        paginator = target.client.get_paginator("list_objects_v2")
-        for prefix in (
-            _contracts_module._BACKUP_S3_PREFIX,
-            _contracts_module._LEGACY_BACKUP_S3_PREFIX,
-        ):
-            for page in paginator.paginate(Bucket=target.bucket, Prefix=prefix):
-                for obj in page.get("Contents", []):
-                    key = str(obj.get("Key", ""))
-                    name = key.rsplit("/", 1)[-1]
-                    namespace = f"{target.bucket}/{prefix}"
-                    if (
-                        (namespace, key, target.provider_ref) in committed
-                        or not name.startswith(
-                            (
-                                _contracts_module._BACKUP_NAME_PREFIX,
-                                _contracts_module._LEGACY_BACKUP_NAME_PREFIX,
-                            )
-                        )
-                        or not name.endswith(".tar.gz")
-                    ):
-                        continue
-                    temp: Path | None = None
-                    try:
-                        head_before = target.client.head_object(
-                            Bucket=target.bucket, Key=key
-                        )
-                        _targets_module._require_remote_identity(head_before)
-                        temp, head = _download_s3_archive(
-                            target,
-                            key,
-                            version_id=str(head_before.get("VersionId"))
-                            if head_before.get("VersionId")
-                            else None,
-                            etag=str(head_before.get("ETag"))
-                            if head_before.get("ETag")
-                            else None,
-                        )
-                        if int(head.get("ContentLength", -1)) != int(
-                            head_before.get("ContentLength", -1)
-                        ):
-                            raise RuntimeError("backup_remote_changed")
-                        _targets_module._assert_same_s3_identity(head, head_before)
-                        meta = _validate_archive_for_adoption(temp)
-                        meta.id = _targets_module._backup_id_from_archive_name(name)
-                        digest = _archive_format_module._sha256_path(temp)
-                        if temp.stat().st_size != int(
-                            head_before.get("ContentLength", -1)
-                        ):
-                            raise RuntimeError("backup_download_size_mismatch")
-                        head_after = target.client.head_object(
-                            **_targets_module._s3_identity_kwargs(
-                                bucket=target.bucket, key=key, response=head_before
-                            )
-                        )
-                        _targets_module._assert_same_s3_identity(
-                            head_after, head_before
-                        )
-                        result.append(
-                            {
-                                "key": key,
-                                "backup_id": meta.id,
-                                "created_at": meta.created_at,
-                                "size_bytes": int(
-                                    head.get("ContentLength", temp.stat().st_size)
-                                ),
-                                "file_count": meta.file_count,
-                                "storage_backend": meta.storage_backend,
-                                "app_version": meta.app_version,
-                                "location": "s3",
-                                # The bucket/prefix namespace is required for
-                                # an operator to review and authorize one
-                                # exact remote locator.  It contains no
-                                # credentials and is already part of the
-                                # opaque source-ref derivation.
-                                "namespace": namespace,
-                                "prefix": prefix,
-                                "archive_sha256": digest,
-                                "source_ref": _targets_module.source_reference(
-                                    location="s3",
-                                    namespace=namespace,
-                                    path=key,
-                                    provider_ref=target.provider_ref,
-                                ),
-                                "provider_ref": target.provider_ref,
-                                "candidate_kind": (
-                                    "receipt_upgrade"
-                                    if (namespace, key) in incomplete
-                                    else "unowned_archive"
-                                ),
-                            }
-                        )
-                    except Exception:
-                        logger.info(
-                            "backup: unowned S3 archive failed validation: %s", key
-                        )
-                    finally:
-                        if temp is not None:
-                            temp.unlink(missing_ok=True)
+        for listed in target.listed_archives():
+            if (
+                listed.namespace,
+                listed.key,
+                target.provider_ref,
+            ) in committed or not is_archive_name(listed.name):
+                continue
+            temp: Path | None = None
+            try:
+                head_before = target.observe(listed.key)
+                temp, head = _download_s3_archive(
+                    target,
+                    listed.key,
+                    version_id=str(head_before.get("VersionId"))
+                    if head_before.get("VersionId")
+                    else None,
+                    etag=str(head_before.get("ETag"))
+                    if head_before.get("ETag")
+                    else None,
+                )
+                targets.require_unchanged_object(head, head_before)
+                meta = _validate_archive_for_adoption(temp)
+                meta.id = backup_id_from_archive_name(listed.name)
+                digest = archive_format.sha256_path(temp)
+                if temp.stat().st_size != int(head_before.get("ContentLength", -1)):
+                    raise RuntimeError("backup_download_size_mismatch")
+                target.confirm_observed(listed.key, head_before)
+                result.append(
+                    {
+                        "key": listed.key,
+                        "backup_id": meta.id,
+                        "created_at": meta.created_at,
+                        "size_bytes": int(
+                            head.get("ContentLength", temp.stat().st_size)
+                        ),
+                        "file_count": meta.file_count,
+                        "storage_backend": meta.storage_backend,
+                        "app_version": meta.app_version,
+                        "location": "s3",
+                        # The bucket/prefix namespace is required for
+                        # an operator to review and authorize one
+                        # exact remote locator.  It contains no
+                        # credentials and is already part of the
+                        # opaque source-ref derivation.
+                        "namespace": listed.namespace,
+                        "prefix": listed.prefix,
+                        "archive_sha256": digest,
+                        "source_ref": targets.source_reference(
+                            location="s3",
+                            namespace=listed.namespace,
+                            path=listed.key,
+                            provider_ref=target.provider_ref,
+                        ),
+                        "provider_ref": target.provider_ref,
+                        "candidate_kind": (
+                            "receipt_upgrade"
+                            if (listed.namespace, listed.key) in incomplete
+                            else "unowned_archive"
+                        ),
+                    }
+                )
+            except Exception:
+                logger.info(
+                    "backup: unowned S3 archive failed validation: %s", listed.key
+                )
+            finally:
+                if temp is not None:
+                    temp.unlink(missing_ok=True)
     except Exception:
         logger.warning("backup: failed to discover unowned S3 backups", exc_info=True)
     return result
 
 
+def _is_direct_remote_backup_key(key: str, prefix: str) -> bool:
+    """Accept only a portable archive name directly under the reserved prefix."""
+    if not key or "\\" in key:
+        return False
+    path = PurePosixPath(key)
+    root = PurePosixPath(prefix.rstrip("/"))
+    return not path.is_absolute() and ".." not in path.parts and path.parent == root
+
+
 def _download_opendal_candidate(
-    destination: _backup_destination_module.RemoteBackupDestination, key: str
+    destination: backup_destination.RemoteBackupDestination, key: str
 ) -> tuple[Path, str, CreationReceipt]:
     """Download one unowned remote archive while pinning observable identity."""
     before = destination.backend.object_info(key)
@@ -310,7 +288,7 @@ def _download_opendal_candidate(
 def discover_unowned_opendal_backups() -> list[dict[str, object]]:
     """Find validated archives under every configured OpenDAL backup root."""
     result: list[dict[str, object]] = []
-    for destination in _backup_destination_module.configured_destinations():
+    for destination in backup_destination.configured_destinations():
         try:
             with get_session_factory().scoped_session() as session:
                 committed = {
@@ -335,16 +313,8 @@ def discover_unowned_opendal_backups() -> list[dict[str, object]]:
                     name = key.rsplit("/", 1)[-1]
                     if (
                         key in committed
-                        or not _targets_module._is_direct_remote_backup_key(
-                            key, prefix_key
-                        )
-                        or not name.startswith(
-                            (
-                                _contracts_module._BACKUP_NAME_PREFIX,
-                                _contracts_module._LEGACY_BACKUP_NAME_PREFIX,
-                            )
-                        )
-                        or not name.endswith(".tar.gz")
+                        or not _is_direct_remote_backup_key(key, prefix_key)
+                        or not is_archive_name(name)
                     ):
                         continue
                     temp: Path | None = None
@@ -353,8 +323,8 @@ def discover_unowned_opendal_backups() -> list[dict[str, object]]:
                             destination, key
                         )
                         meta = _validate_archive_for_adoption(temp)
-                        meta.id = _targets_module._backup_id_from_archive_name(name)
-                        source_ref = _targets_module.source_reference(
+                        meta.id = backup_id_from_archive_name(name)
+                        source_ref = targets.source_reference(
                             location=destination.location,
                             namespace=destination.namespace,
                             path=key,
@@ -404,12 +374,12 @@ def adopt_opendal_backup(
     *,
     source_ref: str,
     expected_archive_sha256: str,
-) -> _contracts_module.BackupMeta:
+) -> BackupMeta:
     """Validate and ledger-adopt one exact OpenDAL archive in place."""
     destination = next(
         (
             item
-            for item in _backup_destination_module.configured_destinations()
+            for item in backup_destination.configured_destinations()
             if item.connection_id == connection_id
         ),
         None,
@@ -418,18 +388,9 @@ def adopt_opendal_backup(
         raise RuntimeError("backup_remote_connection_unavailable")
     prefix_key = destination.key("")
     name = key.rsplit("/", 1)[-1]
-    if (
-        not _targets_module._is_direct_remote_backup_key(key, prefix_key)
-        or not name.startswith(
-            (
-                _contracts_module._BACKUP_NAME_PREFIX,
-                _contracts_module._LEGACY_BACKUP_NAME_PREFIX,
-            )
-        )
-        or not name.endswith(".tar.gz")
-    ):
+    if not _is_direct_remote_backup_key(key, prefix_key) or not is_archive_name(name):
         raise ValueError("backup_key_invalid")
-    expected_source_ref = _targets_module.source_reference(
+    expected_source_ref = targets.source_reference(
         location=destination.location,
         namespace=destination.namespace,
         path=key,
@@ -459,7 +420,7 @@ def adopt_opendal_backup(
         if digest != expected_archive_sha256:
             raise RuntimeError("backup_archive_digest_mismatch")
         meta = _validate_archive_for_adoption(temp)
-        meta.id = _targets_module._backup_id_from_archive_name(name)
+        meta.id = backup_id_from_archive_name(name)
         with get_session_factory().session() as session:
             record_creation(
                 session,
@@ -487,30 +448,24 @@ def adopt_s3_backup(
     *,
     source_ref: str | None = None,
     expected_archive_sha256: str | None = None,
-) -> _contracts_module.BackupMeta:
+) -> BackupMeta:
     """Validate and ledger-adopt one remote archive without copying it."""
     if (
         not key
-        or _targets_module._s3_prefix_for_key(key) is None
+        or targets.s3_key_prefix(key) is None
         or key.endswith("/")
         or not source_ref
         or not expected_archive_sha256
     ):
         raise ValueError("backup_key_invalid")
     name = key.rsplit("/", 1)[-1]
-    if not name.startswith(
-        (
-            _contracts_module._BACKUP_NAME_PREFIX,
-            _contracts_module._LEGACY_BACKUP_NAME_PREFIX,
-        )
-    ):
+    if not has_archive_prefix(name):
         raise ValueError("backup_key_invalid")
-    target = _targets_module._get_backup_s3_target()
+    target = targets.configured_s3_target()
     if target is None:
         raise RuntimeError("backup_s3_unavailable")
-    prefix = _targets_module._s3_prefix_for_key(key)
-    assert prefix is not None
-    namespace = f"{target.bucket}/{prefix}"
+    namespace = target.namespace_for(key)
+    assert namespace is not None
     with get_session_factory().session() as session:
         existing = session.exec(
             select(OwnedStorageObject).where(
@@ -532,9 +487,8 @@ def adopt_s3_backup(
             raise ValueError("backup_already_adopted")
     temp: Path | None = None
     try:
-        head_before = target.client.head_object(Bucket=target.bucket, Key=key)
-        _targets_module._require_remote_identity(head_before)
-        candidate_ref = _targets_module.source_reference(
+        head_before = target.observe(key)
+        candidate_ref = targets.source_reference(
             location="s3",
             namespace=namespace,
             path=key,
@@ -550,15 +504,10 @@ def adopt_s3_backup(
             else None,
             etag=str(head_before.get("ETag")) if head_before.get("ETag") else None,
         )
-        _targets_module._require_remote_identity(head)
-        if int(head.get("ContentLength", -1)) != int(
-            head_before.get("ContentLength", -1)
-        ):
-            raise RuntimeError("backup_remote_changed")
-        _targets_module._assert_same_s3_identity(head, head_before)
+        targets.require_unchanged_object(head, head_before)
         meta = _validate_archive_for_adoption(temp)
-        meta.id = _targets_module._backup_id_from_archive_name(name)
-        digest = _archive_format_module._sha256_path(temp)
+        meta.id = backup_id_from_archive_name(name)
+        digest = archive_format.sha256_path(temp)
         if digest != expected_archive_sha256:
             raise RuntimeError("backup_archive_digest_mismatch")
         size = int(head.get("ContentLength", temp.stat().st_size))
@@ -576,12 +525,7 @@ def adopt_s3_backup(
             etag=str(head["ETag"]) if head.get("ETag") else None,
             version_id=str(head["VersionId"]) if head.get("VersionId") else None,
         )
-        head_after = target.client.head_object(
-            **_targets_module._s3_identity_kwargs(
-                bucket=target.bucket, key=key, response=head
-            )
-        )
-        _targets_module._assert_same_s3_identity(head_after, head)
+        target.confirm_observed(key, head)
         with get_session_factory().session() as session:
             record_creation(
                 session,
@@ -597,7 +541,7 @@ def adopt_s3_backup(
         meta.archive_sha256 = digest
         meta.provider_ref = target.provider_ref
         meta.namespace = namespace
-        meta.source_ref = _targets_module.source_reference(
+        meta.source_ref = targets.source_reference(
             location="s3",
             namespace=namespace,
             path=key,
@@ -609,16 +553,11 @@ def adopt_s3_backup(
             temp.unlink(missing_ok=True)
 
 
-def adopt_local_backup(filename: str) -> _contracts_module.BackupMeta:
+def adopt_local_backup(filename: str) -> BackupMeta:
     """Explicitly adopt one validated legacy archive into the ownership ledger."""
     if not filename or Path(filename).name != filename:
         raise ValueError("backup_filename_invalid")
-    if not filename.startswith(
-        (
-            _contracts_module._BACKUP_NAME_PREFIX,
-            _contracts_module._LEGACY_BACKUP_NAME_PREFIX,
-        )
-    ):
+    if not has_archive_prefix(filename):
         raise ValueError("backup_filename_invalid")
     root = settings.backup_dir.expanduser().resolve(strict=False)
     archive = (root / filename).resolve(strict=False)
@@ -626,7 +565,7 @@ def adopt_local_backup(filename: str) -> _contracts_module.BackupMeta:
         raise FileNotFoundError(filename)
     meta = _validate_archive_for_adoption(archive)
     backend = LocalStorageBackend()
-    digest = _archive_format_module._sha256_path(archive)
+    digest = archive_format.sha256_path(archive)
     receipt = backend.adopt_existing(
         str(archive), expected_size=archive.stat().st_size, expected_sha256=digest
     )
@@ -647,7 +586,7 @@ def adopt_local_backup(filename: str) -> _contracts_module.BackupMeta:
     meta.archive_sha256 = digest
     meta.namespace = backend.namespace_for(str(archive))
     meta.provider_ref = provider_ref_for_backend(backend, namespace=meta.namespace)
-    meta.source_ref = _targets_module.source_reference(
+    meta.source_ref = targets.source_reference(
         location="local",
         namespace=meta.namespace,
         path=meta.path,
@@ -659,7 +598,7 @@ def adopt_local_backup(filename: str) -> _contracts_module.BackupMeta:
 @exclusive_backup_operation
 def upload_backup_archive(
     filename: str, source: BinaryIO, *, expected_size: int | None = None
-) -> _contracts_module.BackupMeta:
+) -> BackupMeta:
     """Validate and register a backup archive uploaded by an administrator."""
     estimate = (
         expected_size
@@ -677,19 +616,12 @@ def upload_backup_archive(
         return _upload_backup_archive(filename, source)
 
 
-def _upload_backup_archive(
-    filename: str, source: BinaryIO
-) -> _contracts_module.BackupMeta:
+def _upload_backup_archive(filename: str, source: BinaryIO) -> BackupMeta:
     if not filename or "\\" in filename or Path(filename).name != filename:
         raise ValueError("backup_filename_invalid")
-    if not filename.startswith(
-        (
-            _contracts_module._BACKUP_NAME_PREFIX,
-            _contracts_module._LEGACY_BACKUP_NAME_PREFIX,
-        )
-    ):
+    if not has_archive_prefix(filename):
         raise ValueError("backup_filename_invalid")
-    backup_id = _targets_module._backup_id_from_archive_name(filename)
+    backup_id = backup_id_from_archive_name(filename)
     settings.backup_dir.mkdir(parents=True, exist_ok=True)
     archive_path = settings.backup_dir / filename
     if archive_path.exists():
@@ -739,7 +671,7 @@ def _upload_backup_archive(
         meta.archive_sha256 = digest.hexdigest()
         meta.provider_ref = provider_ref
         meta.namespace = namespace
-        meta.source_ref = _targets_module.source_reference(
+        meta.source_ref = targets.source_reference(
             location="local",
             namespace=namespace,
             path=str(archive_path),
@@ -763,18 +695,10 @@ def discover_unowned_local_backups() -> list[dict[str, object]]:
         return []
     local = LocalStorageBackend()
     local_namespace = f"backup:{root}"
-    committed = _catalogue_module._committed_backup_keys(
-        "local",
-        provider_ref=provider_ref_for_backend(local, namespace=local_namespace),
-    )
+    committed = catalogue.committed_local_archives()
     candidates: list[dict[str, object]] = []
     for archive in sorted(root.glob("*.tar.gz")):
-        if str(archive) in committed or not archive.name.startswith(
-            (
-                _contracts_module._BACKUP_NAME_PREFIX,
-                _contracts_module._LEGACY_BACKUP_NAME_PREFIX,
-            )
-        ):
+        if str(archive) in committed or not has_archive_prefix(archive.name):
             continue
         try:
             meta = _validate_archive_for_adoption(archive)

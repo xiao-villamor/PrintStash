@@ -706,7 +706,7 @@ class TestInterruptedRestore:
             raise OSError("disk full")
 
         with monkeypatch.context() as broken:
-            broken.setattr(backup_snapshot, "_restore_database_from_path", fail)
+            broken.setattr(backup_snapshot, "restore_database_from_path", fail)
             assert vault.restore(backup.id) == 500
 
         assert _stored_access(vault) == before

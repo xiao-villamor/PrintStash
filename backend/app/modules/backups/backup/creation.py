@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import gzip
+import hashlib
 import io
 import json
 import os
@@ -12,19 +13,22 @@ import time
 import uuid
 from pathlib import Path
 
-import app.modules.backups.backup.archive_format as _archive_format_module
-import app.modules.backups.backup.contracts as _contracts_module
-import app.modules.backups.backup.snapshot as _snapshot_module
-import app.modules.backups.backup_destination as _backup_destination_module
+from sqlmodel import Session, create_engine
+
 from app.core.config import settings
 from app.core.logging import get_logger
 from app.core.time import utcnow
 from app.db.session import get_session_factory
 from app.modules.administration import audit
+from app.modules.backups import backup_destination
+from app.modules.backups.backup import archive_format, snapshot
+from app.modules.backups.backup.archive_names import new_archive_name
+from app.modules.backups.backup.contracts import BackupMeta, BackupProgress, BackupStage
 from app.modules.storage import capacity_estimates
 from app.modules.storage.capacity import CapacityManager
 from app.modules.storage.storage_backend.runtime import get_backend
 from app.modules.storage.storage_inventory import inventory
+from app.modules.storage.storage_utils import ownership_snapshot
 from app.runtime.maintenance import exclusive_backup_operation
 
 logger = get_logger(__name__)
@@ -38,10 +42,10 @@ logger = get_logger(__name__)
 @exclusive_backup_operation
 def create_backup(
     *,
-    trigger: _backup_destination_module.BackupTrigger = _backup_destination_module.BackupTrigger.MANUAL,
+    trigger: backup_destination.BackupTrigger = backup_destination.BackupTrigger.MANUAL,
     job_id: str | None = None,
-    progress: _contracts_module.BackupProgress | None = None,
-) -> _contracts_module.BackupMeta:
+    progress: BackupProgress | None = None,
+) -> BackupMeta:
     """Build one archive and durably account for every selected destination.
 
     ``job_id`` is the Job building it, recorded on the run so that Job alone
@@ -49,10 +53,10 @@ def create_backup(
     """
     from app.modules.backups import backup_runs
 
-    _snapshot_module._require_database_backup_support()
+    snapshot.require_database_backup_support()
     backup_id = uuid.uuid4().hex[:12]
     timestamp = utcnow()
-    archive_name = f"{_contracts_module._BACKUP_NAME_PREFIX}{timestamp.strftime('%Y%m%d-%H%M%S')}-{backup_id}.tar.gz"
+    archive_name = new_archive_name(backup_id, timestamp)
     selected = backup_runs.begin_run(
         backup_id=backup_id,
         archive_name=archive_name,
@@ -69,7 +73,7 @@ def create_backup(
         with get_session_factory().scoped_session() as capacity_session:
             estimate = inventory(capacity_session).unique_owned_bytes
         # The database file and WAL overlap the archive while snapshotting.
-        estimate += _snapshot_module._database_snapshot_size()
+        estimate += snapshot.database_snapshot_size()
         with CapacityManager(get_session_factory()).hold(
             f"backup:{backup_id}",
             capacity_estimates.backup_create(estimate, Path(selected.local_directory)),
@@ -107,7 +111,7 @@ def _create_selected_backup(
     archive_name,
     trigger,
     capacity_claim=None,
-    progress: _contracts_module.BackupProgress | None = None,
+    progress: BackupProgress | None = None,
 ):
     from app.modules.backups.backup_replication import prepare_destinations
 
@@ -118,22 +122,22 @@ def _create_selected_backup(
 
     written_files = 0
     if progress is not None:
-        progress(_contracts_module.BackupStage.SNAPSHOTTING)
+        progress(BackupStage.SNAPSHOTTING)
     from app.modules.analytics.telemetry_archive import ARTIFACT, export_ledger
 
     with (
-        _snapshot_module._sqlite_snapshot_file() as db_snapshot,
+        snapshot.sqlite_snapshot_file() as db_snapshot,
         tempfile.TemporaryDirectory(
             prefix=".printstash-ledger-", dir=settings.backup_dir
         ) as ledger_dir,
     ):
         ledger_path = Path(ledger_dir) / ARTIFACT
         ledger = export_ledger(ledger_path)
-        censused_sizes = dict(_snapshot_module._find_snapshot_blobs(db_snapshot))
-        file_entries = _snapshot_module._manifest_blobs(db_snapshot)
+        censused_sizes = dict(_find_snapshot_blobs(db_snapshot))
+        file_entries = _manifest_blobs(db_snapshot)
         if progress is not None:
             progress(
-                _contracts_module.BackupStage.ARCHIVING,
+                BackupStage.ARCHIVING,
                 processed=0,
                 total=len(file_entries),
             )
@@ -159,7 +163,7 @@ def _create_selected_backup(
         from app.modules.storage.migration_identity import namespace_ref
 
         manifest = {
-            "version": _contracts_module.MANIFEST_VERSION,
+            "version": archive_format.MANIFEST_VERSION,
             "created_at": ts,
             "app_version": settings.app_version,
             "storage_backend": backend_name,
@@ -180,7 +184,7 @@ def _create_selected_backup(
             "total_size_bytes": total_size,
             "database": {
                 "size": db_snapshot.stat().st_size,
-                "sha256": _archive_format_module._sha256_path(db_snapshot),
+                "sha256": archive_format.sha256_path(db_snapshot),
             },
             "files": file_entries,
         }
@@ -211,7 +215,7 @@ def _create_selected_backup(
                         for entry in file_entries:
                             key = str(entry["key"])
                             arc = str(entry["member"])
-                            written = _snapshot_module._add_file_to_tar(tar, key, arc)
+                            written = _add_file_to_tar(tar, key, arc)
                             expected = int(entry["size"])
                             if written != expected:
                                 raise RuntimeError("backup_blob_size_changed")
@@ -222,21 +226,21 @@ def _create_selected_backup(
                                     file_entries
                                 ):
                                     progress(
-                                        _contracts_module.BackupStage.ARCHIVING,
+                                        BackupStage.ARCHIVING,
                                         processed=written_files,
                                         total=len(file_entries),
                                     )
                                     last_reported_at = now
             if progress is not None:
-                progress(_contracts_module.BackupStage.VERIFYING)
-            _snapshot_module._validate_created_archive_payload(archive_temp)
+                progress(BackupStage.VERIFYING)
+            archive_format.validate_created_archive(archive_temp)
         except Exception:
             archive_temp.unlink(missing_ok=True)
             logger.exception("backup %s failed while streaming owned blobs", backup_id)
             raise
 
     final_size = archive_temp.stat().st_size
-    archive_sha256 = _archive_format_module._sha256_path(archive_temp)
+    archive_sha256 = archive_format.sha256_path(archive_temp)
     from app.modules.backups import backup_replication, backup_runs
 
     backup_runs.archive_ready(
@@ -247,7 +251,7 @@ def _create_selected_backup(
     )
     try:
         if progress is not None:
-            progress(_contracts_module.BackupStage.PUBLISHING)
+            progress(BackupStage.PUBLISHING)
         created_sources = backup_replication.publish_archive(
             selected,
             archive_temp=archive_temp,
@@ -289,3 +293,117 @@ def _create_selected_backup(
         session.commit()
 
     return created_sources[0]
+
+
+def _find_blobs(session: Session | None = None) -> list[tuple[str, int]]:
+    """Return ``(key, size_bytes)`` for every irreplaceable vault-owned blob.
+
+    One ``stat_size`` per key doubles as the existence check (it raises when the
+    key is gone), and surfacing the size lets ``create_backup`` build the
+    manifest *before* streaming the file bodies. Linked external Artifacts are
+    indexed by the vault but user-owned, so their paths must never be read into
+    a backup archive.
+
+    A backup cannot be called complete if a DB-owned blob is absent or
+    unreadable, so that raises instead of silently shrinking the archive.
+    """
+    if session is None:
+        with get_session_factory().session() as owned_session:
+            return _find_blobs(owned_session)
+
+    owned = ownership_snapshot(session, discover=False)
+    keys = sorted({blob.key for blob in [*owned.primary, *owned.embedded]})
+    backend = get_backend()
+    out: list[tuple[str, int]] = []
+    for key in keys:
+        archive_format.require_restorable_key(key)
+        out.append((key, backend.stat_size(key)))
+    return out
+
+
+def _find_snapshot_blobs(snapshot_path: Path) -> list[tuple[str, int]]:
+    """Read blob ownership from the same DB snapshot archived in the backup."""
+    engine = create_engine(f"sqlite:///{snapshot_path}")
+    try:
+        with Session(engine) as session:
+            return _find_blobs(session)
+    finally:
+        engine.dispose()
+
+
+def _manifest_blobs(snapshot_path: Path) -> list[dict[str, str | int]]:
+    """Build v3 evidence from the same DB snapshot archived in the backup.
+
+    Every entry of the snapshot's ``derived`` group is a rebuildable projection,
+    including immutable thumbnail generations and the superseded compatibility
+    address, so one that is gone is left out. Classify by ownership group instead
+    of maintaining a second list of resource-type strings that drifts when a
+    derivative is added. A key also claimed by a primary/embedded resource
+    remains mandatory.
+
+    ``provider`` is retained for v2 readers. The explicit provider/transport pair
+    is the v3 identity and prevents a generic backend name from hiding a changed
+    remote configuration.
+    """
+    engine = create_engine(f"sqlite:///{snapshot_path}")
+    try:
+        with Session(engine) as session:
+            owned = ownership_snapshot(session, discover=False)
+            external_keys = {blob.key for blob in owned.external}
+            required_keys = {blob.key for blob in [*owned.primary, *owned.embedded]}
+            rebuildable_keys = {
+                blob.key for blob in owned.derived if blob.key not in required_keys
+            }
+            blobs = [
+                *[blob for blob in owned.primary if blob.key not in external_keys],
+                *owned.derived,
+                *owned.embedded,
+            ]
+            backend = get_backend()
+            provider_id = str(getattr(backend, "provider_id", backend.backend_name))
+            transport = str(getattr(backend, "transport", backend.backend_name))
+            entries: list[dict[str, str | int]] = []
+            seen: set[str] = set()
+            for blob in blobs:
+                if blob.key in seen:
+                    continue
+                seen.add(blob.key)
+                archive_format.require_restorable_key(blob.key)
+                try:
+                    size = backend.stat_size(blob.key)
+                except FileNotFoundError:
+                    if blob.key not in rebuildable_keys:
+                        raise
+                    continue
+                digest = hashlib.sha256()
+                for chunk in backend.stream_chunks(blob.key):
+                    digest.update(chunk)
+                namespace = backend.namespace_for(blob.key)
+                member = f"files/{len(entries):08d}-{Path(blob.key).name}"
+                entries.append(
+                    {
+                        "member": member,
+                        "arc": member,
+                        "key": blob.key,
+                        "provider": backend.backend_name,
+                        "provider_id": provider_id,
+                        "transport": transport,
+                        "namespace": namespace,
+                        "size": size,
+                        "sha256": digest.hexdigest(),
+                    }
+                )
+            return entries
+    finally:
+        engine.dispose()
+
+
+def _add_file_to_tar(tar: tarfile.TarFile, key: str, arcname: str) -> int:
+    """Archive one stored file and return its size.
+
+    ``local_path()`` yields the real file locally, or a self-cleaning temp
+    download for remote backends, so nothing here branches on backend type.
+    """
+    with get_backend().local_path(key) as path:
+        tar.add(str(path), arcname=arcname)
+        return path.stat().st_size
