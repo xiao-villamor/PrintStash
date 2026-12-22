@@ -136,6 +136,20 @@ describe("page facts", () => {
     expect(wrong).not.toBe(snapshot);
     expect(subjects(at, wrong)).toContain(fact);
   });
+  it.each([
+    { shown: "Parts / Small", wrong: [] },
+    { shown: "Small", wrong: ["collection"] },
+    { shown: "Old / Small", wrong: ["collection"] },
+  ])(
+    "finds $wrong wrong when a Model in Parts/Small is said to be in $shown",
+    ({ shown, wrong }) => {
+      const [outside, inside] = stored.models;
+      const models = [outside, { ...inside, collection: "Parts/Small" }];
+      const page = factsOf("/models/2", DETAIL.replace('link "Parts"', `link "${shown}"`));
+      const found = compareShown(page, { ...stored, models }).map(({ subject }) => subject);
+      expect(found).toEqual(wrong.map((name) => `${name} at /models/2`));
+    },
+  );
   it("reads the count of a folder with thousands of Models", () => {
     const { facts } = factsOf("/", ROOT.replace("Parts 1 model", "Parts 1,234 models"));
     expect(facts).toContainEqual({

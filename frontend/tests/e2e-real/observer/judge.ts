@@ -439,7 +439,7 @@ function owedBy(
   });
   owed.set("name", only(model?.name));
   owed.set("description", only(model?.description));
-  owed.set("collection", only(model?.collection?.split("/").at(-1)));
+  owed.set("collection", only(model?.collection?.replaceAll("/", " / ")));
   owed.set("tags", { values: (model?.tags ?? []).flatMap((tag) => tag.split(/\s+/)), exact: true });
   owed.set("favorite", only(model && String(model.favorite)));
   owed.set("revisions", only(model && String(model.gcodes)));
