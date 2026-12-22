@@ -84,7 +84,8 @@ import { FleetReservationReview } from "./fleet-reservation-review";
 import { DURATION, useMountTransition } from "@printstash/ui";
 import { useMediaQuery } from "@/lib/use-media-query";
 import { gcodePlatesOptions } from "@/lib/queries/file-plates";
-import { feedHoldLabel, useProjectFeeds } from "./project-feed-picker";
+import { queueHoldLabel, RESTORED_FROM_BACKUP } from "@/lib/queue-holds";
+import { useProjectFeeds } from "./project-feed-picker";
 import "./fleet-panels.css";
 import "./fleet-queue-workspace.css";
 
@@ -711,6 +712,26 @@ export function FleetQueuePanel({
     if (resolved) setResolveTarget(null);
   }
 
+  function restoredReleaseAction(job: PrintJobRead) {
+    if (job.hold_reason !== RESTORED_FROM_BACKUP) return null;
+    const allowed =
+      job.printer_id === null
+        ? user?.is_superuser === true
+        : printers.some((printer) => printer.id === job.printer_id && printer.access.can_print);
+    if (!allowed) return null;
+    return (
+      <Button
+        variant="outline"
+        size="sm"
+        aria-label={uiText("Release {value1}", { value1: dispatchName(job.remote_filename) })}
+        disabled={busy === job.id}
+        onClick={() => void mutate(job.id, () => decideOperatorGate(job.id, "release"))}
+      >
+        {uiText("Release")}
+      </Button>
+    );
+  }
+
   function recentActions(job: PrintJobRead) {
     return (
       <>
@@ -975,7 +996,7 @@ export function FleetQueuePanel({
                 </label>
               </fieldset>
               {editTarget.hold_reason && (
-                <p className="text-sm text-warning">{feedHoldLabel(editTarget.hold_reason)}</p>
+                <p className="text-sm text-warning">{queueHoldLabel(editTarget.hold_reason)}</p>
               )}
               {feeds.fields}
               <fieldset className="space-y-4 border-t border-border pt-4">
@@ -1082,6 +1103,7 @@ export function FleetQueuePanel({
                 actions={(job) =>
                   !canActOnFocus(job) ? null : job.state === "queued" ? (
                     <>
+                      {restoredReleaseAction(job)}
                       {stockReviewAction(job)}
                       <Button variant="outline" size="sm" onClick={() => beginEdit(job)}>
                         {uiText("Edit")}
@@ -1254,6 +1276,9 @@ export function FleetQueuePanel({
                   busy={busy}
                   actions={(job) => (
                     <>
+                      <div className="flex basis-full justify-end empty:hidden">
+                        {restoredReleaseAction(job)}
+                      </div>
                       {stockReviewAction(job)}
                       {(() => {
                         const lane = queued.filter(
@@ -1466,7 +1491,7 @@ function QueueSection({
           {knownUiText(job.state)}
         </strong>
         {job.stock_held && <small>{uiText("fleet.reservations.held")}</small>}
-        {job.hold_reason && <small>{feedHoldLabel(job.hold_reason)}</small>}
+        {job.hold_reason && <small>{queueHoldLabel(job.hold_reason)}</small>}
         {job.blocked_reason && <small>{knownUiText(job.blocked_reason)}</small>}
         {job.error === "dispatch_outcome_unknown" && (
           <small>{uiText("Print outcome unknown")}</small>
@@ -1483,7 +1508,11 @@ function QueueSection({
         )}
       </div>
       <div
-        className={job.stock_held ? "queue-register-actions flex-wrap" : "queue-register-actions"}
+        className={
+          job.stock_held || job.hold_reason === RESTORED_FROM_BACKUP
+            ? "queue-register-actions flex-wrap"
+            : "queue-register-actions"
+        }
         aria-busy={busy === job.id}
       >
         {actions?.(job, index)}

@@ -9,6 +9,7 @@ from app.db.models import JobKind, User
 from app.db.session import get_session, get_session_factory
 from app.modules.backups.backup.migration_proof import verify_migration_backup
 from app.modules.storage.vault_migration import VaultMigrations
+from app.runtime.maintenance import RestoreConflictError
 from app.schemas.vault_migration import MigrationPolicy, MigrationRunRead
 
 router = APIRouter(prefix="/storage/migrations", tags=["storage"])
@@ -46,6 +47,8 @@ def invoke(action):
         raise HTTPException(409, detail=code) from exc
     except TimeoutError as exc:
         raise HTTPException(409, detail="migration_readers_busy") from exc
+    except RestoreConflictError as exc:
+        raise HTTPException(409, detail="migration_operation_in_progress") from exc
 
 
 @router.post("/preflight", response_model=MigrationRunRead)

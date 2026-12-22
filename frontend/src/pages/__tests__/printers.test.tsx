@@ -98,6 +98,31 @@ describe("Focused fleet queue", () => {
     expect(await screen.findByRole("button", { name: "Edit" })).toBeVisible();
   });
 
+  it("releases the focused job a restore left on hold", async () => {
+    const job = aPrintJob({ id: 91, printer_id: 1, hold_reason: "restored_from_backup" });
+    const { route, requestsWithMethod } = renderApp(<PrintersRoute />, {
+      at: "/printers?tab=queue&job=91",
+      auth: adminSession({ verified: true }),
+      routes: {
+        "GET /api/v1/printers": json([aPrinter({ id: 1 })]),
+        "GET /api/v1/fleet/queue?focus_job_id=91": json([job]),
+        "POST /api/v1/fleet/queue/91/operator-decision": json({ ...job, hold_reason: null }),
+      },
+    });
+    const release = await screen.findByRole("button", { name: /^Release / });
+    route({ "GET /api/v1/fleet/queue?focus_job_id=91": json([{ ...job, hold_reason: null }]) });
+    await userEvent.click(release);
+
+    await waitFor(() => expect(screen.queryByRole("button", { name: /^Release / })).toBeNull());
+    expect(requestsWithMethod("POST")).toEqual([
+      {
+        method: "POST",
+        url: "/api/v1/fleet/queue/91/operator-decision",
+        body: JSON.stringify({ action: "release" }),
+      },
+    ]);
+  });
+
   it("offers the normal queue when the target is no longer available", async () => {
     renderApp(<PrintersRoute />, {
       at: "/printers?tab=queue&job=91",

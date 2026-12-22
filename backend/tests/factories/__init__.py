@@ -163,6 +163,7 @@ from tests.factories.scenarios import (
     a_gcode_artifact,
     a_member_who_can_see_one_collection,
     a_printer_with_a_queue,
+    a_stored_gcode_artifact,
 )
 from tests.factories.search import build_search_dependency as build_search_dependency
 from tests.factories.search import build_search_expansion as build_search_expansion
@@ -207,6 +208,7 @@ from tests.factories.similarity import (
     surface_cloud_blob,
 )
 from tests.factories.storage import (
+    build_blocked_backup_deletion,
     build_owned_storage_object,
     build_storage_delete_intent,
     build_storage_publication_locator,
@@ -233,6 +235,7 @@ __all__ = [
     "PASSWORD",
     "a_member_who_can_see_one_collection",
     "a_gcode_artifact",
+    "a_stored_gcode_artifact",
     "a_printer_with_a_queue",
     "bearer",
     "build_artifact_link",
@@ -291,6 +294,7 @@ __all__ = [
     "build_backup_destination_result",
     "build_backup_retry_attempt",
     "build_stored_file",
+    "build_blocked_backup_deletion",
     "build_storage_delete_intent",
     "build_storage_publication_locator",
     "build_tag",

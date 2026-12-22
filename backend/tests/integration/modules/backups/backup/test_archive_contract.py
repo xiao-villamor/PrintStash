@@ -31,6 +31,10 @@ INVALID = "backup_manifest_invalid"
 MISSING = "backup_member_missing"
 FOREIGN = "backup_storage_namespace_mismatch"
 OUTSIDE = "backup_restore_key_outside_storage"
+WRONG_SIZE = "backup_member_size_mismatch"
+WRONG_HASH = "backup_member_hash_mismatch"
+TELEMETRY = "backup_telemetry_invalid"
+DATABASE = "db.sqlite3"
 FIRST = "files/00000000-first.stl"
 SECOND = "files/00000001-second.stl"
 UPLOAD_NAME = "printstash-backup-20260101-000000-contract.tar.gz"
@@ -214,8 +218,53 @@ def _declare_ledger(draft: ArchiveDraft) -> None:
     draft.add(ARTIFACT)
 
 
+def _declare_database(**changes: object) -> Deviation:
+    """The evidence every new archive carries, or a broken one."""
+
+    def apply(draft: ArchiveDraft) -> None:
+        content = next(body for info, body in draft.members if info.name == DATABASE)
+        draft.manifest["database"] = {
+            "size": len(content),
+            "sha256": hashlib.sha256(content).hexdigest(),
+        } | changes
+
+    return apply
+
+
+ROW = {
+    "printer_id": 1,
+    "sampled_at": "2026-01-02T03:04:05+00:00",
+    "state": "printing",
+    "print_job_id": 73,
+    "nozzle_c": 210.5,
+    "bed_c": 60.0,
+    "chamber_c": None,
+    "progress": 25.0,
+    "fan": 0.0,
+    "speed": 100.0,
+}
+LATER = ROW | {"sampled_at": "2026-01-02T03:04:10+00:00"}
+
+
+def _carry_ledger(*rows: dict, count: int | None = None) -> Deviation:
+    """A ledger whose length and digest are right, whatever its rows say."""
+
+    def apply(draft: ArchiveDraft) -> None:
+        content = b"".join(json.dumps(row).encode() + b"\n" for row in rows)
+        draft.manifest["analytics_telemetry"] = {
+            "size": len(content),
+            "rows": len(rows) if count is None else count,
+            "sha256": hashlib.sha256(content).hexdigest(),
+        }
+        draft.add(ARTIFACT, content)
+
+    return apply
+
+
 ACCEPTED = [
     pytest.param(_unchanged, id="v3"),
+    pytest.param(_declare_database(), id="v3-database-evidence"),
+    pytest.param(_carry_ledger(ROW, LATER), id="v3-telemetry-before-cadence"),
     pytest.param(_without_files, id="v3-empty-library"),
     pytest.param(_set(version=3), id="v3-numeric-version"),
     pytest.param(_declare_ledger, id="v3-telemetry-ledger"),
@@ -229,6 +278,30 @@ ACCEPTED = [
 ]
 
 REFUSED = [
+    pytest.param(
+        _set(database="intact"),
+        (INVALID, DATABASE),
+        INVALID,
+        id="database-evidence-not-an-object",
+    ),
+    pytest.param(
+        _declare_database(size=True),
+        (INVALID, DATABASE),
+        INVALID,
+        id="database-boolean-size",
+    ),
+    pytest.param(
+        _declare_database(sha256="abc"),
+        (INVALID, DATABASE),
+        INVALID,
+        id="database-short-digest",
+    ),
+    pytest.param(
+        _declare_database(size=1),
+        (WRONG_SIZE, DATABASE),
+        WRONG_SIZE,
+        id="database-size",
+    ),
     pytest.param(
         _add_member(SECOND, tarfile.DIRTYPE),
         (MISSING, SECOND),
@@ -484,6 +557,54 @@ class TestArchiveContract:
 
         assert list(staging.iterdir()) == []
         assert list(draft.data_dir.glob("*.stl")) == []
+
+
+class TestDatabaseEvidence:
+    def test_a_replaced_database_is_refused_everywhere(
+        self, draft: ArchiveDraft, tmp_path: Path
+    ) -> None:
+        """Same length, still a sound SQLite file: only the digest tells."""
+        _declare_database(sha256="0" * 64)(draft)
+        archive = draft.write(tmp_path / "replaced.tar.gz")
+        staging = tmp_path / "staging"
+        staging.mkdir()
+
+        assert _verify(archive).findings == [{"code": WRONG_HASH, "member": DATABASE}]
+        with pytest.raises(RuntimeError, match=f"^{WRONG_HASH}$"):
+            _stage_restore_archive(archive, staging)
+        assert list(staging.glob("blob-*")) == []
+        with pytest.raises(RuntimeError, match=f"^{WRONG_HASH}$"):
+            upload_backup_archive(UPLOAD_NAME, io.BytesIO(archive.read_bytes()))
+
+
+class TestTelemetryRows:
+    @pytest.mark.parametrize(
+        "deviate",
+        [
+            pytest.param(_carry_ledger(ROW, LATER | {"state": "?"}), id="last-row"),
+            pytest.param(_carry_ledger(LATER, ROW), id="out-of-order"),
+            pytest.param(_carry_ledger(ROW, count=2), id="missing-row"),
+            pytest.param(
+                _carry_ledger(ROW | {"sampled_at": "0001-01-01T00:00:00+14:00"}),
+                id="before-the-first-instant",
+            ),
+            pytest.param(
+                _carry_ledger(ROW | {"sampled_at": "9999-12-31T23:59:59-14:00"}),
+                id="after-the-last-instant",
+            ),
+        ],
+    )
+    def test_rows_restore_could_not_install_fail_verification(
+        self, draft: ArchiveDraft, tmp_path: Path, deviate: Deviation
+    ) -> None:
+        deviate(draft)
+        archive = draft.write(tmp_path / "rows.tar.gz")
+        staging = tmp_path / "staging"
+        staging.mkdir()
+
+        assert _verify(archive).findings == [{"code": TELEMETRY}]
+        with pytest.raises(RuntimeError, match=f"^{TELEMETRY}$"):
+            _stage_restore_archive(archive, staging)
 
 
 class TestStorageCompatibility:

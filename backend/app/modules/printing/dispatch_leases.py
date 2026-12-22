@@ -7,6 +7,7 @@ from datetime import datetime, timedelta
 from printstash_core.printers.models import ProviderError
 from sqlalchemy import and_, case, delete, inspect, literal, or_, update
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+from sqlalchemy.sql import ColumnElement
 from sqlmodel import Session, col, select
 
 from app.core.errors import ErrorKind, OperationError
@@ -118,9 +119,18 @@ def reconcile_attempt(session: Session, job: PrintJob, now: datetime) -> bool:
             INTERRUPTED_BEFORE_START,
             queued=job.dispatch_claimed_at is not None,
         )
+    return settle_as_unknown(session, job)
+
+
+def settle_as_unknown(session: Session, job: PrintJob) -> bool:
+    """End an upload nobody can vouch for, and keep its printer reserved."""
+    assert job.id is not None
     if not fail(session, job.id, OUTCOME_UNKNOWN):
         return False
-    if lease is None and job.printer_id is not None:
+    if (
+        job.printer_id is not None
+        and session.get(PrinterDispatchLease, job.printer_id) is None
+    ):
         acquire(session, job.printer_id, job.id)
     return True
 
@@ -348,20 +358,35 @@ def _settle_expired_direct(
     return fail(session, job.id, INTERRUPTED_BEFORE_START)
 
 
-def _revision_available(session: Session, file_id: int, model_id: int) -> bool:
+def _live_revision(file_id: int, model_id: int):
     return (
-        session.exec(
-            select(col(File.id))
-            .join(Model, col(File.model_id) == col(Model.id))
-            .where(
-                col(File.id) == file_id,
-                col(Model.id) == model_id,
-                live(File),
-                live(Model),
-            )
-        ).one_or_none()
-        is not None
+        select(col(File.id))
+        .join(Model, col(File.model_id) == col(Model.id))
+        .where(
+            col(File.id) == file_id,
+            col(Model.id) == model_id,
+            live(File),
+            live(Model),
+        )
     )
+
+
+def _revision_available(session: Session, file_id: int, model_id: int) -> bool:
+    return session.exec(_live_revision(file_id, model_id)).one_or_none() is not None
+
+
+def lock_revision(session: Session, file_id: int, model_id: int) -> bool:
+    """Keep a live Revision from being purged until the caller commits its job.
+
+    The request validated the Revision before its last external call, so it may
+    have been withdrawn since; that is what ``False`` reports. Take this lock
+    last, where the job's own foreign key would take it.
+    """
+    begin_write(session, immediate=True)
+    revision = _live_revision(file_id, model_id).with_for_update(
+        read=True, key_share=True
+    )
+    return session.exec(revision).one_or_none() is not None
 
 
 @dataclass(frozen=True)
@@ -637,6 +662,32 @@ def release(session: Session, job_id: int) -> None:
     session.exec(
         delete(PrinterDispatchLease).where(col(PrinterDispatchLease.job_id) == job_id)
     )
+
+
+def release_for_purge(session: Session, scope: ColumnElement[bool]) -> bool:
+    """Drop the reservations of jobs about to lose their history or printer.
+
+    An upload in progress still needs its reservation, so nothing is dropped
+    and the purge must wait for it to settle.
+    """
+    leases = (
+        select(PrinterDispatchLease.printer_id, PrintJob.state)
+        .join(PrintJob, col(PrintJob.id) == col(PrinterDispatchLease.job_id))
+        .where(scope)
+        .order_by(col(PrinterDispatchLease.job_id))
+        .with_for_update(of=PrinterDispatchLease)
+    )
+    reserved = session.exec(leases).all()
+    if any(state == PrintJobState.UPLOADING for _, state in reserved):
+        return False
+    session.exec(
+        delete(PrinterDispatchLease).where(
+            col(PrinterDispatchLease.printer_id).in_(
+                [printer_id for printer_id, _ in reserved]
+            )
+        )
+    )
+    return True
 
 
 def release_unstarted(

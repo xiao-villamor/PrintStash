@@ -17,11 +17,13 @@ from app.db.url import normalize_database_url
 from app.modules.administration.database_transfer import DatabaseTransferError, transfer
 from tests.containers import postgres_url
 from tests.factories import (
+    build_collection,
     build_file,
     build_model,
     build_multipart_model,
     build_print_job,
     build_tag,
+    tag_collection,
 )
 from tests.factories.migration_rows import seed_schema_row
 
@@ -364,7 +366,13 @@ class TestLibraryContractTransfer:
         self, databases, provisioned
     ):
         from app.db import library_browse_v4
-        from app.db.models import Model, ModelTagLink, MultipartModel, MultipartPart
+        from app.db.models import (
+            Collection,
+            Model,
+            ModelTagLink,
+            MultipartModel,
+            MultipartPart,
+        )
         from app.modules.administration.database_transfer import snapshot_postgres
         from app.modules.library.model_views.browse import revision
 
@@ -376,8 +384,12 @@ class TestLibraryContractTransfer:
             session.add(
                 MultipartPart(multipart_model_id=group.id, name="Body", name_key="body")
             )
+            folder = build_collection(session)
+            tag_collection(session, folder, tag)
             session.commit()
             source_authority = revision(session)
+            folder_id = folder.id
+            folder_version = session.get_one(Collection, folder_id).edit_version
             model_version = session.get_one(Model, model_id).edit_version
             editing_epoch = session.get_one(Model, model_id).edit_epoch
             assert session.get_one(MultipartModel, group.id).edit_epoch == editing_epoch
@@ -402,6 +414,7 @@ class TestLibraryContractTransfer:
             assert (
                 session.get_one(MultipartModel, group_id).edit_version == group_version
             )
+            assert session.get_one(Collection, folder_id).edit_version == folder_version
             target_authority = revision(session)
 
         snapshot = create_engine(f"sqlite:///{source.url.database}.portable")
@@ -419,6 +432,10 @@ class TestLibraryContractTransfer:
                 assert (
                     session.get_one(MultipartModel, group_id).edit_version
                     == group_version
+                )
+                assert (
+                    session.get_one(Collection, folder_id).edit_version
+                    == folder_version
                 )
                 before = revision(session)
                 session.execute(

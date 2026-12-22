@@ -6,6 +6,9 @@ from app.db import (
     browser_edit_contracts_v1 as _browser_edit_contracts_v1,  # noqa: F401, E402
 )
 from app.db import (
+    collection_edit_contracts_v1 as _collection_edit_contracts_v1,  # noqa: F401, E402
+)
+from app.db import (
     config_edit_contracts_v7 as _config_edit_contracts_v7,  # noqa: F401, E402
 )
 from app.db import (
@@ -546,6 +549,7 @@ from .types import (
 from .types import (
     PrintSpoolRole as PrintSpoolRole,
 )
+from .types import RestoreHoldReason as RestoreHoldReason
 from .types import (
     RoutingStrategy as RoutingStrategy,
 )

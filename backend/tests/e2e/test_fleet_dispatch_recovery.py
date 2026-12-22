@@ -2,13 +2,13 @@
 
 The printer is an emulator on loopback and counts every start it receives. The
 acknowledgement goes missing in the two ways that leave no provider error behind:
-the vault cannot save it, or the process waiting for it is killed.
+the vault cannot save it, or the process waiting for it is killed. A print can
+also vanish after it started, and the next one waiting must not.
 """
 
 from __future__ import annotations
 
 import asyncio
-import os
 import signal
 import subprocess
 import sys
@@ -25,14 +25,15 @@ import pytest
 from sqlalchemy import text
 from sqlmodel import Session
 
-from app.core.config import settings
 from app.core.time import utcnow
 from app.db.models import (
+    Printer,
     PrinterDispatchLease,
     PrinterStatus,
     PrintJob,
     PrintJobState,
 )
+from app.modules.printing.printer_hub import PrinterHub
 from app.modules.printing.printer_jobs import (
     dispatch_next,
     reconcile_stranded_dispatches,
@@ -42,10 +43,11 @@ from app.modules.printing.printer_provider import (
     get_provider_client,
 )
 from app.modules.storage.storage_backend.runtime import get_backend
+from tests.e2e._jobs import settle
 from tests.factories import a_gcode_artifact, build_printer
+from tests.fakes.fleet_dispatch_process import environment_for
 from tests.fakes.mock_printer import MockState, create_app
 from tests.fakes.server import start_server
-from tests.paths import BACKEND_DIR
 
 UPLOAD = "/server/files/upload"
 START = "/printer/print/start"
@@ -117,22 +119,21 @@ async def _dispatch() -> int | None:
     )
 
 
+async def _observe(session: Session, printer_id: int) -> None:
+    """Hand the hub what the emulator reports now."""
+    session.expire_all()
+    printer = session.get_one(Printer, printer_id)
+    client = get_provider_client(printer, registry=build_provider_registry())
+    report = await client.query_status()
+    await PrinterHub()._handle_status(printer_id, report["result"]["status"])
+
+
 async def _kill_while_held(queued: QueuedPrint, session: Session, log: Path) -> None:
     """Run the next dispatch in a child and kill it before the reply arrives."""
-    environment = {
-        **os.environ,
-        "PYTHONPATH": str(BACKEND_DIR),
-        "VAULT_DB_URL": session.get_bind().engine.url.render_as_string(False),
-        "VAULT_SECRETS_KEY": settings.secrets_key,
-        "VAULT_STORAGE_IDENTITY": settings.storage_identity,
-        "VAULT_DATA_DIR": str(settings.data_dir),
-        "VAULT_THUMB_DIR": str(settings.thumb_dir),
-        "VAULT_STAGING_DIR": str(settings.staging_dir),
-    }
     with log.open("w") as output:
         process = subprocess.Popen(
             [sys.executable, "-m", "tests.fakes.fleet_dispatch_process"],
-            env=environment,
+            env=environment_for(session),
             stdout=output,
             stderr=subprocess.STDOUT,
         )
@@ -238,3 +239,32 @@ class TestFleetDispatchRecovery:
         await _assert_never_repeated(
             api, superuser_headers, e2e_db, queued_print, commands
         )
+
+    @pytest.mark.asyncio
+    async def test_a_waiting_print_starts_when_the_running_one_disappears(
+        self, api, superuser_headers, e2e_db, queued_print
+    ) -> None:
+        """The dispatcher had parked because the printer was busy."""
+        printer_id = queued_print.printer_id
+        lost_id = await _enqueue(api, superuser_headers, e2e_db, printer_id)
+        settle()
+        await _observe(e2e_db, printer_id)
+        waiting_id = await _enqueue(api, superuser_headers, e2e_db, printer_id)
+        settle()
+        assert queued_print.commands == [UPLOAD, START]
+
+        queued_print.printer.sim.emergency_stop()
+        await _observe(e2e_db, printer_id)
+        settle()
+
+        assert queued_print.commands == [UPLOAD, START, UPLOAD, START]
+        assert queued_print.printer.sim.is_active()
+        e2e_db.expire_all()
+        lost = e2e_db.get_one(PrintJob, lost_id)
+        waiting = e2e_db.get_one(PrintJob, waiting_id)
+        assert (lost.state, lost.error) == (
+            PrintJobState.FAILED,
+            "provider_job_disappeared",
+        )
+        assert waiting.state is PrintJobState.STARTED
+        assert queued_print.printer.sim.filename == waiting.remote_filename

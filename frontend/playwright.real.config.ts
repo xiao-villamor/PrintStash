@@ -34,6 +34,7 @@ export default defineConfig({
     "harness/**/*.spec.ts",
     // Needs the API with remote MCP behind the shipped nginx; its own config starts both.
     "mcp-oauth/**/*.spec.ts",
+    "installations/**/*.spec.ts",
   ],
   // Generous: some specs upload a file and wait on real async ingestion.
   timeout: 120_000,

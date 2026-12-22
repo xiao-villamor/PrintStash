@@ -6,7 +6,8 @@ from unittest.mock import AsyncMock
 
 import pytest
 from printstash_core.printers.models import ProviderError
-from sqlmodel import Session, create_engine, select
+from sqlalchemy.exc import OperationalError
+from sqlmodel import Session, create_engine, delete, select
 
 from alembic import command
 from app.core.time import utcnow
@@ -59,6 +60,33 @@ class TestAuthorizeUpload:
         assert raised.value.code == "revision_unavailable"
 
 
+class TestLockRevision:
+    @pytest.mark.postgres
+    def test_a_purge_waits_for_the_job_that_locked_the_revision(self):
+        url = fresh_postgres_database("lock_revision")
+        run_migrations(url)
+        engine = create_engine(
+            normalize_database_url(url),
+            connect_args={"options": "-c lock_timeout=500"},
+        )
+        try:
+            with Session(engine) as sender, Session(engine) as purge:
+                artifact = a_gcode_artifact(sender, "Contended plate")
+                file_id, model_id = artifact.id, artifact.model_id
+                sender.commit()
+
+                assert dispatch_leases.lock_revision(sender, file_id, model_id)
+
+                with pytest.raises(OperationalError, match="lock timeout"):
+                    purge.exec(delete(File).where(File.id == file_id))
+                purge.rollback()
+                build_print_job(sender, sender.get_one(File, file_id))
+                sender.commit()
+                assert sender.exec(select(PrintJob.file_id)).all() == [file_id]
+        finally:
+            engine.dispose()
+
+
 class TestBeginStart:
     def test_preserves_the_first_request_on_replay(
         self, db_session, make_model, make_file, make_printer, make_print_job
@@ -98,11 +126,7 @@ class TestSettleUnknown:
         )
         config = _alembic_config(url)
         previous_factory = get_session_factory()
-        if dialect == "postgres":
-            run_migrations(url)
-            command.downgrade(config, "d894076ee590")
-        else:
-            command.upgrade(config, "d894076ee590")
+        run_migrations(url)
         engine = create_engine(normalize_database_url(url))
         monkeypatch.setattr(
             spoolman.SpoolmanClient,
@@ -154,6 +178,7 @@ class TestSettleUnknown:
                 assert dispatch_leases.acquire(session, printer_id, job_id)
                 session.commit()
 
+            command.downgrade(config, "d894076ee590")
             command.upgrade(config, "head")
             override_session_factory(SQLiteSessionFactory(engine))
             candidate = spool_reservations.StockCandidate(file_id, None, plan, target)

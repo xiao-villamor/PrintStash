@@ -36,6 +36,7 @@ from app.modules.identity.auth import create_access_token
 from app.modules.printing import production_attempts
 from app.schemas.auth import UserUpdate
 from tests.factories import (
+    a_gcode_artifact,
     build_collection,
     build_file,
     build_inbox_item,
@@ -1148,6 +1149,60 @@ class TestReservationDeletion:
         saved_job = db_session.get_one(PrintJob, job_id)
         assert saved_job.deleted_at is None
         assert saved_job.printer_id == printer_id
+
+    @pytest.mark.parametrize("hard", [False, True], ids=["hidden", "purged"])
+    def test_a_removed_job_frees_its_printer(self, client, db_session, hard):
+        from app.db.models import PrinterDispatchLease
+
+        admin = build_user(db_session, "admin-job-removal", superuser=True)
+        printer = build_printer(db_session)
+        job = build_print_job(
+            db_session,
+            a_gcode_artifact(db_session, "Removed plate"),
+            printer=printer,
+            state=PrintJobState.PRINTING,
+        )
+        db_session.add(PrinterDispatchLease(printer_id=printer.id, job_id=job.id))
+        db_session.commit()
+        printer_id = printer.id
+
+        response = client.delete(
+            f"/api/v1/admin/print_jobs/{job.id}",
+            params={"hard": hard},
+            headers=_headers(admin),
+        )
+
+        assert response.status_code == 204, response.text
+        db_session.expire_all()
+        assert db_session.get(PrinterDispatchLease, printer_id) is None
+
+    @pytest.mark.parametrize("hard", [False, True], ids=["hidden", "purged"])
+    def test_a_job_being_uploaded_stays(self, client, db_session, hard):
+        from app.db.models import PrinterDispatchLease, PrintJob
+
+        admin = build_user(db_session, "admin-upload-removal", superuser=True)
+        printer = build_printer(db_session)
+        job = build_print_job(
+            db_session,
+            a_gcode_artifact(db_session, "Uploading plate"),
+            printer=printer,
+            state=PrintJobState.UPLOADING,
+        )
+        db_session.add(PrinterDispatchLease(printer_id=printer.id, job_id=job.id))
+        db_session.commit()
+        job_id, printer_id = job.id, printer.id
+
+        response = client.delete(
+            f"/api/v1/admin/print_jobs/{job_id}",
+            params={"hard": hard},
+            headers=_headers(admin),
+        )
+
+        assert response.status_code == 409, response.text
+        assert response.json()["detail"] == "storage_cleanup_blocked"
+        db_session.expire_all()
+        assert db_session.get_one(PrintJob, job_id).deleted_at is None
+        assert db_session.get(PrinterDispatchLease, printer_id) is not None
 
     @pytest.mark.parametrize("expired_batch", [False, True])
     def test_reports_stock_conflict_on_model_purge(

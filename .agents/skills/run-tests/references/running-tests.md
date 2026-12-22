@@ -71,6 +71,11 @@ uv run ruff format --check app/core app/db app/schemas packages/printstash-core/
 uv run pyright
 ```
 
+Pushes to `main` share one CI group. The active run finishes and only the newest
+waiting one is kept, so an intermediate commit can lack a result. Publishing needs
+a green push run of its exact SHA: `gh run rerun <id>` the dropped run while no
+newer `main` run is waiting.
+
 When the user explicitly requests Deep CI, commit and push the final changes,
 then use a run for that exact SHA. To start a requested run:
 

@@ -72,6 +72,11 @@ another copy, or create a new backup. An archive that cannot be read answers 503
 `backup_source_unavailable`: check the disk or mount and verify again. The Vault
 audit reports each damaged copy and goes on to the next one.
 
+New backups also record the size and digest of the database inside the archive. A
+copy moved to another installation has no receipt there, and this is what detects
+a replaced database. Backups from earlier releases lack that record and stay
+valid, so keep their original receipt when you can.
+
 For a failed destination, **Retry** reads a live surviving owned copy, verifies
 its exact digest, and sends that same archive to the original saved target. It
 does not build a fresh backup or substitute a cached restore download. Edited,
@@ -96,6 +101,45 @@ failed retry ends its Job failed with the reason, and a second retry of the same
 destination while one is queued or running answers 409
 `backup_retry_in_progress`. An interrupted Job's next attempt settles the run it
 left open.
+
+## Backup Deletions Stopped By An Earlier Release
+
+Releases 0.15.0 to 0.17.1 could stop the deletion of a remote backup copy by
+checking it against the Vault's own storage. The copy stays in the bucket but is
+no longer listed as an owned backup. Upgrading prevents new cases but never
+resumes the old ones by itself.
+
+1. Upgrade, then create a backup and verify it.
+2. Connect the destination that holds the copy, with the endpoint, region,
+   bucket and folder it had when the backup was deleted. A remote
+   connection that was removed and created again is a different destination, even
+   with the same settings. Rotated credentials are fine.
+3. Open **Settings → Maintenance** and select **Run quick check**. Each stopped
+   deletion is listed as **Backup deletion was stopped by mistake** with its
+   archive name, destination, location, version ID and the date the deletion was
+   requested. The check reads only the database for these entries.
+4. Select **Delete backup version** on one entry, compare those details in the
+   dialog and confirm. PrintStash checks the retired ownership record, the
+   provider, the location and the exact version before it contacts the
+   destination, then deletes that version. Other versions with the same name
+   stay. There is no bulk action.
+
+PrintStash keeps the version while another backup in this installation may use
+it, even through a different connection. It cannot see other installations: if
+one shares the bucket and uses that version, it loses it too.
+
+| Result | What it means |
+| --- | --- |
+| Repair completed | The destination accepted the deletion, or that version was already gone. |
+| `backup_deletion_pending` | The destination did not confirm. The hourly cleanup retries the same version. Repeating **Delete backup version** does not contact the destination early. |
+| `backup_deletion_target_unavailable` | The destination is missing, disabled or different. Nothing was deleted. Restore its settings and repeat step 4. |
+| No **Delete backup version** button, or `backup_deletion_evidence_missing` | The version cannot be proven, or another backup may still use it. PrintStash keeps the copy. |
+
+PrintStash never deletes a copy it cannot prove. Before removing one with your
+provider's own tools, find it by the location and version ID in the entry and
+compare them with the backups you want to keep. The date in the entry is when
+the deletion was requested, not when the copy was uploaded. Do not edit the
+`storage_delete_intents` table: a blocked row can also be a genuine refusal.
 
 ## Create A Backup Before Risky Work
 
@@ -122,7 +166,9 @@ independent. See [Storage Data Safety](./storage-data-safety.md).
 3. Keep a copy of the current broken volume or data directory if disk space
    allows.
 4. Start only the API container with the same storage settings used by the
-   backup.
+   backup. A backup records the full location of every file, so another
+   installation must keep its files at the same path, or in the same bucket and
+   prefix. PrintStash refuses any other backup and changes nothing.
 5. If more than one backup location has the same backup id, first list exact
    sources and choose the intended opaque `source_ref` after checking its
    namespace, key, size, digest, and provider identity:
@@ -154,8 +200,78 @@ curl -X POST \
   "http://localhost:8000/api/v1/backups/<backup-id>/restore?source_ref=<opaque-source-ref>"
 ```
 
-7. Restart the full stack.
+7. Restart the full stack, then sign in with a password from the backup.
 8. Run the smoke checks from [UPGRADE.md](../UPGRADE.md).
+9. Review accounts, roles and API keys before you let other people in.
+10. Review the print queue before you expect it to print.
+
+### Everyone Signs In Again
+
+A backup also holds the sessions and keys of the day it was taken. A restore
+never makes one work again after it was signed out or revoked:
+
+| Access | After a restore |
+| --- | --- |
+| Browser and API sessions, including yours | Signed out. Sign in again. |
+| Pairing codes, unfinished provider sign-ins and MCP approvals, slicer download links | Cancelled. Start again. |
+| API keys and paired browser extensions | Kept if they still worked just before the restore and their owner was active. Otherwise revoked. |
+| MCP assistants | Kept if still connected just before the restore. Otherwise they need a new approval. |
+| Public share links | Kept if they still worked just before the restore. Otherwise revoked. |
+
+A key, extension, assistant or link added after the backup is not in it, so it
+stops working too. It stays revoked if you then restore a newer backup that does
+contain it, for example after choosing the wrong one first.
+
+**On a new installation, every API key, paired extension, MCP assistant and
+share link stops working.** The new database has no record of which ones you had
+revoked. Create them again. If the new installation signs sessions with a
+different secret, the restart in step 7 signs you out once more.
+
+Accounts, passwords, roles and access to printers and collections come back
+exactly as they were in the backup:
+
+- An account you disabled or deleted since is active again, with its old
+  password. Disable it again before you reopen the installation to others.
+- A password changed since is the old one again. Change it again if you had
+  replaced it because somebody else knew it.
+- An administrator you demoted since is an administrator again.
+
+Saved credentials for other services, such as cloud storage, model sites, Home
+Assistant and notifications, also return as they were. If you had replaced one,
+enter the new value in **Settings**.
+
+The audit log records how many credentials the restore ended and kept, under
+`restore.access_closed`. A restore that fails and rolls back signs nobody out.
+
+### The Restored Print Queue Is Held
+
+A backup lists the jobs that were waiting when it was taken. Some may have
+printed since, and a printer may hold a different plate or filament now. A
+restore therefore never uploads a file or starts a print by itself:
+
+- Every queued job comes back on hold, including batch copies and jobs that were
+  already waiting for a feed. **Printers → Queue** shows why. Restarting
+  PrintStash, reconnecting a printer or adding new jobs does not lift the hold.
+- Check that the job has not printed yet, then choose **Release** on its row.
+  Delete the jobs you no longer need. Releasing requires print access to the
+  assigned printer, or an administrator when no printer is assigned. Editing a
+  held job does not release it.
+- A released job goes through the usual checks. If it was already waiting for a
+  feed, it keeps waiting for it. A job with selected Spoolman spools also asks
+  you to review its stock, because a restore voids the selection.
+- A job the backup caught while claimed or uploading appears under **Recent**
+  with **Print outcome unknown**. Look at the printer, then use **Resolve print
+  outcome**. PrintStash sends nothing else to that printer until you do.
+- A print that was running or paused comes back unchanged, and its printer stays
+  reserved. PrintStash sends nothing to it until the printer reports on that
+  print, reports that it is idle, or you mark the job as failed or cancelled in
+  the queue. An idle report ends that job as failed.
+- A print the backup caught between its start and the first report from the
+  printer keeps the printer reserved even while it is idle. Look at the printer,
+  then mark the job as failed or cancelled.
+- Finished history comes back unchanged.
+
+New jobs added after the restore are not held.
 
 ## If The UI/API Cannot Start
 

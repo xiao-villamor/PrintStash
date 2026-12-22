@@ -63,6 +63,7 @@ def finding_identity(row: VaultAuditFinding) -> str:
                 "library_id",
                 "job_id",
                 "inbox_item_id",
+                "deletion_intent_id",
             )
             if details.get(key) is not None
         ),
