@@ -13,6 +13,7 @@ export type Process = {
 
 const END_TIMEOUT_MS = 15_000;
 const EXEC_TIMEOUT_MS = 1_000;
+const EMPTY_READS = 10;
 const pause = new Int32Array(new SharedArrayBuffer(4));
 
 function readable<T>(read: () => T): T | null {
@@ -26,23 +27,18 @@ function readable<T>(read: () => T): T | null {
 function environment(pid: number): string {
   const read = (name: string) => readable(() => readFileSync(`/proc/${pid}/${name}`, "utf8")) ?? "";
   const deadline = Date.now() + EXEC_TIMEOUT_MS;
-  for (;;) {
+  for (let empty = 0; empty < EMPTY_READS && Date.now() < deadline;) {
     const text = read("environ");
     if (text) return text;
-    const program = readable(() => readlinkSync(`/proc/${pid}/exe`));
-    if (read("cmdline") || !program || Date.now() > deadline) return read("environ");
+    if (!readable(() => readlinkSync(`/proc/${pid}/exe`))) return "";
+    if (read("cmdline")) empty += 1;
     Atomics.wait(pause, 0, 0, 1);
   }
+  return "";
 }
 
-function entries(pid: number) {
-  const text = environment(pid);
-  return new Map(
-    text.split("\0").map((entry): [string, string] => {
-      const at = entry.indexOf("=");
-      return [entry.slice(0, at), entry.slice(at + 1)];
-    }),
-  );
+function variable(environment: string, name: string): string | undefined {
+  return environment.match(new RegExp(`(?:^|\\0)${name}[=\\0]([^\\0]*)`))?.[1];
 }
 
 function ended(pid: number, state: string): boolean {
@@ -62,8 +58,9 @@ function statusOf(pid: number) {
  * A record of pids would miss what a crash left behind and could name a reused pid.
  * Descendants count even when a worker starts with an environment of its own, and so
  * does a killed server until its last thread has released its sockets and files.
- * A process has neither arguments nor environment for an instant while it replaces its
- * program, so one like that is read again.
+ * A process has no environment for an instant while it replaces its program, and it can
+ * do so again between two reads, so only several empty ones prove that it has none. Bash
+ * puts a zero in place of the `=` of each variable while it reads them.
  */
 export function processesOf(home: string): Process[] {
   const parents = new Map<number, number>();
@@ -75,9 +72,9 @@ export function processesOf(home: string): Process[] {
   }
   const services = new Map<number, string>();
   for (const pid of parents.keys()) {
-    const environment = entries(pid);
-    const service = environment.get(SERVICE_VARIABLE);
-    if (service && environment.get(HOME_VARIABLE) === home) services.set(pid, service);
+    const text = environment(pid);
+    const service = variable(text, SERVICE_VARIABLE);
+    if (service && variable(text, HOME_VARIABLE) === home) services.set(pid, service);
   }
   for (let found = -1; found !== services.size;) {
     found = services.size;
