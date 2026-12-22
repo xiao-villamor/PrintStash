@@ -14,7 +14,7 @@ while it runs, and asks for a delayed pass at its source's next due time.
 from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 import pytest
 from sqlmodel import Session, select
@@ -49,7 +49,7 @@ from app.modules.work.reconciler import (
     sweep_foreign_versions,
     sweep_lost_passes,
 )
-from app.modules.work.submission import execution_id, nudge
+from app.modules.work.submission import execution_id, nudge, queue_pass
 from app.runtime.engine.inline import InlineJobEngine
 
 # Probe definitions borrow real kinds and a real lane: the catalog each test
@@ -924,6 +924,75 @@ class TestPass:
         assert [ex.status for ex in _passes(engine, REQUESTED)] == [
             EngineStatus.SUCCEEDED
         ]
+
+    def test_a_wait_for_a_full_lane_is_bounded_under_a_constant_flow(
+        self, engine: InlineJobEngine, make_job, db_session: Session
+    ) -> None:
+        for _ in range(engine.catalog.lanes[PROBE_LANE].headroom):
+            make_job(kind=REQUESTED)
+        run_pass(REQUESTED)
+        engine.launch(listen_lanes=[LaneName.RECONCILE])
+        PROBE.items = _items("a")
+        assert run_pass(SOURCED).outcomes.get("lane_full") == 1
+        for execution in engine.executions.values():
+            if execution.submission.lane == PROBE_LANE:
+                execution.status = EngineStatus.SUCCEEDED
+
+        for _ in range(35):
+            queue_pass(REQUESTED)
+            queue_pass(REQUESTED)
+            engine.run_one()
+            engine.advance(1)
+
+        assert [job.subject_key for job in _jobs(db_session)] == ["a"]
+
+    def test_a_long_wait_goes_ahead_once_per_slot(
+        self, engine: InlineJobEngine, make_job, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A dozen waiting sources must not fill the lane with their own looks."""
+        slot = datetime.fromtimestamp(utcnow().timestamp() // 15 * 15, tz=timezone.utc)
+        for _ in range(engine.catalog.lanes[PROBE_LANE].headroom):
+            make_job(kind=REQUESTED)
+        run_pass(REQUESTED)
+        PROBE.items = _items("a")
+
+        for second in (0, 5, 14, 15):
+            now = slot + timedelta(seconds=second)
+            monkeypatch.setattr(reconciler_module, "utcnow", lambda now=now: now)
+            assert run_pass(SOURCED).outcomes.get("lane_full") == 1
+
+        ahead = [
+            execution.submission.delay_seconds
+            for execution in _passes(engine, SOURCED)
+            if execution.submission.priority is WorkPriority.INTERACTIVE
+        ]
+        assert ahead == [30, 30]
+
+    def test_a_wait_for_a_full_lane_keeps_one_pace_however_long_it_lasts(
+        self, engine: InlineJobEngine, make_job, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        start = utcnow() - timedelta(seconds=engine.clock)
+        monkeypatch.setattr(
+            reconciler_module,
+            "utcnow",
+            lambda: start + timedelta(seconds=engine.clock),
+        )
+        for _ in range(engine.catalog.lanes[PROBE_LANE].headroom):
+            make_job(kind=REQUESTED)
+        run_pass(REQUESTED)
+        engine.launch(listen_lanes=[LaneName.RECONCILE])
+        PROBE.items = _items("a")
+        run_pass(SOURCED)
+
+        looks = []
+        for _ in range(120):
+            engine.advance(1)
+            while (look := engine.run_one()) is not None:
+                looks.append(look.submission.source)
+
+        assert set(looks) == {SOURCED}
+        paced = 120 / settings.jobs_paced_discovery_seconds
+        assert paced / 2 <= len(looks) <= paced + 120 / 15
 
     def test_a_lane_full_of_its_own_work_waits_for_that_work(
         self, engine: InlineJobEngine

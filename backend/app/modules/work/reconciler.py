@@ -53,6 +53,7 @@ from . import catalog as catalog_module
 from . import executors, fences
 from .contracts import (
     ActiveExecution,
+    Deduplicated,
     DiscoveryBudget,
     DuringAdditions,
     EngineEvidence,
@@ -83,6 +84,7 @@ logger = get_logger(__name__)
 _TERMINAL_RECOVERY_BATCH = 500
 
 _MAX_LOOPS = 20
+_LANE_WAIT_LIMIT_S = 30
 _DISCOVERY_PREFIX = "discovery:"
 
 
@@ -184,8 +186,9 @@ class PassResult:
 
     ``paced`` looks again after a pause. So does ``waiting_for_lane``, when other
     definitions' Jobs fill the lane, but behind the passes already queued: one of
-    them may be what frees it. ``adopted`` looks again at once: the engine held an
-    attempt its Job had not recorded, and its executor may have died.
+    them may be what frees it (``_look_after_lane_wait``). ``adopted`` looks again
+    at once: the engine held an attempt its Job had not recorded, and its executor
+    may have died.
     """
 
     submitted: int = 0
@@ -1079,12 +1082,10 @@ def run_pass(source: JobKind, *, holder: str | None = None) -> PassResult:
         _force_release(source, holder)
         raise
     _schedule_next(definition, also=total.cooling_until)
-    if total.paced or total.waiting_for_lane:
-        queue_pass(
-            source,
-            delay=settings.jobs_paced_discovery_seconds,
-            priority=WorkPriority.INTERACTIVE if total.paced else WorkPriority.BACKFILL,
-        )
+    if total.paced:
+        queue_pass(source, delay=settings.jobs_paced_discovery_seconds)
+    elif total.waiting_for_lane:
+        _look_after_lane_wait(source, now=utcnow())
     record_reconcile_pass(
         source,
         time.monotonic() - started_clock,
@@ -1098,6 +1099,35 @@ def run_pass(source: JobKind, *, holder: str | None = None) -> PassResult:
         },
     )
     return total
+
+
+def _look_after_lane_wait(source: JobKind, *, now: datetime) -> None:
+    """Look again soon behind every queued pass, and within a bound ahead of them.
+
+    The soon look waits its turn, because a queued pass may be what frees the
+    lane. On its own it could wait for ever: passes that keep arriving are all
+    interactive. So one interactive look is due within ``_LANE_WAIT_LIMIT_S``.
+
+    Every look asks for both again, so each is one execution per slot of time:
+    however often a source is asked, its looks neither multiply nor go ahead of
+    the others more than once per half limit. A slot is never the one a running
+    look was asked in, which would make the engine refuse its successor.
+    """
+    pace = settings.jobs_paced_discovery_seconds
+    instant = now.timestamp()
+    queue_pass(
+        source,
+        delay=pace,
+        priority=WorkPriority.BACKFILL,
+        routing=Deduplicated(f"reconcile:{source.value}:lane-look:{instant // pace}"),
+    )
+    slot = _LANE_WAIT_LIMIT_S // 2
+    due = (int(instant) // slot + 2) * slot
+    queue_pass(
+        source,
+        delay=due - instant,
+        routing=Deduplicated(f"reconcile:{source.value}:lane-wait:{due}"),
+    )
 
 
 def _merge(total: PassResult, result: PassResult) -> None:

@@ -133,6 +133,11 @@ def _matching_path(lease: StagingLease) -> Path | None:
     return path
 
 
+def still_received(lease: StagingLease) -> bool:
+    """Whether the staged file is still the very one the lease recorded."""
+    return _matching_path(lease) is not None
+
+
 def _matching_capture_staging_path(lease: StagingLease) -> Path | None:
     """Return an owned capture spool, including a process-kill partial file.
 

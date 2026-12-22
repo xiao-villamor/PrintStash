@@ -39,9 +39,14 @@ from app.schemas.ingest import UrlIngestRequest
 
 from . import background, requests, samples, staging_leases
 from .archive_plan import ArchiveIntake
+from .commit_outcome import settle_if_committed
 from .import_resolvers import CollectionMember, ModelFile
-from .ingestion import StagedArtifact, ingest_staged_file, release_job_staging
-from .moved_bytes import restore_moved_bytes
+from .ingestion import (
+    StagedArtifact,
+    ingest_staged_file,
+    release_job_staging,
+)
+from .moved_bytes import may_be_restored, restore_moved_bytes
 
 
 def _request(ctx: JobContext) -> IngestRequest:
@@ -104,9 +109,16 @@ def _typed(cls: Any, values: list[dict[str, Any]]) -> list[Any]:
 
 
 def _upload(ctx: JobContext) -> None:
+    request = _request(ctx)
+    selection = requests.selection(request)
+    if settle_if_committed(
+        ctx,
+        original_filename=request.original_filename or ctx.job_id,
+        session_factory=get_session_factory(),
+        ingestion_key=selection.get("ingestion_key"),
+    ):
+        return
     with _job_input(ctx) as staged:
-        request = _request(ctx)
-        selection = requests.selection(request)
         with get_session_factory().scoped_session() as session:
             received = staging_leases.received_digest(session, ctx.job_id, staged)
         ingest_staged_file(
@@ -266,7 +278,7 @@ def _retry(session: Session, subject_key: str) -> bool:
     if IngestRequestKind(request.kind) in staged_kinds:
         leases = staging_leases.job_leases(session, job_id)
         if not leases or not all(
-            staging_leases._matching_path(lease) is not None
+            staging_leases.still_received(lease) or may_be_restored(session, lease)
             for lease in leases
             if lease.capture_upload_slot_origin_id is None
         ):

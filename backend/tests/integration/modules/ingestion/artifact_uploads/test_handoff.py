@@ -13,6 +13,7 @@ hourly occurrence expires abandoned uploads.
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import json
 from pathlib import Path
@@ -58,6 +59,10 @@ GCODE = b"; handoff revision\nG28\n"
 def owner(make_user: MakeUser, tmp_path: Path) -> User:
     use_local_storage(tmp_path)
     return make_user("handoff-owner", superuser=True)
+
+
+class _Killed(BaseException):
+    """The process ends here: no handler of the attempt may run."""
 
 
 def _verified(
@@ -336,6 +341,89 @@ class TestRunVerifiedUploadIngestion:
         artifact = _stored(db_session)[0]
         assert [model.id for model in models] == [artifact.model_id]
         assert Path(artifact.path).read_bytes() == STL
+
+    @pytest.mark.parametrize("purpose", ["model", "revision"])
+    def test_finishes_an_upload_killed_after_its_artifact_committed(
+        self,
+        db_session: Session,
+        make_job: MakeJob,
+        make_model: MakeModel,
+        owner: User,
+        monkeypatch: pytest.MonkeyPatch,
+        purpose: str,
+    ) -> None:
+        revised = make_model("Revised")
+        upload, job_id = _verified(
+            db_session,
+            make_job,
+            owner,
+            content=GCODE if purpose == "revision" else STL,
+            filename="part.gcode" if purpose == "revision" else "part.stl",
+            purpose=purpose,
+            target_id=str(revised.id) if purpose == "revision" else None,
+        )
+        upload_id = upload.id
+        killed, recovered = build_job_context(job_id), build_job_context(job_id)
+
+        def die(*_args: object, **_kw: object) -> None:
+            raise _Killed
+
+        with monkeypatch.context() as ending:
+            ending.setattr(type(killed), "settle", die)
+            ending.setattr(type(killed), "finish", die)
+            with pytest.raises(_Killed):
+                handoff.run_verified_upload_ingestion(
+                    upload_id=upload_id,
+                    job_context=killed,
+                    session_factory=get_session_factory(),
+                )
+        db_session.rollback()
+        committed = db_session.exec(
+            select(File.id).where(File.original_filename == upload.filename)
+        ).all()
+
+        handoff.run_verified_upload_ingestion(
+            upload_id=upload_id,
+            job_context=recovered,
+            session_factory=get_session_factory(),
+        )
+
+        db_session.expire_all()
+        status = jobs.get(job_id)
+        assert status is not None
+        assert (status.state, [status.file_id]) == (JobState.COMPLETED, committed)
+        assert (
+            db_session.exec(
+                select(File.id).where(File.original_filename == upload.filename)
+            ).all()
+            == committed
+        )
+        row = db_session.get(ArtifactUploadSession, upload_id)
+        assert row is not None and row.state == ArtifactUploadState.COMPLETED
+        assert staging_leases.job_leases(db_session, job_id) == []
+
+    def test_an_unreadable_store_fails_the_upload_retryably(
+        self,
+        db_session: Session,
+        make_job: MakeJob,
+        owner: User,
+        work_engine: InlineJobEngine,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        upload, job_id = _verified(db_session, make_job, owner)
+        moved = _killed_before_its_row(db_session, job_id)
+
+        def unreadable(*_args: object, **_kw: object) -> None:
+            raise OSError(errno.EIO, "Input/output error")
+
+        monkeypatch.setattr(type(get_backend()), "download_to_path", unreadable)
+
+        _run(work_engine, db_session)
+
+        row = db_session.get(ArtifactUploadSession, upload.id)
+        assert row is not None
+        assert (row.state, row.retryable) == (ArtifactUploadState.FAILED, True)
+        assert moved.read_bytes() == STL
 
     def test_releases_the_staged_bytes_it_brought_back(
         self,
