@@ -175,7 +175,7 @@ markers = [
 target-version = "py314"
 
 [tool.ruff.lint]
-select = ["E4", "E7", "E9", "F", "I", "B"]
+select = ["E4", "E7", "E9", "F", "I", "B", "RUF006"]
 ignore = ["B008"]  # FastAPI Depends() in argument defaults is the standard pattern
 
 [tool.deptry]
