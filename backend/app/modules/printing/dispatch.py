@@ -229,9 +229,14 @@ async def send_to_printer(
             plan, spool_reservations.feed_slots(payload.feed_assignment)
         )
 
-    if stock is None:
-        with rollback_on_failure(session):
-            dispatch_leases.lock_revision(session, payload.file_id, f.model_id)
+    with rollback_on_failure(session):
+        if not dispatch_leases.lock_revision(session, payload.file_id, f.model_id):
+            raise OperationError(
+                dispatch_leases.REVISION_UNAVAILABLE
+                if stock is None
+                else "stock_selection_changed",
+                kind=ErrorKind.CONFLICT,
+            )
 
     override = confirmation is not None or (
         stock is None

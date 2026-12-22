@@ -457,29 +457,6 @@ def _stage_disappeared_jobs(session: Session, printer_id: int) -> bool:
     return True
 
 
-def _has_start_in_progress(session: Session, printer_id: int) -> bool:
-    """Whether a newer job was handed to the printer but not yet seen running.
-
-    An idle report can precede that job's first progress. A direct send reserves
-    nothing after its start is acknowledged, so waking the queue on such a
-    report could put a second print on the same printer.
-    """
-    return (
-        session.exec(
-            select(PrintJob.id)
-            .where(
-                PrintJob.printer_id == printer_id,
-                col(PrintJob.state).in_(
-                    (PrintJobState.UPLOADING, PrintJobState.STARTED)
-                ),
-                live(PrintJob),
-            )
-            .limit(1)
-        ).first()
-        is not None
-    )
-
-
 _BAMBU_ID_FIELDS = (
     "external_task_id",
     "external_subtask_id",
@@ -1903,8 +1880,7 @@ class PrinterHub:
             production_attempts.lock_printer(session, printer_id)
             if ms_state in _NO_ACTIVE_JOB_STATES:
                 if _stage_disappeared_jobs(session, printer_id):
-                    if not _has_start_in_progress(session, printer_id):
-                        wake_dispatch_after_commit(session)
+                    wake_dispatch_after_commit(session)
                     session.commit()
                 self._active_job_cache.pop(printer_id, None)
                 return None

@@ -75,7 +75,7 @@ class TestLockRevision:
                 file_id, model_id = artifact.id, artifact.model_id
                 sender.commit()
 
-                dispatch_leases.lock_revision(sender, file_id, model_id)
+                assert dispatch_leases.lock_revision(sender, file_id, model_id)
 
                 with pytest.raises(OperationalError, match="lock timeout"):
                     purge.exec(delete(File).where(File.id == file_id))

@@ -2329,25 +2329,39 @@ class TestWorkWaitingForADisappearedJob:
 
         assert not self._pending(db_session, parked_at + timedelta(seconds=29))
 
+    @pytest.mark.parametrize("target", ["same-printer", "another-printer"])
     @pytest.mark.parametrize(
         "state", [PrintJobState.UPLOADING, PrintJobState.STARTED], ids=str
     )
-    def test_a_job_being_started_keeps_the_dispatcher_parked(
-        self, hub, db_session, printer, parked_at, contacted, work_engine, state
+    def test_the_wake_does_not_reach_a_printer_being_started(
+        self,
+        hub,
+        db_session,
+        printer,
+        parked_at,
+        contacted,
+        work_engine,
+        state,
+        target,
     ):
-        self._wait(db_session, printer)
+        destination = (
+            printer
+            if target == "same-printer"
+            else build_printer(db_session, status=PrinterStatus.READY)
+        )
+        self._wait(db_session, destination)
         build_print_job(
             db_session,
             a_gcode_artifact(db_session, "starting"),
-            printer=printer,
+            printer=destination,
             state=state,
+            start_confirmed_at=utcnow() if state is PrintJobState.STARTED else None,
         )
 
         asyncio.run(hub._handle_status(printer.id, self._IDLE))
         work_engine.drain()
 
         assert contacted == []
-        assert not self._pending(db_session, parked_at + timedelta(seconds=29))
         assert self._states(db_session) == [
             PrintJobState.FAILED,
             PrintJobState.QUEUED,

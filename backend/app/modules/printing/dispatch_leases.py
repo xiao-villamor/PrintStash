@@ -375,18 +375,18 @@ def _revision_available(session: Session, file_id: int, model_id: int) -> bool:
     return session.exec(_live_revision(file_id, model_id)).one_or_none() is not None
 
 
-def lock_revision(session: Session, file_id: int, model_id: int) -> None:
+def lock_revision(session: Session, file_id: int, model_id: int) -> bool:
     """Keep a live Revision from being purged until the caller commits its job.
 
-    The storage check runs outside any transaction, so the Revision may have
-    been withdrawn since the request validated it.
+    The request validated the Revision before its last external call, so it may
+    have been withdrawn since; that is what ``False`` reports. Take this lock
+    last, where the job's own foreign key would take it.
     """
     begin_write(session, immediate=True)
     revision = _live_revision(file_id, model_id).with_for_update(
         read=True, key_share=True
     )
-    if session.exec(revision).one_or_none() is None:
-        raise OperationError(REVISION_UNAVAILABLE, kind=ErrorKind.CONFLICT)
+    return session.exec(revision).one_or_none() is not None
 
 
 @dataclass(frozen=True)

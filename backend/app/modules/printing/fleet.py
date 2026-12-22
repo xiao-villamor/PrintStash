@@ -123,6 +123,29 @@ class RoutingSnapshot:
     )
 
 
+def _occupies_its_printer(now: datetime) -> ColumnElement[bool]:
+    """A job the printer has been given, whatever its last status says.
+
+    A direct send has no queue claim, and its lease ends when the printer
+    acknowledges the start. Until the first progress report arrives the printer
+    still looks ready. A start that never shows up stops counting once a report
+    could no longer be matched to it, so it cannot reserve the printer forever.
+    """
+    state = col(PrintJob.state)
+    return or_(
+        state == PrintJobState.UPLOADING,
+        and_(
+            state == PrintJobState.STARTED,
+            col(PrintJob.start_confirmed_at)
+            >= now - dispatch_leases.START_OBSERVATION_MAX_AGE,
+        ),
+        and_(
+            col(PrintJob.dispatch_claimed_at).is_not(None),
+            state.in_(_RESOLVABLE_STATES),
+        ),
+    )
+
+
 def build_routing_snapshot(
     session: Session, file_ids: set[int] | None = None
 ) -> RoutingSnapshot:
@@ -157,16 +180,7 @@ def build_routing_snapshot(
         select(
             PrintJob.printer_id,
             func.count(PrintJob.id),
-            func.max(
-                case(
-                    (
-                        (PrintJob.dispatch_claimed_at.is_not(None))
-                        & PrintJob.state.in_(_RESOLVABLE_STATES),
-                        1,
-                    ),
-                    else_=0,
-                )
-            ),
+            func.max(case((_occupies_its_printer(now), 1), else_=0)),
         )
         .where(
             PrintJob.printer_id.in_(printer_ids),
