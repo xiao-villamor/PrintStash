@@ -399,7 +399,7 @@ def _spoolman_probe() -> dict:
             )
             reachable = 200 <= resp.status_code < 300
             version = resp.json().get("version") if reachable else None
-        except httpx.HTTPError as exc:
+        except (httpx.HTTPError, httpx.InvalidURL) as exc:
             return {
                 "ok": True,
                 "enabled": True,

@@ -19290,17 +19290,10 @@
         "additionalProperties": false,
         "properties": {
           "category": {
-            "anyOf": [
-              {
-                "maxLength": 64,
-                "minLength": 1,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Category"
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Category",
+            "type": "string"
           },
           "counter_unit": {
             "anyOf": [
@@ -19326,29 +19319,15 @@
             "title": "Counter Value"
           },
           "note": {
-            "anyOf": [
-              {
-                "maxLength": 4096,
-                "minLength": 1,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Note"
+            "maxLength": 4096,
+            "minLength": 1,
+            "title": "Note",
+            "type": "string"
           },
           "performed_at": {
-            "anyOf": [
-              {
-                "format": "date-time",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Performed At"
+            "format": "date-time",
+            "title": "Performed At",
+            "type": "string"
           }
         },
         "title": "MaintenanceLogUpdate",
@@ -22410,7 +22389,7 @@
           "collection": {
             "anyOf": [
               {
-                "maxLength": 512,
+                "maxLength": 2048,
                 "type": "string"
               },
               {
@@ -26291,7 +26270,7 @@
           "collection": {
             "anyOf": [
               {
-                "maxLength": 512,
+                "maxLength": 2048,
                 "type": "string"
               },
               {
@@ -35422,7 +35401,7 @@
           "collection": {
             "anyOf": [
               {
-                "maxLength": 512,
+                "maxLength": 2048,
                 "type": "string"
               },
               {
@@ -62142,7 +62121,7 @@
             "schema": {
               "anyOf": [
                 {
-                  "maxLength": 512,
+                  "maxLength": 2048,
                   "type": "string"
                 },
                 {
@@ -69400,7 +69379,7 @@
             "schema": {
               "anyOf": [
                 {
-                  "maxLength": 512,
+                  "maxLength": 2048,
                   "type": "string"
                 },
                 {
@@ -69924,7 +69903,7 @@
             "schema": {
               "anyOf": [
                 {
-                  "maxLength": 512,
+                  "maxLength": 2048,
                   "type": "string"
                 },
                 {
@@ -70494,7 +70473,7 @@
             "schema": {
               "anyOf": [
                 {
-                  "maxLength": 512,
+                  "maxLength": 2048,
                   "type": "string"
                 },
                 {
@@ -81148,6 +81127,7 @@
             "name": "subject_id",
             "required": true,
             "schema": {
+              "maximum": 9223372036854775807,
               "minimum": 1,
               "title": "Subject Id",
               "type": "integer"
@@ -81202,6 +81182,7 @@
             "name": "subject_id",
             "required": true,
             "schema": {
+              "maximum": 9223372036854775807,
               "minimum": 1,
               "title": "Subject Id",
               "type": "integer"

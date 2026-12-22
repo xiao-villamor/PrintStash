@@ -29,6 +29,12 @@ def _mock_resp(status_code: int, json_value=None, text: str = ""):
 
 
 class TestSpoolmanClient:
+    def test_a_malformed_base_url_is_a_spoolman_error(self):
+        client = SpoolmanClient("http://spoolman.local:79l2")
+
+        with pytest.raises(SpoolmanError):
+            asyncio.run(client.health_check())
+
     def test_list_spools_accepts_an_empty_array(self):
         client = SpoolmanClient("http://spoolman.local:7912")
         with patch("app.modules.printing.spoolman.get_http_client") as mock_get_client:

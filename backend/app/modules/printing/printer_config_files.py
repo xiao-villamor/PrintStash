@@ -12,6 +12,7 @@ from urllib.parse import quote
 from weakref import WeakValueDictionary
 
 import httpx
+from printstash_core.networking.http_address import require_http_address
 from printstash_core.printers import MoonrakerConfig
 
 from app.modules.printing import moonraker
@@ -87,6 +88,7 @@ class PrinterConfigFilesClient:
 
     def __init__(self, config: MoonrakerConfig) -> None:
         try:
+            require_http_address(config.base_url)
             base = httpx.URL(config.base_url)
         except httpx.InvalidURL as exc:
             raise ConfigFileError(ConfigFileProblem.UNAVAILABLE) from exc

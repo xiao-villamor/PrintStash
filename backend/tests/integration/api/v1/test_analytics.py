@@ -545,6 +545,26 @@ class TestPrintJobSeries:
         assert response.status_code == 422, response.text
 
 
+class TestMetricReferences:
+    """The projection has wider integers than the rows it copies."""
+
+    @pytest.mark.parametrize(
+        "path",
+        [
+            "/api/v1/analytics/metrics/print_outcomes",
+            "/api/v1/analytics/metrics/print_outcomes/series",
+        ],
+    )
+    @pytest.mark.parametrize("reference", [2**63, 2**200])
+    def test_refuses_an_id_no_row_can_have(self, client, auth_headers, path, reference):
+        response = client.get(
+            path, params={"printer_id": reference}, headers=auth_headers
+        )
+
+        assert response.status_code == 422
+        assert response.json()["detail"] == "Filter ids must fit a 64-bit integer"
+
+
 class TestMetricSeries:
     path = "/api/v1/analytics/metrics/print_outcomes/series"
 

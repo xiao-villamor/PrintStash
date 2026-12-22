@@ -87,6 +87,19 @@ class TestPrinterConfigFiles:
             else "printer_config_unavailable"
         )
 
+    @pytest.mark.parametrize("port", ["71z5", "71255"])
+    def test_a_malformed_printer_address_is_unavailable(
+        self, client, auth_headers, db_session, port
+    ):
+        printer = build_printer(
+            db_session, moonraker_url=f"http://moonraker.example:{port}"
+        )
+
+        response = client.get(_url(printer, "files"), headers=auth_headers)
+
+        assert response.status_code == 502, response.text
+        assert response.json()["detail"] == "printer_config_unavailable"
+
     def test_rejects_multiple_entries_for_the_same_config_path(
         self, client, auth_headers, remote, monkeypatch
     ):
