@@ -179,6 +179,20 @@ A failed test keeps the state of every service and its whole log. The
 `installations` job of the pull request workflow runs this suite, and `PR gate`
 requires it.
 
+## Observer
+
+```bash
+pnpm test:e2e:observer
+```
+
+The [observer](observer/README.md) judges the product from outside after each user action.
+It compares its own model of what the user did with the API, the printer emulator, the page
+and the page loaded again, and records browser errors without credentials. The
+[journey](observer/library.spec.ts) starts its own installation with the harness, performs a
+Library and printing journey through Chromium and requires the observer to agree after
+every action. [Browser evidence](observer/browser.spec.ts) needs no installation. The suite
+runs separately from the PR suite and Deep CI.
+
 ## Seeded Library exploration
 
 Run from a trusted checkout on Linux with user, PID and network namespaces,

@@ -18,6 +18,7 @@ import {
   revisionPicker,
   withInspectorModel,
 } from "../library-inspector";
+import { watchBrowser } from "../observer/browser";
 import { gcodeFor } from "../util";
 import { probeServicesOnFailure } from "./services";
 
@@ -89,20 +90,17 @@ test.describe("Print preparation", () => {
 
       const sends = observeSends(page);
       const blocked: string[] = [];
-      const problems: string[] = [];
       const withdrawn = new Set<number>();
       const target = `/api/v1/printers/${printer.id}/send`;
       const activated = Promise.withResolvers<void>();
-      page.on("pageerror", () => problems.push("page"));
-      page.on("response", (response) => {
-        const file = /^\/api\/v1\/files\/(\d+)\//.exec(new URL(response.url()).pathname);
-        if (response.status() >= 400 && !(file && withdrawn.has(Number(file[1]))))
-          problems.push(`http-${response.status()}`);
-      });
-      page.on("requestfailed", (failed) => {
-        if (!/ERR_(ABORTED|BLOCKED_BY_CLIENT)/.test(failed.failure()?.errorText ?? ""))
-          problems.push("network");
-      });
+      const browser = await watchBrowser(page.context());
+      const problems = () =>
+        browser.evidence().problems.filter((problem) => {
+          if (problem.kind !== "request") return true;
+          const file = /^\/api\/v1\/files\/(\d+)\//.exec(problem.address);
+          if (file && withdrawn.has(Number(file[1]))) return false;
+          return !problem.reason.includes("ERR_BLOCKED_BY_CLIENT");
+        });
       await page.route(`**/api/v1/models/${modelId}`, async (route) => {
         await latency(plan.delay);
         await route.continue();
@@ -171,7 +169,7 @@ test.describe("Print preparation", () => {
           }),
         );
         await expect(page.locator("#model-drawer")).toContainText(revision.label);
-        expect(problems).toEqual([]);
+        expect(problems()).toEqual([]);
         await check(chosen ? "Check chosen revision" : "Check withdrawn revision", expectChoice);
       };
       const replaceRecommended = async () => {
@@ -271,7 +269,7 @@ test.describe("Print preparation", () => {
       } satisfies Record<(typeof plan.actions)[number], () => Promise<void>>;
 
       for (const action of plan.actions) await test.step(action, perform[action]);
-      expect(problems).toEqual([]);
+      expect(problems()).toEqual([]);
     });
     expect(await (await page.request.get("/api/v1/printers")).json()).toEqual([]);
   });

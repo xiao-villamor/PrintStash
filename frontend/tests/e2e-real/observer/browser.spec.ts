@@ -1,0 +1,146 @@
+/** Browser failures must be recorded, and nothing recorded may contain a credential. */
+import { test as base, expect, type Page } from "@playwright/test";
+import { watchBrowser } from "./browser";
+import { compareProblems } from "./judge";
+
+const ORIGIN = "http://page.test";
+const SECRET = "a known password";
+type Watch = Awaited<ReturnType<typeof watchBrowser>>;
+
+const test = base.extend<{ watch: Watch }>({
+  watch: async ({ context, page }, provide) => {
+    await context.route(`${ORIGIN}/**`, (route) => {
+      const { pathname } = new URL(route.request().url());
+      if (pathname === "/")
+        return route.fulfill({ contentType: "text/html", body: "<main></main>" });
+      if (pathname === "/reset") return route.abort("connectionreset");
+      return route.fulfill({ status: Number(pathname.slice(1)), body: "{}" });
+    });
+    const watch = await watchBrowser(context, [SECRET]);
+    await page.goto(ORIGIN);
+    await provide(watch);
+    watch.close();
+  },
+});
+
+const request = (page: Page, path: string) =>
+  page.evaluate(
+    (url) =>
+      fetch(url).then(
+        ({ status }) => status,
+        () => 0,
+      ),
+    path,
+  );
+const alert = (page: Page, text: string) =>
+  page.evaluate((message) => {
+    const element = document.createElement("div");
+    element.setAttribute("role", "alert");
+    element.textContent = message;
+    document.body.append(element);
+  }, text);
+const screen = { address: "/", facts: [], absent: [], alerts: [], deep: false };
+const kinds = (watch: Watch) => {
+  const { problems, notices } = watch.evidence();
+  return compareProblems(problems, notices, screen).map(({ kind }) => kind);
+};
+
+test.describe("browser evidence", () => {
+  test("is empty for a page that works", async ({ page, watch }) => {
+    expect(await request(page, "/200")).toBe(200);
+    await page.evaluate(() => console.warn("only a warning"));
+    await expect.poll(() => watch.flying(page)).toBe(0);
+    expect(watch.evidence()).toEqual({ problems: [], notices: [] });
+  });
+
+  test("names an uncaught error, a rejection too", async ({ page, watch }) => {
+    await page.evaluate(() => {
+      setTimeout(() => {
+        throw new Error("render failed");
+      });
+      void Promise.reject(new Error("load failed"));
+    });
+    await expect.poll(() => kinds(watch)).toEqual(["page-error", "page-error"]);
+  });
+
+  test("names a console error", async ({ page, watch }) => {
+    await page.evaluate(() => console.error("duplicate key"));
+    await expect.poll(() => kinds(watch)).toEqual(["console-error"]);
+  });
+
+  for (const path of ["/500", "/404", "/reset"])
+    test(`names a request to ${path} that the user was not told about`, async ({ page, watch }) => {
+      await request(page, path);
+      await expect.poll(() => kinds(watch)).toEqual(["request-unhandled"]);
+      await alert(page, "Could not load");
+      await expect.poll(() => kinds(watch)).toEqual([]);
+    });
+
+  test("accepts a failed request that succeeds when repeated", async ({ context, page, watch }) => {
+    await request(page, "/503");
+    await expect.poll(() => kinds(watch)).toEqual(["request-unhandled"]);
+    await context.route(`${ORIGIN}/503`, (route) => route.fulfill({ body: "{}" }));
+    await request(page, "/503");
+    await expect.poll(() => kinds(watch)).toEqual([]);
+  });
+
+  test("ignores a request that the page cancelled", async ({ context, page, watch }) => {
+    await context.route(`${ORIGIN}/slow`, () => undefined);
+    await page.evaluate(() => {
+      const stop = new AbortController();
+      const cancelled = fetch("/slow", { signal: stop.signal }).catch(() => undefined);
+      stop.abort();
+      return cancelled;
+    });
+    await expect.poll(() => watch.flying(page)).toBe(0);
+    expect(watch.evidence().problems).toEqual([]);
+  });
+
+  test("counts a request until it is answered", async ({ context, page, watch }) => {
+    const answer = Promise.withResolvers<void>();
+    await context.route(`${ORIGIN}/slow`, async (route) => {
+      await answer.promise;
+      await route.fulfill({ body: "{}" });
+    });
+    await page.evaluate(() => {
+      void fetch("/slow");
+    });
+    await expect.poll(() => watch.flying(page)).toBe(1);
+    answer.resolve();
+    await expect.poll(() => watch.flying(page)).toBe(0);
+  });
+
+  test("records an error toast that has already gone", async ({ page, watch }) => {
+    await page.evaluate(() => {
+      const toast = document.createElement("li");
+      toast.dataset.sonnerToast = "";
+      toast.dataset.type = "error";
+      toast.textContent = "Name already in use";
+      document.body.append(toast);
+      requestAnimationFrame(() => toast.remove());
+    });
+    await expect(page.getByText("Name already in use")).toHaveCount(0);
+    await expect.poll(() => watch.evidence().notices).toEqual(["Name already in use"]);
+  });
+
+  test("keeps no credential", async ({ context, page, watch }) => {
+    const cookie = "cookie-value-123";
+    await context.addCookies([{ name: "printstash_session", value: cookie, url: ORIGIN }]);
+    const token = "one-use-ticket";
+    await request(page, `/500?ticket=${token}`);
+    await page.evaluate(
+      ([secret, ticket]) => {
+        console.error(`refused ${secret}, ${document.cookie}, ticket=${ticket}`);
+        setTimeout(() => {
+          throw new Error(`Authorization: Bearer ${ticket}`);
+        });
+      },
+      [SECRET, token],
+    );
+    await alert(page, `Wrong password ${SECRET}`);
+    await expect.poll(() => watch.evidence().problems).toHaveLength(3);
+    await expect.poll(() => watch.evidence().notices).toHaveLength(1);
+    const kept = JSON.stringify(watch.evidence());
+    for (const secret of [SECRET, cookie, token]) expect(kept).not.toContain(secret);
+  });
+});

@@ -2,6 +2,7 @@
 import { setTimeout as latency } from "node:timers/promises";
 import { journey, parseSeed } from "../../../scripts/library-journey";
 import { expect, test } from "../helpers";
+import { watchBrowser } from "../observer/browser";
 import { collapseNavigationSidebar } from "../util";
 import { probeServicesOnFailure } from "./services";
 
@@ -17,16 +18,10 @@ test.describe("Library navigation", () => {
     const { id }: { id: number } = await created.json();
     const dialog = page.getByRole("dialog", { name: "New collection", exact: true });
     const main = page.getByRole("main");
-    const errors: string[] = [];
+    const browser = await watchBrowser(page.context());
+    const problems = () => browser.evidence().problems;
     let writes = 0;
     let cancelled = false;
-    page.on("pageerror", () => errors.push("page"));
-    page.on("response", (response) => {
-      if (response.status() >= 400) errors.push("http-" + response.status());
-    });
-    page.on("requestfailed", (request) => {
-      if (!request.failure()?.errorText.includes("ERR_ABORTED")) errors.push("network");
-    });
     page.on("request", (request) => {
       if (
         cancelled &&
@@ -89,7 +84,7 @@ test.describe("Library navigation", () => {
         case "reload":
           await page.reload();
           await filtered();
-          expect(errors).toEqual([]);
+          expect(problems()).toEqual([]);
           expect(writes).toBe(0);
           await test.step("Check cancelled dialog", async () => {
             await expect(dialog).toHaveCount(0, { timeout: 2500 });
@@ -100,6 +95,6 @@ test.describe("Library navigation", () => {
       }
     }
     expect(writes).toBe(0);
-    expect(errors).toEqual([]);
+    expect(problems()).toEqual([]);
   });
 });
