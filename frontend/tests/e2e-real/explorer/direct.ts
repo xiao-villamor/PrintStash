@@ -1,5 +1,5 @@
-import { intentOf, type Bare, type Step } from "./offers.ts";
-import { thingOf, wordsOf } from "./same.ts";
+import type { Bare, Step } from "./offers.ts";
+import { isChange, thingOf, wordsOf } from "./same.ts";
 
 const MOST_THINGS = 3;
 
@@ -10,7 +10,6 @@ type Spot =
   | { page: "model"; name: string };
 const library: Spot = { page: "library" };
 
-const isChange = (step: Step) => intentOf(step).do !== "look";
 const inside = (collection: string): Spot =>
   collection ? { page: "collection", name: collection } : library;
 

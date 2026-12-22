@@ -21,6 +21,19 @@ const reload: Step = { act: "reload" };
 const note = (model: string, text: string): Step => ({ act: "describe", model, text });
 const rename = (model: string, to: string): Step => ({ act: "rename", model, to });
 const add = (model: string): Step => ({ act: "upload", model, collection: null, files: [] });
+const create = (collection: string): Step => ({
+  act: "create-collection",
+  collection,
+  taken: false,
+});
+const remove = (model: string): Step => ({ act: "delete", model });
+const withFile: Step = {
+  act: "upload",
+  model: "a",
+  collection: null,
+  files: [{ name: "a.gcode", sha256: "" }],
+};
+const noted = "description at /models/1";
 const missing = (model: string, found: string, step: Step) =>
   seen("missing", `Model ${model}`, "in the Library", found, step);
 const field = (name: string, expected: string, found: string, ...steps: Step[]) =>
@@ -90,6 +103,49 @@ describe("failureOf", () => {
         act: "delete-collection",
         collection: "shelf 9",
       }),
+    },
+    {
+      name: "a note from before the last two",
+      one: page(noted, "z", "x", note("a", "x"), note("a", "y"), note("a", "z")),
+      other: page(noted, "y", "x", note("a", "x"), note("a", "y")),
+    },
+    {
+      name: "a Model that was only looked at",
+      one: page("cards at /", "a, b", "b", { act: "open-model", model: "a" }, reload),
+      other: page("cards at /", "a, b", "b", reload),
+    },
+    {
+      name: "a text that the user only searched for",
+      one: seen(
+        "console-error",
+        "browser",
+        "no",
+        "no hinge",
+        { act: "search", text: "hinge" },
+        reload,
+      ),
+      other: seen("console-error", "browser", "no", "no hinge", reload),
+    },
+    {
+      name: "a Model that was moved instead of described",
+      one: page(
+        "cards at /",
+        "a, b",
+        "b",
+        { act: "move", model: "a", from: null, to: "t" },
+        reload,
+      ),
+      other: page("cards at /", "a, b", "b", note("a", "x"), reload),
+    },
+    {
+      name: "a Model whose new name was refused",
+      one: page("cards at /", "a, b", "b", { ...rename("a", "c"), trouble: "refused" }, reload),
+      other: page("cards at /", "a, b", "b", note("a", "x"), reload),
+    },
+    {
+      name: "another temporary directory",
+      one: seen("work-failed", "scan", "completed", "no /w/installation-Ab1xYz/a.log"),
+      other: seen("work-failed", "scan", "completed", "no /w/installation-qRs9Tu/a.log"),
     },
     {
       name: "other names in half a change",
@@ -177,16 +233,113 @@ describe("failureOf", () => {
         "unexpected collection b: not in the Library → in the Library",
       ),
     },
+    {
+      name: "a note that was written on another Model",
+      one: field("description of a", '"new"', '""', note("a", "new")),
+      other: field("description of b", '""', '"new"', note("a", "new")),
+    },
+    {
+      name: "a Model whose name only ends like the one of the step",
+      one: missing("arm", "nowhere", add("arm")),
+      other: missing("robot arm", "nowhere", add("arm")),
+    },
+    {
+      name: "a list that lacks an old folder instead of the new one",
+      one: page("tree at /", "shelf 2, tools", "tools", create("shelf 2")),
+      other: page("tree at /", "shelf 2, tools", "shelf 2", create("shelf 2")),
+    },
+    {
+      name: "a card of nobody instead of the deleted one",
+      one: page("cards at /", "b", "a, b", remove("a")),
+      other: page("cards at /", "b", "b, c", remove("a")),
+    },
+    {
+      name: "a card that was changed before instead of the deleted one",
+      one: page("cards at /", "b", "a, b", note("c", "new"), remove("a")),
+      other: page("cards at /", "b", "b, c", note("c", "new"), remove("a")),
+    },
+    {
+      name: "the name of another Model instead of the old one",
+      one: page("name at /models/1", "b", "a", note("c", "new"), rename("a", "b"), reload),
+      other: page("name at /models/1", "b", "c", note("c", "new"), rename("a", "b"), reload),
+    },
+    {
+      name: "an old name in a list instead of another Model",
+      one: page("cards at /", "b", "a", note("c", "new"), rename("a", "b"), reload),
+      other: page("cards at /", "b", "c", note("c", "new"), rename("a", "b"), reload),
+    },
+    {
+      name: "two notes that are gone instead of the old one",
+      one: page("description at /models/1", "new", "old", note("a", "old"), note("a", "new")),
+      other: page("description at /models/1", "new", "nothing", note("a", "old"), note("a", "new")),
+    },
+    {
+      name: "the note of another Model instead of the old one",
+      one: page(noted, "new", "x", note("a", "x"), note("a", "new")),
+      other: page(noted, "new", "x", note("b", "x"), note("a", "new")),
+    },
+    {
+      name: "a refused note that the page shows",
+      one: page(noted, "nothing", "x", { ...note("a", "x"), trouble: "refused" }),
+      other: page(noted, "nothing", "x", note("a", "x")),
+    },
+    {
+      name: "a card that nobody changed instead of one changed before",
+      one: page("cards at /", "a, b", "b", note("a", "x"), reload),
+      other: page("cards at /", "a, b", "a", note("a", "x"), reload),
+    },
+    {
+      name: "a file of another Model",
+      one: seen("missing", "file a.gcode of a", "#", "no such file", withFile),
+      other: seen("missing", "file a.gcode of b", "#", "no such file", withFile),
+    },
+    {
+      name: "another answer of the API",
+      one: seen("api-error", "public API", "an answer", "/api/v1/models answered 404"),
+      other: seen("api-error", "public API", "an answer", "/api/v1/models answered 500"),
+    },
+    {
+      name: "another entry shown twice",
+      one: page("cards at /", "a, b", "a, a, b", add("a")),
+      other: page("cards at /", "a, b", "a, b, b", add("a")),
+    },
+    {
+      name: "a Model that is named like the first half of another",
+      one: page("cards at /", "gear, small 3", "gear, gear, small 3", add("gear, small 3")),
+      other: page("cards at /", "lid 3", "lid 3, lid 3", add("lid 3")),
+    },
+    {
+      name: "another status of the same request",
+      one: seen("request-unhandled", "GET /api/v1/models/3", "a notice", "status 404"),
+      other: seen("request-unhandled", "GET /api/v1/models/3", "a notice", "status 500"),
+    },
+    {
+      name: "another React error",
+      one: seen("page-error", "browser", "no error", "Minified React error #185; visit"),
+      other: seen("page-error", "browser", "no error", "Minified React error #418; visit"),
+    },
   ])("is different for $name", ({ one, other }) => {
     expect(failure(one)).not.toBe(failure(other));
   });
 
+  it("takes the collection that a Model left for an earlier value", () => {
+    const place = "collection at /models/1";
+    const move = (from: string | null, to: string): Step => ({ act: "move", model: "a", from, to });
+    expect(failure(page(place, "spares", "tools", move("tools", "spares")))).toBe(
+      failure(page(place, "spares", "nothing", move(null, "spares"))),
+    );
+  });
+
   describe("for a step that could not be done", () => {
-    const opening = (model: string, ...before: Step[]) => {
-      const steps: Step[] = [...before, { act: "open-model", model }];
-      const [subject, expected, found] = ["open-model at /", "it can be done", "Timeout exceeded."];
-      return failureOf({ kind: "step-impossible", subject, expected, found }, steps);
-    };
+    const failing = (last: Step, before: Step[], found = "Timeout exceeded.") =>
+      failureOf(
+        { kind: "step-impossible", subject: `${last.act} at /`, expected: "it can be done", found },
+        [...before, last],
+      );
+    const opening = (model: string, ...before: Step[]) =>
+      failing({ act: "open-model", model }, before);
+    const entering = (collection: string, ...before: Step[]) =>
+      failing({ act: "open-collection", collection }, before);
     const made = opening("hinge 1", add("hinge 1"));
     it.each<{ name: string; other: string }>([
       { name: "another Model that was made", other: opening("lid 4", reload, add("lid 4")) },
@@ -214,16 +367,33 @@ describe("failureOf", () => {
     ])("is different for $name", ({ other }) => {
       expect(other).not.toBe(made);
     });
+
+    it("follows a collection back through its renames", () => {
+      const renamed: Step = { act: "rename-collection", collection: "shelf 2", to: "shelf 3" };
+      expect(entering("shelf 3/a", create("shelf 2/a"), renamed)).toBe(
+        entering("shelf 7", create("shelf 7")),
+      );
+    });
+
+    it("does not count a collection whose creation was refused", () => {
+      expect(entering("shelf 2", { ...create("shelf 2"), trouble: "refused" })).not.toBe(
+        entering("shelf 2", create("shelf 2")),
+      );
+    });
+
+    it("tells a control that is not there from one that is covered", () => {
+      const log = "Timeout 9ms exceeded. Call log: - waiting for getByRole('button')";
+      const covered = `${log} - locator resolved to <button>Go</button> - <div></div> intercepts`;
+      expect(failing(reload, [], log)).not.toBe(failing(reload, [], covered));
+    });
   });
 
   it("does not take part of a longer text for an earlier value", () => {
-    const steps = [note("a", "Print 12 of these")];
-    expect(failure(field("description of a", '"x"', '"Print 12 of these"', ...steps))).toContain(
-      "an earlier value",
-    );
-    expect(failure(field("description of a", '"x"', '"Print 1"', ...steps))).toContain(
-      "nobody gave",
-    );
+    const steps = [note("a", "Print 12 of these"), note("a", "x")];
+    const found = (text: string) =>
+      failure(field("description of a", '"x"', `"${text}"`, ...steps));
+    expect(found("Print 12 of these")).toContain("an earlier value");
+    expect(found("Print 1")).toContain("nothing that was changed");
   });
 });
 

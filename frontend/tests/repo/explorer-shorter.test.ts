@@ -158,7 +158,7 @@ describe("simplified", () => {
     expect(simplified(steps)).toEqual([[reload, open("anvil")]]);
   });
 
-  it("uploads one file instead of several", () => {
+  it("leaves each file out of an upload once", () => {
     const files = ["lid.gcode", "lid.stl"].map((name) => ({ name, sha256: "" }));
     const step = (...own: typeof files): Step => ({
       act: "upload",
@@ -166,7 +166,7 @@ describe("simplified", () => {
       collection: null,
       files: own,
     });
-    expect(simplified([step(...files)])).toEqual([[step(files[0])]]);
+    expect(simplified([step(...files)])).toEqual([[step(files[1])], [step(files[0])]]);
   });
 
   it("has nothing to offer for plain steps", () => {

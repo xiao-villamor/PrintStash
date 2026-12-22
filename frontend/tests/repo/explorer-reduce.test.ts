@@ -99,22 +99,21 @@ describe("reduce", () => {
     expect(reduction).toMatchObject({ minimal: { sequence: [enter, remove] }, shown: TIMES });
   });
 
-  it("removes two steps that can only go together", async () => {
+  it("removes two steps that can only go together, with one between them that stays", async () => {
     const off: Step = { act: "favorite", model: "anvil", on: false };
     const balanced: Product = (sequence) => {
       const count = (on: boolean) =>
         sequence.filter((step) => step.act === "favorite" && step.on === on).length;
-      return has(sequence, "describe") && count(true) === count(false) ? [lost] : [];
+      return has(sequence, "tag", "describe") && count(true) === count(false) ? [lost] : [];
     };
-    const sequence = [favorite, look, off, describeStep];
-    const reduction = await reduce(from(sequence, lost), fake(balanced));
-    expect(reduction).toMatchObject({ minimal: { sequence: [describeStep] } });
+    const reduction = await reduce(from([favorite, tag, off, describeStep], lost), fake(balanced));
+    expect(reduction).toMatchObject({ minimal: { sequence: [tag, describeStep] } });
   });
 
   it("removes a trouble that the failure does not need", async () => {
     const sequence: Step[] = [tag, { ...describeStep, trouble: "slow" }];
     const reduction = await reduce(from(sequence, lost), fake(needsTag));
-    expect(reduction).toMatchObject({ minimal: { sequence: [tag, describeStep] } });
+    expect(reduction).toHaveProperty("minimal.sequence", [tag, describeStep]);
   });
 
   it("keeps a trouble that the failure needs", async () => {
@@ -164,15 +163,53 @@ describe("reduce", () => {
       from(long, lost),
       fake(() => [stale]),
     );
-    expect(reduction).toMatchObject({ end: "unstable", shown: 0 });
+    expect(reduction).toMatchObject({
+      end: "unstable",
+      shown: 0,
+      others: [{ sequence: long, discrepancies: [stale] }],
+    });
   });
 
-  it("goes back to a longer journey when the shortest is unstable", async () => {
-    const product: Product = (sequence, where) =>
-      has(sequence, "describe") && (where === "reset" || has(sequence, "tag")) ? [lost] : [];
-    const reduction = await reduce(from([tag, look, describeStep], lost), fake(product));
+  it.each<{ name: string; instead: Finding[] }>([
+    { name: "does not fail", instead: [] },
+    { name: "fails for another reason", instead: [stale] },
+  ])("reduces the longer journey again when the shortest $name when new", async ({ instead }) => {
+    const product: Product = (sequence, where) => {
+      if (!has(sequence, "describe")) return [];
+      return where === "reset" || has(sequence, "tag") ? [lost] : instead;
+    };
+    const reduction = await reduce(from([look, tag, look, describeStep], lost), fake(product));
     expect(reduction).toMatchObject({ end: "reduced", shown: TIMES });
-    expect(reduction).toHaveProperty("minimal.sequence", expect.arrayContaining([tag]));
+    expect(reduction).toHaveProperty("minimal.sequence", [tag, describeStep]);
+  });
+
+  it("does not go back when the time is over", async () => {
+    const product = fake((_sequence, where) => (where === "reset" ? [lost] : []));
+    const confirming = () => product.played.filter(({ where }) => where === "new");
+    const msLeft = () => (confirming().length ? 0 : 1_000);
+    const reduction = await reduce(from(long, lost), { ...product, msLeft });
+    expect(reduction).toMatchObject({ end: "reduced", shown: 0 });
+    expect(confirming()).toHaveLength(1);
+  });
+
+  it("stops without a verdict when new installations do not start", async () => {
+    const product = fake((sequence, where, attempt) =>
+      where === "new" ? "no answer" : needsTag(sequence, where, attempt),
+    );
+    const reduction = await reduce(from(long, lost), product);
+    expect(reduction).toMatchObject({ end: "no verdict", reason: "not confirmed, unreachable" });
+    expect(product.played.filter(({ where }) => where === "new")).toHaveLength(2);
+  });
+
+  it("does not count a repetition that did other steps", async () => {
+    const product = fake(needsTag);
+    const play = async (sequence: Step[], where: Where): Promise<Attempt> => {
+      const attempt = await product.play(sequence, where);
+      const skips = product.played.filter((one) => one.where === "new").length > 1;
+      return attempt.end === "found" && skips ? { ...attempt, taken: [describeStep] } : attempt;
+    };
+    const reduction = await reduce(from([tag, describeStep], lost), { ...product, play });
+    expect(reduction).toMatchObject({ end: "reduced", shown: 1 });
   });
 
   it("confirms the result in new installations", async () => {

@@ -1,6 +1,6 @@
 import { KINDS } from "../observer/judge.ts";
 import type { Finding } from "./journey.ts";
-import { intentOf, outcomeOf, type Step } from "./offers.ts";
+import { intentOf, outcomeOf, type Bare, type Step } from "./offers.ts";
 
 const PLAIN = new Set(["type", "sort", "c", "cid"]);
 const LISTS = new Set([
@@ -13,32 +13,74 @@ const LISTS = new Set([
   "tags",
 ]);
 const COUNTS = new Set(["total", "revisions"]);
-const VALUES = new Set(["name", "description", "collection"]);
 const BLANK = new Set(["", "none", "nothing"]);
 const PART = /^(\S+) (.*?): (.*) → (.*)$/;
+const THING = /^(Model|collection|file) (?!sent to)(?:(.*?\.\w+) of )?(.*)$/;
+const AMOUNT = /(?<!\d|\bstatus(?: of| code)?["':=\s]*|\banswered |\berrors?(?: #?|\/))\d+/gi;
+const UNTOUCHED = "nothing that was changed";
+
+const leaf = (path: string) => path.slice(path.lastIndexOf("/") + 1);
+const doneBy = (step: Step): Bare => (step.act === "repeat" ? step.step : step);
+const hadNoEffect = (step: Step) =>
+  step.trouble === "request-lost" || outcomeOf(step) === "refused";
+
+/** Whether a step asks the product to change something. */
+export const isChange = (step: Step) => intentOf(step).do !== "look";
 
 const blank = (text: string) =>
   text
+    .replaceAll(/\S*\binstallation-\w+/g, "installation-…")
     .replaceAll(/\b(?=[a-f]*\d)[\da-f]{12,}\b/g, "#")
-    .replaceAll(/\d+/g, "#")
+    .replaceAll(AMOUNT, "#")
     .replaceAll(/\s+/g, " ")
     .trim();
 
-/** The names and texts of some steps, the longest first. */
-export function wordsOf(steps: Step[]): string[] {
-  const words = new Set<string>();
+type Word = { word: string; slot: string };
+
+function namesOf(steps: Step[]): Word[] {
+  const names: Word[] = [];
   JSON.stringify(steps, (key, value) => {
     if (String(value) !== value || key === "act" || key === "trouble" || key === "sha256")
       return value;
-    words.add(value);
-    words.add(value.slice(value.lastIndexOf("/") + 1));
+    const slot = /^\d+$/.test(key) ? "tags" : key;
+    names.push({ word: value, slot }, { word: leaf(value), slot });
     return value;
   });
-  return [...words].filter(Boolean).toSorted((a, b) => b.length - a.length || (a < b ? -1 : 1));
+  return names.filter(({ word }) => word);
 }
 
-const withoutNames = (text: string, steps: Step[]) =>
-  blank(wordsOf(steps).reduce((left, word) => left.replaceAll(word, "…"), text));
+/** The names and texts of some steps, the longest first. */
+export const wordsOf = (steps: Step[]): string[] =>
+  [...new Set(namesOf(steps).map(({ word }) => word))].toSorted(
+    (a, b) => b.length - a.length || (a < b ? -1 : 1),
+  );
+
+function oldNames(steps: Step[]): Set<string> {
+  const old = new Set<string>();
+  for (const step of steps) {
+    const done = doneBy(step);
+    if (hadNoEffect(step) || !("to" in done) || done.act === "move") continue;
+    const [name] = thingOf(done);
+    old.add(name).add(leaf(name));
+  }
+  return old;
+}
+
+function roleOf(name: string, steps: Step[]): string {
+  const own = namesOf(steps.slice(-1)).find(({ word }) => word === name);
+  if (own) return `the ${own.slot} of the last step`;
+  if (oldNames(steps).has(name)) return "an old name";
+  return wordsOf(steps.filter(isChange)).includes(name) ? "something changed before" : UNTOUCHED;
+}
+
+const escaped = (text: string) => text.replaceAll(/[.*+?^${}()|[\]\\/]/g, String.raw`\$&`);
+
+function withRoles(text: string, steps: Step[]): string {
+  const known = wordsOf(steps).filter((word) => roleOf(word, steps) !== UNTOUCHED);
+  if (!known.length) return blank(text);
+  const whole = String.raw`(?<![\p{L}\p{N}])(?:${known.map(escaped).join("|")})(?![\p{L}\p{N}])`;
+  return blank(text.replaceAll(new RegExp(whole, "gu"), (word) => `<${roleOf(word, steps)}>`));
+}
 
 function pageAt(address: string): string {
   const { pathname, searchParams } = new URL(address, "http://page");
@@ -47,85 +89,132 @@ function pageAt(address: string): string {
   return plain ? "the Library" : "the filtered Library";
 }
 
-type Topic = { fact: string; about: string };
-
-function aboutOf({ kind, subject }: Finding): Topic {
-  const [, fact, address] = /^(.*?) at (\/.*)$/.exec(subject) ?? [];
-  if (fact) return { fact, about: `${fact} at ${pageAt(address)}` };
-  const [, field] = /^(\w+) of /.exec(subject) ?? [];
-  if (kind === "field-changed" && field) return { fact: field, about: `${field} of a Model` };
-  const [, thing] = /^(Model|collection|file) (?!sent to)/.exec(subject) ?? [];
-  if (thing) return { fact: "", about: `a ${thing}` };
-  return { fact: "", about: blank(subject) };
-}
-
-function differenceOf(fact: string, { expected, found }: Finding, steps: Step[]): string | null {
-  if (COUNTS.has(fact)) {
-    const [owed, shown] = [Number(expected), Number(found)];
-    if (Number.isNaN(owed) || Number.isNaN(shown)) return null;
-    return shown > owed ? "too many" : "too few";
-  }
-  if (LISTS.has(fact)) {
-    const entries = (text: string) => (BLANK.has(text) ? [] : text.split(", "));
-    const amount = (list: string[], entry: string) => list.filter((one) => one === entry).length;
-    const [owed, shown] = [entries(expected), entries(found)];
-    const surplus = shown.filter((entry) => amount(shown, entry) > amount(owed, entry));
-    const parts = [
-      owed.some((entry) => amount(owed, entry) > amount(shown, entry)) && "lacks some",
-      surplus.some((entry) => !owed.includes(entry)) && "shows others",
-      surplus.some((entry) => owed.includes(entry)) && "repeats some",
-    ];
-    return parts.filter(Boolean).join(", ") || null;
-  }
-  if (!VALUES.has(fact)) return null;
-  const value = found.replace(/^"(.*)"$/, "$1");
-  const old = BLANK.has(value) || wordsOf(steps).includes(value);
-  return old ? "an earlier value" : "a value that nobody gave";
-}
-
-function causeOf({ kind, subject }: Finding, fact: string, steps: Step[]): string {
-  const last = steps.at(-1);
-  if (!last) return "";
-  const intent = intentOf(last);
-  const asked =
-    kind === "field-changed"
-      ? intent.do === "edit" && Object.hasOwn(intent.set, fact)
-      : wordsOf([last]).some((word) => subject.endsWith(` ${word}`));
-  return asked ? "as asked in the last step" : "without being asked";
-}
-
 /** The Model or collection that a step is about, if it is about one. */
 export function thingOf(step: Step): string[] {
-  if (step.act === "repeat") return thingOf(step.step);
-  if ("model" in step) return [step.model];
-  return "collection" in step && step.collection !== null ? [step.collection] : [];
+  const done = doneBy(step);
+  if ("model" in done) return [done.model];
+  return "collection" in done && done.collection !== null ? [done.collection] : [];
 }
 
-function originOf(thing: string, before: Step[]): string {
+type Origin = { name: string; made: boolean };
+
+function originOf(thing: string, before: Step[]): Origin {
   let name = thing;
   for (const step of before.toReversed()) {
-    if (step.trouble === "request-lost" || outcomeOf(step) === "refused") continue;
-    const done = step.act === "repeat" ? step.step : step;
+    if (hadNoEffect(step)) continue;
+    const done = doneBy(step);
     if (done.act === "rename" && done.to === name) name = done.model;
     if (done.act === "rename-collection") {
-      const parent = done.collection.split("/").slice(0, -1);
-      const target = [...parent, done.to].join("/");
+      const target = [...done.collection.split("/").slice(0, -1), done.to].join("/");
       if (name === target || name.startsWith(`${target}/`))
         name = done.collection + name.slice(target.length);
     }
     const made = done.act === "upload" || done.act === "create-collection";
-    if (made && thingOf(done).includes(name)) return "one made in the journey";
+    if (made && thingOf(done).includes(name)) return { name, made };
   }
-  return name;
+  return { name, made: false };
 }
 
-function impossibleStep(steps: Step[]): string {
-  const last = steps.at(-1);
-  if (!last) return "no step";
-  if (last.act === "upload" || (last.act === "create-collection" && !last.taken))
-    return "a new one";
-  const [thing] = thingOf(last);
-  return thing === undefined ? "nothing in particular" : originOf(thing, steps.slice(0, -1));
+function modelBefore(steps: Step[]): Origin | null {
+  const at = steps.findLastIndex((step) => "model" in doneBy(step));
+  return at < 0 ? null : originOf(thingOf(steps[at])[0], steps.slice(0, at));
+}
+
+function historyOf(field: "description" | "collection", model: Origin, steps: Step[]): string[] {
+  const values = field === "description" ? [""] : [];
+  steps.forEach((step, at) => {
+    const done = doneBy(step);
+    if (hadNoEffect(step) || (done.act !== "describe" && done.act !== "move")) return;
+    if (originOf(done.model, steps.slice(0, at)).name !== model.name) return;
+    if (field === "description" && done.act === "describe") values.push(done.text);
+    if (field === "collection" && done.act === "move") values.push(done.from ?? "", done.to ?? "");
+  });
+  return values;
+}
+
+function valueRole(text: string, history: string[], steps: Step[]): string {
+  const value = BLANK.has(text) ? "" : text.replace(/^"(.*)"$/, "$1");
+  const own = history.toReversed().findIndex((one) => one === value || leaf(one) === value);
+  if (own === 0) return "its value";
+  if (own === 1 || (own > 1 && value)) return "an earlier value of its own";
+  return value ? roleOf(value, steps) : "nothing";
+}
+
+function entriesOf(text: string, words: string[]): string[] {
+  const entries: string[] = [];
+  for (let left = BLANK.has(text) ? "" : text; left;) {
+    const known = words.find((word) => left === word || left.startsWith(`${word}, `));
+    const entry = known ?? left.split(", ", 1)[0];
+    entries.push(entry);
+    left = left.slice(entry.length + 2);
+  }
+  return entries;
+}
+
+function listDifference({ expected, found }: Finding, steps: Step[]): string {
+  const words = wordsOf(steps);
+  const [owed, shown] = [entriesOf(expected, words), entriesOf(found, words)];
+  const more = (list: string[], other: string[]) =>
+    list.filter((entry) => {
+      const amount = (all: string[]) => all.filter((one) => one === entry).length;
+      return amount(list) > amount(other);
+    });
+  const say = (verb: string, entries: string[]) => {
+    const roles = [...new Set(entries.map((entry) => roleOf(entry, steps)))].toSorted();
+    return roles.length ? [`${verb} ${roles.join(" + ")}`] : [];
+  };
+  const surplus = more(shown, owed);
+  return [
+    ...say("lacks", more(owed, shown)),
+    ...say(
+      "shows",
+      surplus.filter((entry) => !owed.includes(entry)),
+    ),
+    ...say(
+      "repeats",
+      surplus.filter((entry) => owed.includes(entry)),
+    ),
+  ].join(", ");
+}
+
+type Topic = { fact: string; about: string; model: Origin | null };
+
+function topicOf({ kind, subject }: Finding, steps: Step[]): Topic {
+  const [, shown, address] = /^(.*?) at (\/.*)$/.exec(subject) ?? [];
+  if (shown)
+    return { fact: shown, about: `${shown} at ${pageAt(address)}`, model: modelBefore(steps) };
+  const [, field, name] = /^(\w+) of (.*)$/.exec(subject) ?? [];
+  if (kind === "field-changed" && field)
+    return {
+      fact: field,
+      about: `${field} of ${roleOf(name, steps)}`,
+      model: originOf(name, steps),
+    };
+  const [, thing, file, owner] = THING.exec(subject) ?? [];
+  if (!thing) return { fact: "", about: blank(subject), model: null };
+  const roles = [file, owner].filter(Boolean).map((one) => roleOf(one, steps));
+  return { fact: "", about: `${thing}: ${roles.join(" of ")}`, model: null };
+}
+
+function differenceOf({ fact, model }: Topic, finding: Finding, steps: Step[]): string {
+  const { expected, found } = finding;
+  if (LISTS.has(fact)) return listDifference(finding, steps);
+  if (COUNTS.has(fact) && Number(expected) !== Number(found) && Number(found) >= 0)
+    return Number(found) > Number(expected) ? "too many" : "too few";
+  if (fact !== "description" && fact !== "collection")
+    return `${withRoles(expected, steps)} → ${withRoles(found, steps)}`;
+  const history = model ? historyOf(fact, model, steps) : [];
+  return `${valueRole(expected, history, steps)} → ${valueRole(found, history, steps)}`;
+}
+
+function impossibility({ found }: Finding, steps: Step[]): string {
+  const [reason, log] = found.split("Call log:");
+  const [, waited = ""] = /waiting for (.*?)(?: - |$)/.exec(log ?? "") ?? [];
+  const there = log?.includes("locator resolved to") ? "it is there" : "it is not there";
+  const [thing] = steps.slice(-1).flatMap(thingOf);
+  const { name, made } = originOf(thing ?? "nothing in particular", steps);
+  const origin = made ? "one made in the journey" : name;
+  return `${origin}, ${withRoles(`${reason} ${waited}`, steps)}${log ? `, ${there}` : ""}`;
 }
 
 const isKind = (text: string) => KINDS.find((kind) => kind === text);
@@ -136,53 +225,28 @@ function partsOf(text: string, steps: Step[]): string {
     const known = isKind(kind ?? "");
     return known
       ? failureOf({ kind: known, subject, expected, found }, steps)
-      : withoutNames(part, steps);
+      : withRoles(part, steps);
   });
   return [...new Set(parts)].toSorted().join("; ");
 }
 
 /**
- * What makes two discrepancies the same failure: the rule of the observer, the kind of thing it
- * is about and what the user would notice. Names, identities, amounts and times are left out.
+ * What makes two discrepancies the same failure: the rule of the observer, what it is about and
+ * what the user would notice. Identities, amounts and times are left out, and a number that says
+ * which error it was is not.
  *
- * `steps` is the journey up to the discrepancy. It tells a change that was not kept from a value
- * that another action damaged, and an old value from one that nobody gave. A step that could not
- * be done is the same only for the same step: what it is about is followed back through its
- * renames to where it came from, so one that the journey no longer makes is another failure.
+ * `steps` is the journey up to the discrepancy. A name or text is replaced by its part in the
+ * journey: named by the last step, an old name, changed before, or none of these. So another
+ * Model may stand in for the first, but not one with another part. A step that could not be done
+ * must also be about a thing that came from the same place, and find it or miss it alike.
  */
 export function failureOf(finding: Finding, steps: Step[]): string {
-  const { kind, expected, found } = finding;
-  const { fact, about } = aboutOf(finding);
-  const say = (how: string) => [kind, about, how].join(" | ");
-  switch (kind) {
-    case "half-applied":
-    case "refused-but-changed":
-      return say(`[${partsOf(found, steps)}]`);
-    case "field-changed":
-      return say(
-        `${differenceOf(fact, finding, steps) ?? `${withoutNames(expected, steps)} → ${withoutNames(found, steps)}`}, ${causeOf(finding, fact, steps)}`,
-      );
-    case "page-disagrees":
-    case "reload-disagrees":
-      return say(
-        differenceOf(fact, finding, steps) ??
-          `${withoutNames(expected, steps)} → ${withoutNames(found, steps)}`,
-      );
-    case "step-impossible": {
-      const [reason, log = ""] = found.split("Call log:");
-      const [, waited = ""] = /waiting for (.*?)(?: - |$)/.exec(log) ?? [];
-      return say(`${impossibleStep(steps)}, ${withoutNames(`${reason} ${waited}`, steps)}`);
-    }
-    case "missing":
-    case "returned":
-    case "duplicated":
-    case "unexpected":
-    case "replaced":
-    case "bytes-changed":
-      return say(`${blank(expected)} → ${blank(found)}, ${causeOf(finding, fact, steps)}`);
-    default:
-      return say(`${withoutNames(expected, steps)} → ${withoutNames(found, steps)}`);
-  }
+  const { kind, found } = finding;
+  const topic = topicOf(finding, steps);
+  const say = (how: string) => [kind, topic.about, how].join(" | ");
+  if (kind === "half-applied" || kind === "refused-but-changed") return say(partsOf(found, steps));
+  if (kind === "step-impossible") return say(impossibility(finding, steps));
+  return say(differenceOf(topic, finding, steps));
 }
 
 /** The failures of a journey that ended in some discrepancies, in the order they were found. */

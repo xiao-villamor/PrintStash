@@ -3,6 +3,7 @@ import { mkdtempSync } from "node:fs";
 import { join } from "node:path";
 import { clean, reset, start, type Installation } from "../harness/installation.ts";
 import { redact } from "../observer/redact.ts";
+import { publishableFindings } from "./corpus.ts";
 import { beginJourney, Found, newTally, type Journey, type StartState } from "./journey.ts";
 import type { Known } from "./known.ts";
 import type { Step } from "./offers.ts";
@@ -58,7 +59,7 @@ export async function openPlayer(out: string, signal: AbortSignal) {
         return {
           end: "found",
           taken: [...journey.steps],
-          discrepancies: error.discrepancies,
+          discrepancies: publishableFindings(error.discrepancies),
         };
       return { end: "inconclusive", reason: redact(error.message.split("\n")[0]) };
     } finally {

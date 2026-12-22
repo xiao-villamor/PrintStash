@@ -1,10 +1,10 @@
 {
-  "id": "page-disagrees-6ff9e5b3f1",
+  "id": "page-disagrees-490638e744",
   "status": "open",
   "class": "product",
   "priority": "medium",
   "note": "The known finding deleted-collection-stays-open. The change to this commit was only in the explorer, which did not apply that finding.",
-  "failure": "page-disagrees | page at the Library | another page, as … is deleted → This collection may have moved, been deleted, or become unavailable to your account. Back to library Retry",
+  "failure": "page-disagrees | page at the Library | another page, as <the collection of the last step> is deleted → This collection may have moved, been deleted, or become unavailable to your account. Back to library Retry",
   "commit": "8417f348d6bbcbaa714e9bbf332adb452e5a9124",
   "changed": true,
   "seed": 0,
@@ -42,12 +42,6 @@
       "act": "delete-collection",
       "collection": "tools"
     }
-  ],
-  "expected": [
-    "page at /?type=[hidden]&sort=[hidden]&c=[hidden]&cid=[hidden]: another page, as tools is deleted"
-  ],
-  "observed": [
-    "page-disagrees: This collection may have moved, been deleted, or become unavailable to your account. Back to library Retry"
   ],
   "discrepancies": [
     {

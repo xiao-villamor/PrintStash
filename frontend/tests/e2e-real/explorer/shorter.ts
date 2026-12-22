@@ -95,14 +95,15 @@ export function without(steps: Step[], from: number, to = from + 1): Step[] {
   return [...steps.slice(0, from), ...after];
 }
 
-/** The same journey with one option less: a trouble, a second file or the second tab. */
+/** The same journey with one option less: a trouble, a file or the second tab. */
 export function simplified(steps: Step[]): Step[][] {
   const oneTab = steps.filter(({ act }) => !TABS.has(act));
   const eased = steps.flatMap((step, at): Step[][] => {
     const { trouble, ...bare } = step;
     const easier: Step[] = trouble ? [bare] : [];
     if (step.act === "upload" && step.files.length > 1)
-      easier.push({ ...step, files: step.files.slice(0, 1) });
+      for (const file of step.files)
+        easier.push({ ...step, files: step.files.filter((other) => other !== file) });
     return easier.map((one) => steps.with(at, one));
   });
   return [...(oneTab.length < steps.length ? [oneTab] : []), ...eased];

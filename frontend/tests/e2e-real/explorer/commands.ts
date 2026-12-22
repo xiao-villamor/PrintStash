@@ -7,8 +7,8 @@ import {
   keep,
   knownBesides,
   publishableFindings,
-  saying,
-  type Case,
+  publishableSteps,
+  type Kept,
   type Origin,
 } from "./corpus.ts";
 import { knownFindings } from "./known.ts";
@@ -20,21 +20,32 @@ type Context = { out: string; signal: AbortSignal };
 const write = <Content>(file: string, content: Content) =>
   writeFileSync(file, `${JSON.stringify(content, null, 2)}\n`);
 
-/** The journey of a `result.json` that found something, or null when there is none to reduce. */
+/**
+ * The journey of a `result.json` that found something, or null when there is none to reduce.
+ * It is made publishable here, so that what is confirmed later is exactly what is kept.
+ */
 export function failureIn(text: string): (Origin & Failure) | null {
   const read: Partial<Origin & Failure> | null = JSON.parse(text);
   const { commit, changed = false, seed = 0, generator, startState } = read ?? {};
   const { sequence, discrepancies } = read ?? {};
   if (!commit || !generator || !startState || !sequence?.length || !discrepancies?.length)
     return null;
-  return { commit, changed, seed, generator, startState, sequence, discrepancies };
+  return {
+    commit,
+    changed,
+    seed,
+    generator,
+    startState,
+    sequence: publishableSteps(sequence),
+    discrepancies: publishableFindings(discrepancies),
+  };
 }
 
 /** The exit code and the claim of a reduction. The code is 0 only when a case was confirmed. */
 export type Outcome = { code: 0 | 1 | 2; message: string };
 
-/** What a reduction claims. */
-export function outcomeOf(reduction: Reduction): Outcome {
+/** What a reduction claims, and whether it was kept as a case. */
+export function outcomeOf(reduction: Reduction, stored: Kept | null): Outcome {
   const { attempts, end } = reduction;
   const after = `after ${attempts} attempts`;
   if (end === "no verdict") return { code: 2, message: `no verdict ${after}: ${reduction.reason}` };
@@ -45,11 +56,13 @@ export function outcomeOf(reduction: Reduction): Outcome {
   const steps = `${length} ${length === 1 ? "step" : "steps"}`;
   if (shown < TIMES)
     return { code: 1, message: `unstable ${shown}/${TIMES} once reduced to ${steps} ${after}` };
-  const claim = finished ? "nothing more can go" : "the time ran out before everything was tried";
-  return {
-    code: 0,
-    message: `reduced to ${steps} ${after}, shown ${shown}/${TIMES} in new installations: ${claim}`,
-  };
+  const claim = finished
+    ? "leaving out each other step, pair of steps, file or trouble was tried and did not show it"
+    : "not everything could be tried";
+  const message = `reduced to ${steps} ${after}, shown ${shown}/${TIMES} in new installations: ${claim}`;
+  if (stored && !stored.added && stored.kept.status === "fixed")
+    return { code: 1, message: `${message}. ${stored.kept.id} is marked as fixed and is back` };
+  return { code: 0, message };
 }
 
 /**
@@ -91,36 +104,18 @@ export async function reduceResult(
     await player.close();
   }
   const ms = Math.round(performance.now() - begun);
-  const { code, message } = outcomeOf(reduction);
-  let kept: Case | null = null;
-  const files: string[] = [];
-  if (reduction.end === "reduced") {
-    reduction.others.forEach(({ sequence, discrepancies }, at) => {
-      const file = `other-${at + 1}.json`;
-      files.push(file);
-      const findings = publishableFindings(discrepancies);
-      const { commit, changed, seed, generator } = found;
-      write(join(out, file), {
-        commit,
-        changed,
-        seed,
-        generator,
-        startState,
-        verdict: "discrepancy",
-        sequence,
-        ...saying(findings),
-        discrepancies: findings,
-      });
-    });
-    if (code === 0) {
-      const one = caseOf(found, { ...reduction, original: found });
-      const { kept: stored, added } = keep(one);
-      kept = stored;
-      console.log(
-        added ? `kept as ${stored.id}` : `already kept as ${stored.id}, which is ${stored.status}`,
-      );
-    }
-  }
+  const stored =
+    reduction.end === "reduced" && reduction.shown === TIMES
+      ? keep(caseOf(found, { ...reduction, original: found }))
+      : null;
+  const { code, message } = outcomeOf(reduction, stored);
+  const { commit, changed, seed, generator } = found;
+  const files = reduction.others.map(({ sequence, discrepancies }, at) => {
+    const file = `other-${at + 1}.json`;
+    const origin = { commit, changed, seed, generator, startState };
+    write(join(out, file), { ...origin, verdict: "discrepancy", sequence, discrepancies });
+    return file;
+  });
   const minimal = reduction.end === "reduced" ? reduction.minimal : null;
   write(join(out, "reduction.json"), {
     ...source,
@@ -131,12 +126,13 @@ export async function reduceResult(
     inconclusive: reduction.inconclusive,
     steps: { before: found.sequence.length, after: minimal?.sequence.length ?? null },
     minimal: minimal?.sequence ?? null,
-    discrepancies: publishableFindings(minimal?.discrepancies ?? []),
-    kept: kept?.id ?? null,
+    discrepancies: minimal?.discrepancies ?? [],
+    kept: stored?.kept.id ?? null,
     others: files,
   });
   console.log(`${message} (${Math.round(ms / 1000)} s)`);
   for (const step of minimal?.sequence ?? []) console.log(JSON.stringify(step));
+  if (stored) console.log(`${stored.added ? "kept" : "already kept"} as ${stored.kept.id}`);
   for (const file of files) console.log(`another failure was met: ${file}`);
   return code;
 }
@@ -153,9 +149,7 @@ export async function replayCorpus({ out, signal }: Context): Promise<number> {
     for (const one of cases) {
       const { id, startState, minimal: sequence, discrepancies } = one;
       const known = knownBesides(knownFindings(), { sequence, discrepancies });
-      const again = () => player.play({ sequence, startState, known });
-      const first = await again();
-      const result = judgeCase(one, first.end === "inconclusive" ? await again() : first);
+      const result = await judgeCase(one, () => player.play({ sequence, startState, known }));
       results.push({ id, ...result });
       console.log(`${id} (${one.status}): ${result.verdict}, ${result.detail}`);
     }

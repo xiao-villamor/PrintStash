@@ -16,6 +16,7 @@ import {
   knownBesides,
   PRIORITIES,
   publishableFindings,
+  publishableSteps,
   STATUSES,
   type Case,
   type Judgement,
@@ -23,7 +24,7 @@ import {
 } from "../e2e-real/explorer/corpus";
 import type { Finding } from "../e2e-real/explorer/journey";
 import { knownFindings } from "../e2e-real/explorer/known";
-import { WEIGHTS, type Step } from "../e2e-real/explorer/offers";
+import { artifact, WEIGHTS, type Step } from "../e2e-real/explorer/offers";
 import type { Attempt, Failure, Reduction } from "../e2e-real/explorer/reduce";
 import { failuresOf } from "../e2e-real/explorer/same";
 
@@ -64,9 +65,19 @@ describe("caseOf", () => {
       priority: "high",
       sequence: [reload, note],
       minimal: [note],
-      expected: ['description of anvil: "Print 9 of these"'],
-      observed: ['field-changed: ""'],
     });
+  });
+
+  it("keeps nothing private of the steps", () => {
+    const step: Step = { act: "open-model", model: "someone@mail.example.org" };
+    const failure: Failure = { sequence: [step, note], discrepancies: [lost] };
+    const [same] = failuresOf([lost], [step, note]);
+    const { sequence, minimal } = caseOf(origin, {
+      failure: same,
+      original: failure,
+      minimal: failure,
+    });
+    expect([sequence, minimal]).toEqual(Array(2).fill([{ ...step, model: "[email]" }, note]));
   });
 
   it("names the same failure alike wherever it was found", () => {
@@ -107,6 +118,11 @@ describe("publishableFindings", () => {
     { text: "Error at /home/someone/checkout/app.ts:3", kept: "Error at [path]" },
     { text: "open file:///Users/someone/a.ts failed", kept: "open [path] failed" },
     { text: "password=hunter2 was refused", kept: "password=[hidden] was refused" },
+    { text: "EACCES:/home", kept: "EACCES:[path]" },
+    { text: "no /data/files/a.stl", kept: "no [path]" },
+    { text: String.raw`open C:\Users\someone\a.stl`, kept: "open [path]" },
+    { text: "sent to someone@mail.example.org", kept: "sent to [email]" },
+    { text: "GET http://127.0.0.1:41234/x", kept: "GET http://[host]/x" },
     { text: "PATCH /api/v1/models/3 failed", kept: "PATCH /api/v1/models/3 failed" },
   ])("turns $text into $kept", ({ text, kept }) => {
     expect(publishableFindings([finding(text)])[0].found).toBe(kept);
@@ -118,6 +134,28 @@ describe("publishableFindings", () => {
       { ...stale, subject: "deleted Models at /settings?section=trash", found: "a" },
     ];
     expect(failuresOf(publishableFindings(findings), [])).toEqual(failuresOf(findings, []));
+  });
+});
+
+describe("publishableSteps", () => {
+  const upload = (name: string): Step => ({
+    act: "upload",
+    model: name,
+    collection: null,
+    files: [artifact(`${name}.gcode`)],
+  });
+  it("names a file anew, with the bytes of its new name", () => {
+    const [step] = publishableSteps([upload("someone@mail.example.org")]);
+    expect(step).toEqual({
+      act: "upload",
+      model: "[email]",
+      collection: null,
+      files: [artifact("[email]")],
+    });
+  });
+  it("leaves the steps of an explorer as they are", () => {
+    const steps = [note, upload("gear, small 3"), upload("lid (left) 4")];
+    expect(publishableSteps(steps)).toEqual(steps);
   });
 });
 
@@ -146,34 +184,40 @@ describe("judgeCase", () => {
   const agrees: Attempt = { end: "agrees", taken: [note] };
   const fails: Attempt = { end: "found", taken: [note], discrepancies: [lost] };
   const other: Attempt = { end: "found", taken: [note], discrepancies: [stale] };
+  const both: Attempt = { end: "found", taken: [note], discrepancies: [lost, stale] };
   const skipped: Attempt = { end: "agrees", taken: [] };
   const silent: Attempt = { end: "inconclusive", reason: "unreachable" };
+  const judged = async (status: Case["status"], attempts: Attempt[]) => {
+    let done = 0;
+    const play = async () => attempts[done++];
+    const judgement = await judgeCase({ ...caseFrom(lost), status }, play);
+    return { ...judgement, done };
+  };
+  it("expects each of the failures that an open case was kept with", async () => {
+    const one: Case = { ...caseFrom(lost), discrepancies: [lost, stale] };
+    expect(await judgeCase(one, async () => both)).toMatchObject({ verdict: "as expected" });
+  });
   it.each<{
-    name: string;
     status: Case["status"];
-    attempt: Attempt;
+    attempts: Attempt[];
     verdict: Judgement["verdict"];
+    detail: string;
   }>([
-    { name: "a fixed case that agrees", status: "fixed", attempt: agrees, verdict: "as expected" },
-    { name: "a fixed case that is back", status: "fixed", attempt: fails, verdict: "wrong" },
-    { name: "a fixed case with a new failure", status: "fixed", attempt: other, verdict: "wrong" },
-    { name: "an open case that fails", status: "open", attempt: fails, verdict: "as expected" },
-    { name: "an open case that agrees", status: "open", attempt: agrees, verdict: "wrong" },
-    { name: "an open case with a new failure", status: "open", attempt: other, verdict: "wrong" },
-    {
-      name: "steps that are impossible now",
-      status: "fixed",
-      attempt: skipped,
-      verdict: "no verdict",
-    },
-    {
-      name: "an attempt without a verdict",
-      status: "open",
-      attempt: silent,
-      verdict: "no verdict",
-    },
-  ])("calls $name $verdict", ({ status, attempt, verdict }) => {
-    expect(judgeCase({ ...caseFrom(lost), status }, attempt).verdict).toBe(verdict);
+    { status: "fixed", attempts: [agrees], verdict: "as expected", detail: "did not fail" },
+    { status: "fixed", attempts: [fails], verdict: "wrong", detail: "it is back" },
+    { status: "fixed", attempts: [other], verdict: "wrong", detail: "another reason" },
+    { status: "fixed", attempts: [skipped], verdict: "no verdict", detail: "only 0" },
+    { status: "open", attempts: [fails], verdict: "as expected", detail: "it still fails" },
+    { status: "open", attempts: [silent, fails], verdict: "as expected", detail: "still fails" },
+    { status: "open", attempts: [silent, silent], verdict: "no verdict", detail: "unreachable" },
+    { status: "open", attempts: [other], verdict: "wrong", detail: "another reason" },
+    { status: "open", attempts: [both], verdict: "wrong", detail: "also shows: page-disagrees" },
+    { status: "open", attempts: [agrees, fails], verdict: "as expected", detail: "not in each" },
+    { status: "open", attempts: [agrees, agrees, agrees], verdict: "wrong", detail: "as fixed" },
+  ])("says $detail of a case that is $status", async ({ status, attempts, verdict, detail }) => {
+    const judgement = await judged(status, attempts);
+    expect(judgement).toMatchObject({ verdict, done: attempts.length });
+    expect(judgement.detail).toContain(detail);
   });
 });
 
@@ -193,6 +237,12 @@ describe("failureIn", () => {
   const result = { ...origin, sequence: [note], discrepancies: [lost] };
   it("reads the journey of a result", () => {
     expect(failureIn(JSON.stringify({ ...result, verdict: "discrepancy" }))).toEqual(result);
+  });
+  it("leaves nothing private in what will be repeated", () => {
+    const sequence: Step[] = [{ act: "open-model", model: "someone@mail.example.org" }];
+    expect(failureIn(JSON.stringify({ ...result, sequence }))?.sequence).toEqual([
+      { act: "open-model", model: "[email]" },
+    ]);
   });
   it.each([
     { name: "nothing found", text: JSON.stringify({ ...result, discrepancies: [] }) },
@@ -214,17 +264,25 @@ describe("outcomeOf", () => {
     attempts: 12,
     inconclusive: [],
   };
-  const counts = { attempts: 3, inconclusive: [] };
+  const counts = { attempts: 3, inconclusive: [], others: [] };
   it.each<{ reduction: Reduction; code: number; message: string }>([
-    { reduction: reduced, code: 0, message: "nothing more can go" },
-    { reduction: { ...reduced, finished: false }, code: 0, message: "the time ran out" },
+    { reduction: reduced, code: 0, message: "was tried" },
+    { reduction: { ...reduced, finished: false }, code: 0, message: "not everything" },
     { reduction: { ...reduced, shown: 2 }, code: 1, message: "unstable 2/3" },
     { reduction: { end: "unstable", shown: 1, ...counts }, code: 1, message: "unstable 1/3" },
     { reduction: { end: "no verdict", reason: "gone", ...counts }, code: 2, message: "gone" },
   ])("exits with $code and says $message", ({ reduction, code, message }) => {
-    const outcome = outcomeOf(reduction);
+    const outcome = outcomeOf(reduction, null);
     expect(outcome.code).toBe(code);
     expect(outcome.message).toContain(message);
+  });
+
+  it.each<{ status: Case["status"]; code: number }>([
+    { status: "open", code: 0 },
+    { status: "fixed", code: 1 },
+  ])("exits with $code when the case was kept before as $status", ({ status, code }) => {
+    const kept: Case = { ...caseFrom(lost), status };
+    expect(outcomeOf(reduced, { kept, added: false }).code).toBe(code);
   });
 });
 
@@ -245,6 +303,6 @@ describe("corpus", () => {
   });
   it.each(kept)("holds nothing private in $id", (one) => {
     expect(publishableFindings(one.discrepancies)).toEqual(one.discrepancies);
-    expect(JSON.stringify(one)).not.toMatch(/\/(?:home|root|Users|tmp)\/|@|127\.0\.0\.1/);
+    for (const steps of [one.sequence, one.minimal]) expect(publishableSteps(steps)).toEqual(steps);
   });
 });

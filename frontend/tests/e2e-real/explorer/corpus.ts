@@ -4,8 +4,8 @@ import { sha256 } from "../observer/api.ts";
 import { redact } from "../observer/redact.ts";
 import { LOADS, type Finding, type StartState } from "./journey.ts";
 import { covering, type Known } from "./known.ts";
-import type { Step } from "./offers.ts";
-import type { Attempt, Failure } from "./reduce.ts";
+import { artifact, type Step } from "./offers.ts";
+import { TIMES, type Attempt, type Failure } from "./reduce.ts";
 import { failuresOf } from "./same.ts";
 
 /** Where the confirmed cases are kept. */
@@ -27,9 +27,9 @@ export type Origin = {
 /**
  * A failure that was confirmed in new installations, with the shortest journey that shows it.
  *
- * `sequence` is the journey that found it and `minimal` is the one to repeat. `expected` and
- * `observed` are what `minimal` ended in. An open case must go on failing in the same way, and
- * a fixed one must not fail at all. `changed` says that the checkout differed from `commit`.
+ * `sequence` is the journey that found it and `minimal` is the one to repeat. An open case must
+ * go on failing in the same way, and a fixed one must not fail at all. `changed` says that the
+ * checkout differed from `commit`.
  */
 export type Case = Origin & {
   id: string;
@@ -40,8 +40,6 @@ export type Case = Origin & {
   failure: string;
   sequence: Step[];
   minimal: Step[];
-  expected: string[];
-  observed: string[];
   discrepancies: Finding[];
 };
 
@@ -71,10 +69,25 @@ const PRIORITY = {
   "request-unhandled": "low",
 } satisfies Record<Finding["kind"], Case["priority"]>;
 const TRANSPORT = /\bnet::ERR_|\bE(?:CONN\w+|PIPE|NOSPC|MFILE)\b|\bdid not answer\b/;
-const PLACES =
-  /(?:file:\/\/|(?<![\w.:/]))\/(?:home|root|Users|tmp|var|opt|mnt|srv|private)\/[^\s"',;)]*/g;
+const PRIVATE: [RegExp, string][] = [
+  [
+    /(?:file:\/\/)?(?<![\w.-])\/(?:home|root|Users|tmp|var|opt|mnt|srv|private|data|etc|usr|media)(?![\w-])[^\s"',;)]*/g,
+    "[path]",
+  ],
+  [/\b[A-Za-z]:[\\/]+[^\s"',;)]*/g, "[path]"],
+  [/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g, "[email]"],
+  [/\b(?:localhost|(?:\d{1,3}\.){3}\d{1,3})(?::\d+)?\b|\[[\da-f]*:[\da-f:]*\](?::\d+)?/g, "[host]"],
+];
 
-const publishable = (text: string) => redact(text).replaceAll(PLACES, "[path]");
+const publishable = (text: string) =>
+  PRIVATE.reduce((left, [what, name]) => left.replaceAll(what, name), redact(text));
+
+/** The same steps without anything private. A file is another one once its name changes. */
+export const publishableSteps = (steps: Step[]): Step[] =>
+  JSON.parse(JSON.stringify(steps), (_key, value) => {
+    if (String(value) === value) return publishable(value);
+    return value?.sha256 === undefined ? value : artifact(value.name);
+  });
 
 /** What was found, without credentials or paths of the machine it was found on. */
 export const publishableFindings = (findings: Finding[]): Finding[] =>
@@ -84,12 +97,6 @@ export const publishableFindings = (findings: Finding[]): Finding[] =>
     expected: publishable(expected),
     found: publishable(found),
   }));
-
-/** What a report says of some findings. */
-export const saying = (findings: Finding[]) => ({
-  expected: findings.map(({ subject, expected }) => `${subject}: ${expected}`),
-  observed: findings.map(({ kind, found }) => `${kind}: ${found}`),
-});
 
 /**
  * The open case of a reduced failure. Its name depends only on the failure and the acts that
@@ -104,7 +111,6 @@ export function caseOf(
   );
   if (!shown) throw new Error(`The minimal journey does not show ${failure}`);
   const acts = minimal.sequence.map(({ act, trouble }) => [act, trouble ?? null]);
-  const discrepancies = publishableFindings(minimal.discrepancies);
   const { commit, changed, seed, generator, startState } = origin;
   return {
     id: `${shown.kind}-${sha256(Buffer.from(JSON.stringify([failure, acts]))).slice(0, 10)}`,
@@ -118,10 +124,9 @@ export function caseOf(
     seed,
     generator: { name: generator.name, version: generator.version },
     startState,
-    sequence: original.sequence,
-    minimal: minimal.sequence,
-    ...saying(discrepancies),
-    discrepancies,
+    sequence: publishableSteps(original.sequence),
+    minimal: publishableSteps(minimal.sequence),
+    discrepancies: publishableFindings(minimal.discrepancies),
   };
 }
 
@@ -167,21 +172,35 @@ export function knownBesides(
 
 export type Judgement = { verdict: "as expected" | "wrong" | "no verdict"; detail: string };
 
-/** Whether a case still behaves as its status says. */
-export function judgeCase({ status, failure, minimal }: Case, attempt: Attempt): Judgement {
-  if (attempt.end === "inconclusive") return { verdict: "no verdict", detail: attempt.reason };
-  if (attempt.end === "agrees") {
-    const { length } = attempt.taken;
-    if (length < minimal.length)
+/**
+ * Whether a case still behaves as its status says. An open case is only said to be gone if it
+ * did not fail in as many attempts as were needed to confirm it.
+ */
+export async function judgeCase(
+  { status, failure, minimal, discrepancies }: Case,
+  play: () => Promise<Attempt>,
+): Promise<Judgement> {
+  const isOpen = status === "open";
+  const kept = isOpen ? failuresOf(discrepancies, minimal) : [failure];
+  for (let time = 1; time <= (isOpen ? TIMES : 1); time += 1) {
+    const first = await play();
+    const attempt = first.end === "inconclusive" ? await play() : first;
+    if (attempt.end === "inconclusive") return { verdict: "no verdict", detail: attempt.reason };
+    if (attempt.end === "agrees") {
+      const { length } = attempt.taken;
+      if (length === minimal.length) continue;
       return { verdict: "no verdict", detail: `only ${length} of its steps are possible` };
-    return status === "fixed"
-      ? { verdict: "as expected", detail: "it is still fixed" }
-      : { verdict: "wrong", detail: "it no longer fails, so mark it as fixed" };
+    }
+    const failures = failuresOf(attempt.discrepancies, attempt.taken);
+    if (!failures.includes(failure))
+      return { verdict: "wrong", detail: `it fails for another reason: ${failures.join("; ")}` };
+    const others = failures.filter((one) => !kept.includes(one));
+    const again = `${isOpen ? "it still fails" : "it is back"}${time > 1 ? `, but not in each of ${time} attempts` : ""}`;
+    if (others.length)
+      return { verdict: "wrong", detail: `${again}, and also shows: ${others.join("; ")}` };
+    return { verdict: isOpen ? "as expected" : "wrong", detail: again };
   }
-  const failures = failuresOf(attempt.discrepancies, attempt.taken).map(publishable);
-  if (!failures.includes(failure))
-    return { verdict: "wrong", detail: `it fails for another reason: ${failures.join("; ")}` };
-  return status === "open"
-    ? { verdict: "as expected", detail: "it still fails" }
-    : { verdict: "wrong", detail: "it is back" };
+  return isOpen
+    ? { verdict: "wrong", detail: `it did not fail in ${TIMES} attempts, so mark it as fixed` }
+    : { verdict: "as expected", detail: "it did not fail" };
 }

@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { direct } from "./direct.ts";
 import type { Finding } from "./journey.ts";
 import type { Step } from "./offers.ts";
@@ -19,8 +20,11 @@ export type Play = (sequence: Step[], where: "reset" | "new") => Promise<Attempt
 /** How often a failure must be repeated, before it is reduced and once it is. */
 export const TIMES = 3;
 
-/** `finished` is false when the time ran out with something left to try. */
-export type Reduction = { attempts: number; inconclusive: string[] } & (
+/**
+ * `finished` is false when the time ran out with something left to try. `others` are the failures
+ * of another kind that were met, which may also be why the original did not reach its own.
+ */
+export type Reduction = { attempts: number; inconclusive: string[]; others: Failure[] } & (
   | { end: "no verdict"; reason: string }
   | { end: "unstable"; shown: number }
   | {
@@ -29,7 +33,6 @@ export type Reduction = { attempts: number; inconclusive: string[] } & (
       minimal: Failure;
       shown: number;
       finished: boolean;
-      others: Failure[];
     }
 );
 
@@ -40,11 +43,12 @@ const keyOf = (sequence: Step[]) => JSON.stringify(sequence);
 /**
  * Find the shortest journey that still ends in the same failure.
  *
- * It first repeats the original, and gives up unless it fails every time. Then it removes
+ * It first repeats the original, and gives up unless it fails every time. Then it leaves out
  * everything about other things, groups of steps, single steps, options of a step and pairs of
- * steps until nothing more can go. The last step always stays, because the product was right
- * after the one before it. In the end it repeats the result in new installations, and goes back to a longer one if that does
- * not fail every time. A failure of another kind is never accepted, and is returned apart.
+ * steps, until a whole round finds nothing. The last step always stays, because the product was
+ * right after the one before it. The result is repeated in new installations, and counts only if
+ * each time the same steps end in the same failure. If they do not, the search goes on from the
+ * longer journey before it. A failure of another kind is never accepted, and is returned apart.
  *
  * `msLeft` limits the search. A journey is only tried if there is time to repeat it as well. If
  * nothing shorter was found by then, repeating the original in new installations takes longer
@@ -82,9 +86,11 @@ export async function reduce(
     const first = await once();
     return first.end === "inconclusive" ? once() : first;
   };
-  const report = () => ({ attempts, inconclusive });
-
   const wanted = meet(original.sequence, original.discrepancies);
+  const report = (own = wanted) => {
+    const others = [...met].filter(([failure]) => !own.includes(failure)).map(([, one]) => one);
+    return { attempts, inconclusive, others: [...new Set(others)] };
+  };
   let possible = original.sequence.length;
   const repeated: (Failure & { failures: string[] })[] = [];
   for (let time = 0; time < TIMES; time += 1) {
@@ -160,37 +166,33 @@ export async function reduce(
       for (let first = last - 1; first >= 0; first -= 1)
         if (await accepts(without(without(current, last), first))) return;
   };
-  for (const candidate of direct(current)) if (await accepts(candidate)) break;
-  for (let before = ""; before !== keyOf(current);) {
-    before = keyOf(current);
-    await removeGroups();
-    await simplify();
-    await removePairs();
-  }
-
-  let [minimal] = accepted;
-  let shown = 0;
-  for (const candidate of accepted.toReversed()) {
-    minimal = candidate;
-    shown = 0;
-    for (let time = 0; time < TIMES; time += 1) {
-      const result = await attempt(candidate.sequence, "new");
-      if (result.end !== "found") break;
-      if (!meet(result.taken, result.discrepancies).includes(target)) break;
-      minimal = { sequence: result.taken, discrepancies: result.discrepancies };
-      shown += 1;
+  const search = async () => {
+    for (let before = ""; before !== keyOf(current);) {
+      before = keyOf(current);
+      await removeGroups();
+      await simplify();
+      await removePairs();
     }
-    if (shown === TIMES || msLeft() <= 0) break;
-  }
-  const kept = failuresOf(minimal.discrepancies, minimal.sequence);
-  const others = [...met].filter(([failure]) => !kept.includes(failure)).map(([, one]) => one);
-  return {
-    end: "reduced",
-    failure: target,
-    minimal,
-    shown,
-    finished,
-    others: [...new Set(others)],
-    ...report(),
   };
+  for (const candidate of direct(current)) if (await accepts(candidate)) break;
+
+  let minimal: Failure = shortest;
+  let shown = 0;
+  do {
+    current = accepted[accepted.length - 1].sequence;
+    await search();
+    [minimal] = accepted.splice(-1);
+    for (shown = 0; shown < TIMES; shown += 1) {
+      const result = await attempt(minimal.sequence, "new");
+      if (result.end === "inconclusive")
+        return { end: "no verdict", reason: `not confirmed, ${result.reason}`, ...report() };
+      if (result.end === "agrees") break;
+      const failures = meet(result.taken, result.discrepancies);
+      if (!failures.includes(target)) break;
+      if (!isDeepStrictEqual(result.taken, minimal.sequence)) break;
+      minimal = { sequence: result.taken, discrepancies: result.discrepancies };
+    }
+  } while (shown < TIMES && accepted.length && msLeft() > 0);
+  const own = failuresOf(minimal.discrepancies, minimal.sequence);
+  return { end: "reduced", failure: target, minimal, shown, finished, ...report(own) };
 }
