@@ -237,7 +237,7 @@ for the tested versions and what the target applied. Orca 2.5.3's CLI required
 
 ## Build and test
 
-From this directory, with the image's toolchain (`rust:1.91` in
+From this directory, with the image's toolchain (`rust:1.100` in
 `backend/Dockerfile`):
 
 ```sh

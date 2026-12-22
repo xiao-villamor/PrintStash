@@ -39,6 +39,7 @@
 
 ### Changed
 
+- The full image builds Apache OpenDAL 0.60.0 (Python binding 0.48.0) with Rust 1.100. Building the image yourself needs no new steps.
 - The page where you allow an assistant to connect over MCP has a new design and follows your PrintStash language and theme. It shows who is asking, what they can do in your library and on your printers, and when access ends. Expired and blocked requests say what to do next.
 - The fleet routing map marks active prints with a stationary dashed line and a steady printer outline. Printing and assigned routes stay distinct with reduced motion enabled.
 - **The 3D preview opens sooner, most of all on phones.** Each mesh gets a compact viewer copy, about a tenth of its STL, that downloads alongside the viewer and stays cached until it changes. Shared links use it too. The original file is unchanged, and a server without the native kernels keeps sending the STL. The frontend's Content-Security-Policy now allows `'wasm-unsafe-eval'` so the viewer can decode it; copy that into any proxy that sets its own policy.

@@ -140,3 +140,34 @@ class TestOtherListingPrecision:
 
         with backend.iter_directory("") as entries:
             assert next(entries).modified_at == modified
+
+    def test_reads_google_drive_content_without_a_revision(self):
+        reads = []
+
+        class Drive(_Operator):
+            def capability(self):
+                return SimpleNamespace(read_with_version=True)
+
+            def open(self, key, mode, **options):
+                reads.append(options)
+                return BytesIO(b"abc")
+
+        source = RemoteLibrarySource(
+            OpenDALRemoteIO(
+                TransportSpec(
+                    kind=TransportKind.GDRIVE,
+                    provider="gdrive",
+                    namespace="drive/library",
+                    options={},
+                ),
+                operator=Drive(MODIFIED),
+            )
+        )
+        observation = _observation(source)
+
+        with source.materialize(observation.key, expected=observation) as content:
+            assert content.path.read_bytes() == b"abc"
+
+        assert observation.version_id is None
+        assert content.entry.version_id is None
+        assert reads == [{}]

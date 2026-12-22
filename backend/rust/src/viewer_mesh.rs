@@ -65,14 +65,18 @@ pub fn encode(positions: &[f32], color: Option<[u8; 3]>) -> Result<Vec<u8>, Enco
     // Weld on the exact bit pattern of each corner. Normalize -0 to +0 first so
     // the two spellings of zero share a vertex.
     let corners: Vec<[u32; 3]> = positions
-        .chunks_exact(3)
-        .map(|corner| [corner[0], corner[1], corner[2]].map(|value| (value + 0.0).to_bits()))
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .map(|corner| corner.map(|value| (value + 0.0).to_bits()))
         .collect();
     let (unique, remap) = generate_vertex_remap(&corners, None);
     let welded = remap_vertex_buffer(&corners, unique, &remap);
     let mut indices: Vec<u32> = remap_index_buffer(None, corners.len(), &remap)
-        .chunks_exact(3)
-        .filter(|triangle| has_area(&welded, triangle))
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .filter(|triangle| has_area(&welded, *triangle))
         .flatten()
         .copied()
         .collect();

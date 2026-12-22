@@ -3,8 +3,11 @@ import { setTimeout as latency } from "node:timers/promises";
 import { journey, parseSeed } from "../../../scripts/library-journey";
 import { expect, test } from "../helpers";
 import { collapseNavigationSidebar } from "../util";
+import { probeServicesOnFailure } from "./services";
 
 test.describe("Library navigation", () => {
+  probeServicesOnFailure();
+
   test("dismissed collection creation stays closed", async ({ page }) => {
     const seed = parseSeed(process.env.LIBRARY_SEED ?? "");
     const plan = journey(seed, process.env.LIBRARY_MINIMAL === "1");
