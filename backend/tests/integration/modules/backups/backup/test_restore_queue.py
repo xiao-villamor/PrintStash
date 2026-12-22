@@ -8,9 +8,7 @@ resumed from its journal, or start from an archive older than the hold itself.
 
 from __future__ import annotations
 
-import io
 import sqlite3
-import tarfile
 from collections.abc import Callable
 from datetime import timedelta
 from pathlib import Path
@@ -18,10 +16,7 @@ from pathlib import Path
 import pytest
 from sqlmodel import Session, select
 
-import app.modules.storage.storage_backend.local as storage_local
-from alembic import command
 from app.core.time import utcnow
-from app.db.migrate import _alembic_config
 from app.db.models import (
     FeedHoldReason,
     File,
@@ -40,17 +35,15 @@ from app.modules.backups.backup import (
     restore_queue,
     snapshot,
 )
-from app.modules.backups.backup.contracts import BackupMeta
 from app.modules.printing.jobs import DispatchSource
 from app.modules.printing.printer_jobs import _claim_next_sync
-from app.modules.storage.storage_ownership import replace_owned_bytes
 from app.runtime.maintenance import RestoreConflictError
 from tests.factories import (
     a_stored_gcode_artifact,
     build_print_job,
     build_printer,
 )
-from tests.integration._backup_harness import BackupEnv
+from tests.integration._backup_harness import BackupEnv, archive_from_revision
 
 BEFORE_THE_HOLD = "b261c83808ab"
 BEFORE_ANY_HOLD = "be5cd8cdd20b"
@@ -85,39 +78,6 @@ def _finish(env: BackupEnv, job_id: int) -> None:
 def _offered(env: BackupEnv) -> bool:
     with env.new_session() as session:
         return bool(DispatchSource().pending(session, now=utcnow(), limit=1))
-
-
-def _archive_from_revision(env: BackupEnv, backup: BackupMeta, revision: str) -> None:
-    """Give the archive the database an older release would have written."""
-    archive = Path(backup.path)
-    database = env.root / "older.sqlite"
-    with tarfile.open(archive, mode="r:gz") as source:
-        members = [
-            (member, stream.read())
-            for member in source.getmembers()
-            if (stream := source.extractfile(member)) is not None
-        ]
-    database.write_bytes(
-        next(data for member, data in members if member.name == "db.sqlite3")
-    )
-    config = _alembic_config(f"sqlite:///{database}")
-    command.stamp(config, "head")
-    command.downgrade(config, revision)
-    output = io.BytesIO()
-    with tarfile.open(fileobj=output, mode="w:gz") as destination:
-        for member, data in members:
-            payload = database.read_bytes() if member.name == "db.sqlite3" else data
-            member.size = len(payload)
-            destination.addfile(member, io.BytesIO(payload))
-    with env.new_session() as session:
-        replace_owned_bytes(
-            session,
-            storage_local.LocalStorageBackend(),
-            str(archive),
-            output.getvalue(),
-            object_kind="backup",
-        )
-        session.commit()
 
 
 def _manual(session: Session, artifact: File, printer: Printer) -> PrintJob:
@@ -310,7 +270,7 @@ class TestRestoredQueue:
     ) -> None:
         job_id = _queue(backup_env)
         backup = creation.create_backup()
-        _archive_from_revision(backup_env, backup, revision)
+        archive_from_revision(backup_env, backup, revision)
 
         restore.restore_backup(backup.id)
 
