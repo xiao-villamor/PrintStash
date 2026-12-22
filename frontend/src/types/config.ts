@@ -230,8 +230,12 @@ export interface VaultConfigUpdate extends Partial<PreviewAppearance> {
 
 export type StorageTier = "verified" | "guarded" | "unguarded";
 
+/** Whether new files are accepted, and what has to happen if not; mirrors `StorageWriteState`. */
+export type StorageWriteState = "ready" | "roots_unconfirmed" | "restart_pending" | "blocked";
+
 export interface StorageHealthRead {
   ok: boolean;
+  write_state?: StorageWriteState;
   backend?: string | null;
   provider?: string | null;
   data_dir?: string | null;

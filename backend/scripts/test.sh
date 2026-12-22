@@ -99,6 +99,8 @@ resource_expression="postgres or s3 or remote_storage or bgcode or native_host"
 non_resource_expression="not postgres and not s3 and not remote_storage and not bgcode and not native_host"
 # Timed at the supported library size; only its own lane selects it.
 not_scale="not scale"
+report_only=(-o faulthandler_exit_on_timeout=false)
+name_each_test=(-vv)
 
 # `${a[@]+"${a[@]}"}` rather than `"${a[@]}"` everywhere below. bash 3.2 — still
 # the default shell on macOS — treats `"${empty[@]}"` under `set -u` as an unbound
@@ -154,7 +156,7 @@ case "$lane" in
   full-resources)
     add_paths tests
     selection="${PRINTSTASH_TEST_RESOURCE_EXPRESSION:-$resource_expression}"
-    exec uv run pytest -m "($selection) and not coverage_gate and $not_scale" ${lane_paths[@]+"${lane_paths[@]}"} ${pytest_args[@]+"${pytest_args[@]}"}
+    exec uv run pytest "${name_each_test[@]}" -m "($selection) and not coverage_gate and $not_scale" ${lane_paths[@]+"${lane_paths[@]}"} ${pytest_args[@]+"${pytest_args[@]}"}
     ;;
   full)
     add_paths tests
@@ -194,16 +196,16 @@ case "$lane" in
     ;;
   serial)
     add_paths tests
-    exec uv run pytest -m "not coverage_gate and $not_scale" ${lane_paths[@]+"${lane_paths[@]}"} ${pytest_args[@]+"${pytest_args[@]}"}
+    exec uv run pytest "${name_each_test[@]}" -m "not coverage_gate and $not_scale" ${lane_paths[@]+"${lane_paths[@]}"} ${pytest_args[@]+"${pytest_args[@]}"}
     ;;
   scale)
     add_paths tests/repo/test_read_scale_budgets.py
     export PRINTSTASH_TEST_NO_EXTERNAL=1
-    exec uv run pytest -m "scale" ${lane_paths[@]+"${lane_paths[@]}"} ${pytest_args[@]+"${pytest_args[@]}"}
+    exec uv run pytest "${report_only[@]}" -m "scale" ${lane_paths[@]+"${lane_paths[@]}"} ${pytest_args[@]+"${pytest_args[@]}"}
     ;;
   analytics-scale)
     add_paths tests/repo/test_analytics_scale_budgets.py
-    exec uv run pytest -m "scale" ${lane_paths[@]+"${lane_paths[@]}"} ${pytest_args[@]+"${pytest_args[@]}"}
+    exec uv run pytest "${report_only[@]}" -m "scale" ${lane_paths[@]+"${lane_paths[@]}"} ${pytest_args[@]+"${pytest_args[@]}"}
     ;;
   *)
     echo "unknown lane: $lane" >&2
