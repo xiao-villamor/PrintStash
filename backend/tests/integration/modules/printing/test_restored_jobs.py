@@ -124,6 +124,22 @@ class TestHoldAll:
 
         assert not _reserved(db_session)
 
+    def test_reserves_a_shared_printer_for_its_newest_print(
+        self, db_session: Session, artifact: File
+    ) -> None:
+        printer = build_printer(db_session)
+        _, newest = (
+            build_print_job(
+                db_session, artifact, printer=printer, state=PrintJobState.PRINTING
+            )
+            for _ in range(2)
+        )
+
+        restored_jobs.hold_all(db_session)
+
+        lease = db_session.get_one(PrinterDispatchLease, printer.id)
+        assert lease.job_id == newest.id
+
     def test_keeps_the_reservation_an_unfinished_print_already_had(
         self, db_session: Session, artifact: File
     ) -> None:

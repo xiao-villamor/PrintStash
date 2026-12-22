@@ -172,7 +172,8 @@ restore therefore never uploads a file or starts a print by itself:
   outcome**. PrintStash sends nothing else to that printer until you do.
 - A print that was running or paused comes back unchanged, and its printer stays
   reserved. PrintStash sends nothing to it until the printer reports on that
-  print or you mark the job as failed or cancelled in the queue.
+  print, reports that it is idle, or you mark the job as failed or cancelled in
+  the queue. An idle report ends that job as failed.
 - Finished history comes back unchanged.
 
 New jobs added after the restore are not held.

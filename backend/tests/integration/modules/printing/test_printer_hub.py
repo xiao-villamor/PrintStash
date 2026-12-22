@@ -24,6 +24,7 @@ from app.db.models import (
     NotificationDelivery,
     NotificationEventType,
     Printer,
+    PrinterDispatchLease,
     PrinterMaterialSlot,
     PrinterProvider,
     PrinterStatus,
@@ -44,6 +45,7 @@ from app.db.session import (
 from app.db.url import normalize_database_url
 from app.modules.administration import runtime_config
 from app.modules.printing import printer_hub as printer_hub_module
+from app.modules.printing import restored_jobs
 from app.modules.printing.printer_hub import PrinterHub
 from app.runtime.realtime import InProcessBus
 from tests._statements import StatementLog
@@ -1906,6 +1908,22 @@ class TestProviderJobDisappearance:
             assert job.error == "provider_job_disappeared"
             assert job.finished_at == first
             assert job.updated_at == first
+
+    def test_disappeared_job_frees_the_printer_a_restore_reserved(
+        self, hub, db_session, printer
+    ):
+        artifact = a_gcode_artifact(db_session, "restored-run")
+        build_print_job(
+            db_session, artifact, printer=printer, state=PrintJobState.PRINTING
+        )
+        restored_jobs.hold_all(db_session)
+        db_session.commit()
+        assert db_session.get(PrinterDispatchLease, printer.id) is not None
+
+        self._report_idle(hub, printer.id)
+
+        db_session.expire_all()
+        assert db_session.get(PrinterDispatchLease, printer.id) is None
 
     def test_execution_keeps_an_unconfirmed_end(self, hub, db_session):
         printer_id, job_id, _ = self._committed_run(db_session, "execution")

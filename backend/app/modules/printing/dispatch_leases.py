@@ -7,6 +7,7 @@ from datetime import datetime, timedelta
 from printstash_core.printers.models import ProviderError
 from sqlalchemy import and_, case, delete, inspect, literal, or_, update
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+from sqlalchemy.sql import ColumnElement
 from sqlmodel import Session, col, select
 
 from app.core.errors import ErrorKind, OperationError
@@ -646,6 +647,32 @@ def release(session: Session, job_id: int) -> None:
     session.exec(
         delete(PrinterDispatchLease).where(col(PrinterDispatchLease.job_id) == job_id)
     )
+
+
+def release_for_purge(session: Session, scope: ColumnElement[bool]) -> bool:
+    """Drop the reservations of jobs about to lose their history or printer.
+
+    An upload in progress still needs its reservation, so nothing is dropped
+    and the purge must wait for it to settle.
+    """
+    leases = (
+        select(PrinterDispatchLease.printer_id, PrintJob.state)
+        .join(PrintJob, col(PrintJob.id) == col(PrinterDispatchLease.job_id))
+        .where(scope)
+        .order_by(col(PrinterDispatchLease.job_id))
+        .with_for_update(of=PrinterDispatchLease)
+    )
+    reserved = session.exec(leases).all()
+    if any(state == PrintJobState.UPLOADING for _, state in reserved):
+        return False
+    session.exec(
+        delete(PrinterDispatchLease).where(
+            col(PrinterDispatchLease.printer_id).in_(
+                [printer_id for printer_id, _ in reserved]
+            )
+        )
+    )
+    return True
 
 
 def release_unstarted(

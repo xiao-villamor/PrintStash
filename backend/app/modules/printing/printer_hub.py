@@ -445,6 +445,8 @@ def _stage_disappeared_jobs(session: Session, printer_id: int) -> bool:
             terminal_usage=True,
         )
         session.add(job)
+        assert job.id is not None
+        dispatch_leases.release(session, job.id)
         notifications.enqueue_for_event(
             session,
             NotificationEventType.PRINT_FAILED,

@@ -5,8 +5,15 @@ from datetime import datetime, timezone
 import pytest
 from sqlmodel import select
 
-from app.db.models import NotificationDelivery, Printer, PrintJob
+from app.db.models import (
+    NotificationDelivery,
+    Printer,
+    PrinterDispatchLease,
+    PrintJob,
+    PrintJobState,
+)
 from app.modules.library import trash
+from app.modules.printing import dispatch_leases
 from tests import factories
 
 EXPIRED = datetime(2026, 1, 1, tzinfo=timezone.utc)
@@ -114,6 +121,47 @@ class TestHardDeletePrinter:
         with pytest.raises(trash.PurgeConflictError, match="storage_cleanup_blocked"):
             trash.hard_delete_printer(db_session, printer)
         assert db_session.get(Printer, printer_id).deleted_at is None
+
+
+class TestReservedPrinter:
+    """A reservation points at the printer and at its job, with no cascade."""
+
+    @staticmethod
+    def reserve(db_session, artifact, state):
+        printer = factories.build_printer(db_session, trashed=EXPIRED)
+        job = factories.build_print_job(
+            db_session, artifact, printer=printer, state=state
+        )
+        assert dispatch_leases.acquire(db_session, printer.id, job.id)
+        db_session.commit()
+        return printer.id
+
+    def test_purge_removes_the_reservation_of_a_finished_send(
+        self, db_session, make_model, make_file
+    ):
+        printer_id = self.reserve(
+            db_session, make_file(make_model()), PrintJobState.PRINTING
+        )
+
+        assert trash.gc_soft_deleted(retention_days=30)["rows"] == 1
+
+        db_session.expire_all()
+        assert db_session.get(Printer, printer_id) is None
+        assert db_session.exec(select(PrinterDispatchLease)).all() == []
+
+    def test_purge_skips_a_printer_in_use_and_continues(
+        self, db_session, make_model, make_file, make_printer
+    ):
+        busy_id = self.reserve(
+            db_session, make_file(make_model()), PrintJobState.UPLOADING
+        )
+        other_id = make_printer(trashed=EXPIRED).id
+
+        assert trash.gc_soft_deleted(retention_days=30)["rows"] == 1
+
+        db_session.expire_all()
+        assert db_session.get(Printer, busy_id) is not None
+        assert db_session.get(Printer, other_id) is None
 
 
 class TestGcSoftDeletedPrinters:
