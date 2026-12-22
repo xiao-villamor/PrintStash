@@ -4,6 +4,7 @@
 
 ### Security
 
+- **Open live connections.** Signing out, deactivating an account, resetting its password or removing a printer or collection grant now also ends the live status and event connections that were already open, within five seconds. Before, they kept receiving updates until the page was closed.
 - **Development server.** The app, browser extension and viewer pilot now resolve Vite 8.4.4. Reinstall dependencies before starting a development server. [GHSA-p4f5-76q4-ffq7](https://github.com/vitejs/vite/security/advisories/GHSA-p4f5-76q4-ffq7) affects Vite development servers exposed to the network. The static production build does not run that server.
 
 ### Added
@@ -56,6 +57,9 @@
 - **Similar Models.** Opening the matches of a Model no longer fails after an update while an analysis started by the previous version is still pending.
 - **Elegoo Centauri Carbon and Carbon 2.** A lost start reply now keeps the printer reserved even after it becomes idle. Check the printer and resolve the outcome before retrying. This prevents a second start after a lost acknowledgement.
 - **OctoPrint and PrusaLink.** If the printer may have received a start command but its reply is lost, redirected or unreadable, PrintStash now keeps the printer reserved. Check the printer before resolving the outcome in the queue. Retrying an earlier transport failure could start the same print again.
+- **Fleet queue.** When a printer goes idle and its running print has disappeared, the next queued job is now checked at once. Previously, it could wait up to 30 seconds. The lost print stays failed, and held jobs stay on hold.
+- **Fleet queue.** A queued job no longer goes to a printer that was just sent a print directly and has not reported it yet. The printer counts as busy during the upload and for one minute after it accepts the start.
+- **Send to printer.** If a revision is deleted while PrintStash checks its file, the send now answers that the revision is no longer available. Nothing reaches the printer and no job is recorded. Previously, a permanent deletion at that moment ended in a server error.
 - **Fleet queue.** If the printer accepts a start but PrintStash cannot save the confirmation, the queue keeps the printer reserved and blocks retries until the outcome is resolved. Previously, retrying could start a second print.
 - **Backups.** New backups record the size and digest of their database, so a copy whose database was replaced is refused even where no receipt exists. Older backups stay valid. Verification also refuses telemetry that a restore could not read, and no longer leaves temporary database files behind.
 - Vault cleanup now leaves pending remote backup deletions for the backup service to retry. Previously, cleanup could block a retry by checking the backup against the Vault’s storage provider.
@@ -66,14 +70,18 @@
 - Backup verification, upload, adoption and restore now refuse the same damaged archives. A wrong checksum, a cut-off end or extra data after the archive used to pass, and some damage stopped a Vault audit before it reached the remaining backups.
 - A backup that changed after PrintStash took ownership of it now fails verification, and its last verified time stays at the last good check.
 - Backup archives that contain printer telemetry can now be uploaded.
+- **Fleet queue.** If the reply to **Add to queue** is lost, choosing it again no longer adds the job or the batch twice. `POST /api/v1/fleet/batches` accepts an `Idempotency-Key`, like the single job.
+- **Local HTTP installations.** Confirming a physical build result and comparing similar Models relied on a browser feature that is missing when PrintStash is opened over plain HTTP by its network address. They no longer need it.
 - Backup verification now flags incomplete storage metadata, duplicate destination keys and undeclared files before recovery. Restore now also rejects version 3 entries missing `provider` and version 2 manifests missing `file_count`. PrintStash still reads numeric and text version numbers.
 - **WebDAV.** Concurrent uploads from the same PrintStash installation now take turns publishing to the same destination. The second upload reports a conflict when the first one succeeds.
 - **Local storage.** Cleanup and replacement now check file contents even when a rewrite leaves the size and timestamp unchanged. Older files without a recorded content hash are kept if ownership cannot be verified.
+- **Collections.** Two people editing the same Collection no longer overwrite each other. If its name, description or tags changed after you started editing, PrintStash refuses the save, keeps your draft and lets you review the latest version first. API clients can send the Collection's `ETag` as `If-Match`; requests without it still work as before.
 - **Printer files.** Starting a known upload now checks its linked Revision even when the request omits the Revision ID. A conflicting ID can no longer attribute the print to another Revision.
 - **Moonraker.** When the printer may have received a start command but its reply was lost or the server returned an error, PrintStash keeps the printer reserved until the outcome is known. This also protects jobs without a verified spool selection.
 - **Library.** If the browser saved a collection path with invalid Unicode, the PrintStash logo now opens the Library root and keeps your last tab.
 - **3D viewer.** If you close or replace the preview while a screenshot is being encoded, PrintStash now discards the old image.
 - **Preview G-code** no longer shows an old toolpath when you switch Revisions and quickly return. A change to processing settings also cancels pending work before the viewer reloads.
+- Restoring a backup no longer starts prints that may already have finished. Queued jobs come back on hold until an operator chooses **Release**, and an upload the backup caught halfway asks for its outcome. [The restored print queue](docs/disaster-recovery.md#the-restored-print-queue-is-held)
 - **Manage saved views** now opens the menu when you return to the Library from another page. Going back and forward leaves it closed.
 - **Library.** Opening a New collection link now focuses the name field and keeps the selected filters as the collection loads. Closing the dialog and returning through browser history leaves it closed.
 - **HTTPS reverse proxies.** PrintStash now recognises an HTTPS visit when a chain of proxies sends `X-Forwarded-Proto: https, http`, and on image searches. Unknown values fall back to the scheme of the direct connection.
@@ -129,6 +137,13 @@
 - 3MF conversions identify the slicer that saved a project and refuse conflicting signatures. Review what the target slicer may change before downloading a conversion or opening it in a slicer.
 - Multipart Model details are beside the parts list when the editor has room, and long part lists stay within the editor's scroll area. ([#784](https://github.com/xiao-villamor/PrintStash/issues/784))
 - Tag suggestions include Multipart Models in their counts, and searching for a Multipart Model's tag finds the set. ([#783](https://github.com/xiao-villamor/PrintStash/issues/783))
+- **Storage migration.** Trying to recover a migration that does not exist, or while files are still being read, no longer leaves the library read-only.
+- **Spoolman.** An address with an invalid port is refused before it is saved. If one was already saved, you can open the settings and correct it.
+- A printer address with an invalid port now shows as a printer connection error instead of a server error. A print whose request could not be sent is no longer held as an unknown outcome.
+- **Maintenance.** You can change only the start or the end of a maintenance window. Clearing the date, category or note of a maintenance record is refused with a clear reason.
+- Backup storage connections that hold no backups can be deleted on the lite image, which does not include OpenDAL.
+- **Collections.** A collection can no longer be created in or moved into one that is in the trash, which blocked emptying it. The same applies to new documents. Collection previews also work for deeply nested folders.
+- API requests with a number wider than 64 bits now get a 422 response instead of a server error.
 
 ### Performance
 

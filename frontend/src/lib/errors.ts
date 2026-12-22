@@ -162,6 +162,8 @@ const ERROR_MESSAGES = {
   feed_unit_missing: "An assigned AMS unit is missing.",
   feed_state_unknown: "Current feed information is unavailable.",
   feed_mapping_unsupported: "Feed assignment is unavailable for this printer or AMS.",
+  enqueue_request_conflict:
+    "This request was already used for another job. Check the queue before adding it again.",
   printer_not_ready: "The printer is not ready. Check its live status.",
   printer_not_idle: "Wait until the printer is idle to use this control.",
   axis_not_homed: "Home this axis before moving it.",

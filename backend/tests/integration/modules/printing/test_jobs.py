@@ -25,6 +25,7 @@ from app.db.models import (
     Job,
     JobKind,
     JobState,
+    PrinterStatus,
     PrintJobState,
     ReconcileCursor,
     SpoolReservationPlan,
@@ -33,8 +34,9 @@ from app.db.models import (
 )
 from app.modules.printing import jobs as dispatch_jobs
 from app.modules.printing import printer_jobs
+from app.modules.printing.printer_provider import ProviderError
 from app.modules.work.sources import idle_window, mark_idle
-from tests.factories import a_gcode_artifact, build_print_job
+from tests.factories import a_gcode_artifact, build_print_job, build_printer
 from tests.integration.api.v1._ingest_assertions import drain_work
 
 SOURCE = dispatch_jobs.DispatchSource()
@@ -261,6 +263,45 @@ class TestDispatchJob:
         assert json.loads(job.status_json)["result"]["dispatched"] == 0
         assert idle_window(db_session, JobKind.PRINTING_DISPATCH) is not None
         assert _pending(db_session) == []
+
+    @pytest.mark.parametrize(
+        ("started_ago", "reached"),
+        [
+            pytest.param(timedelta(0), False, id="just-started"),
+            pytest.param(timedelta(minutes=5), True, id="never-observed"),
+        ],
+    )
+    def test_a_printer_is_left_alone_only_while_its_start_is_recent(
+        self, db_session: Session, artifact, started_ago, reached
+    ) -> None:
+        printer = build_printer(db_session, status=PrinterStatus.READY)
+        build_print_job(
+            db_session,
+            artifact,
+            printer=printer,
+            state=PrintJobState.STARTED,
+            start_confirmed_at=utcnow() - started_ago,
+        )
+        build_print_job(db_session, artifact, printer=printer)
+        mark_idle(
+            JobKind.PRINTING_DISPATCH,
+            seconds=30,
+            now=utcnow() - timedelta(minutes=1),
+        )
+        contacted: list[int | None] = []
+
+        def refuse(target):
+            contacted.append(target.id)
+            raise ProviderError("printer_offline", code="printer_offline")
+
+        dispatch_jobs.bind_provider_builder(refuse)
+        try:
+            work.nudge(JobKind.PRINTING_DISPATCH)
+            drain_work()
+        finally:
+            dispatch_jobs.bind_provider_builder(None)
+
+        assert contacted == ([printer.id] if reached else [])
 
     def test_a_pass_settles_a_stranded_upload_as_outcome_unknown(
         self, db_session: Session, artifact

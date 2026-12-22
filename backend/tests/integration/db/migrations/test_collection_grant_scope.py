@@ -4,18 +4,41 @@ from pathlib import Path
 
 import pytest
 from alembic.config import Config
-from sqlalchemy import create_engine, text
+from sqlalchemy import Engine, create_engine, text
 from sqlmodel import Session
 
 from alembic import command
 from app.db.models import CollectionRole
-from app.modules.identity.rbac import effective_collection_role
-from tests.factories import build_collection, build_user, grant_collection_role
+from app.modules.identity.rbac import effective_roles_for_paths
+from tests.factories import build_user, grant_collection_role
 from tests.factories.migration_rows import seed_schema_row
 from tests.paths import ALEMBIC_DIR, ALEMBIC_INI
 
 PARENT = "43560bddc4ed"
 REVISION = "9e25c7ef82c6"
+ROOT_ID = 1
+CHILD_ID = 2
+
+
+def _seed_collections(engine: Engine) -> None:
+    with engine.begin() as connection:
+        seed_schema_row(
+            connection,
+            "collections",
+            id=ROOT_ID,
+            name="Projects",
+            slug="projects",
+            path="projects",
+        )
+        seed_schema_row(
+            connection,
+            "collections",
+            id=CHILD_ID,
+            name="Parts",
+            slug="parts",
+            path="projects/parts",
+            parent_id=ROOT_ID,
+        )
 
 
 @pytest.fixture
@@ -35,16 +58,15 @@ def previous_database(tmp_path: Path):
 class TestCollectionGrantScopeMigration:
     def test_upgrade_preserves_inherited_access(self, previous_database):
         config, engine = previous_database
+        _seed_collections(engine)
         with Session(engine) as session:
             target = build_user(session)
-            parent = build_collection(session, "Projects")
-            child = build_collection(session, "Parts", parent=parent)
             with engine.begin() as connection:
                 seed_schema_row(
                     connection,
                     "collection_permissions",
                     user_id=target.id,
-                    collection_id=parent.id,
+                    collection_id=ROOT_ID,
                     role="EDIT",
                     created_at=target.created_at,
                     updated_at=target.created_at,
@@ -52,22 +74,20 @@ class TestCollectionGrantScopeMigration:
 
             command.upgrade(config, REVISION)
 
-            assert (
-                effective_collection_role(session, target, child.id)
-                == CollectionRole.EDIT
-            )
+            assert effective_roles_for_paths(
+                session, target, [(CHILD_ID, "projects/parts")]
+            ) == {CHILD_ID: CollectionRole.EDIT}
 
     def test_downgrade_removes_direct_only_grants(self, previous_database):
         config, engine = previous_database
         command.upgrade(config, REVISION)
+        _seed_collections(engine)
         with Session(engine) as session:
             target = build_user(session)
-            root = build_collection(session, "Projects")
-            child = build_collection(session, "Parts", parent=root)
             direct = grant_collection_role(
-                session, target, root, CollectionRole.EDIT, include_descendants=False
+                session, target, ROOT_ID, CollectionRole.EDIT, include_descendants=False
             )
-            recursive = grant_collection_role(session, target, child)
+            recursive = grant_collection_role(session, target, CHILD_ID)
             direct_id, recursive_id = direct.id, recursive.id
 
         command.downgrade(config, PARENT)
@@ -88,14 +108,14 @@ class TestCollectionGrantScopeMigration:
         command.downgrade(config, PARENT)
         command.upgrade(config, REVISION)
 
+        _seed_collections(engine)
         with Session(engine) as session:
-            collection = build_collection(session)
             target = build_user(session)
             revision = text(
                 "SELECT authorization_revision FROM library_revision WHERE id=1"
             )
             before = session.execute(revision).scalar_one()
 
-            grant_collection_role(session, target, collection)
+            grant_collection_role(session, target, ROOT_ID)
 
             assert session.execute(revision).scalar_one() > before

@@ -92,6 +92,7 @@ export type {
   CollectionCreate,
   TagCreate,
   CollectionLookupRead,
+  CollectionReadmeRead,
   CollectionNodeRead,
   CollectionPage,
   CollectionCover,

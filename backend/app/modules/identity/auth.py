@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import secrets
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
@@ -263,6 +264,25 @@ def get_user_by_username(session: Session, username: str) -> Optional[User]:
 
 def get_user_by_id(session: Session, user_id: int) -> Optional[User]:
     return session.get(User, user_id)
+
+
+@dataclass(frozen=True)
+class SessionIdentity:
+    """The account a credential names and the login generation it belongs to."""
+
+    user_id: int
+    auth_version: int
+
+
+def resolve_session(session: Session, identity: SessionIdentity) -> User | None:
+    """The account, while it is active and *identity*'s generation is current.
+
+    ``invalidate_user_sessions`` retires every generation issued before it.
+    """
+    user = get_user_by_id(session, identity.user_id)
+    if user is None or not user.is_active or user.auth_version != identity.auth_version:
+        return None
+    return user
 
 
 def authenticate_user(

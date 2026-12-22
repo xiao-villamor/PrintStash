@@ -3,14 +3,31 @@ import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import userEvent from "@testing-library/user-event";
 import { CollectionHeaderTags } from "../collection-header-tags";
-import { renderApp } from "@/test-support/render";
+import { json, renderApp } from "@/test-support/render";
+import { aCollectionNode } from "@/test-support/factories";
+import { ApiError } from "@/lib/errors";
+import type { CollectionRead } from "@/types";
 import { retirePrivateSessionScope } from "@/lib/auth-store";
 
+type Saved = Pick<CollectionRead, "id" | "tags" | "edit_epoch" | "edit_version">;
+
 function mount(tags = ["functional"], canEdit = true) {
+  const collection = aCollectionNode({ id: 5, tags });
   const save = vi
-    .fn<(tags: string[]) => Promise<string[]>>()
-    .mockImplementation(async (tags) => tags);
-  renderApp(<CollectionHeaderTags tags={tags} canEdit={canEdit} onSave={save} />);
+    .fn<(tags: string[], base: Saved) => Promise<Saved>>()
+    .mockImplementation(async (next, base) => ({
+      ...base,
+      tags: next,
+      edit_version: base.edit_version + 1,
+    }));
+  renderApp(<CollectionHeaderTags collection={collection} canEdit={canEdit} onSave={save} />, {
+    routes: {
+      "GET /api/v1/collections/lookup": json({
+        collection: { ...collection, tags: ["steel"], edit_version: 8 },
+        ancestors: [],
+      }),
+    },
+  });
   return save;
 }
 async function draft(value: string) {
@@ -24,7 +41,7 @@ describe("CollectionHeaderTags", () => {
     const save = mount();
     await draft(" outdoor ");
     await userEvent.keyboard("{Enter}");
-    expect(save).toHaveBeenCalledWith(["functional", "outdoor"]);
+    expect(save).toHaveBeenCalledWith(["functional", "outdoor"], expect.anything());
     expect(await screen.findByRole("button", { name: "Remove tag outdoor" })).toBeVisible();
   });
   it("does not write a duplicate tag", async () => {
@@ -48,7 +65,7 @@ describe("CollectionHeaderTags", () => {
   it("removes only the chosen tag", async () => {
     const save = mount(["functional", "outdoor"]);
     await userEvent.click(screen.getByRole("button", { name: "Remove tag functional" }));
-    expect(save).toHaveBeenCalledWith(["outdoor"]);
+    expect(save).toHaveBeenCalledWith(["outdoor"], expect.anything());
     await waitFor(() =>
       expect(screen.queryByRole("button", { name: "Remove tag functional" })).toBeNull(),
     );
@@ -70,7 +87,7 @@ describe("CollectionHeaderTags", () => {
     expect(await screen.findByRole("button", { name: "Remove tag outdoor" })).toBeVisible();
   });
   it("serializes pending tag writes", async () => {
-    const pending = Promise.withResolvers<string[]>();
+    const pending = Promise.withResolvers<Saved>();
     const save = mount();
     save.mockReturnValueOnce(pending.promise);
     await draft("outdoor");
@@ -78,7 +95,9 @@ describe("CollectionHeaderTags", () => {
     fireEvent.submit(form);
     fireEvent.submit(form);
     expect(save).toHaveBeenCalledOnce();
-    await act(async () => pending.resolve(["functional", "outdoor"]));
+    await act(async () =>
+      pending.resolve(aCollectionNode({ id: 5, tags: ["functional", "outdoor"], edit_version: 2 })),
+    );
   });
   it("retires an earlier session's editor", async () => {
     const save = mount();
@@ -94,13 +113,57 @@ describe("CollectionHeaderTags", () => {
     await screen.findByRole("button", { name: "Remove tag outdoor" });
     await draft("garden");
     await userEvent.keyboard("{Enter}");
-    expect(save).toHaveBeenLastCalledWith(["functional", "outdoor", "garden"]);
+    expect(save).toHaveBeenLastCalledWith(["functional", "outdoor", "garden"], expect.anything());
+  });
+  it("sends the next edit from the version the last one confirmed", async () => {
+    const save = mount();
+    await draft("outdoor");
+    await userEvent.keyboard("{Enter}");
+    await screen.findByRole("button", { name: "Remove tag outdoor" });
+    await draft("garden");
+    await userEvent.keyboard("{Enter}");
+    expect(save.mock.calls.map(([, base]) => base.edit_version)).toEqual([1, 2]);
+  });
+  describe("when someone else changed the collection first", () => {
+    async function refused() {
+      const save = mount();
+      save.mockRejectedValueOnce(new ApiError(412, "edit_conflict", ""));
+      await draft("outdoor");
+      await userEvent.keyboard("{Enter}");
+      await userEvent.click(await screen.findByRole("button", { name: "Review latest version" }));
+      const latest = await screen.findByRole("region", { name: "Latest saved version" });
+      expect(latest).toHaveTextContent("steel");
+      return save;
+    }
+    it("keeps the typed tag while showing the saved ones", async () => {
+      const save = await refused();
+      expect(screen.getByRole("textbox", { name: "New tag" })).toHaveValue("outdoor");
+      expect(save).toHaveBeenCalledOnce();
+    });
+    it("adds the typed tag to the saved ones on request", async () => {
+      const save = await refused();
+      await userEvent.click(
+        screen.getByRole("button", { name: "Save my draft against this version" }),
+      );
+      expect(save).toHaveBeenLastCalledWith(
+        ["steel", "outdoor"],
+        expect.objectContaining({ edit_version: 8 }),
+      );
+      expect(await screen.findByRole("button", { name: "Remove tag outdoor" })).toBeVisible();
+    });
+    it("drops the typed tag for the saved ones on request", async () => {
+      const save = await refused();
+      await userEvent.click(screen.getByRole("button", { name: "Use latest version" }));
+      expect(await screen.findByRole("button", { name: "Remove tag steel" })).toBeVisible();
+      expect(screen.queryByRole("button", { name: "Remove tag outdoor" })).toBeNull();
+      expect(save).toHaveBeenCalledOnce();
+    });
   });
   it("normalizes a tag submitted with comma", async () => {
     const save = mount();
     await draft("#Diseño 3D,");
     await waitFor(() => expect(screen.getByRole("textbox")).toHaveValue(""));
-    expect(save).toHaveBeenCalledWith(["functional", "diseño-3d"]);
+    expect(save).toHaveBeenCalledWith(["functional", "diseño-3d"], expect.anything());
     expect(screen.getByRole("textbox")).toHaveFocus();
   });
   it("keeps an empty submission available for correction", async () => {
@@ -136,7 +199,7 @@ describe("CollectionHeaderTags", () => {
     const save = mount(["functional", "outdoor"]);
     await userEvent.click(screen.getByRole("button", { name: "Add tag" }));
     await userEvent.keyboard("{Backspace}");
-    expect(save).toHaveBeenCalledWith(["functional"]);
+    expect(save).toHaveBeenCalledWith(["functional"], expect.anything());
     await waitFor(() =>
       expect(screen.queryByRole("button", { name: "Remove tag outdoor" })).toBeNull(),
     );
@@ -152,7 +215,7 @@ describe("CollectionHeaderTags", () => {
     expect(save).not.toHaveBeenCalled();
     fireEvent.compositionEnd(input);
     await userEvent.keyboard("{Enter}");
-    expect(save).toHaveBeenCalledWith(["functional", "庭"]);
+    expect(save).toHaveBeenCalledWith(["functional", "庭"], expect.anything());
   });
   it("bounds the tag draft to the prototype's 32 characters", async () => {
     mount();

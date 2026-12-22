@@ -11,7 +11,9 @@ the check, while type errors and tool failures still do.
 Each case runs the real command and the real ty in a throwaway project.
 """
 
+import importlib
 import json
+import re
 import subprocess
 import sys
 import venv
@@ -231,6 +233,88 @@ class TestRequiredSelection:
         assert result.returncode == 1, result.stdout + result.stderr
         assert f"error[{rule}]" in result.stdout
         assert WARNING in result.stdout
+
+    @pytest.mark.parametrize(
+        ("source", "rule"),
+        [
+            pytest.param(
+                """\
+async def ready() -> None: ...
+
+
+async def send() -> None:
+    ready()
+""",
+                "unused-coroutine",
+                id="discarded-coroutine",
+            ),
+            pytest.param(
+                """\
+from pydantic import BaseModel
+
+
+class Job(BaseModel):
+    copies: int
+
+
+Job(copies=1, copy=2)
+""",
+                "pydantic-discarded-extra-argument",
+                id="ignored-argument",
+            ),
+        ],
+    )
+    def test_blocks_on_code_that_silently_does_nothing(self, project, source, rule):
+        (project / "silent.py").write_text(source)
+        _register(project, "silent.py")
+
+        result = _check(project, "--required")
+
+        assert result.returncode == 1, result.stdout + result.stderr
+        assert f"error[{rule}]" in result.stdout
+
+    def test_accepts_the_sound_forms(self, project):
+        (project / "sound.py").write_text(
+            """\
+from pydantic import BaseModel
+
+
+class Job(BaseModel):
+    copies: int
+
+
+async def ready() -> None: ...
+
+
+async def send() -> Job:
+    await ready()
+    return Job(copies=1)
+"""
+        )
+        _register(project, "sound.py")
+
+        result = _check(project, "--required")
+
+        assert result.returncode == 0, result.stdout + result.stderr
+
+    @pytest.mark.parametrize(
+        ("rule", "message"),
+        [
+            pytest.param("no-such-rule", "Unknown rule `no-such-rule`", id="unknown"),
+            pytest.param(
+                "unused-awaitable",
+                "ty no longer calls a rule 'unused-awaitable'",
+                id="renamed",
+            ),
+        ],
+    )
+    def test_refuses_a_rule_the_installed_ty_lacks(self, monkeypatch, rule, message):
+        """ty itself only warns, and would go on without checking the rule."""
+        monkeypatch.syspath_prepend(str(SCRIPT.parent))
+        check_ty = importlib.import_module("check_ty")
+
+        with pytest.raises(check_ty.SelectionError, match=re.escape(message)):
+            check_ty.require_rules((rule,))
 
     def test_reports_warnings_without_blocking(self, project):
         (project / "warns.py").write_text(WARNS)

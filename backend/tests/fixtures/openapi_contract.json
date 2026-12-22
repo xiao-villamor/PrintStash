@@ -7264,6 +7264,16 @@
             "title": "Display Path",
             "type": "string"
           },
+          "edit_epoch": {
+            "pattern": "^[0-9a-f]{32}$",
+            "title": "Edit Epoch",
+            "type": "string"
+          },
+          "edit_version": {
+            "exclusiveMinimum": 0.0,
+            "title": "Edit Version",
+            "type": "integer"
+          },
           "effective_role": {
             "anyOf": [
               {
@@ -7326,6 +7336,8 @@
           }
         },
         "required": [
+          "edit_epoch",
+          "edit_version",
           "id",
           "name",
           "slug",
@@ -7468,6 +7480,16 @@
       },
       "CollectionRead": {
         "properties": {
+          "edit_epoch": {
+            "pattern": "^[0-9a-f]{32}$",
+            "title": "Edit Epoch",
+            "type": "string"
+          },
+          "edit_version": {
+            "exclusiveMinimum": 0.0,
+            "title": "Edit Version",
+            "type": "integer"
+          },
           "effective_role": {
             "anyOf": [
               {
@@ -7530,6 +7552,8 @@
           }
         },
         "required": [
+          "edit_epoch",
+          "edit_version",
           "id",
           "name",
           "slug",
@@ -7540,6 +7564,16 @@
       },
       "CollectionReadmeRead": {
         "properties": {
+          "edit_epoch": {
+            "pattern": "^[0-9a-f]{32}$",
+            "title": "Edit Epoch",
+            "type": "string"
+          },
+          "edit_version": {
+            "exclusiveMinimum": 0.0,
+            "title": "Edit Version",
+            "type": "integer"
+          },
           "readme": {
             "anyOf": [
               {
@@ -7552,6 +7586,10 @@
             "title": "Readme"
           }
         },
+        "required": [
+          "edit_epoch",
+          "edit_version"
+        ],
         "title": "CollectionReadmeRead",
         "type": "object"
       },
@@ -19252,17 +19290,10 @@
         "additionalProperties": false,
         "properties": {
           "category": {
-            "anyOf": [
-              {
-                "maxLength": 64,
-                "minLength": 1,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Category"
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Category",
+            "type": "string"
           },
           "counter_unit": {
             "anyOf": [
@@ -19288,29 +19319,15 @@
             "title": "Counter Value"
           },
           "note": {
-            "anyOf": [
-              {
-                "maxLength": 4096,
-                "minLength": 1,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Note"
+            "maxLength": 4096,
+            "minLength": 1,
+            "title": "Note",
+            "type": "string"
           },
           "performed_at": {
-            "anyOf": [
-              {
-                "format": "date-time",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Performed At"
+            "format": "date-time",
+            "title": "Performed At",
+            "type": "string"
           }
         },
         "title": "MaintenanceLogUpdate",
@@ -22372,7 +22389,7 @@
           "collection": {
             "anyOf": [
               {
-                "maxLength": 512,
+                "maxLength": 2048,
                 "type": "string"
               },
               {
@@ -25758,6 +25775,16 @@
             "title": "Display Path",
             "type": "string"
           },
+          "edit_epoch": {
+            "pattern": "^[0-9a-f]{32}$",
+            "title": "Edit Epoch",
+            "type": "string"
+          },
+          "edit_version": {
+            "exclusiveMinimum": 0.0,
+            "title": "Edit Version",
+            "type": "integer"
+          },
           "effective_role": {
             "anyOf": [
               {
@@ -25828,6 +25855,8 @@
           }
         },
         "required": [
+          "edit_epoch",
+          "edit_version",
           "id",
           "name",
           "slug",
@@ -26241,7 +26270,7 @@
           "collection": {
             "anyOf": [
               {
-                "maxLength": 512,
+                "maxLength": 2048,
                 "type": "string"
               },
               {
@@ -35372,7 +35401,7 @@
           "collection": {
             "anyOf": [
               {
-                "maxLength": 512,
+                "maxLength": 2048,
                 "type": "string"
               },
               {
@@ -50318,6 +50347,42 @@
               "title": "Collection Id",
               "type": "integer"
             }
+          },
+          {
+            "description": "Strong aggregate ETag from the detail response.",
+            "in": "header",
+            "name": "if-match",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Strong aggregate ETag from the detail response.",
+              "title": "If-Match"
+            }
+          },
+          {
+            "description": "conditional-v1 requires If-Match. Omission retains unprotected legacy compatibility.",
+            "in": "header",
+            "name": "X-PrintStash-Edit-Contract",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "conditional-v1 requires If-Match. Omission retains unprotected legacy compatibility.",
+              "title": "X-Printstash-Edit-Contract"
+            }
           }
         ],
         "requestBody": {
@@ -50438,6 +50503,42 @@
             "schema": {
               "title": "Collection Id",
               "type": "integer"
+            }
+          },
+          {
+            "description": "Strong aggregate ETag from the detail response.",
+            "in": "header",
+            "name": "if-match",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Strong aggregate ETag from the detail response.",
+              "title": "If-Match"
+            }
+          },
+          {
+            "description": "conditional-v1 requires If-Match. Omission retains unprotected legacy compatibility.",
+            "in": "header",
+            "name": "X-PrintStash-Edit-Contract",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "conditional-v1 requires If-Match. Omission retains unprotected legacy compatibility.",
+              "title": "X-Printstash-Edit-Contract"
             }
           }
         ],
@@ -50912,6 +51013,42 @@
               "title": "Collection Id",
               "type": "integer"
             }
+          },
+          {
+            "description": "Strong aggregate ETag from the detail response.",
+            "in": "header",
+            "name": "if-match",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Strong aggregate ETag from the detail response.",
+              "title": "If-Match"
+            }
+          },
+          {
+            "description": "conditional-v1 requires If-Match. Omission retains unprotected legacy compatibility.",
+            "in": "header",
+            "name": "X-PrintStash-Edit-Contract",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "conditional-v1 requires If-Match. Omission retains unprotected legacy compatibility.",
+              "title": "X-Printstash-Edit-Contract"
+            }
           }
         ],
         "requestBody": {
@@ -51009,6 +51146,42 @@
             "schema": {
               "title": "Collection Id",
               "type": "integer"
+            }
+          },
+          {
+            "description": "Strong aggregate ETag from the detail response.",
+            "in": "header",
+            "name": "if-match",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Strong aggregate ETag from the detail response.",
+              "title": "If-Match"
+            }
+          },
+          {
+            "description": "conditional-v1 requires If-Match. Omission retains unprotected legacy compatibility.",
+            "in": "header",
+            "name": "X-PrintStash-Edit-Contract",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "conditional-v1 requires If-Match. Omission retains unprotected legacy compatibility.",
+              "title": "X-Printstash-Edit-Contract"
             }
           }
         ],
@@ -56612,6 +56785,25 @@
     "/api/v1/fleet/batches": {
       "post": {
         "operationId": "create_batch_api_v1_fleet_batches_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -61948,7 +62140,7 @@
             "schema": {
               "anyOf": [
                 {
-                  "maxLength": 512,
+                  "maxLength": 2048,
                   "type": "string"
                 },
                 {
@@ -69206,7 +69398,7 @@
             "schema": {
               "anyOf": [
                 {
-                  "maxLength": 512,
+                  "maxLength": 2048,
                   "type": "string"
                 },
                 {
@@ -69730,7 +69922,7 @@
             "schema": {
               "anyOf": [
                 {
-                  "maxLength": 512,
+                  "maxLength": 2048,
                   "type": "string"
                 },
                 {
@@ -70300,7 +70492,7 @@
             "schema": {
               "anyOf": [
                 {
-                  "maxLength": 512,
+                  "maxLength": 2048,
                   "type": "string"
                 },
                 {
@@ -80954,6 +81146,7 @@
             "name": "subject_id",
             "required": true,
             "schema": {
+              "maximum": 9223372036854775807,
               "minimum": 1,
               "title": "Subject Id",
               "type": "integer"
@@ -81008,6 +81201,7 @@
             "name": "subject_id",
             "required": true,
             "schema": {
+              "maximum": 9223372036854775807,
               "minimum": 1,
               "title": "Subject Id",
               "type": "integer"

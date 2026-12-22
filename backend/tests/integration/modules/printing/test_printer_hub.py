@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from datetime import datetime, timedelta
@@ -16,14 +17,18 @@ from sqlalchemy import event, inspect
 from sqlmodel import Session, col, create_engine, select
 
 from app.core.config import _overlay, settings
+from app.core.time import utcnow
 from app.db.migrate import run_migrations
 from app.db.models import (
     FailureCategory,
+    Job,
+    JobKind,
     MaterialSlotState,
     MaterialSource,
     NotificationDelivery,
     NotificationEventType,
     Printer,
+    PrinterDispatchLease,
     PrinterMaterialSlot,
     PrinterProvider,
     PrinterStatus,
@@ -32,6 +37,7 @@ from app.db.models import (
     PrintJob,
     PrintJobState,
     ProductionAttempt,
+    RestoreHoldReason,
     SpoolReservationAttempt,
     SpoolReservationFence,
     StockAttemptState,
@@ -43,8 +49,13 @@ from app.db.session import (
 )
 from app.db.url import normalize_database_url
 from app.modules.administration import runtime_config
+from app.modules.printing import dispatch_leases, printer_jobs, restored_jobs
+from app.modules.printing import jobs as printing_jobs
 from app.modules.printing import printer_hub as printer_hub_module
 from app.modules.printing.printer_hub import PrinterHub
+from app.modules.printing.printer_provider import ProviderError
+from app.modules.work import nudge
+from app.modules.work.sources import mark_idle
 from app.runtime.realtime import InProcessBus
 from tests._statements import StatementLog
 from tests.containers import fresh_postgres_database
@@ -1907,6 +1918,41 @@ class TestProviderJobDisappearance:
             assert job.finished_at == first
             assert job.updated_at == first
 
+    def test_disappeared_job_frees_the_printer_a_restore_reserved(
+        self, hub, db_session, printer
+    ):
+        artifact = a_gcode_artifact(db_session, "restored-run")
+        build_print_job(
+            db_session, artifact, printer=printer, state=PrintJobState.PRINTING
+        )
+        restored_jobs.hold_all(db_session)
+        db_session.commit()
+        assert db_session.get(PrinterDispatchLease, printer.id) is not None
+
+        self._report_idle(hub, printer.id)
+
+        db_session.expire_all()
+        assert db_session.get(PrinterDispatchLease, printer.id) is None
+
+    def test_idle_keeps_the_reservation_of_a_start_nobody_saw(
+        self, hub, db_session, printer
+    ):
+        """Nothing shows whether it ran, so only the operator can end it."""
+        job = build_print_job(
+            db_session,
+            a_gcode_artifact(db_session, "restored-start"),
+            printer=printer,
+            state=PrintJobState.STARTED,
+        )
+        restored_jobs.hold_all(db_session)
+        db_session.commit()
+
+        self._report_idle(hub, printer.id)
+
+        db_session.expire_all()
+        assert db_session.get_one(PrintJob, job.id).state is PrintJobState.STARTED
+        assert db_session.get(PrinterDispatchLease, printer.id) is not None
+
     def test_execution_keeps_an_unconfirmed_end(self, hub, db_session):
         printer_id, job_id, _ = self._committed_run(db_session, "execution")
 
@@ -2140,6 +2186,268 @@ class TestProviderJobDisappearance:
             ("external", PrintJobState.PRINTING),
         ]
         assert rows[0].id == vanished.id
+
+
+@pytest.mark.usefixtures("threaded_hub_db")
+class TestWorkWaitingForADisappearedJob:
+    """The queue is looked at again once the printer has lost its running job."""
+
+    _KIND = JobKind.PRINTING_DISPATCH
+    _IDLE = {"print_stats": {"state": "idle", "filename": ""}}
+
+    @pytest.fixture
+    def contacted(self) -> Iterator[list[int]]:
+        """Printers a dispatch reached; the simulated transport refuses them all."""
+        printers: list[int] = []
+
+        def refuse(printer: Printer):
+            printers.append(printer.id)
+            raise ProviderError("printer_offline", code="printer_offline")
+
+        printing_jobs.bind_provider_builder(refuse)
+        yield printers
+        printing_jobs.bind_provider_builder(None)
+
+    @pytest.fixture
+    def parked_at(self, db_session, printer, contacted) -> datetime:
+        """A running print, and a dispatcher that already found nothing to route."""
+        printer.status = PrinterStatus.PRINTING
+        build_print_job(
+            db_session,
+            a_gcode_artifact(db_session, "running"),
+            printer=printer,
+            state=PrintJobState.PRINTING,
+        )
+        db_session.commit()
+        now = utcnow()
+        mark_idle(self._KIND, seconds=30, now=now)
+        return now
+
+    def _wait(self, session: Session, printer: Printer, **overrides) -> PrintJob:
+        return build_print_job(
+            session,
+            a_gcode_artifact(session, "waiting"),
+            printer=printer,
+            created_at=utcnow() - timedelta(hours=1),
+            **overrides,
+        )
+
+    def _pending(self, session: Session, at: datetime) -> bool:
+        session.rollback()
+        session.expire_all()
+        return bool(printing_jobs.DispatchSource().pending(session, now=at, limit=10))
+
+    def _states(self, session: Session) -> list[PrintJobState]:
+        session.expire_all()
+        return list(session.exec(select(PrintJob.state).order_by(PrintJob.id)).all())
+
+    def test_the_waiting_job_is_pending_at_once(
+        self, hub, db_session, printer, parked_at
+    ):
+        self._wait(db_session, printer)
+        soon = parked_at + timedelta(seconds=1)
+        assert not self._pending(db_session, soon)
+
+        asyncio.run(hub._handle_status(printer.id, self._IDLE))
+
+        assert self._pending(db_session, soon)
+        db_session.refresh(printer)
+        assert printer.status is PrinterStatus.READY
+        assert self._states(db_session) == [PrintJobState.FAILED, PrintJobState.QUEUED]
+
+    def test_only_the_waiting_job_reaches_the_printer(
+        self, hub, db_session, printer, parked_at, contacted, work_engine
+    ):
+        waiting = self._wait(db_session, printer)
+
+        asyncio.run(hub._handle_status(printer.id, self._IDLE))
+        work_engine.drain()
+
+        assert contacted == [printer.id]
+        db_session.expire_all()
+        assert [
+            (job.error, job.dispatch_attempts)
+            for job in db_session.exec(select(PrintJob).order_by(PrintJob.id))
+        ] == [("provider_job_disappeared", 0), ("printer_offline", 1)]
+        assert waiting.state is PrintJobState.FAILED
+
+    def test_a_repeated_idle_report_leaves_the_dispatcher_parked(
+        self, hub, db_session, printer, parked_at
+    ):
+        self._wait(db_session, printer)
+        asyncio.run(hub._handle_status(printer.id, self._IDLE))
+        reparked_at = utcnow()
+        mark_idle(self._KIND, seconds=30, now=reparked_at)
+
+        for observer in (hub, PrinterHub(InProcessBus())):
+            asyncio.run(observer._handle_status(printer.id, self._IDLE))
+
+        assert not self._pending(db_session, reparked_at + timedelta(seconds=29))
+
+    def test_a_rolled_back_reconciliation_leaves_the_dispatcher_parked(
+        self, db_session, printer, parked_at
+    ):
+        self._wait(db_session, printer)
+        soon = parked_at + timedelta(seconds=1)
+        factory = _RejectsFirstCommit()
+        hub = PrinterHub(InProcessBus(), session_factory=factory)
+        idle = (printer.id, "idle", None, 0.0, self._IDLE["print_stats"])
+
+        asyncio.run(hub._sync_active_job(*idle))
+
+        assert factory.rejected
+        assert not self._pending(db_session, soon)
+        assert self._states(db_session) == [
+            PrintJobState.PRINTING,
+            PrintJobState.QUEUED,
+        ]
+        asyncio.run(hub._sync_active_job(*idle))
+        assert self._pending(db_session, soon)
+
+    @pytest.mark.parametrize(
+        "frame",
+        [
+            pytest.param({"webhooks": {"state": "shutdown"}}, id="shutdown"),
+            pytest.param({"print_stats": {"state": "paused"}}, id="no-filename"),
+        ],
+    )
+    def test_an_unconfirmed_disappearance_leaves_the_dispatcher_parked(
+        self, hub, db_session, printer, parked_at, frame
+    ):
+        self._wait(db_session, printer)
+
+        asyncio.run(hub._handle_status(printer.id, frame))
+
+        assert not self._pending(db_session, parked_at + timedelta(seconds=29))
+
+    def test_an_offline_printer_leaves_the_dispatcher_parked(
+        self, hub, db_session, printer, parked_at
+    ):
+        self._wait(db_session, printer)
+
+        asyncio.run(hub._provider_offline(printer.id, "connection lost"))
+
+        assert not self._pending(db_session, parked_at + timedelta(seconds=29))
+
+    @pytest.mark.parametrize("target", ["same-printer", "another-printer"])
+    @pytest.mark.parametrize(
+        "state", [PrintJobState.UPLOADING, PrintJobState.STARTED], ids=str
+    )
+    def test_the_wake_does_not_reach_a_printer_being_started(
+        self,
+        hub,
+        db_session,
+        printer,
+        parked_at,
+        contacted,
+        work_engine,
+        state,
+        target,
+    ):
+        destination = (
+            printer
+            if target == "same-printer"
+            else build_printer(db_session, status=PrinterStatus.READY)
+        )
+        self._wait(db_session, destination)
+        build_print_job(
+            db_session,
+            a_gcode_artifact(db_session, "starting"),
+            printer=destination,
+            state=state,
+            start_confirmed_at=utcnow() if state is PrintJobState.STARTED else None,
+        )
+
+        asyncio.run(hub._handle_status(printer.id, self._IDLE))
+        work_engine.drain()
+
+        assert contacted == []
+        assert self._states(db_session) == [
+            PrintJobState.FAILED,
+            PrintJobState.QUEUED,
+            state,
+        ]
+
+    @pytest.mark.parametrize("blocker", ["unknown-outcome", "offline"])
+    def test_a_printer_that_cannot_take_work_is_checked_once(
+        self, hub, db_session, printer, parked_at, contacted, work_engine, blocker
+    ):
+        waiting = self._wait(db_session, printer)
+        if blocker == "offline":
+            waiting.printer_id = build_printer(
+                db_session, status=PrinterStatus.OFFLINE
+            ).id
+        else:
+            unresolved = build_print_job(
+                db_session,
+                a_gcode_artifact(db_session, "unresolved"),
+                printer=printer,
+                state=PrintJobState.FAILED,
+                error=dispatch_leases.OUTCOME_UNKNOWN,
+                finished_at=utcnow(),
+            )
+            assert dispatch_leases.acquire(db_session, printer.id, unresolved.id)
+        db_session.commit()
+
+        asyncio.run(hub._handle_status(printer.id, self._IDLE))
+        work_engine.drain()
+
+        assert contacted == []
+        assert not self._pending(db_session, utcnow())
+        assert self._states(db_session)[:2] == [
+            PrintJobState.FAILED,
+            PrintJobState.QUEUED,
+        ]
+        dispatches = db_session.exec(select(Job).where(Job.kind == self._KIND)).all()
+        assert len(dispatches) == 1
+
+    def test_a_held_restored_job_needs_no_dispatcher(
+        self, hub, db_session, printer, parked_at, contacted, work_engine
+    ):
+        waiting = self._wait(
+            db_session, printer, hold_reason=RestoreHoldReason.RESTORED
+        )
+
+        asyncio.run(hub._handle_status(printer.id, self._IDLE))
+        work_engine.drain()
+
+        assert contacted == []
+        db_session.expire_all()
+        assert waiting.state is PrintJobState.QUEUED
+        assert waiting.hold_reason is RestoreHoldReason.RESTORED
+        assert db_session.exec(select(Job).where(Job.kind == self._KIND)).all() == []
+
+    def test_an_empty_queue_needs_no_dispatcher(
+        self, hub, db_session, printer, parked_at, work_engine
+    ):
+        asyncio.run(hub._handle_status(printer.id, self._IDLE))
+        work_engine.drain()
+
+        assert db_session.exec(select(Job).where(Job.kind == self._KIND)).all() == []
+
+    def test_a_disappearance_during_a_fruitless_pass_is_not_missed(
+        self, hub, db_session, printer, parked_at, contacted, work_engine, monkeypatch
+    ):
+        self._wait(db_session, printer)
+        claim = printer_jobs._claim_next_sync
+        claims = []
+
+        def lose_the_running_job(*args):
+            claimed = claim(*args)
+            claims.append(claimed)
+            if len(claims) == 1:
+                hub._sync_active_job_db(printer.id, "idle", None, 0.0, {})
+                hub._mark_status_db(printer.id, PrinterStatus.READY, None)
+            return claimed
+
+        monkeypatch.setattr(printer_jobs, "_claim_next_sync", lose_the_running_job)
+        mark_idle(self._KIND, seconds=0, now=parked_at)
+
+        nudge(self._KIND)
+        work_engine.drain()
+
+        assert claims[0] is None
+        assert contacted == [printer.id]
 
 
 class TestGetHubDependency:

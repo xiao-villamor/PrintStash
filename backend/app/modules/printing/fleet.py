@@ -18,7 +18,7 @@ from sqlmodel import Session, col, select
 
 from app.core.config import settings
 from app.core.errors import ErrorKind, OperationError
-from app.core.time import utcnow
+from app.core.time import ensure_utc, utcnow
 from app.db.models import (
     ArtifactMaterialRequirement,
     CollectionRole,
@@ -71,6 +71,7 @@ from app.modules.printing import (
     materials,
     print_spools,
     production_attempts,
+    restored_jobs,
     spool_reservations,
 )
 from app.modules.printing.energy import bindings as energy_bindings
@@ -122,6 +123,29 @@ class RoutingSnapshot:
     )
 
 
+def _occupies_its_printer(now: datetime) -> ColumnElement[bool]:
+    """A job the printer has been given, whatever its last status says.
+
+    A direct send has no queue claim, and its lease ends when the printer
+    acknowledges the start. Until the first progress report arrives the printer
+    still looks ready. A start that never shows up stops counting once a report
+    could no longer be matched to it, so it cannot reserve the printer forever.
+    """
+    state = col(PrintJob.state)
+    return or_(
+        state == PrintJobState.UPLOADING,
+        and_(
+            state == PrintJobState.STARTED,
+            col(PrintJob.start_confirmed_at)
+            >= now - dispatch_leases.START_OBSERVATION_MAX_AGE,
+        ),
+        and_(
+            col(PrintJob.dispatch_claimed_at).is_not(None),
+            state.in_(_RESOLVABLE_STATES),
+        ),
+    )
+
+
 def build_routing_snapshot(
     session: Session, file_ids: set[int] | None = None
 ) -> RoutingSnapshot:
@@ -156,16 +180,7 @@ def build_routing_snapshot(
         select(
             PrintJob.printer_id,
             func.count(PrintJob.id),
-            func.max(
-                case(
-                    (
-                        (PrintJob.dispatch_claimed_at.is_not(None))
-                        & PrintJob.state.in_(_RESOLVABLE_STATES),
-                        1,
-                    ),
-                    else_=0,
-                )
-            ),
+            func.max(case((_occupies_its_printer(now), 1), else_=0)),
         )
         .where(
             PrintJob.printer_id.in_(printer_ids),
@@ -651,17 +666,15 @@ def _queued_request(session: Session, key: str, fingerprint: str) -> PrintJob | 
 
 
 def _queue_request_identity(
-    payload: QueueJobCreate, current_user: User, request_id: UUID
+    payload: QueueJobCreate | BatchCreate, current_user: User, request_id: UUID
 ) -> tuple[str, str]:
     key = sha256(f"{current_user.id}:{request_id}".encode()).hexdigest()
+    omit = {"compatibility_confirmation"}
     # Preserve fingerprints written by clients that supplied no target.
-    omit = set()
     if not payload.feed_assignment:
         omit.add("feed_assignment")
     if payload.spool_selection_target is None:
         omit.add("spool_selection_target")
-    if payload.compatibility_confirmation is None:
-        omit.add("compatibility_confirmation")
     return key, sha256(payload.model_dump_json(exclude=omit).encode()).hexdigest()
 
 
@@ -673,6 +686,27 @@ def queue_replay(
     return _queued_request(
         session, *_queue_request_identity(payload, actor, request_id)
     )
+
+
+def batch_replay(
+    session: Session, payload: BatchCreate, actor: User, request_id: UUID | None
+) -> tuple[PrintBatch, list[PrintJob]] | None:
+    """The batch this exact request already created, if its reply was lost."""
+    if request_id is None:
+        return None
+    first = _queued_request(
+        session, *_queue_request_identity(payload, actor, request_id)
+    )
+    if first is None:
+        return None
+    assert first.batch_id is not None
+    batch = session.get_one(PrintBatch, first.batch_id)
+    jobs = session.exec(
+        select(PrintJob)
+        .where(PrintJob.batch_id == batch.id, live(PrintJob))
+        .order_by(col(PrintJob.copy_index))
+    ).all()
+    return batch, list(jobs)
 
 
 @dataclass(frozen=True)
@@ -965,8 +999,16 @@ def create_batch(
     current_user: User,
     *,
     commit: bool = True,
+    request_id: UUID | None = None,
     stock: StockAdmission | None = None,
 ) -> tuple[PrintBatch, list[PrintJob]]:
+    """Queue every copy or none. The first copy carries the request's identity."""
+    key = fingerprint = None
+    if request_id is not None:
+        replayed = batch_replay(session, payload, current_user, request_id)
+        if replayed is not None:
+            return replayed
+        key, fingerprint = _queue_request_identity(payload, current_user, request_id)
     if payload.quantity > settings.fleet_batch_max_quantity:
         raise FleetError("batch_quantity_exceeds_limit")
     requested_plan = print_spools.plan_from_legacy(
@@ -1097,6 +1139,8 @@ def create_batch(
             compatibility_policy=payload.compatibility_policy,
             blocked_reason=blocked,
             requested_by=current_user.id,
+            enqueue_request_key=key if copy_index == 1 else None,
+            enqueue_request_fingerprint=fingerprint if copy_index == 1 else None,
             material_override_by=current_user.id if override else None,
             material_override_at=now if override else None,
             created_by=current_user.id,
@@ -1105,7 +1149,14 @@ def create_batch(
             updated_at=now,
         )
         session.add(job)
-        session.flush()
+        try:
+            session.flush()
+        except IntegrityError:
+            session.rollback()
+            replayed = batch_replay(session, payload, current_user, request_id)
+            if replayed is None:
+                raise
+            return replayed
         print_spools.stage_plan(session, job, plan, selection_target=selection)
         if payload.feed_assignment:
             assert current_user.id is not None
@@ -1152,6 +1203,10 @@ def operator_decision(
     job = session.get(PrintJob, job_id)
     if job is None or job.deleted_at is not None:
         raise FleetError("queue_job_not_found")
+    if action == "release" and restored_jobs.release(session, job, current_user):
+        session.commit()
+        session.refresh(job)
+        return job
     if job.operator_gate_state != OperatorGateState.PENDING:
         raise FleetError("operator_decision_not_pending")
     if job.printer_id is None:
@@ -1449,7 +1504,7 @@ def update_queue_job(
         job.target_group,
     ) and (feed_assignments.selections_for_jobs(session, {job_id}).get(job_id)):
         feed_assignments.replace(session, job, [], current_user.id)
-        job.hold_reason = FeedHoldReason.REQUIRED
+        feed_assignments.set_hold(job, FeedHoldReason.REQUIRED)
     job.updated_by = current_user.id
     job.updated_at = utcnow()
     session.add(job)
@@ -1753,8 +1808,8 @@ def update_maintenance_window(
     row = session.get(PrinterMaintenanceWindow, window_id)
     if row is None or row.printer_id != printer_id or row.deleted_at is not None:
         raise FleetError("maintenance_window_not_found")
-    starts_at = payload.starts_at or row.starts_at
-    ends_at = payload.ends_at or row.ends_at
+    starts_at = payload.starts_at or ensure_utc(row.starts_at)
+    ends_at = payload.ends_at or ensure_utc(row.ends_at)
     if ends_at <= starts_at:
         raise FleetError("maintenance_window_invalid")
     row.starts_at = starts_at

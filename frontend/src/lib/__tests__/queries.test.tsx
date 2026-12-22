@@ -691,11 +691,11 @@ describe("folder navigation", () => {
   });
 
   it("reads a folder's readme text", async () => {
-    stubs.getCollectionReadme.mockResolvedValue({ readme: "# Rack" });
+    stubs.getCollectionReadme.mockResolvedValue({ readme: "# Rack", ...anEditingBase() });
 
     const { result } = renderHook(() => useCollectionReadme(5), { wrapper: wrapper() });
 
-    await waitFor(() => expect(result.current.data).toBe("# Rack"));
+    await waitFor(() => expect(result.current.data?.readme).toBe("# Rack"));
     expect(stubs.getCollectionReadme).toHaveBeenCalledWith(5, { signal: expect.any(AbortSignal) });
   });
 
@@ -770,14 +770,14 @@ describe("folder navigation", () => {
   });
 
   it("serves a warmed readme without another request", async () => {
-    stubs.getCollectionReadme.mockResolvedValue({ readme: "# Rack" });
+    stubs.getCollectionReadme.mockResolvedValue({ readme: "# Rack", ...anEditingBase() });
 
     const result = await warmThenRead(
       (prefetch) => prefetch.collectionReadme(5),
       () => useCollectionReadme(5),
     );
 
-    expect(result.current.data).toBe("# Rack");
+    expect(result.current.data?.readme).toBe("# Rack");
     expect(stubs.getCollectionReadme).toHaveBeenCalledTimes(1);
   });
 

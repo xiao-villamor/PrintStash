@@ -4,26 +4,42 @@ import { onAuthChange } from "@/lib/auth-store";
 import { getSessionVersion } from "@/lib/session-transport";
 import { uiText } from "@/lib/locale";
 import { useUiLocale } from "@/lib/i18n";
-import { userMessage } from "@/lib/errors";
+import { parseApiError, userMessage } from "@/lib/errors";
+import { lookupCollectionById } from "@/lib/api/taxonomy";
+import { CollectionEditReview } from "@/components/collection-edit-review";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import type { CollectionRead } from "@/types";
+
+type TaggedCollection = Pick<CollectionRead, "id" | "tags" | "edit_epoch" | "edit_version">;
+type TagChange = { action: "add" | "remove"; tag: string };
+
+function sameTag(left: string, right: string) {
+  return left.toLocaleLowerCase() === right.toLocaleLowerCase();
+}
+
+function applyChange(tags: string[], { action, tag }: TagChange): string[] {
+  if (action === "remove") return tags.filter((value) => value !== tag);
+  return tags.some((value) => sameTag(value, tag)) ? tags : [...tags, tag];
+}
 
 /** Collection tags use the existing captured collection command, with inline editing. */
 export function CollectionHeaderTags({
-  tags: incoming,
+  collection: incoming,
   canEdit,
   onSave,
 }: {
-  tags: string[];
+  collection: TaggedCollection;
   canEdit: boolean;
-  onSave: (tags: string[]) => Promise<string[]>;
+  onSave: (tags: string[], base: TaggedCollection) => Promise<TaggedCollection>;
 }) {
   useUiLocale();
-  const [tags, setTags] = useState(incoming);
+  const [saved, setSaved] = useState(incoming);
+  const { tags } = saved;
   const [seen, setSeen] = useState(incoming);
   if (seen !== incoming) {
     setSeen(incoming);
-    setTags(incoming);
+    setSaved(incoming);
   }
   const [session] = useState(getSessionVersion);
   const currentSession = useSyncExternalStore(onAuthChange, getSessionVersion);
@@ -31,6 +47,7 @@ export function CollectionHeaderTags({
   const [draft, setDraft] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [refused, setRefused] = useState<TagChange | null>(null);
   const pending = useRef(false);
   const composing = useRef(false);
   const hintId = useId();
@@ -42,29 +59,33 @@ export function CollectionHeaderTags({
     setEditing(false);
     setDraft("");
     setError(null);
+    setRefused(null);
     if (restoreFocus) requestAnimationFrame(() => opener.current?.focus());
   }
-  async function save(next: string[], action: "add" | "remove") {
+  async function save(change: TagChange, base: TaggedCollection = saved) {
     if (pending.current || !canEdit || session !== getSessionVersion()) return;
     pending.current = true;
     setSaving(true);
     setError(null);
     try {
-      const confirmed = await onSave(next);
+      const confirmed = await onSave(applyChange(base.tags, change), base);
       if (session === getSessionVersion()) {
-        setTags(confirmed);
-        if (action === "add") setDraft("");
+        setSaved(confirmed);
+        setRefused(null);
+        if (change.action === "add") setDraft("");
         if (!editing) requestAnimationFrame(() => opener.current?.focus());
       }
     } catch (cause) {
-      if (session === getSessionVersion()) setError(userMessage(cause));
+      if (session !== getSessionVersion()) return;
+      if (parseApiError(cause).status === 412) setRefused(change);
+      else setError(userMessage(cause));
     } finally {
       pending.current = false;
       if (session === getSessionVersion()) setSaving(false);
     }
   }
   function add() {
-    if (pending.current || composing.current) return;
+    if (pending.current || composing.current || refused) return;
     const name = draft
       .trim()
       .toLowerCase()
@@ -75,11 +96,11 @@ export function CollectionHeaderTags({
       setError(uiText("Type a tag name first."));
       return;
     }
-    if (tags.some((tag) => tag.toLocaleLowerCase() === name.toLocaleLowerCase())) {
+    if (tags.some((tag) => sameTag(tag, name))) {
       setError(uiText("#{value1} is already on this collection.", { value1: name }));
       return;
     }
-    void save([...tags, name], "add");
+    void save({ action: "add", tag: name });
   }
   if (!active) return null;
   return (
@@ -98,14 +119,9 @@ export function CollectionHeaderTags({
                 type="button"
                 variant="ghost"
                 size="icon-sm"
-                disabled={saving}
+                disabled={saving || refused !== null}
                 aria-label={uiText("Remove tag {value1}", { value1: tag })}
-                onClick={() =>
-                  void save(
-                    tags.filter((value) => value !== tag),
-                    "remove",
-                  )
-                }
+                onClick={() => void save({ action: "remove", tag })}
               >
                 <X aria-hidden className="h-3 w-3" />
               </Button>
@@ -149,7 +165,7 @@ export function CollectionHeaderTags({
                     add();
                   } else if (event.key === "Backspace" && !draft && tags.length) {
                     event.preventDefault();
-                    void save(tags.slice(0, -1), "remove");
+                    if (!refused) void save({ action: "remove", tag: tags[tags.length - 1] });
                   } else if (event.key === "Escape") {
                     event.preventDefault();
                     event.stopPropagation();
@@ -189,6 +205,24 @@ export function CollectionHeaderTags({
           {error ??
             uiText("Enter to add · Esc to cancel · Backspace on empty removes the last tag")}
         </p>
+      )}
+      {refused && (
+        <div className="basis-full">
+          <CollectionEditReview
+            busy={saving}
+            read={async (signal) => (await lookupCollectionById(saved.id, { signal })).collection}
+            show={(latest) => (
+              <p className="wrap-anywhere">
+                {latest.tags.join(", ") || uiText("No tags assigned yet.")}
+              </p>
+            )}
+            onUseLatest={(latest) => {
+              setSaved(latest);
+              cancel();
+            }}
+            onSaveDraft={(latest) => save(refused, latest)}
+          />
+        </div>
       )}
     </>
   );
