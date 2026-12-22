@@ -60,7 +60,11 @@ _P = ParamSpec("_P")
 
 
 def _records_completion(restore: Callable[_P, dict]) -> Callable[_P, dict]:
-    """Audit a finished restore, whether it ran now or had finished before a cut."""
+    """Audit a finished restore, whether it ran now or had finished before a cut.
+
+    The journal is gone by then, so an audit row that cannot be written, on a full disk
+    for example, is logged and never turns the finished restore into a failure.
+    """
 
     @wraps(restore)
     def recorded(*args: _P.args, **kwargs: _P.kwargs) -> dict:
@@ -78,8 +82,7 @@ def _records_completion(restore: Callable[_P, dict]) -> Callable[_P, dict]:
 
         # Written against the now-restored database. The pre-restore actor may not
         # exist there (an older/different backup's users table), so validate
-        # before trusting the id. The restore is over and its journal is gone, so
-        # nothing here, not even a full disk, may report it as a failure.
+        # before trusting the id.
         try:
             with get_session_factory().session() as session:
                 audit.record(
