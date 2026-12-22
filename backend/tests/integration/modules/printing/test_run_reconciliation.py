@@ -2,9 +2,9 @@
 
 These cases cover the reports the ordinary print lifecycle never sends: a
 restarted process that has to find the running job again, a provider that
-reuses its run IDs, a filename two jobs share, a job another writer takes back
-while the report is being recorded, and a provisional match that later evidence
-disproves.
+reuses its run IDs, a filename two jobs share, a print whose first report is
+already its last, a job another writer takes back while the report is being
+recorded, and a provisional match that later evidence disproves.
 """
 
 from __future__ import annotations
@@ -25,7 +25,11 @@ from app.db.models import (
     PrintJobState,
 )
 from app.db.session import get_session_factory
-from app.modules.printing import failure_categories, production_attempts
+from app.modules.printing import (
+    dispatch_leases,
+    failure_categories,
+    production_attempts,
+)
 from app.modules.printing.printer_hub import PrinterHub
 from tests.factories.protocols import AGcodeArtifact, MakePrinter, MakePrintJob
 
@@ -181,6 +185,40 @@ class TestAnotherRun:
             ("external", PrintJobState.COMPLETED),
         ]
 
+    def test_moonraker_does_not_guess_between_two_acknowledged_commands(
+        self, hub: PrinterHub, make_printer: MakePrinter, running
+    ) -> None:
+        printer = make_printer()
+        requested = utcnow() - timedelta(minutes=5)
+        for _ in range(2):
+            running(
+                printer,
+                source="vault",
+                state=PrintJobState.STARTED,
+                spool_selection_target="target",
+                start_requested_at=requested,
+                start_confirmed_at=requested + timedelta(seconds=1),
+            )
+
+        hub._sync_active_job_db(
+            printer.id,
+            "complete",
+            FILE,
+            1.0,
+            {
+                "run_id": "00000A",
+                "run_started_at": (requested + timedelta(seconds=2))
+                .replace(tzinfo=UTC)
+                .timestamp(),
+            },
+        )
+
+        assert [(job.source, job.state) for job in _recorded_on(printer)] == [
+            ("vault", PrintJobState.STARTED),
+            ("vault", PrintJobState.STARTED),
+            ("external", PrintJobState.COMPLETED),
+        ]
+
     def test_bambu_does_not_guess_between_two_recent_starts(
         self, hub: PrinterHub, bambu: Printer, running
     ) -> None:
@@ -206,6 +244,31 @@ class TestAnotherRun:
         assert [(job.source, job.state) for job in _recorded_on(bambu)] == [
             ("vault", PrintJobState.STARTED),
             ("vault", PrintJobState.STARTED),
+            ("external", PrintJobState.PRINTING),
+        ]
+
+    def test_a_task_does_not_revive_an_unknown_outcome_past_the_lease_age(
+        self, hub: PrinterHub, bambu: Printer, running
+    ) -> None:
+        claimed = (
+            utcnow() - dispatch_leases.DISPATCH_LEASE_MAX_AGE - timedelta(seconds=1)
+        )
+        running(
+            bambu,
+            source="vault",
+            state=PrintJobState.FAILED,
+            error=dispatch_leases.OUTCOME_UNKNOWN,
+            provider_job_id="425809",
+            dispatch_claimed_at=claimed,
+            finished_at=claimed,
+        )
+
+        hub._sync_active_job_db(
+            bambu.id, "printing", FILE, 0.1, {"external_subtask_id": "425809"}
+        )
+
+        assert [(job.source, job.state) for job in _recorded_on(bambu)] == [
+            ("vault", PrintJobState.FAILED),
             ("external", PrintJobState.PRINTING),
         ]
 
@@ -240,6 +303,45 @@ class TestFinishedJob:
         assert (first.id, first.state) == (finished.id, PrintJobState.COMPLETED)
         assert (second.state, second.provider_job_id) == (PrintJobState.PRINTING, "41")
 
+    @pytest.mark.parametrize("provider", list(PrinterProvider), ids=lambda p: p.value)
+    def test_the_next_copy_of_the_file_is_recorded_on_its_own_job(
+        self,
+        hub: PrinterHub,
+        make_printer: MakePrinter,
+        running,
+        provider: PrinterProvider,
+    ) -> None:
+        printer = make_printer(provider=provider)
+
+        for _ in range(2):
+            running(printer, source="vault", state=PrintJobState.STARTED)
+            hub._sync_active_job_db(printer.id, "printing", FILE, 0.5, {})
+            hub._sync_active_job_db(printer.id, "complete", FILE, 1.0, {})
+
+        assert [(job.source, job.state) for job in _recorded_on(printer)] == [
+            ("vault", PrintJobState.COMPLETED),
+            ("vault", PrintJobState.COMPLETED),
+        ]
+
+
+class TestUnwatchedRun:
+    def test_a_start_first_reported_complete_frees_the_printer(
+        self,
+        hub: PrinterHub,
+        make_printer: MakePrinter,
+        running,
+        db_session: Session,
+    ) -> None:
+        printer = make_printer()
+        started = running(printer, source="vault", state=PrintJobState.STARTED)
+        waiting = running(printer, source="vault", state=PrintJobState.QUEUED)
+        assert dispatch_leases.acquire(db_session, printer.id, started.id)
+        db_session.commit()
+
+        hub._sync_active_job_db(printer.id, "complete", FILE, 1.0, {})
+
+        assert dispatch_leases.acquire(db_session, printer.id, waiting.id)
+
 
 class TestConcurrentWriter:
     def test_a_job_requeued_before_the_lock_is_left_alone(
@@ -265,6 +367,32 @@ class TestConcurrentWriter:
         [recorded] = _recorded_on(printer)
         assert recorded.state is PrintJobState.QUEUED
         assert recorded.finished_at is None
+
+
+class TestProvisionalStart:
+    def test_a_run_id_without_its_start_time_is_not_recorded(
+        self, hub: PrinterHub, make_printer: MakePrinter, running
+    ) -> None:
+        printer = make_printer()
+        requested = utcnow().replace(tzinfo=None)
+        commanded = running(
+            printer,
+            source="vault",
+            state=PrintJobState.STARTED,
+            spool_selection_target="target",
+            start_requested_at=requested,
+            start_confirmed_at=requested,
+        )
+
+        result = hub._sync_active_job_db(
+            printer.id, "printing", FILE, 0.1, {"run_id": "00000A"}
+        )
+
+        assert result is not None
+        assert result.pending_start == (commanded.id, requested)
+        [recorded] = _recorded_on(printer)
+        assert recorded.state is PrintJobState.PRINTING
+        assert recorded.provider_job_id is None
 
 
 class TestDisprovedStart:
