@@ -20,6 +20,7 @@ import { onAuthChange } from "@/lib/auth-store";
 import { getSessionVersion } from "@/lib/session-transport";
 import { ApiError } from "@/lib/errors";
 import { usePrinters } from "@/lib/queries";
+import { requestKey } from "@/lib/request-key";
 import { modelDetailOptions } from "@/features/library/model-detail";
 import { multipartDetailOptions } from "@/features/library/multipart";
 import { buildListOptions, buildDetailOptions, useBuildCommands } from "@/features/library/builds";
@@ -822,7 +823,7 @@ function Result({
         validation.handle(event, () => {
           event.preventDefault();
           if (disabled || changed) return;
-          const submitted = draft ?? { base: attempt, valid, key: crypto.randomUUID() };
+          const submitted = draft ?? { base: attempt, valid, key: requestKey() };
           setDraft(submitted);
           void mutate(() =>
             confirmBuildResult(buildId, attempt.id, {
@@ -861,7 +862,7 @@ function Result({
                   setDraft({
                     base: draft?.base ?? attempt,
                     valid: Number(event.target.value),
-                    key: crypto.randomUUID(),
+                    key: requestKey(),
                   });
                 }}
               />
@@ -876,7 +877,7 @@ function Result({
                   type="button"
                   variant="outline"
                   disabled={disabled}
-                  onClick={() => setDraft({ base: attempt, valid, key: crypto.randomUUID() })}
+                  onClick={() => setDraft({ base: attempt, valid, key: requestKey() })}
                 >
                   {t("library.reviewLatest")}
                 </Button>

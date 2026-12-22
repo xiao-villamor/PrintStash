@@ -46,6 +46,7 @@ import { formatGrams } from "@/lib/format";
 import { displayModelName } from "@/lib/display-name";
 import { createTask, updateTask } from "@/lib/task-center";
 import { toast } from "@/lib/toast";
+import { createRequestKeys } from "@/lib/request-key";
 import { useRequireAuth } from "@/lib/use-require-auth";
 import { useAuth } from "@/lib/auth-context";
 import {
@@ -491,12 +492,14 @@ export function SendToButtons({
         );
   const { draftIdentity, latestDraft } = useDraftIdentity(draftKey);
   const latestDialog = useRef<symbol | null>(null);
+  const [requestKeys] = useState(createRequestKeys);
   useLayoutEffect(() => {
     latestDialog.current = showSend ? Symbol() : null;
     return () => {
       latestDialog.current = null;
+      requestKeys.settle();
     };
-  }, [showSend]);
+  }, [requestKeys, showSend]);
   useLayoutEffect(() => {
     directRetryProofs.current.clear();
   }, [showSend, selectedFile, plateIndex]);
@@ -669,10 +672,12 @@ export function SendToButtons({
             compatibility_confirmation: mismatches[0].compatibility_confirmation,
           }),
         };
+        const key = requestKeys.keyFor(JSON.stringify([session, payload, quantity]));
         const rows =
           quantity > 1
-            ? (await commands.createFleetBatch({ ...payload, quantity })).jobs
-            : [await commands.enqueueFleetJob(payload)];
+            ? (await commands.createFleetBatch({ ...payload, quantity }, key)).jobs
+            : [await commands.enqueueFleetJob(payload, key)];
+        requestKeys.settle();
         requireSessionVersion(session);
         refreshFleet(commandClient, session);
         const closesDraft = latestDraft.current === submittedDraft;
@@ -688,6 +693,7 @@ export function SendToButtons({
           reportDelivery(selectedFile, message);
         } else toast.success(message);
       } catch (e: any) {
+        if (parseApiError(e).code === "enqueue_request_conflict") requestKeys.settle();
         if (session !== getSessionVersion() || latestDraft.current !== submittedDraft) return;
         if (isSpoolSelectionTargetChanged(e)) rejectSpoolTarget(choice);
         else setError(userMessage(e));

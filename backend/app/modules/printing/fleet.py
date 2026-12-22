@@ -651,7 +651,7 @@ def _queued_request(session: Session, key: str, fingerprint: str) -> PrintJob | 
 
 
 def _queue_request_identity(
-    payload: QueueJobCreate, current_user: User, request_id: UUID
+    payload: QueueJobCreate | BatchCreate, current_user: User, request_id: UUID
 ) -> tuple[str, str]:
     key = sha256(f"{current_user.id}:{request_id}".encode()).hexdigest()
     # Preserve fingerprints written by clients that supplied no target.
@@ -673,6 +673,27 @@ def queue_replay(
     return _queued_request(
         session, *_queue_request_identity(payload, actor, request_id)
     )
+
+
+def batch_replay(
+    session: Session, payload: BatchCreate, actor: User, request_id: UUID | None
+) -> tuple[PrintBatch, list[PrintJob]] | None:
+    """The batch this exact request already created, if its reply was lost."""
+    if request_id is None:
+        return None
+    first = _queued_request(
+        session, *_queue_request_identity(payload, actor, request_id)
+    )
+    if first is None:
+        return None
+    assert first.batch_id is not None
+    batch = session.get_one(PrintBatch, first.batch_id)
+    jobs = session.exec(
+        select(PrintJob)
+        .where(PrintJob.batch_id == batch.id, live(PrintJob))
+        .order_by(col(PrintJob.copy_index))
+    ).all()
+    return batch, list(jobs)
 
 
 @dataclass(frozen=True)
@@ -965,8 +986,16 @@ def create_batch(
     current_user: User,
     *,
     commit: bool = True,
+    request_id: UUID | None = None,
     stock: StockAdmission | None = None,
 ) -> tuple[PrintBatch, list[PrintJob]]:
+    """Queue every copy or none. The first copy carries the request's identity."""
+    key = fingerprint = None
+    if request_id is not None:
+        replayed = batch_replay(session, payload, current_user, request_id)
+        if replayed is not None:
+            return replayed
+        key, fingerprint = _queue_request_identity(payload, current_user, request_id)
     if payload.quantity > settings.fleet_batch_max_quantity:
         raise FleetError("batch_quantity_exceeds_limit")
     requested_plan = print_spools.plan_from_legacy(
@@ -1097,6 +1126,8 @@ def create_batch(
             compatibility_policy=payload.compatibility_policy,
             blocked_reason=blocked,
             requested_by=current_user.id,
+            enqueue_request_key=key if copy_index == 1 else None,
+            enqueue_request_fingerprint=fingerprint if copy_index == 1 else None,
             material_override_by=current_user.id if override else None,
             material_override_at=now if override else None,
             created_by=current_user.id,
@@ -1105,7 +1136,14 @@ def create_batch(
             updated_at=now,
         )
         session.add(job)
-        session.flush()
+        try:
+            session.flush()
+        except IntegrityError:
+            session.rollback()
+            replayed = batch_replay(session, payload, current_user, request_id)
+            if replayed is None:
+                raise
+            return replayed
         print_spools.stage_plan(session, job, plan, selection_target=selection)
         if payload.feed_assignment:
             assert current_user.id is not None

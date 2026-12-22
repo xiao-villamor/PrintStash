@@ -6537,6 +6537,7 @@
   "Loading material setup…": "Chargement de la configuration des matériaux…",
   "Material setup unavailable.": "Configuration des matériaux indisponible.",
   "No material slots reported.": "Aucun emplacement de matériau signalé.",
+  "This request was already used for another job. Check the queue before adding it again.": "Cette demande a déjà servi pour une autre impression. Vérifiez la file d’attente avant de l’ajouter à nouveau.",
   "The printer is not ready. Check its live status.": "L’imprimante n’est pas prête. Vérifiez son état en direct.",
   "Wait until the printer is idle to use this control.": "Attendez que l’imprimante soit à l’arrêt avant d’utiliser cette commande.",
   "Home this axis before moving it.": "Référencez cet axe avant de le déplacer.",

@@ -112,9 +112,10 @@ describe("enqueueFleetJob", () => {
   it("POSTs the job", async () => {
     respondWith({ id: 1 });
 
-    await enqueueFleetJob({ file_id: 2, strategy: "least_busy" });
+    await enqueueFleetJob({ file_id: 2, strategy: "least_busy" }, "request-1");
 
     expectRequest("/api/v1/fleet/queue", "POST");
+    expect(lastCall().init).toMatchObject({ headers: { "Idempotency-Key": "request-1" } });
     expect(lastBody()).toMatchObject({ file_id: 2 });
   });
 });
@@ -136,9 +137,10 @@ describe("createFleetBatch", () => {
   it("POSTs the batch", async () => {
     respondWith({ id: 1, jobs: [] });
 
-    await createFleetBatch({ file_id: 2, quantity: 3, strategy: "least_busy" });
+    await createFleetBatch({ file_id: 2, quantity: 3, strategy: "least_busy" }, "request-1");
 
     expectRequest("/api/v1/fleet/batches", "POST");
+    expect(lastCall().init).toMatchObject({ headers: { "Idempotency-Key": "request-1" } });
     expect(lastBody()).toMatchObject({ quantity: 3 });
   });
 });

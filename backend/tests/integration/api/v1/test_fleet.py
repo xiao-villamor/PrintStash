@@ -1207,6 +1207,55 @@ class TestCreateBatch:
         assert response.status_code == 201, response.text
         assert len(response.json()["jobs"]) == 2
 
+    def test_repeating_a_request_returns_the_batch_it_created(
+        self, client: TestClient, auth_headers, db_session: Session
+    ) -> None:
+        _fleet_printer(db_session, "Batch target")
+        artifact = a_gcode_artifact(db_session, "Queue cube")
+        headers = auth_headers | {"Idempotency-Key": "0a" * 16}
+        payload = {"file_id": artifact.id, "quantity": 3, "strategy": "least_busy"}
+
+        first = client.post("/api/v1/fleet/batches", headers=headers, json=payload)
+        repeated = client.post("/api/v1/fleet/batches", headers=headers, json=payload)
+
+        assert first.status_code == repeated.status_code == 201, repeated.text
+        assert repeated.json() == first.json()
+        assert len(db_session.exec(select(PrintJob)).all()) == 3
+
+    def test_refuses_another_batch_under_a_used_request(
+        self, client: TestClient, auth_headers, db_session: Session
+    ) -> None:
+        _fleet_printer(db_session, "Batch target")
+        artifact = a_gcode_artifact(db_session, "Queue cube")
+        headers = auth_headers | {"Idempotency-Key": "0a" * 16}
+        payload = {"file_id": artifact.id, "quantity": 3, "strategy": "least_busy"}
+        client.post("/api/v1/fleet/batches", headers=headers, json=payload)
+
+        changed = client.post(
+            "/api/v1/fleet/batches", headers=headers, json=payload | {"quantity": 4}
+        )
+
+        assert changed.status_code == 409, changed.text
+        assert changed.json()["detail"] == "enqueue_request_conflict"
+        assert len(db_session.exec(select(PrintJob)).all()) == 3
+
+    def test_two_accounts_can_use_one_request_identifier(
+        self, client: TestClient, auth_headers, db_session: Session
+    ) -> None:
+        _fleet_printer(db_session, "Batch target")
+        artifact = a_gcode_artifact(db_session, "Queue cube")
+        other = _user_headers(db_session, "other-admin", is_superuser=True)
+        key = {"Idempotency-Key": "0a" * 16}
+        payload = {"file_id": artifact.id, "quantity": 1, "strategy": "least_busy"}
+
+        first = client.post(
+            "/api/v1/fleet/batches", headers=auth_headers | key, json=payload
+        )
+        second = client.post("/api/v1/fleet/batches", headers=other | key, json=payload)
+
+        assert second.status_code == 201, second.text
+        assert second.json()["id"] != first.json()["id"]
+
 
 class TestCreateQueueJob:
     def test_create_queue_job_403_for_non_superuser_non_manual_strategy(

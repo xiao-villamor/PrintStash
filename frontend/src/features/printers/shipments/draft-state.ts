@@ -51,10 +51,3 @@ export function useDraft(initial?: ShipmentDraft) {
     rebase,
   };
 }
-
-// LAN installations served over HTTP do not have crypto.randomUUID.
-export function shipmentKey() {
-  return Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) =>
-    byte.toString(16).padStart(2, "0"),
-  ).join("");
-}

@@ -61,6 +61,7 @@ import {
   type SpoolPlanNotice,
 } from "@/features/printers/spool-plan";
 import { checkFleetCompatibility, enqueueFleetJob, getPrintJobSpools } from "@/lib/api/fleet";
+import { createRequestKeys } from "@/lib/request-key";
 import { onAuthChange } from "@/lib/auth-store";
 import { useAuth } from "@/lib/auth-context";
 import { parseApiError, userMessage } from "@/lib/errors";
@@ -331,6 +332,7 @@ function AddJobForm({
     };
   }, [draftKey]);
 
+  const [requestKeys] = useState(createRequestKeys);
   const enqueue = useMutation({
     retry: false,
     mutationFn: async (command: {
@@ -340,7 +342,11 @@ function AddJobForm({
     }) => {
       requireSessionVersion(command.session);
       if (!command.stockStillCurrent()) throw new SpoolReviewRequired();
-      const result = await enqueueFleetJob(command.payload);
+      const result = await enqueueFleetJob(
+        command.payload,
+        requestKeys.keyFor(JSON.stringify([command.session, command.payload])),
+      );
+      requestKeys.settle();
       requireSessionVersion(command.session);
       return result;
     },
@@ -426,6 +432,7 @@ function AddJobForm({
         if (closesDraft) onClose();
       }
     } catch (cause) {
+      if (parseApiError(cause).code === "enqueue_request_conflict") requestKeys.settle();
       if (
         session === getSessionVersion() &&
         alive.current &&

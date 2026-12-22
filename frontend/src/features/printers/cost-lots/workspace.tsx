@@ -14,19 +14,13 @@ import {
   type CostLotPreview,
 } from "@/lib/api/cost-lots";
 import { ApiError } from "@/lib/errors";
+import { requestKey } from "@/lib/request-key";
 import { DraftEditor, DraftFacts } from "./draft-editor";
 import { date, printNames, quantity, reason } from "./format";
 import { Facts, Loading, ReadFailure, RefreshButton } from "./presentation";
 import { accessDenied, lotKeys, useCostLot, useLotBuild, type LotAccess } from "./queries";
 import { LotReview, OutputForm, type OutputInputs } from "./review";
 import { lotText, type LotMessage } from "./text";
-
-function commandKey() {
-  // getRandomValues also works on local HTTP installations.
-  return Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) =>
-    byte.toString(16).padStart(2, "0"),
-  ).join("");
-}
 
 type Confirmation = Extract<CostLotIntent, { kind: "archive" | "close" }> | { kind: "discard" };
 
@@ -204,7 +198,7 @@ export function LotWorkspace({
   }
 
   function submit(intent: CostLotIntent) {
-    if (!busy) void send({ ...intent, key: commandKey() });
+    if (!busy) void send({ ...intent, key: requestKey() });
   }
 
   function cancel(dirty: boolean) {

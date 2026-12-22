@@ -24,6 +24,7 @@ import { parseApiError } from "@/lib/errors";
 import { Link } from "@/lib/link";
 import { evidenceDescription, evidenceLabel } from "@/lib/similarity";
 import { toast } from "@/lib/toast";
+import { requestKey } from "@/lib/request-key";
 import type { SimilarityAction, SimilarityCandidate, SimilarityDecision } from "@/types/similarity";
 
 function CandidateReview({
@@ -76,7 +77,7 @@ function CandidateReview({
   const request = (action: SimilarityAction): SimilarityDecision => {
     const proposal: SimilarityDecision = {
       action,
-      request_id: crypto.randomUUID(),
+      request_id: requestKey(),
       version: candidate.version,
     };
     if (action === "create_multipart")
@@ -371,7 +372,7 @@ function CandidateReview({
                 setTargetId(event.target.value ? Number(event.target.value) : undefined);
                 setTargetName(event.target.selectedOptions[0].text);
                 setConfirmation(
-                  confirmation ? { ...confirmation, request_id: crypto.randomUUID() } : null,
+                  confirmation ? { ...confirmation, request_id: requestKey() } : null,
                 );
               }}
             >
@@ -431,7 +432,7 @@ function CandidateReview({
                 onChange={(event) => {
                   setMultipartName(event.target.value);
                   setConfirmation(
-                    confirmation ? { ...confirmation, request_id: crypto.randomUUID() } : null,
+                    confirmation ? { ...confirmation, request_id: requestKey() } : null,
                   );
                 }}
               />

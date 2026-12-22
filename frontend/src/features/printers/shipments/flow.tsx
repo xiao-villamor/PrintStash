@@ -16,7 +16,8 @@ import { type ApiError, parseApiError } from "@/lib/errors";
 import { uiText } from "@/lib/locale";
 import { CreditFields, ReturnFields } from "./adjustments";
 import { DraftFields } from "./draft";
-import { changedFields, shipmentKey, useDraft } from "./draft-state";
+import { requestKey } from "@/lib/request-key";
+import { changedFields, useDraft } from "./draft-state";
 import { shipmentError, shipmentText as text } from "./presentation";
 import { isDenied, useShipmentAccess } from "./queries";
 import { Review } from "./receipt";
@@ -126,7 +127,7 @@ export function ShipmentFlow({
   }
 
   function write(intent: ShipmentIntent) {
-    void submit({ ...intent, key: shipmentKey() });
+    void submit({ ...intent, key: requestKey() });
   }
 
   async function preview(correction: ShipmentCorrection | null) {

@@ -61,8 +61,11 @@ export function getPrintJobSpools(
   return getJson<PrintJobSpoolsRead>(`/api/v1/fleet/queue/${jobId}/spools`, options);
 }
 
-export function enqueueFleetJob(payload: QueueJobCreate): Promise<PrintJobRead> {
-  return sendJson<PrintJobRead>("/api/v1/fleet/queue", "POST", payload);
+/** Repeating a command with the same `key` returns the job it already queued. */
+export function enqueueFleetJob(payload: QueueJobCreate, key: string): Promise<PrintJobRead> {
+  return sendJson<PrintJobRead>("/api/v1/fleet/queue", "POST", payload, {
+    "Idempotency-Key": key,
+  });
 }
 
 export function checkFleetCompatibility(
@@ -77,8 +80,11 @@ export function checkFleetCompatibility(
   });
 }
 
-export function createFleetBatch(payload: BatchCreate): Promise<PrintBatchRead> {
-  return sendJson<PrintBatchRead>("/api/v1/fleet/batches", "POST", payload);
+/** Repeating a command with the same `key` returns the batch it already queued. */
+export function createFleetBatch(payload: BatchCreate, key: string): Promise<PrintBatchRead> {
+  return sendJson<PrintBatchRead>("/api/v1/fleet/batches", "POST", payload, {
+    "Idempotency-Key": key,
+  });
 }
 
 export function decideFleetOperatorGate(

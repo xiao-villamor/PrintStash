@@ -26,6 +26,7 @@ from dataclasses import dataclass
 from decimal import Decimal
 from pathlib import Path
 from threading import Barrier
+from uuid import UUID
 
 import httpx
 import pytest
@@ -78,6 +79,37 @@ from tests.factories import (
 )
 from tests.factories.stock_reservations import build_plain_demand
 from tests.integration.modules.printing.fleet.conftest import load_manual_state
+
+
+class TestRepeatedBatchRequest:
+    def test_a_request_racing_itself_creates_one_batch(
+        self,
+        db_session: Session,
+        operator: User,
+        artifact: File,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """Both copies of the request looked before either had written."""
+        build_printer(db_session, status=PrinterStatus.READY)
+        payload = BatchCreate(
+            file_id=int(artifact.id), quantity=2, strategy="least_busy"
+        )
+        request = UUID(int=1)
+        winner, winning_jobs = fleet.create_batch(
+            db_session, payload, operator, request_id=request
+        )
+        winner_id, job_ids = winner.id, [job.id for job in winning_jobs]
+        replay = fleet.batch_replay
+        answers = iter([lambda *_args: None, replay])
+        monkeypatch.setattr(fleet, "batch_replay", lambda *args: next(answers)(*args))
+
+        batch, jobs = fleet.create_batch(
+            db_session, payload, operator, request_id=request
+        )
+
+        assert batch.id == winner_id
+        assert [job.id for job in jobs] == job_ids
+        assert len(db_session.exec(select(PrintBatch)).all()) == 1
 
 
 class TestCreateBatch:

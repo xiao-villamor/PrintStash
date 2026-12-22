@@ -6477,6 +6477,7 @@
   "Loading material setup…": "正在加载耗材设置…",
   "Material setup unavailable.": "耗材设置不可用。",
   "No material slots reported.": "打印机未报告料槽信息。",
+  "This request was already used for another job. Check the queue before adding it again.": "此请求已用于另一个任务。请先查看队列，再重新添加。",
   "The printer is not ready. Check its live status.": "打印机尚未就绪。请检查实时状态。",
   "Wait until the printer is idle to use this control.": "请等待打印机空闲后再使用此控件。",
   "Home this axis before moving it.": "移动此轴前，请先回零。",

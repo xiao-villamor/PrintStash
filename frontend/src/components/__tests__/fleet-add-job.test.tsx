@@ -251,6 +251,51 @@ describe("Fleet Add to queue", () => {
     ).toHaveLength(1);
   });
 
+  it("repeats a lost command under the same key and a changed one under another", async () => {
+    const keys: (string | null)[] = [];
+    let reply = () => Promise.reject<Response>(new TypeError("Failed to fetch"));
+    const app = setup({
+      "POST /api/v1/fleet/queue": (_url, init) => {
+        keys.push(new Headers(init?.headers).get("Idempotency-Key"));
+        return reply();
+      },
+    });
+    await selectRevision();
+    const submit = screen.getByRole("button", { name: "Add to queue" });
+
+    await userEvent.click(submit);
+    expect(await screen.findByRole("alert")).toBeVisible();
+    await userEvent.click(submit);
+    await waitFor(() => expect(keys).toHaveLength(2));
+    await userEvent.click(screen.getByRole("radio", { name: "Rush" }));
+    reply = () => Promise.resolve(json(aPrintJob({ id: 9, file_id: 7, printer_id: 8 })));
+    await userEvent.click(submit);
+    await waitFor(() => expect(app.onClose).toHaveBeenCalledOnce());
+
+    expect(keys[0]).toMatch(/^[0-9a-f]{32}$/);
+    expect(keys[1]).toBe(keys[0]);
+    expect(keys[2]).not.toBe(keys[0]);
+  });
+
+  it("asks under a new key once the queue refuses the old one", async () => {
+    const keys: (string | null)[] = [];
+    setup({
+      "POST /api/v1/fleet/queue": (_url, init) => {
+        keys.push(new Headers(init?.headers).get("Idempotency-Key"));
+        return json({ detail: "enqueue_request_conflict" }, 409);
+      },
+    });
+    await selectRevision();
+    const submit = screen.getByRole("button", { name: "Add to queue" });
+
+    await userEvent.click(submit);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Check the queue");
+    await userEvent.click(submit);
+    await waitFor(() => expect(keys).toHaveLength(2));
+
+    expect(keys[1]).not.toBe(keys[0]);
+  });
+
   it("closes after a verified receipt without rereading the preview", async () => {
     const receipt = Promise.withResolvers<Response>();
     const spool = aSpool({ selection_target: `spoolman-target-e${"a".repeat(32)}-v2` });

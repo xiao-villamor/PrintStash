@@ -6477,6 +6477,7 @@
   "Loading material setup…": "素材設定を読み込んでいます…",
   "Material setup unavailable.": "素材設定を利用できません。",
   "No material slots reported.": "報告された素材スロットはありません。",
+  "This request was already used for another job. Check the queue before adding it again.": "このリクエストは別のジョブで使用済みです。キューを確認してから追加し直してください。",
   "The printer is not ready. Check its live status.": "プリンターの準備ができていません。ライブ状態を確認してください。",
   "Wait until the printer is idle to use this control.": "この操作を使うには、プリンターがアイドルになるまでお待ちください。",
   "Home this axis before moving it.": "この軸を移動する前にホームを実行してください。",

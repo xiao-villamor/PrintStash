@@ -6537,6 +6537,7 @@
   "Loading material setup…": "Materialbestückung wird geladen …",
   "Material setup unavailable.": "Materialbestückung nicht verfügbar.",
   "No material slots reported.": "Keine Filamentplätze gemeldet.",
+  "This request was already used for another job. Check the queue before adding it again.": "Diese Anfrage wurde bereits für einen anderen Auftrag verwendet. Prüfe die Warteschlange, bevor du ihn erneut hinzufügst.",
   "The printer is not ready. Check its live status.": "Der Drucker ist nicht bereit. Prüfe seinen aktuellen Status.",
   "Wait until the printer is idle to use this control.": "Warte, bis der Drucker im Leerlauf ist, bevor du diese Aktion ausführst.",
   "Home this axis before moving it.": "Referenziere diese Achse, bevor du sie bewegst.",

@@ -381,6 +381,7 @@ async def create_batch(
     payload: BatchCreate,
     current_user: User = Depends(require_user),
     session: Session = Depends(get_session),
+    request_id: Annotated[UUID | None, Header(alias="Idempotency-Key")] = None,
     authorization: dict | None = Depends(get_token_payload),
 ) -> PrintBatchRead:
     if not current_user.is_superuser:
@@ -405,25 +406,30 @@ async def create_batch(
     ):
         payload = payload.model_copy(update={"spool_selection_target": None})
     try:
-        stock = await fleet.observe_admission(
-            session,
-            current_user,
-            file_id=payload.file_id,
-            plate_index=payload.plate_index,
-            plan=print_spools.plan_from_legacy(
-                payload.spool_id, payload.spool_name, payload.spool_filament_id
-            ),
-            selection_target=payload.spool_selection_target,
-        )
-        batch, jobs = fleet.create_batch(session, payload, current_user, stock=stock)
+        created = fleet.batch_replay(session, payload, current_user, request_id)
+        if created is None:
+            stock = await fleet.observe_admission(
+                session,
+                current_user,
+                file_id=payload.file_id,
+                plate_index=payload.plate_index,
+                plan=print_spools.plan_from_legacy(
+                    payload.spool_id, payload.spool_name, payload.spool_filament_id
+                ),
+                selection_target=payload.spool_selection_target,
+            )
+            created = fleet.create_batch(
+                session, payload, current_user, request_id=request_id, stock=stock
+            )
+        batch, jobs = created
     except fleet.FleetError as exc:
         status_code = (
             404 if exc.code in {"file_not_found", "printer_not_found"} else 400
         )
-        if (
-            exc.code.startswith("feed_")
-            or exc.code == "material_mismatch_confirmation_required"
-        ):
+        if exc.code.startswith("feed_") or exc.code in {
+            "material_mismatch_confirmation_required",
+            "enqueue_request_conflict",
+        }:
             status_code = 409
         raise HTTPException(status_code=status_code, detail=exc.code) from exc
     wake_dispatch()

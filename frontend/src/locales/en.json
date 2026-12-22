@@ -6537,6 +6537,7 @@
   "Loading material setup…": "Loading material setup…",
   "Material setup unavailable.": "Material setup unavailable.",
   "No material slots reported.": "No material slots reported.",
+  "This request was already used for another job. Check the queue before adding it again.": "This request was already used for another job. Check the queue before adding it again.",
   "The printer is not ready. Check its live status.": "The printer is not ready. Check its live status.",
   "Wait until the printer is idle to use this control.": "Wait until the printer is idle to use this control.",
   "Home this axis before moving it.": "Home this axis before moving it.",
