@@ -22,12 +22,13 @@ export const KINDS = [
   "page-error",
   "console-error",
   "request-unhandled",
+  "needless-error",
 ] as const;
 export type Kind = (typeof KINDS)[number];
 
 export type Discrepancy = { kind: Kind; subject: string; expected: string; found: string };
 
-export type StoredModel = Model & { id: number; gcodes: number };
+export type StoredModel = Model & { id: number; gcodes: number; fileIds: number[] };
 export type StoredCollection = { id: number; path: string; address: string };
 
 /** What the public API holds. A collection has a `path` of names and its product `address`. */
@@ -501,18 +502,54 @@ export function compareTold(refused: Told[], notices: string[]): Discrepancy[] {
     }));
 }
 
-/** Errors of the page, and failed requests that it neither repeated nor told the user about. */
+const RESOURCE = /^\/api\/v1\/((?:models|files|collections)\/\d+)(?=[/?]|$)/;
+
+/** The Models, files and collections that the public API answers for. */
+export const resourcesOf = ({ models, collections }: Stored): string[] => [
+  ...models.flatMap(({ id, fileIds }) => [
+    `models/${id}`,
+    ...fileIds.map((file) => `files/${file}`),
+  ]),
+  ...collections.map(({ id }) => `collections/${id}`),
+];
+
+/** A page of a Model that its user has just deleted, which should have closed. */
+export function compareStay({ address, alerts }: Shown, gone: Set<string>): Discrepancy[] {
+  const { pathname } = new URL(address, "http://page");
+  if (!gone.has(pathname.slice(1))) return [];
+  const [expected, found] = ["another page, as the Model is deleted", alerts.join("; ") || "open"];
+  return [{ kind: "page-disagrees", subject: `page at ${pathname}`, expected, found }];
+}
+
+/**
+ * Errors of the page, and failed requests that it neither repeated nor told the user about.
+ *
+ * `gone` is what the user has deleted. A page may ask for that once more and be answered 404,
+ * and then an error is what the user must not see, unless something else is `troubled`.
+ */
 export function compareProblems(
   problems: Problem[],
   notices: string[],
-  { alerts }: Shown,
+  { address, alerts }: Shown,
+  { gone, troubled }: { gone: Set<string>; troubled: boolean },
 ): Discrepancy[] {
+  const here = new URL(address, "http://page").pathname.slice(1);
   return problems.flatMap((problem): Discrepancy[] => {
     if (problem.kind !== "request")
       return [
         { kind: problem.kind, subject: "browser", expected: "no error", found: problem.text },
       ];
-    if (problem.recovered || alerts.length || notices.length > problem.notices) return [];
+    if (problem.recovered) return [];
+    const [, asked = ""] = RESOURCE.exec(problem.address) ?? [];
+    const read = problem.method === "GET" && problem.reason === "status 404";
+    const told = [...alerts, ...notices.slice(problem.notices)];
+    if (read && gone.has(asked) && !gone.has(here)) {
+      if (troubled || !told.length) return [];
+      const subject = `${problem.method} ${problem.address}`;
+      const expected = "no error for what the user deleted";
+      return [{ kind: "needless-error", subject, expected, found: told.join("; ") }];
+    }
+    if (told.length) return [];
     return [
       {
         kind: "request-unhandled",

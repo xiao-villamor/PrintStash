@@ -7,8 +7,10 @@ import {
   compareProblems,
   compareReload,
   compareShown,
+  compareStay,
   compareStored,
   compareTold,
+  resourcesOf,
   type Discrepancy,
   type Printed,
   type Problem,
@@ -50,7 +52,8 @@ export type Limits = {
   timeoutMs: number;
 };
 const LIMITS: Limits = { patienceMs: 5_000, timeoutMs: 60_000 };
-const POLL_MS = 100;
+const POLL_MS = { page: 20, work: 100 };
+const DELETES = new Set<Intent["do"]>(["delete", "purge", "delete-collection"]);
 
 type Inconclusive = "unsettled" | "unreachable" | "browser-lost";
 
@@ -94,10 +97,12 @@ export async function createObserver(views: Views, limits: Partial<Limits> = {})
   const usual = { ...LIMITS, ...limits };
   let candidates: Candidate[] = [];
   let outcomes: Outcome[] = [];
+  let latest: Intent | null = null;
   let refused: Told[] = [];
   let heard = 0;
   let previous: Stored | null = null;
   const failures = new Set<string>();
+  const seen = new Set<string>();
 
   const compareWorlds = (stored: Stored, printed: Printed) => {
     const compared = candidates.map((candidate) => ({
@@ -155,10 +160,19 @@ export async function createObserver(views: Views, limits: Partial<Limits> = {})
   const isStaleAfterLoss = (shown: Shown) =>
     outcomes.at(-1) === "lost" && previous !== null && !compareShown(shown, previous).length;
 
+  const began: Look = {
+    settled: false,
+    idle: true,
+    detail: "the page began a request while it was read",
+  };
+
   const look = async (ended: AbortSignal): Promise<Look> => {
     const activity = views.activity();
+    const busy = views.waiting();
+    if (busy !== null) return { settled: false, idle: true, detail: busy };
     const before = waitingFor(await views.work());
     if (before) return { settled: false, ...before };
+    if (views.activity() !== activity) return began;
     const [stored, printed, shown] = await Promise.all([
       views.stored(),
       views.printed(),
@@ -167,16 +181,20 @@ export async function createObserver(views: Views, limits: Partial<Limits> = {})
     const work = await views.work();
     const after = waitingFor(work);
     if (after) return { settled: false, ...after };
-    if (views.activity() !== activity)
-      return { settled: false, idle: true, detail: "the page began a request while it was read" };
+    if (views.activity() !== activity) return began;
     let { problems, notices } = views.evidence();
     const { matching, discrepancies } = compareWorlds(stored, printed);
     const untold = isStaleAfterLoss(shown);
+    const held = new Set(resourcesOf(stored));
+    const gone = new Set([...seen].filter((resource) => !held.has(resource)));
+    const troubled = outcomes.some((outcome) => outcome !== "done");
+    const closes = !troubled && latest !== null && DELETES.has(latest.do);
     const found = [
       ...discrepancies,
       ...failedWork(work),
       ...compareTold(refused, notices),
-      ...compareProblems(problems, notices, shown),
+      ...compareProblems(problems, notices, shown, { gone, troubled }),
+      ...(closes ? compareStay(shown, gone) : []),
       ...(untold ? [] : compareShown(shown, stored)),
     ];
     if (!found.length) {
@@ -187,7 +205,7 @@ export async function createObserver(views: Views, limits: Partial<Limits> = {})
       const loading = views.waiting();
       if (loading !== null) return { settled: false, idle: true, detail: loading };
       ({ problems, notices } = views.evidence());
-      found.push(...compareProblems(problems, notices, reloaded));
+      found.push(...compareProblems(problems, notices, reloaded, { gone, troubled }));
     }
     const judged = ["api", "printer", "browser", ...shown.facts.map(({ name }) => `page ${name}`)];
     const read = { stored, printed, problems };
@@ -211,13 +229,15 @@ export async function createObserver(views: Views, limits: Partial<Limits> = {})
     }
   };
 
-  const settle = async (seen: Extract<Look, { settled: true }>) => {
-    const { read, matching } = seen;
+  const settle = async (view: Extract<Look, { settled: true }>) => {
+    const { read, matching } = view;
     if (!read) return views.endCheck(null);
     const { stored } = read;
     candidates = matching.map(({ world, landed }) => ({ world: adopt(world, stored), landed }));
     previous = stored;
+    for (const resource of resourcesOf(stored)) seen.add(resource);
     outcomes = [];
+    latest = null;
     refused = [];
     heard = views.evidence().notices.length;
     for (const { id } of (await views.work()).failed) failures.add(id);
@@ -254,19 +274,19 @@ export async function createObserver(views: Views, limits: Partial<Limits> = {})
     const elapsed = () => performance.now() - begun;
     let disagreed = 0;
     let workMs = 0;
-    let last = 0;
+    let before = 0;
     let since: number | null = null;
     for (;;) {
-      const seen = await lookWithin(timeoutMs - elapsed());
+      const view = await lookWithin(timeoutMs - elapsed());
       const now = elapsed();
-      if ("gone" in seen) return giveUp(seen.gone, seen.detail, { ms: now, workMs });
+      if ("gone" in view) return giveUp(view.gone, view.detail, { ms: now, workMs });
       let detail = "";
-      if (seen.settled) {
-        const { discrepancies, judged } = seen;
+      if (view.settled) {
+        const { discrepancies, judged } = view;
         disagreed += now - (since ?? now);
         since = now;
         if (!discrepancies.length || disagreed >= patienceMs) {
-          await settle(seen);
+          await settle(view);
           const took = { ms: elapsed(), workMs };
           if (!discrepancies.length) return { verdict: "agrees", judged, ...took };
           return { verdict: "disagrees", discrepancies, ...took };
@@ -274,21 +294,22 @@ export async function createObserver(views: Views, limits: Partial<Limits> = {})
         detail = discrepancies.map(describe).join("; ");
       } else {
         since = null;
-        if (!seen.idle) {
+        if (!view.idle) {
           disagreed = 0;
-          workMs += now - last;
+          workMs += now - before;
         }
-        detail = seen.detail;
+        detail = view.detail;
       }
-      last = now;
+      before = now;
       if (now >= timeoutMs) return giveUp("unsettled", detail, { ms: now, workMs });
-      await pause(POLL_MS);
+      await pause(!view.settled && view.idle ? POLL_MS.page : POLL_MS.work);
     }
   };
 
   const note = (action: Action, outcome: Outcome) => {
     candidates = advance(candidates, action, outcome);
     outcomes.push(outcome);
+    latest = action.intent;
     const now = views.evidence().notices.length;
     const last = refused.at(-1);
     if (last && last.to === null) last.to = now;
@@ -312,10 +333,11 @@ export async function createObserver(views: Views, limits: Partial<Limits> = {})
     if (!open.length) break;
     if (performance.now() > deadline)
       throw new Unreachable(`The installation did not settle: ${open.join(", ")}`);
-    await pause(POLL_MS);
+    await pause(POLL_MS.work);
   }
   const initial = await views.stored();
   previous = initial;
+  for (const resource of resourcesOf(initial)) seen.add(resource);
   candidates = [{ world: adopt(nothing, initial), landed: new Set() }];
 
   return {

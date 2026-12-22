@@ -17,6 +17,7 @@ const model = (id: number, name: string, changes: Partial<StoredModel> = {}): St
   favorite: false,
   files: [{ name: `${name}.gcode`, sha256: name }],
   gcodes: 1,
+  fileIds: [],
   ...changes,
 });
 const stored: Stored = {

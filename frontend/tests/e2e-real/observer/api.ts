@@ -11,6 +11,16 @@ const PAGE = 200;
 const READ_TIMEOUT_MS = 15_000;
 const OPEN_JOB = new Set(["queued", "running", "interrupted"]);
 const OPEN_DERIVATIVE = new Set(["pending", "queued", "running"]);
+const MAINTENANCE = new Set([
+  "backups.trash_gc",
+  "identity.retention",
+  "ingestion.inbox_retention",
+  "ingestion.upload_recovery",
+  "notifications.retention",
+  "printing.energy_retention",
+  "storage.inventory",
+  "work.housekeeping",
+]);
 const NOT_ALLOWED = new Set([403, 429]);
 
 export const sha256 = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
@@ -96,6 +106,7 @@ export async function connect(api: string, admin: { username: string; password: 
       collection: model.collection_id === null ? null : pathOf(model.collection_id),
       favorite: model.starred,
       files: await Promise.all(files),
+      fileIds: model.files.map((file) => file.id),
       gcodes: model.files.filter(({ file_type: type }) => type === "gcode").length,
     };
   };
@@ -125,7 +136,9 @@ export async function connect(api: string, admin: { username: string; password: 
     const failed = jobs
       .filter(({ state }) => state === "failed")
       .map(({ job_id: id, kind, error }) => ({ id, kind, error: error ?? "no reason" }));
-    const open = jobs.filter(({ state }) => OPEN_JOB.has(state)).map(({ kind }) => kind);
+    const open = jobs
+      .filter(({ kind, state }) => OPEN_JOB.has(state) && !MAINTENANCE.has(kind))
+      .map(({ kind }) => kind);
     if (open.length) return { open, failed };
     const listed = await all<{ id: number }>("models");
     const files = await Promise.all(

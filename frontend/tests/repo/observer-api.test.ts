@@ -12,7 +12,9 @@ afterEach(() => {
   for (const server of servers.splice(0)) server.close();
 });
 
-async function service({ accepts }: { accepts: (token: string) => boolean }) {
+type Rules = { accepts?: (token: string) => boolean; jobs?: { kind: string; state: string }[] };
+
+async function service({ accepts = () => true, jobs = [] }: Rules) {
   let logins = 0;
   const server = createServer((request, response) => {
     const answer = (status: number, body: string) => {
@@ -25,7 +27,7 @@ async function service({ accepts }: { accepts: (token: string) => boolean }) {
       return;
     }
     const token = request.headers.authorization?.replace("Bearer ", "") ?? "";
-    if (accepts(token)) answer(200, "[]");
+    if (accepts(token)) answer(200, request.url?.includes("/jobs?") ? JSON.stringify(jobs) : "[]");
     else answer(401, "{}");
   });
   servers.push(server);
@@ -47,5 +49,21 @@ describe("connect", () => {
     const { url } = await service({ accepts: () => false });
     const api = await connect(url, admin);
     await expect(api.stored()).rejects.toBeInstanceOf(Unreachable);
+  });
+  it("waits for the work of its user and not for maintenance", async () => {
+    const jobs = [
+      { kind: "storage.inventory", state: "running" },
+      { kind: "work.housekeeping", state: "queued" },
+      { kind: "search.project", state: "queued" },
+      { kind: "ingestion.upload", state: "completed" },
+    ];
+    const { url } = await service({ jobs });
+    const api = await connect(url, admin);
+    expect(await api.work()).toEqual({ open: ["search.project"], failed: [] });
+  });
+  it("reports maintenance that failed", async () => {
+    const { url } = await service({ jobs: [{ kind: "storage.inventory", state: "failed" }] });
+    const api = await connect(url, admin);
+    expect(await api.work()).toMatchObject({ failed: [{ kind: "storage.inventory" }] });
   });
 });

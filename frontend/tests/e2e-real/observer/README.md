@@ -55,7 +55,9 @@ cookies and bodies are never read.
 There is no fixed wait. All of these must hold before and after the views are read, and no
 page may begin a request in between:
 
-1. No Job is queued, running or interrupted, system Jobs included.
+1. No Job is queued, running or interrupted, system Jobs included. Maintenance that only a
+   schedule starts, such as retention, is not waited for: after a start it takes many seconds,
+   and what it breaks is still seen by the next check. If it fails, that is reported.
 2. No derived output of a file is pending, queued or running. A finished upload has some of
    these for a moment before a Job exists for them, so an empty list of Jobs is not enough.
 3. No page waits for a request.
@@ -75,6 +77,14 @@ of the Library or the name of a Model. A page that still lacks one when the pati
 `page-incomplete`, whether it is blank, a skeleton or half drawn. A page with an alert has
 told its user, and a Model that is not stored owes nothing. The page loaded again follows the
 same rule.
+
+## A read of something the user deleted
+
+A page may ask once more for a Model, file or collection that its user has deleted, and be
+answered 404. That is no discrepancy while the page is right. It is one if the user sees an
+error for it (`needless-error`), or if the page stays on the Model after a deletion that
+succeeded (`page-disagrees`). While the user cannot know whether the deletion worked, or after
+they go back to that address, the page may say that the Model does not exist.
 
 ## After a lost response
 
