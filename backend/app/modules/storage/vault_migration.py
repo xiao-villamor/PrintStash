@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import tempfile
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import asdict
 from datetime import timedelta
 from pathlib import Path
@@ -82,13 +82,26 @@ _lock = RLock()
 
 @contextmanager
 def _drained_recovery():
-    """Recovery proves authority against a stable catalogue, even on manual retry."""
+    """Recovery proves authority against a stable catalogue, even on manual retry.
+
+    Readers that do not drain refuse the attempt before any evidence is read,
+    so maintenance stays as it was found. Past that point a failure leaves the
+    active side unproven and holds writes.
+    """
+    already_held = restore_in_progress()
     begin_restore_maintenance()
-    try:
-        yield
-    except BaseException:
-        hold_restore_maintenance()
-        raise
+    with ExitStack() as activation:
+        try:
+            activation.enter_context(generations.activation())
+        except TimeoutError:
+            if not already_held:
+                end_restore_maintenance()
+            raise
+        try:
+            yield
+        except BaseException:
+            hold_restore_maintenance()
+            raise
 
 
 def _json(value: object) -> str:
@@ -1007,8 +1020,11 @@ class VaultMigrations:
 
         Missing or conflicting evidence remains in maintenance. A destination
         epoch is never rolled back automatically, including before first write.
+        An unknown run is refused first: it decides nothing about maintenance.
         """
-        with _migration_operation(), _drained_recovery(), generations.activation():
+        with self.factory.scoped_session() as session:
+            self._run(session, run_id)
+        with _migration_operation(), _drained_recovery():
             activated = False
             evidence = [
                 event

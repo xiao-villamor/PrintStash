@@ -666,6 +666,47 @@ class TestVaultMigrations:
         assert restore_in_progress()
         assert migration_owner.get(plan["id"])["state"] == "planned"
 
+    @pytest.mark.parametrize("held", [False, True])
+    def test_recovery_of_a_missing_run_leaves_maintenance_as_found(
+        self, migration_owner, held
+    ):
+        from app.runtime.maintenance import (
+            hold_restore_maintenance,
+            restore_in_progress,
+        )
+
+        if held:
+            hold_restore_maintenance()
+
+        with pytest.raises(ValueError, match="migration_not_found"):
+            migration_owner.recover("missing")
+
+        assert restore_in_progress() is held
+
+    @pytest.mark.parametrize("held", [False, True])
+    def test_recovery_with_busy_readers_leaves_maintenance_as_found(
+        self, tmp_path, migration_owner, monkeypatch, held
+    ):
+        from app.modules.storage.storage_backend import generations
+        from app.runtime.maintenance import (
+            hold_restore_maintenance,
+            restore_in_progress,
+        )
+
+        plan = migration_owner.preflight(
+            migration_candidate(tmp_path), backup_id="verified"
+        )
+        if held:
+            hold_restore_maintenance()
+        monkeypatch.setattr(
+            generations, "activation", partial(generations.activation, timeout=0)
+        )
+
+        with generations.use(generations.pin()), pytest.raises(TimeoutError):
+            migration_owner.recover(plan["id"])
+
+        assert restore_in_progress() is held
+
     def test_recovery_nonce_mismatch_holds_maintenance(self, tmp_path, migration_owner):
         from app.modules.storage import migration_journal
         from app.runtime.maintenance import restore_in_progress
