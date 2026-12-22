@@ -18,6 +18,11 @@ Run standalone::
 
 Register the printer with ``moonraker_url=http://HOST:PORT`` and (if testing
 Spoolman) the Spoolman base URL ``http://HOST:PORT/spoolman``.
+
+Every fault is off unless asked for. ``--start-reply`` decides what one start command
+does and answers, repeated for the following ones, and later starts answer normally.
+``--report-fault`` delivers the WebSocket's status reports late, repeated or out of
+order, and HTTP queries keep telling the truth.
 """
 
 from __future__ import annotations
@@ -27,7 +32,7 @@ import asyncio
 import json
 import math
 import time
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping, Sequence
 from hashlib import sha256
 from typing import Any, Optional
 
@@ -36,6 +41,7 @@ from fastapi.responses import JSONResponse
 from starlette.datastructures import UploadFile
 
 from .print_sim import PrintSim
+from .printer_faults import ReportFault, ReportFeed, StartReply
 
 # How often the WebSocket pushes a status update. Real Moonraker is faster; this
 # is snappy enough for tests while keeping log noise down.
@@ -56,6 +62,9 @@ class MockState:
         moonraker_instance_id: str | None = None,
         announce_history_start: bool = False,
         uncertain_spoolman_use: bool = False,
+        start_replies: Sequence[StartReply] = (),
+        late_start_s: float = 0.0,
+        report_faults: Collection[ReportFault] = (),
     ) -> None:
         self.sim = PrintSim(
             total_mm=total_mm, total_seconds=total_seconds, print_seconds=print_seconds
@@ -66,6 +75,9 @@ class MockState:
         self.announce_history_start = announce_history_start
         self.uncertain_spoolman_use = uncertain_spoolman_use
         self.spoolman_use_count = 0
+        self.start_replies = list(start_replies)
+        self.late_start_s = late_start_s
+        self.report_faults = set(report_faults)
 
         self.files: list[dict] = [
             {"path": "existing.gcode", "size": 42, "modified": time.time()}
@@ -361,6 +373,9 @@ def create_app(
     moonraker_instance_id: str | None = None,
     announce_history_start: bool = False,
     uncertain_spoolman_use: bool = False,
+    start_replies: Sequence[StartReply] = (),
+    late_start_s: float = 0.0,
+    report_faults: Collection[ReportFault] = (),
 ) -> tuple[FastAPI, MockState]:
     """Build the mock app and return it with its mutable state (for assertions)."""
     state = MockState(
@@ -372,6 +387,9 @@ def create_app(
         moonraker_instance_id=moonraker_instance_id,
         announce_history_start=announce_history_start,
         uncertain_spoolman_use=uncertain_spoolman_use,
+        start_replies=start_replies,
+        late_start_s=late_start_s,
+        report_faults=report_faults,
     )
     app = FastAPI()
 
@@ -387,6 +405,10 @@ def create_app(
 
     def ok(result: Any) -> JSONResponse:
         return JSONResponse({"result": result})
+
+    def lost() -> Response:
+        # The connection ends inside the reply, so its sender learns nothing.
+        return Response(b"{", headers={"Content-Length": "64"})
 
     def not_found() -> JSONResponse:
         return JSONResponse({"error": {"code": 404}}, status_code=404)
@@ -541,8 +563,15 @@ def create_app(
         return ok({"item": {"path": name, "root": "gcodes"}, "print_started": started})
 
     @app.post("/printer/print/start")
-    async def print_start(filename: str = "") -> JSONResponse:
+    async def print_start(filename: str = "") -> Response:
+        reply = state.start_replies.pop(0) if state.start_replies else StartReply.OK
+        if reply is StartReply.LOST_BEFORE_START:
+            return lost()
         state.start(filename)
+        if reply is StartReply.LOST_AFTER_START:
+            return lost()
+        if reply is StartReply.LATE:
+            await asyncio.sleep(state.late_start_s)
         return ok("ok")
 
     @app.post("/printer/print/pause")
@@ -632,10 +661,11 @@ def create_app(
 
         async def pusher(objects: dict[str, list[str] | None]) -> None:
             announced: str | None = None
+            feed = ReportFeed(state.report_faults)
             while True:
                 await asyncio.sleep(PUSH_INTERVAL_S)
                 try:
-                    status = state.status(objects)
+                    reports = feed.deliver((state.status(objects), time.time()))
                     job = state.active_history_job()
                     if job is not None and job["job_id"] != announced:
                         announced = job["job_id"]
@@ -646,15 +676,14 @@ def create_app(
                                 "params": [{"action": "added", "job": job}],
                             }
                         )
-                    await ws.send_text(
-                        json.dumps(
+                    for report in reports:
+                        await ws.send_json(
                             {
                                 "jsonrpc": "2.0",
                                 "method": "notify_status_update",
-                                "params": [status, time.time()],
+                                "params": list(report),
                             }
                         )
-                    )
                 except Exception:
                     return
 
@@ -788,6 +817,28 @@ def main() -> None:
     parser.add_argument("--announce-history-start", action="store_true")
     parser.add_argument("--uncertain-spoolman-use", action="store_true")
     parser.add_argument(
+        "--start-reply",
+        action="append",
+        default=[],
+        type=StartReply,
+        choices=list(StartReply),
+        help="What the next start does and answers. Repeat for the ones after it.",
+    )
+    parser.add_argument(
+        "--late-start-seconds",
+        type=float,
+        default=0.0,
+        help="How long a late start waits before it answers.",
+    )
+    parser.add_argument(
+        "--report-fault",
+        action="append",
+        default=[],
+        type=ReportFault,
+        choices=list(ReportFault),
+        help="How status reports reach a subscriber. Repeat to combine.",
+    )
+    parser.add_argument(
         "--log-requests",
         action="store_true",
         help="Print every request received, so a caller can prove what never arrived.",
@@ -805,6 +856,9 @@ def main() -> None:
         moonraker_instance_id=args.moonraker_instance_id,
         announce_history_start=args.announce_history_start,
         uncertain_spoolman_use=args.uncertain_spoolman_use,
+        start_replies=args.start_reply,
+        late_start_s=args.late_start_seconds,
+        report_faults=args.report_fault,
     )
     uvicorn.run(
         app,
