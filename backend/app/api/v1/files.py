@@ -160,7 +160,9 @@ def _serve_download(
     # (which has no login session) can fetch the file. See `slicer_download_url`.
     if current_user is not None:
         f = _accessible_file(session, file_id, current_user)
-    elif slicer_token and auth.verify_file_download_token(slicer_token, file_id):
+    elif slicer_token and auth.verify_file_download_token(
+        session, slicer_token, file_id
+    ):
         f = _live_file(session, file_id)
     else:
         raise HTTPException(status_code=401, detail="not_authenticated")
@@ -653,7 +655,7 @@ def slicer_project_conversion_download(
 ):
     from app.api.project_conversion_response import slicer_conversion_response
 
-    if not auth.verify_file_download_token(slicer_token, file_id):
+    if not auth.verify_file_download_token(session, slicer_token, file_id):
         raise HTTPException(status_code=401, detail="not_authenticated")
     return slicer_conversion_response(
         session, _live_file(session, file_id), request, slicer_token

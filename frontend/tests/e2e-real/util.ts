@@ -12,6 +12,7 @@ import { resolve } from "node:path";
 import { promisify } from "node:util";
 import type { JobAccepted } from "@/types";
 import { settleLibraryRead } from "../e2e/_library";
+import { ADMIN } from "./helpers";
 
 /** Default visual review state: the main navigation leaves room for the page. */
 export async function collapseNavigationSidebar(page: Page): Promise<void> {
@@ -295,6 +296,16 @@ export async function completedJob<T>(
 /** Take a manual backup through the API and wait for it to exist. */
 export async function createBackupViaApi(page: Page): Promise<CreatedBackup> {
   return backupFromAccepted(page, await page.request.post("/api/v1/backups"));
+}
+
+/** A restore signs everybody out: the app must offer the sign-in form, and it must work. */
+export async function signInAfterRestore(page: Page): Promise<void> {
+  const signIn = page.getByRole("button", { name: "Sign in", exact: true });
+  await expect(signIn).toBeVisible();
+  await page.getByLabel("Username").fill(ADMIN.username);
+  await page.getByLabel("Password", { exact: true }).fill(ADMIN.password);
+  await signIn.click();
+  await expect(signIn).toHaveCount(0);
 }
 
 /** Seed time-expired bytes in this suite's disposable database, never the live library. */

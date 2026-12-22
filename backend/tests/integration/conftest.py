@@ -360,6 +360,12 @@ def make_owned_storage_object(db_session: Session) -> MakeOwnedStorageObject:
 
 
 @pytest.fixture
+def make_blocked_backup_deletion(db_session: Session) -> Any:
+    """A remote backup deletion an earlier release stopped by mistake."""
+    return _bound(factories.build_blocked_backup_deletion, db_session)
+
+
+@pytest.fixture
 def transactions(db_session: Session) -> Iterator[list[str]]:
     """One entry per transaction the application database begins from here on."""
     from sqlalchemy import event
