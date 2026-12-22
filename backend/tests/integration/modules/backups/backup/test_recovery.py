@@ -12,6 +12,8 @@ from pathlib import Path
 
 import pytest
 
+from alembic import command
+from app.db.migrate import _alembic_config
 from app.modules.backups.backup import creation, recovery, restore
 from app.runtime.maintenance import restore_in_progress
 from tests.integration._backup_harness import (
@@ -24,6 +26,7 @@ from tests.integration._backup_harness import (
 @pytest.fixture
 def archived(backup_env: BackupEnv) -> tuple[str, Path]:
     """A backup of one model whose file has since been lost."""
+    command.stamp(_alembic_config(f"sqlite:///{backup_env.db_file}"), "head")
     _, key = seed_model_with_blob(backup_env, name="Bracket", content=b"solid")
     backup_id = creation.create_backup().id
     Path(key).unlink()
