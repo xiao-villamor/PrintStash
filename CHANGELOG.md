@@ -53,15 +53,19 @@
 
 ### Fixed
 
-- **Collections.** Two people editing the same Collection no longer overwrite each other. If its name, description or tags changed after you started editing, PrintStash refuses the save, keeps your draft and lets you review the latest version first. API clients can send the Collection's `ETag` as `If-Match`; requests without it still work as before.
+- **Similar Models.** Opening the matches of a Model no longer fails after an update while an analysis started by the previous version is still pending.
 - **Elegoo Centauri Carbon and Carbon 2.** A lost start reply now keeps the printer reserved even after it becomes idle. Check the printer and resolve the outcome before retrying. This prevents a second start after a lost acknowledgement.
 - **OctoPrint and PrusaLink.** If the printer may have received a start command but its reply is lost, redirected or unreadable, PrintStash now keeps the printer reserved. Check the printer before resolving the outcome in the queue. Retrying an earlier transport failure could start the same print again.
 - **Fleet queue.** If the printer accepts a start but PrintStash cannot save the confirmation, the queue keeps the printer reserved and blocks retries until the outcome is resolved. Previously, retrying could start a second print.
 - Vault cleanup now leaves pending remote backup deletions for the backup service to retry. Previously, cleanup could block a retry by checking the backup against the Vault’s storage provider.
 - **Recreate all images** in Settings stops submitting requests when the account changes. Late notifications stay out of the next session. Background work refreshes even if the server accepts the angle views and then rejects the thumbnail request.
+- Backup verification, upload, adoption and restore now refuse the same damaged archives. A wrong checksum, a cut-off end or extra data after the archive used to pass, and some damage stopped a Vault audit before it reached the remaining backups.
+- A backup that changed after PrintStash took ownership of it now fails verification, and its last verified time stays at the last good check.
+- Backup archives that contain printer telemetry can now be uploaded.
 - Backup verification now flags incomplete storage metadata, duplicate destination keys and undeclared files before recovery. Restore now also rejects version 3 entries missing `provider` and version 2 manifests missing `file_count`. PrintStash still reads numeric and text version numbers.
 - **WebDAV.** Concurrent uploads from the same PrintStash installation now take turns publishing to the same destination. The second upload reports a conflict when the first one succeeds.
 - **Local storage.** Cleanup and replacement now check file contents even when a rewrite leaves the size and timestamp unchanged. Older files without a recorded content hash are kept if ownership cannot be verified.
+- **Collections.** Two people editing the same Collection no longer overwrite each other. If its name, description or tags changed after you started editing, PrintStash refuses the save, keeps your draft and lets you review the latest version first. API clients can send the Collection's `ETag` as `If-Match`; requests without it still work as before.
 - **Printer files.** Starting a known upload now checks its linked Revision even when the request omits the Revision ID. A conflicting ID can no longer attribute the print to another Revision.
 - **Moonraker.** When the printer may have received a start command but its reply was lost or the server returned an error, PrintStash keeps the printer reserved until the outcome is known. This also protects jobs without a verified spool selection.
 - **Library.** If the browser saved a collection path with invalid Unicode, the PrintStash logo now opens the Library root and keeps your last tab.

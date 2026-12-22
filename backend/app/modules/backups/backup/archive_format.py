@@ -6,11 +6,13 @@ import gzip
 import hashlib
 import json
 import tarfile
+import zlib
 from collections import Counter
 from dataclasses import dataclass
+from datetime import datetime
 from enum import StrEnum
 from pathlib import Path, PurePosixPath
-from typing import Any
+from typing import Any, BinaryIO
 
 import app.modules.backups.backup.contracts as _contracts_module
 from app.core.logging import get_logger
@@ -22,6 +24,15 @@ _EVIDENCE_VERSIONS = {
     _contracts_module._LEGACY_MANIFEST_V2,
     _contracts_module.MANIFEST_VERSION,
 }
+
+_CORRUPTION = (
+    tarfile.TarError,
+    gzip.BadGzipFile,
+    zlib.error,
+    EOFError,
+    ValueError,
+    RecursionError,
+)
 
 
 class _RestoreRefusal(StrEnum):
@@ -50,6 +61,26 @@ class _ManifestStructure:
     defects: tuple[_ManifestDefect, ...]
 
 
+def _parse_manifest(content: bytes) -> dict | None:
+    try:
+        manifest = json.loads(content.decode("utf-8"))
+    except ValueError, RecursionError:
+        return None
+    return manifest if isinstance(manifest, dict) else None
+
+
+def _created_at(manifest: dict) -> str | None:
+    """The backup's date, or nothing: one undated copy breaks every listing."""
+    value = manifest.get("created_at")
+    if not isinstance(value, str):
+        return None
+    try:
+        datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    return value
+
+
 def _read_manifest(archive_path: Path) -> _contracts_module.BackupMeta | None:
     with gzip.open(archive_path, "rb") as gz:
         with tarfile.open(fileobj=gz, mode="r|") as tar:
@@ -58,13 +89,18 @@ def _read_manifest(archive_path: Path) -> _contracts_module.BackupMeta | None:
                     f = tar.extractfile(member)
                     if f is None:
                         return None
-                    manifest = json.loads(f.read().decode("utf-8"))
+                    manifest = _parse_manifest(f.read())
+                    if manifest is None:
+                        return None
+                    created_at = _created_at(manifest)
+                    if created_at is None:
+                        return None
                     return _contracts_module.BackupMeta(
                         # ``.stem`` only strips ``.gz`` from ``*.tar.gz`` and
                         # would leave a ``.tar`` suffix on the id, so the id here
                         # would not match the one ``create_backup`` returns.
                         id=archive_path.name.removesuffix(".tar.gz").rsplit("-", 1)[-1],
-                        created_at=manifest["created_at"],
+                        created_at=created_at,
                         size_bytes=archive_path.stat().st_size,
                         storage_backend=manifest.get("storage_backend", "local"),
                         file_count=manifest.get("file_count", 0),
@@ -92,15 +128,15 @@ def _read_manifest_from_stream(body: Any) -> _contracts_module.BackupMeta | None
             stream = tar.extractfile(first)
             if stream is None:
                 return None
-            try:
-                parsed = json.loads(stream.read().decode("utf-8"))
-            except ValueError, UnicodeDecodeError:
+            parsed = _parse_manifest(stream.read())
+            if parsed is None:
                 return None
-            if not isinstance(parsed, dict):
+            created_at = _created_at(parsed)
+            if created_at is None:
                 return None
             return _contracts_module.BackupMeta(
                 id="",
-                created_at=str(parsed["created_at"]),
+                created_at=created_at,
                 size_bytes=0,
                 storage_backend=str(parsed.get("storage_backend", "local")),
                 file_count=int(parsed.get("file_count", 0)),
@@ -115,12 +151,16 @@ def _unsafe_member_name(name: str) -> bool:
     return path.is_absolute() or ".." in path.parts or not name or "\\" in name
 
 
-def _sha256_path(path: Path) -> str:
+def _sha256_stream(source: BinaryIO) -> str:
     digest = hashlib.sha256()
-    with path.open("rb") as source:
-        while chunk := source.read(1024 * 1024):
-            digest.update(chunk)
+    while chunk := source.read(1024 * 1024):
+        digest.update(chunk)
     return digest.hexdigest()
+
+
+def _sha256_path(path: Path) -> str:
+    with path.open("rb") as source:
+        return _sha256_stream(source)
 
 
 def _sha256_key(key: str) -> str:
@@ -165,17 +205,26 @@ def _restore_key_map(tar: tarfile.TarFile) -> dict[str, str]:
 
 
 def read_archive_manifest(archive_path: Path) -> dict:
-    """Read a validated restore manifest for recovery-prerequisite consumers."""
+    """Read the restore manifest of an archive the caller has verified.
+
+    The container is not read to its end again: the caller binds the bytes by
+    digest, and that comparison is what reports a change since verification.
+    """
     with tarfile.open(archive_path, "r:gz") as archive:
-        manifest, _, _ = _read_restore_archive(archive)
+        manifest, _, _ = _restore_prerequisites(archive, archive.getmembers())
     return manifest
 
 
 def _read_restore_archive(
     archive: tarfile.TarFile,
 ) -> tuple[dict, dict[str, dict], tuple[tarfile.TarInfo, dict] | None]:
-    """Check all restore prerequisites before staging any bytes."""
-    members = archive.getmembers()
+    """Check the container and all restore prerequisites before staging any bytes."""
+    return _restore_prerequisites(archive, _whole_archive_members(archive))
+
+
+def _restore_prerequisites(
+    archive: tarfile.TarFile, members: list[tarfile.TarInfo]
+) -> tuple[dict, dict[str, dict], tuple[tarfile.TarInfo, dict] | None]:
     if any(_unsafe_member(member) for member in members):
         raise RuntimeError(_RestoreRefusal.MANIFEST.value)
     manifest, entries = _restore_manifest_entries(archive)
@@ -190,6 +239,23 @@ def _read_restore_archive(
     ):
         raise RuntimeError(_RestoreRefusal.MANIFEST.value)
     return manifest, entries, telemetry
+
+
+def _whole_archive_members(archive: tarfile.TarFile) -> list[tarfile.TarInfo]:
+    """List an archive's members, having read its container to the end.
+
+    ``tarfile`` stops at the end-of-archive marker. The gzip checksum and length
+    come after it, so a stream whose bytes changed would otherwise go unnoticed.
+    Every release pads the marker with zeros and writes nothing else there.
+    """
+    members = archive.getmembers()
+    container = archive.fileobj
+    assert container is not None
+    container.seek(archive.offset)
+    while chunk := container.read(1024 * 1024):
+        if chunk.strip(b"\0"):
+            raise tarfile.ReadError("data after the last archive member")
+    return members
 
 
 def _unsafe_member(member: tarfile.TarInfo) -> bool:
@@ -220,11 +286,7 @@ def _load_manifest(tar: tarfile.TarFile) -> dict | None:
     source = tar.extractfile(manifests[0])
     if source is None:
         return None
-    try:
-        manifest = json.loads(source.read().decode("utf-8"))
-    except ValueError:
-        return None
-    return manifest if isinstance(manifest, dict) else None
+    return _parse_manifest(source.read())
 
 
 def _manifest_structure(manifest: dict) -> _ManifestStructure:

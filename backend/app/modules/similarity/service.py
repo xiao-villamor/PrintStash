@@ -132,20 +132,7 @@ def query_model(session: Session, actor: User, model_id: int) -> dict:
     page = candidates.list_visible(
         session, actor, model_id=model_id, freshness="current"
     )
-    try:
-        run = runs.start(session, actor, scope="models", ids=[model_id])
-    except OperationError as exc:
-        if exc.code != "similarity_run_active":
-            raise
-        run = session.exec(
-            select(SimilarityRun).where(
-                SimilarityRun.actor_id == actor.id,
-                SimilarityRun.scope == "models",
-                SimilarityRun.scope_ids_json
-                == json.dumps([model_id], separators=(",", ":")),
-                col(SimilarityRun.active_scope_key).is_not(None),
-            )
-        ).one()
+    run = runs.start_or_reuse(session, actor, scope="models", ids=[model_id])
     return {
         "items": page.items,
         "next_cursor": page.next_cursor,
