@@ -128,11 +128,17 @@ class TestSpoolConsumptionMigration:
                         )
                         session.commit()
                     else:
-                        upgraded_upload = session.get_one(PrintJob, lease_job_id)
-                        assert upgraded_upload.start_requested_at is None
-                        assert upgraded_upload.start_confirmed_at is None
+                        assert session.execute(
+                            select(
+                                PrintJob.start_requested_at, PrintJob.start_confirmed_at
+                            ).where(PrintJob.id == lease_job_id)
+                        ).one() == (None, None)
                         assert (
-                            session.get_one(PrintJob, queued_id).spool_selection_target
+                            session.execute(
+                                select(PrintJob.spool_selection_target).where(
+                                    PrintJob.id == queued_id
+                                )
+                            ).scalar_one()
                             is None
                         )
                         assert session.exec(select(SpoolConsumptionReceipt)).all() == []

@@ -44,6 +44,7 @@ from app.modules.library.trash import (
     review_unavailable_revision,
 )
 from app.modules.library.trash import restore_resource as trash_restore_resource
+from app.modules.printing import dispatch_leases
 from app.modules.storage.storage_deletion import process_storage_delete_intents
 from app.modules.storage.storage_ownership import UnsafeStorageDeleteError
 from app.schemas.auth import UserCreate, UserPasswordUpdate, UserRead, UserUpdate
@@ -227,6 +228,11 @@ def admin_delete_resource(
         except StockPurgeConflictError as exc:
             session.rollback()
             raise HTTPException(status_code=409, detail=str(exc)) from exc
+    if isinstance(row, PrintJob) and not dispatch_leases.release_for_purge(
+        session, col(PrintJob.id) == row.id
+    ):
+        session.rollback()
+        raise HTTPException(status_code=409, detail="storage_cleanup_blocked")
     if hard:
         try:
             if isinstance(row, File):

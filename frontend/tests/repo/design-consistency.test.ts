@@ -302,6 +302,12 @@ describe("design consistency", () => {
         expect(ratio(rgb(css, "--primary"), rgb(css, "--card"))).toBeGreaterThanOrEqual(4.5);
       });
 
+      it(`keeps the label of a destructive confirmation high-contrast in the ${name} theme`, () => {
+        const label = rgb(css, "--destructive-action-foreground");
+        expect(ratio(label, rgb(css, "--destructive-action"))).toBeGreaterThanOrEqual(7);
+        expect(ratio(label, rgb(css, "--destructive-action-hover"))).toBeGreaterThanOrEqual(7);
+      });
+
       it(`keeps the switch thumb visible on either track in the ${name} theme`, () => {
         // The thumb is bg-background; the track is bg-primary on, bg-input off.
         const thumb = rgb(css, "--background");

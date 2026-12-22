@@ -98,11 +98,7 @@ class TestSettleUnknown:
         )
         config = _alembic_config(url)
         previous_factory = get_session_factory()
-        if dialect == "postgres":
-            run_migrations(url)
-            command.downgrade(config, "d894076ee590")
-        else:
-            command.upgrade(config, "d894076ee590")
+        run_migrations(url)
         engine = create_engine(normalize_database_url(url))
         monkeypatch.setattr(
             spoolman.SpoolmanClient,
@@ -154,6 +150,7 @@ class TestSettleUnknown:
                 assert dispatch_leases.acquire(session, printer_id, job_id)
                 session.commit()
 
+            command.downgrade(config, "d894076ee590")
             command.upgrade(config, "head")
             override_session_factory(SQLiteSessionFactory(engine))
             candidate = spool_reservations.StockCandidate(file_id, None, plan, target)
