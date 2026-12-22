@@ -39,32 +39,20 @@ import {
   storageConnectionsOptions,
   useStorageConnectionCommand,
 } from "@/lib/queries/settings-storage";
-import {
-  settingsTrashOptions,
-  trashRowKey,
-  type TrashRow,
-  type TrashRowKey,
-  settingsGcOptions,
-  useSettingsTrashCommand,
-  type TrashReceipt,
-} from "@/lib/queries/settings-trash";
 import { auditHistoryOptions } from "@/lib/queries/settings-maintenance";
 import { getSessionVersion } from "@/lib/session-transport";
-import { accessDenied } from "@/lib/queries/settings-access";
 import { holdSessionExpiry, onAuthChange } from "@/lib/auth-store";
 
 import { useEffect, useRef, useState } from "react";
 import { BackupRunHistory } from "@/components/backup-run-history";
 import {
   Bell,
-  Box,
   Boxes,
   Check,
   CircleArrowUp,
   Cloud,
   Database,
   Download,
-  Eraser,
   Gpu,
   Files,
   FolderSync,
@@ -77,27 +65,20 @@ import {
   Loader2,
   Palette,
   ShieldCheck,
-  RotateCcw,
   Trash2,
   Search,
   Server,
   Users,
-  Clock,
   CircleDollarSign,
-  Folder,
   RefreshCw,
-  ClipboardCheck,
 } from "lucide-react";
-import { MultipartSet } from "@/components/ui/multipart-set";
 import { Printer3D } from "@/components/ui/printer-3d";
 import { FilamentSpool } from "@/components/ui/filament-spool";
 import { ConfirmModal } from "@/components/ui/confirm-modal";
 import { PageHeader } from "@/components/ui/page-header";
-import { ErrorState } from "@/components/ui/error-state";
 import { Button } from "@/components/ui/button";
 import { TabBar } from "@/components/ui/tabs";
 import { inputClasses } from "@/components/ui/input";
-import { Checkbox } from "@/components/ui/checkbox";
 import { BackupDestinationRow } from "@/components/settings-backup-destination";
 import { Localized } from "@/components/ui/localized";
 import { cn } from "@/lib/utils";
@@ -144,7 +125,7 @@ import { PricingSettings } from "@/components/settings/pricing-settings";
 import { RemoteStorageSettings } from "@/components/settings/remote-storage-settings";
 import { StorageSettings } from "@/components/settings/storage-settings";
 import { SystemReadErrors } from "@/components/settings/system-read-errors";
-import { TrashRetentionForm } from "@/components/settings/trash-retention-form";
+import { TrashSettings } from "@/components/settings/trash-settings";
 import { useApiKeyIssuing } from "@/components/settings/use-api-key-issuing";
 import { useSystemStatus } from "@/components/settings/use-system-status";
 import { useVaultPreferences } from "@/components/settings/use-vault-preferences";
@@ -157,15 +138,9 @@ import {
   SettingsStatus,
   SettingsSwitch,
 } from "@/components/settings-card";
-import {
-  SETTINGS_BUTTON,
-  SETTINGS_BUTTON_DANGER,
-  SETTINGS_BUTTON_PRIMARY,
-  SETTINGS_FIELD,
-} from "@/components/settings-controls";
+import { SETTINGS_BUTTON, SETTINGS_BUTTON_PRIMARY } from "@/components/settings-controls";
 import { storageOperationMessage } from "@/lib/storage-operations";
 import { GITHUB_REPO } from "@/lib/changelog";
-import type { StorageCleanupStatus, TrashPurgeRead } from "@/types";
 
 const SETTINGS_SECTIONS: {
   id: SettingsSection;
@@ -227,26 +202,9 @@ const SETTINGS_SUBTITLES = {
   about: "settings.subtitle.about",
 } satisfies Record<SettingsSection, MessageKey>;
 
-/**
- * What the trash panel is busy with: the typed identity of the single entry being purged, or a
- * label for one of the bulk retention actions.
- */
-type TrashOperation = TrashRowKey | "expired" | "gc" | "selection";
-
-/** Only a per-entry purge carries an identity; the bulk actions carry their label instead. */
-function isModelPurge(operation: TrashOperation | null): operation is TrashRowKey {
-  return (
-    operation !== null && operation !== "expired" && operation !== "gc" && operation !== "selection"
-  );
-}
-
 // Shared button styles — keep settings actions visually uniform and theme-aware.
 const BTN_PRIMARY = SETTINGS_BUTTON_PRIMARY;
 const BTN_SECONDARY = SETTINGS_BUTTON;
-// Destructive actions keep the neutral outline; only the label carries the
-// destructive token, like Remove and Revoke elsewhere in Settings.
-const BTN_DANGER = SETTINGS_BUTTON_DANGER;
-const INPUT = SETTINGS_FIELD;
 
 function formatBytes(bytes: number | null | undefined): string {
   if (bytes == null) return "...";
@@ -296,143 +254,12 @@ function shortOpaque(value: string | null | undefined): string {
   return value ? `${value.slice(0, 16)}…` : uiText("unavailable");
 }
 
-function cleanupStatusMessage(t: ReturnType<typeof useI18n>["t"], result: TrashPurgeRead): string {
-  const status: StorageCleanupStatus = result.storage_cleanup_status ?? "completed";
-  const retained = (result.storage_pending ?? 0) + (result.storage_blocked ?? 0);
-  switch (status) {
-    case "pending":
-      return t("settings.trashCleanupPending", { count: String(retained) });
-    case "blocked":
-      return t("settings.trashCleanupBlocked", { count: String(retained) });
-    case "partial":
-      return t("settings.trashCleanupPartial");
-    default:
-      return t("settings.trashCleanupCompleted");
-  }
-}
-
-function useDeadlineReached(deadline: string | null): boolean {
-  const [reachedDeadline, setReachedDeadline] = useState<string | null>(null);
-
-  useEffect(() => {
-    const instant = parseApiInstant(deadline);
-    if (!deadline || !instant) return;
-    let timer: number;
-    const poll = () => {
-      const remaining = instant.getTime() - Date.now();
-      if (remaining <= 0) {
-        setReachedDeadline(deadline);
-        return;
-      }
-      timer = window.setTimeout(poll, Math.min(remaining, 60_000));
-    };
-    timer = window.setTimeout(poll, 0);
-    return () => window.clearTimeout(timer);
-  }, [deadline]);
-
-  return deadline !== null && reachedDeadline === deadline;
-}
-
-/** The GC plan's name for a Trash row's resource kind. */
-function gcResourceKind(row: TrashRow): string {
-  switch (row.kind) {
-    case "model":
-      return "model";
-    case "multipart":
-      return "multipart_model";
-    case "collection":
-      return "collection";
-  }
-}
-
-/** What a Trash row says under its name: kind, size or contents, and expiry. */
-function trashRowMeta(row: TrashRow): string[] {
-  switch (row.kind) {
-    case "model":
-      return [uiText("counts.files", { count: row.file_count }), formatBytes(row.size_bytes)];
-    case "multipart":
-      return [
-        uiText("multipart.trashLabel"),
-        uiText("multipart.partsCount", { count: row.part_count }),
-      ];
-    case "collection":
-      return [
-        uiText("trash.collectionLabel"),
-        row.parent_path
-          ? uiText("trash.collectionIn", { value1: row.parent_path })
-          : uiText("trash.collectionAtRoot"),
-        ...(row.descendant_count > 0
-          ? [
-              uiText("trash.subfolderCount", {
-                value1: String(row.descendant_count),
-                count: row.descendant_count,
-              }),
-            ]
-          : []),
-      ];
-  }
-}
-
-function trashRowSelectLabel(row: TrashRow): string {
-  switch (row.kind) {
-    case "model":
-      return uiText("Select deleted model {value1}", { value1: row.name });
-    case "multipart":
-      return uiText("multipart.selectTrashed", { value1: row.name });
-    case "collection":
-      return uiText("trash.selectCollection", { value1: row.name });
-  }
-}
-
-function gcCandidateName(kind: string, id: number): string {
-  switch (kind) {
-    case "model":
-      return uiText("Model #{value1}", { value1: String(id) });
-    case "multipart_model":
-      return uiText("Multipart Model #{value1}", { value1: String(id) });
-    case "file":
-      return uiText("File #{value1}", { value1: String(id) });
-    case "document":
-      return uiText("Document #{value1}", { value1: String(id) });
-    case "collection":
-      return uiText("Collection #{value1}", { value1: String(id) });
-    case "printer":
-      return uiText("Printer #{value1}", { value1: String(id) });
-    default:
-      return uiText("Item #{value1}", { value1: String(id) });
-  }
-}
-
-/** How long a trashed item has left; the last days take the destructive tone. */
-function TrashExpiry({ expiresAt }: { expiresAt: string | null | undefined }) {
-  useUiLocale();
-  const [now] = useState(Date.now);
-  const expiry = parseApiInstant(expiresAt);
-  if (!expiry) return null;
-  const days = Math.ceil((expiry.getTime() - now) / 86_400_000);
-  return (
-    <span
-      className={cn(
-        "mt-1.5 inline-flex h-5.5 items-center gap-1.5 rounded-full bg-foreground/10 px-2.5 text-xs font-medium",
-        days <= 3 ? "text-destructive" : "text-foreground/80",
-      )}
-    >
-      <Clock className="size-3" aria-hidden="true" />
-      {days <= 0
-        ? uiText("Expired")
-        : days === 1
-          ? uiText("1 day left")
-          : uiText("{value1} days left", { value1: formatNumber(days) })}
-    </span>
-  );
-}
-
 export function SettingsPanel() {
   useUiLocale();
   const { user } = useAuth();
   const [addingSamples, setAddingSamples] = useState(false);
   const { t } = useI18n();
-  const [spoolmanActionHost, setSpoolmanActionHost] = useState<HTMLDivElement | null>(null);
+  const [headerActionHost, setHeaderActionHost] = useState<HTMLDivElement | null>(null);
   const router = useRouter();
   const searchParams = useSearchParams();
   // `?section=` is the single source of truth for the open section, so it is read
@@ -464,42 +291,9 @@ export function SettingsPanel() {
       accountLive.current && session === getSessionVersion() && accountIdentity.current === user?.id
     );
   }
-  const trashRead = useQuery({
-    ...settingsTrashOptions(),
-    enabled: !!user && activeSection === "trash",
-  });
-  const gcRead = useQuery({
-    ...settingsGcOptions(),
-    enabled: !!user?.is_superuser && activeSection === "trash",
-  });
-  const trashCommand = useSettingsTrashCommand();
-  const trashItems =
-    user && !(trashRead.isError && accessDenied(trashRead.error)) ? (trashRead.data ?? []) : [];
-  const trashLoading = trashRead.isFetching;
-  const [trashPurgeResult, setTrashPurgeResult] = useState<TrashPurgeRead | null>(null);
-  const gcPlan =
-    user?.is_superuser && !(gcRead.isError && accessDenied(gcRead.error))
-      ? (gcRead.data ?? null)
-      : null;
-  const gcQuarantineReady = useDeadlineReached(
-    gcPlan?.state === "quarantined" ? (gcPlan.quarantine_until ?? null) : null,
-  );
-  const [gcDigestConfirmation, setGcDigestConfirmation] = useState("");
-  const [trashBusy, setTrashBusy] = useState<TrashOperation | null>(null);
   const preferences = useVaultPreferences(activeSection);
-  const {
-    read: remoteConfig,
-    config: remoteConfigData,
-    policy: backupPolicy,
-    trashRetention,
-  } = preferences;
+  const { read: remoteConfig, config: remoteConfigData, policy: backupPolicy } = preferences;
   const viewer = useViewerPreferences();
-  const [purgeTarget, setPurgeTarget] = useState<TrashRow | null>(null);
-  const [trashSelection, setTrashSelection] = useState<ReadonlySet<TrashRowKey>>(() => new Set());
-  const [purgeSelectionOpen, setPurgeSelectionOpen] = useState(false);
-  const [purgeExpiredOpen, setPurgeExpiredOpen] = useState(false);
-  const trashStorageTier = remoteConfigData?.storage_tier ?? "unguarded";
-  const trashOperations = remoteConfigData?.storage_operations;
   const backupCommand = useBackupCommand();
   const backupConnectionCommand = useStorageConnectionCommand();
   const [backingUp, setBackingUp] = useState(false);
@@ -591,12 +385,6 @@ export function SettingsPanel() {
       setAdoptS3Target(null);
       setAdoptRemoteTarget(null);
       setBackupConnectionDrafts({});
-      setTrashPurgeResult(null);
-      setGcDigestConfirmation("");
-      setPurgeTarget(null);
-      setTrashSelection(new Set());
-      setPurgeSelectionOpen(false);
-      setTrashBusy(null);
     });
     return () => {
       accountLive.current = false;
@@ -626,11 +414,6 @@ export function SettingsPanel() {
     params.delete("server");
     const query = params.toString();
     router.replace(query ? `/settings?${query}` : "/settings");
-  }
-
-  async function loadTrash() {
-    if (!user) return;
-    await Promise.all([trashRead.refetch(), ...(user.is_superuser ? [gcRead.refetch()] : [])]);
   }
 
   async function loadBackups() {
@@ -925,207 +708,6 @@ export function SettingsPanel() {
     }
   }
 
-  async function restoreTrashItem(id: TrashRowKey) {
-    const target = trashItems.find((item) => trashRowKey(item) === id);
-    if (!target || trashRead.isError || trashBusy !== null) return;
-    const session = getSessionVersion();
-    setTrashBusy(id);
-    try {
-      await trashCommand.run({ kind: "restore", target, session });
-      if (accountCurrent(session))
-        toast.success(
-          uiText(
-            target.kind === "multipart"
-              ? "multipart.restored"
-              : target.kind === "collection"
-                ? "trash.collectionRestored"
-                : "Model restored.",
-          ),
-        );
-    } catch (error) {
-      if (accountCurrent(session)) toast.error(error);
-    } finally {
-      if (accountCurrent(session)) setTrashBusy(null);
-    }
-  }
-
-  function purgeTrashItem(id: TrashRowKey) {
-    const target = trashItems.find((item) => trashRowKey(item) === id);
-    if (target && !trashRead.isError) setPurgeTarget(target);
-  }
-
-  async function confirmPurge() {
-    if (!purgeTarget || trashRead.isError || trashBusy !== null) return;
-    const target = purgeTarget;
-    const session = getSessionVersion();
-    setPurgeTarget(null);
-    setTrashBusy(trashRowKey(target));
-    try {
-      const receipt = await trashCommand.run({
-        kind: "purge",
-        target,
-        session,
-        confirmStorageRisk:
-          trashOperations?.catalog_purge.confirmation_required ?? trashStorageTier !== "verified",
-      });
-      if (!accountCurrent(session)) return;
-      if (receipt.kind !== "purged") throw new Error("Expected a purge receipt");
-      setTrashPurgeResult(receipt.result);
-      if (receipt.result.storage_cleanup_status === "completed")
-        toast.success(cleanupStatusMessage(t, receipt.result));
-      else toast.warning(cleanupStatusMessage(t, receipt.result));
-    } catch (error) {
-      if (accountCurrent(session)) toast.error(error);
-    } finally {
-      if (accountCurrent(session)) setTrashBusy(null);
-    }
-  }
-
-  const selectedTrash = trashItems.filter((item) => trashSelection.has(trashRowKey(item)));
-
-  function toggleTrashItem(id: TrashRowKey) {
-    setTrashSelection((current) => {
-      const next = new Set(current);
-      if (!next.delete(id)) next.add(id);
-      return next;
-    });
-  }
-
-  function toggleAllTrash() {
-    setTrashSelection(
-      selectedTrash.length === trashItems.length ? new Set() : new Set(trashItems.map(trashRowKey)),
-    );
-  }
-
-  /** Runs one trash command per selected entry, in order, and keeps what failed selected. */
-  async function runOnSelectedTrash(
-    command: (target: TrashRow, session: number) => Promise<TrashReceipt>,
-    done: (count: number) => string,
-  ) {
-    if (selectedTrash.length === 0 || trashRead.isError || trashBusy !== null) return;
-    const session = getSessionVersion();
-    setTrashBusy("selection");
-    const finished = new Set<TrashRowKey>();
-    let failure: unknown;
-    try {
-      for (const target of selectedTrash) {
-        try {
-          await command(target, session);
-          finished.add(trashRowKey(target));
-        } catch (error) {
-          failure = error;
-          break;
-        }
-      }
-    } finally {
-      if (accountCurrent(session)) {
-        setTrashSelection((current) => new Set([...current].filter((id) => !finished.has(id))));
-        setTrashBusy(null);
-        if (finished.size > 0) toast.success(done(finished.size));
-        if (failure !== undefined) toast.error(failure);
-      }
-    }
-  }
-
-  function restoreSelectedTrash() {
-    void runOnSelectedTrash(
-      (target, session) => trashCommand.run({ kind: "restore", target, session }),
-      (count) => uiText("trash.restoredCount", { value1: String(count), count }),
-    );
-  }
-
-  function confirmPurgeSelectedTrash() {
-    setPurgeSelectionOpen(false);
-    void runOnSelectedTrash(
-      (target, session) =>
-        trashCommand.run({
-          kind: "purge",
-          target,
-          session,
-          confirmStorageRisk:
-            trashOperations?.catalog_purge.confirmation_required ?? trashStorageTier !== "verified",
-        }),
-      (count) => uiText("trash.purgedCount", { value1: String(count), count }),
-    );
-  }
-
-  async function createExpiredGcPreview() {
-    if (!user?.is_superuser || gcRead.isError || gcRead.isPending || trashBusy !== null) return;
-    const session = getSessionVersion();
-    setPurgeExpiredOpen(false);
-    setTrashBusy("gc");
-    try {
-      const receipt = await trashCommand.run({ kind: "preview", session });
-      if (!accountCurrent(session)) return;
-      if (receipt.kind !== "plan") throw new Error("Expected a GC plan receipt");
-      setGcDigestConfirmation("");
-      if (receipt.plan.resource_count > 0) {
-        toast.success(
-          uiText("gc.previewCreated", {
-            value1: String(receipt.plan.resource_count),
-            count: receipt.plan.resource_count,
-          }),
-        );
-      }
-    } catch (error) {
-      if (accountCurrent(session)) toast.error(error);
-    } finally {
-      if (accountCurrent(session)) setTrashBusy(null);
-    }
-  }
-
-  async function approveExpiredGcPlan() {
-    if (!gcPlan || gcPlan.resource_count === 0 || gcRead.isError || trashBusy !== null) return;
-    const session = getSessionVersion();
-    setTrashBusy("gc");
-    try {
-      await trashCommand.run({
-        kind: "approve",
-        plan: gcPlan,
-        digest: gcDigestConfirmation,
-        session,
-      });
-      if (!accountCurrent(session)) return;
-      setGcDigestConfirmation("");
-      toast.success(uiText("Backup verified. The plan is now in its recovery quarantine."));
-    } catch (error) {
-      if (accountCurrent(session)) toast.error(error);
-    } finally {
-      if (accountCurrent(session)) setTrashBusy(null);
-    }
-  }
-
-  async function abortExpiredGcPlan() {
-    if (!gcPlan || gcRead.isError || trashBusy !== null) return;
-    const session = getSessionVersion();
-    setTrashBusy("gc");
-    try {
-      await trashCommand.run({ kind: "abort", plan: gcPlan, session });
-      if (!accountCurrent(session)) return;
-      setGcDigestConfirmation("");
-      toast.success(uiText("Cleanup review dismissed. Items remain in Trash."));
-    } catch (error) {
-      if (accountCurrent(session)) toast.error(error);
-    } finally {
-      if (accountCurrent(session)) setTrashBusy(null);
-    }
-  }
-
-  async function finalizeExpiredGcPlan() {
-    if (!gcPlan || gcRead.isError || trashBusy !== null) return;
-    const session = getSessionVersion();
-    setTrashBusy("gc");
-    try {
-      await trashCommand.run({ kind: "finalize", plan: gcPlan, session });
-      if (accountCurrent(session))
-        toast.success(uiText("GC plan finalized after all safety evidence was reverified."));
-    } catch (error) {
-      if (accountCurrent(session)) toast.error(error);
-    } finally {
-      if (accountCurrent(session)) setTrashBusy(null);
-    }
-  }
-
   // KPI tiles — the headline numbers, no overlap with the system list below.
   const kpiItems = [
     {
@@ -1224,354 +806,6 @@ export function SettingsPanel() {
     },
   ];
 
-  const reviewExpiredButton = (
-    <Button
-      type="button"
-      variant="outline"
-      size="sm"
-      onClick={() => setPurgeExpiredOpen(true)}
-      disabled={
-        !user?.is_superuser ||
-        trashBusy === "gc" ||
-        preferences.saving("trash-retention") ||
-        trashRetention.days === null ||
-        trashRetention.days < 0 ||
-        gcRead.isError ||
-        gcRead.isPending ||
-        (gcPlan !== null && ["preview", "quarantined", "finalizing"].includes(gcPlan.state))
-      }
-    >
-      <ClipboardCheck className="h-4 w-4" aria-hidden />
-      {trashBusy === "gc" ? uiText("Preparing") : uiText("Review expired")}
-    </Button>
-  );
-
-  const cleanupStates = {
-    preview: "Preview ready",
-    quarantined: "Recovery period",
-    finalizing: "Cleanup in progress",
-    completed: "Cleanup complete",
-    aborted: "Review dismissed",
-    blocked: "Cleanup blocked",
-  } as const satisfies Record<NonNullable<typeof gcPlan>["state"], MessageKey>;
-
-  const trashCleanupDetails = trashPage ? (
-    <>
-      {trashPurgeResult && (
-        <div
-          role="status"
-          aria-live="polite"
-          className={cn(
-            "border-t border-border px-4 py-3 text-xs sm:px-5",
-            (trashPurgeResult.storage_cleanup_status ?? "completed") === "completed"
-              ? "text-foreground"
-              : "settings-status text-xs",
-          )}
-        >
-          {cleanupStatusMessage(t, trashPurgeResult)}
-        </div>
-      )}
-      {gcPlan && (
-        <section
-          aria-label={uiText("Trash cleanup")}
-          className="rounded-lg border border-border bg-card px-4 py-4 sm:px-5"
-        >
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div className="min-w-0 space-y-1">
-              <h2 className="text-sm font-semibold">{uiText("Trash cleanup")}</h2>
-              <p role="status" className="text-sm text-muted-foreground">
-                {gcPlan.state === "preview" && gcPlan.resource_count === 0
-                  ? uiText(
-                      gcPlan.candidate_pool_count === 0
-                        ? "No expired items were found."
-                        : "No expired items fit within the cleanup limits.",
-                    )
-                  : uiText(cleanupStates[gcPlan.state])}
-              </p>
-              {gcPlan.resource_count > 0 && (
-                <p className="text-sm text-muted-foreground">
-                  {uiText("{value1} of {value2} expired items in this batch · {value3}", {
-                    value1: formatNumber(gcPlan.resource_count),
-                    value2: formatNumber(gcPlan.candidate_pool_count),
-                    value3: String(formatBytes(gcPlan.size_bytes)),
-                  })}
-                </p>
-              )}
-            </div>
-            {gcPlan.resource_count > 0 && (
-              <span className="settings-status">
-                {gcPlan.backup_id
-                  ? uiText("backup verified")
-                  : uiText("Awaiting backup verification")}
-              </span>
-            )}
-          </div>
-          {gcPlan.state === "preview" && gcPlan.resource_count > 0 && (
-            <div className="mt-4 space-y-3">
-              {gcPlan.items.length > 0 && (
-                <ul
-                  aria-label={uiText("Items in this cleanup preview")}
-                  className="max-h-48 divide-y divide-border overflow-auto rounded-md border border-border"
-                >
-                  {gcPlan.items.map((candidate) => {
-                    const row = trashItems.find(
-                      (item) =>
-                        item.id === candidate.resource_id &&
-                        gcResourceKind(item) === candidate.resource_kind,
-                    );
-                    return (
-                      <li
-                        key={candidate.id}
-                        className="flex justify-between gap-3 px-3 py-2 text-sm"
-                      >
-                        <span className="min-w-0 break-words">
-                          {row?.name ??
-                            gcCandidateName(candidate.resource_kind, candidate.resource_id)}
-                        </span>
-                        <span className="shrink-0 text-muted-foreground">
-                          {formatBytes(candidate.size_bytes)}
-                        </span>
-                      </li>
-                    );
-                  })}
-                </ul>
-              )}
-              <div className="space-y-1.5">
-                <label htmlFor="cleanup-approval-code" className="block text-sm font-medium">
-                  {uiText("Cleanup approval code")}
-                </label>
-                <code className="block break-all rounded-md border border-border bg-field-surface px-3 py-2 text-xs">
-                  {gcPlan.digest}
-                </code>
-                <p className="text-sm text-muted-foreground">
-                  {uiText(
-                    "Paste this code to approve the exact list above. PrintStash checks storage and a recent independent S3 backup before starting the recovery period.",
-                  )}
-                </p>
-                <input
-                  className={INPUT}
-                  id="cleanup-approval-code"
-                  placeholder={uiText("Paste the approval code")}
-                  value={gcDigestConfirmation}
-                  disabled={gcRead.isError || gcRead.isPending || trashBusy === "gc"}
-                  onChange={(event) => setGcDigestConfirmation(event.target.value.trim())}
-                />
-              </div>
-            </div>
-          )}
-          {gcPlan.state === "quarantined" && gcPlan.quarantine_until && (
-            <p className="mt-3 text-xs text-muted-foreground">
-              {uiText(
-                "Recovery quarantine ends {value1}. The plan and backup are reverified before final deletion.",
-                { value1: String(formatDateTime(gcPlan.quarantine_until) ?? "") },
-              )}
-            </p>
-          )}
-          {gcPlan.last_error && (
-            <p className="mt-3 text-xs text-destructive">{gcPlan.last_error}</p>
-          )}
-          <div className="mt-3 flex flex-wrap justify-end gap-2">
-            {gcPlan.state === "preview" && gcPlan.resource_count > 0 && (
-              <button
-                type="button"
-                className={BTN_PRIMARY}
-                disabled={
-                  gcRead.isError ||
-                  gcRead.isPending ||
-                  trashBusy === "gc" ||
-                  gcDigestConfirmation !== gcPlan.digest
-                }
-                onClick={approveExpiredGcPlan}
-              >
-                <ShieldCheck className="h-3.5 w-3.5" />
-                {uiText("Verify backup and quarantine")}
-              </button>
-            )}
-            {gcPlan.state === "quarantined" && (
-              <button
-                type="button"
-                className={BTN_PRIMARY}
-                disabled={
-                  gcRead.isError ||
-                  gcRead.isPending ||
-                  trashBusy === "gc" ||
-                  !gcPlan.quarantine_until ||
-                  !gcQuarantineReady
-                }
-                onClick={finalizeExpiredGcPlan}
-              >
-                <Eraser className="h-3.5 w-3.5" />
-                {uiText("Reverify and finalize")}
-              </button>
-            )}
-            {["preview", "quarantined"].includes(gcPlan.state) && (
-              <button
-                type="button"
-                className={BTN_SECONDARY}
-                disabled={gcRead.isError || gcRead.isPending || trashBusy === "gc"}
-                onClick={abortExpiredGcPlan}
-              >
-                {uiText(gcPlan.resource_count === 0 ? "Dismiss review" : "Abort plan")}
-              </button>
-            )}
-          </div>
-        </section>
-      )}
-    </>
-  ) : null;
-
-  const trashItemsCard =
-    activeSection === "trash" ? (
-      <section
-        aria-label={uiText("trash.itemsTitle")}
-        className="overflow-hidden rounded-lg border border-border bg-card"
-      >
-        {trashItems.length > 0 && (
-          <div
-            role="group"
-            aria-label={uiText("Trash selection")}
-            className="flex flex-wrap items-center gap-3 border-b border-border bg-muted px-4 py-3 text-sm text-muted-foreground sm:px-5"
-          >
-            <span className="flex items-center gap-3 font-medium text-foreground">
-              <Checkbox
-                checked={selectedTrash.length === trashItems.length}
-                onChange={toggleAllTrash}
-                disabled={trashBusy !== null}
-                ariaLabel={uiText("trash.selectAll")}
-              />
-              {uiText("trash.selectAll")}
-            </span>
-            <span>
-              {selectedTrash.length > 0
-                ? uiText("trash.selectedCount", {
-                    value1: String(selectedTrash.length),
-                    count: selectedTrash.length,
-                  })
-                : uiText("trash.itemsCount", {
-                    value1: String(trashItems.length),
-                    count: Number(trashItems.length),
-                  })}
-            </span>
-            {selectedTrash.length > 0 && (
-              <span className="flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  onClick={restoreSelectedTrash}
-                  disabled={trashBusy !== null}
-                  className={BTN_SECONDARY}
-                >
-                  <RotateCcw className="size-3.5" aria-hidden="true" />
-                  {uiText("Restore selected")}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setPurgeSelectionOpen(true)}
-                  disabled={trashBusy !== null}
-                  className={BTN_DANGER}
-                >
-                  <Trash2 className="size-3.5" aria-hidden="true" />
-                  {uiText("Delete selected")}
-                </button>
-              </span>
-            )}
-            {trashItems.some((item) => item.kind === "model") && (
-              <span className="ml-auto text-xs tabular-nums">
-                {t("Known model storage: {size}", {
-                  size: formatBytes(
-                    trashItems.reduce(
-                      (total, item) => total + (item.kind === "model" ? item.size_bytes : 0),
-                      0,
-                    ),
-                  ),
-                })}
-              </span>
-            )}
-          </div>
-        )}
-        <div className="divide-y divide-border">
-          {!user ? (
-            <p className="p-4 sm:p-5 text-sm text-muted-foreground">
-              {uiText("Sign in to manage the trash.")}
-            </p>
-          ) : trashLoading ? (
-            <p className="p-4 sm:p-5 text-sm text-muted-foreground">{uiText("Loading...")}</p>
-          ) : trashRead.isError ? (
-            <p role="alert" className="p-4 text-sm">
-              {uiText("settings.trashLoadFailed")}
-            </p>
-          ) : trashItems.length === 0 ? (
-            <SettingsEmptyRow className="px-5">
-              <strong className="font-medium text-foreground">{uiText("Trash is empty.")}</strong>{" "}
-              {uiText("trash.emptyHelp")}
-            </SettingsEmptyRow>
-          ) : (
-            trashItems.map((item) => (
-              <div
-                key={trashRowKey(item)}
-                className="grid grid-cols-[auto_auto_minmax(0,1fr)] items-center gap-3 p-4 sm:p-5 lg:grid-cols-[auto_auto_minmax(0,1fr)_auto]"
-              >
-                <Checkbox
-                  checked={trashSelection.has(trashRowKey(item))}
-                  onChange={() => toggleTrashItem(trashRowKey(item))}
-                  disabled={trashBusy !== null}
-                  ariaLabel={trashRowSelectLabel(item)}
-                />
-                <div
-                  aria-hidden
-                  className="flex size-12 items-center justify-center rounded-md border border-border bg-muted text-muted-foreground"
-                >
-                  {item.kind === "collection" ? (
-                    <Folder className="h-5 w-5" />
-                  ) : item.kind === "multipart" ? (
-                    <MultipartSet className="h-5 w-5" />
-                  ) : (
-                    <Box className="h-5 w-5" />
-                  )}
-                </div>
-                <div className="min-w-0">
-                  <p className="settings-list-title break-words">{item.name}</p>
-                  <p className="settings-list-meta">
-                    {[
-                      ...trashRowMeta(item),
-                      item.expires_at
-                        ? uiText("Deleted {value1} · Expires {value2}", {
-                            value1: String(formatDate(item.deleted_at)),
-                            value2: String(formatDate(item.expires_at)),
-                          })
-                        : uiText("Deleted {value1} · No expiry", {
-                            value1: String(formatDate(item.deleted_at)),
-                          }),
-                    ].join(" · ")}
-                  </p>
-                  <TrashExpiry expiresAt={item.expires_at} />
-                </div>
-                <div className="col-start-3 flex flex-wrap gap-2 lg:col-start-auto lg:justify-end">
-                  <button
-                    type="button"
-                    onClick={() => restoreTrashItem(trashRowKey(item))}
-                    disabled={trashBusy !== null}
-                    className={BTN_SECONDARY}
-                  >
-                    <RotateCcw className="size-3.5" aria-hidden="true" />
-                    {uiText("Restore")}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => purgeTrashItem(trashRowKey(item))}
-                    disabled={trashBusy !== null}
-                    className={BTN_DANGER}
-                  >
-                    <Trash2 className="size-3.5" aria-hidden="true" />
-                    {uiText("Delete")}
-                  </button>
-                </div>
-              </div>
-            ))
-          )}
-        </div>
-      </section>
-    ) : null;
-
   return (
     <Localized>
       <div ref={frame} className="settings-frame">
@@ -1586,75 +820,6 @@ export function SettingsPanel() {
           title={t("settings.restartTitle")}
           description={t("settings.restartDescription")}
           confirmLabel={t("settings.restartConfirm")}
-        />
-        <ConfirmModal
-          open={purgeTarget !== null}
-          onClose={() => setPurgeTarget(null)}
-          onConfirm={confirmPurge}
-          busy={isModelPurge(trashBusy)}
-          title={
-            (trashOperations?.physical_delete.allowed ?? trashStorageTier === "verified")
-              ? uiText("Permanently delete?")
-              : t("storage.catalogConfirmation")
-          }
-          description={
-            (trashOperations?.physical_delete.allowed ?? trashStorageTier === "verified")
-              ? uiText(
-                  purgeTarget?.kind === "multipart"
-                    ? "multipart.purgeHelp"
-                    : purgeTarget?.kind === "collection"
-                      ? "trash.collectionPurgeHelp"
-                      : "This will delete the model and all its files immediately. This cannot be undone.",
-                )
-              : t("storage.catalogOnly")
-          }
-          confirmLabel={
-            (trashOperations?.physical_delete.allowed ?? trashStorageTier === "verified")
-              ? uiText("Delete forever")
-              : t("storage.catalogConfirmAction")
-          }
-        />
-        <ConfirmModal
-          open={purgeSelectionOpen}
-          onClose={() => setPurgeSelectionOpen(false)}
-          onConfirm={confirmPurgeSelectedTrash}
-          busy={trashBusy === "selection"}
-          title={
-            (trashOperations?.physical_delete.allowed ?? trashStorageTier === "verified")
-              ? uiText("trash.purgeSelectedTitle", {
-                  value1: String(selectedTrash.length),
-                  count: selectedTrash.length,
-                })
-              : t("storage.catalogConfirmation")
-          }
-          description={
-            (trashOperations?.physical_delete.allowed ?? trashStorageTier === "verified")
-              ? uiText(
-                  selectedTrash.some((row) => row.kind === "collection")
-                    ? "trash.purgeSelectedHelp"
-                    : selectedTrash.some((row) => row.kind === "multipart")
-                      ? "multipart.purgeMixedHelp"
-                      : "This will delete the selected models and all their files immediately. This cannot be undone.",
-                )
-              : t("storage.catalogOnly")
-          }
-          confirmLabel={
-            (trashOperations?.physical_delete.allowed ?? trashStorageTier === "verified")
-              ? uiText("Delete forever")
-              : t("storage.catalogConfirmAction")
-          }
-        />
-        <ConfirmModal
-          open={purgeExpiredOpen}
-          variant="default"
-          onClose={() => setPurgeExpiredOpen(false)}
-          onConfirm={createExpiredGcPreview}
-          busy={trashBusy === "gc"}
-          title={uiText("Review expired items?")}
-          description={uiText(
-            "Create a list of items whose retention period has ended. Their expiry dates stay the same. Permanent deletion requires separate approval and a verified backup.",
-          )}
-          confirmLabel={uiText("Create preview")}
         />
         <ConfirmModal
           open={restoreTarget !== null && !backupsDenied && !!user?.is_superuser}
@@ -1762,15 +927,13 @@ export function SettingsPanel() {
           }
           actions={
             trashPage ? (
-              <>
-                <Button size="sm" variant="outline" onClick={loadTrash} disabled={trashLoading}>
-                  <RefreshCw className="h-4 w-4" aria-hidden />
-                  {t("Refresh")}
-                </Button>
-                {user?.is_superuser && reviewExpiredButton}
-              </>
+              <div key="trash" ref={setHeaderActionHost} className="contents" />
             ) : activeSection === "spoolman" ? (
-              <div ref={setSpoolmanActionHost} className="flex flex-wrap items-center gap-2" />
+              <div
+                key="spoolman"
+                ref={setHeaderActionHost}
+                className="flex flex-wrap items-center gap-2"
+              />
             ) : undefined
           }
         />
@@ -2929,10 +2092,7 @@ export function SettingsPanel() {
             {activeSection === "spoolman" && (
               <div className="space-y-6">
                 <SpoolmanConsumptionReview />
-                <SpoolmanConnectCard
-                  canEdit={!!user?.is_superuser}
-                  actionHost={spoolmanActionHost}
-                />
+                <SpoolmanConnectCard canEdit={!!user?.is_superuser} actionHost={headerActionHost} />
               </div>
             )}
 
@@ -2950,28 +2110,11 @@ export function SettingsPanel() {
               viewer={viewer}
             />
 
-            {activeSection === "trash" && (
-              <div className="space-y-6">
-                {gcRead.isError && user?.is_superuser && (
-                  <div role="alert" className="flex items-center gap-2 text-sm">
-                    <p>{uiText("settings.gcLoadFailed")}</p>
-                    <Button size="sm" variant="outline" onClick={() => void gcRead.refetch()}>
-                      {uiText("Retry cleanup plan")}
-                    </Button>
-                  </div>
-                )}
-                {user?.is_superuser && remoteConfig.isError && (
-                  <ErrorState
-                    message={t("settings.configLoadFailed")}
-                    retryLabel={t("Retry")}
-                    onRetry={() => void remoteConfig.refetch()}
-                  />
-                )}
-                <TrashRetentionForm preferences={preferences} />
-                {trashCleanupDetails}
-                {trashItemsCard}
-              </div>
-            )}
+            <TrashSettings
+              active={trashPage}
+              preferences={preferences}
+              actionHost={headerActionHost}
+            />
 
             {activeSection === "about" && <AboutSettings system={system} />}
             {activeSection === "overview" && (
