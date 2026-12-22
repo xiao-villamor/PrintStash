@@ -16,6 +16,7 @@ from __future__ import annotations
 import hashlib
 import json
 import threading
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -44,7 +45,10 @@ from app.db.models import (
     Metadata,
     Model,
     ModelProvenanceField,
+    ModelProvenanceSource,
     ModelStar,
+    PartGroup,
+    PartOption,
     ProvenanceCapture,
     ReconcileCursor,
 )
@@ -1257,30 +1261,84 @@ class TestCommitStagedArtifact:
 
         assert [(model.id, False) for model in _visible_models(db_session)] == joined
 
-    def test_a_failed_commit_keeps_a_model_someone_starred(
+    @pytest.mark.parametrize(
+        "use",
+        [
+            pytest.param(
+                lambda session, model: ModelStar(
+                    model_id=model.id, user_id=build_user(session).id
+                ),
+                id="starred",
+            ),
+            pytest.param(
+                lambda _session, model: ModelProvenanceSource(
+                    model_id=model.id,
+                    provider="printables",
+                    identity_key="1" * 64,
+                    canonical_url="https://www.printables.com/model/1",
+                ),
+                id="sourced",
+            ),
+            pytest.param(
+                lambda _session, model: PartGroup(
+                    model_id=model.id, name="Lid", name_key="lid"
+                ),
+                id="given-part-choices",
+            ),
+        ],
+    )
+    def test_a_failed_commit_keeps_a_model_someone_used_meanwhile(
         self,
         db_session: Session,
         storage,
-        make_user,
         tmp_path: Path,
         monkeypatch: pytest.MonkeyPatch,
+        use: Callable[[Session, Model], SQLModel],
     ) -> None:
-        reader = make_user()
-
-        def star() -> None:
+        def join() -> None:
             with get_session_factory().session() as other:
-                model = _visible_models(other)[0]
-                assert model.id is not None
-                assert reader.id is not None
-                other.add(ModelStar(model_id=model.id, user_id=reader.id))
+                other.add(use(other, _visible_models(other)[0]))
                 other.commit()
 
-        self._fail_after(monkeypatch, star)
+        self._fail_after(monkeypatch, join)
 
         with pytest.raises(OSError, match="no space left"):
             self._commit(_staged(tmp_path))
 
         assert len(_visible_models(db_session)) == 1
+
+    def test_a_failed_commit_keeps_a_model_offered_as_a_part(
+        self,
+        db_session: Session,
+        storage,
+        make_model,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        owner = make_model()
+
+        def offer() -> None:
+            with get_session_factory().session() as other:
+                model = next(m for m in _visible_models(other) if m.id != owner.id)
+                group = PartGroup(model_id=owner.id, name="Lid", name_key="lid")
+                other.add(group)
+                other.flush()
+                other.add(
+                    PartOption(
+                        part_group_id=group.id,
+                        model_id=model.id,
+                        name="Tall",
+                        name_key="tall",
+                    )
+                )
+                other.commit()
+
+        self._fail_after(monkeypatch, offer)
+
+        with pytest.raises(OSError, match="no space left"):
+            self._commit(_staged(tmp_path))
+
+        assert len(_visible_models(db_session)) == 2
 
 
 class TestDerivativeHandoff:

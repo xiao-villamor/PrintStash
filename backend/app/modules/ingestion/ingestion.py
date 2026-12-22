@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import threading
 import uuid
+from contextlib import nullcontext
 from dataclasses import dataclass, replace
 from datetime import datetime
 from functools import lru_cache, wraps
@@ -48,7 +49,6 @@ from app.db.models import (
     LibrarySourceKind,
     Metadata,
     Model,
-    ModelStar,
     ModelTagLink,
     OwnedStorageObject,
     StorageObjectState,
@@ -58,8 +58,8 @@ from app.db.projections import content_changed
 from app.db.scopes import live
 from app.db.session import SessionFactory, get_session_factory
 from app.db.text_bounds import column_length, fits
-from app.db.transactions import begin_write
 from app.modules.identity import rbac
+from app.modules.ingestion.unused_models import withdrawn_on_failure
 from app.modules.library import taxonomy
 from app.modules.library.volume_metadata import apply_volume, incoming_volume
 from app.modules.storage import storage
@@ -1245,41 +1245,6 @@ def _model_identity(
     return first or blob_hash, name
 
 
-def _withdraw_unused_model(
-    session_factory: SessionFactory, model_id: int, *, unchanged_since: datetime
-) -> None:
-    """Remove the Model a failed commit created and that nothing else came to use.
-
-    A Model is committed before its first File, so a failure in between would leave
-    one without files in the library. ``unchanged_since`` is its ``updated_at`` when
-    it was created: another upload of the same bytes, or a person's edit, moves it,
-    and the Model is then theirs to keep. So is one that a person starred, shared or
-    documented meanwhile.
-    """
-    with session_factory.scoped_session() as session:
-        begin_write(session, immediate=True)
-        model = session.exec(
-            select(Model)
-            .where(
-                Model.id == model_id,
-                Model.updated_at == unchanged_since,
-                ~select(col(File.id)).where(File.model_id == model_id).exists(),
-                ~select(col(ModelStar.id))
-                .where(ModelStar.model_id == model_id)
-                .exists(),
-            )
-            .with_for_update()
-        ).first()
-        if model is None:
-            return
-        try:
-            session.delete(model)
-            content_changed(session, "model", [model_id])
-            session.commit()
-        except IntegrityError:
-            session.rollback()
-
-
 def commit_staged_artifact(
     artifact: StagedArtifact,
     *,
@@ -1391,8 +1356,14 @@ def commit_staged_artifact(
             collection=collection,
         )
         assert model.id is not None
-        model_id, created_as_of = model.id, model.updated_at
-        try:
+        model_id = model.id
+        with (
+            withdrawn_on_failure(
+                session, session_factory, model, keep_on=ArtifactCommitUncertain
+            )
+            if created
+            else nullcontext()
+        ):
             _apply_taxonomy(session, model, collection, artifact.tags)
             dest = resolve_write_target(
                 session,
@@ -1435,16 +1406,6 @@ def commit_staged_artifact(
                 ),
                 session_factory=session_factory,
             )
-        except (Exception, OperationCancelled) as exc:
-            session.rollback()
-            if created and not isinstance(exc, ArtifactCommitUncertain):
-                try:
-                    _withdraw_unused_model(
-                        session_factory, model_id, unchanged_since=created_as_of
-                    )
-                except Exception as cleanup_exc:  # noqa: BLE001 - report the failure
-                    exc.add_note(f"unused model cleanup failed: {cleanup_exc}")
-            raise
         assert file_row.id is not None
         file_id = file_row.id
     _fault_injection_checkpoint("after_commit", ingestion_key)
