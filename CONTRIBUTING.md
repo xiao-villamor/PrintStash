@@ -294,6 +294,10 @@ those images. References to this repository (`./` or `$/`) need no SHA.
 Dependabot proposes new action versions weekly and updates the SHA and its
 comment together.
 
+GitHub raises no Dependabot alert for an action pinned to a SHA. When an
+action publishes a security advisory, update its SHA and version comment by
+hand instead of waiting for the weekly proposal.
+
 Set `persist-credentials: false` on `actions/checkout` unless a later step
 runs an authenticated Git command.
 

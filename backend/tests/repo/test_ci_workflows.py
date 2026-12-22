@@ -67,22 +67,54 @@ def _action_sources(root: Path) -> list[Path]:
     return sorted(path for path in paths if path.exists())
 
 
-def _uses(node: object) -> list[str]:
+def _external_references(node: object) -> list[str]:
+    """Actions, workflows, container images and repositories that a definition runs."""
     if isinstance(node, list):
-        return [reference for item in node for reference in _uses(item)]
+        return [found for item in node for found in _external_references(item)]
     if not isinstance(node, dict):
         return []
-    own = [node["uses"]] if isinstance(node.get("uses"), str) else []
-    return own + [reference for value in node.values() for reference in _uses(value)]
+    own = []
+    uses, image, inputs = node.get("uses"), node.get("image"), node.get("with")
+    if isinstance(uses, str):
+        own.append(uses)
+        if uses.startswith("actions/checkout@") and "repository" in (inputs or {}):
+            own.append(
+                "@".join(
+                    str(inputs[key]) for key in ("repository", "ref") if key in inputs
+                )
+            )
+    if node.get("using") == "docker" and str(image).startswith("docker://"):
+        own.append(image)
+    return own + [
+        found for value in node.values() for found in _external_references(value)
+    ]
 
 
 def _mutable_references(root: Path) -> list[str]:
     return [
         f"{path.relative_to(root)}: {reference}"
         for path in _action_sources(root)
-        for reference in _uses(yaml.safe_load(path.read_text(encoding="utf-8")))
+        for reference in _external_references(
+            yaml.safe_load(path.read_text(encoding="utf-8"))
+        )
         if not _IMMUTABLE_REFERENCE.fullmatch(reference)
     ]
+
+
+def _credential_keepers(root: Path) -> set[tuple[str, str]]:
+    """Jobs and composite actions whose checkout leaves the token on disk."""
+    keepers = set()
+    for path in _action_sources(root):
+        definition = yaml.safe_load(path.read_text(encoding="utf-8"))
+        owners = {**definition.get("jobs", {}), "runs": definition.get("runs", {})}
+        for name, owner in owners.items():
+            for step in owner.get("steps", []):
+                if (
+                    step.get("uses", "").startswith("actions/checkout@")
+                    and step.get("with", {}).get("persist-credentials") is not False
+                ):
+                    keepers.add((str(path.relative_to(root)), name))
+    return keepers
 
 
 def _verifier_module():
@@ -1554,6 +1586,8 @@ class TestActionSupplyChain:
             "owner/repo/.github/workflows/build.yml@v1",
             "docker://alpine:3.22",
             "docker://alpine",
+            f"actions/checkout@{'a' * 40}-branch",
+            "a.sh",
         ],
     )
     def test_rejects_a_mutable_reference(
@@ -1594,8 +1628,19 @@ class TestActionSupplyChain:
             (".github/workflows/a.yml", "jobs: {a: {uses: a/b@v1}}"),
             (".github/actions/a/action.yml", "runs: {steps: [{uses: a/b@v1}]}"),
             ("action.yaml", "runs: {steps: [{uses: a/b@v1}]}"),
+            (
+                ".github/workflows/a.yml",
+                f"jobs: {{a: {{steps: [{{uses: actions/checkout@{'a' * 40}, "
+                "with: {repository: a/b, ref: v1}}]}}",
+            ),
         ],
-        ids=["yaml-workflow", "reusable-workflow-job", "composite", "root-composite"],
+        ids=[
+            "yaml-workflow",
+            "reusable-workflow-job",
+            "composite",
+            "root-composite",
+            "checkout-of-another-repository",
+        ],
     )
     def test_searches_every_place_that_can_reference_an_action(
         self, repository: Path, path: str, content: str
@@ -1606,17 +1651,56 @@ class TestActionSupplyChain:
 
         assert _mutable_references(repository) == [f"{path}: a/b@v1"]
 
+    @pytest.mark.parametrize(
+        ("image", "mutable"),
+        [
+            ("docker://alpine:3.22", ["action.yml: docker://alpine:3.22"]),
+            (f"docker://alpine@sha256:{'a' * 64}", []),
+            ("Dockerfile", []),
+        ],
+        ids=["tag", "digest", "local-dockerfile"],
+    )
+    def test_requires_a_digest_for_the_image_of_a_docker_action(
+        self, repository: Path, image: str, mutable: list[str]
+    ) -> None:
+        (repository / "action.yml").write_text(
+            f"runs: {{using: docker, image: '{image}'}}"
+        )
+
+        assert _mutable_references(repository) == mutable
+
+    def test_rejects_another_repository_at_its_default_branch(
+        self, repository: Path
+    ) -> None:
+        (repository / "action.yml").write_text(
+            f"runs: {{steps: [{{uses: actions/checkout@{'a' * 40}, "
+            "with: {repository: a/b}}]}"
+        )
+
+        assert _mutable_references(repository) == ["action.yml: a/b"]
+
     def test_only_the_release_guard_keeps_checkout_credentials(self) -> None:
-        keeps_credentials = {
-            (path.name, name)
-            for path in _action_sources(REPO_ROOT)
-            for name, job in yaml.safe_load(path.read_text()).get("jobs", {}).items()
-            for step in job.get("steps", [])
-            if step.get("uses", "").startswith("actions/checkout@")
-            and step.get("with", {}).get("persist-credentials") is not False
+        assert _credential_keepers(REPO_ROOT) == {
+            (".github/workflows/ghcr.yml", "guard")
         }
 
-        assert keeps_credentials == {("ghcr.yml", "guard")}
+    @pytest.mark.parametrize(
+        ("inputs", "keepers"),
+        [
+            ("{}", {("action.yml", "runs")}),
+            ("{persist-credentials: true}", {("action.yml", "runs")}),
+            ("{persist-credentials: false}", set()),
+        ],
+        ids=["default", "kept", "dropped"],
+    )
+    def test_finds_checkout_credentials_kept_by_a_composite_action(
+        self, repository: Path, inputs: str, keepers: set[tuple[str, str]]
+    ) -> None:
+        (repository / "action.yml").write_text(
+            f"runs: {{steps: [{{uses: actions/checkout@{'a' * 40}, with: {inputs}}}]}}"
+        )
+
+        assert _credential_keepers(repository) == keepers
 
     @pytest.mark.parametrize("name", ["docker-publish.yml", "ghcr.yml", "nightly.yml"])
     def test_image_publication_receives_no_repository_secrets(self, name: str) -> None:
