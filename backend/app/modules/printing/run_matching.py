@@ -589,16 +589,20 @@ def repeats_finished_run(job: PrintJob, report: RunReport) -> bool:
 def repeats_run_outside_history(attempt: ProductionAttempt, report: RunReport) -> bool:
     """Whether an outcome only repeats a finished run whose job left the history.
 
-    ``attempt`` is the printer's last finished run. It answers by the same
-    evidence as its job did: typed identities decide alone, and otherwise the
-    filename does unless the reported run contradicts it.
+    ``attempt`` is the printer's last finished run. A reported run that
+    contradicts it is another print. Otherwise a typed identity decides, and
+    without one the filename does, except that a finished print never repeats
+    one that was cancelled or failed.
     """
     if report.state not in TERMINAL_REPORT_STATES:
         return False
+    if report.run.contradicts(attempt):
+        return False
     if report.identity:
         return _bambu_identity_matches(report.identity, bambu_identity(attempt))
+    if report.state == "complete" and attempt.state is not PrintJobState.COMPLETED:
+        return False
     return (
         attempt.remote_filename == report.filename
         and _identityless_filename_match_allowed(report.bambu, attempt)
-        and not report.run.contradicts(attempt)
     )

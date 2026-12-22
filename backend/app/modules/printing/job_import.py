@@ -628,6 +628,7 @@ def import_runs(
                     ProductionAttempt.printer_id == printer_id,
                     or_(
                         ~col(ProductionAttempt.is_current),
+                        production_attempts.finished_outside_history(),
                         (col(ProductionAttempt.source) == "manual")
                         & col(ProductionAttempt.provider_started_at).is_not(None),
                     ),

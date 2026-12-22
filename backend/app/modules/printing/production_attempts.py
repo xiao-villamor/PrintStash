@@ -452,8 +452,8 @@ def replays_retired_run(
     if started_at is None and not terminal:
         return False
     retired = ~col(ProductionAttempt.is_current)
-    if run_id is not None or started_at is not None:
-        retired |= _finished_outside_history()
+    if run_id is not None and started_at is not None:
+        retired |= finished_outside_history()
     query = select(col(ProductionAttempt.id)).where(
         col(ProductionAttempt.printer_id) == printer_id, retired
     )
@@ -479,7 +479,7 @@ def replays_retired_run(
     return session.exec(query.limit(1)).first() is not None
 
 
-def _finished_outside_history() -> ColumnElement[bool]:
+def finished_outside_history() -> ColumnElement[bool]:
     """Finished executions whose PrintJob was purged or deleted from history."""
     job = aliased(PrintJob)
     deleted = (
@@ -511,7 +511,7 @@ def last_run_outside_history(
     )
     return session.exec(
         select(ProductionAttempt).where(
-            ProductionAttempt.id == last, _finished_outside_history()
+            ProductionAttempt.id == last, finished_outside_history()
         )
     ).one_or_none()
 

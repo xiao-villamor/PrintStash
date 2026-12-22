@@ -881,3 +881,108 @@ class TestRunOutsideHistory:
             (FILE, "completed"),
             ("other.gcode", "completed"),
         ]
+
+    @pytest.mark.asyncio
+    async def test_a_finished_print_is_not_the_cancelled_one(
+        self, make_printer: MakePrinter, report, dispatched, purge, history
+    ) -> None:
+        printer = make_printer(provider=PrinterProvider.OCTOPRINT)
+        _job, file = dispatched(printer)
+        await report(printer, "printing")
+        await report(printer, "cancelled")
+        purge(file)
+
+        await report(printer, "complete")
+
+        assert history(printer.id) == [(FILE, "completed")]
+
+    @pytest.mark.asyncio
+    async def test_a_typed_identity_with_another_start_is_recorded(
+        self, make_printer: MakePrinter, report, dispatched, purge, history
+    ) -> None:
+        printer = make_printer(provider=PrinterProvider.BAMBU_LAN)
+        run = {"external_subtask_id": "425809", "run_started_at": RUN_START}
+        _job, file = dispatched(printer, **self._bound(run))
+        await report(printer, "printing", **run)
+        await report(printer, "complete", **run)
+        purge(file)
+
+        await report(printer, "complete", **{**run, "run_started_at": RUN_START + 3600})
+
+        assert history(printer.id) == [(FILE, "completed")]
+
+    @pytest.mark.asyncio
+    async def test_a_print_that_reappears_without_a_run_id_is_followed(
+        self, make_printer: MakePrinter, report, dispatched, purge, history
+    ) -> None:
+        printer = make_printer(provider=PrinterProvider.BAMBU_LAN)
+        run = {"external_task_id": "0", "run_started_at": RUN_START}
+        _job, file = dispatched(printer)
+        await report(printer, "printing", **run)
+        await report(printer, "standby", **run)
+        purge(file)
+
+        await report(printer, "printing", **run)
+        assert history(printer.id) == [(FILE, "printing")]
+        await report(printer, "complete", **run)
+
+        assert history(printer.id) == [(FILE, "completed")]
+
+    @pytest.mark.asyncio
+    async def test_another_file_finished_unseen_is_recorded(
+        self, make_printer: MakePrinter, report, dispatched, purge, history
+    ) -> None:
+        printer = make_printer(provider=PrinterProvider.OCTOPRINT)
+        _job, file = dispatched(printer)
+        await report(printer, "printing")
+        await report(printer, "complete")
+        purge(file)
+
+        await report(printer, "complete", "other.gcode")
+
+        assert history(printer.id) == [("other.gcode", "completed")]
+
+    @pytest.mark.asyncio
+    async def test_the_same_file_on_another_printer_is_recorded(
+        self, make_printer: MakePrinter, report, dispatched, purge, history
+    ) -> None:
+        printer = make_printer(provider=PrinterProvider.OCTOPRINT)
+        other = make_printer(provider=PrinterProvider.OCTOPRINT)
+        _job, file = dispatched(printer)
+        await report(printer, "printing")
+        await report(printer, "complete")
+        purge(file)
+
+        await report(other, "complete")
+
+        assert history(other.id) == [(FILE, "completed")]
+
+    @pytest.mark.asyncio
+    async def test_a_live_reprint_of_the_same_file_is_followed(
+        self, make_printer: MakePrinter, report, dispatched, purge, history
+    ) -> None:
+        printer = make_printer(provider=PrinterProvider.OCTOPRINT)
+        _job, file = dispatched(printer)
+        await report(printer, "printing")
+        await report(printer, "complete")
+        purge(file)
+
+        await report(printer, "printing")
+
+        assert history(printer.id) == [(FILE, "printing")]
+
+    @pytest.mark.asyncio
+    async def test_a_known_run_reported_live_again_raises_no_error(
+        self, hub: PrinterHub, make_printer: MakePrinter, report, dispatched, purge
+    ) -> None:
+        printer = make_printer()
+        run = {"run_id": "00000A", "run_started_at": RUN_START}
+        _job, file = dispatched(printer)
+        await report(printer, "printing", **run)
+        await report(printer, "complete", **run)
+        purge(file)
+
+        for _ in range(3):
+            await report(printer, "printing", **run)
+
+        assert hub._job_sync_breakers == {}
