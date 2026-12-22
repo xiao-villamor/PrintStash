@@ -8,6 +8,7 @@ Unlisted damage leaves no readable manifest, so such a backup is never offered.
 from __future__ import annotations
 
 import gzip
+import hashlib
 import io
 import json
 import sqlite3
@@ -16,11 +17,14 @@ import tempfile
 import zlib
 from collections.abc import Callable
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from app.db.models import OwnedStorageObject, StorageObjectState
 from app.modules.storage.storage_backend.local import LocalStorageBackend
 from app.modules.storage.storage_ownership import replace_owned_bytes
-from tests.integration._backup_harness import BackupEnv
+
+if TYPE_CHECKING:
+    from tests.integration._backup_harness import BackupEnv
 
 Member = tuple[tarfile.TarInfo, bytes]
 Damage = Callable[[bytes], bytes]
@@ -74,8 +78,8 @@ def _hidden_tar_member(payload: bytes) -> bytes:
     return gzip.compress(gzip.decompress(payload) + b"not declared anywhere")
 
 
-def altered(payload: bytes) -> bytes:
-    """Rewrite a value inside the database; every container check still passes."""
+def _wrong_database(payload: bytes) -> bytes:
+    """Rewrite a value inside the database, which stays a sound SQLite file."""
     members = unpack(payload)
     with tempfile.TemporaryDirectory() as scratch:
         database = Path(scratch) / "db.sqlite3"
@@ -89,6 +93,48 @@ def altered(payload: bytes) -> bytes:
             connection.close()
             members[index] = (info, database.read_bytes())
     return pack(members)
+
+
+def _with_manifest(members: list[Member], manifest: dict) -> bytes:
+    return pack(
+        [
+            (
+                info,
+                json.dumps(manifest).encode() if info.name == "manifest.json" else body,
+            )
+            for info, body in members
+        ]
+    )
+
+
+def declaring_database(payload: bytes, declared: object) -> bytes:
+    """The same archive with another statement about its database."""
+    return _with_manifest(
+        unpack(payload), manifest_of(payload) | {"database": declared}
+    )
+
+
+def undeclared_database(payload: bytes) -> bytes:
+    """What 0.17.1 wrote: a version 3 manifest that says nothing of its database."""
+    manifest = manifest_of(payload)
+    del manifest["database"]
+    return _with_manifest(unpack(payload), manifest)
+
+
+def broken_telemetry(payload: bytes) -> bytes:
+    """Declare a telemetry ledger the archive does not carry."""
+    manifest = manifest_of(payload) | {"analytics_telemetry": {}}
+    return _with_manifest(unpack(payload), manifest)
+
+
+def altered(payload: bytes) -> bytes:
+    """Another intact archive: only a receipt can tell it from the original."""
+    changed = _wrong_database(payload)
+    database = next(body for info, body in unpack(changed) if info.name == "db.sqlite3")
+    return declaring_database(
+        changed,
+        {"size": len(database), "sha256": hashlib.sha256(database).hexdigest()},
+    )
 
 
 def _first_blob(members: list[Member]) -> int:
@@ -178,6 +224,7 @@ MEMBER_DAMAGE: dict[str, Damage] = {
     "missing-member": _missing_member,
     "wrong-size": _wrong_size,
     "wrong-hash": _wrong_hash,
+    "wrong-database": _wrong_database,
 }
 
 LISTED_DAMAGE = CONTAINER_DAMAGE | MEMBER_DAMAGE
@@ -193,6 +240,12 @@ UNLISTED_DAMAGE: dict[str, Damage] = {
 }
 
 DAMAGE = LISTED_DAMAGE | UNLISTED_DAMAGE
+
+
+CONTRADICTED_DATABASE: dict[str, Damage] = {
+    "replaced-database": _wrong_database,
+    "malformed-declaration": lambda payload: declaring_database(payload, "intact"),
+}
 
 
 def own_damaged_copy(env: BackupEnv, archive: Path, payload: bytes) -> None:

@@ -8,7 +8,7 @@ import os
 import sqlite3
 import tarfile
 import tempfile
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from pathlib import Path
 from typing import Iterator
 
@@ -78,7 +78,7 @@ def _database_snapshot_size() -> int:
 
 
 def _validate_sqlite_snapshot(path: Path) -> None:
-    with sqlite3.connect(path) as connection:
+    with closing(sqlite3.connect(path)) as connection:
         result = connection.execute("PRAGMA integrity_check").fetchone()
     if result != ("ok",):
         raise RuntimeError("sqlite_snapshot_integrity_check_failed")
@@ -119,8 +119,8 @@ def _sqlite_snapshot_file() -> Iterator[Path]:
             yield snapshot_path
             return
         with (
-            sqlite3.connect(db_path, timeout=30) as source,
-            sqlite3.connect(snapshot_path, timeout=30) as destination,
+            closing(sqlite3.connect(db_path, timeout=30)) as source,
+            closing(sqlite3.connect(snapshot_path, timeout=30)) as destination,
         ):
             source.execute("PRAGMA query_only=ON")
             source.backup(destination)
@@ -248,7 +248,19 @@ def _add_file_to_tar(tar: tarfile.TarFile, key: str, arcname: str) -> int:
 
 
 def _validate_created_archive_payload(archive_path: Path) -> None:
-    """Prove the completed archive contains the exact v2 manifest bytes."""
+    """Prove a new archive, which must also declare its database."""
+    manifest = _validate_archive_payload(archive_path)
+    if "database" not in manifest:
+        raise RuntimeError("backup_manifest_invalid")
+
+
+def _validate_archive_payload(archive_path: Path) -> dict:
+    """Prove an archive carries the bytes its manifest declares, and return it.
+
+    Another release may have written it, and those before the database
+    declaration made none. Members are judged in archive order, because going
+    back to an earlier one decompresses the archive again.
+    """
     with tarfile.open(archive_path, mode="r:gz") as archive:
         manifests = archive.getmembers()
         manifest_members = [
@@ -267,9 +279,9 @@ def _validate_created_archive_payload(archive_path: Path) -> None:
             or manifest.get("version") != _contracts_module.MANIFEST_VERSION
         ):
             raise RuntimeError("backup_manifest_invalid")
-        from app.modules.backups.backup.archive_format import _verify_telemetry_member
-
-        _verify_telemetry_member(archive, manifest)
+        if "database" in manifest:
+            _validate_declared_database(archive, manifest)
+        _archive_format_module._verify_telemetry_member(archive, manifest)
         entries = manifest.get("files")
         if not isinstance(entries, list):
             raise RuntimeError("backup_manifest_invalid")
@@ -301,6 +313,19 @@ def _validate_created_archive_payload(archive_path: Path) -> None:
                 digest.update(chunk)
             if digest.hexdigest() != expected_sha256:
                 raise RuntimeError("backup_blob_hash_changed")
+    return manifest
+
+
+def _validate_declared_database(archive: tarfile.TarFile, manifest: dict) -> None:
+    declared = _archive_format_module._database_evidence(manifest)
+    if declared is None:
+        raise RuntimeError("backup_manifest_invalid")
+    source = archive.extractfile("db.sqlite3")
+    if (
+        source is None
+        or _archive_format_module._sha256_stream(source) != declared.sha256
+    ):
+        raise RuntimeError("backup_database_changed")
 
 
 def _dispose_session_engine() -> None:
@@ -336,8 +361,8 @@ def _restore_database_from_path(source_path: Path) -> None:
                 source.dispose()
             return
         with (
-            sqlite3.connect(source_path, timeout=30) as source,
-            sqlite3.connect(db_path, timeout=30) as destination,
+            closing(sqlite3.connect(source_path, timeout=30)) as source,
+            closing(sqlite3.connect(db_path, timeout=30)) as destination,
         ):
             source.execute("PRAGMA query_only=ON")
             source.backup(destination)

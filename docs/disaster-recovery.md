@@ -72,6 +72,11 @@ another copy, or create a new backup. An archive that cannot be read answers 503
 `backup_source_unavailable`: check the disk or mount and verify again. The Vault
 audit reports each damaged copy and goes on to the next one.
 
+New backups also record the size and digest of the database inside the archive. A
+copy moved to another installation has no receipt there, and this is what detects
+a replaced database. Backups from earlier releases lack that record and stay
+valid, so keep their original receipt when you can.
+
 For a failed destination, **Retry** reads a live surviving owned copy, verifies
 its exact digest, and sends that same archive to the original saved target. It
 does not build a fresh backup or substitute a cached restore download. Edited,

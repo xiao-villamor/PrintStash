@@ -42,6 +42,7 @@ from app.modules.identity.auth import create_access_token, hash_password
 from app.modules.storage.storage_backend.runtime import get_backend
 from app.modules.storage.storage_ownership import replace_owned_bytes
 from tests.factories import store_owned_bytes as _store_owned_bytes
+from tests.integration._backup_damage import undeclared_database
 
 # Kept here as part of the file-based backup harness API used by router tests.
 store_owned_bytes = _store_owned_bytes
@@ -240,7 +241,7 @@ def archive_from_revision(env: BackupEnv, backup: BackupMeta, revision: str) -> 
             session,
             storage_local.LocalStorageBackend(),
             str(archive),
-            output.getvalue(),
+            undeclared_database(output.getvalue()),
             object_kind="backup",
         )
         session.commit()

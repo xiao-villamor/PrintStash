@@ -157,7 +157,7 @@ def reconcile_backup_publications(
                             body.close()
                         if digest.hexdigest() != row.sha256:
                             raise RuntimeError("backup_publication_digest_mismatch")
-                        _snapshot_module._validate_created_archive_payload(candidate)
+                        _snapshot_module._validate_archive_payload(candidate)
                     finally:
                         candidate.unlink(missing_ok=True)
                     confirm_kwargs: dict[str, str] = {
@@ -229,7 +229,7 @@ def reconcile_backup_publications(
                         committed.etag = info.etag
                         committed.version_id = info.version_id
                         destination.download_owned(committed, candidate)
-                        _snapshot_module._validate_created_archive_payload(candidate)
+                        _snapshot_module._validate_archive_payload(candidate)
                     finally:
                         candidate.unlink(missing_ok=True)
                     receipt = CreationReceipt(

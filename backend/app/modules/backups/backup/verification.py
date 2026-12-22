@@ -5,7 +5,6 @@ from __future__ import annotations
 import gzip
 import hashlib
 import io
-import os
 import shutil
 import tarfile
 import tempfile
@@ -176,15 +175,17 @@ def verify_backup(
                 else:
                     if allocate is not None:
                         allocate(db_member.size)
-                    fd, raw_db = tempfile.mkstemp(prefix=".printstash-verify-db-")
-                    os.close(fd)
-                    db_path = Path(raw_db)
-                    try:
+                    with tempfile.TemporaryDirectory(
+                        prefix=".printstash-verify-db-"
+                    ) as scratch:
+                        db_path = Path(scratch) / "db.sqlite3"
                         stream = tar.extractfile(db_member)
                         if stream is None:
                             raise RuntimeError("backup_member_missing:db.sqlite3")
                         with db_path.open("wb") as destination:
                             shutil.copyfileobj(stream, destination)
+                        if manifest is not None:
+                            findings.extend(_database_findings(db_path, manifest))
                         try:
                             _snapshot_module._validate_sqlite_snapshot(db_path)
                         except Exception:
@@ -194,8 +195,6 @@ def verify_backup(
                                     "member": "db.sqlite3",
                                 }
                             )
-                    finally:
-                        db_path.unlink(missing_ok=True)
             if manifest is not None:
                 structure = _archive_format_module._manifest_structure(manifest)
                 findings.extend(
@@ -259,6 +258,26 @@ def verify_backup(
                 },
             )
     return result
+
+
+def _database_findings(path: Path, manifest: dict) -> list[dict[str, str | int]]:
+    """Compare the extracted database with what its manifest declares."""
+    declared = _archive_format_module._database_evidence(manifest)
+    if declared is None:
+        return []
+    size = path.stat().st_size
+    if size != declared.size:
+        return [
+            {
+                "code": "backup_member_size_mismatch",
+                "member": "db.sqlite3",
+                "expected_size": declared.size,
+                "actual_size": size,
+            }
+        ]
+    if _archive_format_module._sha256_path(path) != declared.sha256:
+        return [{"code": "backup_member_hash_mismatch", "member": "db.sqlite3"}]
+    return []
 
 
 def _member_findings(
