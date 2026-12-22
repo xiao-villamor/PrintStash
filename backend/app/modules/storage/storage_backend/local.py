@@ -46,6 +46,7 @@ logger = get_logger(__name__)
 # link(2) cannot place the staged file, but a copy can: the destination is on
 # another mount, the filesystem has no hard links, or the inode is at its limit.
 _LINK_UNAVAILABLE = LINK_UNAVAILABLE_ERRNOS
+_CREATE_PREFIX = ".printstash-create-"
 
 
 def _stage_stream(src: BinaryIO, out: BinaryIO) -> tuple[int, str]:
@@ -713,7 +714,7 @@ class LocalStorageBackend(StorageBackend):
         if pinned is None:
             return None
         root_fd, parent_fd, dest_name, root, role = pinned
-        temp_name = f".printstash-create-{uuid.uuid4().hex}"
+        temp_name = f"{_CREATE_PREFIX}{uuid.uuid4().hex}"
         temp_created = False
         try:
             temp_fd = os.open(
@@ -805,7 +806,7 @@ class LocalStorageBackend(StorageBackend):
         # before publication and therefore intentionally have no vault
         # binding marker.
         dest.parent.mkdir(parents=True, exist_ok=True)
-        fd, temp_name = tempfile.mkstemp(prefix=".printstash-create-", dir=dest.parent)
+        fd, temp_name = tempfile.mkstemp(prefix=_CREATE_PREFIX, dir=dest.parent)
         temp = Path(temp_name)
         try:
             with os.fdopen(fd, "wb") as out:
@@ -860,6 +861,15 @@ class LocalStorageBackend(StorageBackend):
                 logger.warning(
                     "storage create temp cleanup failed", extra={"path": str(temp)}
                 )
+
+    def discard_interrupted_creates(self, key: str) -> None:
+        dest = Path(key)
+        self._assert_root_binding_for(dest)
+        partial = list(dest.parent.glob(f"{_CREATE_PREFIX}*"))
+        for temp in partial:
+            temp.unlink(missing_ok=True)
+        if partial:
+            fsync_directory(dest.parent)
 
     def move_in(
         self, src: Path, dest_key: str, *, expected_sha256: str | None = None

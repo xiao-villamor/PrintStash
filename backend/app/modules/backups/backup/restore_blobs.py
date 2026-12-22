@@ -311,6 +311,8 @@ def _apply_staged_blobs(
         for blob in blobs:
             intent = journal_state.intents.get(blob.key) if journal_state else None
             published = journal_state.published.get(blob.key) if journal_state else None
+            if intent is not None and published is None:
+                backend.discard_interrupted_creates(blob.key)
             if backend.exists(blob.key):
                 receipt = _adopt_restored_blob(blob, published)
                 assert intent is not None
