@@ -862,6 +862,12 @@ class TestRuntimeImageBackup(unittest.TestCase):
             params={"source_ref": meta["source_ref"]},
         )
         self.assertEqual(restored.status_code, 200, restored.text)
+        signed_in = api.post(
+            "/api/v1/auth/login",
+            json={"username": "image-owner", "password": "ImageContractPassword123"},
+        )
+        self.assertEqual(signed_in.status_code, 200, signed_in.text)
+        api.headers["Authorization"] = f"Bearer {signed_in.json()['access_token']}"
         downloaded = api.get(f"/api/v1/files/{file_id}/download")
         self.assertEqual(downloaded.status_code, 200, downloaded.text)
         self.assertEqual(downloaded.content, payload)

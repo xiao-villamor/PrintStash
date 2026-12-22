@@ -11,7 +11,9 @@ the check, while type errors and tool failures still do.
 Each case runs the real command and the real ty in a throwaway project.
 """
 
+import importlib
 import json
+import re
 import subprocess
 import sys
 import venv
@@ -36,6 +38,8 @@ WARNING = "warns.py:5:12: warning[redundant-cast]"
 
 @pytest.fixture
 def project(tmp_path: Path) -> Path:
+    tmp_path /= "project"
+    tmp_path.mkdir()
     (tmp_path / "pyproject.toml").write_text(
         '[project]\nname = "sample"\nversion = "0"\nrequires-python = ">=3.14"\n'
     )
@@ -232,6 +236,88 @@ class TestRequiredSelection:
         assert f"error[{rule}]" in result.stdout
         assert WARNING in result.stdout
 
+    @pytest.mark.parametrize(
+        ("source", "rule"),
+        [
+            pytest.param(
+                """\
+async def ready() -> None: ...
+
+
+async def send() -> None:
+    ready()
+""",
+                "unused-coroutine",
+                id="discarded-coroutine",
+            ),
+            pytest.param(
+                """\
+from pydantic import BaseModel
+
+
+class Job(BaseModel):
+    copies: int
+
+
+Job(copies=1, copy=2)
+""",
+                "pydantic-discarded-extra-argument",
+                id="ignored-argument",
+            ),
+        ],
+    )
+    def test_blocks_on_code_that_silently_does_nothing(self, project, source, rule):
+        (project / "silent.py").write_text(source)
+        _register(project, "silent.py")
+
+        result = _check(project, "--required")
+
+        assert result.returncode == 1, result.stdout + result.stderr
+        assert f"error[{rule}]" in result.stdout
+
+    def test_accepts_the_sound_forms(self, project):
+        (project / "sound.py").write_text(
+            """\
+from pydantic import BaseModel
+
+
+class Job(BaseModel):
+    copies: int
+
+
+async def ready() -> None: ...
+
+
+async def send() -> Job:
+    await ready()
+    return Job(copies=1)
+"""
+        )
+        _register(project, "sound.py")
+
+        result = _check(project, "--required")
+
+        assert result.returncode == 0, result.stdout + result.stderr
+
+    @pytest.mark.parametrize(
+        ("rule", "message"),
+        [
+            pytest.param("no-such-rule", "Unknown rule `no-such-rule`", id="unknown"),
+            pytest.param(
+                "unused-awaitable",
+                "ty no longer calls a rule 'unused-awaitable'",
+                id="renamed",
+            ),
+        ],
+    )
+    def test_refuses_a_rule_the_installed_ty_lacks(self, monkeypatch, rule, message):
+        """ty itself only warns, and would go on without checking the rule."""
+        monkeypatch.syspath_prepend(str(SCRIPT.parent))
+        check_ty = importlib.import_module("check_ty")
+
+        with pytest.raises(check_ty.SelectionError, match=re.escape(message)):
+            check_ty.require_rules((rule,))
+
     def test_reports_warnings_without_blocking(self, project):
         (project / "warns.py").write_text(WARNS)
         _register(project, "warns.py")
@@ -292,12 +378,67 @@ class TestRequiredSelection:
     def test_blocks_when_ty_rejects_its_configuration(self, project):
         _register(project, "valid.py")
         with (project / "pyproject.toml").open("a") as settings:
-            settings.write('[tool.ty.rules]\nredundant-cast = "unsupported"\n')
+            settings.write('[tool.ty.environment]\npython-version = "unsupported"\n')
 
         result = _check(project, "--required")
 
         assert result.returncode == 2, result.stdout + result.stderr
         assert "ty failed" in result.stderr
+
+    @pytest.mark.parametrize(
+        ("file", "settings", "message"),
+        [
+            pytest.param(
+                "pyproject.toml",
+                '[tool.ty.rules]\ninvalid-assignment = "ignore"\n',
+                "pyproject.toml uses tool.ty.rules",
+                id="rules",
+            ),
+            pytest.param(
+                "pyproject.toml",
+                '[[tool.ty.overrides]]\ninclude = ["invalid.py"]\n'
+                '[tool.ty.overrides.rules]\nall = "ignore"\n',
+                "pyproject.toml uses tool.ty.overrides",
+                id="overrides",
+            ),
+            pytest.param(
+                "pyproject.toml",
+                '[tool.ty.analysis]\nreplace-imports-with-any = ["**"]\n',
+                "pyproject.toml uses tool.ty.analysis",
+                id="analysis",
+            ),
+            pytest.param(
+                "pyproject.toml",
+                '[tool.ty]\nbaseline = "ty-baseline.json"\n',
+                "pyproject.toml uses tool.ty.baseline",
+                id="baseline",
+            ),
+            pytest.param(
+                "ty.toml",
+                '[rules]\ninvalid-assignment = "ignore"\n',
+                "ty.toml is not supported",
+                id="own-file",
+            ),
+            pytest.param(
+                "../ty.toml",
+                '[rules]\ninvalid-assignment = "ignore"\n',
+                "ty.toml is not supported",
+                id="parent-folder",
+            ),
+        ],
+    )
+    def test_refuses_a_configuration_that_silences_errors(
+        self, project, file, settings, message
+    ):
+        """Each of these can turn the type error in the selection green."""
+        _register(project, "invalid.py")
+        with (project / file).open("a") as configuration:
+            configuration.write(settings)
+
+        result = _check(project, "--required")
+
+        assert result.returncode == 2, result.stdout + result.stderr
+        assert message in result.stderr
 
     def test_blocks_when_ty_is_not_installed(self, project):
         _register(project, "valid.py")

@@ -13,9 +13,14 @@ import pytest
 from sqlalchemy import func
 from sqlmodel import select
 
-from app.db.models import Model
+from app.core.config import _overlay
+from app.db.models import Model, StorageDeleteIntent
+from app.modules.backups.backup import targets
+from app.modules.backups.gc_planner import run_scheduled_gc
 from app.modules.storage.storage_backend.runtime import get_backend, init_backend
 from tests.e2e._jobs import create_backup, settle
+from tests.factories import build_blocked_backup_deletion
+from tests.fakes.versioned_s3 import versioned_s3
 
 _STL = b"""solid audit_fixture
 facet normal 0 0 1
@@ -341,3 +346,64 @@ class TestScheduledVaultAudit:
         e2e_db.expire_all()
         assert e2e_db.get(VaultAuditPolicy, "full").last_success_at is not None
         assert e2e_db.get(CapacityReservation, f"audit:{run_id}") is None
+
+
+class TestBlockedBackupDeletion:
+    @pytest.mark.asyncio
+    async def test_an_administrator_retries_a_deletion_an_earlier_release_stopped(
+        self, api, tmp_path, e2e_db
+    ):
+        headers = await _setup_and_login(api, tmp_path)
+        with versioned_s3() as store:
+            _overlay.update(
+                {
+                    "backup_s3_bucket": "bucket",
+                    "backup_s3_endpoint_url": store.endpoint,
+                    "backup_s3_region": "us-east-1",
+                    "backup_s3_access_key": "test-access",
+                    "backup_s3_secret_key": "test-secret",
+                }
+            )
+            target = targets._get_backup_s3_target()
+            assert target is not None
+            intent = build_blocked_backup_deletion(
+                e2e_db, provider_ref=target.provider_ref, version_id="old"
+            )
+            locator = f"bucket/{intent.key}"
+            store.put(locator, "old", b"old!")
+            store.put(locator, "new", b"new!")
+
+            started = await api.post(
+                "/api/v1/maintenance/audits", json={"mode": "quick"}, headers=headers
+            )
+            assert started.status_code == 202, started.text
+            settle()
+            audited = await api.get(
+                f"/api/v1/maintenance/audits/{started.json()['id']}", headers=headers
+            )
+            [finding] = [
+                item
+                for item in audited.json()["findings"]
+                if item["code"] == "backup_deletion_blocked"
+            ]
+            assert store.requests == []
+
+            repair = f"/api/v1/maintenance/findings/{finding['id']}/repair"
+            store.denied = True
+            waiting = await api.post(repair, headers=headers)
+            assert waiting.status_code == 503, waiting.text
+            assert waiting.json()["detail"] == "backup_deletion_pending"
+
+            store.denied = False
+            e2e_db.expire_all()
+            row = e2e_db.get(StorageDeleteIntent, intent.id)
+            row.next_attempt_at = None
+            e2e_db.add(row)
+            e2e_db.commit()
+            run_scheduled_gc()
+
+            repaired = await api.post(repair, headers=headers)
+            assert repaired.status_code == 200, repaired.text
+            assert repaired.json()["state"] == "resolved"
+            assert store.objects == {locator: {"new": b"new!"}}
+            assert store.markers == []

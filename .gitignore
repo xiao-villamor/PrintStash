@@ -101,6 +101,7 @@ skills-lock.json
 frontend/test-results/
 frontend/playwright-report/
 frontend/tests/e2e-real/.data/
+frontend/tests/e2e-real/.installations-web/
 frontend/tests/e2e-real/.storage-data/
 frontend/tests/e2e-real/.delivery-data/
 frontend/tests/e2e-real/.mcp-oauth/
@@ -130,6 +131,8 @@ screenshots/gif-frames/
 !/docs/adr/0003-print-dispatch.md
 !/docs/adr/0004-printer-observations.md
 !/docs/adr/0005-backup-manifests.md
+!/docs/adr/0006-live-connection-access.md
+!/docs/adr/0007-restored-access.md
 !/docs/agents/
 !/docs/agents/domain.md
 !/docs/agents/issue-tracker.md

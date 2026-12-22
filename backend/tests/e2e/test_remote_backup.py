@@ -25,6 +25,7 @@ from app.modules.storage.storage_providers import (
     split_provider_config,
 )
 from tests.containers import S3_ACCESS_KEY, S3_SECRET_KEY, openssh_endpoint, s3_endpoint
+from tests.e2e._backup_helpers import sign_in
 from tests.e2e._jobs import completed_job, create_backup
 from tests.fixtures.storage_presets import real_preset_configuration
 from tests.paths import FIXTURES_DIR
@@ -211,6 +212,7 @@ class TestRemoteBackup:
         )
 
         assert restored.status_code == 200, restored.text
+        headers = await sign_in(api)
         recovered = await api.get(f"/api/v1/files/{file_id}/download", headers=headers)
         assert recovered.status_code == 200, recovered.text
         assert recovered.content == FIXTURE.read_bytes()

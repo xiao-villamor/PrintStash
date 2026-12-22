@@ -3,6 +3,7 @@ import { expect, test } from "../helpers";
 
 import {
   openModelPage,
+  signInAfterRestore,
   backupFromAccepted,
   clickModelAction,
   completedJob,
@@ -296,6 +297,7 @@ test.describe("remote-only backup recovery", () => {
       .getByRole("button", { name: "Restore", exact: true })
       .click();
     expect((await restored).status()).toBe(200);
+    await signInAfterRestore(page);
 
     const detail = await (await page.request.get(`/api/v1/models/${model.id}`)).json();
     const download = await page.request.get(`/api/v1/files/${detail.files[0].id}/download`);

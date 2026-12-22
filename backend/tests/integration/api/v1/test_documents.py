@@ -268,6 +268,21 @@ class TestCreateDocument:
         assert response.status_code == 404, response.text
         assert response.json()["detail"] == "collection_not_found"
 
+    def test_reports_a_trashed_collection_as_not_found(
+        self, client: TestClient, db_session: Session, admin_headers: dict[str, str]
+    ) -> None:
+        collection = build_collection(db_session, "Discarded", trashed=True)
+
+        response = client.post(
+            "/api/v1/documents",
+            json={"name": "Guide", "collection_id": collection.id, "body": "x"},
+            headers=admin_headers,
+        )
+
+        assert response.status_code == 404, response.text
+        assert response.json()["detail"] == "collection_not_found"
+        assert db_session.exec(select(Document)).all() == []
+
     def test_requires_edit_on_the_collection(
         self, client: TestClient, db_session: Session
     ) -> None:

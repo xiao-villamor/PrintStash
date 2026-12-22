@@ -265,6 +265,12 @@ class TestRestoredEditingIdentity:
         old_version = previous.json()["edit_version"]
 
         restore.restore_backup(backup.id)
+        signed_in = client.post(
+            "/api/v1/auth/login",
+            json={"username": "backup-admin", "password": "Password123"},
+        )
+        assert signed_in.status_code == 200, signed_in.text
+        headers = {"Authorization": f"Bearer {signed_in.json()['access_token']}"}
         current = client.request(
             method, path, headers=headers, json={"name": "Restored history"}
         )

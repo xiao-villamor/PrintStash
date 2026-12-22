@@ -12,6 +12,7 @@ from sqlmodel import Session, col
 from app.core.time import ensure_utc, utcnow
 from app.db.models import User, WebSocketTicket
 from app.db.session import get_session_factory
+from app.modules.identity.auth import SessionIdentity, resolve_session
 
 TTL_SECONDS = 30
 EVENTS_SCOPE = "events"
@@ -42,7 +43,7 @@ def issue(session: Session, user: User, scope: str) -> str:
     return ticket
 
 
-def consume(ticket: str, scope: str) -> int | None:
+def consume(ticket: str, scope: str) -> SessionIdentity | None:
     # Delete before validation so even a wrong-scope presentation burns the
     # ticket. Concurrent consumers cannot both receive the same row.
     with get_session_factory().scoped_session() as session:
@@ -63,10 +64,8 @@ def consume(ticket: str, scope: str) -> int | None:
             or ensure_utc(entry.expires_at) <= utcnow()
         ):
             return None
-        user = session.get(User, entry.user_id)
-        if user is None or user.auth_version != entry.auth_version:
-            return None
-        return entry.user_id
+        identity = SessionIdentity(entry.user_id, entry.auth_version)
+        return identity if resolve_session(session, identity) is not None else None
 
 
 def printer_scope(printer_id: int) -> str:

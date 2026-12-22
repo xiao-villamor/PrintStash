@@ -236,7 +236,7 @@ for published builds. Anything marked beta here remains beta.
 - Metadata export is intentionally metadata-only. It does not include raw
   STL/3MF/G-code blobs, secrets, API keys, or printer credentials.
 - Full backup/restore is available separately for moving or recovering an
-  install.
+  install. The new install must use the same storage location as the old one.
 - Full backups include the database and PrintStash-managed primary/thumbnail
   objects. Files referenced through a Library source remain at their external
   paths and must be backed up separately by the operator.

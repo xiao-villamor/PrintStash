@@ -18,6 +18,7 @@ import app.modules.backups.backup.catalogue as _catalogue_module
 import app.modules.backups.backup.contracts as _contracts_module
 import app.modules.backups.backup.downloads as _downloads_module
 import app.modules.backups.backup.recovery as _recovery_module
+import app.modules.backups.backup.restore_access as _restore_access_module
 import app.modules.backups.backup.restore_blobs as _restore_blobs_module
 import app.modules.backups.backup.restore_journal as _restore_journal_module
 import app.modules.backups.backup.restore_meters as _restore_meters_module
@@ -33,7 +34,6 @@ from app.db.models import (
     JobKind,
     JobState,
     StagingLease,
-    User,
 )
 from app.db.session import get_session_factory
 from app.modules.administration import audit
@@ -82,17 +82,11 @@ def restore_backup(backup_id: str, *, source_ref: str | None = None) -> dict:
     # before trusting the id — a foreign-key violation here must not turn a
     # successful restore into a failure.
     with get_session_factory().session() as session:
-        safe_actor_id = (
-            restoring_actor_id
-            if restoring_actor_id is not None
-            and session.get(User, restoring_actor_id) is not None
-            else None
-        )
         audit.record(
             session,
             action="restore.complete",
             resource_type="backup",
-            actor_id=safe_actor_id,
+            actor_id=_restore_access_module.known_actor(session, restoring_actor_id),
             ip=restoring_ip,
             diff={"backup_id": backup_id, "restored_files": restored_files},
         )
@@ -406,6 +400,7 @@ def _restore(backup_id: str, *, source_ref: str | None) -> int:
                         )
                         _restore_meters_module.pause_restored_meters(database_path)
                         _restore_queue_module.hold_restored_queue(database_path)
+                        _restore_access_module.close_restored_access(database_path)
                         # Commit an active marker into the staged DB, then
                         # fsync the sidecar swap intent before touching the live
                         # database. The marker is the cross-store PONR proof.

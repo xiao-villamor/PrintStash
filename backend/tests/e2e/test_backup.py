@@ -21,6 +21,7 @@ from app.core.telemetry_sampling import TelemetryInterval
 from app.db.models import File
 from app.modules.work.jobs import jobs
 from tests.e2e._backup_helpers import setup_and_login as _setup_and_login
+from tests.e2e._backup_helpers import sign_in
 from tests.e2e._jobs import completed_job, create_backup
 from tests.e2e._jobs import settle as settle_jobs
 from tests.paths import FIXTURES_DIR
@@ -160,6 +161,7 @@ class TestBackupRestore:
         )
 
         assert restored.status_code == 200, restored.text
+        headers = await sign_in(api)
         recovered = await api.get(f"/api/v1/models/{model['id']}", headers=headers)
         assert recovered.status_code == 200, recovered.text
         assert recovered.json()["name"] == "Recoverable Benchy"
@@ -185,6 +187,7 @@ class TestBackupRestore:
             f"/api/v1/backups/{backup['backup_id']}/restore", headers=headers
         )
         assert restored.status_code == 200, restored.text
+        headers = await sign_in(api)
 
         selected = await api.post(
             f"/api/v1/ingest/archive/{inspection['result']['archive_id']}/select",
@@ -233,6 +236,7 @@ class TestBackupRestore:
             f"/api/v1/backups/{backup['backup_id']}/restore", headers=headers
         )
         assert restored.status_code == 200, restored.text
+        headers = await sign_in(api)
         downloaded = await api.get(f"/api/v1/files/{file_id}/download", headers=headers)
         assert downloaded.status_code == 200, downloaded.text
         assert downloaded.content == original
@@ -281,6 +285,7 @@ class TestBackupRestore:
             f"/api/v1/backups/{backup_id}/restore", headers=headers
         )
         assert restored.status_code == 200, restored.text
+        headers = await sign_in(api)
         assert restored.json()["restored_files"] >= 1
 
         back = await api.get(f"/api/v1/models/{model_id}", headers=headers)
@@ -320,6 +325,7 @@ class TestBackupRestore:
             f"/api/v1/backups/{created['backup_id']}/restore", headers=headers
         )
         assert restored.status_code == 200, restored.text
+        headers = await sign_in(api)
 
         again = await create_backup(api, headers)
 

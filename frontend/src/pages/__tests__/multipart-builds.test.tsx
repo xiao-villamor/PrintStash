@@ -104,7 +104,8 @@ describe("Multipart manufacturing", () => {
     expect(screen.getByRole("button", { name: "Correct result" })).toBeDisabled();
   });
 
-  it("confirms a reviewed result against its new base", async () => {
+  it("confirms a reviewed result against its new base over plain HTTP", async () => {
+    vi.stubGlobal("crypto", { getRandomValues: crypto.getRandomValues.bind(crypto) });
     const app = renderBuild(aBuild({ parts: [aBuildPart({ attempts: [aBuildAttempt()] })] }));
     fireEvent.change(await screen.findByLabelText("Confirmed usable"), { target: { value: "3" } });
     app.route({
@@ -136,7 +137,7 @@ describe("Multipart manufacturing", () => {
     expect(JSON.parse(app.requestsWithMethod("POST")[0].body)).toMatchObject({
       version: 1,
       valid_units: 3,
-      idempotency_key: expect.any(String),
+      idempotency_key: expect.stringMatching(/^[a-f0-9]{32}$/),
     });
   });
 
@@ -357,6 +358,32 @@ describe("Multipart manufacturing", () => {
       }),
     );
     expect(await screen.findByLabelText("Confirmed usable")).toHaveValue(4);
+  });
+  it("confirms the suggested count over plain HTTP", async () => {
+    vi.stubGlobal("crypto", { getRandomValues: crypto.getRandomValues.bind(crypto) });
+    const attempt = aBuildAttempt({ state: "completed", suggested_valid_units: 4 });
+    const app = renderBuild(aBuild({ parts: [aBuildPart({ attempts: [attempt] })] }), {
+      "POST /api/v1/multipart-builds/1/attempts/1/confirm": json(
+        aBuild({
+          version: 1,
+          parts: [
+            aBuildPart({
+              valid_units: 4,
+              missing_units: 0,
+              attempts: [{ ...attempt, valid_units: 4, version: 1 }],
+            }),
+          ],
+        }),
+      ),
+    });
+
+    await userEvent.click(await screen.findByRole("button", { name: "Confirm result" }));
+
+    expect(await screen.findByRole("button", { name: "Correct result" })).toBeVisible();
+    expect(JSON.parse(app.requestsWithMethod("POST")[0].body)).toMatchObject({
+      valid_units: 4,
+      idempotency_key: expect.stringMatching(/^[a-f0-9]{32}$/),
+    });
   });
   it("confirms a partial result through the versioned API", async () => {
     const updated: MultipartBuild = aBuild({

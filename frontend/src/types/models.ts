@@ -1166,7 +1166,7 @@ export interface TagCreate {
   name: string;
 }
 
-export interface CollectionRead {
+export interface CollectionRead extends EditingBase {
   id: number;
   name: string;
   slug: string;
@@ -1178,6 +1178,11 @@ export interface CollectionRead {
   /** False lets a folder view skip the readme request entirely. */
   has_readme: boolean;
   has_custom_cover?: boolean;
+}
+
+/** A Collection's description, with the version of the Collection it was read at. */
+export interface CollectionReadmeRead extends EditingBase {
+  readme: string | null;
 }
 
 export type CollectionCover =

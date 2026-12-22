@@ -2172,6 +2172,9 @@ class TestListBackupsSafety:
             def fetchone(self) -> tuple[str]:
                 return ("corrupt",)
 
+            def close(self) -> None:
+                return None
+
         monkeypatch.setattr(
             backup_snapshot.sqlite3, "connect", lambda _path: _Connection()
         )

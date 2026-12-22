@@ -8,6 +8,9 @@ import json
 import re
 import secrets
 import time
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from typing import Any
 from urllib.parse import urlsplit
 
 import httpx
@@ -23,15 +26,19 @@ from mcp.server.auth.provider import (
 )
 from mcp.shared.auth import OAuthClientInformationFull, OAuthToken
 from pydantic import AnyUrl, BaseModel, ValidationError
-from sqlalchemy import delete
-from sqlmodel import Session
+from sqlalchemy import Text, delete, insert, type_coerce
+from sqlmodel import Session, col, select
 from starlette.concurrency import run_in_threadpool
 
+from app.core.logging import get_logger
+from app.core.secrets import decrypt_secret
 from app.core.url_safety import UnsafeUrlError, pinned_transport, resolve_public_target
 from app.db.models import McpOAuthKind as Kind
 from app.db.models import McpOAuthRecord, User
 from app.db.session import get_session_factory
 from app.modules.identity.auth import verify_access_token
+
+logger = get_logger(__name__)
 
 READ_SCOPE = "printstash:read"
 UPLOAD_SCOPE = "printstash:upload"
@@ -129,6 +136,123 @@ def _active_user(session: Session, sub: str | None, version: int) -> User | None
     ):
         return user
     return None
+
+
+@dataclass(frozen=True)
+class GrantToken:
+    """One stored token of a grant, with its payload decrypted."""
+
+    key: str
+    kind: Kind
+    payload: dict[str, Any]
+    expires_at: int | None
+
+
+LiveGrants = Mapping[str, Sequence[GrantToken]]
+
+
+@dataclass(frozen=True)
+class Survivors:
+    kept: int
+    revoked: int
+
+
+def _grant_generation(kind: Kind, payload: dict[str, Any]) -> int:
+    holder = payload["claims"] if kind is Kind.ACCESS else payload
+    return holder["auth_version"]
+
+
+def live_grants(session: Session) -> LiveGrants:
+    """The tokens of every grant that can still be used, by grant."""
+    grants: dict[str, list[GrantToken]] = {}
+    for key, kind, grant_id, expires_at, stored in session.exec(
+        select(
+            McpOAuthRecord.key,
+            McpOAuthRecord.kind,
+            McpOAuthRecord.grant_id,
+            McpOAuthRecord.expires_at,
+            type_coerce(col(McpOAuthRecord.payload), Text),
+        ).where(
+            col(McpOAuthRecord.kind).in_((Kind.ACCESS, Kind.REFRESH)),
+            col(McpOAuthRecord.expires_at) > int(time.time()),
+            col(McpOAuthRecord.grant_id).is_not(None),
+        )
+    ):
+        payload = _readable(stored)
+        if payload is None:
+            continue
+        generation = _grant_generation(kind, payload)
+        if _active_user(session, payload["subject"], generation) is not None:
+            grants.setdefault(grant_id, []).append(
+                GrantToken(key, kind, payload, expires_at)
+            )
+    return grants
+
+
+def _readable(stored: str) -> dict[str, Any] | None:
+    """The payload, or nothing when the key that encrypted it is gone.
+
+    Nobody can use such a token, and a lost key is a reason to restore.
+    """
+    try:
+        payload = decrypt_secret(stored)
+    except ValueError:
+        logger.warning("an MCP token cannot be decrypted and will not be kept")
+        return None
+    assert payload is not None
+    return json.loads(payload)
+
+
+def drop_pending_authorizations(session: Session) -> int:
+    """Forget consents and codes that no client has exchanged yet."""
+    return session.exec(
+        delete(McpOAuthRecord).where(
+            col(McpOAuthRecord.kind).in_((Kind.CONSENT, Kind.CODE))
+        )
+    ).rowcount
+
+
+def carry_over_grants(
+    session: Session, replaced: LiveGrants, generation: int
+) -> Survivors:
+    """Swap restored tokens for the current ones of each grant still in use.
+
+    Tokens rotate, so a restored one has usually been spent and the client holds
+    a newer one. The grant identity is what both databases share. The current
+    tokens move to ``generation``, the one its accounts now have.
+    """
+    known = {
+        grant_id
+        for grant_id in session.exec(select(McpOAuthRecord.grant_id).distinct())
+        if grant_id is not None
+    }
+    session.exec(
+        delete(McpOAuthRecord).where(
+            col(McpOAuthRecord.kind).in_((Kind.ACCESS, Kind.REFRESH))
+        )
+    )
+    kept = known & replaced.keys()
+    rows = [
+        {
+            "key": token.key,
+            "kind": token.kind,
+            "payload": json.dumps(_moved_to(token, generation)),
+            "expires_at": token.expires_at,
+            "grant_id": grant_id,
+        }
+        for grant_id in sorted(kept)
+        for token in replaced[grant_id]
+    ]
+    if rows:
+        session.execute(insert(McpOAuthRecord), rows)
+    return Survivors(kept=len(kept), revoked=len(known) - len(kept))
+
+
+def _moved_to(token: GrantToken, generation: int) -> dict[str, Any]:
+    if token.kind is Kind.ACCESS:
+        claims = {**token.payload["claims"], "auth_version": generation}
+        return {**token.payload, "claims": claims}
+    return {**token.payload, "auth_version": generation}
 
 
 def _redirect_is_valid(uri: str) -> bool:

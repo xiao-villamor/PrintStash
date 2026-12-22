@@ -20,6 +20,7 @@ from app.core.time import utcnow
 from app.db.models import PrinterStatus, PrintJob, PrintJobState, SystemConfig
 from app.modules.backups.backup.creation import create_backup
 from app.modules.printing.jobs import wake_dispatch
+from tests.e2e._backup_helpers import sign_in
 from tests.e2e._jobs import settle
 from tests.factories import (
     a_stored_gcode_artifact,
@@ -96,8 +97,10 @@ async def _post(api, headers, path: str, payload: dict, status: int = 201) -> di
     return response.json()
 
 
-async def _restore(api, headers, backup_id: str) -> None:
+async def _restore(api, headers, backup_id: str) -> dict[str, str]:
+    """The headers of the operator, who has to sign in again after a restore."""
     await _post(api, headers, f"/api/v1/backups/{backup_id}/restore", {}, 200)
+    return await sign_in(api, "e2e-admin")
 
 
 def _try_to_dispatch(session: Session) -> None:
@@ -177,7 +180,7 @@ class TestRestoredQueue:
             state.sim.reset_file()
         farm.commands.clear()
 
-        await _restore(api, superuser_headers, backup.id)
+        superuser_headers = await _restore(api, superuser_headers, backup.id)
         _try_to_dispatch(e2e_db)
 
         assert farm.commands == []
@@ -226,7 +229,7 @@ class TestRestoredQueue:
         )
         backup = create_backup()
 
-        await _restore(api, superuser_headers, backup.id)
+        superuser_headers = await _restore(api, superuser_headers, backup.id)
         await _choose_the_roll_again(api, superuser_headers, job["id"])
         _try_to_dispatch(e2e_db)
 
@@ -265,7 +268,7 @@ class TestRestoredQueue:
         e2e_db.commit()
         backup = create_backup()
 
-        await _restore(api, superuser_headers, backup.id)
+        superuser_headers = await _restore(api, superuser_headers, backup.id)
         _try_to_dispatch(e2e_db)
         retry = await api.post(
             f"/api/v1/fleet/queue/{job['id']}/retry", headers=superuser_headers

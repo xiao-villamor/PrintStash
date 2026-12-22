@@ -41,6 +41,17 @@ describe("getErrorMessage", () => {
   });
 
   it.each([
+    ["backup_member_missing", /not a valid PrintStash backup/i],
+    ["backup_member_size_mismatch", /not a valid PrintStash backup/i],
+    ["backup_member_hash_mismatch", /not a valid PrintStash backup/i],
+    ["backup_telemetry_invalid", /not a valid PrintStash backup/i],
+    ["backup_restore_key_outside_storage", /same storage location/i],
+    ["backup_storage_namespace_mismatch", /same storage location/i],
+  ] as const)("explains why a backup was refused with %s", (code, reason) => {
+    expect(userMessage(new ApiError(409, code, ""))).toMatch(reason);
+  });
+
+  it.each([
     ["url_target_not_public", /download the file and attach it/i],
     ["staging_expired", /capture the source again/i],
     ["provider_auth_failed", /reconnect the provider in settings/i],

@@ -6,6 +6,7 @@
  */
 import { test, expect } from "./helpers";
 import { collapseNavigationSidebar, ingestModelFixture, modelCard, openModelPage } from "./util";
+import type { PrinterRead, PrintJobRead } from "@/types";
 
 // Fleet (0.11.0): a real, live Moonraker emulator (backend/tests/fakes/
 // mock_printer.py, booted standalone by playwright.real.config.ts's webServer
@@ -271,6 +272,65 @@ test.describe("Klipper printer dashboard", () => {
       await expect(page.getByText("115%", { exact: true })).toHaveCount(0);
     } finally {
       if (printerPath) expect((await page.request.delete(`/api/v1${printerPath}`)).ok()).toBe(true);
+    }
+  });
+
+  test("adds one job when the queue confirmation is lost", async ({ page }) => {
+    const stamp = Date.now();
+    const printerName = `e2e-lost-${stamp}`;
+    const modelName = `e2e-lost-model-${stamp}`;
+    await ingestModelFixture(page, modelName, "gcode");
+    const registered = await page.request.post("/api/v1/printers", {
+      data: {
+        name: printerName,
+        provider: "moonraker",
+        moonraker_url: `http://127.0.0.1:${MOCK_PRINTER_PORT}`,
+      },
+    });
+    expect(registered.status()).toBe(201);
+    const printer: PrinterRead = await registered.json();
+    const queued = async (): Promise<PrintJobRead[]> => {
+      const jobs: PrintJobRead[] = await (await page.request.get("/api/v1/fleet/queue")).json();
+      return jobs.filter((job) => job.printer_id === printer.id);
+    };
+    try {
+      const routing = await page.request.patch(`/api/v1/fleet/printers/${printer.id}/routing`, {
+        data: { drain_mode: true },
+      });
+      expect(routing.ok()).toBe(true);
+      await page.goto(`/printers/${printer.id}`);
+      await collapseNavigationSidebar(page);
+      await page
+        .getByRole("region", { name: "Current job" })
+        .getByRole("button", { name: "Add to queue" })
+        .click();
+      const addJob = page.getByRole("dialog", { name: "Add to queue" });
+      await addJob.getByRole("button", { name: "Revision" }).click();
+      const picker = page.getByRole("dialog", { name: "Revision", exact: true });
+      await picker.getByRole("button", { name: modelName }).click();
+      await picker.getByRole("button", { name: /Revision 1/ }).click();
+      await addJob.getByText("Allow material or nozzle mismatch", { exact: true }).click();
+      await page.route(
+        "**/api/v1/fleet/queue",
+        async (route) => {
+          const response = await route.fetch();
+          expect(response.status()).toBe(201);
+          await route.abort("failed");
+        },
+        { times: 1 },
+      );
+
+      await addJob.getByRole("button", { name: "Add to queue" }).click();
+      await expect(addJob.getByRole("alert")).toBeVisible();
+      expect(await queued()).toHaveLength(1);
+      await addJob.getByRole("button", { name: "Add to queue" }).click();
+
+      await expect(addJob).toHaveCount(0);
+      expect(await queued()).toHaveLength(1);
+    } finally {
+      for (const job of await queued())
+        expect((await page.request.delete(`/api/v1/fleet/queue/${job.id}`)).ok()).toBe(true);
+      expect((await page.request.delete(`/api/v1/printers/${printer.id}`)).ok()).toBe(true);
     }
   });
 });

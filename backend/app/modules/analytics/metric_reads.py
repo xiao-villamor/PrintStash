@@ -13,6 +13,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from sqlmodel import Session, col
 
+from app.db import integer_range
 from app.db.models import AnalyticsFactKind, CollectionRole, File, Model, User
 from app.modules.analytics.metric_catalog import (
     METRICS,
@@ -76,6 +77,14 @@ class MetricFilters:
             and self.start_at.astimezone(UTC) >= self.end_at.astimezone(UTC)
         ):
             raise ValueError("Period start must precede its end")
+        for reference in (
+            self.printer_id,
+            self.collection_id,
+            self.model_id,
+            self.spool_filament_id,
+        ):
+            if reference is not None and not integer_range.fits(reference):
+                raise ValueError("Filter ids must fit a 64-bit integer")
 
 
 @dataclass(frozen=True)

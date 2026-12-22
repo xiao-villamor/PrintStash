@@ -6,7 +6,8 @@ from unittest.mock import AsyncMock
 
 import pytest
 from printstash_core.printers.models import ProviderError
-from sqlmodel import Session, create_engine, select
+from sqlalchemy.exc import OperationalError
+from sqlmodel import Session, create_engine, delete, select
 
 from alembic import command
 from app.core.time import utcnow
@@ -57,6 +58,33 @@ class TestAuthorizeUpload:
             dispatch_leases.authorize_upload(artifact.id, other.id, managed=False)
 
         assert raised.value.code == "revision_unavailable"
+
+
+class TestLockRevision:
+    @pytest.mark.postgres
+    def test_a_purge_waits_for_the_job_that_locked_the_revision(self):
+        url = fresh_postgres_database("lock_revision")
+        run_migrations(url)
+        engine = create_engine(
+            normalize_database_url(url),
+            connect_args={"options": "-c lock_timeout=500"},
+        )
+        try:
+            with Session(engine) as sender, Session(engine) as purge:
+                artifact = a_gcode_artifact(sender, "Contended plate")
+                file_id, model_id = artifact.id, artifact.model_id
+                sender.commit()
+
+                assert dispatch_leases.lock_revision(sender, file_id, model_id)
+
+                with pytest.raises(OperationalError, match="lock timeout"):
+                    purge.exec(delete(File).where(File.id == file_id))
+                purge.rollback()
+                build_print_job(sender, sender.get_one(File, file_id))
+                sender.commit()
+                assert sender.exec(select(PrintJob.file_id)).all() == [file_id]
+        finally:
+            engine.dispose()
 
 
 class TestBeginStart:
