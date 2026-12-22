@@ -34,7 +34,7 @@ def api(app: FastAPI, monkeypatch: pytest.MonkeyPatch) -> TestClient:
 
 @pytest.mark.parametrize("address", MALFORMED)
 class TestMalformedAddress:
-    def test_saving_it_is_refused_and_stores_nothing(
+    def test_a_refused_save_stores_nothing(
         self, api: TestClient, auth_headers, db_session, address: str
     ) -> None:
         refused = api.put(
@@ -69,7 +69,7 @@ class TestMalformedAddress:
             "transport",
         )
 
-    def test_one_already_stored_can_be_read_and_corrected(
+    def test_one_already_stored_can_be_corrected(
         self, api: TestClient, auth_headers, db_session, address: str
     ) -> None:
         build_system_config(
