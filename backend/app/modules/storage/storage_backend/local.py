@@ -9,7 +9,7 @@ import stat as stat_module
 import tempfile
 import uuid
 from pathlib import Path
-from typing import BinaryIO, Callable, Iterator
+from typing import BinaryIO, Callable, Collection, Iterator
 
 from printstash_core.files import (
     LINK_UNAVAILABLE_ERRNOS,
@@ -862,14 +862,14 @@ class LocalStorageBackend(StorageBackend):
                     "storage create temp cleanup failed", extra={"path": str(temp)}
                 )
 
-    def discard_interrupted_creates(self, key: str) -> None:
-        dest = Path(key)
-        self._assert_root_binding_for(dest)
-        partial = list(dest.parent.glob(f"{_CREATE_PREFIX}*"))
-        for temp in partial:
-            temp.unlink(missing_ok=True)
-        if partial:
-            fsync_directory(dest.parent)
+    def discard_interrupted_creates(self, keys: Collection[str]) -> None:
+        for folder in {Path(key).parent for key in keys}:
+            self._assert_root_binding_for(folder)
+            partial = list(folder.glob(f"{_CREATE_PREFIX}*"))
+            for temp in partial:
+                temp.unlink(missing_ok=True)
+            if partial:
+                fsync_directory(folder)
 
     def move_in(
         self, src: Path, dest_key: str, *, expected_sha256: str | None = None

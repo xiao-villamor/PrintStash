@@ -17,12 +17,16 @@ logger = get_logger(__name__)
 
 def _stage_restore_archive(
     archive_path: Path, staging_dir: Path
-) -> tuple[Path, list[_contracts_module._StagedBlob]]:
-    """Extract a validated database and blobs into private staging files."""
+) -> tuple[Path, list[_contracts_module._StagedBlob], Path | None]:
+    """Extract a validated database, blobs and ledger into private staging files.
+
+    The ledger is ``None`` when the archive has none.
+    """
     from app.modules.analytics.telemetry_archive import ARTIFACT, validate_ledger
 
     database_path = staging_dir / "db.sqlite3"
     staged_blobs: list[_contracts_module._StagedBlob] = []
+    ledger: Path | None = None
     with tarfile.open(archive_path, mode="r:gz") as tar:
         manifest, manifest_entries, telemetry = (
             _archive_format_module._read_restore_archive(tar)
@@ -89,4 +93,4 @@ def _stage_restore_archive(
                     namespace=get_backend().namespace_for(key),
                 )
             )
-    return database_path, staged_blobs
+    return database_path, staged_blobs, ledger

@@ -24,13 +24,6 @@ def _started_journals() -> list[Path]:
     ]
 
 
-def _discard_unstarted_journals() -> None:
-    """Remove journals whose restore died before announcing anything."""
-    for path in settings.backup_dir.glob(".restore-*.journal"):
-        if _restore_journal_module._journal_never_started(path):
-            _restore_journal_module._remove_restore_journal(path)
-
-
 def _discard_dead_staging() -> None:
     """Remove the private copies of the library that a dead restore left.
 
@@ -58,7 +51,7 @@ def inspect_restore_recovery() -> bool:
     """
     _discard_dead_staging()
     try:
-        _discard_unstarted_journals()
+        _restore_journal_module._discard_unstarted_journals(settings.backup_dir)
         journals = _started_journals()
     except OSError:
         # An unreadable backup directory cannot prove that no restore journal

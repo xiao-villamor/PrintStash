@@ -505,7 +505,7 @@ class TestArchiveContract:
         assert result.findings == []
         assert (result.valid, result.app_compatible) == (True, True)
         assert read_archive_manifest(archive) == draft.manifest
-        _database_path, blobs = _stage_restore_archive(archive, staging)
+        _database_path, blobs, _ledger = _stage_restore_archive(archive, staging)
         assert [blob.key for blob in blobs] == [e["key"] for e in draft.entries]
 
     @pytest.mark.parametrize("deviate", ACCEPTED)

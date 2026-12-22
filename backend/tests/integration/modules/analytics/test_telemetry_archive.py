@@ -89,9 +89,9 @@ class TestTelemetryArchive:
         assert not archive.exists()
 
     def test_does_not_create_a_database_when_restoring_an_absent_ledger(
-        self, archive_database, tmp_path
+        self, archive_database
     ):
-        restore_ledger(tmp_path / "missing.jsonl")
+        restore_ledger(None)
 
         assert not archive_database.exists()
 

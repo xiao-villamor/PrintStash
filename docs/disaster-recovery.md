@@ -200,6 +200,14 @@ curl -X POST \
   "http://localhost:8000/api/v1/backups/<backup-id>/restore?source_ref=<opaque-source-ref>"
 ```
 
+   If PrintStash stops during a restore, start it again and repeat this step
+   with the same backup. A restore writes each step to a record in the backup
+   folder before it takes it, so that folder needs storage that honours
+   `fsync`. If a power cut can lose a confirmed write, as with some network
+   shares and disk caches, PrintStash can start as if the restore had never
+   begun, with the library partly restored. In that case, restore the backup
+   again before you use the library.
+
 7. Restart the full stack, then sign in with a password from the backup.
 8. Run the smoke checks from [UPGRADE.md](../UPGRADE.md).
 9. Review accounts, roles and API keys before you let other people in.

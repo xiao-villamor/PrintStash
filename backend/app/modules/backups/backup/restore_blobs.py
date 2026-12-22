@@ -283,6 +283,11 @@ def _apply_staged_blobs(
         if not _stored_blob_matches(blob):
             raise RestoreConflictError("restore_destination_changed")
 
+    if journal_state is not None:
+        backend.discard_interrupted_creates(
+            journal_state.intents.keys() - journal_state.published.keys()
+        )
+
     # Complete collision preflight before recording adoption intent. This
     # keeps a later conflicting key from leaving partial restore evidence.
     for blob in matching_existing:
@@ -312,8 +317,6 @@ def _apply_staged_blobs(
         for blob in blobs:
             intent = journal_state.intents.get(blob.key) if journal_state else None
             published = journal_state.published.get(blob.key) if journal_state else None
-            if intent is not None and published is None:
-                backend.discard_interrupted_creates(blob.key)
             if backend.exists(blob.key):
                 receipt = _adopt_restored_blob(blob, published)
                 assert intent is not None

@@ -84,7 +84,7 @@
 - **3D viewer.** If you close or replace the preview while a screenshot is being encoded, PrintStash now discards the old image.
 - **Preview G-code** no longer shows an old toolpath when you switch Revisions and quickly return. A change to processing settings also cancels pending work before the viewer reloads.
 - Restoring a backup no longer starts prints that may already have finished. Queued jobs come back on hold until an operator chooses **Release**, and an upload the backup caught halfway asks for its outcome. [The restored print queue](docs/disaster-recovery.md#the-restored-print-queue-is-held)
-- If PrintStash stops while a restore is writing its recovery record, or the disk fills up at that moment, the restore can now be retried. Previously the installation stayed in restore maintenance and refused every retry.
+- If PrintStash stops while a restore is writing its recovery record, or the disk fills up at that moment, you can now retry the restore. If it had not changed anything yet, you can also restore another backup. Previously the installation stayed in restore maintenance and refused every retry. A recovery record with damaged contents still needs manual attention.
 - PrintStash now removes the temporary copy of the library that an interrupted restore left in the backup folder when it starts again.
 - Retrying an interrupted restore now removes the partial file the first attempt left in the library folder.
 - The audit log now records a restore as complete when only its recovery record was left to remove.

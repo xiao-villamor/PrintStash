@@ -23,6 +23,8 @@ from app.runtime.maintenance import RestoreConflictError
 
 logger = get_logger(__name__)
 
+_TAIL_BLOCK = 4096
+
 
 def _journal_has_mutation_evidence(
     state: _contracts_module._RestoreJournalState,
@@ -82,16 +84,49 @@ def _journal_never_started(path: Path) -> bool:
     return not _finished_records(path.read_bytes())
 
 
+def _discard_unstarted_journals(directory: Path) -> None:
+    """Remove journals whose restore stopped before announcing anything.
+
+    Only for a caller that knows no other restore is running: the first process of
+    an installation as it starts, or the restore that holds the fence.
+    """
+    for path in directory.glob(".restore-*.journal"):
+        if _journal_never_started(path):
+            _remove_restore_journal(path)
+
+
+def _last_line(fd: int) -> bytes:
+    """The end of a journal, back to a newline, so any unfinished record is whole.
+
+    A restore appends twice per file, so an append must not read what the others
+    wrote. After a finished record this is only its newline.
+    """
+    end = os.fstat(fd).st_size
+    line = os.pread(fd, 1, max(end - 1, 0))
+    if line == b"\n":
+        return line
+    start = max(end - 1, 0)
+    while start and b"\n" not in line:
+        size = min(_TAIL_BLOCK, start)
+        start -= size
+        line = os.pread(fd, size, start) + line
+    return line
+
+
 def _append_restore_journal(path: Path, event: dict[str, object]) -> None:
-    """Durably append one restore transition before proceeding."""
+    """Durably append one restore transition before proceeding.
+
+    An earlier append may have failed halfway, in this process or a dead one. Its
+    half record is removed first, so no two records ever share a line.
+    """
     path.parent.mkdir(parents=True, exist_ok=True)
     payload = (json.dumps(event, sort_keys=True) + "\n").encode("utf-8")
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+    fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_APPEND, 0o600)
     try:
-        existing = path.read_bytes()
+        existing = _last_line(fd)
         finished = _finished_records(existing)
         if finished != existing:
-            os.ftruncate(fd, len(finished))
+            os.ftruncate(fd, os.fstat(fd).st_size - len(existing) + len(finished))
         if finished and not finished.endswith(b"\n"):
             payload = b"\n" + payload
         written = 0
@@ -427,6 +462,7 @@ def _prepare_restore_journal(
     operation_nonce: str | None = None,
 ) -> _contracts_module._RestoreJournalState:
     operation_nonce = operation_nonce or secrets.token_hex(32)
+    _discard_unstarted_journals(path.parent)
     for other in path.parent.glob(".restore-*.journal"):
         if other != path:
             raise RestoreConflictError("restore_incomplete_other_backup")
@@ -442,7 +478,7 @@ def _prepare_restore_journal(
         "namespaces": sorted({blob.namespace for blob in blobs}),
         "provider_ref": current_provider_ref,
     }
-    if not path.exists() or _journal_never_started(path):
+    if not path.exists():
         _append_restore_journal(path, expected_start)
         return _contracts_module._RestoreJournalState(expected_start, {}, {}, {})
     state = _load_restore_journal(path)

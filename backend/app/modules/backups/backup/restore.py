@@ -230,18 +230,16 @@ def _restore(backup_id: str, *, source_ref: str | None) -> int:
                 dir=settings.backup_dir,
             ) as raw_staging_dir:
                 staging_dir = Path(raw_staging_dir)
-                database_path, staged_blobs = (
+                database_path, staged_blobs, ledger_path = (
                     _restore_staging_module._stage_restore_archive(
                         archive_path, staging_dir
                     )
                 )
                 from app.modules.analytics.telemetry_archive import (
-                    ARTIFACT,
                     require_ledger_destination,
                     restore_ledger,
                 )
 
-                ledger_path = staging_dir / ARTIFACT
                 require_ledger_destination(ledger_path)
                 # Detect replacement/in-place mutation while the archive was
                 # being staged, before any live blob or database mutation.
