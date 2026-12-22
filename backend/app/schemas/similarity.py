@@ -169,3 +169,74 @@ class SimilarityRunRead(BaseModel):
 
 class SimilarityQueryResult(SimilarityCandidatePage):
     run: SimilarityRunRead
+
+
+class SimilarityRunPage(BaseModel):
+    items: list[SimilarityRunRead]
+    next_cursor: int | None
+
+
+class SimilaritySelectionRead(BaseModel):
+    minimum_confidence: float
+    class_overrides: dict[EvidenceClass, float]
+
+
+class SimilaritySettingsRead(SimilaritySelectionRead):
+    enabled: bool
+    fingerprint_on_ingest: bool
+    triangle_cap: int
+    sample_points: int
+    voxel_resolution: Literal[64]
+    max_candidates: int
+    page_size: int
+    schedule_hours: int
+    embeddings_enabled: bool
+
+
+class SimilarityCapabilities(BaseModel):
+    multipart_resolution: bool
+    step: bool
+    local_embeddings: bool
+    text_to_shape: bool
+    embedding_reason: str | None
+
+
+class SimilarityStatusRead(BaseModel):
+    """Installation state. Only an administrator receives ``settings``."""
+
+    enabled: bool
+    embeddings_enabled: bool
+    algorithm_version: str
+    capabilities: SimilarityCapabilities
+    pending_fingerprints: int
+    selection: SimilaritySelectionRead
+    settings: SimilaritySettingsRead | None
+
+
+class SimilaritySelectionPreview(BaseModel):
+    """Reviewable pairs per class. A class without any pair is omitted."""
+
+    total: int
+    by_class: dict[EvidenceClass, int]
+
+
+class SimilarityDecisionResult(BaseModel):
+    decision_id: int
+    resolution_kind: Literal["evidence_only", "multipart"] | None
+    target_id: int | None
+    candidate: SimilarityCandidateDetail
+
+
+class SemanticNeighbor(BaseModel):
+    model: SimilarityModelRef
+    score: float
+    evidence_kind: Literal["semantic"]
+
+
+class SemanticNeighbors(BaseModel):
+    items: list[SemanticNeighbor]
+    evidence_kind: Literal["semantic"]
+    space_id: int
+    index_state: Literal["ready", "empty", "missing_model_vectors"]
+    scanned: int
+    truncated: bool

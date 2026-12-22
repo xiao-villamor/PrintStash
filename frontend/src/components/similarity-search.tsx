@@ -26,7 +26,7 @@ export function SimilaritySearch({ modelId }: { modelId?: number }) {
   const result = useQuery(semanticNeighborsOptions(query));
   if (
     !status.data?.enabled ||
-    status.data.embeddings_enabled === false ||
+    !status.data.embeddings_enabled ||
     !status.data.capabilities.local_embeddings ||
     (modelId === undefined && !status.data.capabilities["text_to_shape"])
   )

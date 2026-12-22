@@ -136,10 +136,7 @@ describe("findModelSimilar", () => {
     const answer = {
       items: [candidate],
       next_cursor: "[1,7]",
-      run: {
-        ...aSimilarityRun({ id: 9, scope: "models", scope_ids: [3], counters: { ready: 1 } }),
-        checkpoint: {},
-      },
+      run: aSimilarityRun({ id: 9, scope: "models", scope_ids: [3], counters: { ready: 1 } }),
     } satisfies SimilarityQueryResult;
     fetchMock.mockResolvedValueOnce(Response.json(answer));
 
@@ -154,7 +151,7 @@ describe("findModelSimilar", () => {
   });
 
   it("reports an empty page while its run is queued", async () => {
-    const run = { ...aSimilarityRun({ scope: "models", scope_ids: [3] }), checkpoint: {} };
+    const run = aSimilarityRun({ scope: "models", scope_ids: [3] });
     fetchMock.mockResolvedValueOnce(Response.json({ items: [], next_cursor: null, run }));
 
     const result = await findModelSimilar(3);

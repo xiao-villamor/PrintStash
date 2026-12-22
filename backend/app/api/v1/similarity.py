@@ -23,9 +23,16 @@ from app.db.session import get_session
 from app.modules.similarity import candidates, configuration, review, runs, service
 from app.modules.similarity.semantic_search import SearchRequest
 from app.schemas.similarity import (
+    SemanticNeighbors,
     SimilarityCandidateDetail,
     SimilarityCandidatePage,
+    SimilarityDecisionResult,
     SimilarityQueryResult,
+    SimilarityRunPage,
+    SimilarityRunRead,
+    SimilaritySelectionPreview,
+    SimilaritySettingsRead,
+    SimilarityStatusRead,
 )
 
 router = APIRouter(tags=["similarity"])
@@ -48,14 +55,18 @@ def _wake() -> None:
     nudge(JobKind.SIMILARITY_ANALYZE)
 
 
-@router.get("/similarity/status")
+@router.get("/similarity/status", response_model=SimilarityStatusRead)
 def similarity_status(
     actor: User = Depends(require_user), session: Session = Depends(get_session)
 ):
     return service.status(session, actor)
 
 
-@router.patch("/similarity/settings", dependencies=[Depends(require_auth)])
+@router.patch(
+    "/similarity/settings",
+    response_model=SimilaritySettingsRead,
+    dependencies=[Depends(require_auth)],
+)
 def similarity_settings(
     payload: dict[str, object],
     actor: User = Depends(require_superuser),
@@ -64,7 +75,11 @@ def similarity_settings(
     return configuration.update_settings(session, actor, payload)
 
 
-@router.post("/similarity/selection-preview", dependencies=[Depends(require_auth)])
+@router.post(
+    "/similarity/selection-preview",
+    response_model=SimilaritySelectionPreview,
+    dependencies=[Depends(require_auth)],
+)
 def preview_selection(
     payload: configuration.CandidateSelection,
     actor: User = Depends(require_user),
@@ -73,7 +88,12 @@ def preview_selection(
     return service.preview_selection(session, actor, payload)
 
 
-@router.post("/similarity/runs", status_code=202, dependencies=[Depends(require_auth)])
+@router.post(
+    "/similarity/runs",
+    status_code=202,
+    response_model=SimilarityRunRead,
+    dependencies=[Depends(require_auth)],
+)
 def start_run(
     payload: RunCreate,
     actor: User = Depends(require_user),
@@ -84,7 +104,7 @@ def start_run(
     return service.project_run(run)
 
 
-@router.get("/similarity/runs")
+@router.get("/similarity/runs", response_model=SimilarityRunPage)
 def list_runs(
     before_id: int | None = Query(None, ge=1, le=2**63 - 1),
     limit: int = Query(50, ge=1, le=100),
@@ -94,7 +114,7 @@ def list_runs(
     return service.list_runs(session, actor, before_id=before_id, limit=limit)
 
 
-@router.get("/similarity/runs/{run_id}")
+@router.get("/similarity/runs/{run_id}", response_model=SimilarityRunRead)
 @allow_scoped_api_key(ApiKeyOperation.READ)
 def read_run(
     run_id: PathId,
@@ -108,7 +128,11 @@ def read_run(
     return service.project_run(run)
 
 
-@router.post("/similarity/runs/{run_id}/cancel", dependencies=[Depends(require_auth)])
+@router.post(
+    "/similarity/runs/{run_id}/cancel",
+    response_model=SimilarityRunRead,
+    dependencies=[Depends(require_auth)],
+)
 def cancel_run(
     run_id: PathId,
     actor: User = Depends(require_user),
@@ -169,6 +193,7 @@ def read_candidate(
 
 @router.post(
     "/similarity/candidates/{candidate_id}/decision",
+    response_model=SimilarityDecisionResult,
     dependencies=[Depends(require_auth)],
 )
 def decide_candidate(
@@ -221,7 +246,11 @@ def query_model(
     return result
 
 
-@router.post("/similarity/search", dependencies=[Depends(require_auth)])
+@router.post(
+    "/similarity/search",
+    response_model=SemanticNeighbors,
+    dependencies=[Depends(require_auth)],
+)
 def search_similar(
     payload: "SearchRequest",
     actor: User = Depends(require_user),

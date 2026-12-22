@@ -33,6 +33,29 @@ REGENERATE_COMMAND = (
 )
 
 
+SIMILARITY_RESPONSES = {
+    ("get", "/similarity/status"): ("200", "SimilarityStatusRead"),
+    ("patch", "/similarity/settings"): ("200", "SimilaritySettingsRead"),
+    ("post", "/similarity/selection-preview"): ("200", "SimilaritySelectionPreview"),
+    ("post", "/similarity/runs"): ("202", "SimilarityRunRead"),
+    ("get", "/similarity/runs"): ("200", "SimilarityRunPage"),
+    ("get", "/similarity/runs/{run_id}"): ("200", "SimilarityRunRead"),
+    ("post", "/similarity/runs/{run_id}/cancel"): ("200", "SimilarityRunRead"),
+    ("get", "/similarity/candidates"): ("200", "SimilarityCandidatePage"),
+    ("get", "/similarity/candidates/{candidate_id}"): (
+        "200",
+        "SimilarityCandidateDetail",
+    ),
+    ("post", "/similarity/candidates/{candidate_id}/decision"): (
+        "200",
+        "SimilarityDecisionResult",
+    ),
+    ("get", "/models/{model_id}/similar"): ("200", "SimilarityCandidatePage"),
+    ("post", "/models/{model_id}/similar/query"): ("200", "SimilarityQueryResult"),
+    ("post", "/similarity/search"): ("200", "SemanticNeighbors"),
+}
+
+
 def _canonical_contract() -> str:
     document = copy.deepcopy(app.openapi())
 
@@ -83,27 +106,29 @@ class TestOpenapi:
         assert response["schema"] == {"$ref": "#/components/schemas/PublicModelRead"}
 
     @pytest.mark.parametrize(
-        "method,path,component",
-        [
-            ("get", "/api/v1/similarity/candidates", "SimilarityCandidatePage"),
-            (
-                "get",
-                "/api/v1/similarity/candidates/{candidate_id}",
-                "SimilarityCandidateDetail",
-            ),
-            ("get", "/api/v1/models/{model_id}/similar", "SimilarityCandidatePage"),
-            (
-                "post",
-                "/api/v1/models/{model_id}/similar/query",
-                "SimilarityQueryResult",
-            ),
-        ],
-        ids=["page", "detail", "model-page", "model-query"],
+        "operation,success",
+        SIMILARITY_RESPONSES.items(),
+        ids=[f"{method}-{path}" for method, path in SIMILARITY_RESPONSES],
     )
-    def test_publishes_candidate_response(
-        self, method: str, path: str, component: str
+    def test_publishes_similarity_response(
+        self, operation: tuple[str, str], success: tuple[str, str]
     ) -> None:
-        operation = app.openapi()["paths"][path][method]
-        response = operation["responses"]["200"]["content"]["application/json"]
+        method, path = operation
+        status, component = success
+        responses = app.openapi()["paths"][f"/api/v1{path}"][method]["responses"]
 
-        assert response["schema"] == {"$ref": f"#/components/schemas/{component}"}
+        assert {code for code in responses if code.startswith("2")} == {status}
+        assert responses[status]["content"]["application/json"]["schema"] == {
+            "$ref": f"#/components/schemas/{component}"
+        }
+
+    def test_registers_every_similarity_response(self) -> None:
+        """A new operation names its schema here instead of publishing `{}`."""
+        published = {
+            (method, path.removeprefix("/api/v1"))
+            for path, operations in app.openapi()["paths"].items()
+            for method, operation in operations.items()
+            if "similarity" in operation.get("tags", [])
+        }
+
+        assert published == set(SIMILARITY_RESPONSES)

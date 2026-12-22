@@ -28,13 +28,17 @@ export function similaritySettings(
 export function similarityStatus(overrides: Partial<SimilarityStatus> = {}): SimilarityStatus {
   return {
     enabled: true,
+    embeddings_enabled: false,
     algorithm_version: "geometry-v2-sh5f4577c4",
     pending_fingerprints: 0,
     capabilities: {
       multipart_resolution: true,
       step: false,
       local_embeddings: false,
+      ["text_to_shape"]: false,
+      embedding_reason: "embedding_not_validated",
     },
+    selection: { minimum_confidence: 0.9, class_overrides: {} },
     settings: similaritySettings(),
     ...overrides,
   };
@@ -46,6 +50,7 @@ export function aSimilarityRun(overrides: Partial<SimilarityRun> = {}): Similari
     scope_ids: [],
     state: "queued",
     phase: "fingerprint",
+    checkpoint: {},
     counters: {},
     failure_code: null,
     created_at: FROZEN_NOW,

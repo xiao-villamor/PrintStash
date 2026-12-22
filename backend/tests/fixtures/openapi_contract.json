@@ -36269,6 +36269,76 @@
         "title": "SearchStatus",
         "type": "object"
       },
+      "SemanticNeighbor": {
+        "properties": {
+          "evidence_kind": {
+            "const": "semantic",
+            "title": "Evidence Kind",
+            "type": "string"
+          },
+          "model": {
+            "$ref": "#/components/schemas/SimilarityModelRef"
+          },
+          "score": {
+            "title": "Score",
+            "type": "number"
+          }
+        },
+        "required": [
+          "model",
+          "score",
+          "evidence_kind"
+        ],
+        "title": "SemanticNeighbor",
+        "type": "object"
+      },
+      "SemanticNeighbors": {
+        "properties": {
+          "evidence_kind": {
+            "const": "semantic",
+            "title": "Evidence Kind",
+            "type": "string"
+          },
+          "index_state": {
+            "enum": [
+              "ready",
+              "empty",
+              "missing_model_vectors"
+            ],
+            "title": "Index State",
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/SemanticNeighbor"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "scanned": {
+            "title": "Scanned",
+            "type": "integer"
+          },
+          "space_id": {
+            "title": "Space Id",
+            "type": "integer"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "items",
+          "evidence_kind",
+          "space_id",
+          "index_state",
+          "scanned",
+          "truncated"
+        ],
+        "title": "SemanticNeighbors",
+        "type": "object"
+      },
       "SendToPrinter": {
         "additionalProperties": false,
         "properties": {
@@ -39033,6 +39103,46 @@
         "title": "SimilarityCandidateRead",
         "type": "object"
       },
+      "SimilarityCapabilities": {
+        "properties": {
+          "embedding_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Embedding Reason"
+          },
+          "local_embeddings": {
+            "title": "Local Embeddings",
+            "type": "boolean"
+          },
+          "multipart_resolution": {
+            "title": "Multipart Resolution",
+            "type": "boolean"
+          },
+          "step": {
+            "title": "Step",
+            "type": "boolean"
+          },
+          "text_to_shape": {
+            "title": "Text To Shape",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "multipart_resolution",
+          "step",
+          "local_embeddings",
+          "text_to_shape",
+          "embedding_reason"
+        ],
+        "title": "SimilarityCapabilities",
+        "type": "object"
+      },
       "SimilarityCheckpoint": {
         "additionalProperties": true,
         "description": "Run progress. Other keys are resume positions, not a stable contract.",
@@ -39131,6 +39241,51 @@
           }
         },
         "title": "SimilarityCounters",
+        "type": "object"
+      },
+      "SimilarityDecisionResult": {
+        "properties": {
+          "candidate": {
+            "$ref": "#/components/schemas/SimilarityCandidateDetail"
+          },
+          "decision_id": {
+            "title": "Decision Id",
+            "type": "integer"
+          },
+          "resolution_kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "evidence_only",
+                  "multipart"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolution Kind"
+          },
+          "target_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Id"
+          }
+        },
+        "required": [
+          "decision_id",
+          "resolution_kind",
+          "target_id",
+          "candidate"
+        ],
+        "title": "SimilarityDecisionResult",
         "type": "object"
       },
       "SimilarityEvidence": {
@@ -39482,6 +39637,34 @@
         "title": "SimilarityQueryResult",
         "type": "object"
       },
+      "SimilarityRunPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/SimilarityRunRead"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "title": "SimilarityRunPage",
+        "type": "object"
+      },
       "SimilarityRunRead": {
         "properties": {
           "actor_id": {
@@ -39639,6 +39822,155 @@
         "title": "SimilarityRunRead",
         "type": "object"
       },
+      "SimilaritySelectionPreview": {
+        "description": "Reviewable pairs per class. A class without any pair is omitted.",
+        "properties": {
+          "by_class": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "propertyNames": {
+              "enum": [
+                "identical_geometry",
+                "rescaled",
+                "mirrored",
+                "rescaled_mirrored",
+                "remeshed",
+                "repaired",
+                "similar_shape",
+                "component_of",
+                "plate_of"
+              ]
+            },
+            "title": "By Class",
+            "type": "object"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total",
+          "by_class"
+        ],
+        "title": "SimilaritySelectionPreview",
+        "type": "object"
+      },
+      "SimilaritySelectionRead": {
+        "properties": {
+          "class_overrides": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "propertyNames": {
+              "enum": [
+                "identical_geometry",
+                "rescaled",
+                "mirrored",
+                "rescaled_mirrored",
+                "remeshed",
+                "repaired",
+                "similar_shape",
+                "component_of",
+                "plate_of"
+              ]
+            },
+            "title": "Class Overrides",
+            "type": "object"
+          },
+          "minimum_confidence": {
+            "title": "Minimum Confidence",
+            "type": "number"
+          }
+        },
+        "required": [
+          "minimum_confidence",
+          "class_overrides"
+        ],
+        "title": "SimilaritySelectionRead",
+        "type": "object"
+      },
+      "SimilaritySettingsRead": {
+        "properties": {
+          "class_overrides": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "propertyNames": {
+              "enum": [
+                "identical_geometry",
+                "rescaled",
+                "mirrored",
+                "rescaled_mirrored",
+                "remeshed",
+                "repaired",
+                "similar_shape",
+                "component_of",
+                "plate_of"
+              ]
+            },
+            "title": "Class Overrides",
+            "type": "object"
+          },
+          "embeddings_enabled": {
+            "title": "Embeddings Enabled",
+            "type": "boolean"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "fingerprint_on_ingest": {
+            "title": "Fingerprint On Ingest",
+            "type": "boolean"
+          },
+          "max_candidates": {
+            "title": "Max Candidates",
+            "type": "integer"
+          },
+          "minimum_confidence": {
+            "title": "Minimum Confidence",
+            "type": "number"
+          },
+          "page_size": {
+            "title": "Page Size",
+            "type": "integer"
+          },
+          "sample_points": {
+            "title": "Sample Points",
+            "type": "integer"
+          },
+          "schedule_hours": {
+            "title": "Schedule Hours",
+            "type": "integer"
+          },
+          "triangle_cap": {
+            "title": "Triangle Cap",
+            "type": "integer"
+          },
+          "voxel_resolution": {
+            "const": 64,
+            "title": "Voxel Resolution",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "minimum_confidence",
+          "class_overrides",
+          "enabled",
+          "fingerprint_on_ingest",
+          "triangle_cap",
+          "sample_points",
+          "voxel_resolution",
+          "max_candidates",
+          "page_size",
+          "schedule_hours",
+          "embeddings_enabled"
+        ],
+        "title": "SimilaritySettingsRead",
+        "type": "object"
+      },
       "SimilaritySource": {
         "properties": {
           "component_index": {
@@ -39703,6 +40035,54 @@
           "watertight"
         ],
         "title": "SimilaritySource",
+        "type": "object"
+      },
+      "SimilarityStatusRead": {
+        "description": "Installation state. Only an administrator receives ``settings``.",
+        "properties": {
+          "algorithm_version": {
+            "title": "Algorithm Version",
+            "type": "string"
+          },
+          "capabilities": {
+            "$ref": "#/components/schemas/SimilarityCapabilities"
+          },
+          "embeddings_enabled": {
+            "title": "Embeddings Enabled",
+            "type": "boolean"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "pending_fingerprints": {
+            "title": "Pending Fingerprints",
+            "type": "integer"
+          },
+          "selection": {
+            "$ref": "#/components/schemas/SimilaritySelectionRead"
+          },
+          "settings": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SimilaritySettingsRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "enabled",
+          "embeddings_enabled",
+          "algorithm_version",
+          "capabilities",
+          "pending_fingerprints",
+          "selection",
+          "settings"
+        ],
+        "title": "SimilarityStatusRead",
         "type": "object"
       },
       "SlicedGeometry": {
@@ -78173,7 +78553,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/SimilarityDecisionResult"
+                }
               }
             },
             "description": "Successful Response"
@@ -78239,7 +78621,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/SimilarityRunPage"
+                }
               }
             },
             "description": "Successful Response"
@@ -78281,7 +78665,9 @@
           "202": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/SimilarityRunRead"
+                }
               }
             },
             "description": "Successful Response"
@@ -78328,7 +78714,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/SimilarityRunRead"
+                }
               }
             },
             "description": "Successful Response"
@@ -78375,7 +78763,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/SimilarityRunRead"
+                }
               }
             },
             "description": "Successful Response"
@@ -78419,7 +78809,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/SemanticNeighbors"
+                }
               }
             },
             "description": "Successful Response"
@@ -78463,7 +78855,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/SimilaritySelectionPreview"
+                }
               }
             },
             "description": "Successful Response"
@@ -78509,7 +78903,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/SimilaritySettingsRead"
+                }
               }
             },
             "description": "Successful Response"
@@ -78543,7 +78939,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/SimilarityStatusRead"
+                }
               }
             },
             "description": "Successful Response"
