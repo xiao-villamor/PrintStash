@@ -16,8 +16,8 @@ from app.db.models import (
     PrintJob,
     PrintJobState,
 )
-from app.modules.printing.fleet import list_queue_page
 from app.modules.printing.fleet_overview import read_overview
+from app.modules.printing.queue_page import list_queue_page
 from tests.factories import (
     build_collection,
     build_file,

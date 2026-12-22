@@ -28,8 +28,10 @@ from app.db.models import (
     StockReason,
     User,
 )
+from app.db.models.printing import ACTIVE_PRINT_STATE_PREDICATE
 from app.db.models.production_attempts import TERMINAL
 from app.db.models.types import DISPATCH_OUTCOME_UNKNOWN as OUTCOME_UNKNOWN
+from app.db.models.types import PROVIDER_JOB_DISAPPEARED
 from app.db.scopes import live
 from app.db.session import get_session_factory
 from app.db.transactions import begin_write
@@ -683,6 +685,39 @@ def hold_bed(job: PrintJob, printer: Printer | None) -> None:
         and printer.operator_release_required
     ):
         job.operator_gate_state = OperatorGateState.PENDING
+
+
+def bed_used_since(session: Session, job: PrintJob) -> bool:
+    """Whether a later managed print already ran where this one did.
+
+    History can end a print months after it vanished. The bed was cleared for the
+    later print, which asks for its own release, so the old one has nothing left
+    to ask. A later job counts only with evidence that it reached the printer.
+    """
+    if job.started_at is None:
+        return False
+    ran = or_(
+        col(PrintJob.state) == PrintJobState.COMPLETED,
+        col(PrintJob.error) == PROVIDER_JOB_DISAPPEARED,
+        col(PrintJob.provider_started_at).is_not(None),
+        col(PrintJob.operator_gate_state) != OperatorGateState.NOT_REQUIRED,
+    )
+    later = (
+        select(PrintJob.id)
+        .where(
+            PrintJob.printer_id == job.printer_id,
+            PrintJob.source == "vault",
+            col(PrintJob.id) != job.id,
+            col(PrintJob.started_at) > job.started_at,
+            live(PrintJob),
+        )
+        .limit(1)
+    )
+    ended = later.where(col(PrintJob.finished_at) > job.started_at, ran)
+    running = later.where(
+        ACTIVE_PRINT_STATE_PREDICATE, PrintJob.state == PrintJobState.STARTED
+    )
+    return any(session.exec(query).first() is not None for query in (ended, running))
 
 
 def release_for_purge(session: Session, scope: ColumnElement[bool]) -> bool:

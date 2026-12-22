@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from dataclasses import dataclass
+from datetime import timedelta
 from functools import partial
 from typing import Any
 
@@ -18,6 +19,7 @@ import pytest
 from printstash_core_testkit.printer_faults import StartReply
 from sqlmodel import Session
 
+from app.core.time import utcnow
 from app.db.models import (
     OperatorGateState,
     Printer,
@@ -25,6 +27,7 @@ from app.db.models import (
     PrintJob,
     PrintJobState,
 )
+from app.db.models.types import PROVIDER_JOB_DISAPPEARED
 from app.modules.printing import history_sync
 from app.modules.printing.printer_hub import PrinterHub
 from app.modules.printing.printer_jobs import dispatch_next
@@ -33,7 +36,7 @@ from app.modules.printing.printer_provider import (
     get_provider_client,
 )
 from app.modules.storage.storage_backend.runtime import get_backend
-from tests.factories import a_gcode_artifact, build_printer
+from tests.factories import a_gcode_artifact, build_print_job, build_printer
 from tests.fakes.mock_printer import MockState, create_app
 from tests.fakes.server import start_server
 
@@ -94,6 +97,40 @@ class Bench:
         self.device.sim.speed = float("inf")
         self.device.status()
         assert self.device.history
+
+    def vanished_print(self, name: str, *, days_ago: int) -> int:
+        """Record a print that vanished long ago, and its end in the history."""
+        printer = self.session.get_one(Printer, self.printer_id)
+        started = utcnow() - timedelta(days=days_ago)
+        ended = started + timedelta(hours=1)
+        added = (started - timedelta(days=1)).replace(tzinfo=None)
+        printer.created_at = min(printer.created_at, added)
+        job = build_print_job(
+            self.session,
+            a_gcode_artifact(self.session, name),
+            printer=printer,
+            state=PrintJobState.FAILED,
+            source="vault",
+            error=PROVIDER_JOB_DISAPPEARED,
+            started_at=started,
+            finished_at=ended,
+        )
+        self.device.history.append(
+            {
+                "job_id": f"{days_ago:06X}",
+                "exists": True,
+                "filename": job.remote_filename,
+                "status": "klippy_shutdown",
+                "start_time": started.timestamp(),
+                "end_time": ended.timestamp(),
+                "print_duration": 3600.0,
+                "total_duration": 3600.0,
+                "filament_used": 1000.0,
+                "metadata": {},
+                "auxiliary_data": [],
+            }
+        )
+        return job.id
 
     async def assert_waits_for_release(self, finished: int, following: int) -> None:
         assert self.job(finished).operator_gate_state is OperatorGateState.PENDING
@@ -221,6 +258,67 @@ class TestBedRelease:
 
         assert bench.job(first).state is PrintJobState.FAILED
         await bench.assert_waits_for_release(first, following)
+
+    async def test_asks_only_for_the_last_of_the_old_prints_history_ends(
+        self, bench, work_engine
+    ):
+        old = [bench.vanished_print(f"Old {days}", days_ago=days) for days in (90, 60)]
+        last = bench.vanished_print("Last plate", days_ago=30)
+
+        history_sync.request_for(bench.printer_id)
+        work_engine.drain()
+        following = await bench.enqueue("Next plate")
+
+        assert [bench.job(job).error for job in (*old, last)] == [None] * 3
+        assert [bench.job(job).operator_gate_state for job in old] == [
+            OperatorGateState.NOT_REQUIRED
+        ] * 2
+        await bench.assert_waits_for_release(last, following)
+
+    async def test_an_old_print_history_ends_does_not_stop_a_queue_that_moved_on(
+        self, bench, work_engine
+    ):
+        old = bench.vanished_print("Old plate", days_ago=90)
+        started = utcnow() - timedelta(days=1)
+        build_print_job(
+            bench.session,
+            a_gcode_artifact(bench.session, "Yesterday"),
+            printer=bench.session.get_one(Printer, bench.printer_id),
+            state=PrintJobState.COMPLETED,
+            source="vault",
+            started_at=started,
+            finished_at=started + timedelta(hours=1),
+            operator_gate_state=OperatorGateState.RELEASED,
+        )
+
+        history_sync.request_for(bench.printer_id)
+        work_engine.drain()
+        following = await bench.enqueue("Next plate")
+
+        assert bench.job(old).error is None
+        assert await _dispatch() == following
+
+    async def test_a_later_job_that_never_printed_does_not_clear_the_bed(
+        self, bench, work_engine
+    ):
+        vanished = bench.vanished_print("Old plate", days_ago=90)
+        started = utcnow() - timedelta(days=1)
+        build_print_job(
+            bench.session,
+            a_gcode_artifact(bench.session, "Never sent"),
+            printer=bench.session.get_one(Printer, bench.printer_id),
+            state=PrintJobState.FAILED,
+            source="vault",
+            error="operator_confirmed_not_printed",
+            started_at=started,
+            finished_at=started,
+        )
+
+        history_sync.request_for(bench.printer_id)
+        work_engine.drain()
+        following = await bench.enqueue("Next plate")
+
+        await bench.assert_waits_for_release(vanished, following)
 
     async def test_waits_after_an_operator_closes_a_stale_print(self, bench):
         first = await bench.enqueue("First plate")

@@ -41,6 +41,7 @@ from app.modules.printing import (
     materials,
     print_spools,
     production_attempts,
+    queue_page,
     spool_consumption_admin,
     spoolman_editing,
 )
@@ -460,7 +461,7 @@ def _queue_rows(session: Session, printer_id: int | None) -> list[PrintJob]:
             live(Model),
             col(Printer.deleted_at).is_(None),
         )
-        .order_by(*fleet.queue_order())
+        .order_by(*queue_page.queue_order())
     )
     if printer_id is not None:
         statement = statement.where(col(PrintJob.printer_id) == printer_id)

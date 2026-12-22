@@ -14,9 +14,14 @@ notice.
 
 from __future__ import annotations
 
+from datetime import timedelta
+
 from sqlmodel import Session
 
-from app.modules.printing import fleet
+from app.core.time import utcnow
+from app.db.models import OperatorGateState, PrintJobState
+from app.modules.printing import queue_page
+from tests.factories import a_gcode_artifact, build_print_job, build_printer
 
 
 class TestListQueuePage:
@@ -24,11 +29,47 @@ class TestListQueuePage:
         self, db_session: Session
     ) -> None:
         # The dangerous degeneration: an empty allow-list read as "no filter".
-        assert fleet.list_queue_page(db_session, visible_printer_ids=set()) == []
+        assert queue_page.list_queue_page(db_session, visible_printer_ids=set()) == []
+
+    def test_offers_every_unreleased_bed_with_the_newest_history(
+        self, db_session: Session
+    ) -> None:
+        artifact = a_gcode_artifact(db_session, "Plate")
+        held, hidden, busy = (build_printer(db_session) for _ in range(3))
+        now = utcnow()
+
+        def finished(printer, minutes_ago: int, **gate) -> int | None:
+            return build_print_job(
+                db_session,
+                artifact,
+                printer=printer,
+                state=PrintJobState.COMPLETED,
+                finished_at=now - timedelta(minutes=minutes_ago),
+                **gate,
+            ).id
+
+        pending = {"operator_gate_state": OperatorGateState.PENDING}
+        newest = [finished(busy, 1, **pending), finished(busy, 2)]
+        finished(busy, 3)
+        waiting = [finished(held, 60, **pending), finished(held, 90, **pending)]
+        finished(hidden, 60, **pending)
+        visible = {held.id, busy.id}
+
+        def page(offset: int) -> list[int | None]:
+            rows = queue_page.list_queue_page(
+                db_session,
+                history_limit=2,
+                history_offset=offset,
+                visible_printer_ids=visible,
+            )
+            return [job.id for job in rows]
+
+        assert page(0) == [*newest, *waiting]
+        assert page(3) == waiting
 
 
 class TestListQueue:
     def test_reports_an_empty_queue_when_nothing_is_queued(
         self, db_session: Session
     ) -> None:
-        assert fleet.list_queue(db_session) == []
+        assert queue_page.list_queue_page(db_session) == []
