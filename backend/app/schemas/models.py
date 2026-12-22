@@ -9,12 +9,14 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from app.core.time import ensure_utc
 from app.db.models import (
+    Collection,
     CollectionRole,
     FailureCategory,
     FileRevisionStatus,
     FileType,
     PrintJobState,
 )
+from app.db.text_bounds import column_length
 from app.modules.media.sliced_archive import SlicedGeometry
 from app.schemas.editing import EditingBase
 from app.schemas.mesh_measurements import VolumeMeasurementRead
@@ -395,7 +397,9 @@ class ModelFilters(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    collection: Optional[str] = Field(default=None, max_length=512)
+    collection: Optional[str] = Field(
+        default=None, max_length=column_length(Collection.path)
+    )
     direct: bool = False
     tag: list[str] = Field(default_factory=list, max_length=64)
     q: Optional[str] = Field(default=None, max_length=512)

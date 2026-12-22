@@ -22351,7 +22351,7 @@
           "collection": {
             "anyOf": [
               {
-                "maxLength": 512,
+                "maxLength": 2048,
                 "type": "string"
               },
               {
@@ -26220,7 +26220,7 @@
           "collection": {
             "anyOf": [
               {
-                "maxLength": 512,
+                "maxLength": 2048,
                 "type": "string"
               },
               {
@@ -35351,7 +35351,7 @@
           "collection": {
             "anyOf": [
               {
-                "maxLength": 512,
+                "maxLength": 2048,
                 "type": "string"
               },
               {
@@ -61927,7 +61927,7 @@
             "schema": {
               "anyOf": [
                 {
-                  "maxLength": 512,
+                  "maxLength": 2048,
                   "type": "string"
                 },
                 {
@@ -69185,7 +69185,7 @@
             "schema": {
               "anyOf": [
                 {
-                  "maxLength": 512,
+                  "maxLength": 2048,
                   "type": "string"
                 },
                 {
@@ -69709,7 +69709,7 @@
             "schema": {
               "anyOf": [
                 {
-                  "maxLength": 512,
+                  "maxLength": 2048,
                   "type": "string"
                 },
                 {
@@ -70279,7 +70279,7 @@
             "schema": {
               "anyOf": [
                 {
-                  "maxLength": 512,
+                  "maxLength": 2048,
                   "type": "string"
                 },
                 {

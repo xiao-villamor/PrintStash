@@ -5,6 +5,8 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field
 
+from app.db.models import Collection
+from app.db.text_bounds import column_length
 from app.schemas.models import (
     ModelBoundingBoxRead,
     ModelFilters,
@@ -94,7 +96,7 @@ class BrowseThumbnailsRead(BaseModel):
 
 
 class CollectionPreviewQuery(BaseModel):
-    collection: str = Field(min_length=1, max_length=2048)
+    collection: str = Field(min_length=1, max_length=column_length(Collection.path))
 
 
 class LibraryPreviewItem(BaseModel):

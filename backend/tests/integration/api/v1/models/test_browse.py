@@ -824,6 +824,37 @@ class TestCollectionPreview:
         assert response.status_code == 200, response.text
         assert [item["id"] for item in response.json()["items"]] == [model.id]
 
+    def test_previews_a_deep_collection_whose_slugs_fit_their_column(
+        self, client, auth_headers, make_collection, make_model
+    ):
+        folder = None
+        for name in "abcde":
+            folder = make_collection(name * 120, parent=folder)
+        model = make_model(collection=folder)
+        assert len(folder.path) > 512
+
+        response = client.get(
+            BROWSE + "/collection-preview",
+            params={"collection": folder.path},
+            headers=auth_headers,
+        )
+
+        assert response.status_code == 200, response.text
+        assert [item["id"] for item in response.json()["items"]] == [model.id]
+
+    @pytest.mark.parametrize("route", ["", "/collection-preview"])
+    def test_reads_every_collection_path_the_library_can_hold(
+        self, client, auth_headers, route
+    ):
+        longest = client.get(
+            BROWSE + route, params={"collection": "p" * 2048}, headers=auth_headers
+        )
+        longer = client.get(
+            BROWSE + route, params={"collection": "p" * 2049}, headers=auth_headers
+        )
+
+        assert (longest.status_code, longer.status_code) == (200, 422)
+
     def test_previews_multipart_without_visible_member_models(
         self,
         client,
