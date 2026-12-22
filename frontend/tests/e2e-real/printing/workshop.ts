@@ -215,23 +215,30 @@ export async function enqueue(
   return added.json();
 }
 
-/** Queue a print and wait until a dispatch pass that began afterwards has decided on it. */
+const instant = (utc: string) => Date.parse(`${utc.replace(/(Z|\+00:00)$/, "")}Z`);
+
+/**
+ * Queue a print and wait for a dispatch pass that began afterwards, so the printer had its
+ * chance to receive it. A pass that finds nothing to start parks the next one for 30 s.
+ */
 export async function enqueueUntilConsidered(
   workshop: Workshop,
   plate: Plate,
 ): Promise<PrintJobRead> {
-  const passes = () =>
-    read<JobStatus[]>(
+  const added = await enqueue(workshop, plate);
+  const considered = async () => {
+    const passes = await read<JobStatus[]>(
       workshop.page,
       "jobs?include_system=true&kind=printing.dispatch&terminal_limit=100",
     );
-  const before = new Set((await passes()).map((pass) => pass.job_id));
-  const added = await enqueue(workshop, plate);
-  await expect
-    .poll(async () =>
-      (await passes()).some((pass) => !before.has(pass.job_id) && pass.state === "completed"),
-    )
-    .toBe(true);
+    return passes.some(
+      ({ state, started_at }) =>
+        state === "completed" &&
+        started_at !== null &&
+        instant(started_at) >= instant(added.created_at),
+    );
+  };
+  await expect.poll(considered, { timeout: 60_000 }).toBe(true);
   return added;
 }
 
