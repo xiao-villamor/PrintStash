@@ -5,6 +5,8 @@
     uv run --locked python scripts/check_ty.py app/modules/printing/dispatch_leases.py
 
 --required reads ty-required.json, reports warnings and fails only on errors.
+A discarded coroutine and an argument Pydantic would silently drop are errors
+there: both leave code that looks right and does nothing.
 The other forms are diagnostics and return the exit status of ty unchanged.
 
 Imports are analyzed for their types, but only selected files report diagnostics.
@@ -13,56 +15,30 @@ entry that selects no Python file before starting it.
 """
 
 import argparse
-import json
 import os
+import subprocess
 import sys
 from pathlib import Path
 
+from type_selection import SelectionError, configured_entries, select
+
 PYRIGHT_CONFIG = Path("pyrightconfig.json")
 REQUIRED_CONFIG = Path("ty-required.json")
-UNSUPPORTED_SETTINGS = ("exclude", "extends", "ignore")
+BLOCKING_WARNINGS = ("unused-coroutine", "pydantic-discarded-extra-argument")
 
 
-class SelectionError(Exception):
-    pass
-
-
-def configured_entries(config: Path) -> list[str]:
-    try:
-        settings = json.loads(config.read_text(encoding="utf-8"))
-    except ValueError as error:
-        raise SelectionError(f"{config}: {error}") from error
-    if not isinstance(settings, dict):
-        raise SelectionError(f"{config} must contain a JSON object")
-    unsupported = [key for key in UNSUPPORTED_SETTINGS if key in settings]
-    if unsupported:
-        raise SelectionError(f"{config} uses {', '.join(unsupported)}")
-    entries = settings.get("include", [])
-    if not isinstance(entries, list) or not all(
-        isinstance(item, str) for item in entries
-    ):
-        raise SelectionError(f"{config} requires an array of paths in include")
-    return entries
-
-
-def select(entries: list[str]) -> list[str]:
-    if not entries:
-        raise SelectionError("the selection is empty")
-    selected: set[str] = set()
-    for entry in entries:
-        path = Path(entry)
-        if not entry or not path.exists():
-            raise SelectionError(f"{entry!r} does not exist")
-        candidates = path.rglob("*") if path.is_dir() else [path]
-        files = {
-            str(file)
-            for file in candidates
-            if file.suffix in {".py", ".pyi"} and file.is_file()
-        }
-        if not files:
-            raise SelectionError(f"{entry!r} contains no Python files")
-        selected |= files
-    return sorted(selected)
+def require_rules(rules: tuple[str, ...]) -> None:
+    """ty only warns about a rule it does not know, and would then check nothing."""
+    for rule in rules:
+        known = subprocess.run(
+            [sys.executable, "-m", "ty", "explain", "rule", rule],
+            capture_output=True,
+            text=True,
+        )
+        if known.returncode:
+            raise SelectionError(known.stderr.strip())
+        if known.stdout.splitlines()[:1] != [f"# {rule}"]:
+            raise SelectionError(f"ty no longer calls a rule {rule!r}")
 
 
 def main() -> None:
@@ -71,7 +47,7 @@ def main() -> None:
     selection.add_argument(
         "--required",
         action="store_true",
-        help=f"check include in {REQUIRED_CONFIG}, failing on errors but not warnings",
+        help=f"check include in {REQUIRED_CONFIG}, failing on errors but not other warnings",
     )
     selection.add_argument(
         "paths",
@@ -82,12 +58,16 @@ def main() -> None:
     config = REQUIRED_CONFIG if arguments.required else PYRIGHT_CONFIG
     try:
         files = select(arguments.paths or configured_entries(config))
+        if arguments.required:
+            require_rules(BLOCKING_WARNINGS)
     except (OSError, SelectionError) as error:
         parser.error(str(error))
     print(f"Selected {len(files)} files", file=sys.stderr, flush=True)
     command = [sys.executable, "-m", "ty", "check", "--output-format", "concise"]
     if arguments.required:
         command.append("--exit-zero-on-warning")
+        for rule in BLOCKING_WARNINGS:
+            command += ["--error", rule]
     os.execv(sys.executable, [*command, "--", *files])
 
 

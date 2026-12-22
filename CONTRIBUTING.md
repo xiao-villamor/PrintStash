@@ -94,7 +94,7 @@ cd backend
 uv run pytest tests -v
 uv run ruff check app/ tests/
 uv run ruff format app/ tests/
-uv run pyright
+uv run --locked python scripts/check_pyright.py
 uv run --locked python scripts/check_ty.py --required
 ```
 
@@ -104,7 +104,19 @@ CI runs Pyright and ty. The ty check covers the modules listed in
 [backend/ty-required.json](backend/ty-required.json), and
 `uv run --locked python scripts/check_ty.py --required` runs the same check
 from `backend/`. Type errors, tool failures, missing paths and an empty list
-fail it. Warnings appear in the output as `warning[rule]` without failing it.
+fail it, and so do a coroutine nobody awaits and an argument Pydantic would
+drop. Other warnings appear in the output as `warning[rule]` without failing it.
+
+`scripts/check_pyright.py` runs Pyright and also fails when Pyright reports a
+problem with its configuration or analyzes fewer files than the configuration
+selects. Pyright alone exits 0 in both cases. For the core package, run
+`.venv/bin/python ../../scripts/check_pyright.py --config pyproject.toml` from
+`backend/packages/printstash-core/`.
+
+A file covered by either check stays covered while it exists. CI compares both
+lists with the commit the change starts from. Register a renamed module under
+its new path, and remove a deleted one. To compare locally after committing, run
+`uv run --locked python scripts/check_type_scope.py --base origin/main`.
 
 To add a module:
 
@@ -114,7 +126,7 @@ To add a module:
    and warning in the module.
 3. Add its path, relative to `backend/`, to `include` in `ty-required.json`.
    A directory also covers Python files added to it later.
-4. Run the `--required` command and `uv run pyright`.
+4. Run the `--required` command and `scripts/check_pyright.py`.
 
 ### Compare backend type checks
 

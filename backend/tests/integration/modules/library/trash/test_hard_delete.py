@@ -37,17 +37,20 @@ from app.db.models import (
     MultipartPart,
     PartGroup,
     PartOption,
+    PrinterDispatchLease,
     PrintJobSpool,
+    PrintJobState,
 )
 from app.modules.derivatives import producers
 from app.modules.library import multipart_models, part_options, trash
-from app.modules.printing import print_spools
+from app.modules.printing import dispatch_leases, print_spools
 from app.schemas.models import PartGroupWrite, PartOptionWrite
 from app.schemas.multipart_models import MultipartPartWrite
 from tests.factories import (
     build_model,
     build_multipart_model,
     build_print_job,
+    build_printer,
     build_stored_file,
     build_user,
     detached_collection,
@@ -78,6 +81,43 @@ class TestHardDeleteFile:
 
         # The attempt goes with its revision, and its plan with the attempt.
         assert db_session.exec(select(PrintJobSpool)).all() == []
+
+    def test_frees_the_printer_its_print_reserved(
+        self, db_session: Session, storage
+    ) -> None:
+        printer = build_printer(db_session)
+        artifact = build_stored_file(
+            db_session, storage, build_model(db_session, "held"), filename="held.gcode"
+        )
+        job = build_print_job(
+            db_session, artifact, printer=printer, state=PrintJobState.PRINTING
+        )
+        assert dispatch_leases.acquire(db_session, printer.id, job.id)
+        db_session.commit()
+
+        trash.hard_delete_file(db_session, artifact)
+        db_session.commit()
+
+        assert db_session.exec(select(PrinterDispatchLease)).all() == []
+
+    def test_refuses_while_a_send_holds_the_printer(
+        self, db_session: Session, storage
+    ) -> None:
+        printer = build_printer(db_session)
+        artifact = build_stored_file(
+            db_session, storage, build_model(db_session, "sent"), filename="sent.gcode"
+        )
+        job = build_print_job(
+            db_session, artifact, printer=printer, state=PrintJobState.UPLOADING
+        )
+        assert dispatch_leases.acquire(db_session, printer.id, job.id)
+        db_session.commit()
+
+        with pytest.raises(trash.PurgeConflictError, match="storage_cleanup_blocked"):
+            trash.hard_delete_file(db_session, artifact)
+        db_session.rollback()
+
+        assert db_session.get_one(PrinterDispatchLease, printer.id).job_id == job.id
 
     def test_clears_the_thumbnail_pointer_of_the_model_it_illustrated(
         self, db_session: Session, storage
