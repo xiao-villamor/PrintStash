@@ -9,8 +9,10 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    field_validator,
     model_validator,
 )
+from pydantic.json_schema import SkipJsonSchema
 
 from app.core.time import ensure_utc
 from app.db.models import (
@@ -206,11 +208,23 @@ class MaintenanceLogRead(BaseModel):
 class MaintenanceLogUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    performed_at: Optional[datetime] = None
-    category: Optional[str] = Field(default=None, min_length=1, max_length=64)
-    note: Optional[str] = Field(default=None, min_length=1, max_length=4096)
+    performed_at: datetime | SkipJsonSchema[None] = None
+    category: (
+        Annotated[str, Field(min_length=1, max_length=64)] | SkipJsonSchema[None]
+    ) = None
+    note: (
+        Annotated[str, Field(min_length=1, max_length=4096)] | SkipJsonSchema[None]
+    ) = None
     counter_value: Optional[float] = None
     counter_unit: Optional[str] = Field(default=None, max_length=32)
+
+    @field_validator("performed_at", "category", "note")
+    @classmethod
+    def always_recorded[T](cls, value: T | None) -> T:
+        """Omit a field to keep it: every record has these three."""
+        if value is None:
+            raise ValueError("maintenance_log_field_required")
+        return value
 
 
 class FleetLoadedSlot(BaseModel):

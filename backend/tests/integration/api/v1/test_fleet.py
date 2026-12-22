@@ -1800,7 +1800,6 @@ class TestPostMaintenanceWindow:
         assert resp.status_code == 404
         assert resp.json()["detail"] == "printer_not_found"
 
-
     @pytest.mark.parametrize(
         ("starts_at", "ends_at", "expected"),
         [
@@ -2008,6 +2007,50 @@ class TestPatchMaintenanceLog:
         )
 
         assert resp.status_code == 422, resp.text
+
+    @pytest.mark.parametrize("field", ["performed_at", "category", "note"])
+    def test_keeps_the_record_when_clearing_is_refused(
+        self,
+        client: TestClient,
+        auth_headers: dict[str, str],
+        db_session: Session,
+        field: str,
+    ) -> None:
+        printer = build_printer(db_session)
+        log = build_printer_maintenance_log(db_session, printer)
+        before = getattr(log, field)
+
+        resp = client.patch(
+            f"/api/v1/fleet/printers/{printer.id}/maintenance-log/{log.id}",
+            headers=auth_headers,
+            json={field: None, "counter_value": 5},
+        )
+
+        assert resp.status_code == 422, resp.text
+        db_session.refresh(log)
+        assert getattr(log, field) == before
+        assert log.counter_value is None
+
+    def test_clears_the_optional_counter(
+        self, client: TestClient, auth_headers: dict[str, str], db_session: Session
+    ) -> None:
+        printer = build_printer(db_session)
+        log = build_printer_maintenance_log(
+            db_session, printer, counter_value=5, counter_unit="h"
+        )
+
+        resp = client.patch(
+            f"/api/v1/fleet/printers/{printer.id}/maintenance-log/{log.id}",
+            headers=auth_headers,
+            json={"counter_value": None, "counter_unit": None},
+        )
+
+        assert resp.status_code == 200, resp.text
+        assert (resp.json()["counter_value"], resp.json()["counter_unit"]) == (
+            None,
+            None,
+        )
+        assert resp.json()["note"] == log.note
 
 
 class TestPrinter:
