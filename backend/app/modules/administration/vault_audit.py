@@ -1152,7 +1152,11 @@ def _source_readable(row: File) -> bool:
 
 
 def _reparse_metadata(session: Session, file_id: int) -> bool:
-    """Queue the metadata derivative again; the Job re-derives it off the request."""
+    """Queue the metadata derivative again; the Job re-derives it off the request.
+
+    The source is read before the lock: a file of an external library reserves staging
+    space through its own session, which would wait for a writer held here.
+    """
     from app.db.models import DerivativeKind
     from app.modules.derivatives import policy, repair
     from app.modules.derivatives.kinds import groups_for
@@ -1160,6 +1164,7 @@ def _reparse_metadata(session: Session, file_id: int) -> bool:
     row = session.get(File, file_id)
     if row is None or row.deleted_at is not None:
         return False
+    readable = _source_readable(row)
     policy.lock(session)
     for group in groups_for(row):
         if DerivativeKind.METADATA in group.kinds:
@@ -1167,7 +1172,7 @@ def _reparse_metadata(session: Session, file_id: int) -> bool:
     if session.exec(select(Metadata).where(Metadata.file_id == file_id)).first():
         # Metadata arrived since the audit looked: nothing is missing any more.
         return True
-    if not _source_readable(row):
+    if not readable:
         return False
     return repair.request(session, row, [DerivativeKind.METADATA])
 
