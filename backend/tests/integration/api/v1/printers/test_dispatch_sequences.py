@@ -8,10 +8,14 @@ whether the printer received a command, independently of the server's receipt.
 from __future__ import annotations
 
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
+from contextvars import copy_context
 from dataclasses import dataclass
 from datetime import timedelta
 from enum import StrEnum, auto
 from functools import partial
+from threading import Event
+from types import SimpleNamespace
 
 import pytest
 from sqlmodel import select
@@ -466,3 +470,137 @@ class TestDispatchSequences:
 
         assert len(attempts) == commands.count("start")
         assert len(set(attempts)) == len(attempts)
+
+
+@pytest.fixture
+def printer_boundary(monkeypatch):
+    """A Bambu printer that says it is ready and does what the test scripts."""
+    script = SimpleNamespace(upload=[], start=[], commands=[])
+
+    async def status(_provider):
+        return {"result": {"status": {"print_stats": {"state": "ready"}}}}
+
+    async def receive(command, steps):
+        script.commands.append(command)
+        if steps:
+            await asyncio.to_thread(steps.pop(0))
+        return {}
+
+    monkeypatch.setattr(BambuLanProvider, "query_status", status)
+    monkeypatch.setattr(
+        BambuLanProvider, "upload", lambda *_: receive("upload", script.upload)
+    )
+    monkeypatch.setattr(
+        BambuLanProvider, "start", lambda *_: receive("start", script.start)
+    )
+    return script
+
+
+def _fleet_post(client, headers, path, payload=None):
+    response = client.post(
+        f"/api/v1/fleet/queue{path}", headers=headers, json=payload or {}
+    )
+    assert response.status_code in (200, 201), response.text
+    return response.json()
+
+
+def _lease_holders():
+    with get_session_factory().scoped_session() as session:
+        return session.exec(select(PrinterDispatchLease.job_id)).all()
+
+
+@pytest.mark.usefixtures("threaded_hub_db")
+class TestAdmittedStart:
+    """Once a start is admitted the printer may be printing, whatever else happens."""
+
+    def test_closing_the_job_by_hand_does_not_free_its_printer(
+        self, target, client, auth_headers, app, printer_boundary
+    ):
+        printer, artifact = target
+        job = _fleet_post(
+            client,
+            auth_headers,
+            "",
+            {"file_id": artifact.id, "printer_id": printer.id, "strategy": "manual"},
+        )
+        replies = []
+
+        def close_then_send_another():
+            replies.append(
+                client.post(
+                    f"/api/v1/fleet/queue/{job['id']}/resolve",
+                    headers=auth_headers,
+                    json={"resolution": "cancelled"},
+                )
+            )
+            replies.append(_post(client, auth_headers, printer.id, artifact.id, "send"))
+
+        printer_boundary.start.append(close_then_send_another)
+
+        asyncio.run(
+            printer_jobs.dispatch_next(
+                partial(
+                    get_provider_client, registry=app.state.printer_provider_registry
+                )
+            )
+        )
+
+        assert [reply.status_code for reply in replies] == [409, 409]
+        assert printer_boundary.commands == ["upload", "start"]
+
+    def test_an_expired_send_that_fails_late_does_not_close_the_retry(
+        self, target, client, auth_headers, app, printer_boundary
+    ):
+        printer, artifact = target
+        uploading, fail_upload = Event(), Event()
+        settled = []
+
+        def hold_then_fail():
+            uploading.set()
+            assert fail_upload.wait(30)
+            raise ProviderError("upload failed", code="printer_offline")
+
+        printer_boundary.upload.append(hold_then_fail)
+        with ThreadPoolExecutor(1) as pool:
+            sending = pool.submit(
+                copy_context().run,
+                _post,
+                client,
+                auth_headers,
+                printer.id,
+                artifact.id,
+                "send",
+            )
+            assert uploading.wait(30)
+            with get_session_factory().scoped_session() as session:
+                lease = session.exec(select(PrinterDispatchLease)).one()
+                job_id = lease.job_id
+                lease.acquired_at -= dispatch_leases.DISPATCH_LEASE_MAX_AGE
+                session.commit()
+            assert printer_jobs.reconcile_stranded_dispatches() == 1
+            _fleet_post(
+                client,
+                auth_headers,
+                f"/{job_id}/resolve-dispatch",
+                {"resolution": "did_not_print"},
+            )
+            _fleet_post(client, auth_headers, f"/{job_id}/retry")
+
+            def late_failure():
+                fail_upload.set()
+                settled.append(sending.result(30).status_code)
+                settled.append(_lease_holders())
+
+            printer_boundary.start.append(late_failure)
+            asyncio.run(
+                printer_jobs.dispatch_next(
+                    partial(
+                        get_provider_client,
+                        registry=app.state.printer_provider_registry,
+                    )
+                )
+            )
+
+        assert settled == [502, [job_id]]
+        with get_session_factory().scoped_session() as session:
+            assert session.get_one(PrintJob, job_id).state == "started"

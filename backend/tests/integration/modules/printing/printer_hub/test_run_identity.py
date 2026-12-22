@@ -18,16 +18,20 @@ from __future__ import annotations
 import asyncio
 from datetime import UTC, datetime
 
+import pytest
 from sqlmodel import Session, col, select
 
+from app.core.time import utcnow
 from app.db.models import (
     Printer,
+    PrinterDispatchLease,
     PrinterHistorySync,
     PrinterProvider,
     PrintJob,
     PrintJobState,
 )
 from app.db.session import get_session_factory
+from app.modules.printing import dispatch_leases
 from app.modules.printing.printer_hub import PrinterHub
 from tests.factories import a_gcode_artifact, build_print_job, build_printer
 
@@ -153,6 +157,59 @@ class TestRunStart:
         _tick(hub, printer, "complete", run_started_at=START + 1)
 
         assert len(_recorded_attempts(printer)) == 1
+
+    @pytest.mark.parametrize(
+        "provider", [PrinterProvider.MOONRAKER, PrinterProvider.BAMBU_LAN]
+    )
+    def test_a_run_older_than_the_command_does_not_close_the_new_dispatch(
+        self, db_session: Session, hub: PrinterHub, provider: PrinterProvider
+    ) -> None:
+        """No row carries the older run: it was resolved by hand or restored away."""
+        printer = build_printer(db_session, provider=provider)
+        requested = _naive(START + 3600)
+        dispatched = build_print_job(
+            db_session,
+            a_gcode_artifact(db_session, "Cube"),
+            printer=printer,
+            state=PrintJobState.STARTED,
+            source="vault",
+            remote_filename=FILE,
+            started_at=requested,
+            start_requested_at=requested,
+            start_confirmed_at=requested,
+        )
+
+        _tick(hub, printer, "complete", run_id="00000A", run_started_at=START)
+
+        db_session.refresh(dispatched)
+        assert dispatched.state is PrintJobState.STARTED
+        assert dispatched.finished_at is None
+
+    def test_a_run_older_than_the_command_does_not_free_the_printer(
+        self, db_session: Session, hub: PrinterHub
+    ) -> None:
+        """The command is admitted and unanswered, so its reservation must stay."""
+        printer = build_printer(db_session)
+        pending = build_print_job(
+            db_session,
+            a_gcode_artifact(db_session, "Cube"),
+            printer=printer,
+            state=PrintJobState.UPLOADING,
+            source="vault",
+            remote_filename=FILE,
+            start_requested_at=utcnow(),
+        )
+        assert printer.id is not None and pending.id is not None
+        assert dispatch_leases.acquire(db_session, printer.id, pending.id)
+        db_session.commit()
+
+        _tick(hub, printer, "printing", run_id="00000A", run_started_at=START)
+
+        assert db_session.exec(select(PrinterDispatchLease.job_id)).all() == [
+            pending.id
+        ]
+        db_session.refresh(pending)
+        assert pending.state is PrintJobState.UPLOADING
 
 
 def _sync_request(printer: Printer) -> PrinterHistorySync | None:
