@@ -6,6 +6,7 @@ import { uiText } from "@/lib/locale";
 import { useUiLocale } from "@/lib/i18n";
 
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { onAuthChange } from "@/lib/auth-store";
 import { getSessionVersion } from "@/lib/session-transport";
 import { ChevronRight, MoreVertical, Trash2, Wifi } from "lucide-react";
@@ -17,6 +18,7 @@ import {
   getModel,
   replaceFileTags,
 } from "@/lib/api";
+import { libraryWrite, savedEntry } from "@/lib/library-changes";
 import { useTags } from "@/lib/queries";
 import { formatBytes, timeAgo } from "@/lib/format";
 import { useGcodePlates } from "@/lib/queries/file-plates";
@@ -269,6 +271,7 @@ export function RevisionsTab({
   jobs?: ModelPrintJobRead[] | null;
 }) {
   useUiLocale();
+  const client = useQueryClient();
   const { auth, saving, update, remove } = useRevisionUpdater(modelId, onModel);
   const { data: availableTags = [] } = useTags();
   const [localInspectedId, setLocalInspectedId] = useState(gcodeFiles[0]?.id ?? null);
@@ -420,8 +423,12 @@ export function RevisionsTab({
     if (selectedRevisionIds.size === 0) return;
     setBatchBusy(true);
     try {
-      await batchSetRevisionLabels(Array.from(selectedRevisionIds), batchLabel);
-      onModel(await getModel(modelId));
+      onModel(
+        await libraryWrite(client, savedEntry(client, "model"), async () => {
+          await batchSetRevisionLabels(Array.from(selectedRevisionIds), batchLabel);
+          return getModel(modelId);
+        }),
+      );
       toast.success(
         uiText("Updated {value1} revision labels", { value1: String(selectedRevisionIds.size) }),
       );
@@ -437,7 +444,11 @@ export function RevisionsTab({
 
   async function saveArtifactTags(file: FileRead, tags: string[]) {
     try {
-      onModel(await replaceFileTags(modelId, file.id, tags));
+      onModel(
+        await libraryWrite(client, savedEntry(client, "model"), () =>
+          replaceFileTags(modelId, file.id, tags),
+        ),
+      );
       toast.success(
         uiText("Tags updated for {value1}", { value1: String(file.original_filename) }),
       );

@@ -1208,6 +1208,71 @@ describe("syncImportJobs", () => {
     expect(tc.listTasks()).toEqual([]);
   });
 
+  describe("a Job first seen after it ended", () => {
+    function endedAt(updated_at: string) {
+      return aJob({ job_id: "quick-import", kind: "ingestion.inbox_import", updated_at });
+    }
+    function completions() {
+      const heard = vi.fn<(job: JobStatus) => void>();
+      onTestFinished(tc.subscribeImportJobCompletions(heard));
+      return heard;
+    }
+
+    it("announces once the one that ran between two snapshots", async () => {
+      const heard = completions();
+      await tc.syncImportJobs();
+      listJobs.mockResolvedValue([endedAt("2026-06-14T12:00:01Z")]);
+
+      await tc.syncImportJobs();
+      await tc.syncImportJobs();
+
+      expect(heard).toHaveBeenCalledTimes(1);
+      expect(tc.listTasks()).toEqual([]);
+    });
+
+    it("announces it whatever the server's clock says", async () => {
+      const heard = completions();
+      await tc.syncImportJobs();
+      listJobs.mockResolvedValue([endedAt("2026-06-14T09:00:00Z")]);
+
+      await tc.syncImportJobs();
+
+      expect(heard).toHaveBeenCalledTimes(1);
+    });
+
+    it("announces the one that ended before a late first snapshot", async () => {
+      const heard = completions();
+      vi.setSystemTime(new Date("2026-06-14T12:10:00Z"));
+      listJobs.mockResolvedValue([endedAt("2026-06-14T12:05:00Z")]);
+
+      await tc.syncImportJobs();
+
+      expect(heard).toHaveBeenCalledTimes(1);
+    });
+
+    it("keeps quiet about what ended before the page opened", async () => {
+      const heard = completions();
+      listJobs.mockResolvedValue([endedAt("2026-06-14T11:59:00Z")]);
+
+      await tc.syncImportJobs();
+      await tc.syncImportJobs();
+
+      expect(heard).not.toHaveBeenCalled();
+    });
+
+    it("keeps quiet about earlier Jobs after the tasks are reset", async () => {
+      const heard = completions();
+      await tc.syncImportJobs();
+      vi.setSystemTime(new Date("2026-06-14T12:10:00Z"));
+      tc.resetTasksForNewSetup();
+      listJobs.mockResolvedValue([endedAt("2026-06-14T12:05:00Z")]);
+
+      await tc.syncImportJobs();
+
+      expect(heard).not.toHaveBeenCalled();
+    });
+  });
+
   it("ignores stale scheduled backup history", async () => {
     listJobs.mockResolvedValue([
       aJob({

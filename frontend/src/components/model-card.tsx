@@ -1,6 +1,7 @@
 "use client";
 
 import type { LibraryEntry } from "@/features/library/navigation-state";
+import { writeFailure } from "@/lib/errors";
 import { formatDuration, formatNumber } from "@/lib/format";
 import { uiText } from "@/lib/locale";
 import { useUiLocale } from "@/lib/i18n";
@@ -279,7 +280,7 @@ function ModelCardInner({
     try {
       await starMutation.mutateAsync({ kind: "model", id: model.id, starred: !starred });
     } catch (error) {
-      toast.error(error);
+      toast.error(writeFailure(error));
     }
   }
 

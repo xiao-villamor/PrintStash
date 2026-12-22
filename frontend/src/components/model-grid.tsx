@@ -46,7 +46,9 @@ import { useModelOpenIntent } from "@/features/library/model-detail";
 import { useLibraryEntry, type LibraryEntry } from "@/features/library/navigation-state";
 import {
   moveLibraryModels,
+  restoreLibraryModels,
   tagLibraryModels,
+  trashLibraryModels,
   type LibraryEditReceipt,
   type LibraryBatchOutcome,
 } from "@/features/library/batch-edits";
@@ -123,7 +125,6 @@ import {
   CollectionNodeRead,
   CollectionRead,
   CollectionPage,
-  ModelBatchResult,
   ModelListItem,
   OutlinerModelRead,
   ModelSort,
@@ -196,13 +197,7 @@ import {
   Upload,
 } from "lucide-react";
 import { MultipartSet } from "@/components/ui/multipart-set";
-import {
-  listCollectionChildren,
-  searchCollections,
-  batchDeleteModels,
-  restoreModel,
-  lookupCollectionById,
-} from "@/lib/api";
+import { listCollectionChildren, searchCollections, lookupCollectionById } from "@/lib/api";
 import type { CollectionRename } from "@/components/batch-toolbar";
 import { CollectionEditReview } from "@/components/collection-edit-review";
 import type { EditingBase } from "@/types/editing";
@@ -223,7 +218,7 @@ import {
   useTags,
   type ModelListFilters,
 } from "@/lib/queries";
-import { queryKeys, refreshVaultAfterIngest } from "@/lib/query-client";
+import { queryKeys } from "@/lib/query-client";
 import { toast } from "@/lib/toast";
 import { useRequireAuth } from "@/lib/use-require-auth";
 import { useAuth } from "@/lib/auth-context";
@@ -1677,9 +1672,7 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
       refreshForAuthority.current = null;
     };
   });
-  const modelMoves = useModelMoves(entry, async () => {
-    await Promise.all([refresh(), queryClient.invalidateQueries({ queryKey: queryKeys.outliner })]);
-  });
+  const modelMoves = useModelMoves(entry, refresh);
 
   // Multi-select for batch actions. The selected set is view-independent so it
   // survives load-more and search; backend per-model RBAC makes cross-collection
@@ -1897,25 +1890,6 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
     }
   }
 
-  async function batchInChunks(
-    operation: (ids: number[]) => Promise<ModelBatchResult>,
-  ): Promise<ModelBatchResult> {
-    const result: ModelBatchResult = {
-      succeeded_ids: [],
-      failed: [],
-      succeeded_count: 0,
-      failed_count: 0,
-    };
-    for (let index = 0; index < selectedIdList.length; index += 500) {
-      const part = await operation(selectedIdList.slice(index, index + 500));
-      result.succeeded_ids.push(...part.succeeded_ids);
-      result.failed.push(...part.failed);
-      result.succeeded_count += part.succeeded_count;
-      result.failed_count += part.failed_count;
-    }
-    return result;
-  }
-
   const selectedIdList = Array.from(selectedIds);
   const selectedCollections = useMemo(
     () => [...selectedCollectionRows.values()],
@@ -1975,7 +1949,7 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
         return model;
       });
       if (selectedIdList.length) {
-        modelReceipt = await moveLibraryModels(selectedModels, target);
+        modelReceipt = await moveLibraryModels(queryClient, selectedModels, target);
         requireSessionVersion(session);
         const result = modelReceipt.result;
         succeeded += result.succeeded_count;
@@ -2087,7 +2061,7 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
       }
       setSelectedMultipartRows(remainingMultipart);
       if (selectedIdList.length) {
-        const result = await batchInChunks(batchDeleteModels);
+        const result = await trashLibraryModels(queryClient, selectedIdList);
         if (!isCurrent()) return;
         succeeded += result.succeeded_count;
         failed += result.failed_count;
@@ -2123,7 +2097,7 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
             count: Number(deletedModelIds.length),
           }),
           async () => {
-            await Promise.all(deletedModelIds.map((id) => restoreModel(id)));
+            await restoreLibraryModels(queryClient, deletedModelIds);
             refresh();
             toast.success(uiText("Models restored"));
           },
@@ -2155,7 +2129,7 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
         if (!model) throw new Error("selected_model_snapshot_missing");
         return model;
       });
-      const receipt = await tagLibraryModels(selectedModels, add, remove);
+      const receipt = await tagLibraryModels(queryClient, selectedModels, add, remove);
       requireSessionVersion(session);
       if (receipt.completion.status === "interrupted") {
         reviewInterruptedBatch(
@@ -3252,9 +3226,8 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
               setDropCollection(null);
             }}
             onUploaded={async (result) => {
+              if (!result) return;
               const session = getSessionVersion();
-              await refreshVaultAfterIngest();
-              if (session !== getSessionVersion() || !result) return;
               toast.successAction(
                 uiText(
                   result.created

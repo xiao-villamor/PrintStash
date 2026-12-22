@@ -1,8 +1,6 @@
-import { refreshLibraryMetadata } from "./metadata";
 import { acceptsEditingSnapshot } from "./editing";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { type QueryClient, queryOptions, useQueryClient } from "@tanstack/react-query";
-import { settingsTrashKeys } from "@/lib/queries/settings-trash";
 import {
   deleteMultipartModel,
   getMultipartModel,
@@ -10,6 +8,12 @@ import {
 } from "@/lib/api/multipart-models";
 import { onAuthChange } from "@/lib/auth-store";
 import { getSessionVersion, requireSessionVersion } from "@/lib/session-transport";
+import {
+  libraryChanged,
+  libraryWrite,
+  savedEntry,
+  type LibraryChange,
+} from "@/lib/library-changes";
 import { queryKeys } from "@/lib/query-client";
 import type { EditingBase } from "@/types/editing";
 import type { MultipartModelRead } from "@/types";
@@ -55,7 +59,7 @@ export function useMultipartPublication(id: number) {
       if (!isCurrent() || signal?.aborted) return false;
       await client.cancelQueries({ queryKey: queryKeys.multipartModel(id), exact: true });
       if (!isCurrent() || signal?.aborted) return false;
-      let accepted = false;
+      const accepted: LibraryChange[] = [];
       client.setQueryData<MultipartModelRead>(queryKeys.multipartModel(id), (value) => {
         const candidate = next instanceof Function ? (value ? next(value) : undefined) : next;
         if (!candidate && next instanceof Function) return value;
@@ -69,11 +73,11 @@ export function useMultipartPublication(id: number) {
         )
           throw new Error("Invalid Multipart acknowledgement");
         if (!acceptsEditingSnapshot(value, candidate, observedEpoch)) return value;
-        accepted = true;
+        accepted.push({ kind: "entry", entry: "multipart", id, before: value, after: candidate });
         return candidate;
       });
-      if (accepted) refreshLibraryMetadata(client, session, { kind: "multipart", id });
-      return accepted;
+      for (const change of accepted) void libraryChanged(client, change, session);
+      return accepted.length > 0;
     },
     [client, id, isCurrent, observedEpoch, session],
   );
@@ -85,13 +89,11 @@ export async function deleteLibraryMultipart(client: QueryClient, id: number, se
   requireSessionVersion(session);
   await client.cancelQueries({ queryKey: queryKeys.multipartModel(id), exact: true });
   requireSessionVersion(session);
-  await deleteMultipartModel(id);
+  await libraryWrite(client, { kind: "membership" }, () => deleteMultipartModel(id));
   requireSessionVersion(session);
   await client.cancelQueries({ queryKey: queryKeys.multipartModel(id), exact: true });
   requireSessionVersion(session);
   client.removeQueries({ queryKey: queryKeys.multipartModel(id), exact: true });
-  void client.invalidateQueries({ queryKey: settingsTrashKeys.rows });
-  refreshLibraryMetadata(client, session);
 }
 
 /** Only a confirmed move retires the set's stale reads; the acknowledged detail is kept. */
@@ -104,12 +106,13 @@ export async function moveLibraryMultipart(
   requireSessionVersion(session);
   await client.cancelQueries({ queryKey: queryKeys.multipartModel(source.id), exact: true });
   requireSessionVersion(session);
-  const moved = await moveMultipartModel(source.id, collectionId, {
-    edit_epoch: source.edit_epoch,
-    edit_version: source.edit_version,
-  });
+  const moved = await libraryWrite(client, savedEntry(client, "multipart"), () =>
+    moveMultipartModel(source.id, collectionId, {
+      edit_epoch: source.edit_epoch,
+      edit_version: source.edit_version,
+    }),
+  );
   requireSessionVersion(session);
   client.setQueryData(queryKeys.multipartModel(source.id), moved);
-  refreshLibraryMetadata(client, session, { kind: "multipart", id: source.id });
   return moved;
 }

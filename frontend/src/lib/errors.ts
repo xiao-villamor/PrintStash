@@ -47,6 +47,24 @@ function thrownMessage(cause: unknown): string {
   return "Unknown error";
 }
 
+/**
+ * Whether a write may have been applied although it failed here: the answer was
+ * lost, timed out, or was a server fault. A 4xx is the server's own refusal.
+ */
+export function isUnknownOutcome(cause: unknown): boolean {
+  return (
+    !(cause instanceof ApiError) ||
+    cause.status === 0 ||
+    cause.status === 408 ||
+    cause.status >= 500
+  );
+}
+
+/** What a failed write tells its author: refused for a reason, or not confirmed. */
+export function writeFailure(cause: unknown): string | ApiError {
+  return isUnknownOutcome(cause) ? uiText("library.saveUnconfirmed") : parseApiError(cause);
+}
+
 const BARE_DETAIL_CODE = /^[a-z][a-z0-9_]*$/;
 const HTTP_ERROR = /^HTTP\s+(\d{3}):\s*([\s\S]+)$/;
 

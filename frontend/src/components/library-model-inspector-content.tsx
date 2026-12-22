@@ -1,10 +1,11 @@
 "use client";
 
 import { Suspense, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowUpRight, Box, Download, Loader2 } from "lucide-react";
 import { Printer3D } from "@/components/ui/printer-3d";
 import { modelPrinterFilesOptions, useModelDetail } from "@/features/library/model-detail";
+import { libraryWrite, savedEntry } from "@/lib/library-changes";
 import { downloadAuthenticatedFile, getAssetUrl, getModel, updateModel } from "@/lib/api";
 import { getSessionVersion, requireSessionVersion } from "@/lib/session-transport";
 import { useAuth } from "@/lib/auth-context";
@@ -18,7 +19,7 @@ import {
   formatGrams,
   formatNumber,
 } from "@/lib/format";
-import { ApiError, userMessage } from "@/lib/errors";
+import { ApiError, isUnknownOutcome, userMessage } from "@/lib/errors";
 import { dismissPreviewAction, isTypingTarget, keyboardOverlayOpen } from "@/lib/keyboard-commands";
 import { toast } from "@/lib/toast";
 import { Button } from "@/components/ui/button";
@@ -61,6 +62,7 @@ export function InspectorContent({
   widthHandle: React.ReactNode;
 }) {
   useUiLocale();
+  const client = useQueryClient();
   const { user } = useAuth();
   const [session] = useState(getSessionVersion);
   const alive = useRef(true);
@@ -221,10 +223,8 @@ export function InspectorContent({
     setError(null);
     try {
       requireSessionVersion(session);
-      const saved = await updateModel(
-        model.id,
-        { description: intent.text.trim() || null },
-        intent.base,
+      const saved = await libraryWrite(client, savedEntry(client, "model"), () =>
+        updateModel(model.id, { description: intent.text.trim() || null }, intent.base),
       );
       requireSessionVersion(session);
       const accepted = await publish(saved);
@@ -247,12 +247,7 @@ export function InspectorContent({
       if (cause instanceof ApiError && cause.status === 412) {
         setDescriptionProblem("conflict");
         setDescriptionReviewed(null);
-      } else if (
-        !(cause instanceof ApiError) ||
-        cause.status === 0 ||
-        cause.status === 408 ||
-        cause.status >= 500
-      ) {
+      } else if (!(cause instanceof ApiError) || isUnknownOutcome(cause)) {
         setDescriptionProblem("unconfirmed");
         setDescriptionReviewed(null);
       } else {

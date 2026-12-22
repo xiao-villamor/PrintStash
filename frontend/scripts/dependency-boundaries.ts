@@ -106,7 +106,6 @@ export const FEATURE_PUBLIC_MODULES = new Set([
     "source-archives",
     "thumbnails",
     "taxonomy",
-    "metadata",
     "url",
   ].map((name) => `src/features/library/${name}.ts`),
   "src/features/library/navigation.tsx",

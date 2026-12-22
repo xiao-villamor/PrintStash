@@ -1,9 +1,17 @@
+import type { QueryClient } from "@tanstack/react-query";
 import { captureEditingBase, requireEditingBase, requireEditingReceipt } from "@/lib/api/editing";
 import type { EditingBase } from "@/types/editing";
-import { batchMoveModels, batchTagModels, updateModel } from "@/lib/api/models";
+import {
+  batchDeleteModels,
+  batchMoveModels,
+  batchTagModels,
+  restoreModel,
+  updateModel,
+} from "@/lib/api/models";
 import { ApiError } from "@/lib/errors";
+import { libraryWrites, type LibraryAttempt } from "@/lib/library-changes";
 import { getSessionVersion, requireSessionVersion } from "@/lib/session-transport";
-import type { ModelEditBatchResult, ModelListItem } from "@/types";
+import type { ModelBatchResult, ModelEditBatchResult, ModelListItem } from "@/types";
 
 type SelectedModel = Pick<
   ModelListItem,
@@ -70,7 +78,10 @@ function validateReceipt(part: ModelEditBatchResult, selected: SelectedModel[]):
   if (remaining.size) throw new Error("Incomplete batch acknowledgement");
 }
 
+const hasSucceeded = (receipt: ModelBatchResult) => receipt.succeeded_count > 0;
+
 async function chunks(
+  attempt: LibraryAttempt,
   models: SelectedModel[],
   session: number,
   operation: (models: SelectedModel[]) => Promise<ModelEditBatchResult>,
@@ -82,9 +93,12 @@ async function chunks(
     requireSessionVersion(session);
     const selected = models.slice(offset, offset + size);
     try {
-      const part = await operation(selected);
+      const part = await attempt(async () => {
+        const receipt = await operation(selected);
+        validateReceipt(receipt, selected);
+        return receipt;
+      }, hasSucceeded);
       requireSessionVersion(session);
-      validateReceipt(part, selected);
       append(result, part);
     } catch (error) {
       requireSessionVersion(session);
@@ -103,16 +117,19 @@ async function chunks(
 }
 
 export async function moveLibraryModels(
+  client: QueryClient,
   models: SelectedModel[],
   collection: string,
 ): Promise<LibraryEditReceipt> {
   const session = getSessionVersion();
   const selected = snapshot(models);
-  const outcome = await chunks(selected, session, (part) =>
-    batchMoveModels(
-      part.map((model) => model.id),
-      collection,
-      versions(part),
+  const outcome = await libraryWrites(client, (attempt) =>
+    chunks(attempt, selected, session, (part) =>
+      batchMoveModels(
+        part.map((model) => model.id),
+        collection,
+        versions(part),
+      ),
     ),
   );
   return {
@@ -130,43 +147,48 @@ export async function moveLibraryModels(
       }
       const undone = emptyResult();
       const pending = new Set([...groups.values()].flat().map((model) => model.id));
-      for (const [collection, models] of groups) {
-        models.forEach((model) => pending.delete(model.id));
-        const part = await chunks(models, session, (part) =>
-          batchMoveModels(
-            part.map((model) => model.id),
-            collection,
-            versions(part),
-          ),
-        );
-        append(undone, part.result);
-        if (part.completion.status === "interrupted")
-          return {
-            result: undone,
-            completion: {
-              ...part.completion,
-              unattemptedIds: [...part.completion.unattemptedIds, ...pending],
-            },
-          };
-      }
-      return { result: undone, completion: { status: "complete" } };
+      return libraryWrites(client, async (attempt) => {
+        for (const [collection, models] of groups) {
+          models.forEach((model) => pending.delete(model.id));
+          const part = await chunks(attempt, models, session, (part) =>
+            batchMoveModels(
+              part.map((model) => model.id),
+              collection,
+              versions(part),
+            ),
+          );
+          append(undone, part.result);
+          if (part.completion.status === "interrupted")
+            return {
+              result: undone,
+              completion: {
+                ...part.completion,
+                unattemptedIds: [...part.completion.unattemptedIds, ...pending],
+              },
+            };
+        }
+        return { result: undone, completion: { status: "complete" } };
+      });
     },
   };
 }
 
 export async function tagLibraryModels(
+  client: QueryClient,
   models: SelectedModel[],
   add: string[],
   remove: string[],
 ): Promise<LibraryEditReceipt> {
   const session = getSessionVersion();
   const selected = snapshot(models);
-  const outcome = await chunks(selected, session, (part) =>
-    batchTagModels(
-      part.map((model) => model.id),
-      add,
-      remove,
-      versions(part),
+  const outcome = await libraryWrites(client, (attempt) =>
+    chunks(attempt, selected, session, (part) =>
+      batchTagModels(
+        part.map((model) => model.id),
+        add,
+        remove,
+        versions(part),
+      ),
     ),
   );
   return {
@@ -180,31 +202,67 @@ export async function tagLibraryModels(
           ...model,
           ...acknowledge(outcome.result, model.id),
         }));
-      return chunks(
-        acknowledged,
-        session,
-        async ([model]) => {
-          try {
-            const restored = await updateModel(model.id, { tags: model.tags }, model);
-            return {
-              succeeded_ids: [model.id],
-              succeeded_count: 1,
-              succeeded_versions: { [model.id]: captureEditingBase(restored) },
-              failed: [],
-              failed_count: 0,
-            };
-          } catch (error) {
-            requireSessionVersion(session);
-            if (!(error instanceof ApiError) || error.status !== 412) throw error;
-            return {
-              ...emptyResult(),
-              failed: [{ model_id: model.id, reason: "edit_conflict" }],
-              failed_count: 1,
-            };
-          }
-        },
-        1,
+      return libraryWrites(client, (attempt) =>
+        chunks(
+          attempt,
+          acknowledged,
+          session,
+          async ([model]) => {
+            try {
+              const restored = await updateModel(model.id, { tags: model.tags }, model);
+              return {
+                succeeded_ids: [model.id],
+                succeeded_count: 1,
+                succeeded_versions: { [model.id]: captureEditingBase(restored) },
+                failed: [],
+                failed_count: 0,
+              };
+            } catch (error) {
+              requireSessionVersion(session);
+              if (!(error instanceof ApiError) || error.status !== 412) throw error;
+              return {
+                ...emptyResult(),
+                failed: [{ model_id: model.id, reason: "edit_conflict" }],
+                failed_count: 1,
+              };
+            }
+          },
+          1,
+        ),
       );
     },
   };
+}
+
+export async function trashLibraryModels(
+  client: QueryClient,
+  ids: readonly number[],
+): Promise<ModelBatchResult> {
+  const result: ModelBatchResult = {
+    succeeded_ids: [],
+    failed: [],
+    succeeded_count: 0,
+    failed_count: 0,
+  };
+  await libraryWrites(client, async (attempt) => {
+    for (let index = 0; index < ids.length; index += BATCH_LIMIT) {
+      const selected = ids.slice(index, index + BATCH_LIMIT);
+      const part = await attempt(() => batchDeleteModels(selected), hasSucceeded);
+      result.succeeded_ids.push(...part.succeeded_ids);
+      result.failed.push(...part.failed);
+      result.succeeded_count += part.succeeded_count;
+      result.failed_count += part.failed_count;
+    }
+  });
+  return result;
+}
+
+/** Undo of a batch deletion. A refusal of one leaves the others restored. */
+export async function restoreLibraryModels(
+  client: QueryClient,
+  ids: readonly number[],
+): Promise<void> {
+  await libraryWrites(client, (attempt) =>
+    Promise.all(ids.map((id) => attempt(() => restoreModel(id)))),
+  );
 }

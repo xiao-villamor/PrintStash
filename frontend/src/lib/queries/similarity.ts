@@ -22,6 +22,7 @@ import {
   searchSimilarModels,
   startSimilarityRun,
 } from "@/lib/api/similarity";
+import { libraryChanged } from "@/lib/library-changes";
 import { queryKeys } from "@/lib/query-client";
 import { getSessionVersion, requireSessionVersion } from "@/lib/session-transport";
 import { isSimilarityRunActive } from "@/lib/similarity";
@@ -325,17 +326,7 @@ export function useSimilarityCommands() {
           requireSessionVersion(session);
           void client.invalidateQueries({ queryKey: ["similarity", "multipart-targets"] });
         }
-        for (const queryKey of [
-          queryKeys.models,
-          queryKeys.multipartModels,
-          queryKeys.outliner,
-          queryKeys.vaultStats,
-        ]) {
-          requireSessionVersion(session);
-          await client.cancelQueries({ queryKey });
-          requireSessionVersion(session);
-          void client.invalidateQueries({ queryKey });
-        }
+        void libraryChanged(client, { kind: "membership" }, session);
       },
     }),
   };

@@ -72,6 +72,44 @@ function renderCommand(kind: Kind) {
 }
 
 afterEach(() => vi.restoreAllMocks());
+describe("document writes", () => {
+  it.each(KINDS.map((kind) => ({ kind })))(
+    "tells the library once after a confirmed $kind",
+    async ({ kind }) => {
+      const posted = vi.spyOn(BroadcastChannel.prototype, "postMessage");
+      const app = renderCommand(kind);
+      await screen.findByText("Earlier document");
+      app.client.setQueryData(["collections"], []);
+
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+      await waitFor(() =>
+        expect(posted.mock.calls).toEqual([[{ kind: "documents", reach: { extent: "all" } }]]),
+      );
+      await waitFor(() =>
+        expect(app.client.getQueryState(["collections"])?.isInvalidated).toBe(true),
+      );
+    },
+  );
+
+  it("reads the library again when the result is unknown", async () => {
+    const posted = vi.spyOn(BroadcastChannel.prototype, "postMessage");
+    renderApp(<Editor kind="update" />, {
+      routes: {
+        "GET /api/v1/documents/3": json(document),
+        "PUT /api/v1/documents/3": json({ detail: "unavailable" }, 503),
+      },
+    });
+    await screen.findByText("Earlier document");
+
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() =>
+      expect(posted.mock.calls).toEqual([[{ kind: "unconfirmed", reach: { extent: "all" } }]]),
+    );
+  });
+});
+
 describe("retired document acknowledgements", () => {
   it("preserves a restored document after an earlier history acknowledges", async () => {
     const reply = Promise.withResolvers<Response>();

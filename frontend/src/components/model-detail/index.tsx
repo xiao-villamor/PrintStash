@@ -2,9 +2,9 @@
 
 import { PrintInsights } from "@/components/print-insights";
 import { useQueryClient } from "@tanstack/react-query";
-import { refreshLibraryMetadata } from "@/features/library/metadata";
 import { useTaxonomyCommands } from "@/features/library/taxonomy";
 
+import { libraryWrite, savedEntry } from "@/lib/library-changes";
 import { captureEditingBase, isNextEditingVersion, isSameEditingBase } from "@/lib/api/editing";
 
 import { useQuery } from "@tanstack/react-query";
@@ -15,7 +15,7 @@ import {
   type PublishModel,
 } from "@/features/library/model-detail";
 import { useLibraryStar } from "@/features/library/mutations";
-import { ApiError } from "@/lib/errors";
+import { ApiError, isUnknownOutcome, writeFailure } from "@/lib/errors";
 import { ReadFailure } from "@/components/read-failure";
 import { getSessionVersion, requireSessionVersion } from "@/lib/session-transport";
 import { Modal } from "@/components/ui/modal";
@@ -404,7 +404,7 @@ function ModelDetailPresentation({
   const [actionsOpen, setActionsOpen] = useState(false);
   const actionsOpener = useRef<HTMLElement | null>(null);
   const { createTag, deleteTag } = useTaxonomyCommands();
-  const metadataClient = useQueryClient();
+  const client = useQueryClient();
   const [deleteTagTarget, setDeleteTagTarget] = useState<TagRead | null>(null);
   const [deleteTagBusy, setDeleteTagBusy] = useState(false);
   const [requestedViewerMode, setViewerMode] = useState<ViewerMode>("model");
@@ -487,7 +487,7 @@ function ModelDetailPresentation({
     try {
       await star.mutateAsync({ kind: "model", id: model.id, starred: !model.starred });
     } catch (error) {
-      if (session === getSessionVersion()) toast.error(error);
+      if (session === getSessionVersion()) toast.error(writeFailure(error));
     }
   }
 
@@ -537,15 +537,15 @@ function ModelDetailPresentation({
   async function doDelete() {
     setDeleting(true);
     try {
-      const deletionSession = getSessionVersion();
-      await deleteModel(model.id);
-      refreshLibraryMetadata(metadataClient, deletionSession);
+      await libraryWrite(client, { kind: "membership", gone: model.id }, () =>
+        deleteModel(model.id),
+      );
       toast.success(uiText("Model deleted"));
       // Return to the folder the model lived in, not the root — deleting one
       // model shouldn't kick the user out of the collection they were browsing.
       router.push(model.collection ? `/?c=${encodeURIComponent(model.collection)}` : "/");
     } catch (e) {
-      toast.error(e);
+      toast.error(writeFailure(e));
       setDeleting(false);
     }
   }
@@ -647,7 +647,9 @@ function ModelDetailPresentation({
     const isCurrent = () => session === getSessionVersion() && lifetime === editLifetime.current;
     setSaving(true);
     try {
-      const updated = await updateModel(model.id, editPatch(editor.mode), version);
+      const updated = await libraryWrite(client, savedEntry(client, "model"), () =>
+        updateModel(model.id, editPatch(editor.mode), version),
+      );
       requireSessionVersion(session);
       if (!isCurrent() || !(await setModel(updated)) || !isCurrent()) return;
       setEditProblem(null);
@@ -659,12 +661,7 @@ function ModelDetailPresentation({
       if (e instanceof ApiError && e.status === 412) {
         setEditProblem("conflict");
         setReviewedModel(null);
-      } else if (
-        !(e instanceof ApiError) ||
-        e.status === 0 ||
-        e.status === 408 ||
-        e.status >= 500
-      ) {
+      } else if (isUnknownOutcome(e)) {
         setEditProblem("unconfirmed");
         setReviewedModel(null);
       } else toast.error(e);
