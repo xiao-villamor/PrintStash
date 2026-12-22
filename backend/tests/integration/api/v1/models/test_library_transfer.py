@@ -93,7 +93,7 @@ class TestExportLibraryArchive:
         def too_large(*_args: object, **_kwargs: object):
             raise ValueError("archive_too_large")
 
-        monkeypatch.setattr(models_api.library_transfer, "create_archive", too_large)
+        monkeypatch.setattr(models_api.library_export, "create_archive", too_large)
 
         response = client.get("/api/v1/models/library-archive", headers=auth_headers)
 
@@ -112,7 +112,7 @@ class TestExportLibraryArchive:
         def mismatch(*_args: object, **_kwargs: object):
             raise ValueError("archive_blob_hash_mismatch")
 
-        monkeypatch.setattr(models_api.library_transfer, "create_archive", mismatch)
+        monkeypatch.setattr(models_api.library_export, "create_archive", mismatch)
 
         response = client.get("/api/v1/models/library-archive", headers=auth_headers)
 
@@ -132,7 +132,7 @@ class TestExportLibraryArchive:
         def unexpected(*_args: object, **_kwargs: object):
             raise ValueError("something_nobody_planned_for")
 
-        monkeypatch.setattr(models_api.library_transfer, "create_archive", unexpected)
+        monkeypatch.setattr(models_api.library_export, "create_archive", unexpected)
 
         # Swallowing it as a 400 would turn a bug into a client error.
         with pytest.raises(ValueError, match="something_nobody_planned_for"):
