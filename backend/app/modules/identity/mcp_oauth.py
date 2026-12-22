@@ -26,7 +26,8 @@ from mcp.server.auth.provider import (
 )
 from mcp.shared.auth import OAuthClientInformationFull, OAuthToken
 from pydantic import AnyUrl, BaseModel, ValidationError
-from sqlalchemy import Text, delete, insert, type_coerce
+from sqlalchemy import NotNullable, Text, delete, insert, type_coerce
+from sqlalchemy import select as sa_select
 from sqlmodel import Session, col, select
 from starlette.concurrency import run_in_threadpool
 
@@ -116,10 +117,10 @@ def _take(session: Session, kind: Kind, token: str) -> bool:
     removed = session.execute(
         delete(McpOAuthRecord)
         .where(
-            McpOAuthRecord.key == _key(kind, token),
-            McpOAuthRecord.expires_at > int(time.time()),
+            col(McpOAuthRecord.key) == _key(kind, token),
+            col(McpOAuthRecord.expires_at) > int(time.time()),
         )
-        .returning(McpOAuthRecord.key)
+        .returning(col(McpOAuthRecord.key))
     ).scalar_one_or_none()
     return removed is not None
 
@@ -165,12 +166,12 @@ def _grant_generation(kind: Kind, payload: dict[str, Any]) -> int:
 def live_grants(session: Session) -> LiveGrants:
     """The tokens of every grant that can still be used, by grant."""
     grants: dict[str, list[GrantToken]] = {}
-    for key, kind, grant_id, expires_at, stored in session.exec(
-        select(
-            McpOAuthRecord.key,
-            McpOAuthRecord.kind,
-            McpOAuthRecord.grant_id,
-            McpOAuthRecord.expires_at,
+    for key, kind, grant_id, expires_at, stored in session.execute(
+        sa_select(
+            col(McpOAuthRecord.key),
+            col(McpOAuthRecord.kind),
+            NotNullable(col(McpOAuthRecord.grant_id)),
+            col(McpOAuthRecord.expires_at),
             type_coerce(col(McpOAuthRecord.payload), Text),
         ).where(
             col(McpOAuthRecord.kind).in_((Kind.ACCESS, Kind.REFRESH)),
@@ -386,7 +387,7 @@ class PrintStashOAuth:
         with get_session_factory().scoped_session() as session:
             session.execute(
                 delete(McpOAuthRecord).where(
-                    McpOAuthRecord.expires_at <= int(time.time())
+                    col(McpOAuthRecord.expires_at) <= int(time.time())
                 )
             )
             _store(
@@ -460,7 +461,7 @@ class PrintStashOAuth:
                 if user is not None:
                     session.execute(
                         delete(McpOAuthRecord).where(
-                            McpOAuthRecord.grant_id == refresh.grant_id
+                            col(McpOAuthRecord.grant_id) == refresh.grant_id
                         )
                     )
                     return self._issue(
@@ -492,12 +493,7 @@ class PrintStashOAuth:
         access = secrets.token_urlsafe(32)
         refresh = secrets.token_urlsafe(32)
         access_expires = int(time.time()) + ACCESS_TTL
-        common = dict(
-            client_id=client_id,
-            subject=str(user.id),
-            scopes=scopes,
-            resource=self.resource,
-        )
+        subject = str(user.id)
         _store(
             session,
             Kind.ACCESS,
@@ -506,7 +502,10 @@ class PrintStashOAuth:
                 token=access,
                 expires_at=access_expires,
                 claims={"iss": self.issuer, "auth_version": user.auth_version},
-                **common,
+                client_id=client_id,
+                subject=subject,
+                scopes=scopes,
+                resource=self.resource,
             ),
             access_expires,
             grant,
@@ -521,7 +520,10 @@ class PrintStashOAuth:
                 auth_version=user.auth_version,
                 grant_id=grant,
                 refresh_until=refresh_until,
-                **common,
+                client_id=client_id,
+                subject=subject,
+                scopes=scopes,
+                resource=self.resource,
             ),
             refresh_until,
             grant,
@@ -565,7 +567,7 @@ class PrintStashOAuth:
             if record and record.grant_id:
                 session.execute(
                     delete(McpOAuthRecord).where(
-                        McpOAuthRecord.grant_id == record.grant_id
+                        col(McpOAuthRecord.grant_id) == record.grant_id
                     )
                 )
                 session.commit()

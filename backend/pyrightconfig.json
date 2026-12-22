@@ -16,6 +16,7 @@
     "app/modules/backups/backup_replication.py",
     "app/modules/backups/backup_runs.py",
     "app/modules/derivatives",
+    "app/modules/identity",
     "app/modules/library/revisions.py",
     "app/modules/printing/dispatch_leases.py",
     "app/modules/printing/dispatch_readiness.py",
