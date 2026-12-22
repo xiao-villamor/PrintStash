@@ -52,6 +52,26 @@ function aFinding(over: Partial<VaultAuditFinding> = {}): VaultAuditFinding {
   };
 }
 
+const ARCHIVE = "printstash-backup-20260101-000000-abc123.tar.gz";
+
+function aStoppedDeletion(over: Partial<VaultAuditFinding> = {}): VaultAuditFinding {
+  return aFinding({
+    code: "backup_deletion_blocked",
+    severity: "warning",
+    resource_type: "backup",
+    resource_identifier: ARCHIVE,
+    repair_action: "retry_backup_deletion",
+    details: {
+      deletion_intent_id: 7,
+      destination: "Offsite MinIO",
+      location: "bucket/offsite/printstash-backups",
+      version_id: "version-a",
+      authorized_at: "2026-01-02T12:00:00+00:00",
+    },
+    ...over,
+  });
+}
+
 function anAudit(over: Partial<VaultAuditRun> = {}): VaultAuditRun {
   return {
     id: 1,
@@ -488,19 +508,95 @@ describe("MaintenancePanel", () => {
       );
     });
 
-    it("warns that retrying a stopped deletion removes a backup version", async () => {
-      const user = userEvent.setup();
+    it("tells two stopped deletions of one archive apart", async () => {
       renderPanel({
         audit: anAudit({
           findings: [
-            aFinding({
-              code: "backup_deletion_blocked",
-              severity: "warning",
-              repair_action: "retry_backup_deletion",
-              details: { deletion_intent_id: 7 },
+            aStoppedDeletion(),
+            aStoppedDeletion({
+              id: 12,
+              details: {
+                deletion_intent_id: 8,
+                destination: "NAS",
+                location: "nas-bucket/printstash-backups",
+                version_id: "version-b",
+                authorized_at: "2026-02-03T12:00:00+00:00",
+              },
             }),
           ],
         }),
+      });
+
+      expect(await screen.findAllByText(ARCHIVE)).toHaveLength(2);
+      for (const fact of [
+        "Offsite MinIO",
+        "bucket/offsite/printstash-backups",
+        "version-a",
+        /Jan 2, 2026/,
+        "NAS",
+        "nas-bucket/printstash-backups",
+        "version-b",
+        /Feb 3, 2026/,
+      ]) {
+        expect(screen.getByText(fact)).toBeVisible();
+      }
+    });
+
+    it("says when a stopped deletion recorded no version", async () => {
+      renderPanel({
+        audit: anAudit({
+          findings: [
+            aStoppedDeletion({
+              repair_action: null,
+              details: { ...aStoppedDeletion().details, version_id: null },
+            }),
+          ],
+        }),
+      });
+
+      expect(await screen.findByText("Not recorded")).toBeVisible();
+      expect(
+        screen.queryByRole("button", { name: "Delete backup version" }),
+      ).not.toBeInTheDocument();
+    });
+
+    it("confirms which backup version a retried deletion removes", async () => {
+      const user = userEvent.setup();
+      renderPanel({ audit: anAudit({ findings: [aStoppedDeletion()] }) });
+
+      await user.click(await screen.findByRole("button", { name: "Delete backup version" }));
+      const dialog = await screen.findByRole("dialog", { name: "Delete backup version?" });
+
+      expect(dialog).toHaveTextContent("permanently delete this exact backup version");
+      for (const fact of [
+        ARCHIVE,
+        "Offsite MinIO",
+        "bucket/offsite/printstash-backups",
+        "version-a",
+        /Jan 2, 2026/,
+      ]) {
+        expect(within(dialog).getByText(fact)).toBeVisible();
+      }
+      expect(within(dialog).getByRole("button", { name: "Delete backup version" })).toBeEnabled();
+      expect(within(dialog).queryByRole("button", { name: "Repair" })).not.toBeInTheDocument();
+    });
+
+    it("localizes the confirmation of a retried deletion", async () => {
+      const user = userEvent.setup();
+      renderPanel({ locale: "es", audit: anAudit({ findings: [aStoppedDeletion()] }) });
+
+      await user.click(await screen.findByRole("button", { name: "Eliminar versión de la copia" }));
+
+      const dialog = await screen.findByRole("dialog", {
+        name: "¿Eliminar esta versión de la copia?",
+      });
+      expect(within(dialog).getByText("Eliminación solicitada")).toBeVisible();
+    });
+
+    it("explains why a retried deletion kept the copy", async () => {
+      const user = userEvent.setup();
+      renderPanel({
+        audit: anAudit({ findings: [aStoppedDeletion()] }),
         routes: {
           "POST /api/v1/maintenance/findings/11/repair": json(
             { detail: "backup_deletion_target_unavailable" },
@@ -508,13 +604,11 @@ describe("MaintenancePanel", () => {
           ),
         },
       });
-      await screen.findByText("Backup deletion was stopped by mistake");
-
-      await user.click(screen.getByRole("button", { name: /Repair/ }));
+      await user.click(await screen.findByRole("button", { name: "Delete backup version" }));
       const dialog = await screen.findByRole("dialog");
 
-      expect(dialog).toHaveTextContent("permanently delete this exact backup version");
-      await user.click(within(dialog).getByRole("button", { name: "Repair" }));
+      await user.click(within(dialog).getByRole("button", { name: "Delete backup version" }));
+
       expect(
         await screen.findByText(
           "The destination that holds this copy is disconnected or has changed, so nothing was deleted. Restore its original settings, then try again.",

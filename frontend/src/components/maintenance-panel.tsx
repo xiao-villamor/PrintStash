@@ -55,6 +55,32 @@ function storageFileType(identifier: string): string {
     : "stored";
 }
 
+function BackupVersionFacts({
+  finding,
+  className,
+}: {
+  finding: VaultAuditFinding;
+  className: string;
+}) {
+  const { t } = useI18n();
+  const { destination, location, version_id, authorized_at } = finding.details;
+  const unrecorded = t("maintenance.backupVersionUnrecorded");
+  return (
+    <dl className={`grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 ${className}`}>
+      <dt className="text-muted-foreground">{t("maintenance.backupVersionArchive")}</dt>
+      <dd className="break-all">{finding.resource_identifier}</dd>
+      <dt className="text-muted-foreground">{t("maintenance.backupVersionDestination")}</dt>
+      <dd className="break-words">{destination ?? unrecorded}</dd>
+      <dt className="text-muted-foreground">{t("maintenance.backupVersionLocation")}</dt>
+      <dd className="break-all">{location ?? unrecorded}</dd>
+      <dt className="text-muted-foreground">{t("maintenance.backupVersionId")}</dt>
+      <dd className={version_id ? "break-all font-mono" : undefined}>{version_id || unrecorded}</dd>
+      <dt className="text-muted-foreground">{t("maintenance.backupVersionRequested")}</dt>
+      <dd>{authorized_at ? formatAuditDate(authorized_at) : unrecorded}</dd>
+    </dl>
+  );
+}
+
 export function MaintenancePanel() {
   useUiLocale();
   const { t } = useI18n();
@@ -373,6 +399,8 @@ export function MaintenancePanel() {
                   ) : (
                     findings.map((finding) => {
                       const isUnlinked = finding.code === "unowned_blob_detected";
+                      const isStoppedDeletion =
+                        finding.code === "backup_deletion_blocked" && !finding.details_unreadable;
                       const findingLabel = `maintenance.finding.${finding.code}`;
                       const fileType = t("settings.auditFileType", {
                         type: storageFileType(finding.resource_identifier),
@@ -413,9 +441,13 @@ export function MaintenancePanel() {
                                   ? t(findingLabel)
                                   : finding.code}
                             </p>
-                            <p className="truncate text-xs text-muted-foreground">
-                              {finding.resource_identifier}
-                            </p>
+                            {isStoppedDeletion ? (
+                              <BackupVersionFacts finding={finding} className="mt-1 text-xs" />
+                            ) : (
+                              <p className="truncate text-xs text-muted-foreground">
+                                {finding.resource_identifier}
+                              </p>
+                            )}
                             {isUnlinked && (
                               <p className="text-xs text-muted-foreground">{metadata}</p>
                             )}
@@ -433,7 +465,9 @@ export function MaintenancePanel() {
                                   disabled={busy || history.isError}
                                   onClick={() => setRepairTarget(finding)}
                                 >
-                                  {uiText(" Repair")}
+                                  {finding.repair_action === "retry_backup_deletion"
+                                    ? t("maintenance.deleteBackupVersion")
+                                    : uiText(" Repair")}
                                 </Button>
                               )}
                               <Button
@@ -560,7 +594,11 @@ export function MaintenancePanel() {
         open={repairTarget !== null}
         onClose={() => setRepairTarget(null)}
         onConfirm={() => void confirmRepair()}
-        title={uiText("Repair this finding?")}
+        title={
+          deletesBackupCopy
+            ? t("maintenance.deleteBackupVersionTitle")
+            : uiText("Repair this finding?")
+        }
         variant={deletesBackupCopy ? "destructive" : "default"}
         description={
           deletesBackupCopy
@@ -569,9 +607,11 @@ export function MaintenancePanel() {
                 "PrintStash will apply the targeted repair and record the action in the audit log. Original Artifact bytes are never replaced by thumbnail or metadata repairs.",
               )
         }
-        confirmLabel={uiText("Repair")}
+        confirmLabel={deletesBackupCopy ? t("maintenance.deleteBackupVersion") : uiText("Repair")}
         busy={repairing}
-      />
+      >
+        {deletesBackupCopy && <BackupVersionFacts finding={repairTarget} className="text-sm" />}
+      </ConfirmModal>
     </div>
   );
 }
