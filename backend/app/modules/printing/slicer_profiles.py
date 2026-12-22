@@ -3,6 +3,7 @@
 import json
 
 from sqlalchemy import func
+from sqlalchemy import select as sa_select
 from sqlalchemy.orm import aliased
 from sqlmodel import Session, col, select
 
@@ -51,23 +52,23 @@ def list_captured_profiles(
         .scalar_subquery()
     )
     stmt = (
-        select(
+        sa_select(
             File,
-            Model.name,
-            Metadata.printer_model,
-            Metadata.slicer_name,
-            Metadata.slicer_version,
-            ArtifactDerivative.output_json,
+            col(Model.name),
+            col(Metadata.printer_model),
+            col(Metadata.slicer_name),
+            col(Metadata.slicer_version),
+            col(ArtifactDerivative.output_json),
         )
-        .join(Model, Model.id == File.model_id)
-        .join(Metadata, Metadata.file_id == File.id)
+        .join(Model, col(Model.id) == File.model_id)
+        .join(Metadata, col(Metadata.file_id) == File.id)
         .join(ArtifactDerivative, col(ArtifactDerivative.id) == latest_ready)
         .where(
             col(File.model_id).in_(accessible_live_model_ids_stmt(session, user)),
             live(File),
-            File.file_type == FileType.GCODE,
-            ArtifactDerivative.kind == DerivativeKind.METADATA,
-            ArtifactDerivative.state == DerivativeState.READY,
+            col(File.file_type) == FileType.GCODE,
+            col(ArtifactDerivative.kind) == DerivativeKind.METADATA,
+            col(ArtifactDerivative.state) == DerivativeState.READY,
         )
         .order_by(col(File.id).desc())
         .limit(limit + 1)
@@ -96,7 +97,7 @@ def list_captured_profiles(
         )
     if before_id is not None:
         stmt = stmt.where(col(File.id) < before_id)
-    rows = session.exec(stmt).all()
+    rows = session.execute(stmt).all()
     items = []
     for (
         file,

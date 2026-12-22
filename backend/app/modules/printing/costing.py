@@ -136,7 +136,7 @@ def filament_profile_usage(session: Session) -> dict[int, int]:
     counts: dict[int, int] = defaultdict(int)
     rows = session.exec(
         select(Metadata.material_brand, Metadata.material_type, func.count())
-        .join(File, File.id == Metadata.file_id)
+        .join(File, col(File.id) == Metadata.file_id)
         .where(live(File))
         .group_by(col(Metadata.material_brand), col(Metadata.material_type))
     ).all()
@@ -161,7 +161,7 @@ def printer_profile_usage(session: Session) -> dict[int, int]:
     counts: dict[int, int] = defaultdict(int)
     rows = session.exec(
         select(Metadata.printer_model, func.count())
-        .join(File, File.id == Metadata.file_id)
+        .join(File, col(File.id) == Metadata.file_id)
         .where(live(File))
         .group_by(col(Metadata.printer_model))
     ).all()

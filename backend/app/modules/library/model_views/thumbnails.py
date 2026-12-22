@@ -4,8 +4,10 @@ import hashlib
 from pathlib import Path
 from typing import Optional, Protocol
 
+from app.db.models import Model
 
-class CoverSource(Protocol):
+
+class CoverColumns(Protocol):
     """The Model columns its cover references are derived from."""
 
     @property
@@ -16,6 +18,9 @@ class CoverSource(Protocol):
     def thumbnail_file_id(self) -> int | None: ...
     @property
     def thumbnail_path(self) -> str | None: ...
+
+
+type CoverSource = Model | CoverColumns
 
 
 def thumbnail_version(file_id: int, thumbnail_path: str | None) -> Optional[str]:
