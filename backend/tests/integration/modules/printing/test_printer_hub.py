@@ -2240,6 +2240,8 @@ class TestWorkWaitingForADisappearedJob:
 
     _KIND = JobKind.PRINTING_DISPATCH
     _IDLE = {"print_stats": {"state": "idle", "filename": ""}}
+    _PARKED = timedelta(hours=1)
+    _JUST_BEFORE_UNPARKING = _PARKED - timedelta(seconds=1)
 
     @pytest.fixture
     def contacted(self) -> Iterator[list[int]]:
@@ -2266,7 +2268,7 @@ class TestWorkWaitingForADisappearedJob:
         )
         db_session.commit()
         now = utcnow()
-        mark_idle(self._KIND, seconds=30, now=now)
+        mark_idle(self._KIND, seconds=self._PARKED.total_seconds(), now=now)
         return now
 
     def _wait(self, session: Session, printer: Printer, **overrides) -> PrintJob:
@@ -2291,12 +2293,11 @@ class TestWorkWaitingForADisappearedJob:
         self, hub, db_session, printer, parked_at
     ):
         self._wait(db_session, printer)
-        soon = parked_at + timedelta(seconds=1)
-        assert not self._pending(db_session, soon)
+        assert not self._pending(db_session, parked_at + self._JUST_BEFORE_UNPARKING)
 
         asyncio.run(hub._handle_status(printer.id, self._IDLE))
 
-        assert self._pending(db_session, soon)
+        assert self._pending(db_session, utcnow())
         db_session.refresh(printer)
         assert printer.status is PrinterStatus.READY
         assert self._states(db_session) == [PrintJobState.FAILED, PrintJobState.QUEUED]
@@ -2323,18 +2324,17 @@ class TestWorkWaitingForADisappearedJob:
         self._wait(db_session, printer)
         asyncio.run(hub._handle_status(printer.id, self._IDLE))
         reparked_at = utcnow()
-        mark_idle(self._KIND, seconds=30, now=reparked_at)
+        mark_idle(self._KIND, seconds=self._PARKED.total_seconds(), now=reparked_at)
 
         for observer in (hub, PrinterHub(InProcessBus())):
             asyncio.run(observer._handle_status(printer.id, self._IDLE))
 
-        assert not self._pending(db_session, reparked_at + timedelta(seconds=29))
+        assert not self._pending(db_session, reparked_at + self._JUST_BEFORE_UNPARKING)
 
     def test_a_rolled_back_reconciliation_leaves_the_dispatcher_parked(
         self, db_session, printer, parked_at
     ):
         self._wait(db_session, printer)
-        soon = parked_at + timedelta(seconds=1)
         factory = _RejectsFirstCommit()
         hub = PrinterHub(InProcessBus(), session_factory=factory)
         idle = (printer.id, "idle", None, 0.0, self._IDLE["print_stats"])
@@ -2342,13 +2342,13 @@ class TestWorkWaitingForADisappearedJob:
         asyncio.run(hub._sync_active_job(*idle))
 
         assert factory.rejected
-        assert not self._pending(db_session, soon)
+        assert not self._pending(db_session, parked_at + self._JUST_BEFORE_UNPARKING)
         assert self._states(db_session) == [
             PrintJobState.PRINTING,
             PrintJobState.QUEUED,
         ]
         asyncio.run(hub._sync_active_job(*idle))
-        assert self._pending(db_session, soon)
+        assert self._pending(db_session, utcnow())
 
     @pytest.mark.parametrize(
         "frame",
@@ -2364,7 +2364,7 @@ class TestWorkWaitingForADisappearedJob:
 
         asyncio.run(hub._handle_status(printer.id, frame))
 
-        assert not self._pending(db_session, parked_at + timedelta(seconds=29))
+        assert not self._pending(db_session, parked_at + self._JUST_BEFORE_UNPARKING)
 
     def test_an_offline_printer_leaves_the_dispatcher_parked(
         self, hub, db_session, printer, parked_at
@@ -2373,7 +2373,7 @@ class TestWorkWaitingForADisappearedJob:
 
         asyncio.run(hub._provider_offline(printer.id, "connection lost"))
 
-        assert not self._pending(db_session, parked_at + timedelta(seconds=29))
+        assert not self._pending(db_session, parked_at + self._JUST_BEFORE_UNPARKING)
 
     @pytest.mark.parametrize("target", ["same-printer", "another-printer"])
     @pytest.mark.parametrize(

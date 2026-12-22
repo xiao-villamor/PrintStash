@@ -28,7 +28,7 @@ import { lastVaultHref, rememberLastCollection } from "@/lib/last-collection";
 import { useRouter } from "@/lib/navigation";
 import { RouteOutlet } from "@/lib/route-outlet";
 import { LibraryBackLink } from "@/features/library/navigation";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { LibraryStartupProvider } from "@/lib/library-startup-provider";
 import { NavigationShellProvider } from "@/lib/navigation-shell-provider";
@@ -1195,6 +1195,10 @@ describe("ModelBrowser", () => {
   });
 
   describe("moving between folders", () => {
+    beforeAll(async function loadDescriptionRenderer() {
+      await import("@/components/markdown-view");
+    });
+
     const PARTS_TREE = [
       aCollection({ id: 1, name: "Parts", path: "parts" }),
       aCollection({ id: 2, name: "Brackets", path: "parts/brackets", parent_id: 1 }),

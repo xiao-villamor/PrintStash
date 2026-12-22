@@ -1,6 +1,7 @@
 /** Every browser entry point renders desktop reviews at the agreed 1080p size. */
 import { readdirSync } from "node:fs";
 import { resolve } from "node:path";
+import "@playwright/test";
 import type { PlaywrightTestConfig } from "@playwright/test";
 import { loadConfigFromFile } from "vite";
 import { describe, expect, it } from "vitest";
