@@ -1,4 +1,4 @@
-import type { Finding, Journey } from "./journey.ts";
+import type { Journey } from "./journey.ts";
 import type { Offer, Step } from "./offers.ts";
 
 /**
@@ -22,9 +22,4 @@ export type Host = {
   pick(offers: Offer[], fraction: number): Step;
 };
 
-/** `counts` says whether a journey ended in what is looked for. Without it, any end does. */
-export type Generator = {
-  version: string;
-  explore(host: Host): Promise<void>;
-  counts?(found: Finding[]): boolean;
-};
+export type Generator = { version: string; explore(host: Host): Promise<void> };

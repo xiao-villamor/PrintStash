@@ -65,7 +65,8 @@ export const newTally = (): Tally => ({
 });
 
 const PATIENCE_BEHIND_MS = 15_000;
-const LOADS = new Set<Step["act"]>(["reload", "sign-in-again", "open-tab"]);
+/** The steps after which nothing on the page is older than the step. */
+export const LOADS = new Set<Step["act"]>(["reload", "sign-in-again", "open-tab"]);
 
 function placeAt(address: string, { models, collections }: Stored): Place {
   const { pathname, searchParams } = new URL(address);

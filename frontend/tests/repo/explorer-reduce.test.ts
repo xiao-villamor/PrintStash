@@ -1,0 +1,321 @@
+/**
+ * The reducer must give back a journey that a person can trust: shorter, ending in the same
+ * failure every time, and never a different failure that was easier to reach. A fake product
+ * stands in for the browser, so that each rule is checked without one.
+ */
+import { describe, expect, it } from "vitest";
+import type { Finding } from "../e2e-real/explorer/journey";
+import { artifact, intentOf, offersFor, type Place, type Step } from "../e2e-real/explorer/offers";
+import { reduce, TIMES, type Attempt, type Failure } from "../e2e-real/explorer/reduce";
+import { follow } from "../e2e-real/explorer/shorter";
+import { results, type Details, type World } from "../e2e-real/observer/world";
+
+const look: Step = { act: "reload" };
+const tag: Step = { act: "tag", model: "anvil", tags: [], tag: "petg" };
+const favorite: Step = { act: "favorite", model: "anvil", on: true };
+const describeStep: Step = { act: "describe", model: "anvil", text: "Print 9 of these" };
+const opened: Step = { act: "open-model", model: "anvil" };
+const lost: Finding = {
+  kind: "field-changed",
+  subject: "description of anvil",
+  expected: '"Print 9 of these"',
+  found: '""',
+};
+const stale: Finding = {
+  kind: "page-disagrees",
+  subject: "tree at /",
+  expected: "anvil",
+  found: "wedge",
+};
+const has = (sequence: Step[], ...acts: Step["act"][]) =>
+  acts.every((act) => sequence.some((step) => step.act === act));
+
+const details = (name: string): Details => ({
+  name,
+  description: "",
+  tags: [],
+  collection: null,
+  favorite: false,
+});
+
+type Where = "reset" | "new";
+type Product = (sequence: Step[], where: Where, attempt: number) => Finding[] | "no answer";
+
+function fake(product: Product, { budget = 1_000 } = {}) {
+  const played: { sequence: Step[]; where: Where }[] = [];
+  return {
+    played,
+    msLeft: () => budget - played.reduce((sum, { sequence }) => sum + sequence.length, 0),
+    play: async (sequence: Step[], where: Where): Promise<Attempt> => {
+      played.push({ sequence, where });
+      const discrepancies = product(sequence, where, played.length);
+      if (discrepancies === "no answer") return { end: "inconclusive", reason: "unreachable" };
+      if (!discrepancies.length) return { end: "agrees", taken: sequence };
+      return { end: "found", taken: sequence, discrepancies };
+    },
+  };
+}
+const from = (sequence: Step[], ...discrepancies: Finding[]): Failure => ({
+  sequence,
+  discrepancies,
+});
+
+const needsTag: Product = (sequence) => (has(sequence, "tag", "describe") ? [lost] : []);
+const long = [look, opened, favorite, look, tag, look, favorite, look, describeStep];
+
+describe("reduce", () => {
+  it("keeps only the steps that the failure needs", async () => {
+    const reduction = await reduce(from(long, lost), fake(needsTag));
+    expect(reduction).toMatchObject({
+      end: "reduced",
+      minimal: { sequence: [tag, describeStep], discrepancies: [lost] },
+      shown: TIMES,
+      finished: true,
+      others: [],
+    });
+  });
+
+  it("reduces the Library that stays on a deleted collection from five steps to two", async () => {
+    const enter: Step = { act: "open-collection", collection: "tools" };
+    const remove: Step = { act: "delete-collection", collection: "tools" };
+    const stays: Finding = {
+      kind: "page-disagrees",
+      subject: "page at /?c=tools",
+      expected: "another page, as tools is deleted",
+      found: "still open",
+    };
+    const product: Product = (sequence) => {
+      const [last, before] = sequence.toReversed();
+      return last === remove && before?.act === "open-collection" ? [stays] : [];
+    };
+    const sequence: Step[] = [
+      opened,
+      { act: "open-trash" },
+      { act: "open-library" },
+      enter,
+      remove,
+    ];
+    const reduction = await reduce(from(sequence, stays), fake(product));
+    expect(reduction).toMatchObject({ minimal: { sequence: [enter, remove] }, shown: TIMES });
+  });
+
+  it("removes two steps that can only go together", async () => {
+    const off: Step = { act: "favorite", model: "anvil", on: false };
+    const balanced: Product = (sequence) => {
+      const count = (on: boolean) =>
+        sequence.filter((step) => step.act === "favorite" && step.on === on).length;
+      return has(sequence, "describe") && count(true) === count(false) ? [lost] : [];
+    };
+    const sequence = [favorite, look, off, describeStep];
+    const reduction = await reduce(from(sequence, lost), fake(balanced));
+    expect(reduction).toMatchObject({ minimal: { sequence: [describeStep] } });
+  });
+
+  it("removes a trouble that the failure does not need", async () => {
+    const sequence: Step[] = [tag, { ...describeStep, trouble: "slow" }];
+    const reduction = await reduce(from(sequence, lost), fake(needsTag));
+    expect(reduction).toMatchObject({ minimal: { sequence: [tag, describeStep] } });
+  });
+
+  it("keeps a trouble that the failure needs", async () => {
+    const twice: Step = { ...describeStep, trouble: "double" };
+    const product: Product = (sequence) =>
+      sequence.some(({ trouble }) => trouble === "double") ? [lost] : [];
+    const reduction = await reduce(from([look, twice], lost), fake(product));
+    expect(reduction).toMatchObject({ minimal: { sequence: [twice] } });
+  });
+
+  it("does not accept a shorter journey that fails for another reason", async () => {
+    const product: Product = (sequence) => {
+      if (needsTag(sequence, "reset", 0).length) return [lost];
+      return has(sequence, "describe") ? [stale] : [];
+    };
+    const reduction = await reduce(from(long, lost), fake(product));
+    expect(reduction).toMatchObject({
+      minimal: { sequence: [tag, describeStep] },
+      others: [{ sequence: [describeStep], discrepancies: [stale] }],
+    });
+  });
+
+  it("returns apart what the original showed besides the failure", async () => {
+    const product: Product = (sequence) => {
+      if (!has(sequence, "tag", "describe")) return [];
+      return has(sequence, "favorite") ? [lost, stale] : [lost];
+    };
+    const reduction = await reduce(from(long, lost, stale), fake(product));
+    expect(reduction).toMatchObject({
+      minimal: { sequence: [tag, describeStep] },
+      others: [{ discrepancies: [lost, stale] }],
+    });
+  });
+
+  it.each([
+    { shown: 0, fails: [] },
+    { shown: 1, fails: [3] },
+    { shown: 2, fails: [1, 3] },
+  ])("does not reduce a journey that failed $shown of 3 times", async ({ shown, fails }) => {
+    const product = fake((_sequence, _where, attempt) => (fails.includes(attempt) ? [lost] : []));
+    expect(await reduce(from(long, lost), product)).toMatchObject({ end: "unstable", shown });
+    expect(product.played).toHaveLength(TIMES);
+  });
+
+  it("does not count another failure as a repetition of the original", async () => {
+    const reduction = await reduce(
+      from(long, lost),
+      fake(() => [stale]),
+    );
+    expect(reduction).toMatchObject({ end: "unstable", shown: 0 });
+  });
+
+  it("goes back to a longer journey when the shortest is unstable", async () => {
+    const product: Product = (sequence, where) =>
+      has(sequence, "describe") && (where === "reset" || has(sequence, "tag")) ? [lost] : [];
+    const reduction = await reduce(from([tag, look, describeStep], lost), fake(product));
+    expect(reduction).toMatchObject({ end: "reduced", shown: TIMES });
+    expect(reduction).toHaveProperty("minimal.sequence", expect.arrayContaining([tag]));
+  });
+
+  it("confirms the result in new installations", async () => {
+    const product = fake(needsTag);
+    await reduce(from(long, lost), product);
+    const confirmed = product.played.filter(({ where }) => where === "new");
+    expect(confirmed.map(({ sequence }) => sequence)).toEqual(
+      Array.from({ length: TIMES }, () => [tag, describeStep]),
+    );
+    expect(product.played.slice(-TIMES)).toEqual(confirmed);
+  });
+
+  it("still confirms the best journey when the time runs out", async () => {
+    const product = fake(needsTag, { budget: 3 * long.length + 24 });
+    const reduction = await reduce(from(long, lost), product);
+    expect(reduction).toMatchObject({ end: "reduced", finished: false, shown: TIMES });
+    expect(reduction).toHaveProperty("minimal.sequence", expect.not.arrayContaining([look]));
+    expect(product.msLeft()).toBeGreaterThanOrEqual(0);
+  });
+
+  it("does not begin what it could not confirm in time", async () => {
+    const product = fake(needsTag, { budget: 3 * long.length + 1 });
+    const reduction = await reduce(from(long, lost), product);
+    expect(reduction).toMatchObject({ end: "reduced", finished: false, shown: TIMES });
+    expect(product.played).toHaveLength(2 * TIMES);
+  });
+
+  it("gives no verdict when there is no time to repeat the original", async () => {
+    const reduction = await reduce(from(long, lost), fake(needsTag, { budget: 2 * long.length }));
+    expect(reduction).toMatchObject({ end: "no verdict" });
+  });
+
+  it("tries again once when an attempt says nothing about the product", async () => {
+    const product = fake((sequence, where, attempt) =>
+      attempt === 2 ? "no answer" : needsTag(sequence, where, attempt),
+    );
+    expect(await reduce(from(long, lost), product)).toMatchObject({
+      end: "reduced",
+      inconclusive: ["unreachable"],
+    });
+  });
+
+  it("gives no verdict when the original cannot be judged", async () => {
+    const reduction = await reduce(
+      from(long, lost),
+      fake(() => "no answer"),
+    );
+    expect(reduction).toMatchObject({ end: "no verdict", reason: "unreachable" });
+  });
+
+  it("does not call a journey the shortest when a shorter one could not be judged", async () => {
+    const product = fake((sequence) => (sequence.length < 2 ? "no answer" : [lost]));
+    const reduction = await reduce(from([look, tag, describeStep], lost), product);
+    expect(reduction).toMatchObject({ minimal: { sequence: { length: 2 } }, finished: false });
+  });
+
+  it("never does the same journey twice while it searches", async () => {
+    const product = fake(needsTag);
+    await reduce(from(long, lost), product);
+    const searched = product.played
+      .filter(({ where }) => where === "reset")
+      .slice(TIMES)
+      .map(({ sequence }) => JSON.stringify(sequence));
+    expect(new Set(searched).size).toBe(searched.length);
+  });
+});
+
+describe("reduce with the steps that are really possible", () => {
+  const added: Step = {
+    act: "upload",
+    model: "hinge 1",
+    collection: null,
+    files: [artifact("hinge 1.gcode")],
+  };
+  const opening = (model: string): Step => ({ act: "open-model", model });
+  const impossible = (step: Step): Finding => ({
+    kind: "step-impossible",
+    subject: `${step.act} at /`,
+    expected: "the step can be done",
+    found: `locator.hover: Timeout 15000ms exceeded. Call log: - waiting for getByRole('article')`,
+  });
+
+  const library = (isBroken: (model: string, world: World) => boolean) => {
+    const taken: Step[] = [];
+    const play = async (sequence: Step[]): Promise<Attempt> => {
+      const steps: Step[] = [];
+      const model = { ...details("anvil"), id: 1, files: [artifact("anvil.gcode")] };
+      const nothing = { trash: [], purged: [], trashedCollections: [], orders: [] };
+      let world: World = { ...nothing, models: [model], collections: ["tools"] };
+      let place: Place = { page: "library", collection: null, filtered: false };
+      let found: Finding | null = null;
+      const situation = () => ({ back: false, forward: false, serial: 9, lost: null, tabs: 1 });
+      const journey = {
+        offers: () => offersFor({ ...situation(), world, place }),
+        take: async (step: Step) => {
+          steps.push(step);
+          taken.push(step);
+          if (step.act === "open-trash") place = { page: "trash" };
+          if (step.act === "open-library")
+            place = { page: "library", collection: null, filtered: false };
+          if (step.act === "open-model") {
+            const there = world.models.some(({ name }) => name === step.model);
+            if (!there || isBroken(step.model, world)) {
+              found = impossible(step);
+              throw new Error("stop");
+            }
+            place = { page: "model", model: step.model };
+          }
+          [world] = results(world, intentOf(step));
+        },
+      };
+      await follow(journey, sequence).catch(() => undefined);
+      if (!found) return { end: "agrees", taken: steps };
+      return { end: "found", taken: steps, discrepancies: [found] };
+    };
+    return { taken, play, msLeft: () => 1_000 };
+  };
+
+  it("keeps the upload of the Model that cannot be opened", async () => {
+    const broken = library((model) => model === "hinge 1");
+    const sequence: Step[] = [
+      added,
+      { act: "open-trash" },
+      { act: "open-library" },
+      opening("hinge 1"),
+    ];
+    const reduction = await reduce(from(sequence, impossible(opening("hinge 1"))), broken);
+    expect(reduction).toMatchObject({
+      end: "reduced",
+      minimal: { sequence: [added, opening("hinge 1")] },
+      shown: TIMES,
+      others: [],
+    });
+  });
+
+  it("confirms nothing from a step that was never possible", async () => {
+    const healthy = library(() => false);
+    const sequence = [opening("hinge 1")];
+    const reduction = await reduce(from(sequence, impossible(opening("hinge 1"))), healthy);
+    expect(reduction).toMatchObject({
+      end: "no verdict",
+      reason: "only 0 of the 1 steps are possible",
+    });
+    expect(healthy.taken).toEqual([]);
+  });
+});

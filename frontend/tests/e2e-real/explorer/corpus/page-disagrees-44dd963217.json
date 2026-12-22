@@ -1,0 +1,85 @@
+{
+  "id": "page-disagrees-44dd963217",
+  "status": "fixed",
+  "class": "product",
+  "priority": "medium",
+  "note": "Planted on top of this commit to try the reducer. No version of the product had it.",
+  "failure": "page-disagrees | tree at /settings | lacks some",
+  "commit": "8417f348d6bbcbaa714e9bbf332adb452e5a9124",
+  "changed": true,
+  "seed": 0,
+  "generator": {
+    "name": "replay",
+    "version": "replay"
+  },
+  "startState": "stocked",
+  "sequence": [
+    {
+      "act": "open-model",
+      "model": "anvil"
+    },
+    {
+      "act": "describe",
+      "model": "anvil",
+      "text": "Print 2 of these",
+      "trouble": "slow"
+    },
+    {
+      "act": "open-library"
+    },
+    {
+      "act": "create-collection",
+      "collection": "shelf 4",
+      "taken": false,
+      "trouble": "double"
+    },
+    {
+      "act": "open-trash"
+    },
+    {
+      "act": "open-library"
+    },
+    {
+      "act": "delete-collection",
+      "collection": "tools"
+    },
+    {
+      "act": "open-collection",
+      "collection": "spares"
+    },
+    {
+      "act": "open-library"
+    },
+    {
+      "act": "open-trash"
+    },
+    {
+      "act": "restore-collection",
+      "collection": "tools",
+      "trouble": "slow"
+    }
+  ],
+  "minimal": [
+    {
+      "act": "delete-collection",
+      "collection": "tools"
+    },
+    {
+      "act": "open-trash"
+    },
+    {
+      "act": "restore-collection",
+      "collection": "tools"
+    }
+  ],
+  "expected": ["tree at /settings?section=[hidden]: anvil, spares, tools"],
+  "observed": ["page-disagrees: anvil, spares"],
+  "discrepancies": [
+    {
+      "kind": "page-disagrees",
+      "subject": "tree at /settings?section=[hidden]",
+      "expected": "anvil, spares, tools",
+      "found": "anvil, spares"
+    }
+  ]
+}
