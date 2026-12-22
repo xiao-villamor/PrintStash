@@ -59,6 +59,16 @@ and uses a loopback inventory with 100 g on the selected spool. It verifies
 the shortage, replacement, persisted hold and explicit release with the
 emulated printer in drain mode. The inventory records any unexpected write.
 
+`printing/` holds the journeys where the printer or a second page misleads
+PrintStash. Each one starts its own installation and emulator:
+`pnpm test:e2e:printing`. `uncertain-start.spec.ts` loses the reply to a start,
+before or after the printer began, and settles it as an operator.
+`withdrawn-revision.spec.ts` withdraws or replaces a Revision that another page
+has selected. `queue-material.spec.ts` runs three plates with material short for
+one. `late-reports.spec.ts` delays, repeats and swaps status reports, and cuts the
+printer's power. They compare the page and the API with the exact commands and
+bytes that the emulator received.
+
 `spoolman-consumption.spec.ts` starts a dedicated loopback emulator on an
 OS-assigned port. It applies the deduction once and drops the success
 acknowledgement. The test checks the balance before and after the operator
@@ -144,6 +154,33 @@ On failure, rerun the same command. If Playwright recorded a trace, the
 failure line gives its path under `reports/library-roundtrip-*/trace.zip`.
 Keep traces private. A failed run or a `--grep` filter matching no tests
 returns a nonzero exit code.
+
+## Sessions and accounts
+
+```bash
+pnpm test:e2e:sessions
+```
+
+One [installation](harness/README.md) serves every journey, and each journey has accounts,
+Models and printers of its own. An [administrator](sessions/administrator.ts) arranges them
+through the public API and judges the result there. Its audit log names the author of each
+change, so a write stored in the wrong account's name is found whatever the page shows. The
+browser's actions are small [steps](sessions/steps.ts) that other suites can combine.
+
+- [Account switch](sessions/account-switch.spec.ts) changes account while an upload, an
+  edit, a queued print or an unsaved draft is pending, in the same tab or in another one.
+- [Session end](sessions/session-end.spec.ts) expires or revokes a session during an edit.
+  Its last test is an expected failure: a typed draft is lost and nothing says so.
+- [Withdrawn access](sessions/withdrawn-access.spec.ts) removes a grant while its Model,
+  Collection or printer is open.
+- [Reconnection](sessions/reconnection.spec.ts) stops the web server or the backend under an
+  open page, and loses the answer of a write that the server stored.
+
+`holdAnswer` lets a request reach the server and keeps its answer from the page. `holdReads`
+keeps the page from learning of a change, so that its next write meets the refusal.
+Each journey signs in from a client address of its own, because one address may only sign in
+ten times a minute. A page waits up to 30 seconds between two attempts to reconnect, which is
+why the reconnection journeys may take longer than the others.
 
 ## Two installations
 

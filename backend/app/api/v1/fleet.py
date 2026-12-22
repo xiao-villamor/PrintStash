@@ -40,6 +40,7 @@ from app.modules.printing import (
     observations,
     print_options,
     print_spools,
+    queue_page,
     spool_levels,
     spool_reservations,
 )
@@ -261,7 +262,7 @@ def get_queue(
         )
         return [] if job is None else [_print_job_read(session, job)]
     visible_ids = printer_rbac.accessible_printer_ids(session, current_user)
-    rows = fleet.list_queue_page(
+    rows = queue_page.list_queue_page(
         session,
         history_limit=history_limit,
         history_offset=history_offset,
@@ -463,6 +464,7 @@ def _queue_error(exc: fleet.FleetError) -> HTTPException:
         "enqueue_request_conflict",
         "queue_job_changed",
         "operator_decision_not_pending",
+        "operator_release_required",
         "material_mismatch_confirmation_required",
         "printer_still_active",
         "queue_job_not_resolvable",

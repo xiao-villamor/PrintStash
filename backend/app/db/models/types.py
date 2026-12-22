@@ -95,6 +95,7 @@ class RestoreHoldReason(StrEnum):
 
 
 DISPATCH_OUTCOME_UNKNOWN = "dispatch_outcome_unknown"
+PROVIDER_JOB_DISAPPEARED = "provider_job_disappeared"
 
 
 class DispatchResolution(StrEnum):

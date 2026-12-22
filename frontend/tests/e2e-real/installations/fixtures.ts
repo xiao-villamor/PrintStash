@@ -9,6 +9,7 @@ import {
   start,
   type Admin,
   type Installation,
+  type Options,
 } from "../harness/installation";
 import { finish, type Outcome } from "../harness/journey";
 import { expect, test as base, type Page } from "../helpers";
@@ -75,12 +76,12 @@ export class Site {
   install(
     name: string,
     admin: Admin,
-    { vault = this.vault, env = {} }: { vault?: string; env?: Record<string, string> } = {},
+    { vault = this.vault, env = {}, printer = [] }: Partial<Options> & { vault?: string } = {},
   ): Promise<Installation> {
     const home = join(this.#home, name);
     this.#installations.push(home);
     const secrets = { VAULT_JWT_SECRET: secret(), VAULT_SECRETS_KEY: secret() };
-    return this.#launch(() => start(home, { admin, vault, env: { ...secrets, ...env } }));
+    return this.#launch(() => start(home, { admin, vault, printer, env: { ...secrets, ...env } }));
   }
 
   async close(outcome: Outcome): Promise<void> {

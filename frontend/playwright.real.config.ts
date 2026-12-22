@@ -36,6 +36,8 @@ export default defineConfig({
     "mcp-oauth/**/*.spec.ts",
     "installations/**/*.spec.ts",
     "observer/**/*.spec.ts",
+    "printing/**/*.spec.ts",
+    "sessions/**/*.spec.ts",
   ],
   // Generous: some specs upload a file and wait on real async ingestion.
   timeout: 120_000,

@@ -44,6 +44,7 @@ from app.db.models import (
     PrintJobState,
 )
 from app.db.models.production_attempts import ProductionAttempt
+from app.db.models.types import PROVIDER_JOB_DISAPPEARED
 from app.db.scopes import live
 from app.db.session import get_session_factory
 from app.db.transactions import begin_write
@@ -73,7 +74,7 @@ _STATES = {
 }
 # Live tracking closes an attempt whose print vanished from the printer's
 # status as failed with this error; the printer's history knows better.
-_DISAPPEARED = "provider_job_disappeared"
+_DISAPPEARED = PROVIDER_JOB_DISAPPEARED
 _OPERATIONAL_FAILURES = frozenset(
     {
         _DISAPPEARED,
@@ -199,7 +200,7 @@ def _measured_match(run: _Run, job: PrintJob | ProductionAttempt) -> float | Non
         and job.source == "vault"
         and job.state in production_attempts.TERMINAL
         and job.started_at is None
-        and job.error != "provider_job_disappeared"
+        and job.error != _DISAPPEARED
     ):
         return None
     start = job.started_at
@@ -468,6 +469,7 @@ def _complete_recorded(
     )
     if unresolved:
         assert job.id is not None
+        vanished = job.error == _DISAPPEARED
         if run.state is PrintJobState.FAILED:
             failure_categories.set_failure_category(
                 session,
@@ -485,6 +487,8 @@ def _complete_recorded(
         if run.state is PrintJobState.FAILED and job.dispatch_claimed_at is not None:
             job.retryable = True
         dispatch_leases.release(session, job.id)
+        if not (vanished and dispatch_leases.bed_used_since(session, job)):
+            dispatch_leases.hold_bed(job, printer)
         if job.state is PrintJobState.COMPLETED:
             job.progress = 1.0
         elif printer.provider is PrinterProvider.MOONRAKER:

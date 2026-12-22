@@ -18,12 +18,13 @@ It needs Linux, `uv sync --locked --extra dev` in `backend/` and `pnpm install` 
 
 ## Options of `start`
 
-| Option   | Effect                                                                                                                                                                                                                                                           |
-| -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `admin`  | The first administrator. `null` leaves the installation unconfigured, as `--unconfigured` does.                                                                                                                                                                  |
-| `env`    | Extra environment of the backend, kept by every reset. Anything it points outside the installation, such as a database, a bucket or a folder, is not reset or cleaned.                                                                                           |
-| `vault`  | The absolute path at which the backend sees its data, through a private mount. Several installations can use the same path without sharing files, as a backup and its receiver need. The harness creates that directory, leaves it empty and does not remove it. |
-| `signal` | Cancels the start and cleans.                                                                                                                                                                                                                                    |
+| Option    | Effect                                                                                                                                                                                                                                                           |
+| --------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `admin`   | The first administrator. `null` leaves the installation unconfigured, as `--unconfigured` does.                                                                                                                                                                  |
+| `env`     | Extra environment of the backend, kept by every reset. Anything it points outside the installation, such as a database, a bucket or a folder, is not reset or cleaned.                                                                                           |
+| `vault`   | The absolute path at which the backend sees its data, through a private mount. Several installations can use the same path without sharing files, as a backup and its receiver need. The harness creates that directory, leaves it empty and does not remove it. |
+| `printer` | Extra arguments of the printer emulator, kept by every reset, such as `--start-reply=lost-after-start`, `--report-fault=late` or `--spool-grams=100`. `python -m printstash_core_testkit.mock_printer --help` lists them.                                        |
+| `signal`  | Cancels the start and cleans.                                                                                                                                                                                                                                    |
 
 `observe(home, { admin })` needs `admin` when the journey configured the installation
 itself or changed that password. It reads at most 100 finished Jobs, so count a longer

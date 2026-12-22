@@ -28,7 +28,7 @@ from app.db.models.production_attempts import (
     ProductionAttempt,
     ProductionAttemptSource,
 )
-from app.db.models.types import DISPATCH_OUTCOME_UNKNOWN
+from app.db.models.types import DISPATCH_OUTCOME_UNKNOWN, PROVIDER_JOB_DISAPPEARED
 from app.db.transactions import begin_write
 from app.modules.administration.audit import insert_audited_rows
 from app.modules.printing import spool_receipts, spool_reservations
@@ -322,7 +322,7 @@ def reconcile_history(
 ) -> bool:
     """Recover late provider facts without reopening a reused job or its cost."""
     fields = attempt.model_dump()
-    if attempt.error == "provider_job_disappeared":
+    if attempt.error == PROVIDER_JOB_DISAPPEARED:
         attempt.state = state
         attempt.error = None
         if state is PrintJobState.COMPLETED:

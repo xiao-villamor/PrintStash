@@ -81,6 +81,7 @@ from app.modules.printing.feed_fit import Feed, FeedFit, Need, fit_requirements
 from app.modules.printing.printer_files import build_traceable_remote_filename
 from app.modules.printing.printer_provider import capabilities_for_provider
 from app.modules.printing.production_costing import finish_job_cost
+from app.modules.printing.queue_page import visible_jobs
 from app.schemas.fleet import (
     BatchCreate,
     FleetPrinterTelemetry,
@@ -1240,85 +1241,6 @@ def operator_decision(
     return job
 
 
-def list_queue(session: Session) -> list[PrintJob]:
-    return list_queue_page(session)
-
-
-def _visible_jobs(
-    printer_ids: set[int], include_unassigned_queue: bool
-) -> ColumnElement[bool]:
-    assigned = col(PrintJob.printer_id).in_(printer_ids)
-    if include_unassigned_queue:
-        return or_(
-            assigned,
-            and_(
-                col(PrintJob.printer_id).is_(None),
-                col(PrintJob.state) == PrintJobState.QUEUED,
-            ),
-        )
-    return assigned
-
-
-def queue_order():
-    """Fleet display order within the assigned queue and ordinary list."""
-    return (
-        case(
-            (col(PrintJob.priority) == JobPriority.RUSH, 0),
-            (col(PrintJob.priority) == JobPriority.NORMAL, 1),
-            else_=2,
-        ),
-        col(PrintJob.queue_position),
-        col(PrintJob.created_at),
-        col(PrintJob.id),
-    )
-
-
-def list_queue_page(
-    session: Session,
-    *,
-    history_limit: int = 20,
-    history_offset: int = 0,
-    visible_printer_ids: set[int] | None = None,
-    include_unassigned_queue: bool = False,
-) -> list[PrintJob]:
-    if visible_printer_ids == set() and not include_unassigned_queue:
-        return []
-    visibility = (
-        _visible_jobs(visible_printer_ids, include_unassigned_queue)
-        if visible_printer_ids is not None
-        else True
-    )
-    active = list(
-        session.exec(
-            select(PrintJob)
-            .where(ACTIVE_PRINT_STATE_PREDICATE, live(PrintJob), visibility)
-            .order_by(*queue_order())
-        ).all()
-    )
-    terminal = list(
-        session.exec(
-            select(PrintJob)
-            .where(
-                PrintJob.state.notin_(_ACTIVE_STATES),  # type: ignore[union-attr]
-                live(PrintJob),
-                # Unassigned Jobs are visible only while queued, so the
-                # terminal page can use its printer index without an OR.
-                col(PrintJob.printer_id).in_(visible_printer_ids)
-                if visible_printer_ids is not None
-                else True,
-            )
-            .order_by(
-                PrintJob.finished_at.desc(),  # type: ignore[union-attr]
-                PrintJob.created_at.desc(),  # type: ignore[attr-defined]
-                PrintJob.id.desc(),  # type: ignore[union-attr]
-            )
-            .offset(history_offset)
-            .limit(history_limit)
-        ).all()
-    )
-    return [*active, *terminal]
-
-
 def _lock_queue_mutation(
     session: Session,
     job_id: int,
@@ -1592,11 +1514,14 @@ def resolve_active_job(
         raise FleetError("queue_job_not_resolvable")
     dispatch_leases.lock_stock_settlement(session, [job])
     now = utcnow()
+    reached_the_printer = job.state is not PrintJobState.UPLOADING
     job.state = (
         PrintJobState.CANCELLED if resolution == "cancelled" else PrintJobState.FAILED
     )
     job.error = "operator_marked_failed" if resolution == "failed" else None
     job.finished_at = now
+    if reached_the_printer:
+        dispatch_leases.hold_bed(job, printer)
     if bound_upload:
         dispatch_leases.release_unstarted(session, job)
     else:
@@ -1630,6 +1555,10 @@ def resolve_dispatch(
     if not dispatch_leases.settle_unknown(session, job, resolution, actor_id=user.id):
         raise FleetError("queue_job_not_resolvable")
     if resolution is DispatchResolution.PRINTED:
+        printer = (
+            session.get(Printer, job.printer_id) if job.printer_id is not None else None
+        )
+        dispatch_leases.hold_bed(job, printer)
         finish_job_cost(job)
         attempt = production_attempts.record(
             session, job, observed=True, end_observed=False
@@ -1662,6 +1591,8 @@ def retry_queue_job(session: Session, job_id: int, current_user: User) -> PrintJ
         raise FleetError("build_reprint_requires_new_job")
     if job.state != PrintJobState.FAILED or not job.retryable:
         raise FleetError("queue_job_not_retryable")
+    if job.operator_gate_state is OperatorGateState.PENDING:
+        raise FleetError("operator_release_required")
     requested_printer_id = (
         job.printer_id if job.routing_strategy == RoutingStrategy.MANUAL else None
     )
@@ -1696,6 +1627,7 @@ def retry_queue_job(session: Session, job_id: int, current_user: User) -> PrintJ
     job.printer_id = printer.id if printer else None
     job.printer_name = printer.name if printer else None
     job.blocked_reason = blocked
+    job.operator_gate_state = OperatorGateState.NOT_REQUIRED
     job.state = PrintJobState.QUEUED
     job.error = None
     job.retryable = False
@@ -1977,7 +1909,7 @@ def fleet_summary(
     window_stmt = select(PrinterMaintenanceWindow).where(live(PrinterMaintenanceWindow))
     if printer_ids is not None:
         printer_stmt = printer_stmt.where(Printer.id.in_(printer_ids))  # type: ignore[union-attr]
-        job_stmt = job_stmt.where(_visible_jobs(printer_ids, include_unassigned_queue))
+        job_stmt = job_stmt.where(visible_jobs(printer_ids, include_unassigned_queue))
         window_stmt = window_stmt.where(
             PrinterMaintenanceWindow.printer_id.in_(printer_ids)  # type: ignore[union-attr]
         )

@@ -55,13 +55,15 @@ const PAGE = 200;
  * What a journey may choose about its installation, and what every reset restores.
  *
  * `admin` is the first administrator, or null to leave the installation unconfigured.
- * `env` adds to the backend's environment. `vault` is the absolute path at which the
+ * `env` adds to the backend's environment. `printer` adds arguments of the printer
+ * emulator, which win over the harness's own. `vault` is the absolute path at which the
  * backend sees its data. It then runs in a private mount namespace, so two
  * installations can share the path and no files.
  */
 export type Options = {
   admin: Admin | null;
   env: Record<string, string>;
+  printer: string[];
   vault: string | null;
 };
 
@@ -161,7 +163,7 @@ function commandOf(
   record: Stored,
   { migrates = false }: Launch,
 ): [string, ...string[]] {
-  const { ports, prepared, vault } = record;
+  const { ports, prepared, printer, vault } = record;
   const port = ["--port", String(ports[service])];
   const forked: [string, ...string[]] = [PYTHON, "-m", "tests.fork_server"];
   if (service === "web")
@@ -182,6 +184,7 @@ function commandOf(
       "tests.fakes.mock_printer",
       "--log-requests",
       "--print-seconds=3",
+      ...printer,
       ...port,
     ];
   const server: [string, ...string[]] = [
@@ -404,12 +407,12 @@ export async function start(
   place: string,
   options: Partial<Options> & { signal?: AbortSignal } = {},
 ): Promise<Installation> {
-  const { signal, admin = ADMIN, env = {}, vault = null } = options;
+  const { signal, admin = ADMIN, env = {}, printer = [], vault = null } = options;
   const home = placeOf(place);
   if (!existsSync(PYTHON)) throw new Error("Run `uv sync --locked --extra dev` in backend/ first.");
   requireUnused(home);
   const prepared = await preparedNow(signal);
-  const record = { admin, env, vault, ports: await freePorts(), prepared, token: null };
+  const record = { admin, env, printer, vault, ports: await freePorts(), prepared, token: null };
   requireUnused(home);
   claim(home);
   try {

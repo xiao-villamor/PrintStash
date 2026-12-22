@@ -20,12 +20,12 @@ from app.core.time import utcnow
 from app.db.models import (
     DispatchResolution,
     NotificationEventType,
-    OperatorGateState,
     Printer,
     PrinterProvider,
     PrintJob,
     PrintJobState,
 )
+from app.db.models.types import PROVIDER_JOB_DISAPPEARED
 from app.db.scopes import live
 from app.db.session import SessionFactory
 from app.db.transactions import begin_write
@@ -386,9 +386,10 @@ def _stage_disappeared_jobs(session: Session, printer_id: int) -> bool:
         return False
     dispatch_leases.lock_stock_settlement(session, interrupted)
     now = utcnow()
+    printer = session.get(Printer, printer_id)
     for job in interrupted:
         job.state = PrintJobState.FAILED
-        job.error = "provider_job_disappeared"
+        job.error = PROVIDER_JOB_DISAPPEARED
         job.finished_at = now
         job.updated_at = now
         production_costing.finish_job_cost(job)
@@ -399,6 +400,7 @@ def _stage_disappeared_jobs(session: Session, printer_id: int) -> bool:
             end_observed=False,
             terminal_usage=True,
         )
+        dispatch_leases.hold_bed(job, printer)
         session.add(job)
         assert job.id is not None
         dispatch_leases.release(session, job.id)
@@ -697,13 +699,7 @@ def _settle_finished_run(
             job.filament_g_effective,
             job.cost,
         ) = print_results.resolve_completion_cost(session, job)
-        printer = session.get(Printer, job.printer_id)
-        if (
-            job.source == "vault"
-            and printer is not None
-            and printer.operator_release_required
-        ):
-            job.operator_gate_state = OperatorGateState.PENDING
+    dispatch_leases.hold_bed(job, session.get(Printer, job.printer_id))
     return staged
 
 

@@ -94,7 +94,10 @@ def register_printer_tools(
         history_limit: Annotated[int, Field(ge=0, le=100)] = 0,
         history_offset: Annotated[int, Field(ge=0)] = 0,
     ) -> dict[str, Any]:
-        """List accessible queued and active print Jobs, with optional history."""
+        """List accessible queued and active print Jobs, with optional history.
+
+        The first page also lists every ended Job whose bed awaits release.
+        """
         reply = await request(
             "GET",
             "fleet/queue",
