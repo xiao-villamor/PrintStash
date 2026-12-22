@@ -1,7 +1,7 @@
 "use client";
 
 import { uiText } from "@/lib/locale";
-import { ViewerGestures } from "@/components/viewer-gestures";
+import { ViewerGestureGuard, ViewerGestures } from "@/components/viewer-gestures";
 import { useUiLocale } from "@/lib/i18n";
 
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -888,7 +888,7 @@ export function STLViewer({
             : undefined
         }
       />
-      {meshLoaded && <ViewerGestures />}
+      {meshLoaded ? <ViewerGestures /> : <ViewerGestureGuard />}
       {/* Keep a loading indicator until the mounted scene has fitted the mesh. */}
       {!meshLoaded && (
         <div

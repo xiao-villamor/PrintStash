@@ -262,6 +262,29 @@ describe("STLViewer", () => {
       expect(formats).toEqual(["viewer-mesh"]);
     });
 
+    it("lets a swipe pass the canvas before the preview has loaded", async () => {
+      recordingWorker();
+      const fetcher = vi
+        .fn<typeof getDerivedBlob>()
+        .mockResolvedValue({ ready: true, blob: new Blob(["mesh"]) });
+
+      const { container } = render(
+        <STLViewer
+          url="/api/v1/files/9/stl"
+          meshUrl="/api/v1/files/9/viewer-mesh?v=loading"
+          previewFetcher={fetcher}
+        />,
+      );
+
+      await waitFor(() =>
+        expect(container.querySelector('[data-slot="viewer-gesture-guard"]')).toHaveClass(
+          "pointer-events-auto",
+        ),
+      );
+      expect(screen.getByRole("status", { name: "Loading 3D preview" })).toBeVisible();
+      expect(screen.queryByRole("button", { name: "Rotate preview" })).toBeNull();
+    });
+
     it("keeps showing the STL when a mesh is derived meanwhile", async () => {
       const formats = recordingWorker();
       const fetcher = vi

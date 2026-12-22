@@ -619,6 +619,26 @@ class TestModelSimilar:
         assert run["checkpoint"] == checkpoint
         assert "secret" not in response.text
 
+    def test_query_uses_current_algorithm_run(
+        self, client, make_user, headers_for, make_model, make_similarity_run
+    ):
+        admin = make_user(superuser=True)
+        model = make_model()
+        older = make_similarity_run(
+            admin,
+            model_ids=(model.id,),
+            algorithm_version="geometry-fingerprint-v0",
+            active_scope_key="0" * 64,
+        )
+        path, headers = f"{self.path(model.id)}/query", headers_for(admin)
+
+        first = client.post(path, headers=headers)
+        second = client.post(path, headers=headers)
+
+        assert first.status_code == second.status_code == 200
+        assert first.json()["run"]["id"] != older.id
+        assert second.json()["run"]["id"] == first.json()["run"]["id"]
+
     def test_query_cursor_continues_model_page(
         self,
         client,

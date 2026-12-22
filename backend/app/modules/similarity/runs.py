@@ -36,6 +36,7 @@ from app.modules.similarity.retrieval import editable_models
 
 Scope = Literal["library", "collections", "models", "sources"]
 TERMINAL = ("completed", "cancelled", "failed")
+REUSE_ATTEMPTS = 3
 
 
 def normalize_scope(
@@ -89,6 +90,17 @@ def normalize_scope(
     return normalized
 
 
+def active_scope_key(actor: User, scope: Scope, normalized: tuple[int, ...]) -> str:
+    """Identify the one active run an actor may have for a scope and algorithm.
+
+    Actor-specific progress must not leak through another editor's conflicts.
+    Fingerprint leases still coalesce work between overlapping actors/scopes.
+    """
+    return hashlib.sha256(
+        encode_json([actor.id, scope, normalized, ALGORITHM_VERSION]).encode()
+    ).hexdigest()
+
+
 def start_in_transaction(
     session: Session,
     actor: User,
@@ -101,16 +113,11 @@ def start_in_transaction(
     config = read_settings(session)
     if not config.enabled:
         raise OperationError("similarity_disabled", kind=ErrorKind.CONFLICT)
-    # Actor-specific progress must not leak through another editor's conflicts.
-    # Fingerprint leases still coalesce work between overlapping actors/scopes.
-    key = hashlib.sha256(
-        encode_json([actor.id, scope, normalized, ALGORITHM_VERSION]).encode()
-    ).hexdigest()
     run = SimilarityRun(
         actor_id=actor.id,
         scope=scope,
         scope_ids_json=encode_json(normalized),
-        active_scope_key=key,
+        active_scope_key=active_scope_key(actor, scope, normalized),
         algorithm_version=ALGORITHM_VERSION,
         settings_json=config.model_dump_json(),
         trigger=trigger,
@@ -142,6 +149,39 @@ def start(
         raise
     session.refresh(run)
     return run
+
+
+def start_or_reuse(
+    session: Session,
+    actor: User,
+    *,
+    scope: Scope = "library",
+    ids: list[int] | None = None,
+) -> SimilarityRun:
+    """Start the scope's run, or return the one that already holds it.
+
+    The holder may finish between the conflict and the read; its scope is then
+    free and the start is tried again, a bounded number of times.
+    """
+    attempt = 1
+    while True:
+        try:
+            return start(session, actor, scope=scope, ids=ids)
+        except OperationError as exc:
+            if exc.code != "similarity_run_active":
+                raise
+            normalized = normalize_scope(session, actor, scope, ids or [])
+            active = session.exec(
+                select(SimilarityRun).where(
+                    SimilarityRun.active_scope_key
+                    == active_scope_key(actor, scope, normalized)
+                )
+            ).one_or_none()
+            if active is not None:
+                return active
+            if attempt == REUSE_ATTEMPTS:
+                raise
+            attempt += 1
 
 
 def require(session: Session, actor: User, run_id: int) -> SimilarityRun:
