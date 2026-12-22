@@ -697,7 +697,9 @@ managed files. The filesystem must support cross-host POSIX file locking
 (`flock`) and atomic rename. The storage flag declares that guarantee.
 
 Open camera streams, WebSockets and printer connections last for the life of
-the connection. Reconnect and refresh after a disconnect. Supervisors reclaim
+the connection. WebSockets confirm their access against the database every two
+seconds, so a sign-out or a removed grant in one process ends them in all.
+Reconnect and refresh after a disconnect. Supervisors reclaim
 released subscriptions on reconciliation. Fleet ignores observations older
 than two minutes or from an earlier printer configuration.
 

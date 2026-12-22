@@ -384,14 +384,11 @@ def after_restore() -> None:
     says is still owed. Jobs a restore supersedes are settled first, whether
     or not this process runs an engine: that is a fact about the database.
     A process that held its work behind an interrupted restore starts it
-    now, on the restored database. Sockets opened before the restore are hung
-    up, since every session ended with it.
+    now, on the restored database.
     """
-    from app.modules.work import events
     from app.modules.work.service import supersede_restored
     from app.modules.work.submission import forget_queued_passes, nudge_all
 
-    events.sessions_closed()
     superseded = supersede_restored()
     if superseded:
         logger.info("cancelled %d Job(s) a restore superseded", superseded)

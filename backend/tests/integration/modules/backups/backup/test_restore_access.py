@@ -25,6 +25,7 @@ from pydantic import AnyUrl
 from sqlmodel import delete, select
 from starlette.websockets import WebSocketDisconnect
 
+from app.api.live_access import ACCESS_UNVERIFIABLE, ACCESS_WITHDRAWN
 from app.db.models import (
     ApiKey,
     AuditLog,
@@ -40,7 +41,6 @@ from app.modules.backups.backup import snapshot as backup_snapshot
 from app.modules.identity import mcp_oauth
 from app.modules.identity.mcp_oauth import READ_SCOPE, PrintStashOAuth
 from app.modules.ingestion import provider_connections
-from app.modules.work import events
 from tests.factories import build_printer, build_user
 from tests.factories.identity import PASSWORD
 from tests.integration._backup_harness import (
@@ -292,13 +292,6 @@ def _forget_everything_issued(vault: Vault) -> None:
         session.commit()
 
 
-def _wait_subscribed(bus, channel: str) -> None:
-    deadline = time.monotonic() + 5
-    while not bus._subscribers.get(channel):
-        assert time.monotonic() < deadline, f"never subscribed to {channel}"
-        time.sleep(0.01)
-
-
 class TestRestoredSessions:
     @pytest.mark.parametrize(
         ("archived", "live"),
@@ -351,18 +344,15 @@ class TestRestoredSessions:
 
     @pytest.mark.parametrize("stream", ["events", "printer"])
     def test_closes_a_socket_that_was_already_open(
-        self, vault: Vault, monkeypatch: pytest.MonkeyPatch, stream: str
+        self, vault: Vault, stream: str
     ) -> None:
-        bus = vault.app.state.event_bus
-        monkeypatch.setattr(events, "_publisher", bus)
         with vault.env.new_session() as session:
             printer_id = build_printer(session).id
-        path, ticket_path, channel = {
-            "events": ("/api/v1/events/ws", "/api/v1/events/ticket", "work:admin"),
+        path, ticket_path = {
+            "events": ("/api/v1/events/ws", "/api/v1/events/ticket"),
             "printer": (
                 f"/api/v1/printers/{printer_id}/ws",
                 f"/api/v1/printers/{printer_id}/ws-ticket",
-                f"printer:{printer_id}",
             ),
         }[stream]
         backup = creation.create_backup()
@@ -370,15 +360,12 @@ class TestRestoredSessions:
         ticket = _ok(client.post(ticket_path, headers=vault.admin))["ticket"]
 
         with client.websocket_connect(f"{path}?ticket={ticket}") as socket:
-            _wait_subscribed(bus, channel)
-            socket.portal.call(bus.start)
             assert vault.restore(backup.id) == 200
-            socket.portal.call(bus.publish, channel, {"sent": "after"})
             with pytest.raises(WebSocketDisconnect) as closed:
                 while True:
-                    assert socket.receive_json() != {"sent": "after"}
+                    socket.receive_json()
 
-        assert closed.value.code == 1008
+        assert closed.value.code in {ACCESS_WITHDRAWN, ACCESS_UNVERIFIABLE}
 
 
 class TestRestoredCredentials:

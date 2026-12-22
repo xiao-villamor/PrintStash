@@ -5,9 +5,7 @@ for: the client refetches through the authorized endpoints. Channels:
 
 - ``jobs:<user id>``: the owner's Jobs changed;
 - ``work:admin``: any Job changed (the admin Background work page);
-- ``model:<model id>``: a derivative of one of the Model's Artifacts changed;
-- ``sessions:closed``: a restore ended every session. Not a notice for clients:
-  each socket endpoint hangs up on it.
+- ``model:<model id>``: a derivative of one of the Model's Artifacts changed.
 
 Publication goes through the process's bound publisher (in memory, or
 ``pg_notify`` from a worker) and is dropped when none is bound.
@@ -51,15 +49,6 @@ POLICY_CHANNEL = "derivatives:policy"
 
 def derivative_policy_changed() -> None:
     _publish(POLICY_CHANNEL, {"type": "derivative_policy"})
-
-
-SESSIONS_CHANNEL = "sessions:closed"
-SESSIONS_CLOSED = "sessions_closed"
-
-
-def sessions_closed() -> None:
-    """Every open socket belongs to a session that has ended: hang up."""
-    _publish(SESSIONS_CHANNEL, {"type": SESSIONS_CLOSED})
 
 
 def job_changed(status: JobStatus) -> None:

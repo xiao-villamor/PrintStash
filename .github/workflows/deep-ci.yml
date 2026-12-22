@@ -188,7 +188,7 @@ jobs:
         run: .venv/bin/ruff check src tests
 
       - name: Typecheck autonomous package
-        run: .venv/bin/pyright -p pyproject.toml
+        run: .venv/bin/python ../../scripts/check_pyright.py --config pyproject.toml
 
       - name: Verify generated frontend contract
         if: matrix.resolution == 'highest'

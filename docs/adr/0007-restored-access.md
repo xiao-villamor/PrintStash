@@ -6,7 +6,7 @@ A backup holds the sessions, keys and links of the day it was taken. Someone may
 
 ## Sessions end
 
-Every account moves to one new session generation. Adding one to the restored value is not enough: a session issued after the backup may already carry that number. Signing out counts up from zero, so [the new generation](../../backend/app/modules/identity/restored_access.py) comes from a random range far above any count an account can reach. It leaves room to keep counting within a PostgreSQL integer. Refresh tokens do not check the generation and are revoked one by one. Open WebSockets are closed because they only authenticate when they connect.
+Every account moves to one new session generation. Adding one to the restored value is not enough: a session issued after the backup may already carry that number. Signing out counts up from zero, so [the new generation](../../backend/app/modules/identity/restored_access.py) comes from a random range far above any count an account can reach. It leaves room to keep counting within a PostgreSQL integer. Refresh tokens do not check the generation and are revoked one by one. An open WebSocket [confirms its session again](0006-live-connection-access.md) every two seconds, so the new generation closes it without a separate notice.
 
 Codes and tickets that live for minutes are deleted: WebSocket tickets, browser pairing codes, provider sign-ins, and MCP consents and codes. Slicer download links carry no account, so they are tied to the [Library epoch](../../backend/app/modules/identity/auth.py), which every restore renews.
 
