@@ -93,6 +93,7 @@ from app.db.models import (
     SimilarityReviewDecision,
     SimilarityRun,
     SourceArchive,
+    StagingLease,
     StorageConnection,
     StorageConnectionPurpose,
     StoragePublicationLocator,
@@ -331,6 +332,10 @@ class MakeCover(Protocol):
     ) -> ModelSourceCover: ...
 
 
+class MakeCoverLease(Protocol):
+    def __call__(self, cover: ModelSourceCover, **overrides: Any) -> StagingLease: ...
+
+
 class MakeInboxItem(Protocol):
     def __call__(
         self,
@@ -530,6 +535,7 @@ __all__ = [
     "MakeCaptureSlot",
     "MakeCollection",
     "MakeCover",
+    "MakeCoverLease",
     "MakeDocument",
     "MakeExternalLibrary",
     "MakeSourceArchive",

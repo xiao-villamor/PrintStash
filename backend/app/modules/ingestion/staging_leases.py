@@ -36,7 +36,6 @@ from app.db.models import (
     CaptureUploadSlotState,
     InboxItem,
     Job,
-    ModelSourceCover,
     StagingLease,
 )
 from app.modules.storage.storage_backend.contracts import (
@@ -676,10 +675,9 @@ def _one_owner_lease(
     *,
     inbox_item_id: int | None = None,
     job_id: str | None = None,
-    model_source_cover_id: int | None = None,
     capture_upload_slot_id: str | None = None,
 ) -> StagingLease:
-    owners = (inbox_item_id, job_id, model_source_cover_id, capture_upload_slot_id)
+    owners = (inbox_item_id, job_id, capture_upload_slot_id)
     if sum(owner is not None for owner in owners) != 1:
         raise ValueError("provide exactly one lease owner")
     column, owner_id = (
@@ -687,8 +685,6 @@ def _one_owner_lease(
         if inbox_item_id is not None
         else (StagingLease.job_id, job_id)
         if job_id is not None
-        else (StagingLease.model_source_cover_id, model_source_cover_id)
-        if model_source_cover_id is not None
         else (StagingLease.capture_upload_slot_id, capture_upload_slot_id)
     )
     leases = list(session.exec(select(StagingLease).where(column == owner_id)))
@@ -697,39 +693,6 @@ def _one_owner_lease(
     if len(leases) != 1:
         raise StagingLeaseAmbiguousError("staging lease ownership ambiguous")
     return leases[0]
-
-
-def create_cover_lease(
-    session: Session,
-    *,
-    model_source_cover_id: int,
-    owner_user_id: int | None,
-    destination_key: str,
-    size_bytes: int,
-    sha256: str,
-    now: datetime | None = None,
-) -> StagingLease:
-    """Durably reserve one in-flight cover publish without assuming local storage.
-
-    ``path`` is an opaque audit locator for this non-filesystem lease; cleanup
-    never calls the staged-file unlink path for cover-owned leases.
-    """
-    if session.get(ModelSourceCover, model_source_cover_id) is None:
-        raise StagingLeaseError("source cover does not exist")
-    timestamp = now or utcnow()
-    lease = StagingLease(
-        id=uuid.uuid4().hex,
-        path=f"cover:{model_source_cover_id}:{uuid.uuid4().hex}",
-        owner_user_id=owner_user_id,
-        model_source_cover_id=model_source_cover_id,
-        destination_key=destination_key,
-        size_bytes=size_bytes,
-        sha256=sha256,
-        expires_at=timestamp + timedelta(hours=settings.staging_import_lease_hours),
-    )
-    session.add(lease)
-    session.flush()
-    return lease
 
 
 def create_capture_slot_lease(
@@ -1009,38 +972,6 @@ def return_inbox_lease_to_review(
     lease.expires_at = current + timedelta(days=settings.staging_review_lease_days)
     session.flush()
     return lease
-
-
-def record_cover_receipt(
-    session: Session, *, lease: StagingLease, receipt: CreationReceipt
-) -> None:
-    if lease.model_source_cover_id is None:
-        raise StagingLeaseError("lease is not cover-owned")
-    lease.destination_key = receipt.key
-    lease.receipt_json = json.dumps(
-        {
-            "key": receipt.key,
-            "size": receipt.size,
-            "token": receipt.token,
-            "backend": receipt.backend,
-            "namespace": receipt.namespace,
-            "etag": receipt.etag,
-            "version_id": receipt.version_id,
-            "device": receipt.device,
-            "inode": receipt.inode,
-            "ctime_ns": receipt.ctime_ns,
-            "provider_ref": receipt.provider_ref,
-        },
-        sort_keys=True,
-    )
-    session.add(lease)
-    session.flush()
-
-
-def release_cover_lease(session: Session, *, model_source_cover_id: int) -> None:
-    lease = _one_owner_lease(session, model_source_cover_id=model_source_cover_id)
-    session.delete(lease)
-    session.flush()
 
 
 def holds_a_slot() -> ColumnElement[bool]:

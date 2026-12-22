@@ -56,6 +56,7 @@ from app.core.time import utcnow
 from app.db.models import (
     SENTINEL_FILE_HASH,
     SENTINEL_MODEL_HASH,
+    CapacityReservation,
     Document,
     DocumentKind,
     File,
@@ -3606,6 +3607,58 @@ class TestRestoreDatabase:
         assert not journal.exists()
         assert Path(key).read_bytes() == b"inactive-marker"
 
+    def test_a_swap_intent_that_omits_an_archived_file_is_not_resumed(
+        self, backup_env: BackupEnv, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The swap comes after every file, so the journal must prove each of them."""
+        _, kept_key = seed_model_with_blob(backup_env, name="Kept", content=b"kept")
+        _, omitted_key = seed_model_with_blob(
+            backup_env, name="Omitted", content=b"omitted"
+        )
+        meta = backup_creation.create_backup()
+        Path(kept_key).unlink()
+        Path(omitted_key).unlink()
+        real_append = backup_restore_journal._append_restore_journal
+
+        def interrupt_at_swap(path: Path, event: dict[str, object]) -> None:
+            real_append(path, event)
+            if event.get("event") == "database_swap_intent":
+                raise KeyboardInterrupt
+
+        with monkeypatch.context() as interrupted:
+            interrupted.setattr(
+                backup_restore_journal, "_append_restore_journal", interrupt_at_swap
+            )
+            with pytest.raises(KeyboardInterrupt):
+                backup_restore.restore_backup(meta.id)
+        journal = backup_env.backup_dir / f".restore-{meta.id}.journal"
+        records = [json.loads(line) for line in journal.read_text().splitlines()]
+        journal.write_text(
+            "".join(
+                json.dumps(record, sort_keys=True) + "\n"
+                for record in records
+                if record.get("key") != omitted_key
+            )
+        )
+        before_journal = journal.read_bytes()
+        state = backup_restore_journal.load_restore_journal(journal)
+        assert state.database_swap_intent
+        assert set(state.published) == {kept_key}
+
+        try:
+            with pytest.raises(
+                backup_maintenance.RestoreConflictError,
+                match="restore_journal_invalid",
+            ):
+                backup_restore.restore_backup(meta.id)
+
+            assert backup_maintenance.restore_in_progress()
+            assert journal.read_bytes() == before_journal
+            assert Path(kept_key).read_bytes() == b"kept"
+            assert Path(omitted_key).read_bytes() == b"omitted"
+        finally:
+            backup_maintenance.end_restore_maintenance()
+
     def test_active_marker_ack_is_durable_before_terminal_completion(
         self, backup_env: BackupEnv, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -4364,6 +4417,9 @@ class TestRestoreDatabase:
                 backup_restore.restore_backup(meta.id)
             assert backup_maintenance.restore_in_progress() is True
             assert Path(key).exists() is True
+            with backup_env.new_session() as session:
+                reserved = session.exec(select(CapacityReservation.operation_id)).all()
+            assert reserved == [f"restore:{meta.id}"]
         finally:
             backup_maintenance.end_restore_maintenance()
 

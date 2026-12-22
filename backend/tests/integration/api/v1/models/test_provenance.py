@@ -41,10 +41,14 @@ from app.db.models import (
     StorageObjectState,
 )
 from app.db.session import get_session_factory, override_session_factory
-from app.modules.ingestion import staging_leases
 from app.modules.media.source_cover_processing import process_source_cover_upload
 from app.modules.storage.storage_backend.runtime import get_backend
-from tests.factories import build_collection, build_model, grant_collection_role
+from tests.factories import (
+    build_collection,
+    build_cover_lease,
+    build_model,
+    grant_collection_role,
+)
 from tests.fakes.thread_sessions import ThreadBoundSessionFactory
 
 SECRET_IN_SNAPSHOT = "must-not-be-returned"
@@ -142,15 +146,7 @@ def unfinished_cover(
     db_session.add(cover)
     db_session.flush()
     backend.create_bytes(b"part", cover.storage_key)
-    staging_leases.create_cover_lease(
-        db_session,
-        model_source_cover_id=cover.id or 0,
-        owner_user_id=None,
-        destination_key=cover.storage_key,
-        size_bytes=cover.size_bytes,
-        sha256="a" * 64,
-    )
-    db_session.commit()
+    build_cover_lease(db_session, cover)
     return cover_url
 
 

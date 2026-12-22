@@ -358,7 +358,7 @@ class TestSourceCoverCompletionFence:
                 content_type="image/png",
             )
             db_session.commit()
-            key = written.cover.storage_key
+            key = written.storage_key
             original_bytes = backend.read_bytes(key)
         item = make_inbox_item(owner, state=InboxItemState.IMPORTING)
         retired = make_job(

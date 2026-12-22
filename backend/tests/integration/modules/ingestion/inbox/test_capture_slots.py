@@ -888,7 +888,7 @@ class TestCleanupCaptureSlots:
                 content_type="image/png",
             )
             db_session.commit()
-            original_key = original.cover.storage_key
+            original_key = original.storage_key
             original_bytes = backend.read_bytes(original_key)
         row = InboxItem(
             owner_user_id=owner.id,

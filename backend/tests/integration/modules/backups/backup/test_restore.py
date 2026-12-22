@@ -544,7 +544,7 @@ class TestGalleryRestore:
             for position, color in enumerate(("red", "green", "blue")):
                 buffer = io.BytesIO()
                 Image.new("RGB", (16, 16), color).save(buffer, "PNG")
-                write = publish_source_cover(
+                cover = publish_source_cover(
                     session,
                     get_backend(),
                     provenance_source_id=source_id,
@@ -554,8 +554,8 @@ class TestGalleryRestore:
                     position=position,
                 )
                 session.commit()
-                expected[write.cover.storage_key] = get_backend().read_bytes(
-                    write.cover.storage_key
+                expected[cover.storage_key] = get_backend().read_bytes(
+                    cover.storage_key
                 )
         archive = creation.create_backup()
         for key in expected:

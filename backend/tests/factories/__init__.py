@@ -157,7 +157,9 @@ from tests.factories.provenance import (
     build_artifact_link,
     build_capture,
     build_cover,
+    build_cover_lease,
     build_provenance_source,
+    leave_unadopted_cover,
     publish_source_cover,
 )
 from tests.factories.scenarios import (
@@ -258,6 +260,7 @@ __all__ = [
     "build_capture_slot",
     "build_collection",
     "build_cover",
+    "build_cover_lease",
     "build_document",
     "build_external_library",
     "build_source_archive",
@@ -322,6 +325,7 @@ __all__ = [
     "tag_collection",
     "tag_file",
     "unique_hash",
+    "leave_unadopted_cover",
     "publish_source_cover",
 ]
 from tests.factories.capacity import (

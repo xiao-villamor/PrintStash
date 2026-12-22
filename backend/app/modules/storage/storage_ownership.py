@@ -671,32 +671,6 @@ def abandon_publication(session: Session, candidate: PendingPublication) -> bool
         return True
 
 
-def abandon_verified_publication(
-    session: Session, candidate: VerifiedPublication
-) -> bool:
-    """Revoke an unadopted legacy replacement before any restoration I/O.
-
-    A committed physical owner wins. Otherwise the durable exact outbox prevents
-    late adoption of this receipt while the intentional replacement API restores
-    its preceding bytes. An independently restored generation gets its own proof.
-    """
-    with _publication_session(session) as (writer, independent):
-        receipt = candidate.receipt
-        lock_publication_locator(
-            writer,
-            backend=receipt.backend,
-            namespace=receipt.namespace,
-            key=receipt.key,
-        )
-        if _live_creation_owner(writer, receipt) is not None:
-            return False
-        _queue_retired_receipt(
-            writer, receipt, object_kind=candidate.object_kind, sha256=candidate.sha256
-        )
-        _commit_if_independent(writer, independent)
-        return True
-
-
 def complete_publication(
     session: Session,
     reservation: PublicationReservation,

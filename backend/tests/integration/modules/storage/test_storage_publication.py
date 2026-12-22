@@ -650,7 +650,7 @@ class TestSourceCoverTransactions:
 
         from app.db.models import ModelSourceCover, StagingLease
         from app.modules.library import source_covers
-        from tests.factories import build_provenance_source
+        from tests.factories import build_provenance_source, leave_unadopted_cover
 
         engine = storage_publication_engine
         backend = get_backend()
@@ -659,23 +659,21 @@ class TestSourceCoverTransactions:
         with Session(engine) as preparation:
             source = build_provenance_source(preparation, build_model(preparation))
             source_id = source.id
-            prepared = source_covers.prepare_put(
-                preparation,
-                backend,
-                provenance_source_id=source_id,
-                actor_id=None,
-                data=image.getvalue(),
-                content_type="image/png",
+            publication = leave_unadopted_cover(
+                preparation, backend, source, data=image.getvalue()
             )
-            preparation.rollback()
-        published = backend.read_bytes(prepared.publication.receipt.key)
+        published = backend.read_bytes(publication.receipt.key)
+
+        def not_there_yet(*_args, **_kwargs):
+            raise FileNotFoundError(publication.receipt.key)
 
         def adoption_wins(_key):
             with Session(engine) as adopter:
-                adopt_publication(adopter, prepared.publication)
+                adopt_publication(adopter, publication)
                 adopter.commit()
             return None
 
+        monkeypatch.setattr(backend, "adopt_existing", not_there_yet)
         monkeypatch.setattr(backend, "object_info", adoption_wins)
         with Session(engine) as collector:
             cover = collector.exec(
@@ -688,23 +686,19 @@ class TestSourceCoverTransactions:
                     StagingLease.model_source_cover_id == cover.id
                 )
             ).one()
-            assert not source_covers._discard_cover_if_absent(
-                collector, backend, cover=cover, lease=lease
-            )
+            assert not source_covers.expire_pending(collector, backend, lease=lease)
             collector.commit()
         with Session(engine) as reader:
             assert (
                 reader.exec(select(ModelSourceCover.storage_key)).one()
-                == prepared.publication.receipt.key
+                == publication.receipt.key
             )
             assert (
-                reader.get(
-                    OwnedStorageObject, prepared.publication.reservation.id
-                ).state
+                reader.get(OwnedStorageObject, publication.reservation.id).state
                 is StorageObjectState.COMMITTED
             )
             assert reader.exec(select(StorageDeleteIntent)).all() == []
-        assert backend.read_bytes(prepared.publication.receipt.key) == published
+        assert backend.read_bytes(publication.receipt.key) == published
 
 
 class TestPublicationReservation:
