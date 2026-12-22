@@ -5870,6 +5870,146 @@ describe("ModelBrowser", () => {
       expect(await screen.findByRole("heading", { name: "Library", level: 1 })).toBeVisible();
     });
   });
+
+  describe("what outlives a change of view", () => {
+    const TWO_FOLDERS = [
+      aCollection({ id: 1, name: "Parts", path: "parts" }),
+      aCollection({ id: 2, name: "Tools", slug: "tools", path: "tools" }),
+    ];
+    const treeItem = (name: string) =>
+      within(screen.getByRole("complementary")).findByRole("treeitem", { name });
+    function stubScrollIntoView() {
+      Object.defineProperty(Element.prototype, "scrollIntoView", {
+        configurable: true,
+        value: vi.fn<Element["scrollIntoView"]>(),
+      });
+    }
+    afterEach(() => {
+      Reflect.deleteProperty(Element.prototype, "scrollIntoView");
+    });
+    const findField = () => screen.queryByRole("textbox", { name: "Find in collection" });
+
+    it("keeps a selected folder after another folder opens", async () => {
+      const user = userEvent.setup();
+      renderVault({ collections: TWO_FOLDERS, models: [aModelListItem({ name: "Benchy" })] });
+      await user.click(await screen.findByRole("checkbox", { name: "Select folder Parts" }));
+      await user.click(screen.getByRole("checkbox", { name: "Select Benchy" }));
+      expect(screen.getAllByText("2 selected").length).toBeGreaterThan(0);
+
+      await user.click(await treeItem("Tools"));
+
+      expect(await screen.findByRole("heading", { name: "Tools", level: 1 })).toBeVisible();
+      expect(screen.getAllByText("1 selected").length).toBeGreaterThan(0);
+    });
+
+    it("keeps the find text after another folder opens", async () => {
+      const user = userEvent.setup();
+      stubScrollIntoView();
+      renderVault({ collections: TWO_FOLDERS, models: [aModelListItem({ name: "Benchy" })] });
+      await within(screen.getByRole("main")).findByText("Benchy");
+      await user.keyboard("{Control>}f{/Control}");
+      await user.type(await screen.findByRole("textbox", { name: "Find in collection" }), "Ben");
+
+      await user.click(await treeItem("Tools"));
+
+      expect(await screen.findByRole("heading", { name: "Tools", level: 1 })).toBeVisible();
+      expect(findField()).toHaveValue("Ben");
+    });
+
+    it("brings the find bar back when Documents closes", async () => {
+      const user = userEvent.setup();
+      renderVault({ historyProbe: true, models: [aModelListItem({ name: "Benchy" })] });
+      await within(screen.getByRole("main")).findByText("Benchy");
+      await user.keyboard("{Control>}f{/Control}");
+      expect(findField()).toBeVisible();
+
+      await user.click(screen.getByRole("button", { name: "Open documents location" }));
+      await screen.findByRole("heading", { name: "Documents" });
+      expect(findField()).toBeNull();
+      await user.click(screen.getByRole("button", { name: "History back" }));
+
+      await waitFor(() => expect(findField()).toBeVisible());
+    });
+
+    it("keeps an unfinished folder name across Documents", async () => {
+      const user = userEvent.setup();
+      renderVault({ historyProbe: true, models: [aModelListItem({ name: "Benchy" })] });
+      await within(screen.getByRole("main")).findByText("Benchy");
+      await user.click(
+        within(screen.getByRole("main")).getByRole("button", { name: "New collection" }),
+      );
+      await user.type(within(await screen.findByRole("dialog")).getByRole("textbox"), "Half");
+
+      fireEvent.click(screen.getByText("Open documents location"));
+
+      await screen.findByRole("heading", { name: "Documents", hidden: true });
+      expect(screen.getByDisplayValue("Half")).toBeInTheDocument();
+    });
+
+    it("starts a new saved view without the name of a cancelled one", async () => {
+      const user = userEvent.setup();
+      renderVault({ models: [aModelListItem({ name: "Benchy" })] });
+      await within(screen.getByRole("main")).findByText("Benchy");
+      await user.click(screen.getByRole("button", { name: /Saved views/ }));
+      await user.click(await screen.findByRole("button", { name: /Save current view/ }));
+      await user.type(screen.getByRole("textbox", { name: "View name" }), "Dropped");
+      await user.click(screen.getByRole("button", { name: "Cancel" }));
+
+      await user.click(screen.getByRole("button", { name: /Saved views/ }));
+      await user.click(await screen.findByRole("button", { name: /Save current view/ }));
+
+      expect(screen.getByRole("textbox", { name: "View name" })).toHaveValue("");
+    });
+
+    it("keeps an applied view chosen while its filters change", async () => {
+      const user = userEvent.setup();
+      renderVault({
+        models: [aModelListItem({ name: "Benchy" })],
+        routes: { "GET /api/v1/saved-views": json([aSavedView()]) },
+      });
+      await within(screen.getByRole("main")).findByText("Benchy");
+      await user.click(screen.getByRole("button", { name: /Saved views/ }));
+      await user.click(await screen.findByRole("button", { name: "PETG only" }));
+      expect(screen.queryByLabelText("Modified saved view")).toBeNull();
+
+      await user.click(screen.getByRole("radio", { name: /^Ready/ }));
+
+      expect(await screen.findByLabelText("Modified saved view")).toBeVisible();
+      expect(screen.getByRole("button", { name: /PETG only/ })).toBeVisible();
+    });
+  });
+
+  it("returns focus to the control that opened the toolbar menu from the keyboard", async () => {
+    const user = userEvent.setup();
+    renderVault({ models: [aModelListItem({ name: "Benchy" })] });
+    await within(screen.getByRole("main")).findByText("Benchy");
+    const sort = sortButton();
+    act(() => sort.focus());
+
+    await user.keyboard("{Shift>}{F10}{/Shift}");
+    expect(await screen.findByRole("menu")).toBeVisible();
+    await user.keyboard("{Escape}");
+
+    await waitFor(() => expect(sort).toHaveFocus());
+  });
+
+  it("uploads into the folder card that receives the files", async () => {
+    renderVault({ collections: [aCollection()], models: [aModelListItem({ name: "Benchy" })] });
+    await screen.findByRole("checkbox", { name: "Select folder Parts" });
+    const folder = document.querySelector('main [data-collection-path="parts"]')!;
+
+    fireEvent.drop(folder, {
+      dataTransfer: {
+        types: ["Files"],
+        files: [new File(["x"], "cube.stl")],
+        items: [],
+        dropEffect: "none",
+      },
+    });
+
+    const picker = await screen.findByRole("button", { name: "Collection" }, { timeout: 10_000 });
+    await waitFor(() => expect(picker).toHaveTextContent("Parts"));
+  });
 });
 
 describe("OpenDesign Library strip", () => {
