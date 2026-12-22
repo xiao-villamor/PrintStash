@@ -1,10 +1,12 @@
-"""A change cannot stop type checking a file that it keeps.
+"""A change cannot stop type checking a file that it keeps, nor check it less.
 
 Deleting an entry from a registry leaves every checker green, because it has
 less to check. The comparison is with the registry the change started from, so
-no second list of files needs maintenance.
+no second list of files needs maintenance. The same comparison covers how strictly
+Pyright checks them: switching a rule off is as quiet as dropping a file.
 """
 
+import importlib
 import json
 import subprocess
 import sys
@@ -152,3 +154,150 @@ class TestMain:
 
         assert result.returncode == 2, result.stdout + result.stderr
         assert "Traceback" not in result.stderr
+
+
+def _configure(repository: Path, settings: dict) -> None:
+    (repository / "backend/pyrightconfig.json").write_text(
+        json.dumps({"include": ["app"]} | settings)
+    )
+
+
+STRICT = {"typeCheckingMode": "strict"}
+BASIC = {"typeCheckingMode": "basic"}
+
+
+class TestStrictness:
+    @pytest.mark.parametrize(
+        ("before", "after", "lowered"),
+        [
+            pytest.param(
+                STRICT, BASIC, "typeCheckingMode from strict to basic", id="mode"
+            ),
+            pytest.param(
+                BASIC,
+                {"typeCheckingMode": "off"},
+                "typeCheckingMode from basic to off",
+                id="mode-off",
+            ),
+            pytest.param(
+                {}, BASIC, "typeCheckingMode from standard to basic", id="implicit-mode"
+            ),
+            pytest.param(
+                BASIC,
+                BASIC | {"reportAssignmentType": False},
+                "reportAssignmentType from error to none",
+                id="rule-off",
+            ),
+            pytest.param(
+                BASIC,
+                BASIC | {"reportAssignmentType": "warning"},
+                "reportAssignmentType from error to warning",
+                id="rule-warning",
+            ),
+            pytest.param(
+                BASIC | {"reportUnusedImport": True},
+                BASIC,
+                "reportUnusedImport from error to none",
+                id="extra-rule-dropped",
+            ),
+            pytest.param(
+                BASIC,
+                STRICT | {"reportAssignmentType": False},
+                "reportAssignmentType from error to none",
+                id="rule-off-behind-a-stricter-mode",
+            ),
+            *(
+                pytest.param(
+                    BASIC, BASIC | {name: False}, f"{name} from true to false", id=name
+                )
+                for name in (
+                    "analyzeUnannotatedFunctions",
+                    "disableBytesTypePromotions",
+                    "strictParameterNoneValue",
+                )
+            ),
+        ],
+    )
+    def test_names_the_setting_a_change_lowers(
+        self, repository, before, after, lowered
+    ):
+        _configure(repository, before)
+        _check(repository)
+        _git(repository, "tag", "-f", "base")
+        _configure(repository, after)
+
+        result = _check(repository)
+
+        assert result.returncode == 1, result.stdout + result.stderr
+        assert (
+            result.stdout
+            == f"backend/pyrightconfig.json lowers {lowered}: restore the earlier level\n"
+        )
+
+    @pytest.mark.parametrize(
+        ("before", "after"),
+        [
+            pytest.param(BASIC, STRICT, id="mode"),
+            pytest.param(
+                BASIC, STRICT | {"reportUnknownMemberType": False}, id="partly-strict"
+            ),
+            pytest.param(BASIC, BASIC | {"reportMissingTypeStubs": False}, id="no-op"),
+            pytest.param(BASIC, BASIC | {"reportUnusedImport": "warning"}, id="rule"),
+            pytest.param(
+                BASIC | {"reportAssignmentType": False}, BASIC, id="exemption-dropped"
+            ),
+            pytest.param(
+                BASIC | {"analyzeUnannotatedFunctions": False},
+                BASIC,
+                id="unannotated-functions",
+            ),
+        ],
+    )
+    def test_accepts_a_stricter_configuration(self, repository, before, after):
+        _configure(repository, before)
+        _check(repository)
+        _git(repository, "tag", "-f", "base")
+        _configure(repository, after)
+
+        result = _check(repository)
+
+        assert result.returncode == 0, result.stdout + result.stderr
+
+    def test_the_core_package_keeps_its_mode(self, repository):
+        registry = repository / CORE / "pyproject.toml"
+        registry.write_text(registry.read_text() + 'typeCheckingMode = "off"\n')
+
+        result = _check(repository)
+
+        assert result.returncode == 1, result.stdout + result.stderr
+        assert result.stdout == (
+            f"{CORE}/pyproject.toml lowers typeCheckingMode from standard to off: "
+            "restore the earlier level\n"
+        )
+
+    @pytest.mark.parametrize(
+        "settings",
+        [{"typeCheckingMode": "strictt"}, {"reportAssignmentType": "eror"}],
+        ids=["mode", "rule"],
+    )
+    def test_refuses_a_level_it_cannot_compare(self, repository, settings):
+        _configure(repository, settings)
+
+        result = _check(repository)
+
+        assert result.returncode == 2, result.stdout + result.stderr
+        assert "Traceback" not in result.stderr
+
+    @pytest.mark.parametrize("bundle", [None, "renamed"], ids=["moved", "reformatted"])
+    def test_says_what_to_adapt_when_pyright_changes_shape(
+        self, tmp_path, monkeypatch, bundle
+    ):
+        monkeypatch.syspath_prepend(str(BACKEND_DIR / "scripts"))
+        strictness = importlib.import_module("type_strictness")
+        monkeypatch.setattr(strictness, "files", lambda _: tmp_path)
+        if bundle is not None:
+            (tmp_path / "dist/dist").mkdir(parents=True)
+            (tmp_path / "dist/dist/pyright-internal.js").write_text(bundle)
+
+        with pytest.raises(strictness.SelectionError, match="adapt mode_levels"):
+            strictness.lowered("settings", {}, BASIC)
