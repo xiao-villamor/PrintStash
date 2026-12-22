@@ -132,6 +132,24 @@ class TestBrowserRunners:
         assert job["runs-on"] == "ubuntu-24.04"
 
 
+class TestInstallationNamespaces:
+    @pytest.mark.parametrize(
+        ("workflow", "job", "first_use"),
+        [
+            ("ci.yml", "browser-smoke", "Verify the installation harness"),
+            ("ci.yml", "installations", "Restore backups into other installations"),
+            ("deep-ci.yml", "browser-real", "Run isolated browser suite"),
+        ],
+    )
+    def test_installations_get_a_namespace_before_they_start(
+        self, workflow: str, job: str, first_use: str
+    ) -> None:
+        names = [step.get("name") for step in _workflow(workflow)["jobs"][job]["steps"]]
+
+        allow = names.index("Allow installations their own mount namespace")
+        assert allow < names.index(first_use)
+
+
 class TestOptionalDependencyBoundary:
     @staticmethod
     def _step() -> dict:
