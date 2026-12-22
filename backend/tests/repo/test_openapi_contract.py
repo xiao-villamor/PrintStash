@@ -91,6 +91,22 @@ class TestOpenapi:
             f"regenerate the fixture with:\n{REGENERATE_COMMAND}"
         )
 
+    @pytest.mark.parametrize(
+        ("method", "path", "status"),
+        [
+            ("delete", "/api/v1/admin/{resource}/{resource_id}", "204"),
+            ("get", "/api/v1/auth/oidc/login", "302"),
+            ("get", "/api/v1/auth/oidc/callback", "302"),
+        ],
+        ids=["admin-delete", "oidc-login", "oidc-callback"],
+    )
+    def test_publishes_the_status_a_bodyless_answer_has(
+        self, method: str, path: str, status: str
+    ) -> None:
+        responses = app.openapi()["paths"][path][method]["responses"]
+
+        assert [code for code in responses if code < "400"] == [status]
+
     def test_regeneration_hint_names_this_module(self) -> None:
         # Run from backend/, the command must reach the snapshot test itself.
         target = REGENERATE_COMMAND.split()[-2]

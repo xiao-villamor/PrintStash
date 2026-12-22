@@ -22,7 +22,7 @@ from app.db.models import (
     Model,
     User,
 )
-from app.db.scopes import live
+from app.db.scopes import live, trashed
 from app.db.transactions import begin_write, rollback_on_failure
 
 ROLE_ORDER = {
@@ -102,6 +102,38 @@ def trashed_collection_roles(
         }
         roles[cid] = _role_for_path(path, own)
     return roles
+
+
+def trashed_collection_ids_stmt(
+    user: User, minimum: CollectionRole
+) -> SelectOfScalar[int]:
+    """SQL scope of the trashed collections *user* would hold *minimum* over.
+
+    The set form of ``trashed_collection_roles`` for an ordinary account: a
+    grant on the collection itself, or a recursive one on a live ancestor.
+    """
+    granted = aliased(Collection)
+    grant = (
+        select(CollectionPermission.collection_id)
+        .join(granted, col(granted.id) == CollectionPermission.collection_id)
+        .where(
+            CollectionPermission.user_id == user.id,
+            col(CollectionPermission.role).in_(
+                [role for role in CollectionRole if role_allows(role, minimum)]
+            ),
+            or_(
+                col(granted.id) == Collection.id,
+                live(granted)
+                & col(CollectionPermission.include_descendants)
+                & (
+                    func.substr(Collection.path, 1, func.length(granted.path) + 1)
+                    == col(granted.path) + "/"
+                ),
+            ),
+        )
+        .exists()
+    )
+    return select(NotNullable(col(Collection.id))).where(trashed(Collection), grant)
 
 
 def require_collection_role(

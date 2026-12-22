@@ -18,9 +18,12 @@ from fastapi.testclient import TestClient
 from sqlmodel import Session, select
 
 from app.db.models import (
+    SENTINEL_FILE_HASH,
+    SENTINEL_MODEL_HASH,
     CollectionRole,
     File,
     FileType,
+    Model,
     PrinterFile,
     PrinterRole,
     PrintJob,
@@ -465,6 +468,66 @@ class TestPrinterFiles:
         assert sentinel_file is not None
         assert sentinel_file.sha256 == SENTINEL_FILE_HASH
         mock_start.assert_awaited_once_with("external.gcode")
+
+    def test_a_refused_external_start_leaves_no_placeholder(
+        self, client: TestClient, auth_headers, db_session: Session
+    ):
+        printer = build_printer(db_session, moonraker_url="http://10.0.0.1:7125")
+        for placeholder in (
+            select(File).where(File.sha256 == SENTINEL_FILE_HASH),
+            select(Model).where(Model.hash == SENTINEL_MODEL_HASH),
+        ):
+            db_session.delete(db_session.exec(placeholder).one())
+            db_session.commit()
+
+        response = client.post(
+            f"/api/v1/printers/{printer.id}/start",
+            json={
+                "remote_filename": "external.gcode",
+                "feed_assignment": [
+                    {
+                        "filament_index": 0,
+                        "slot_key": "ams:0:0",
+                        "expected_material": "PLA",
+                        "expected_color": "#938245",
+                    }
+                ],
+            },
+            headers=auth_headers,
+        )
+
+        assert response.status_code == 409, response.text
+        assert response.json()["detail"] == "feed_mapping_unsupported"
+        assert db_session.exec(select(Model)).all() == []
+        assert db_session.exec(select(File)).all() == []
+
+    def test_a_first_external_start_keeps_its_record(
+        self, client: TestClient, auth_headers, db_session: Session
+    ):
+        printer = build_printer(db_session, moonraker_url="http://10.0.0.1:7125")
+        for placeholder in (
+            select(File).where(File.sha256 == SENTINEL_FILE_HASH),
+            select(Model).where(Model.hash == SENTINEL_MODEL_HASH),
+        ):
+            db_session.delete(db_session.exec(placeholder).one())
+            db_session.commit()
+
+        with patch(
+            "app.modules.printing.printer_provider.MoonrakerProvider.start",
+            new_callable=AsyncMock,
+            return_value={"result": "ok"},
+        ):
+            response = client.post(
+                f"/api/v1/printers/{printer.id}/start",
+                json={"remote_filename": "external.gcode"},
+                headers=auth_headers,
+            )
+
+        assert response.status_code == 200, response.text
+        db_session.expire_all()
+        job = db_session.exec(select(PrintJob)).one()
+        assert (job.source, job.state) == ("external", PrintJobState.STARTED)
+        assert db_session.get_one(File, job.file_id).sha256 == SENTINEL_FILE_HASH
 
     def test_start_bambu_provider(
         self, client: TestClient, db_session: Session, auth_headers

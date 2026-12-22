@@ -335,6 +335,9 @@ const ERROR_MESSAGES = {
     "A subfolder of this collection would clash with another collection at the destination. Choose another name or destination.",
   collection_busy: "Another change to this folder is in progress. Try again.",
   tag_not_found: "Tag not found.",
+  tag_delete_forbidden:
+    "Only someone who can edit everything that uses this tag can delete it. Ask an administrator.",
+  tag_create_forbidden: "You need edit access to at least one collection to create a tag.",
   // Setup
   already_configured: "This vault has already been set up.",
   users_already_exist: "A user account already exists in this vault.",

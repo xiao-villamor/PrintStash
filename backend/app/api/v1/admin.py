@@ -208,7 +208,11 @@ def deactivate_user(
     return Response(status_code=204)
 
 
-@router.delete("/{resource}/{resource_id}")
+@router.delete(
+    "/{resource}/{resource_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    response_class=Response,
+)
 def admin_delete_resource(
     resource: str,
     resource_id: int,

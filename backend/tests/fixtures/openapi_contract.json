@@ -24844,6 +24844,7 @@
             "anyOf": [
               {
                 "items": {
+                  "exclusiveMinimum": 0.0,
                   "type": "integer"
                 },
                 "maxItems": 100,
@@ -46389,12 +46390,7 @@
           }
         ],
         "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            },
+          "204": {
             "description": "Successful Response"
           },
           "422": {
@@ -48973,12 +48969,7 @@
           }
         ],
         "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            },
+          "302": {
             "description": "Successful Response"
           },
           "422": {
@@ -49002,12 +48993,7 @@
       "get": {
         "operationId": "oidc_login_api_v1_auth_oidc_login_get",
         "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            },
+          "302": {
             "description": "Successful Response"
           }
         },

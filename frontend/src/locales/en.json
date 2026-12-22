@@ -3639,6 +3639,8 @@
   "A subfolder of this collection would clash with another collection at the destination. Choose another name or destination.": "A subfolder of this collection would clash with another collection at the destination. Choose another name or destination.",
   "Another change to this folder is in progress. Try again.": "Another change to this folder is in progress. Try again.",
   "Tag not found.": "Tag not found.",
+  "Only someone who can edit everything that uses this tag can delete it. Ask an administrator.": "Only someone who can edit everything that uses this tag can delete it. Ask an administrator.",
+  "You need edit access to at least one collection to create a tag.": "You need edit access to at least one collection to create a tag.",
   "This vault has already been set up.": "This vault has already been set up.",
   "A user account already exists in this vault.": "A user account already exists in this vault.",
   "Cannot write to the data directory. Check filesystem permissions.": "Cannot write to the data directory. Check filesystem permissions.",

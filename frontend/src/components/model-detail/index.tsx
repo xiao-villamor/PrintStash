@@ -746,8 +746,8 @@ function ModelDetailPresentation({
       // createTag invalidates the query cache, so useTags() refetches the new
       // tag automatically; we just select it here.
       setEditTags((p) => [...p, t.name]);
-    } catch {
-      /* ignored */
+    } catch (e) {
+      toast.error(e);
     }
   }
 

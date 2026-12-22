@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Optional
+from typing import Annotated, Optional
 
 from pydantic import AnyHttpUrl, BaseModel, ConfigDict, Field
 
@@ -103,7 +103,9 @@ class MultipartPartWrite(BaseModel):
     # Kept as a read/write compatibility bridge for API clients from the first
     # 0.13 preview. New clients must send ``choices`` so an existing choice's
     # identity can be retained when it is not currently readable.
-    model_ids: list[int] | None = Field(default=None, min_length=1, max_length=100)
+    model_ids: list[Annotated[int, Field(gt=0)]] | None = Field(
+        default=None, min_length=1, max_length=100
+    )
 
 
 class MultipartChoiceWrite(BaseModel):

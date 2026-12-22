@@ -529,15 +529,13 @@ def import_runs(
     printer = session.get(Printer, printer_id)
     if printer is None:
         raise LookupError(f"printer {printer_id} not found")
-    # The sentinel Model is created on first use in its own commit, so it is
-    # resolved before this import takes the writer.
-    sentinel = (
-        ensure_unattributed_artifact(session) if model_id is None and runs else None
-    )
     # Serialize imports for this printer before reading its recorded
     # attempts: the writer lock on SQLite, the printer row on PostgreSQL.
     begin_write(session, immediate=True)
     production_attempts.lock_printer(session, printer_id)
+    sentinel = (
+        ensure_unattributed_artifact(session) if model_id is None and runs else None
+    )
     sentinel_model_id = (
         sentinel[1]
         if sentinel is not None
