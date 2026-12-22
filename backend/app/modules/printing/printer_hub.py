@@ -14,7 +14,6 @@ import time
 from concurrent.futures import Future
 from copy import deepcopy
 from dataclasses import dataclass, replace
-from dataclasses import field as dataclass_field
 from datetime import datetime, timedelta
 from functools import partial
 from typing import Any, Callable, Dict
@@ -80,6 +79,12 @@ from app.modules.printing.printer_reports import (
     reported_int,
     reported_text,
     reset_moonraker_measurements,
+)
+from app.modules.printing.spool_usage_windows import (
+    SpoolUsageWatch,
+    SpoolUsageWindow,
+    UsageEvidence,
+    unwatched_completion_evidence,
 )
 from app.runtime.maintenance import (
     begin_mutating_operation,
@@ -337,22 +342,6 @@ class _ReconciledJob:
     pending_start: tuple[int, datetime] | None = None
 
 
-@dataclass
-class _SpoolUsageWindow:
-    connection: object
-    state: str
-    filename: str | None = None
-    fresh_start: bool = False
-    pending_start: tuple[int, datetime] | None = None
-    reported_run_id: str | None = None
-    reported_started_at: datetime | None = None
-    identity: spool_consumption.RunIdentity | None = None
-    start: spool_consumption.WatchedStart | None = None
-    measured_mm: float | None = None
-    duration_samples: dict[str, float] = dataclass_field(default_factory=dict)
-    invalidated: bool = False
-
-
 def _bambu_identity_matches(
     incoming: dict[str, str], candidate: dict[str, str]
 ) -> bool:
@@ -403,6 +392,68 @@ def _bambu_project_task_transition(
     return candidate_identity["external_project_id"] != incoming["external_task_id"]
 
 
+def _merge_frame(
+    snapshot: dict[str, Any], status: dict[str, Any], provider: PrinterProvider | None
+) -> dict[str, dict[str, Any]]:
+    """Merge a partial frame into the snapshot and return what it carried."""
+    changes = {
+        name: fields for name, fields in status.items() if isinstance(fields, dict)
+    }
+    if provider is PrinterProvider.MOONRAKER and "print_stats" in changes:
+        reset_moonraker_measurements(
+            snapshot.setdefault("print_stats", {}), changes["print_stats"]
+        )
+    for name, fields in changes.items():
+        snapshot.setdefault(name, {}).update(fields)
+    return changes
+
+
+def _reconciliation_facts(
+    print_stats: dict[str, Any], status: dict[str, Any], client: Any | None
+) -> dict[str, Any]:
+    """Copy the merged print fields and add only what this process vouches for."""
+    facts = dict(print_stats)
+    for key in (
+        "_moonraker_pending_start",
+        "_moonraker_pending_terminal",
+        "_moonraker_resume_active",
+    ):
+        facts.pop(key, None)
+    if (
+        client is not None
+        and isinstance(client, ArtifactCaptureClient)
+        and settings.bambu_external_capture_max_mb > 0
+    ):
+        facts["_capture_available"] = True
+    if isinstance(rfid := status.get("bambu_rfid"), dict):
+        facts["_bambu_rfid"] = rfid
+    return facts
+
+
+def _add_provisional_start(
+    facts: dict[str, Any], window: SpoolUsageWindow, state: str, *, resumed: bool
+) -> None:
+    """Tell reconciliation which command this connection already tied to the run."""
+    if resumed and not window.invalidated:
+        facts["_moonraker_resume_active"] = True
+    if window.pending_start is None:
+        return
+    facts["_moonraker_pending_start"] = window.pending_start
+    if (
+        state in TERMINAL_REPORT_STATES
+        and window.identity is not None
+        and not window.invalidated
+    ):
+        facts["_moonraker_pending_terminal"] = True
+
+
+def _start_is_recent(window: SpoolUsageWindow, received_at: datetime) -> bool:
+    return window.pending_start is None or (
+        ensure_utc(received_at) - ensure_utc(window.pending_start[1])
+        <= dispatch_leases.START_OBSERVATION_MAX_AGE
+    )
+
+
 class PrinterHub:
     def __init__(
         self,
@@ -415,7 +466,6 @@ class PrinterHub:
         self.live_print_observations: dict[int, LivePrintObservation] = {}
         self._live_runs: dict[int, _LiveRun] = {}
         self._status_connections: dict[int, object] = {}
-        self._spool_usage_windows: dict[int, _SpoolUsageWindow] = {}
         self._qidi_box_reports: dict[int, tuple[object, list[dict[str, Any]]]] = {}
         self._status_frame = 0
         self._loop: asyncio.AbstractEventLoop | None = None
@@ -426,6 +476,7 @@ class PrinterHub:
             session_factory if session_factory is not None else get_session_factory()
         )
         self._provider_builder = provider_builder
+        self._usage = SpoolUsageWatch(self._session_factory, self._is_connected)
         self.tasks: Dict[int, asyncio.Task] = {}
         self.stop_events: Dict[int, asyncio.Event] = {}
         self._lock = asyncio.Lock()
@@ -482,7 +533,7 @@ class PrinterHub:
             task = self.tasks.pop(printer_id, None)
             self._subscriptions.pop(printer_id, None)
             self._status_connections.pop(printer_id, None)
-            self._spool_usage_windows.pop(printer_id, None)
+            self._usage.forget(printer_id)
             self._qidi_box_reports.pop(printer_id, None)
             self.snapshots.pop(printer_id, None)
             self._clear_live_print(printer_id)
@@ -682,7 +733,7 @@ class PrinterHub:
             finally:
                 if self._status_connections.get(printer_id) is connection:
                     self._status_connections.pop(printer_id)
-                    self._spool_usage_windows.pop(printer_id, None)
+                    self._usage.forget(printer_id)
                     if not keep_live_run:
                         self._clear_live_print(printer_id)
                         self._last_job_sync_write.pop(printer_id, None)
@@ -707,7 +758,7 @@ class PrinterHub:
 
     async def _provider_offline(self, printer_id: int, error: str) -> None:
         self._status_connections.pop(printer_id, None)
-        self._spool_usage_windows.pop(printer_id, None)
+        self._usage.forget(printer_id)
         self._qidi_box_reports.pop(printer_id, None)
         self._history_requested.discard(printer_id)
         self.snapshots.pop(printer_id, None)
@@ -757,10 +808,7 @@ class PrinterHub:
         printer_version: int | None = None,
         printer_epoch: str | None = None,
     ) -> None:
-        if (
-            connection is not None
-            and self._status_connections.get(printer_id) is not connection
-        ):
+        if connection is not None and not self._is_connected(printer_id, connection):
             return
         self._status_frame += 1
         frame = self._status_frame
@@ -769,33 +817,10 @@ class PrinterHub:
             idle_session.observe(status, time.monotonic(), received_at)
         snap = self.snapshots.setdefault(printer_id, {})
         previous_key = live_run_key(snap.get("print_stats", {}))
-        changes = {
-            name: fields for name, fields in status.items() if isinstance(fields, dict)
-        }
-        if provider is PrinterProvider.MOONRAKER and "print_stats" in changes:
-            reset_moonraker_measurements(
-                snap.setdefault("print_stats", {}), changes["print_stats"]
-            )
-        for obj_name, fields in changes.items():
-            existing = snap.setdefault(obj_name, {})
-            existing.update(fields)
-
+        changes = _merge_frame(snap, status, provider)
         print_stats = snap.get("print_stats", {})
-        sync_print_stats = dict(print_stats)
-        for key in (
-            "_moonraker_pending_start",
-            "_moonraker_pending_terminal",
-            "_moonraker_resume_active",
-        ):
-            sync_print_stats.pop(key, None)
-        if (
-            client is not None
-            and isinstance(client, ArtifactCaptureClient)
-            and settings.bambu_external_capture_max_mb > 0
-        ):
-            sync_print_stats["_capture_available"] = True
-        if isinstance(rfid := status.get("bambu_rfid"), dict):
-            sync_print_stats["_bambu_rfid"] = rfid
+        reported_stats = changes.get("print_stats", {})
+        facts = _reconciliation_facts(print_stats, status, client)
         ms_state, vault_status = derive_printer_status(snap)
         progress = float(snap.get("virtual_sdcard", {}).get("progress") or 0.0)
         filename = print_stats.get("filename") or None
@@ -805,47 +830,17 @@ class PrinterHub:
         )
         if not active or not filename or previous_key != live_run_key(print_stats):
             self._clear_live_print(printer_id)
-        previous = self.live_print_observations.get(printer_id)
-        reported_stats = changes.get("print_stats", {})
-        fresh_identity = any(reported_stats.get(key) for key in LIVE_RUN_KEYS)
-        live_run = None
-        if active and filename and (previous is not None or fresh_identity):
-            live_run = self._live_runs.setdefault(printer_id, _LiveRun())
-            if provider is PrinterProvider.OCTOPRINT:
-                observed_run = live_run.observe_elapsed(
-                    reported_stats.get("print_duration"),
-                    previous.job_id if previous else None,
-                )
-                if observed_run is not live_run:
-                    live_run = self._live_runs[printer_id] = observed_run
-                    previous = None
-            self._record_live_print(
-                printer_id, vault_status, previous, changes, received_at
+        live_run = (
+            self._follow_live_run(
+                printer_id, vault_status, changes, received_at, provider
             )
+            if active and filename
+            else None
+        )
 
-        material_slots = status.get("material_slots")
-        material_tools = status.get("material_tools")
-        if isinstance(material_slots, list) or isinstance(material_tools, list):
-            if begin_mutating_operation():
-                try:
-                    await asyncio.to_thread(
-                        record_material_report,
-                        self._session_factory,
-                        printer_id,
-                        material_slots if isinstance(material_slots, list) else [],
-                        material_tools if isinstance(material_tools, list) else None,
-                        provider=provider,
-                    )
-                except Exception:
-                    logger.exception(
-                        "printer hub: material-state sync failed for %s", printer_id
-                    )
-                finally:
-                    end_mutating_operation()
-        if provider is PrinterProvider.MOONRAKER and (
-            "multi_color_controller" in changes or "save_variables" in changes
-        ):
-            await self._sync_qidi_box(printer_id, snap, connection)
+        await self._sync_materials(
+            printer_id, status, changes, snap, provider, connection
+        )
 
         window = None
         new_usage_start = False
@@ -855,83 +850,31 @@ class PrinterHub:
             and reported_stats
             and (not is_bootstrap or ms_state in ("printing", "paused"))
         ):
-            window, new_usage_start = self._observe_spool_usage(
+            window, new_usage_start = self._usage.observe(
                 printer_id, connection, ms_state, filename, reported_stats
             )
         await self._mark_status(
             printer_id, vault_status, error=None, idle_session=idle_session
         )
-        measured = None
-        observed = None
+        usage = UsageEvidence()
         if window is not None:
-            if active and is_bootstrap and not window.invalidated:
-                sync_print_stats["_moonraker_resume_active"] = True
-            if window.pending_start is not None:
-                sync_print_stats["_moonraker_pending_start"] = window.pending_start
-                if (
-                    ms_state in TERMINAL_REPORT_STATES
-                    and window.identity is not None
-                    and not window.invalidated
-                ):
-                    sync_print_stats["_moonraker_pending_terminal"] = True
-        if window is not None and ms_state == "complete":
-            sample = reported_stats.get("filament_used")
-            terminal = ReportedRun.from_print_stats(reported_stats)
-            exact_terminal_zero = (
-                window.identity is not None
-                and type(sample) in (float, int)
-                and sample == 0
-                and terminal.run_id == window.identity.run_id
-                and terminal.started_at == window.identity.started_at
+            _add_provisional_start(
+                facts, window, ms_state, resumed=active and is_bootstrap
             )
-            if window.identity is not None and exact_terminal_zero:
-                observed = spool_consumption.ObservedRunMeasurement(window.identity, 0)
-            elif (
-                not window.invalidated
-                and window.identity is not None
-                and window.measured_mm is not None
-                and (window.measured_mm > 0 or "filament_used" in reported_stats)
-            ):
-                observed = spool_consumption.ObservedRunMeasurement(
-                    window.identity, window.measured_mm
-                )
-            if observed is not None:
-                if not window.invalidated and window.start is not None:
-                    measured = spool_consumption.MeasuredRun(
-                        window.start, observed.used_mm
-                    )
-                sync_print_stats["filament_used"] = observed.used_mm
+            if ms_state == "complete":
+                usage = window.completion_evidence(reported_stats)
+                if usage.observed is not None:
+                    facts["filament_used"] = usage.observed.used_mm
         elif (
             provider is PrinterProvider.MOONRAKER
             and connection is not None
             and ms_state == "complete"
         ):
-            report = ReportedRun.from_print_stats(reported_stats)
-            sample = reported_stats.get("filament_used")
-            if (
-                filename
-                and report.run_id is not None
-                and report.started_at is not None
-                and type(sample) in (int, float)
-                and math.isfinite(sample)
-                and sample >= 0
-            ):
-                identity = spool_consumption.RunIdentity(
-                    filename, report.run_id, report.started_at
-                )
-                observed = spool_consumption.ObservedRunMeasurement(
-                    identity, float(sample)
-                )
+            usage = unwatched_completion_evidence(filename, reported_stats)
         reconcile = self._sync_active_job
-        if measured is not None or new_usage_start:
-            reconcile = partial(
-                reconcile, usage_start=measured, force_reconcile=new_usage_start
-            )
-        if observed is not None:
-            reconcile = partial(reconcile, observed=observed)
-        reconciled = await reconcile(
-            printer_id, ms_state, filename, progress, sync_print_stats
-        )
+        if usage.observed is not None or new_usage_start:
+            reconcile = partial(reconcile, usage=usage, force_reconcile=new_usage_start)
+        reconciled = await reconcile(printer_id, ms_state, filename, progress, facts)
         if (
             window is not None
             and window.pending_start is None
@@ -939,49 +882,14 @@ class PrinterHub:
             and reconciled.pending_start is not None
         ):
             window.pending_start = reconciled.pending_start
-        if (
-            reconciled is not None
-            and reconciled.active_job_id is not None
-            and live_run is not None
-            and self._live_runs.get(printer_id) is live_run
-            and reconciled.active_job_id != live_run.excluded_job_id
-            and (
-                connection is None
-                or self._status_connections.get(printer_id) is connection
-            )
-            and frame > live_run.confirmed_frame
-        ):
-            observation = self.live_print_observations[printer_id]
-            self.live_print_observations[printer_id] = replace(
-                observation, job_id=reconciled.active_job_id
-            )
-            live_run.confirmed_frame = frame
-        capture = reconciled.capture if reconciled is not None else None
-        if (
-            capture is not None
-            and client is not None
-            and isinstance(client, ArtifactCaptureClient)
-        ):
-            job_id, remote_path = capture
-            key = (printer_id, job_id)
-            if key not in self._capture_tasks:
-                task = asyncio.create_task(
-                    capture_external_artifact(
-                        self._session_factory, printer_id, job_id, remote_path, client
-                    ),
-                    name=f"bambu-capture-{printer_id}-{job_id}",
+        if reconciled is not None:
+            if live_run is not None:
+                self._attribute_live_print(
+                    printer_id, reconciled.active_job_id, live_run, connection, frame
                 )
-                self._capture_tasks[key] = task
-                task.add_done_callback(
-                    lambda _task, capture_key=key: self._capture_tasks.pop(
-                        capture_key, None
-                    )
-                )
+            self._start_capture(printer_id, reconciled.capture, client)
 
-        if (
-            connection is not None
-            and self._status_connections.get(printer_id) is not connection
-        ):
+        if connection is not None and not self._is_connected(printer_id, connection):
             return
         if begin_mutating_operation():
             try:
@@ -1005,21 +913,17 @@ class PrinterHub:
         if (
             window is not None
             and reconciled is not None
-            and self._spool_window_current(printer_id, window)
+            and self._usage.is_current(printer_id, window)
             and isinstance(client, spool_consumption.Inspector)
         ):
             if (
                 new_usage_start
-                and (
-                    window.pending_start is None
-                    or ensure_utc(received_at) - ensure_utc(window.pending_start[1])
-                    <= dispatch_leases.START_OBSERVATION_MAX_AGE
-                )
+                and _start_is_recent(window, received_at)
                 and reconciled.active_job_id is not None
                 and printer_version is not None
                 and printer_epoch is not None
             ):
-                await self._remember_spool_usage(
+                await self._usage.remember_start(
                     printer_id,
                     printer_version,
                     printer_epoch,
@@ -1028,205 +932,113 @@ class PrinterHub:
                     client,
                 )
             elif reconciled.consumption is not None:
-                await self._finish_spool_usage(
+                await self._usage.finish(
                     printer_id, window, reconciled.consumption, client
                 )
 
-    def _observe_spool_usage(
+    def _is_connected(self, printer_id: int, connection: object) -> bool:
+        return self._status_connections.get(printer_id) is connection
+
+    def _follow_live_run(
         self,
         printer_id: int,
-        connection: object,
-        state: str,
-        filename: str | None,
-        fields: dict[str, Any],
-    ) -> tuple[_SpoolUsageWindow, bool]:
-        window = self._spool_usage_windows.get(printer_id)
-        active = state in ("printing", "paused")
-        if window is None or window.connection is not connection:
-            window = _SpoolUsageWindow(
-                connection, state, filename if active or state == "complete" else None
+        status: PrinterStatus,
+        changes: dict[str, dict[str, Any]],
+        received_at: datetime,
+        provider: PrinterProvider | None,
+    ) -> _LiveRun | None:
+        """Record the running print once a frame has named it on this connection."""
+        previous = self.live_print_observations.get(printer_id)
+        reported_stats = changes.get("print_stats", {})
+        if previous is None and not any(
+            reported_stats.get(key) for key in LIVE_RUN_KEYS
+        ):
+            return None
+        live_run = self._live_runs.setdefault(printer_id, _LiveRun())
+        if provider is PrinterProvider.OCTOPRINT:
+            observed_run = live_run.observe_elapsed(
+                reported_stats.get("print_duration"),
+                previous.job_id if previous else None,
             )
-            self._spool_usage_windows[printer_id] = window
-        elif state == "printing" and window.state in (
-            *NO_ACTIVE_JOB_STATES,
-            *TERMINAL_REPORT_STATES,
-        ):
-            window = _SpoolUsageWindow(connection, state, filename, fresh_start=True)
-            self._spool_usage_windows[printer_id] = window
-        elif (not active and state not in TERMINAL_REPORT_STATES) or (
-            window.filename is not None and filename != window.filename
-        ):
-            window = _SpoolUsageWindow(connection, state)
-            self._spool_usage_windows[printer_id] = window
-            return window, False
+            if observed_run is not live_run:
+                live_run = self._live_runs[printer_id] = observed_run
+                previous = None
+        self._record_live_print(printer_id, status, previous, changes, received_at)
+        return live_run
 
-        window.state = state
-        if window.filename is None or window.invalidated:
-            return window, False
-        report = ReportedRun.from_print_stats(fields)
+    def _attribute_live_print(
+        self,
+        printer_id: int,
+        job_id: int | None,
+        live_run: _LiveRun,
+        connection: object | None,
+        frame: int,
+    ) -> None:
+        """Name the live print's job unless the run moved on while it was matched."""
         if (
-            fields.get("run_id") is not None
-            and (not isinstance(fields["run_id"], str) or report.run_id is None)
-        ) or (
-            fields.get("run_started_at") is not None
-            and (
-                type(fields["run_started_at"]) not in (int, float)
-                or report.started_at is None
+            job_id is not None
+            and self._live_runs.get(printer_id) is live_run
+            and job_id != live_run.excluded_job_id
+            and (connection is None or self._is_connected(printer_id, connection))
+            and frame > live_run.confirmed_frame
+        ):
+            observation = self.live_print_observations[printer_id]
+            self.live_print_observations[printer_id] = replace(
+                observation, job_id=job_id
             )
-        ):
-            window.invalidated = True
-            return window, False
-        new_start = False
-        if window.identity is None:
-            for field, attr, value in (
-                ("run_id", "reported_run_id", report.run_id),
-                ("run_started_at", "reported_started_at", report.started_at),
-            ):
-                if field in fields:
-                    previous = getattr(window, attr)
-                    if previous is not None and previous != value:
-                        window.invalidated = True
-                        return window, False
-                    setattr(window, attr, value)
-            if (
-                window.reported_run_id is not None
-                and window.reported_started_at is not None
-            ):
-                window.identity = spool_consumption.RunIdentity(
-                    window.filename, window.reported_run_id, window.reported_started_at
-                )
-                new_start = active and window.fresh_start
-        elif ("run_id" in fields and report.run_id != window.identity.run_id) or (
-            "run_started_at" in fields
-            and report.started_at != window.identity.started_at
-        ):
-            window.invalidated = True
-        if window.identity is not None and not window.invalidated:
-            self._capture_usage_sample(window, fields)
-        return window, new_start and not window.invalidated
+            live_run.confirmed_frame = frame
 
-    @staticmethod
-    def _capture_usage_sample(
-        window: _SpoolUsageWindow, fields: dict[str, Any]
+    def _start_capture(
+        self, printer_id: int, capture: tuple[int, str] | None, client: Any | None
     ) -> None:
-        if "filament_used" in fields:
-            sample = fields["filament_used"]
-            measured = reported_float(sample) if type(sample) in (int, float) else None
-            if (
-                measured is None
-                or not math.isfinite(measured)
-                or measured < 0
-                or (window.measured_mm is not None and measured < window.measured_mm)
-            ):
-                window.invalidated = True
-            else:
-                window.measured_mm = measured
-        for duration_field in ("total_duration", "print_duration"):
-            if duration_field not in fields:
-                continue
-            duration = fields[duration_field]
-            elapsed = (
-                reported_float(duration) if type(duration) in (int, float) else None
-            )
-            previous = window.duration_samples.get(duration_field)
-            if (
-                elapsed is None
-                or not math.isfinite(elapsed)
-                or elapsed < 0
-                or (previous is not None and elapsed < previous)
-            ):
-                window.invalidated = True
-            else:
-                window.duration_samples[duration_field] = elapsed
-
-    def _spool_window_current(self, printer_id: int, window: _SpoolUsageWindow) -> bool:
-        return (
-            self._status_connections.get(printer_id) is window.connection
-            and self._spool_usage_windows.get(printer_id) is window
-            and not window.invalidated
+        if capture is None or not isinstance(client, ArtifactCaptureClient):
+            return
+        job_id, remote_path = capture
+        key = (printer_id, job_id)
+        if key in self._capture_tasks:
+            return
+        task = asyncio.create_task(
+            capture_external_artifact(
+                self._session_factory, printer_id, job_id, remote_path, client
+            ),
+            name=f"bambu-capture-{printer_id}-{job_id}",
         )
+        self._capture_tasks[key] = task
+        task.add_done_callback(lambda _task: self._capture_tasks.pop(key, None))
 
-    async def _remember_spool_usage(
+    async def _sync_materials(
         self,
         printer_id: int,
-        printer_version: int,
-        printer_epoch: str,
-        job_id: int,
-        window: _SpoolUsageWindow,
-        client: spool_consumption.Inspector,
+        status: dict[str, Any],
+        changes: dict[str, dict[str, Any]],
+        snap: dict[str, Any],
+        provider: PrinterProvider | None,
+        connection: object | None,
     ) -> None:
-        identity = window.identity
-        if identity is None or window.state not in ("printing", "paused"):
-            return
-        try:
-            target = await asyncio.to_thread(
-                spool_consumption.start_settings,
-                self._session_factory,
-                printer_id,
-                printer_version,
-                printer_epoch,
-                job_id,
-                identity,
-            )
-            if target is None or not self._spool_window_current(printer_id, window):
-                return
-            observation = await spool_consumption.inspect(client)
-            if not self._spool_window_current(
-                printer_id, window
-            ) or window.state not in ("printing", "paused"):
-                return
-            settings_version, spool_id = target
-            start = spool_consumption.WatchedStart(
-                identity, settings_version, spool_id, observation
-            )
-            if not begin_mutating_operation():
-                return
+        slots = status.get("material_slots")
+        tools = status.get("material_tools")
+        if (
+            isinstance(slots, list) or isinstance(tools, list)
+        ) and begin_mutating_operation():
             try:
-                remembered = await asyncio.to_thread(
-                    spool_consumption.remember_start,
+                await asyncio.to_thread(
+                    record_material_report,
                     self._session_factory,
                     printer_id,
-                    job_id,
-                    start,
+                    slots if isinstance(slots, list) else [],
+                    tools if isinstance(tools, list) else None,
+                    provider=provider,
+                )
+            except Exception:
+                logger.exception(
+                    "printer hub: material-state sync failed for %s", printer_id
                 )
             finally:
                 end_mutating_operation()
-            if remembered and self._spool_window_current(printer_id, window):
-                window.start = start
-        except Exception:
-            logger.warning(
-                "Spoolman start observation could not be recorded for printer %s",
-                printer_id,
-            )
-
-    async def _finish_spool_usage(
-        self,
-        printer_id: int,
-        window: _SpoolUsageWindow,
-        completion: spool_consumption.Completion,
-        client: spool_consumption.Inspector,
-    ) -> None:
-        try:
-            observation = await spool_consumption.inspect(client)
-            if (
-                not self._spool_window_current(printer_id, window)
-                or not begin_mutating_operation()
-            ):
-                return
-            try:
-                await spool_consumption.dispatch_once(
-                    self._session_factory,
-                    completion,
-                    observation,
-                    lambda: self._spool_window_current(printer_id, window),
-                )
-            finally:
-                end_mutating_operation()
-        except Exception:
-            logger.warning(
-                "Spoolman completion observation could not be recorded for receipt %s",
-                completion.receipt_id,
-            )
+        if provider is PrinterProvider.MOONRAKER and (
+            "multi_color_controller" in changes or "save_variables" in changes
+        ):
+            await self._sync_qidi_box(printer_id, snap, connection)
 
     def _clear_live_print(self, printer_id: int) -> None:
         self.live_print_observations.pop(printer_id, None)
@@ -1395,8 +1207,7 @@ class PrinterHub:
         progress: float,
         print_stats: Dict[str, Any],
         *,
-        usage_start: spool_consumption.MeasuredRun | None = None,
-        observed: spool_consumption.ObservedRunMeasurement | None = None,
+        usage: UsageEvidence = UsageEvidence(),
         force_reconcile: bool = False,
     ) -> _ReconciledJob | None:
         """Reflect the normalized provider state onto the matching PrintJob row.
@@ -1430,10 +1241,8 @@ class PrinterHub:
             return None
         try:
             writeback = self._sync_active_job_db
-            if usage_start is not None:
-                writeback = partial(writeback, usage_start=usage_start)
-            if observed is not None:
-                writeback = partial(writeback, observed=observed)
+            if usage.observed is not None:
+                writeback = partial(writeback, usage=usage)
             reconciled = await asyncio.to_thread(
                 writeback, printer_id, ms_state, filename, progress, print_stats
             )
@@ -1496,8 +1305,7 @@ class PrinterHub:
         progress: float,
         print_stats: Dict[str, Any],
         *,
-        usage_start: spool_consumption.MeasuredRun | None = None,
-        observed: spool_consumption.ObservedRunMeasurement | None = None,
+        usage: UsageEvidence = UsageEvidence(),
     ) -> _ReconciledJob | None:
         lock = self._job_sync_db_locks.setdefault(printer_id, threading.Lock())
         with lock:
@@ -1507,8 +1315,7 @@ class PrinterHub:
                 filename,
                 progress,
                 print_stats,
-                usage_start=usage_start,
-                observed=observed,
+                usage=usage,
             )
 
     def _sync_active_job_db_locked(
@@ -1519,8 +1326,7 @@ class PrinterHub:
         progress: float,
         print_stats: Dict[str, Any],
         *,
-        usage_start: spool_consumption.MeasuredRun | None = None,
-        observed: spool_consumption.ObservedRunMeasurement | None = None,
+        usage: UsageEvidence = UsageEvidence(),
     ) -> _ReconciledJob | None:
         with self._session_factory.session() as session:
             begin_write(session, immediate=True)
@@ -2114,7 +1920,7 @@ class PrinterHub:
                 dispatch_leases.release(session, job.id)
                 if new_state == PrintJobState.COMPLETED and printer is not None:
                     staged_consumption = spool_consumption.stage_completion(
-                        session, job, printer, usage_start, observed=observed
+                        session, job, printer, usage.measured, observed=usage.observed
                     )
                 production_costing.finish_job_cost(job)
                 if (
