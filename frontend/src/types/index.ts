@@ -116,6 +116,7 @@ export type {
   StorageHealthRead,
   StorageRootRole,
   StorageRootEnrollmentRead,
+  StorageWriteState,
 } from "./config";
 
 export type {

@@ -1,5 +1,4 @@
 import { FolderClosed, Search, Upload } from "lucide-react";
-import { useQuery } from "@tanstack/react-query";
 import { buttonVariants } from "@/components/ui/button";
 import { PageContainer } from "@/components/ui/page-container";
 import { Link } from "@/lib/link";
@@ -7,13 +6,16 @@ import { useI18n, type MessageKey } from "@/lib/i18n";
 import { currentLocale } from "@/lib/locale";
 import { useAuth } from "@/lib/auth-context";
 import { formatNumber } from "@/lib/format";
-import { searchCollections } from "@/lib/api/taxonomy";
 import { HomeDashboard, HomeEditActions } from "@/features/workshop-home/home-dashboard";
 import { useHomeEditor } from "@/features/workshop-home/use-home-editor";
 import { MemberWelcome, SetupChecklist } from "@/features/workshop-home/guides";
 import { useExplicitLibraryHref } from "@/features/workshop-home/library-navigation";
 import { ReadError } from "@/features/workshop-home/panel";
-import { useWorkshopFleet, useWorkshopModels } from "@/features/workshop-home/reads";
+import {
+  useWorkshopFleet,
+  useWorkshopModels,
+  useWorkshopUploadAccess,
+} from "@/features/workshop-home/reads";
 
 const actionStyle = buttonVariants({ variant: "outline", size: "sm" });
 
@@ -31,16 +33,7 @@ export default function WorkshopHome() {
   const fleet = useWorkshopFleet();
   const library = useWorkshopModels("added");
   const editor = useHomeEditor();
-  const canEdit = useQuery({
-    queryKey: ["collections", "workshop-upload-access", user?.id],
-    queryFn: ({ signal }) => searchCollections("", "edit", null, 1, { signal }),
-    enabled: user !== null && verified === true && !user.is_superuser,
-  });
-  const canImport = !!(
-    verified === true &&
-    user &&
-    (user.is_superuser || (!canEdit.isError && !!canEdit.data?.items.length))
-  );
+  const { allowed: canImport } = useWorkshopUploadAccess();
   if (verified !== true || !user) {
     return (
       <PageContainer>
