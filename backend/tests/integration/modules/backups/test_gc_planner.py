@@ -14,7 +14,8 @@ from datetime import timedelta
 from types import SimpleNamespace
 
 import pytest
-from sqlmodel import Session
+from sqlalchemy.orm.attributes import set_committed_value
+from sqlmodel import Session, select
 
 import app.modules.backups.backup.catalogue as backup_catalogue
 import app.modules.backups.backup.contracts as backup_contracts
@@ -166,6 +167,18 @@ class TestCreateGcPlan:
 
         with pytest.raises(gc_planner.GcSafetyError, match="gc_plan_active"):
             gc_planner.create_plan(db_session, retention_days=30, requested_by=admin.id)
+
+    def test_refuses_a_row_this_session_read_before_it_was_trashed(
+        self, db_session: Session
+    ) -> None:
+        model = _expired_model(db_session, "gc-stale-session")
+        set_committed_value(model, "deleted_at", None)
+
+        with pytest.raises(gc_planner.GcSafetyError) as raised:
+            gc_planner.create_plan(db_session, retention_days=30, requested_by=None)
+
+        assert str(raised.value) == "gc_candidate_changed"
+        assert db_session.exec(select(GcRun)).all() == []
 
     def test_candidate_metrics_include_the_chosen_cover(
         self, db_session, make_model, make_model_cover

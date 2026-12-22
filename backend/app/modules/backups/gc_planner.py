@@ -15,10 +15,11 @@ import re
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from typing import assert_never
 
-from sqlalchemy import func
+from sqlalchemy import NotNullable, func
 from sqlalchemy.exc import IntegrityError
-from sqlmodel import Session, select
+from sqlmodel import Session, col, select
 
 import app.modules.backups.backup.catalogue as backup_catalogue
 import app.modules.backups.backup.targets as backup_targets
@@ -46,6 +47,8 @@ from app.db.models import (
 )
 from app.db.scopes import trashed
 from app.db.session import get_session_factory
+from app.db.stored_ids import stored_id
+from app.modules.backups.backup.contracts import BackupMeta
 from app.modules.backups.backup.receipt_cleanup import reclaim_receipt
 from app.modules.backups.backup_catalogue import BackupIdentityConflictError
 from app.modules.library import collection_covers
@@ -79,6 +82,16 @@ _UNREADABLE_BACKUP = (
     StorageConfigurationError,
 )
 
+type _Resource = Model | MultipartModel | Document | File | Collection | Printer
+_RESOURCE_TYPES: dict[str, type[_Resource]] = {
+    "model": Model,
+    "multipart_model": MultipartModel,
+    "document": Document,
+    "file": File,
+    "collection": Collection,
+    "printer": Printer,
+}
+
 
 class GcSafetyError(RuntimeError):
     """A destructive transition lacks one of its required proofs."""
@@ -108,7 +121,7 @@ class _Candidate:
 
 def _restore_generation(session: Session) -> str:
     rows = session.exec(
-        select(RestoreMarker).order_by(RestoreMarker.id.asc())  # type: ignore[attr-defined]
+        select(RestoreMarker).order_by(col(RestoreMarker.id).asc())
     ).all()
     payload = [
         (
@@ -146,6 +159,13 @@ def _file_metrics(file_row: File) -> tuple[int, int]:
     return 4, max(0, int(file_row.size_bytes))
 
 
+def _trash_snapshot(row: _Resource) -> tuple[int, datetime]:
+    """The id and deletion date a plan records for a row read from the Trash."""
+    if row.id is None or row.deleted_at is None:
+        raise GcSafetyError("gc_candidate_changed")
+    return row.id, row.deleted_at
+
+
 def _model_candidate(session: Session, row: Model) -> _Candidate:
     files = session.exec(select(File).where(File.model_id == row.id)).all()
     key_count = 0
@@ -159,7 +179,7 @@ def _model_candidate(session: Session, row: Model) -> _Candidate:
         key_count += 1
         size_bytes += chosen_cover.size_bytes
     cover_count = session.exec(
-        select(func.count(ModelSourceCover.id))
+        select(func.count(col(ModelSourceCover.id)))
         .select_from(ModelSourceCover)
         .join(ModelProvenanceSource)
         .where(ModelProvenanceSource.model_id == row.id)
@@ -167,10 +187,11 @@ def _model_candidate(session: Session, row: Model) -> _Candidate:
     for document in session.exec(select(Document).where(Document.model_id == row.id)):
         key_count += _document_key_count(document)
         size_bytes += document.size_bytes or 0
+    resource_id, deleted_at = _trash_snapshot(row)
     return _Candidate(
         kind="model",
-        resource_id=int(row.id),
-        deleted_at=row.deleted_at,  # type: ignore[arg-type]
+        resource_id=resource_id,
+        deleted_at=deleted_at,
         key_count=key_count + int(cover_count),
         size_bytes=size_bytes,
     )
@@ -186,11 +207,46 @@ def _document_key_count(row: Document) -> int:
 
 
 def _document_candidate(row: Document) -> _Candidate:
+    resource_id, deleted_at = _trash_snapshot(row)
     return _Candidate(
         kind="document",
-        resource_id=int(row.id),
-        deleted_at=row.deleted_at,  # type: ignore[arg-type]
+        resource_id=resource_id,
+        deleted_at=deleted_at,
         key_count=_document_key_count(row),
+        size_bytes=0,
+    )
+
+
+def _multipart_candidate(row: MultipartModel) -> _Candidate:
+    resource_id, deleted_at = _trash_snapshot(row)
+    return _Candidate(
+        kind="multipart_model",
+        resource_id=resource_id,
+        deleted_at=deleted_at,
+        key_count=int(bool(row.cover_filename)),
+        size_bytes=row.cover_size_bytes or 0,
+    )
+
+
+def _file_candidate(row: File) -> _Candidate:
+    resource_id, deleted_at = _trash_snapshot(row)
+    key_count, size_bytes = _file_metrics(row)
+    return _Candidate(
+        kind="file",
+        resource_id=resource_id,
+        deleted_at=deleted_at,
+        key_count=key_count,
+        size_bytes=size_bytes,
+    )
+
+
+def _printer_candidate(row: Printer) -> _Candidate:
+    resource_id, deleted_at = _trash_snapshot(row)
+    return _Candidate(
+        kind="printer",
+        resource_id=resource_id,
+        deleted_at=deleted_at,
+        key_count=0,
         size_bytes=0,
     )
 
@@ -204,10 +260,11 @@ def _collection_candidate(row: Collection) -> _Candidate:
     cover = collection_covers.image_filename(row)
     if cover is not None:
         images.add(cover)
+    resource_id, deleted_at = _trash_snapshot(row)
     return _Candidate(
         kind="collection",
-        resource_id=int(row.id),
-        deleted_at=row.deleted_at,  # type: ignore[arg-type]
+        resource_id=resource_id,
+        deleted_at=deleted_at,
         key_count=len(images),
         size_bytes=0,
         depth=row.path.count("/"),
@@ -227,17 +284,17 @@ def _purgeable_collections(
     from app.modules.library.trash import collection_purge_blocker
 
     eligible: list[Collection] = []
+    purging: set[int] = set()
     for row in sorted(collections, key=lambda item: item.path.count("/"), reverse=True):
-        assert row.id is not None
-        blocker = collection_purge_blocker(
-            session, row.id, purging={int(item.id) for item in eligible}
-        )
+        collection_id, _ = _trash_snapshot(row)
+        blocker = collection_purge_blocker(session, collection_id, purging=purging)
         if blocker is None:
             eligible.append(row)
+            purging.add(collection_id)
         else:
             logger.warning(
                 "gc skipped blocked collection",
-                extra={"collection_id": row.id, "reason": blocker},
+                extra={"collection_id": collection_id, "reason": blocker},
             )
     return eligible
 
@@ -246,74 +303,51 @@ def _candidate_pool(session: Session, cutoff: datetime) -> list[_Candidate]:
     models = session.exec(
         select(Model).where(
             trashed(Model),
-            Model.deleted_at <= cutoff,  # type: ignore[operator]
+            col(Model.deleted_at) <= cutoff,
         )
     ).all()
     model_ids = {int(row.id) for row in models if row.id is not None}
     documents = session.exec(
         select(Document).where(
             trashed(Document),
-            Document.deleted_at <= cutoff,  # type: ignore[operator]
+            col(Document.deleted_at) <= cutoff,
         )
     ).all()
     files = session.exec(
         select(File).where(
             trashed(File),
-            File.deleted_at <= cutoff,  # type: ignore[operator]
+            col(File.deleted_at) <= cutoff,
         )
     ).all()
     collections = session.exec(
         select(Collection).where(
             trashed(Collection),
-            Collection.deleted_at <= cutoff,  # type: ignore[operator]
+            col(Collection.deleted_at) <= cutoff,
         )
     ).all()
     printers = session.exec(
-        select(Printer).where(trashed(Printer), Printer.deleted_at <= cutoff)
+        select(Printer).where(trashed(Printer), col(Printer.deleted_at) <= cutoff)
     ).all()
     candidates = [_model_candidate(session, row) for row in models]
     candidates.extend(
         _document_candidate(row) for row in documents if row.model_id not in model_ids
     )
     candidates.extend(
-        _Candidate(
-            kind="multipart_model",
-            resource_id=int(row.id),
-            deleted_at=row.deleted_at,
-            key_count=int(bool(row.cover_filename)),
-            size_bytes=row.cover_size_bytes or 0,
-        )
+        _multipart_candidate(row)
         for row in session.exec(
             select(MultipartModel).where(
-                trashed(MultipartModel), MultipartModel.deleted_at <= cutoff
+                trashed(MultipartModel), col(MultipartModel.deleted_at) <= cutoff
             )
         ).all()
     )
     candidates.extend(
-        _Candidate(
-            kind="file",
-            resource_id=int(row.id),
-            deleted_at=row.deleted_at,  # type: ignore[arg-type]
-            key_count=_file_metrics(row)[0],
-            size_bytes=_file_metrics(row)[1],
-        )
-        for row in files
-        if row.model_id not in model_ids
+        _file_candidate(row) for row in files if row.model_id not in model_ids
     )
     candidates.extend(
         _collection_candidate(row)
         for row in _purgeable_collections(session, collections)
     )
-    candidates.extend(
-        _Candidate(
-            kind="printer",
-            resource_id=int(row.id),
-            deleted_at=row.deleted_at,
-            key_count=0,
-            size_bytes=0,
-        )
-        for row in printers
-    )
+    candidates.extend(_printer_candidate(row) for row in printers)
     return sorted(
         candidates,
         key=lambda item: (item.deleted_at, item.kind, -item.depth, item.resource_id),
@@ -321,7 +355,7 @@ def _candidate_pool(session: Session, cutoff: datetime) -> list[_Candidate]:
 
 
 def _resource_limit(session: Session) -> int:
-    model_count = int(session.exec(select(func.count(Model.id))).one())
+    model_count = int(session.exec(select(func.count(col(Model.id)))).one())
     one_percent = max(1, model_count // 100)
     return min(_MAX_RESOURCES, one_percent)
 
@@ -343,11 +377,11 @@ def _select_bounded(session: Session, pool: list[_Candidate]) -> list[_Candidate
             # A parent purges only after its children; one whose child is not
             # in this plan waits for a later one.
             children = session.exec(
-                select(Collection.id).where(
+                select(NotNullable(col(Collection.id))).where(
                     Collection.parent_id == candidate.resource_id
                 )
             ).all()
-            if not collections.issuperset(int(child) for child in children):
+            if not collections.issuperset(children):
                 continue
             collections.add(candidate.resource_id)
         selected.append(candidate)
@@ -410,9 +444,10 @@ def create_plan(
     try:
         session.add(run)
         session.flush()
+        run_id = stored_id(run)
         items = [
             GcItem(
-                run_id=int(run.id),
+                run_id=run_id,
                 resource_kind=item.kind,
                 resource_id=item.resource_id,
                 deleted_at_snapshot=item.deleted_at,
@@ -487,7 +522,7 @@ def find_backup_witness() -> BackupWitness | None:
     return None
 
 
-def source_identity_evidence(meta) -> tuple[dict, dict] | None:
+def source_identity_evidence(meta: BackupMeta) -> tuple[dict, dict] | None:
     """Prove a remote copy is stored apart from the vault, or ``None``."""
     if meta.location == "s3":
         target = backup_targets.configured_s3_target()
@@ -510,7 +545,9 @@ def source_identity_evidence(meta) -> tuple[dict, dict] | None:
                     OwnedStorageObject.provider_ref == meta.provider_ref,
                     OwnedStorageObject.namespace == meta.namespace,
                     OwnedStorageObject.key == meta.path,
-                    OwnedStorageObject.object_kind.in_(("backup", "backup-legacy")),
+                    col(OwnedStorageObject.object_kind).in_(
+                        ("backup", "backup-legacy")
+                    ),
                     OwnedStorageObject.state == StorageObjectState.COMMITTED,
                 )
             ).first()
@@ -537,25 +574,24 @@ def _serialize_evidence(evidence: dict) -> str:
 
 
 def _items(session: Session, run_id: int) -> list[GcItem]:
-    return session.exec(
-        select(GcItem).where(GcItem.run_id == run_id).order_by(GcItem.id.asc())  # type: ignore[attr-defined]
-    ).all()
+    return list(
+        session.exec(
+            select(GcItem).where(GcItem.run_id == run_id).order_by(col(GcItem.id).asc())
+        ).all()
+    )
 
 
-def _resource(session: Session, item: GcItem):
-    resource_type = {
-        "model": Model,
-        "multipart_model": MultipartModel,
-        "document": Document,
-        "file": File,
-        "collection": Collection,
-        "printer": Printer,
-    }.get(item.resource_kind)
-    return session.get(resource_type, item.resource_id) if resource_type else None
+def _resource(session: Session, item: GcItem) -> _Resource:
+    """The row an item names; a plan cannot proceed once one is gone."""
+    resource_type = _RESOURCE_TYPES.get(item.resource_kind)
+    resource = session.get(resource_type, item.resource_id) if resource_type else None
+    if resource is None:
+        raise GcSafetyError("gc_candidate_changed")
+    return resource
 
 
 def _revalidate_plan(session: Session, run: GcRun) -> list[GcItem]:
-    items = _items(session, int(run.id))
+    items = _items(session, stored_id(run))
     if hashlib.sha256(_digest_payload(run, items)).hexdigest() != run.digest:
         raise GcSafetyError("gc_digest_changed")
     if _restore_generation(session) != run.restore_generation:
@@ -565,8 +601,7 @@ def _revalidate_plan(session: Session, run: GcRun) -> list[GcItem]:
     for item in items:
         resource = _resource(session, item)
         if (
-            resource is None
-            or resource.deleted_at is None
+            resource.deleted_at is None
             or resource.deleted_at != item.deleted_at_snapshot
             or (not isinstance(resource, Printer) and resource.purge_token is not None)
         ):
@@ -656,7 +691,7 @@ def _reverify_backup(run: GcRun) -> None:
     _require_unchanged_identity(run, source)
 
 
-def _require_unchanged_identity(run: GcRun, source) -> None:
+def _require_unchanged_identity(run: GcRun, source: BackupMeta) -> None:
     evidence = source_identity_evidence(source)
     if evidence is None or (
         _serialize_evidence(evidence[0]) != run.active_identity_evidence
@@ -726,7 +761,7 @@ def finalize_plan(session: Session, run_id: int) -> GcRun:
             elif isinstance(resource, Printer):
                 hard_delete_printer(session, resource)
             else:
-                raise GcSafetyError("gc_candidate_changed")
+                assert_never(resource)
         enqueue_purge_deletions(session, prepared)
         session.commit()
     except Exception as exc:
@@ -838,7 +873,7 @@ def _advance_scheduled_plan(retention_days: int | None) -> dict[str, int]:
         active = session.exec(
             select(GcRun)
             .where(
-                GcRun.state.in_(  # type: ignore[attr-defined]
+                col(GcRun.state).in_(
                     [
                         GcRunState.PREVIEW,
                         GcRunState.QUARANTINED,
@@ -846,7 +881,7 @@ def _advance_scheduled_plan(retention_days: int | None) -> dict[str, int]:
                     ]
                 )
             )
-            .order_by(GcRun.id.asc())  # type: ignore[attr-defined]
+            .order_by(col(GcRun.id).asc())
         ).first()
         if active is not None:
             if active.state == GcRunState.FINALIZING:
@@ -859,7 +894,7 @@ def _advance_scheduled_plan(retention_days: int | None) -> dict[str, int]:
                     ),
                     "orphan_blobs": 0,
                     "gc_candidates": resumed.resource_count,
-                    "gc_plan_id": int(resumed.id),
+                    "gc_plan_id": stored_id(resumed),
                 }
             if (
                 active.state == GcRunState.QUARANTINED
@@ -867,13 +902,13 @@ def _advance_scheduled_plan(retention_days: int | None) -> dict[str, int]:
                 and _stable_iso(utcnow()) >= _stable_iso(active.quarantine_until)
             ):
                 try:
-                    finalized = finalize_plan(session, int(active.id))
+                    finalized = finalize_plan(session, stored_id(active))
                 except GcSafetyError:
                     return {
                         "rows": 0,
                         "orphan_blobs": 0,
                         "gc_candidates": active.resource_count,
-                        "gc_plan_id": int(active.id),
+                        "gc_plan_id": stored_id(active),
                     }
                 return {
                     "rows": (
@@ -883,13 +918,13 @@ def _advance_scheduled_plan(retention_days: int | None) -> dict[str, int]:
                     ),
                     "orphan_blobs": 0,
                     "gc_candidates": finalized.resource_count,
-                    "gc_plan_id": int(finalized.id),
+                    "gc_plan_id": stored_id(finalized),
                 }
             return {
                 "rows": 0,
                 "orphan_blobs": 0,
                 "gc_candidates": active.resource_count,
-                "gc_plan_id": int(active.id),
+                "gc_plan_id": stored_id(active),
             }
         run = create_plan(
             session,
@@ -908,5 +943,5 @@ def _advance_scheduled_plan(retention_days: int | None) -> dict[str, int]:
             "rows": 0,
             "orphan_blobs": 0,
             "gc_candidates": run.resource_count,
-            "gc_plan_id": int(run.id),
+            "gc_plan_id": stored_id(run),
         }
