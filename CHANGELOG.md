@@ -123,7 +123,7 @@
 - **Uploads.** An upload that fails, for example because the disk is full, no longer leaves a Model without files in the library.
 - **Interrupted uploads.** An upload whose server stopped just as its file entered the library now finishes after the restart. Before, it could fail for good and leave a Model without files.
 - **Previews and metadata.** If the server stops while it is producing a preview or reading a file, it now finishes that work as soon as it starts again. Before, the Model page could say it was still preparing them for an hour.
-- **Background work.** Work that a stopped server was starting no longer waits several minutes to run after the restart.
+- **Background work.** Work that a stopped server was starting no longer waits several minutes, or without end, to run after the restart.
 - **Library import.** An archive from an old release no longer replaces the parts of a multipart model you made yourself under the name PrintStash reserves for imported parts. The imported parts get their own multipart model.
 - A collection tree that cannot load says so in one quiet line inside the tree, followed by a **Retry** link that shows a spinner while it runs.
 - Materials opens immediately after first-run account creation without requiring an account verification retry.

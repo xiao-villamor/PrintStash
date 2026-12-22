@@ -83,6 +83,7 @@ logger = get_logger(__name__)
 _TERMINAL_RECOVERY_BATCH = 500
 
 _MAX_LOOPS = 20
+_DISCOVERY_PREFIX = "discovery:"
 
 
 class Verdict(StrEnum):
@@ -179,6 +180,14 @@ def decide(
 
 @dataclass
 class PassResult:
+    """What one look over a definition did, and whether it has to look again.
+
+    ``paced`` looks again after a pause. So does ``waiting_for_lane``, when other
+    definitions' Jobs fill the lane, but behind the passes already queued: one of
+    them may be what frees it. ``adopted`` looks again at once: the engine held an
+    attempt its Job had not recorded, and its executor may have died.
+    """
+
     submitted: int = 0
     deferred: int = 0
     interrupted: int = 0
@@ -188,6 +197,8 @@ class PassResult:
     full: bool = False
     # Discovery needs to look again after a pause.
     paced: bool = False
+    waiting_for_lane: bool = False
+    adopted: bool = False
     # The earliest moment a subject held back by the resubmit cooldown is due.
     cooling_until: datetime | None = None
     outcomes: dict[str, int] = field(default_factory=dict)
@@ -583,9 +594,7 @@ def submit_job(
             )
         if reserve:
             if lease is None:
-                candidate = _DiscoveryLease(
-                    name=f"discovery:{definition.lane.value}", holder=uuid.uuid4().hex
-                )
+                candidate = _new_discovery_lease(definition)
                 fences.acquire(
                     candidate.name,
                     holder=candidate.holder,
@@ -617,6 +626,7 @@ def submit_job(
         result.deferred += 1
     else:
         result.submitted += 1
+        result.adopted |= outcome is SubmitOutcome.EXISTING
 
 
 def _headroom(definition: JobDefinition) -> int:
@@ -718,7 +728,7 @@ def _discover(definition: JobDefinition, *, now: datetime, result: PassResult) -
                 # definitions' Jobs wake only themselves, so a lane they fill
                 # would leave this source to the tick, minutes later.
                 if not jobs.any_active(session, (definition.name,)):
-                    result.paced = True
+                    result.waiting_for_lane = True
                 return
             items = source.pending(session, now=now, limit=limit)
         finished = (
@@ -733,9 +743,7 @@ def _discover(definition: JobDefinition, *, now: datetime, result: PassResult) -
         )
     lease: _DiscoveryLease | None = None
     if isinstance(source, PrioritizedWorkSource) and items:
-        lease = _DiscoveryLease(
-            name=f"discovery:{definition.lane.value}", holder=uuid.uuid4().hex
-        )
+        lease = _new_discovery_lease(definition)
         try:
             fences.acquire(lease.name, holder=lease.holder, reason="priority discovery")
         except fences.FenceHeld:
@@ -805,6 +813,19 @@ def _recently_finished(
 class _DiscoveryLease:
     name: str
     holder: str
+
+
+def _lease_owner(executor_id: str) -> str:
+    """An executor as a lease names it; the column also has to fit the pass."""
+    return executor_id[:95]
+
+
+def _new_discovery_lease(definition: JobDefinition) -> _DiscoveryLease:
+    """One pass's claim on its lane, naming the process that would release it."""
+    return _DiscoveryLease(
+        name=f"{_DISCOVERY_PREFIX}{definition.lane.value}",
+        holder=f"{_lease_owner(executors.executor_id())}:{uuid.uuid4().hex}",
+    )
 
 
 def _renew_discovery_lease(session: Session, lease: _DiscoveryLease) -> bool:
@@ -1045,7 +1066,7 @@ def run_pass(source: JobKind, *, holder: str | None = None) -> PassResult:
             _repair(definition, now=now, result=result)
             _discover(definition, now=now, result=result)
             _merge(total, result)
-            if result.full:
+            if result.full or result.adopted:
                 now = utcnow()
                 continue
             if _release(source, holder, started=started, result=result):
@@ -1058,8 +1079,12 @@ def run_pass(source: JobKind, *, holder: str | None = None) -> PassResult:
         _force_release(source, holder)
         raise
     _schedule_next(definition, also=total.cooling_until)
-    if total.paced:
-        queue_pass(source, delay=settings.jobs_paced_discovery_seconds)
+    if total.paced or total.waiting_for_lane:
+        queue_pass(
+            source,
+            delay=settings.jobs_paced_discovery_seconds,
+            priority=WorkPriority.INTERACTIVE if total.paced else WorkPriority.BACKFILL,
+        )
     record_reconcile_pass(
         source,
         time.monotonic() - started_clock,
@@ -1084,6 +1109,7 @@ def _merge(total: PassResult, result: PassResult) -> None:
     total.skipped += result.skipped
     total.full = result.full
     total.paced = total.paced or result.paced
+    total.waiting_for_lane = total.waiting_for_lane or result.waiting_for_lane
     if result.cooling_until is not None and (
         total.cooling_until is None or result.cooling_until < total.cooling_until
     ):
@@ -1161,12 +1187,16 @@ def sweep_lost_passes(
 
 
 def release_lost_claims(*, live: frozenset[str]) -> int:
-    """Free the sources whose pass died with its executor.
+    """Free the sources and lanes whose pass died with its executor.
 
     Only its holder releases a claim. Left to expire, a dead one turns away the
     startup pass that would rerun the interrupted work, and nothing asks again
-    until a later tick.
+    until a later tick. Returns how many sources were freed.
     """
+    fences.release_lost(
+        _DISCOVERY_PREFIX,
+        owners={_lease_owner(owner) for owner in live | {executors.executor_id()}},
+    )
     with get_session_factory().scoped_session() as session:
         released = affected(
             session,
