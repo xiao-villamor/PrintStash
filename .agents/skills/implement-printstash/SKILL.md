@@ -50,10 +50,14 @@ cover the entire selected outcome before the first dependent edit.
 
 Follow [implementation principles](../implementation-principles/SKILL.md)
 and the engineering routes in [AGENTS.md](../../../AGENTS.md#engineering-guidance).
-Prove data-integrity and security regressions in red first. For a new
-feature, add the headline end-to-end proof along with the applicable
-lower-tier tests. Run the affected checks as each step becomes testable.
-Keep design and user guides aligned with the behavior as it changes.
+For a bug, run the reproduction before the fix and see it fail on the
+reported symptom, then see the same run pass after it. Commit the failing
+test before the fix, or quote both results in the hand-back. An intermittent,
+skipped, or unexplained result is not a pass: keep that case open and leave
+it out of the changelog. For a new feature, add the headline end-to-end
+proof along with the applicable lower-tier tests. Run the affected checks
+as each step becomes testable. Keep design and user guides aligned with the
+behavior as it changes.
 
 Fix a contained problem in passing when it directly serves the task and
 preserves its scope. Track independent problems as follow-up suggestions

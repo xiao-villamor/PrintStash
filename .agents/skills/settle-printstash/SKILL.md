@@ -33,10 +33,11 @@ describes the behavior delivered. Leave each durable rule in one owning home.
 1. **Harvest one fact per note.** Separate a domain term, product claim,
    implementation map, convention, rationale, procedure, and pitfall even
    when they came from one change. Keep evidence with each note.
-2. **Keep what changes future work.** Retain a durable fact a later session
-   needs or a rule that changes an observable decision. Leave historical
-   conversation, benchmarks, and incident details in the private work
-   record. Record a specific trigger and response for a recurring pitfall.
+2. **Keep what changes future work.** Retain a rule that changes an
+   observable decision, or a fact that will still be true in six months.
+   For a version, count, or job list, name the file that owns it. Leave
+   history, benchmarks, and incident details in the private work record.
+   Record a specific trigger and response for a recurring pitfall.
 3. **Find the existing owner.** Inspect the current scope guidance, skill
    descriptions, glossary, and maintained guides. Replace stale wording
    at its source and link from consumers. If two rules claim the same

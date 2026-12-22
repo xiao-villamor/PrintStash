@@ -37,6 +37,12 @@ same. Identify who checks each changed cross-area boundary. Shared
 context can stay in one pass for a small change. Split the analysis when
 one pass cannot cover a large or complex contract in full.
 
+The extent of a change is everyone who relies on what changed, including
+code outside the diff that shares its assumption, row, event, or file.
+Name the one fact its safety depends on, such as "the row count says
+whether the write was saved". Prove that fact by running the real code as
+an affected caller would. A fact you have only read is unproven.
+
 ## 3. Verify the findings
 
 For every candidate, read the actual owner and relevant callers at the
@@ -78,5 +84,6 @@ Keep Standards and Spec separate. For each finding show severity,
 file and line, expected contract, actual consequence, and the proof needed
 or obtained. Show user decisions with one recommendation each. List
 follow-ups separately from defects in scope. Report reviewed head, areas
-covered, unresolved evidence, and tests actually run. Keep longer ledgers
-under `reports/`.
+covered, the safety fact with the run that proved it or `unproven`, other
+unresolved evidence, and tests actually run. Keep longer ledgers under
+`reports/`.
