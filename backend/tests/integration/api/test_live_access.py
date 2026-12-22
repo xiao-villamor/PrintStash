@@ -29,6 +29,7 @@ from app.db import admission
 from app.db.models import Printer, User
 from app.modules.identity.auth import SessionIdentity, create_access_token
 from app.runtime import realtime
+from tests._bounds import received_until_closed
 from tests.factories import (
     build_collection,
     build_printer,
@@ -368,9 +369,8 @@ class TestRevocationTiming:
                     "/api/v1/auth/logout", headers=_headers(viewer)
                 ).is_success
                 revoked_at = time.monotonic()
-                with pytest.raises(WebSocketDisconnect):
-                    while True:
-                        received.append(ws.receive_json()["sent_at"])
+                frames, _ = received_until_closed(ws)
+                received.extend(frame["sent_at"] for frame in frames)
             finally:
                 stopped.set()
             publishing.result(timeout=10)
@@ -411,9 +411,7 @@ class TestRevocationTiming:
             )
             assert removed.is_success, removed.text
 
-            with pytest.raises(WebSocketDisconnect):
-                while True:
-                    ws.receive_json()
+            received_until_closed(ws)
 
 
 class TestUnverifiableAccess:

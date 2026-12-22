@@ -57,6 +57,23 @@ migration path self-hosters upgrade through, and the S3 storage and backup desti
 A run that verified none of that should not look like a run that did. `fast` needs
 nothing, and containers start only on the first test that needs one.
 
+## A test that hangs
+
+A wait for something the product must do needs a bound, so that breaking the product
+fails the test. `tests/_bounds.py` has the shared ones: `within` for a blocking call,
+`happens` for an asyncio event, `received_until_closed` for a socket the server must
+close. Every WebSocket `receive` in the suite is already bounded.
+
+Whatever still hangs meets `faulthandler_timeout` in `pyproject.toml`: after 360 seconds
+pytest prints every thread's stack and ends the process. Under xdist only that worker
+ends: its test is reported by name as a crash and the rest of the run continues. In a
+serial run the stack names the test function and nothing else runs.
+
+The limit is above every wait a test declares for itself (300 seconds at most outside
+image and extension builds), so a test's own message comes first, and low enough to fire
+inside the 15-minute PR job. The `scale` lanes seed a library for longer than that, so they
+print the stacks and carry on.
+
 ## Before you add one
 
 Read `.agents/skills/create-tests/references/testing.md`. The coverage matrix it

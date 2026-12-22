@@ -1378,6 +1378,8 @@ class TestDeepSuite:
             "1",
             "run",
             "pytest",
+            "-o",
+            "faulthandler_exit_on_timeout=false",
             "-m",
             "scale",
             "tests/repo/test_read_scale_budgets.py",
