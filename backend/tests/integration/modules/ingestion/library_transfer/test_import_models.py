@@ -48,6 +48,7 @@ from tests.factories import (
     tag_collection,
     tag_file,
 )
+from tests.factories.capture import capture_source
 from tests.integration.modules.ingestion.library_transfer._archives import (
     rewrite_manifest,
     seed_library,
@@ -354,6 +355,54 @@ class TestImportModels:
             assert json.loads(field.user_value_json) == "Local"
         finally:
             archive_path.unlink(missing_ok=True)
+
+    def test_an_overlapping_library_keeps_the_existing_provenance_link(
+        self, db_session: Session, auth_headers: dict[str, str], tmp_path: Path
+    ) -> None:
+        """The other library filed the same download under a Model of its own."""
+        user, _, file_row = seed_library(db_session, tmp_path)
+        link = provenance.attach_existing_artifact(
+            db_session,
+            file_row,
+            provenance.ProvenanceContext(
+                manifest=CaptureManifestV2.from_dict(
+                    {
+                        "schema_version": 2,
+                        "kind": "model_files",
+                        "source": capture_source(),
+                        "files": [
+                            {
+                                "id": "part",
+                                "name": "cube.stl",
+                                "file_type": "stl",
+                                "size": file_row.size_bytes,
+                            }
+                        ],
+                        "selected_ids": ["part"],
+                    }
+                ),
+                source_file_id="part",
+                source_filename="cube.stl",
+                blob_sha256=file_row.sha256,
+            ),
+        ).link
+        db_session.commit()
+        archive_path = library_export.create_archive(db_session, user)
+        rewrite_manifest(
+            archive_path,
+            lambda manifest: manifest["models"][0].update({"hash": "f" * 64}),
+            strip_provenance=False,
+        )
+
+        first = library_import.import_archive(db_session, archive_path, user)
+        second = library_import.import_archive(db_session, archive_path, user)
+
+        assert (first["created_files"], first["provenance_conflicts"]) == (1, 1)
+        assert (second["created_files"], second["skipped_files"]) == (0, 1)
+        assert db_session.exec(select(ArtifactProvenanceLink)).all() == [link]
+        assert link.file_id == file_row.id
+        sources = db_session.exec(select(ModelProvenanceSource)).all()
+        assert len({source.model_id for source in sources}) == 2
 
 
 class TestImportVolumeEvidence:

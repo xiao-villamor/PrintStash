@@ -63,7 +63,8 @@ def import_models(
 ) -> ImportedModels:
     """Restore every Model of the archive, extracting new files into ``staging_dir``.
 
-    With ``progress``, each Artifact is committed before it is reported.
+    With ``progress``, each Artifact is committed before it is reported. Everything is
+    committed on return, so the session holds no write lock against other connections.
     """
     source_models: dict[int, Model] = {}
     source_files: dict[int, File] = {}
@@ -116,6 +117,7 @@ def import_models(
                 )
         if model_data.get("starred"):
             _star_model(session, model, user)
+    session.commit()
     return ImportedModels(
         models=source_models,
         files=source_files,
@@ -189,7 +191,7 @@ def _merge_artifact(
 ) -> int:
     """Add provenance and tags to an Artifact the Model already has, and commit.
 
-    Returns how many imported overrides lost to one that the library already had.
+    Returns how many imported overrides and links lost to one the library already had.
     """
     retirements, conflicts = _attach_provenance(session, existing, contexts)
     artifact_tags = taxonomy.resolve_or_create_tags(
@@ -218,7 +220,7 @@ def _create_artifact(
 ) -> tuple[File, int]:
     """Extract one Artifact and store it through the shared ingestion path.
 
-    Returns its row and how many imported overrides lost to one that the library
+    Returns its row and how many imported overrides and links lost to one the library
     already had. The tags and the provenance are left for the caller's next commit,
     unless the provenance retired stored objects.
     """
@@ -265,7 +267,7 @@ def _create_artifact(
 def _attach_provenance(
     session: Session, file_row: File, contexts: list[ArtifactContext]
 ) -> tuple[tuple[PreparedOwnedDeletion, ...], int]:
-    """Attach each context, and return the retired objects and the lost overrides."""
+    """Attach each context, and return the retired objects and what the library kept."""
     conflicts = 0
     retirements: list[PreparedOwnedDeletion] = []
     for context, overrides in contexts:
@@ -273,7 +275,7 @@ def _attach_provenance(
             session, file_row, context, imported_overrides=overrides
         )
         retirements.extend(merge.storage_retirements)
-        conflicts += len(merge.conflicting_override_fields)
+        conflicts += len(merge.conflicting_override_fields) + (merge.link is None)
     return tuple(retirements), conflicts
 
 

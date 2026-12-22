@@ -553,6 +553,65 @@ class TestAttachExistingArtifact:
             == 2
         )
 
+    @pytest.mark.parametrize("trashed", [False, True], ids=["live", "in_trash"])
+    def test_portable_attach_leaves_a_link_of_another_artifact_alone(
+        self, db_session: Session, trashed: bool
+    ) -> None:
+        holder = build_file(
+            db_session, _model(db_session), filename="part.stl", trashed=trashed
+        )
+        context = provenance.ProvenanceContext(
+            manifest=_capture(),
+            source_file_id="42:file-a",
+            source_filename="part.stl",
+            blob_sha256="c" * 64,
+        )
+        held = provenance.attach_existing_artifact(db_session, holder, context).link
+        other = build_file(
+            db_session, build_model(db_session, name="Other"), filename="part.stl"
+        )
+
+        result = provenance.attach_existing_artifact(
+            db_session, other, context, imported_overrides={"title": "Imported"}
+        )
+
+        assert result.link is None
+        assert db_session.exec(select(ArtifactProvenanceLink)).all() == [held]
+        assert held.file_id == holder.id
+        titles = {
+            source.model_id: provenance.effective_value(field)
+            for source, field in db_session.exec(
+                select(ModelProvenanceSource, ModelProvenanceField)
+                .join(
+                    ModelProvenanceField,
+                    ModelProvenanceField.provenance_source_id
+                    == ModelProvenanceSource.id,
+                )
+                .where(ModelProvenanceField.field_name == "title")
+            ).all()
+        }
+        assert titles == {holder.model_id: "Bracket", other.model_id: "Imported"}
+
+
+class TestAttachIngestedArtifact:
+    def test_refuses_a_source_file_that_another_artifact_holds(
+        self, db_session: Session
+    ) -> None:
+        holder = build_file(db_session, _model(db_session), filename="part.stl")
+        context = provenance.ProvenanceContext(
+            manifest=_capture(),
+            source_file_id="42:file-a",
+            source_filename="part.stl",
+            blob_sha256="c" * 64,
+        )
+        provenance.attach_ingested_artifact(db_session, holder, context)
+        other = build_file(
+            db_session, build_model(db_session, name="Other"), filename="part.stl"
+        )
+
+        with pytest.raises(ValueError, match="captured_artifact_already_linked"):
+            provenance.attach_ingested_artifact(db_session, other, context)
+
 
 class TestIdentityKey:
     def test_preflight_does_not_disclose_a_link_to_an_unrelated_actor(

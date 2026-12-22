@@ -175,7 +175,9 @@ Portable library exports include an optional `provenance.json` sidecar for
 captured Artifact provenance. It is additive and optional: archives produced
 before the sidecar remain importable. On import PrintStash validates the
 sidecar before writes and retains an existing local user override when it
-conflicts with an imported override.
+conflicts with an imported override. A source file that is already linked to
+another Artifact, live or in Trash, keeps that link. The imported Artifact gets the
+source without it.
 
 ## Privacy and retained data
 
