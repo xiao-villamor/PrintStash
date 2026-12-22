@@ -11,7 +11,7 @@ from enum import Enum
 from pathlib import Path
 from typing import BinaryIO, Iterator
 
-from sqlmodel import select
+from sqlmodel import col, select
 
 from app.db.models import (
     OwnedStorageObject,
@@ -259,13 +259,13 @@ def configured_destinations(
 ) -> list[RemoteBackupDestination]:
     with get_session_factory().scoped_session() as session:
         statement = select(StorageConnection).where(
-            StorageConnection.purpose.in_(
+            col(StorageConnection.purpose).in_(
                 [
                     StorageConnectionPurpose.BACKUP,
                     StorageConnectionPurpose.BOTH,
                 ]
             ),
-            StorageConnection.enabled.is_(True),
+            col(StorageConnection.enabled).is_(True),
         )
         if trigger is not None:
             selected = (
@@ -273,10 +273,8 @@ def configured_destinations(
                 if trigger is BackupTrigger.MANUAL
                 else StorageConnection.automatic_backup_enabled
             )
-            statement = statement.where(selected.is_(True))
-        rows = session.exec(
-            statement.order_by(StorageConnection.id.asc())  # type: ignore[attr-defined]
-        ).all()
+            statement = statement.where(col(selected).is_(True))
+        rows = session.exec(statement.order_by(col(StorageConnection.id).asc())).all()
         # Encrypted values are materialized while the session is alive.
         snapshots = []
         for row in rows:

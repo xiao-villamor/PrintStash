@@ -11,7 +11,7 @@ from contextlib import nullcontext
 from dataclasses import replace
 from pathlib import Path
 
-from sqlmodel import select
+from sqlmodel import col, select
 
 from app.core.config import settings
 from app.core.logging import get_logger
@@ -57,7 +57,7 @@ def require_backup_archive_owned(
                     == provider_ref_for_backend(
                         backend, namespace=backend.namespace_for(meta.path)
                     ),
-                    OwnedStorageObject.object_kind.in_(  # type: ignore[union-attr]
+                    col(OwnedStorageObject.object_kind).in_(
                         ("backup", "backup-legacy")
                     ),
                     OwnedStorageObject.state == StorageObjectState.COMMITTED,
@@ -109,7 +109,7 @@ def require_backup_archive_owned(
                     OwnedStorageObject.namespace == meta.namespace,
                     OwnedStorageObject.key == meta.path,
                     OwnedStorageObject.provider_ref == meta.provider_ref,
-                    OwnedStorageObject.object_kind.in_(  # type: ignore[union-attr]
+                    col(OwnedStorageObject.object_kind).in_(
                         ("backup", "backup-legacy")
                     ),
                     OwnedStorageObject.state == StorageObjectState.COMMITTED,
@@ -141,7 +141,7 @@ def require_backup_archive_owned(
                 OwnedStorageObject.backend == "backup-s3",
                 OwnedStorageObject.namespace == expected_namespace,
                 OwnedStorageObject.key == meta.path,
-                OwnedStorageObject.object_kind.in_(("backup", "backup-legacy")),
+                col(OwnedStorageObject.object_kind).in_(("backup", "backup-legacy")),
                 OwnedStorageObject.state == StorageObjectState.COMMITTED,
             )
         ).all()

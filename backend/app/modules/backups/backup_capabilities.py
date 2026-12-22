@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from sqlmodel import select
+from sqlmodel import col, select
 
 from app.db.models import OwnedStorageObject, StorageObjectState
 from app.db.session import get_session_factory
@@ -26,7 +26,7 @@ def backup_operations(meta: BackupMeta) -> dict[str, dict]:
                 OwnedStorageObject.provider_ref == meta.provider_ref,
                 OwnedStorageObject.namespace == meta.namespace,
                 OwnedStorageObject.key == meta.path,
-                OwnedStorageObject.object_kind.in_(("backup", "backup-legacy")),
+                col(OwnedStorageObject.object_kind).in_(("backup", "backup-legacy")),
                 OwnedStorageObject.state == StorageObjectState.COMMITTED,
             )
         ).first()

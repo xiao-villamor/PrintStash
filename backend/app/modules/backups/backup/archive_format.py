@@ -13,7 +13,7 @@ from datetime import datetime
 from enum import StrEnum
 from functools import cached_property
 from pathlib import Path, PurePosixPath
-from typing import IO, Any, BinaryIO
+from typing import IO, Any
 
 from app.core.logging import get_logger
 from app.modules.backups.backup.contracts import BackupMeta
@@ -245,7 +245,7 @@ def _unsafe_member_name(name: str) -> bool:
     return path.is_absolute() or ".." in path.parts or not name or "\\" in name
 
 
-def sha256_stream(source: BinaryIO) -> str:
+def sha256_stream(source: IO[bytes]) -> str:
     digest = hashlib.sha256()
     while chunk := source.read(1024 * 1024):
         digest.update(chunk)

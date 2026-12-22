@@ -141,12 +141,11 @@ def delete_backup(
 
 def purge_old_backups(retain_days: int | None = None) -> int:
     """Remove backups older than the retention period (local + S3)."""
-    if retain_days is None:
-        retain_days = settings.backup_retention_days
-    if retain_days <= 0:
+    days: int = settings.backup_retention_days if retain_days is None else retain_days
+    if days <= 0:
         return 0
 
-    cutoff = datetime.now(timezone.utc) - timedelta(days=max(retain_days, 1))
+    cutoff = datetime.now(timezone.utc) - timedelta(days=max(days, 1))
     removed = 0
 
     for meta in catalogue.list_backup_sources():
