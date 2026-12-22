@@ -95,19 +95,6 @@ class TestPartRanges:
             storage_s3._part_ranges(10_000 * 5 * 1024 * MIB + 1, 8 * MIB)
 
 
-class TestFileBackedSize:
-    def test_measures_what_is_left_of_a_file(self, tmp_path: Path) -> None:
-        staged = tmp_path / "staged.bin"
-        staged.write_bytes(b"0123456789")
-        with staged.open("rb") as handle:
-            handle.seek(4)
-
-            assert storage_s3._file_backed_size(handle) == 6
-
-    def test_has_no_size_for_an_in_memory_stream(self) -> None:
-        assert storage_s3._file_backed_size(BytesIO(b"payload")) is None
-
-
 class TestS3Reclaim:
     def test_reclaims_a_matching_unversioned_object(
         self, monkeypatch: pytest.MonkeyPatch
@@ -828,6 +815,24 @@ class TestS3CompatibilityCoverage:
             backend.multipart_model_cover_key(7, "cover.webp")
             == "vault-data/multipart-covers/7/cover.webp"
         )
+
+    def test_publishes_a_source_that_only_reads(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        backend, client = _memory_s3_backend(monkeypatch)
+        key = "vault-data/files/model/v1/part.stl"
+
+        class ReadOnlySource:
+            def __init__(self) -> None:
+                self._body = BytesIO(b"payload")
+
+            def read(self, size: int = -1, /) -> bytes:
+                return self._body.read(size)
+
+        receipt = backend.create_stream(ReadOnlySource(), key)
+
+        assert receipt.size == 7
+        assert client.objects[key][0] == b"payload"
 
     def test_round_trips_objects(self, monkeypatch: pytest.MonkeyPatch) -> None:
         backend, client = _memory_s3_backend(monkeypatch)
