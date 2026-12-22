@@ -457,6 +457,14 @@ class TestQuickGate:
         for job in workflow["jobs"].values():
             assert "permissions" not in job
 
+    def test_queues_main_runs_without_stopping_the_one_in_progress(self) -> None:
+        concurrency = _workflow("ci.yml")["concurrency"]
+
+        assert "github.event_name == 'push' && 'main'" in concurrency["group"]
+        assert concurrency["cancel-in-progress"] == (
+            "${{ github.event_name == 'pull_request' }}"
+        )
+
     def test_checks_native_kernels_with_the_image_toolchain(self) -> None:
         job = _workflow("ci.yml")["jobs"]["native-kernels"]
         commands = _commands(job)
