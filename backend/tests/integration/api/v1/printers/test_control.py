@@ -17,11 +17,20 @@ from sqlmodel import Session
 
 from app.db.models import (
     FileType,
+    PrinterDispatchLease,
     PrinterProvider,
+    PrintJob,
     PrintJobState,
 )
+from app.modules.printing import restored_jobs
 from app.modules.printing.printer_provider import ProviderError
-from tests.factories import build_file, build_model, build_print_job, build_printer
+from tests.factories import (
+    a_gcode_artifact,
+    build_file,
+    build_model,
+    build_print_job,
+    build_printer,
+)
 
 
 class TestPrinterControl:
@@ -137,6 +146,34 @@ class TestPrinterControl:
             "total": 1.0,
             "estimated": False,
         }
+
+    def test_cancel_frees_the_printer_a_restore_reserved(
+        self, client: TestClient, auth_headers, db_session: Session
+    ):
+        printer = build_printer(db_session, moonraker_url="http://10.0.0.1:7125")
+        job = build_print_job(
+            db_session,
+            a_gcode_artifact(db_session, "Cancelled after a restore"),
+            printer=printer,
+            state=PrintJobState.PRINTING,
+        )
+        restored_jobs.hold_all(db_session)
+        db_session.commit()
+        assert db_session.get(PrinterDispatchLease, printer.id) is not None
+
+        with patch(
+            "app.modules.printing.printer_provider.MoonrakerProvider.cancel",
+            new_callable=AsyncMock,
+            return_value={"result": "ok"},
+        ):
+            response = client.post(
+                f"/api/v1/printers/{printer.id}/cancel", headers=auth_headers
+            )
+
+        assert response.status_code == 200, response.text
+        db_session.expire_all()
+        assert db_session.get_one(PrintJob, job.id).state is PrintJobState.CANCELLED
+        assert db_session.get(PrinterDispatchLease, printer.id) is None
 
     def test_set_temperature_builds_gcode(
         self, client: TestClient, auth_headers, db_session: Session

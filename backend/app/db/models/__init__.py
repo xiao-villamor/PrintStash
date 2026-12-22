@@ -546,6 +546,7 @@ from .types import (
 from .types import (
     PrintSpoolRole as PrintSpoolRole,
 )
+from .types import RestoreHoldReason as RestoreHoldReason
 from .types import (
     RoutingStrategy as RoutingStrategy,
 )

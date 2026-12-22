@@ -8,7 +8,6 @@ the vault cannot save it, or the process waiting for it is killed.
 from __future__ import annotations
 
 import asyncio
-import os
 import signal
 import subprocess
 import sys
@@ -25,7 +24,6 @@ import pytest
 from sqlalchemy import text
 from sqlmodel import Session
 
-from app.core.config import settings
 from app.core.time import utcnow
 from app.db.models import (
     PrinterDispatchLease,
@@ -43,9 +41,9 @@ from app.modules.printing.printer_provider import (
 )
 from app.modules.storage.storage_backend.runtime import get_backend
 from tests.factories import a_gcode_artifact, build_printer
+from tests.fakes.fleet_dispatch_process import environment_for
 from tests.fakes.mock_printer import MockState, create_app
 from tests.fakes.server import start_server
-from tests.paths import BACKEND_DIR
 
 UPLOAD = "/server/files/upload"
 START = "/printer/print/start"
@@ -119,20 +117,10 @@ async def _dispatch() -> int | None:
 
 async def _kill_while_held(queued: QueuedPrint, session: Session, log: Path) -> None:
     """Run the next dispatch in a child and kill it before the reply arrives."""
-    environment = {
-        **os.environ,
-        "PYTHONPATH": str(BACKEND_DIR),
-        "VAULT_DB_URL": session.get_bind().engine.url.render_as_string(False),
-        "VAULT_SECRETS_KEY": settings.secrets_key,
-        "VAULT_STORAGE_IDENTITY": settings.storage_identity,
-        "VAULT_DATA_DIR": str(settings.data_dir),
-        "VAULT_THUMB_DIR": str(settings.thumb_dir),
-        "VAULT_STAGING_DIR": str(settings.staging_dir),
-    }
     with log.open("w") as output:
         process = subprocess.Popen(
             [sys.executable, "-m", "tests.fakes.fleet_dispatch_process"],
-            env=environment,
+            env=environment_for(session),
             stdout=output,
             stderr=subprocess.STDOUT,
         )
