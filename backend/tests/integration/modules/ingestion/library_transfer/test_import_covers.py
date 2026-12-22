@@ -10,6 +10,7 @@ what is written when run on a database file.
 
 from __future__ import annotations
 
+import hashlib
 import io
 import itertools
 import json
@@ -26,6 +27,7 @@ from app.core.time import utcnow
 from app.db.models import (
     ArtifactProvenanceLink,
     File,
+    FileType,
     Model,
     ModelProvenanceSource,
     ModelSourceCover,
@@ -43,7 +45,7 @@ from app.modules.storage.storage_backend.runtime import get_backend
 from app.modules.storage.storage_deletion import process_storage_delete_intents
 from app.modules.storage.storage_ownership import sweep_orphaned_publications
 from app.schemas.provenance import CaptureManifestV2
-from tests.factories import build_print_job, build_user
+from tests.factories import build_file, build_print_job, build_user
 from tests.factories.capture import capture_source
 from tests.integration.modules.ingestion.library_transfer._archives import (
     rewrite_manifest,
@@ -57,20 +59,19 @@ def _png(color: str) -> bytes:
     return buffer.getvalue()
 
 
-def _seed_covered_library(
-    db_session: Session, tmp_path: Path, colors: tuple[str, ...]
-) -> tuple[User, File, ModelProvenanceSource, list[bytes]]:
-    """Seed one Artifact whose source has an image per color, and return their bytes."""
-    user, model, file_row = seed_library(db_session, tmp_path)
+def _capture(
+    session: Session, file_row: File, **source: str | None
+) -> ModelProvenanceSource:
+    """Record that the Artifact came from a page, and return that source."""
     manifest = CaptureManifestV2.from_dict(
         {
             "schema_version": 2,
             "kind": "model_files",
-            "source": capture_source(),
+            "source": capture_source(**source),
             "files": [
                 {
                     "id": "part",
-                    "name": "cube.stl",
+                    "name": file_row.original_filename,
                     "file_type": "stl",
                     "size": file_row.size_bytes,
                 }
@@ -78,24 +79,29 @@ def _seed_covered_library(
             "selected_ids": ["part"],
         }
     )
-    provenance.attach_existing_artifact(
-        db_session,
+    link = provenance.attach_existing_artifact(
+        session,
         file_row,
         provenance.ProvenanceContext(
             manifest=manifest,
             source_file_id="part",
-            source_filename="cube.stl",
+            source_filename=file_row.original_filename,
             blob_sha256=file_row.sha256,
         ),
-    )
-    db_session.commit()
-    source = db_session.exec(
-        select(ModelProvenanceSource).where(ModelProvenanceSource.model_id == model.id)
-    ).one()
-    expected = []
+    ).link
+    session.commit()
+    assert link is not None
+    return session.get_one(ModelProvenanceSource, link.provenance_source_id)
+
+
+def _add_covers(
+    session: Session, source: ModelProvenanceSource, user: User, colors: tuple[str, ...]
+) -> list[bytes]:
+    """Give the source an image per color, and return their stored bytes."""
+    stored = []
     for position, color in enumerate(colors):
         write = source_covers.put(
-            db_session,
+            session,
             get_backend(),
             provenance_source_id=source.id,
             actor_id=user.id,
@@ -103,9 +109,33 @@ def _seed_covered_library(
             content_type="image/png",
             position=position,
         )
-        db_session.commit()
-        expected.append(get_backend().read_bytes(write.cover.storage_key))
-    return user, file_row, source, expected
+        session.commit()
+        stored.append(get_backend().read_bytes(write.cover.storage_key))
+    return stored
+
+
+def _seed_covered_library(
+    db_session: Session, tmp_path: Path, colors: tuple[str, ...]
+) -> tuple[User, File, ModelProvenanceSource, list[bytes]]:
+    """Seed one Artifact whose source has an image per color, and return their bytes."""
+    user, _, file_row = seed_library(db_session, tmp_path)
+    source = _capture(db_session, file_row)
+    return user, file_row, source, _add_covers(db_session, source, user, colors)
+
+
+def _build_stored_file(session: Session, model: Model, tmp_path: Path) -> File:
+    blob = tmp_path / "files" / "lid.stl"
+    blob.write_bytes(b"solid lid")
+    return build_file(
+        session,
+        model,
+        path=str(blob),
+        filename=blob.name,
+        file_type=FileType.STL,
+        size_bytes=blob.stat().st_size,
+        sha256=hashlib.sha256(blob.read_bytes()).hexdigest(),
+        version=2,
+    )
 
 
 def _export_for_new_model(db_session: Session, user: User) -> Path:
@@ -251,6 +281,24 @@ class TestCommittedWithCovers:
             2,
         ]
         assert disk_session.exec(select(StagingLease)).all() == []
+
+    def test_merges_the_images_of_a_page_that_was_captured_two_ways(
+        self, db_session, auth_headers, tmp_path
+    ):
+        """The import meets the URL-only source first, and merges it into the other."""
+        user, model, first = seed_library(db_session, tmp_path)
+        second = _build_stored_file(db_session, model, tmp_path)
+        with_id = _capture(db_session, second)
+        by_url = _capture(db_session, first, source_item_id=None)
+        assert with_id.id != by_url.id
+        kept = _add_covers(db_session, with_id, user, ("red",))
+        extra = _add_covers(db_session, by_url, user, ("blue", "green"))
+        archive = _export_for_new_model(db_session, user)
+
+        result = library_import.import_archive(db_session, archive, user)
+
+        assert result["created_files"] == 2
+        assert _new_model_covers(db_session) == [(0, kept[0]), (1, extra[1])]
 
     def test_removes_the_new_images_when_the_commit_fails(
         self, disk_session, tmp_path, monkeypatch

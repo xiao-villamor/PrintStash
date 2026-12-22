@@ -17,7 +17,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Any
 
-from sqlmodel import Session, select
+from sqlmodel import Session, col, select
 
 from app.db.models import Model, ModelProvenanceSource, User
 from app.modules.ingestion.library_transfer import provenance_sidecar
@@ -74,10 +74,16 @@ def _portable_covers(
     sidecar: dict[str, Any] | None,
     source_models: dict[int, Model],
 ) -> list[tuple[int, int, dict[str, Any]]]:
-    """Match each image of the sidecar to its imported source, ordered by both."""
+    """Match each image of the sidecar to its imported source, ordered by both.
+
+    A page captured by its URL alone, and again with its item id, is two sources in the
+    sidecar. The library merges the first into the second when it meets them in that
+    order. The images of the merged one then only fill the positions left free.
+    """
     if sidecar is None:
         return []
-    covers: list[tuple[int, int, dict[str, Any]]] = []
+    covers: dict[tuple[int, int], dict[str, Any]] = {}
+    merged: dict[tuple[int, int], dict[str, Any]] = {}
     for model_row in sidecar["models"]:
         model = source_models.get(model_row["model_source_id"])
         if model is None or model.id is None:
@@ -86,21 +92,27 @@ def _portable_covers(
             images = provenance_sidecar.source_images(source_data)
             if not images:
                 continue
-            source_query = select(ModelProvenanceSource).where(
-                ModelProvenanceSource.model_id == model.id,
-                ModelProvenanceSource.provider == source_data["provider"],
-                ModelProvenanceSource.canonical_url == source_data["canonical_url"],
-            )
+            page = session.exec(
+                select(ModelProvenanceSource)
+                .where(
+                    ModelProvenanceSource.model_id == model.id,
+                    ModelProvenanceSource.provider == source_data["provider"],
+                    ModelProvenanceSource.canonical_url == source_data["canonical_url"],
+                )
+                .order_by(col(ModelProvenanceSource.id))
+            ).all()
             source_item_id = source_data["source_item_id"]
-            source_query = source_query.where(
-                ModelProvenanceSource.source_item_id.is_(None)
-                if source_item_id is None
-                else ModelProvenanceSource.source_item_id == source_item_id
-            )
-            sources = session.exec(source_query).all()
+            sources = [row for row in page if row.source_item_id == source_item_id]
+            placed = covers
+            if not sources and source_item_id is None:
+                sources, placed = list(page[:1]), merged
             if len(sources) != 1 or sources[0].id is None:
                 raise ValueError("portable_provenance_invalid")
-            covers.extend(
-                (sources[0].id, position, cover_data) for position, cover_data in images
-            )
-    return sorted(covers, key=lambda cover: cover[:2])
+            for position, cover_data in images:
+                placed[sources[0].id, position] = cover_data
+    return [
+        (source_id, position, cover_data)
+        for (source_id, position), cover_data in sorted(
+            {**merged, **covers}.items(), key=lambda cover: cover[0]
+        )
+    ]
