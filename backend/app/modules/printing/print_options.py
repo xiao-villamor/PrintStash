@@ -78,7 +78,7 @@ def print_options(
         select(ArtifactMaterialRequirement)
         .join(File, col(File.id) == col(ArtifactMaterialRequirement.file_id))
         .where(*known_good)
-        .order_by(ArtifactMaterialRequirement.tool_index)
+        .order_by(col(ArtifactMaterialRequirement.tool_index))
     ):
         requirements[requirement.file_id].append(requirement)
     state = materials.read_material_state(session, printer.id)
