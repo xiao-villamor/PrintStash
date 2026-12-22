@@ -349,6 +349,9 @@ def begin_group(
 
     The lock also serializes regeneration. The same generation that made an
     output eligible must be the one its publication will check.
+
+    Replaying a Job after process death fences its stranded token, even while
+    that attempt still counts as recent.
     """
     assert file.id is not None
     recipes = group(definition).recipes_for(file.file_type)
@@ -357,8 +360,6 @@ def begin_group(
     attempts = {}
     for kind, recipe in recipes.items():
         row = current.get(kind)
-        # Replaying the exact Job after process death must fence its stranded
-        # token even if that attempt still counts as recent.
         replay = (
             execution is not None
             and row is not None
