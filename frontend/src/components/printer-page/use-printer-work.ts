@@ -1,0 +1,33 @@
+import { useMemo } from "react";
+
+import {
+  identifyRunningPrint,
+  printerArtifactInventory,
+} from "@/features/printers/artifact-identity";
+import { activePrintState } from "@/features/printers/telemetry";
+import type { PrinterFileRead, PrinterSnapshot, PrintJobRead } from "@/types";
+
+/** What this printer is printing, what it printed last and what it prints next. */
+export function usePrinterWork(
+  printerId: number,
+  snapshot: PrinterSnapshot,
+  { jobs, files }: { jobs: PrintJobRead[]; files: PrinterFileRead[] },
+) {
+  const inventory = useMemo(() => printerArtifactInventory(files), [files]);
+  const activeState = activePrintState(snapshot.print_stats?.state);
+  const own = jobs.filter((job) => job.printer_id === printerId);
+  return {
+    jobs,
+    inventory,
+    activeState,
+    running: activeState
+      ? identifyRunningPrint(printerId, snapshot.print_stats?.filename, jobs, inventory)
+      : null,
+    last: own.find((job) => job.finished_at !== null),
+    next: own
+      .filter((job) => job.state === "queued")
+      .sort((left, right) => left.queue_position - right.queue_position)[0],
+  };
+}
+
+export type PrinterWork = ReturnType<typeof usePrinterWork>;
