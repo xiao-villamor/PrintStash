@@ -126,7 +126,6 @@ class _Publication:
         )
         restore_blobs.apply_staged_blobs(
             self.blobs,
-            self.folder,
             journal_path=self.journal,
             journal_state=state,
         )
@@ -217,7 +216,6 @@ class TestCollisionPreflight:
         with pytest.raises(RestoreConflictError):
             restore_blobs.apply_staged_blobs(
                 blobs,
-                tmp_path / "rollback",
                 journal_path=tmp_path / ".restore-backup.journal",
                 journal_state=journal,
             )

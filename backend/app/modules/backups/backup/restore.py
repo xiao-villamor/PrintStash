@@ -259,8 +259,6 @@ def restore_backup(backup_id: str, *, source_ref: str | None = None) -> dict:
                 # This keeps old backups restorable and guarantees the
                 # ownership ledger exists for this operation's receipts.
                 run_migrations(str(URL.create("sqlite", database=str(database_path))))
-                rollback_dir = staging_dir / "rollback"
-                rollback_dir.mkdir()
                 journal_path = pending_journal_path
                 resuming_journal = journal_path.exists()
                 operation_nonce = secrets.token_hex(32)
@@ -352,7 +350,6 @@ def restore_backup(backup_id: str, *, source_ref: str | None = None) -> dict:
                 try:
                     applied, created = restore_blobs.apply_staged_blobs(
                         staged_blobs,
-                        rollback_dir,
                         journal_path=journal_path,
                         journal_state=journal_state,
                     )

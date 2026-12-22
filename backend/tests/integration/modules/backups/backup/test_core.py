@@ -4205,7 +4205,6 @@ class TestRestoreDatabase:
         ):
             backup_restore_blobs.apply_staged_blobs(
                 [blob, blob],
-                backup_env.root / "rollback",
                 journal_path=journal,
                 journal_state=journal_state,
             )
