@@ -56,6 +56,20 @@ class TestInspectRestoreRecovery:
         assert read_model_names(backup_env) == ["Bracket"]
         assert blob.read_bytes() == b"solid"
 
+    def test_the_marker_of_an_earlier_restore_does_not_hold_maintenance(
+        self, backup_env: BackupEnv, archived: tuple[str, Path]
+    ) -> None:
+        """Restoring a backup again finds the marker its last restore left."""
+        backup_id, _ = archived
+        restore.restore_backup(backup_id)
+        journal = backup_env.backup_dir / f".restore-{backup_id}.journal"
+        journal.touch()
+
+        assert recovery.inspect_restore_recovery() is False
+
+        restore.restore_backup(backup_id)
+        assert not restore_in_progress()
+
     def test_a_damaged_journal_still_holds_maintenance(
         self, backup_env: BackupEnv
     ) -> None:

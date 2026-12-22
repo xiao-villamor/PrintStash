@@ -24,6 +24,8 @@ image those recoveries pass through, until there are none.
 
 from __future__ import annotations
 
+import errno
+import os
 from collections import deque
 from collections.abc import Callable, Collection
 from functools import cache, partial
@@ -370,6 +372,32 @@ class TestAppendRestoreJournal:
         assert not maintenance.restore_in_progress()
         assert read_model_names(backup_env) == ["Bracket"]
         assert Path(key).read_bytes() == b"solid"
+
+    @pytest.mark.parametrize("length", [10, 10_000], ids=["short", "long"])
+    def test_a_failed_append_shares_its_line_with_no_other(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, length: int
+    ) -> None:
+        """A running restore goes on after a failure, to record what it took back."""
+        journal = tmp_path / ".restore-running.journal"
+        restore_journal._append_restore_journal(journal, {"event": "started"})
+        write = os.write
+
+        def no_room(fd: int, data: bytes) -> int:
+            write(fd, data[:-5])
+            raise OSError(errno.ENOSPC, "No space left on device")
+
+        with monkeypatch.context() as full:
+            full.setattr(os, "write", no_room)
+            with pytest.raises(OSError, match="No space left"):
+                restore_journal._append_restore_journal(
+                    journal, {"event": "published", "key": "k" * length}
+                )
+        restore_journal._append_restore_journal(journal, {"event": "retracted"})
+
+        assert journal.read_text().splitlines() == [
+            '{"event": "started"}',
+            '{"event": "retracted"}',
+        ]
 
     def test_a_record_without_its_newline_is_kept(self, tmp_path: Path) -> None:
         journal = tmp_path / ".restore-whole.journal"

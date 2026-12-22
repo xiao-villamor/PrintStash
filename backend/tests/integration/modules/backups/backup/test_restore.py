@@ -1,6 +1,8 @@
 """Pending restore evidence cannot authorize an unknown storage destination."""
 
+import errno
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -8,7 +10,8 @@ from sqlalchemy import event
 from sqlmodel import Session, col, delete, select
 
 from app.db.models import AuditLog, LibraryRevision, Model, RestoreMarker
-from app.modules.backups.backup import creation, restore, restore_journal
+from app.modules.analytics.telemetry_archive import ARTIFACT
+from app.modules.backups.backup import creation, restore, restore_journal, snapshot
 from app.modules.library.model_views.browse import revision
 from app.modules.storage.storage_backend.contracts import UnavailableStorageBackend
 from app.modules.storage.storage_backend.local import LocalStorageBackend
@@ -22,8 +25,10 @@ from tests.factories import build_document, build_model, build_multipart_model
 from tests.integration._backup_harness import (
     BackupEnv,
     backup_admin_headers,
+    read_model_names,
     seed_model_with_blob,
 )
+from tests.integration._restore_interruption import Past, a_vault_with_a_past
 
 
 class TestRecoveryDestination:
@@ -215,6 +220,69 @@ class TestRestoredLibraryAuthority:
             assert session.get_one(Model, model_id).edit_epoch == published_editing
         assert Path(key).read_bytes() == b"ack"
         assert not (backup_env.backup_dir / f".restore-{backup.id}.journal").exists()
+
+
+class TestFullDisk:
+    @pytest.mark.parametrize("written", [0, 40], ids=["nothing", "half-a-record"])
+    @pytest.mark.parametrize("next_restore", ["same", "other"])
+    def test_a_restore_works_once_there_is_room_again(
+        self,
+        backup_env: BackupEnv,
+        monkeypatch: pytest.MonkeyPatch,
+        written: int,
+        next_restore: str,
+    ) -> None:
+        """Both in the process that met the full disk: nobody restarts anything."""
+        seed_model_with_blob(backup_env, name="Bracket", content=b"solid")
+        backups = {name: creation.create_backup().id for name in ("same", "other")}
+        write = os.write
+
+        def no_room(fd: int, data: bytes) -> int:
+            if b'"event": "started"' in data:
+                write(fd, data[:written])
+                raise OSError(errno.ENOSPC, "No space left on device")
+            return write(fd, data)
+
+        with monkeypatch.context() as full:
+            full.setattr(os, "write", no_room)
+            with pytest.raises(OSError, match="No space left"):
+                restore.restore_backup(backups["same"])
+        assert not restore_in_progress()
+
+        restore.restore_backup(backups[next_restore])
+
+        assert not restore_in_progress()
+        assert read_model_names(backup_env) == ["Bracket"]
+        assert list(backup_env.backup_dir.glob(".restore-*")) == []
+
+
+class TestRestoredTelemetry:
+    def test_a_ledger_lost_after_staging_clears_nothing(
+        self, backup_env: BackupEnv, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        vault = a_vault_with_a_past(backup_env, Past.BLOBS_LOST)
+        live = vault.contents().telemetry
+        swap = snapshot._restore_database_from_path
+
+        def lose_the_ledger(database: Path) -> None:
+            swap(database)
+            (database.parent / ARTIFACT).unlink()
+
+        with monkeypatch.context() as losing:
+            losing.setattr(snapshot, "_restore_database_from_path", lose_the_ledger)
+            with pytest.raises(
+                RestoreConflictError, match="restore_post_swap_recovery_required"
+            ):
+                vault.restore()
+        assert restore_in_progress()
+        assert vault.contents().telemetry == live
+
+        vault.restore()
+
+        assert not restore_in_progress()
+        restored = vault.contents().telemetry
+        assert len(restored) == 1
+        assert restored != live
 
 
 class TestRestoreOutcome:
