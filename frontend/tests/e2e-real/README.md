@@ -161,11 +161,15 @@ user and mount namespaces and util-linux. Use a checkout without `backend/.env`.
   compares the printer telemetry history.
 - [Refused archives](installations/rejected-archives.spec.ts) uploads damaged
   archives and one from another vault path. The receiver must give a reason,
-  record nothing and keep its own Library. The intact archive must still upload
-  under the same name.
+  record nothing and keep its own Library. The files under `backups`, `files`,
+  `staging` and `thumbs` must stay the same on disk. The intact archive must
+  still upload under the same name.
 - [Restored queue](installations/restored-queue.spec.ts) restores a print that
   was still queued. The Moonraker emulator logs every request, so the test can
-  require no commands until an operator releases the print.
+  require no commands until an operator releases the print. It watches a ready
+  printer for more than one dispatch cycle before the restart, and again after.
+  A restored printer reconnects on a restart or when an operator saves it, so
+  the test saves it for the first watch.
 
 The backend logs are attached to a failed test. The suite runs on demand and is
 not part of `@pr-smoke` or Deep CI.

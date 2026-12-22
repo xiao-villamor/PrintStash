@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { request, type Browser, type BrowserContext, type TestInfo } from "@playwright/test";
 import { DESKTOP_CHROMIUM } from "../../playwright-desktop";
@@ -97,6 +97,21 @@ export class Site {
 /** One archive from an installation that no longer runs, for tests that only receive it. */
 export type Moved = { library: Library; archive: Archive; vault: string };
 
+async function createMoved(site: Site): Promise<Moved> {
+  try {
+    const source = await site.install("source", SOURCE_ADMIN);
+    const page = await site.signIn(source, SOURCE_ADMIN);
+    const library = await createLibrary(page, "moved-model");
+    return { library, archive: await downloadNewBackup(page), vault: site.vault };
+  } catch (cause) {
+    const { logs } = await site.close();
+    const endings = logs.map(
+      ({ name, path }) => `${name}:\n${readFileSync(path, "utf8").slice(-4000)}`,
+    );
+    throw new Error(["Could not prepare the moved archive", ...endings].join("\n"), { cause });
+  }
+}
+
 export const test = base.extend<{ site: Site }, { moved: Moved }>({
   site: async ({ browser }, provide, info) => {
     const site = new Site(info.project.outputDir, browser, info);
@@ -114,10 +129,7 @@ export const test = base.extend<{ site: Site }, { moved: Moved }>({
     async ({ browser }, provide, { project }) => {
       const site = new Site(project.outputDir, browser, null);
       try {
-        const source = await site.install("source", SOURCE_ADMIN);
-        const page = await site.signIn(source, SOURCE_ADMIN);
-        const library = await createLibrary(page, "moved-model");
-        const moved = { library, archive: await downloadNewBackup(page), vault: site.vault };
+        const moved = await createMoved(site);
         await site.close();
         await provide(moved);
       } finally {

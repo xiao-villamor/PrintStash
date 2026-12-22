@@ -74,7 +74,7 @@ test.describe("archives an installation refuses", () => {
       const target = await site.install("target", TARGET_ADMIN, { vault: moved.vault });
       const page = await site.signIn(target, TARGET_ADMIN);
       await ingestModelFixture(page, "kept-model", "gcode");
-      const before = await observeInstallation(page);
+      const before = await observeInstallation(page, target);
       expect(before).toMatchObject({ listed: [], owned: [], adoptable: [], acceptedUploads: 0 });
 
       const refused = await uploadBackup(page, damaged);
@@ -84,7 +84,7 @@ test.describe("archives an installation refuses", () => {
         .toEqual([{ type: "error", text: expect.stringMatching(reason) }]);
       await page.reload();
       await expect.soft(page.getByText("No backups found.")).toBeVisible();
-      expect(await observeInstallation(page)).toEqual(before);
+      expect(await observeInstallation(page, target)).toEqual(before);
 
       const intact = await uploadBackup(page, moved.archive);
       expect(intact.status(), "the refused upload must not occupy its name").toBe(201);
@@ -96,7 +96,7 @@ test.describe("archives an installation refuses", () => {
     expect(site.vault).not.toBe(moved.vault);
     const page = await site.signIn(target, TARGET_ADMIN);
     await ingestModelFixture(page, "kept-model", "gcode");
-    const before = await observeInstallation(page);
+    const before = await observeInstallation(page, target);
 
     const refused = await uploadBackup(page, moved.archive);
     expect(refused.status()).toBe(409);
@@ -109,6 +109,6 @@ test.describe("archives an installation refuses", () => {
       .toEqual([{ type: "error", text: expect.stringMatching(/path|folder|location/i) }]);
     expect.soft(notices[0]?.text).not.toContain("backup_restore_key_outside_storage");
     await page.reload();
-    expect(await observeInstallation(page)).toEqual(before);
+    expect(await observeInstallation(page, target)).toEqual(before);
   });
 });

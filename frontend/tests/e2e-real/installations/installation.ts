@@ -1,15 +1,17 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { once } from "node:events";
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync } from "node:fs";
 import { createServer } from "node:net";
-import { join, resolve } from "node:path";
+import { join, relative, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
 const frontend = resolve(import.meta.dirname, "../../..");
 const scripts = join(import.meta.dirname, "../scripts");
 /** The production bundle every installation serves; `build-web.ts` writes it once per run. */
-export const WEB_BUILD = join(import.meta.dirname, "../.data/installations-web");
+export const WEB_BUILD = join(import.meta.dirname, "../.installations-web");
+
+const MANAGED_DIRECTORIES = ["backups", "files", "staging", "thumbs"];
 
 const running = new Set<ChildProcess>();
 process.once("exit", () => running.forEach((child) => signal(child, "SIGKILL")));
@@ -186,6 +188,21 @@ export class Installation {
       },
     );
     this.startupsMs.push(Math.round(performance.now() - launched));
+  }
+
+  storedFiles(): { path: string; size: number; sha256: string }[] {
+    const root = join(this.#home, "storage/data");
+    return MANAGED_DIRECTORIES.flatMap((directory) =>
+      readdirSync(join(root, directory), { recursive: true, withFileTypes: true }),
+    )
+      .filter((entry) => !entry.isDirectory())
+      .map((entry) => {
+        const path = join(entry.parentPath, entry.name);
+        const bytes = readFileSync(path);
+        const sha256 = createHash("sha256").update(bytes).digest("hex");
+        return { path: relative(root, path), size: bytes.length, sha256 };
+      })
+      .sort((a, b) => a.path.localeCompare(b.path));
   }
 
   async restart(): Promise<void> {

@@ -7,7 +7,7 @@ import type { PrinterRead, PrintJobRead } from "@/types";
 import { ingestModelFixture } from "../util";
 import { expect, SOURCE_ADMIN, TARGET_ADMIN, test } from "./fixtures";
 import { downloadNewBackup, restoreFromSettings, uploadBackup } from "./library";
-import { reserveEmulator } from "./printer";
+import { reserveEmulator, type Emulator } from "./printer";
 import type { Page } from "../helpers";
 
 const OBSERVATION_MS = 40_000;
@@ -18,8 +18,37 @@ async function queued(page: Page): Promise<PrintJobRead[]> {
   return response.json();
 }
 
+async function savePrinter(page: Page, printerId: number) {
+  const url = `/api/v1/printers/${printerId}`;
+  const current: PrinterRead = await (await page.request.get(url)).json();
+  const saved = await page.request.patch(url, {
+    headers: {
+      "If-Match": `"printer-${printerId}-e${current.edit_epoch}-v${current.edit_version}"`,
+    },
+    data: { notes: "Checked after the restore" },
+  });
+  expect(saved.status(), await saved.text()).toBe(200);
+}
+
+async function expectSilence(page: Page, printerId: number, emulator: Emulator, when: string) {
+  await expect
+    .poll(
+      async () => {
+        const response = await page.request.get(`/api/v1/printers/${printerId}`);
+        const { status }: PrinterRead = await response.json();
+        return status;
+      },
+      { message: `the printer is ready ${when}`, timeout: 45_000 },
+    )
+    .toBe("ready");
+  const until = Date.now() + OBSERVATION_MS;
+  while (Date.now() < until && emulator.commands().length === 0) await delay(500);
+  expect(emulator.commands(), when).toEqual([]);
+}
+
 test.describe("a print queued before the backup", () => {
   test("sends nothing to the printer until an operator releases it", async ({ site }) => {
+    test.setTimeout(240_000);
     const name = "queued-model";
     const printer = await reserveEmulator(site.home);
     const source = await site.install("source", SOURCE_ADMIN);
@@ -50,20 +79,13 @@ test.describe("a print queued before the backup", () => {
       const uploaded = await uploadBackup(targetPage, archive);
       expect(uploaded.status()).toBe(201);
       await restoreFromSettings(targetPage, (await uploaded.json()).backup_id);
-      expect.soft(emulator.commands(), "before the restart").toEqual([]);
+      const swapped = await site.signIn(target, SOURCE_ADMIN);
+      await savePrinter(swapped, printer_id);
+      await expectSilence(swapped, printer_id, emulator, "before the restart");
       await site.restart(target);
 
       const restored = await site.signIn(target, SOURCE_ADMIN);
-      await expect
-        .poll(async () => {
-          const response = await restored.request.get(`/api/v1/printers/${printer_id}`);
-          const { status }: PrinterRead = await response.json();
-          return status;
-        })
-        .toBe("ready");
-      const until = Date.now() + OBSERVATION_MS;
-      while (Date.now() < until && emulator.commands().length === 0) await delay(500);
-      expect(emulator.commands(), "after the restart").toEqual([]);
+      await expectSilence(restored, printer_id, emulator, "after the restart");
       expect(await queued(restored)).toMatchObject([
         { id: job.id, state: "queued", file_id, printer_id },
       ]);

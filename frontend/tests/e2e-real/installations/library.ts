@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
-import type { FileRead, ModelRead } from "@/types";
-import { expect, type Page } from "../helpers";
+import type { DerivativeRead, FileRead, ModelRead } from "@/types";
+import { expect, test, type Page } from "../helpers";
 import { settleLibraryRead } from "../../e2e/_library";
 import { addRevision } from "../library-inspector";
 import {
@@ -13,6 +13,7 @@ import {
   uploadGcodeModel,
 } from "../util";
 import type { Archive } from "./archive";
+import type { Installation } from "./installation";
 
 export type Library = {
   name: string;
@@ -148,6 +149,7 @@ export async function restoreFromSettings(page: Page, backupId: string): Promise
       response.request().method() === "POST",
     { timeout: RESTORE_TIMEOUT_MS },
   );
+  const requested = performance.now();
   await backupRow(page, backupId).getByRole("button", { name: "Restore", exact: true }).click();
   await page
     .getByRole("dialog", { name: "Restore backup?" })
@@ -155,10 +157,25 @@ export async function restoreFromSettings(page: Page, backupId: string): Promise
     .click();
   const response = await restored;
   expect(response.status(), await response.text()).toBe(200);
+  const description = String(Math.round(performance.now() - requested));
+  test.info().annotations.push({ type: "restore (ms)", description });
+}
+
+async function settleDerivatives(page: Page, fileId: number): Promise<void> {
+  await expect
+    .poll(
+      async () => {
+        const response = await page.request.get(`/api/v1/files/${fileId}/derivatives`);
+        const derivatives: DerivativeRead[] = await response.json();
+        return derivatives.filter(({ state }) => ["pending", "queued", "running"].includes(state));
+      },
+      { timeout: 45_000 },
+    )
+    .toEqual([]);
 }
 
 /** What an operator can lose or gain by uploading an archive. */
-export async function observeInstallation(page: Page) {
+export async function observeInstallation(page: Page, installation: Installation) {
   const read = async (path: string) => {
     const response = await page.request.get(`/api/v1/${path}`);
     expect(response.status(), path).toBe(200);
@@ -167,6 +184,7 @@ export async function observeInstallation(page: Page) {
   const models: ModelRead[] = await Promise.all(
     (await read("models")).map(({ id }: { id: number }) => readModel(page, id)),
   );
+  for (const { files } of models) for (const { id } of files) await settleDerivatives(page, id);
   const audit: { action: string }[] = await read("admin/audit?resource=backup");
   return {
     models: await Promise.all(
@@ -182,6 +200,7 @@ export async function observeInstallation(page: Page) {
         ),
       })),
     ),
+    stored: installation.storedFiles(),
     listed: await read("backups"),
     owned: await read("backups/sources"),
     adoptable: await read("backups/unowned-local"),
