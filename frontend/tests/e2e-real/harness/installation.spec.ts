@@ -31,6 +31,7 @@ import {
   type Installation,
   type Observation,
 } from "./installation.ts";
+import { signalTo } from "./processes.ts";
 import { leaveTraces, session } from "./journey.ts";
 import { BACKEND, FRONTEND, PYTHON, databaseTemplate, prepare, webBundle } from "./prepared.ts";
 
@@ -460,8 +461,9 @@ test.describe("fork server", () => {
       await expect.poll(workers).toEqual([]);
       expect(parent.exitCode).toBeNull();
     } finally {
-      for (const { pid, command } of running())
-        if (command.includes("7311")) process.kill(pid, "SIGKILL");
+      const children = running().filter((found) => found.parent === parent.pid);
+      parent.kill("SIGKILL");
+      for (const { pid } of [...children, ...workers()]) signalTo(pid, "SIGKILL");
     }
   });
 

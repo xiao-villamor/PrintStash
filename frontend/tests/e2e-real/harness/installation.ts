@@ -295,7 +295,7 @@ async function bringUp(home: string, record: Stored, signal?: AbortSignal): Prom
     SERVICES.map(async (service) => {
       const running = roots.find((found) => found.service === service);
       if (!running) await launch(home, service, record);
-      else if (service !== "web") signalTo(running, "SIGUSR1");
+      else if (service !== "web") signalTo(running.pid, "SIGUSR1");
     }),
   );
   await untilReady(home, record, signal);
@@ -373,7 +373,7 @@ export async function reset(
     const kept = ({ root, service }: { root: boolean; service: string }) =>
       root || service === "web";
     for (const found of processesOf(home))
-      if (found.root && found.service !== "web") signalTo(found, "SIGHUP");
+      if (found.root && found.service !== "web") signalTo(found.pid, "SIGHUP");
     await untilGone(home, { kept });
   } else await killAll(home);
   for (const directory of [dataRoot(home), join(home, "tmp")])

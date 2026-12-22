@@ -94,7 +94,7 @@ export function holds({ pid }: Process, socket: string): boolean {
   );
 }
 
-export function signalTo({ pid }: Process, name: NodeJS.Signals) {
+export function signalTo(pid: number, name: NodeJS.Signals) {
   try {
     process.kill(pid, name);
   } catch (error) {
@@ -127,5 +127,5 @@ export async function untilGone(
 }
 
 export function killAll(home: string): Promise<void> {
-  return untilGone(home, { step: (found) => signalTo(found, "SIGKILL") });
+  return untilGone(home, { step: (found) => signalTo(found.pid, "SIGKILL") });
 }
