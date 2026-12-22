@@ -102,6 +102,7 @@ dev = [
     "pytest-testmon>=2.2,<3",
     "pytest-xdist>=3.8,<4",
     "pytest-randomly>=3.15",
+    "schemathesis==4.36.5",
     # Portable RSS for the mesh-reclamation tests. `/proc` is Linux-only, and a
     # memory test that silently skips on the maintainer's machine is a memory test
     # nobody runs.
