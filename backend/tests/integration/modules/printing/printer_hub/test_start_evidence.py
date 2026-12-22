@@ -2,9 +2,9 @@
 
 Before a start is sent, the job keeps the newest run its printer named. These
 cases print one file twice on an emulated printer: yesterday, unknown to
-PrintStash, and today through PrintStash. They vary the printer's clock,
-whether anyone watched, what happened to the answer, and whether the printer's
-history or its live report arrives first.
+PrintStash, and today through PrintStash. They vary the printer's clock, the
+spool plan, whether anyone watched, what happened to the answer, and when the
+printer's history arrives.
 """
 
 from __future__ import annotations
@@ -52,6 +52,7 @@ CLOCKS = {
     "fast-1min": timedelta(minutes=1),
     "fast-6h": timedelta(hours=6),
 }
+VERIFIED_SPOOL = f"spoolman-target-e{'a' * 32}-v1"
 
 
 @dataclass
@@ -85,7 +86,8 @@ class Machine:
             },
         )
 
-    def import_history(self) -> None:
+    def import_history(self, *, leave_out: str | None = None) -> None:
+        """Read every finished run; ``leave_out`` names one still printing."""
         runs = [
             ProviderRun(
                 filename=FILE,
@@ -97,6 +99,7 @@ class Machine:
                 filament_used_mm=1000.0,
             )
             for run_id, started_at in self.runs.items()
+            if run_id != leave_out
         ]
         with get_session_factory().scoped_session() as session:
             job_import.import_runs(session, printer_id=self.printer_id, runs=runs)
@@ -114,7 +117,12 @@ def _now() -> datetime:
 
 
 def _dispatch(
-    session: Session, machine: Machine, artifact: File, *, evidence: bool = True
+    session: Session,
+    machine: Machine,
+    artifact: File,
+    *,
+    evidence: bool = True,
+    verified_spool: bool = False,
 ) -> tuple[PrintJob, datetime]:
     """Send a start through the real fence, and let the printer obey it."""
     job = build_print_job(
@@ -135,7 +143,24 @@ def _dispatch(
         last_run=machine.last_run() if evidence else None,
     )
     machine.start(TODAY, _now())
+    session.refresh(job)
+    if verified_spool:
+        job.spool_id, job.spool_selection_target = 1, VERIFIED_SPOOL
+        session.commit()
     return job, requested
+
+
+def _lose_the_answer(session: Session, job: PrintJob) -> None:
+    """The request fails without an answer. A report that came first wins."""
+    session.refresh(job)
+    attempt = dispatch_leases.DispatchAttempt.of(job)
+    dispatch_leases.fail(session, attempt, dispatch_leases.OUTCOME_UNKNOWN)
+    session.commit()
+
+
+def _say_it_printed(session: Session, job: PrintJob) -> None:
+    operator = build_user(session, "operator")
+    fleet.resolve_dispatch(session, job, DispatchResolution.PRINTED, operator)
 
 
 def _let_the_print_run(session: Session, machine: Machine) -> None:
@@ -186,8 +211,9 @@ def _machine(session: Session, clock: timedelta = timedelta(0)) -> Machine:
 
 
 class TestEveryPrintIsCountedOnce:
-    @pytest.mark.parametrize("first", ["history", "live"])
+    @pytest.mark.parametrize("first", ["history", "live", "history-while-pending"])
     @pytest.mark.parametrize("answer", ["received", "late", "lost", "lost-then-closed"])
+    @pytest.mark.parametrize("verified_spool", [False, True], ids=["plain", "spool"])
     @pytest.mark.parametrize("seen", [True, False], ids=["seen", "unseen"])
     @pytest.mark.parametrize("clock", CLOCKS)
     def test_two_prints_are_two_completed_attempts(
@@ -196,11 +222,14 @@ class TestEveryPrintIsCountedOnce:
         artifact: File,
         clock: str,
         seen: bool,
+        verified_spool: bool,
         answer: str,
         first: str,
     ) -> None:
         machine = _machine(db_session, CLOCKS[clock])
-        job, requested = _dispatch(db_session, machine, artifact)
+        job, requested = _dispatch(
+            db_session, machine, artifact, verified_spool=verified_spool
+        )
         job_id = job.id
         assert job_id is not None
 
@@ -209,6 +238,11 @@ class TestEveryPrintIsCountedOnce:
             db_session.commit()
 
         machine.report("complete", YESTERDAY, LENGTH)
+        if first == "history-while-pending":
+            machine.import_history(leave_out=TODAY)
+            db_session.refresh(job)
+            assert job.state is PrintJobState.UPLOADING
+            assert db_session.get(PrinterDispatchLease, machine.printer_id)
         if answer == "received":
             confirm()
             machine.report("complete", YESTERDAY, LENGTH)
@@ -217,13 +251,7 @@ class TestEveryPrintIsCountedOnce:
         if answer == "late":
             confirm()
         if answer.startswith("lost"):
-            db_session.refresh(job)
-            dispatch_leases.fail(
-                db_session,
-                dispatch_leases.DispatchAttempt.of(job),
-                dispatch_leases.OUTCOME_UNKNOWN,
-            )
-            db_session.commit()
+            _lose_the_answer(db_session, job)
         if seen:
             machine.report("printing", TODAY, timedelta(seconds=30))
         else:
@@ -232,12 +260,7 @@ class TestEveryPrintIsCountedOnce:
         _let_the_print_run(db_session, machine)
         db_session.refresh(job)
         if answer == "lost-then-closed" and job.error:
-            fleet.resolve_dispatch(
-                db_session,
-                job,
-                DispatchResolution.PRINTED,
-                build_user(db_session, "operator"),
-            )
+            _say_it_printed(db_session, job)
         steps = [
             machine.import_history,
             lambda: machine.report("complete", TODAY, LENGTH),
@@ -255,6 +278,83 @@ class TestEveryPrintIsCountedOnce:
         ]
         assert db_session.get(PrinterDispatchLease, machine.printer_id) is None
 
+    def test_a_finished_run_in_history_settles_a_pending_start(
+        self, db_session: Session, artifact: File
+    ) -> None:
+        """The server stopped before the answer, and the print is over."""
+        machine = _machine(db_session, CLOCKS["slow-6h"])
+        job, requested = _dispatch(db_session, machine, artifact)
+        assert job.id is not None
+
+        machine.import_history()
+
+        assert not dispatch_leases.confirm_start(db_session, job.id, requested)
+        assert {row.provider_job_id for row in _completed(db_session)} == {
+            YESTERDAY,
+            TODAY,
+        }
+        db_session.refresh(job)
+        assert job.provider_job_id == TODAY
+
+    @pytest.mark.parametrize("answer", ["pending", "received"])
+    def test_a_late_progress_report_of_the_known_run_is_old(
+        self, db_session: Session, artifact: File, answer: str
+    ) -> None:
+        machine = _machine(db_session)
+        job, requested = _dispatch(db_session, machine, artifact)
+        if answer == "received":
+            assert job.id is not None
+            dispatch_leases.confirm_start(db_session, job.id, requested)
+            db_session.commit()
+
+        machine.report("printing", YESTERDAY, LENGTH)
+        machine.report("complete", YESTERDAY, LENGTH)
+
+        db_session.refresh(job)
+        assert (job.finished_at, job.provider_job_id) == (None, None)
+
+    def test_a_closed_job_does_not_take_a_print_of_another_day(
+        self, db_session: Session, artifact: File
+    ) -> None:
+        """Its own run was deleted from the printer before the next sync."""
+        machine = _machine(db_session)
+        job, _requested = _dispatch(db_session, machine, artifact)
+        _lose_the_answer(db_session, job)
+        _let_the_print_run(db_session, machine)
+        db_session.refresh(job)
+        _say_it_printed(db_session, job)
+        del machine.runs[TODAY]
+        machine.start("00000C", _now() + timedelta(days=21))
+
+        machine.import_history()
+
+        assert [row.provider_job_id for row in _completed(db_session)] == [
+            None,
+            YESTERDAY,
+            "00000C",
+        ]
+
+    def test_a_clock_ahead_of_the_print_does_not_stop_the_sync(
+        self, db_session: Session, artifact: File
+    ) -> None:
+        """The sync reads only the runs after the last one it has read."""
+        machine = _machine(db_session, CLOCKS["fast-6h"])
+        machine.import_history()
+        job, requested = _dispatch(db_session, machine, artifact)
+        assert job.id is not None
+        dispatch_leases.confirm_start(db_session, job.id, requested)
+        db_session.commit()
+        machine.report("printing", TODAY, timedelta(seconds=30))
+        _let_the_print_run(db_session, machine)
+        machine.report("complete", TODAY, LENGTH)
+
+        machine.import_history(leave_out=YESTERDAY)
+
+        assert [row.provider_job_id for row in _completed(db_session)] == [
+            YESTERDAY,
+            TODAY,
+        ]
+
 
 class TestThePrinterDidNotSay:
     """The printer gave no last run, so the end of the print decides."""
@@ -271,22 +371,12 @@ class TestThePrinterDidNotSay:
         if answer == "received":
             dispatch_leases.confirm_start(db_session, job.id, requested)
         else:
-            db_session.refresh(job)
-            dispatch_leases.fail(
-                db_session,
-                dispatch_leases.DispatchAttempt.of(job),
-                dispatch_leases.OUTCOME_UNKNOWN,
-            )
+            _lose_the_answer(db_session, job)
         db_session.commit()
         _let_the_print_run(db_session, machine)
         db_session.refresh(job)
         if answer == "lost-then-closed":
-            fleet.resolve_dispatch(
-                db_session,
-                job,
-                DispatchResolution.PRINTED,
-                build_user(db_session, "operator"),
-            )
+            _say_it_printed(db_session, job)
 
         if first == "history":
             machine.import_history()
@@ -323,6 +413,48 @@ class TestThePrinterDidNotSay:
         lease = db_session.get_one(PrinterDispatchLease, machine.printer_id)
         assert lease.job_id == job.id
         assert [row.provider_job_id for row in _completed(db_session)] == [YESTERDAY]
+
+    def test_an_older_run_imported_later_does_not_hide_the_closed_job(
+        self, db_session: Session, artifact: File
+    ) -> None:
+        machine = _machine(db_session)
+        job, _requested = _dispatch(db_session, machine, artifact, evidence=False)
+        machine.import_history(leave_out=TODAY)
+        _lose_the_answer(db_session, job)
+        _let_the_print_run(db_session, machine)
+        db_session.refresh(job)
+        _say_it_printed(db_session, job)
+
+        machine.report("complete", TODAY, LENGTH)
+
+        assert {row.job_id for row in _completed(db_session)} >= {job.id}
+        assert len(_completed(db_session)) == 2
+
+    @pytest.mark.parametrize("answer", ["pending", "lost"])
+    @pytest.mark.parametrize("known", ["nothing", "state"])
+    def test_a_fast_clock_does_not_turn_an_old_run_into_the_start(
+        self, db_session: Session, artifact: File, known: str, answer: str
+    ) -> None:
+        """The start is printing, and the old run seems to follow the command."""
+        machine = _machine(db_session, CLOCKS["fast-6h"])
+        machine.start(YESTERDAY, _now() - timedelta(hours=2))
+        if known == "state":
+            machine.last_run = lambda: LastRun("complete", FILE)  # type: ignore[method-assign]
+        job, _requested = _dispatch(
+            db_session, machine, artifact, evidence=known == "state"
+        )
+        if answer == "lost":
+            _lose_the_answer(db_session, job)
+
+        machine.import_history(leave_out=TODAY)
+
+        db_session.refresh(job)
+        assert (job.provider_job_id, job.state) == (
+            None,
+            PrintJobState.UPLOADING if answer == "pending" else PrintJobState.FAILED,
+        )
+        lease = db_session.get_one(PrinterDispatchLease, machine.printer_id)
+        assert lease.job_id == job.id
 
     def test_a_job_closed_by_hand_does_not_swallow_the_next_print(
         self, db_session: Session, artifact: File
@@ -421,24 +553,13 @@ class TestEveryProvider:
     ) -> None:
         printer, job = self._sent(db_session, artifact, provider)
         reports = PROVIDERS[provider]
-        db_session.refresh(job)
-        dispatch_leases.fail(
-            db_session,
-            dispatch_leases.DispatchAttempt.of(job),
-            dispatch_leases.OUTCOME_UNKNOWN,
-        )
-        db_session.commit()
+        _lose_the_answer(db_session, job)
         self._report(printer, "printing", reports.printing)
         self._report(printer, "complete", reports.complete)
         db_session.refresh(job)
         assert job.error == dispatch_leases.OUTCOME_UNKNOWN
 
-        fleet.resolve_dispatch(
-            db_session,
-            job,
-            DispatchResolution.PRINTED,
-            build_user(db_session, "operator"),
-        )
+        _say_it_printed(db_session, job)
         self._report(printer, "complete", reports.complete)
 
         assert [row.job_id for row in _completed(db_session)] == [job.id]
@@ -454,12 +575,7 @@ class TestEveryProvider:
         db_session.refresh(job)
         dispatch_leases.settle_as_unknown(db_session, job)
         db_session.commit()
-        fleet.resolve_dispatch(
-            db_session,
-            job,
-            DispatchResolution.PRINTED,
-            build_user(db_session, "operator"),
-        )
+        _say_it_printed(db_session, job)
         self._report(printer, "complete", PROVIDERS[provider].complete)
 
         self._report(printer, "complete", {"run_id": "another"})
@@ -469,8 +585,66 @@ class TestEveryProvider:
             "another",
         ]
 
+    @pytest.mark.parametrize(
+        "provider", [PrinterProvider.PRUSALINK, PrinterProvider.ELEGOO_CENTAURI]
+    )
+    def test_two_prints_seen_after_a_lost_answer_are_two(
+        self, db_session: Session, artifact: File, provider: PrinterProvider
+    ) -> None:
+        """Someone started the second one at the printer."""
+        printer, job = self._sent(db_session, artifact, provider)
+        own = PROVIDERS[provider].complete
+        _lose_the_answer(db_session, job)
+        for identity in (own, {"run_id": "another"}):
+            self._report(printer, "printing", identity)
+            self._report(printer, "complete", identity)
+        db_session.refresh(job)
+        assert job.error == dispatch_leases.OUTCOME_UNKNOWN
+
+        _say_it_printed(db_session, job)
+        self._report(printer, "complete", {"run_id": "another"})
+
+        assert {row.provider_job_id for row in _completed(db_session)} == {
+            own["run_id"],
+            "another",
+        }
+
+    def test_a_start_that_did_not_print_forgets_the_run(
+        self, db_session: Session, artifact: File
+    ) -> None:
+        """Someone else started it, so another job may be named after it."""
+        provider = PrinterProvider.PRUSALINK
+        printer, job = self._sent(db_session, artifact, provider)
+        _lose_the_answer(db_session, job)
+        self._report(printer, "complete", PROVIDERS[provider].complete)
+        db_session.refresh(job)
+        assert job.provider_job_id == "42"
+
+        fleet.resolve_dispatch(
+            db_session,
+            job,
+            DispatchResolution.DID_NOT_PRINT,
+            build_user(db_session, "operator"),
+        )
+        self._report(printer, "complete", PROVIDERS[provider].complete)
+
+        assert [row.provider_job_id for row in _completed(db_session)] == ["42"]
+        assert (job.provider_job_id, job.retryable) == (None, True)
+
 
 class TestObserveLastRun:
+    def test_a_printer_that_drips_its_answer_does_not_hold_the_queue(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        class Dripping:
+            async def query_status(self) -> dict[str, object]:
+                await asyncio.Event().wait()
+                raise AssertionError("the wait has no end")
+
+        monkeypatch.setattr(start_evidence, "_LAST_RUN_DEADLINE_S", 0.01)
+
+        assert asyncio.run(start_evidence.observe_last_run(Dripping())) is None
+
     def test_a_status_reply_names_the_run(self) -> None:
         class Status:
             async def query_status(self) -> dict[str, object]:

@@ -2308,10 +2308,13 @@ class TestSpoolConsumption:
             )
             assert spoolman_wire.decrements == []
 
-    def test_a_run_after_the_known_one_waits_for_the_start_answer(
+    def test_a_run_after_the_known_one_closes_an_unanswered_start(
         self, usage_db, db_session, spoolman_wire
     ) -> None:
-        """The printer proved it is another run, so it is not an external print."""
+        """The printer proved it is the start's own run, on a clock five seconds slow.
+
+        Without the answer the print still draws nothing from the spool.
+        """
         printer_id, job_id = _record_dispatch(db_session, NON_NATIVE, 1)
         job = db_session.get_one(PrintJob, job_id)
         started = utcnow() - timedelta(seconds=5)
@@ -2335,7 +2338,8 @@ class TestSpoolConsumption:
 
         assert db_session.exec(select(PrintJob.id)).all() == [job_id]
         db_session.refresh(job)
-        assert job.state is PrintJobState.UPLOADING
+        assert job.state is PrintJobState.COMPLETED
+        assert job.provider_started_at == started.replace(tzinfo=None)
         assert spoolman_wire.decrements == []
 
     def test_external_same_file_cannot_take_a_queued_attempt(

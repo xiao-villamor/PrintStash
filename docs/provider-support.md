@@ -241,9 +241,10 @@ PrintStash must observe the start and end of the same run on an uninterrupted
 Moonraker connection and confirm that the native Spoolman component is absent.
 The printer must acknowledge the start command. PrintStash checks the
 controller identity, run ID, start time, filename and saved configuration.
-Keep the clocks on both hosts synchronized. A run that appears to predate
-the command cannot authorize a deduction. If tracking is uncertain,
-PrintStash keeps the print result for review.
+Keep the clocks on both hosts synchronized. If the printer did not name its last
+print before the start, a run that appears to predate the command cannot
+authorize a deduction. If tracking is uncertain, PrintStash keeps the print
+result for review.
 
 An unreadable start acknowledgement leaves the outcome uncertain even
 when the printer's HTTP response indicates success. Check the printer before
@@ -442,9 +443,12 @@ A printer can repeat the result of its previous print after you send the same
 file again. Before each start, PrintStash asks the printer for its last print and
 keeps the answer with the job. Bambu answers in the readiness check, before the
 upload. The others answer right before the start command. A later report of that
-same print does not close the job. A different print does. This does not depend on
-the printer's clock being right. If the printer does not answer the question, the
-start is still sent.
+same print does not close the job. The first different print does. Live status,
+the printer's history and spool accounting use this same rule, with or without a
+verified spool, and it does not depend on the printer's clock being right. A
+print that begins more than a day after the start is always another print. If the
+printer does not answer the question within five seconds, the start is still
+sent.
 
 What identifies a print depends on the provider:
 
@@ -459,17 +463,25 @@ What identifies a print depends on the provider:
 On OctoPrint, PrintStash ignores such a result while the start is unanswered, and
 accepts it once OctoPrint has accepted the start.
 
-If the printer did not say what its last print was, only times are left. A
-finished print is new when its start plus its duration falls after the command. If
-the printer's clock is wrong by hours and PrintStash did not see the print
-running, the job stays open and the print is recorded separately. Close the job
-with **Resolve** so the print counts once.
+If someone starts the same file at the printer before the job's own print, on any
+provider, PrintStash takes that print for the job's own.
+
+If the printer did not say what its last print was, only times are left. While the
+start has no answer, the printer's history does not decide. If the answer was
+lost, a print in the history is the job's own when it began within 75 seconds of
+the command by both clocks. After an accepted start, a finished print is new when
+at least half of it falls after the command. If the clocks differ by more, the
+job stays open and the print is recorded separately. Resolve the job as not
+printed, or as failed or cancelled if its start was accepted, so the print counts
+once.
 
 When the reply to a start was lost and the printer then reports that print,
 PrintStash does not record it as a print started elsewhere. On Moonraker,
 OctoPrint and Elegoo Centauri, the job stays uncertain until the printer's
 history confirms the outcome or you resolve it. Bambu and PrusaLink have no
-history to read, so you resolve it. A Moonraker print with a verified spool
+history to read, so you resolve it. When the printer identifies its prints, the
+next one is recorded separately. OctoPrint does not, so PrintStash cannot tell
+two prints of the same file apart while the job is uncertain. A Moonraker print with a verified spool
 selection is recorded separately if the printer did not say what its last print
 was.
 
@@ -821,11 +833,13 @@ that answer, an attempt PrintStash timed on its own clock matches when the
 printer and PrintStash clocks agree within 15 seconds.
 
 For a Moonraker print with a verified spool selection, a matching filename
-alone cannot link a history entry to a pending command. PrintStash uses
-the recorded run identity or checks the physical start against the acknowledged
-command. While a command remains unconfirmed, an independently imported run
-can stay separate even after a later acknowledgement. Check both records
-before resolving the command or adjusting the spool.
+alone cannot link a history entry to a pending command. PrintStash uses the
+recorded run identity, or takes the first run after the one the printer had
+before the start. If the printer did not name that run, PrintStash checks the
+physical start against the acknowledged command. While such a command remains
+unconfirmed, an independently imported run can stay separate even after a later
+acknowledgement. Check both records before resolving the command or adjusting
+the spool.
 
 The per-Model **Import from printer** action reads a printer's whole history
 for that Model's G-code files, including runs from before the printer was

@@ -224,7 +224,7 @@ def _distance_from_start(run: _Run, job: PrintJob) -> float | None:
     be printing. Once the answer is lost, they must agree within a minute.
     """
     age = recorded_run_age(job, ReportedRun(run.run.run_id, run.started_at))
-    if age is RunAge.ANOTHER or not _can_own_unseen_run(job):
+    if age.another or not _can_own_unseen_run(job):
         return None
     if age is RunAge.NEW:
         return _distance_from_last_run(run, job)
@@ -258,8 +258,7 @@ def _measured_match(run: _Run, job: PrintJob | ProductionAttempt) -> float | Non
         if (distance := _distance_from_start(run, job)) is not None:
             return distance
         if job.state is PrintJobState.UPLOADING or (
-            recorded_run_age(job, ReportedRun(run.run.run_id, run.started_at))
-            is RunAge.ANOTHER
+            recorded_run_age(job, ReportedRun(run.run.run_id, run.started_at)).another
         ):
             return None
     if isinstance(job, PrintJob) and job.error == dispatch_leases.OUTCOME_UNKNOWN:

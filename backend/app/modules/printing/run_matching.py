@@ -34,7 +34,12 @@ from app.modules.printing.printer_reports import (
     bambu_identity,
     reported_float,
 )
-from app.modules.printing.start_evidence import RunAge, proves_own_run, reported_run_age
+from app.modules.printing.start_evidence import (
+    RunAge,
+    proves_own_run,
+    recorded_run_age,
+    reported_run_age,
+)
 
 OBSERVED_ACTIVE_JOB_STATES = (PrintJobState.PRINTING, PrintJobState.PAUSED)
 _ACTIVE_REPORT_STATES = ("printing", "paused")
@@ -213,7 +218,7 @@ def _belongs_to_older_run(job: PrintJob, report: RunReport) -> bool:
     age = report.age_for(job)
     if age is RunAge.UNKNOWN and job.state is PrintJobState.UPLOADING:
         return not report.active and job.last_run_before_start is not None
-    return age is RunAge.ANOTHER or (
+    return age.another or (
         age is RunAge.LOOKS_PREVIOUS
         and (job.state is PrintJobState.UPLOADING or not report.active)
     )
@@ -242,9 +247,7 @@ def _may_belong_to_unanswered_start(job: PrintJob, report: RunReport) -> bool:
     if job.provider_job_id is not None or job.provider_started_at is not None:
         return not report.run.contradicts(job)
     age = report.age_for(job)
-    return age is not RunAge.ANOTHER and (
-        report.active or age is not RunAge.LOOKS_PREVIOUS
-    )
+    return not age.another and (report.active or age is not RunAge.LOOKS_PREVIOUS)
 
 
 def _awaiting_moonraker_identity(
@@ -586,23 +589,43 @@ def _match_provisionally(
 
 
 def _latest_finished(report: RunReport, rows: Sequence[PrintJob]) -> PrintJob | None:
-    """The finished job a repeated terminal report is still talking about."""
+    """The finished job a repeated terminal report is still talking about.
+
+    A history import can record an older run after the job was created, so runs
+    known to come before the job do not stand between it and the report.
+    """
     if report.identity or report.state not in TERMINAL_REPORT_STATES:
         return None
-    latest = next(
-        (
-            candidate
-            for candidate in rows
-            if candidate.remote_filename == report.filename
-            and candidate.finished_at is not None
-            and candidate.dedupe_absorbed_at is None
-            and _identityless_filename_match_allowed(report.bambu, candidate)
-        ),
-        None,
+    others: list[PrintJob] = []
+    for candidate in rows:
+        if (
+            candidate.remote_filename != report.filename
+            or candidate.finished_at is None
+            or candidate.dedupe_absorbed_at is not None
+            or not _identityless_filename_match_allowed(report.bambu, candidate)
+        ):
+            continue
+        if report.run.contradicts(candidate):
+            others.append(candidate)
+        elif _follows_finished_job(report, candidate) or not all(
+            _ran_before(other, candidate) for other in others
+        ):
+            return None
+        else:
+            return candidate
+    return None
+
+
+def _ran_before(other: PrintJob, job: PrintJob) -> bool:
+    age = recorded_run_age(
+        job, ReportedRun(other.provider_job_id, other.provider_started_at)
     )
-    if latest is None or report.run.contradicts(latest):
-        return None
-    return None if _follows_finished_job(report, latest) else latest
+    return age is RunAge.PREVIOUS or (
+        age is RunAge.UNKNOWN
+        and other.finished_at is not None
+        and job.start_requested_at is not None
+        and ensure_utc(other.finished_at) <= ensure_utc(job.start_requested_at)
+    )
 
 
 def _follows_finished_job(report: RunReport, job: PrintJob) -> bool:
@@ -619,7 +642,7 @@ def _follows_finished_job(report: RunReport, job: PrintJob) -> bool:
         and job.started_at is None
         and job.error != dispatch_leases.OUTCOME_UNKNOWN
     )
-    if age is RunAge.ANOTHER or (age is RunAge.NEW and never_ran):
+    if age.another or (age is RunAge.NEW and never_ran):
         return True
     return (
         age is not RunAge.NEW

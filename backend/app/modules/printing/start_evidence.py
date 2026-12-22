@@ -56,8 +56,10 @@ _IDLE_STATES = frozenset({"standby", "ready", "idle"})
 class RunAge(Enum):
     """How a reported run relates to the start a job sent."""
 
-    ANOTHER = "another"
-    """Not this start's run: the one the printer already had, or a far later one."""
+    PREVIOUS = "previous"
+    """A run the printer already had: proven by the printer."""
+    LATER = "later"
+    """Begun so long after the start that it is another print on any clock."""
     LOOKS_PREVIOUS = "looks_previous"
     """Older by the clocks, which a slow printer clock also produces."""
     UNKNOWN = "unknown"
@@ -65,6 +67,11 @@ class RunAge(Enum):
     """Newer by the clocks, which a fast printer clock also produces."""
     NEW = "new"
     """Not the run the printer already had: proven by the printer."""
+
+    @property
+    def another(self) -> bool:
+        """Whether the run is certainly not the one the start produced."""
+        return self in (RunAge.PREVIOUS, RunAge.LATER)
 
 
 def run_shown_by(snapshot: PrinterSnapshot) -> LastRun:
@@ -146,7 +153,7 @@ def reported_run_age(
     A report with the whole old identity is a late one about the old run.
     """
     if _began_too_late(job, run):
-        return RunAge.ANOTHER
+        return RunAge.LATER
     before = last_run_before(job)
     if before is not None:
         rested = before.state in _IDLE_STATES
@@ -156,7 +163,7 @@ def reported_run_age(
         if active and (rested or finished) and not (same and whole):
             return RunAge.NEW
         if same is not None:
-            return RunAge.ANOTHER if same else RunAge.NEW
+            return RunAge.PREVIOUS if same else RunAge.NEW
         if state in TERMINAL_REPORT_STATES and (
             rested or (finished and before.filename not in (None, filename))
         ):
@@ -212,18 +219,18 @@ def recorded_run_age(job: PrintJob, run: ReportedRun) -> RunAge:
     order survives any error in it.
     """
     if _began_too_late(job, run):
-        return RunAge.ANOTHER
+        return RunAge.LATER
     before = last_run_before(job)
     if before is None:
         return RunAge.UNKNOWN
     if before.history_empty:
         return RunAge.NEW
     if _compare_identity(before, run):
-        return RunAge.ANOTHER
+        return RunAge.PREVIOUS
     before_start = epoch_instant(before.started_at)
     if before_start is None or run.started_at is None:
         return RunAge.UNKNOWN
-    return RunAge.NEW if run.started_at > before_start else RunAge.ANOTHER
+    return RunAge.NEW if run.started_at > before_start else RunAge.PREVIOUS
 
 
 def proves_own_run(job: PrintJob, run: ReportedRun, *, before: datetime) -> bool:
