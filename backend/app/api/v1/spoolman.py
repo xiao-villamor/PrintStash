@@ -30,6 +30,7 @@ from app.modules.printing.spoolman import (
     SpoolmanClient,
     SpoolmanError,
     SpoolmanFailure,
+    require_spoolman_address,
 )
 from app.schemas.editing import EditingBase, EditPrecondition
 
@@ -196,6 +197,13 @@ async def update_status(
     actor: User = Depends(require_superuser),
     precondition: EditPrecondition = Depends(edit_precondition),
 ) -> SpoolmanStatus:
+    if body.base_url is not None:
+        try:
+            require_spoolman_address(body.base_url.strip())
+        except SpoolmanError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST, detail=exc.public_detail()
+            ) from exc
     base = spoolman_editing.expected_base(precondition)
     config = config_repository.get_or_create(session, commit=False)
     session.flush()
