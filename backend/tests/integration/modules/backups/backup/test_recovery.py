@@ -1,0 +1,54 @@
+"""A start after an interrupted restore keeps what recovery needs, and only that.
+
+A journal that announces an operation holds maintenance until an administrator
+finishes the restore. Whatever the dead process left that recovery will never
+read is private bytes nobody else deletes: a copy of the whole library, or a
+maintenance gate no request can open.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from app.modules.backups.backup import creation, recovery, restore
+from app.runtime.maintenance import restore_in_progress
+from tests.integration._backup_harness import (
+    BackupEnv,
+    read_model_names,
+    seed_model_with_blob,
+)
+
+
+@pytest.fixture
+def archived(backup_env: BackupEnv) -> tuple[str, Path]:
+    """A backup of one model whose file has since been lost."""
+    _, key = seed_model_with_blob(backup_env, name="Bracket", content=b"solid")
+    backup_id = creation.create_backup().id
+    Path(key).unlink()
+    return backup_id, Path(key)
+
+
+class TestInspectRestoreRecovery:
+    @pytest.mark.parametrize(
+        "first_record",
+        [
+            pytest.param(b"", id="created"),
+            pytest.param(b'{"archive_sha256": "0f1e', id="half-written"),
+        ],
+    )
+    def test_a_restore_that_never_started_holds_nothing(
+        self, backup_env: BackupEnv, archived: tuple[str, Path], first_record: bytes
+    ) -> None:
+        backup_id, blob = archived
+        journal = backup_env.backup_dir / f".restore-{backup_id}.journal"
+        journal.write_bytes(first_record)
+
+        assert recovery.inspect_restore_recovery() is False
+
+        assert not journal.exists()
+        restore.restore_backup(backup_id)
+        assert not restore_in_progress()
+        assert read_model_names(backup_env) == ["Bracket"]
+        assert blob.read_bytes() == b"solid"
