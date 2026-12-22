@@ -3,16 +3,19 @@ import { once } from "node:events";
 import {
   closeSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   openSync,
   readFileSync,
   readdirSync,
+  readlinkSync,
+  renameSync,
   rmSync,
   truncateSync,
   writeFileSync,
 } from "node:fs";
 import { createServer } from "node:net";
-import { join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { request } from "@playwright/test";
 import { ADMIN, createFirstAdmin } from "../helpers.ts";
@@ -20,9 +23,10 @@ import {
   BACKEND,
   FRONTEND,
   PYTHON,
-  copyPrepared,
   databaseTemplate,
+  installDatabase,
   prepare,
+  refuseDotenv,
   webBundle,
 } from "./prepared.ts";
 import {
@@ -75,18 +79,51 @@ export type Installation = {
   admin: Admin | null;
 };
 
+const OWNER = "PrintStash installation harness\n";
+const ownerFile = (home: string) => join(home, ".printstash-harness");
 const recordFile = (home: string) => join(home, "installation.json");
 const logFile = (home: string, service: Service) => join(home, `${service}.log`);
 const dataRoot = (home: string) => join(home, "data");
+const temporary = (home: string) => join(home, "tmp");
 const address = (port: number) => `http://127.0.0.1:${port}`;
 
+function placeOf(place: string): string {
+  const path = resolve(place);
+  if (path === dirname(path)) return path;
+  const real = join(placeOf(dirname(path)), basename(path));
+  if (!lstatSync(real, { throwIfNoEntry: false })?.isSymbolicLink()) return real;
+  return placeOf(resolve(dirname(real), readlinkSync(real)));
+}
+
+function writeWhole(file: string, content: string) {
+  writeFileSync(`${file}.new`, content, { mode: 0o600 });
+  renameSync(`${file}.new`, file);
+}
+
 function save(home: string, record: Stored) {
-  writeFileSync(recordFile(home), JSON.stringify(record, null, 2), { mode: 0o600 });
+  writeWhole(recordFile(home), JSON.stringify(record, null, 2));
+}
+
+function owned(home: string): boolean {
+  return existsSync(ownerFile(home)) && readFileSync(ownerFile(home), "utf8") === OWNER;
+}
+
+function recorded(home: string): Stored | null {
+  if (!existsSync(recordFile(home))) return null;
+  try {
+    const record = JSON.parse(readFileSync(recordFile(home), "utf8"));
+    return SERVICES.every((service) => Number.isInteger(record?.ports?.[service])) ? record : null;
+  } catch (error) {
+    if (error instanceof SyntaxError) return null;
+    throw error;
+  }
 }
 
 function load(home: string): Stored {
-  if (!existsSync(recordFile(home))) throw new Error(`No installation at ${home}`);
-  return JSON.parse(readFileSync(recordFile(home), "utf8"));
+  if (!owned(home)) throw new Error(`No installation at ${home}`);
+  const record = recorded(home);
+  if (!record) throw new Error(`The record of ${home} is damaged. Clean it and start again.`);
+  return record;
 }
 
 function describe(home: string, { ports, admin }: Stored): Installation {
@@ -159,7 +196,7 @@ function environmentOf(home: string, service: Service, record: Stored) {
     LANG: "C.UTF-8",
     TZ: "UTC",
     HOME: home,
-    TMPDIR: join(home, "tmp"),
+    TMPDIR: temporary(home),
     OPENBLAS_NUM_THREADS: "1",
     [HOME_VARIABLE]: home,
     [SERVICE_VARIABLE]: service,
@@ -235,7 +272,7 @@ export type Diagnosis = {
 
 /** Which service fails and why: its state, processes, port and the end of its log. */
 export async function diagnose(place: string): Promise<Diagnosis> {
-  const home = resolve(place);
+  const home = placeOf(place);
   const { ports } = load(home);
   const processes = processesOf(home);
   const services = await Promise.all(
@@ -288,8 +325,18 @@ async function signIn(api: string, admin: Admin): Promise<string> {
   return (await login.json()).access_token;
 }
 
+async function preparedNow(signal?: AbortSignal): Promise<Stored["prepared"]> {
+  refuseDotenv();
+  const [database, web] = await Promise.all([
+    prepare(databaseTemplate(), { signal }),
+    prepare(webBundle, { signal }),
+  ]);
+  return { database, web };
+}
+
 async function bringUp(home: string, record: Stored, signal?: AbortSignal): Promise<Installation> {
-  copyPrepared(record.prepared.database, dataRoot(home));
+  refuseDotenv();
+  installDatabase(record.prepared.database, dataRoot(home));
   const roots = processesOf(home).filter(({ root }) => root);
   await Promise.all(
     SERVICES.map(async (service) => {
@@ -319,33 +366,29 @@ export async function start(
   options: Partial<Options> & { signal?: AbortSignal } = {},
 ): Promise<Installation> {
   const { signal, admin = ADMIN, env = {}, vault = null } = options;
-  const home = resolve(place);
-  if (existsSync(join(BACKEND, ".env")))
-    throw new Error("backend/.env could point an installation at real data. Remove it first.");
+  const home = placeOf(place);
   if (!existsSync(PYTHON)) throw new Error("Run `uv sync --locked --extra dev` in backend/ first.");
   if (processesOf(home).length || (existsSync(home) && readdirSync(home).length))
     throw new Error(`${home} is in use. Clean it first.`);
-  const [database, web] = await Promise.all([
-    prepare(databaseTemplate(), { signal }),
-    prepare(webBundle, { signal }),
-  ]);
-  const record = {
-    admin,
-    env,
-    vault,
-    ports: await freePorts(),
-    prepared: { database, web },
-    token: null,
-  };
+  const prepared = await preparedNow(signal);
+  const record = { admin, env, vault, ports: await freePorts(), prepared, token: null };
   mkdirSync(home, { recursive: true });
+  writeWhole(ownerFile(home), OWNER);
   save(home, record);
   try {
-    for (const directory of [dataRoot(home), join(home, "tmp")]) mkdirSync(directory);
+    for (const directory of [dataRoot(home), temporary(home)]) mkdirSync(directory);
     if (vault) mkdirSync(vault, { recursive: true });
     return await bringUp(home, record, signal);
   } catch (error) {
     await clean(home);
     throw error;
+  }
+}
+
+function empty(directory: string, kept: string[] = []) {
+  for (const name of readdirSync(directory)) {
+    const entry = join(directory, name);
+    if (!kept.includes(entry)) rmSync(entry, { recursive: true, force: true });
   }
 }
 
@@ -362,13 +405,11 @@ export async function reset(
   place: string,
   { mode = "fork", signal }: { mode?: ResetMode; signal?: AbortSignal } = {},
 ): Promise<Installation> {
-  const home = resolve(place);
+  const home = placeOf(place);
   const record = load(home);
-  const [database, web] = await Promise.all([
-    prepare(databaseTemplate(), { signal }),
-    prepare(webBundle, { signal }),
-  ]);
-  const same = database === record.prepared.database && web === record.prepared.web;
+  const prepared = await preparedNow(signal);
+  const same =
+    prepared.database === record.prepared.database && prepared.web === record.prepared.web;
   if (mode === "fork" && same) {
     const kept = ({ root, service }: { root: boolean; service: string }) =>
       root || service === "web";
@@ -376,12 +417,12 @@ export async function reset(
       if (found.root && found.service !== "web") signalTo(found.pid, "SIGHUP");
     await untilGone(home, { kept });
   } else await killAll(home);
-  for (const directory of [dataRoot(home), join(home, "tmp")])
-    for (const name of readdirSync(directory))
-      rmSync(join(directory, name), { recursive: true, force: true });
-  for (const service of SERVICES)
-    if (existsSync(logFile(home, service))) truncateSync(logFile(home, service));
-  return bringUp(home, { ...record, prepared: { database, web }, token: null }, signal);
+  const directories = [dataRoot(home), temporary(home)];
+  const logs = SERVICES.map((service) => logFile(home, service));
+  empty(home, [ownerFile(home), recordFile(home), ...directories, ...logs]);
+  for (const directory of directories) empty(directory);
+  for (const log of logs) if (existsSync(log)) truncateSync(log);
+  return bringUp(home, { ...record, prepared, token: null }, signal);
 }
 
 type Named = { id: number; name: string };
@@ -456,10 +497,12 @@ export async function observe(
   place: string,
   options: { admin?: Admin } = {},
 ): Promise<Observation> {
-  const home = resolve(place);
+  const home = placeOf(place);
   const record = load(home);
   const { api, emulator } = describe(home, record);
-  const status = await (await fetch(`${api}/api/v1/setup/status`)).json();
+  const setup = await fetch(`${api}/api/v1/setup/status`);
+  if (!setup.ok) throw new Error(`Reading setup/status failed: ${setup.status}`);
+  const status = await setup.json();
   let library: Library | null = null;
   if (status.configured) {
     const admin = options.admin ?? record.admin;
@@ -490,19 +533,17 @@ export async function observe(
 /**
  * End every process of the installation and remove its directory.
  *
- * It needs no living owner, so it also recovers from a crash or a cancelled start, and
- * repeating it is harmless. A directory is refused when neither its record nor a running
- * service shows that the harness created it.
+ * It needs no living owner, so it also recovers from a crash, a cancelled start or a
+ * damaged record, and repeating it is harmless. A directory without the harness's mark
+ * keeps its content. Services that run from it are still ended.
  */
 export async function clean(place: string): Promise<void> {
-  const home = resolve(place);
-  const owned = existsSync(recordFile(home));
-  const foreign = !owned && !processesOf(home).length;
-  if (foreign && existsSync(home) && readdirSync(home).length)
-    throw new Error(`${home} is not an installation, so nothing was removed.`);
+  const home = placeOf(place);
+  const record = recorded(home);
   await killAll(home);
-  const held = owned && SERVICES.filter((service) => listener(load(home).ports[service]));
+  if (existsSync(home) && readdirSync(home).length && !owned(home))
+    throw new Error(`${home} is not an installation, so nothing was removed.`);
+  const held = record ? SERVICES.filter((service) => listener(record.ports[service])) : [];
   rmSync(home, { recursive: true, force: true });
-  if (held && held.length)
-    throw new Error(`Another program listens on the port of: ${held.join(", ")}`);
+  if (held.length) throw new Error(`Another program listens on the port of: ${held.join(", ")}`);
 }

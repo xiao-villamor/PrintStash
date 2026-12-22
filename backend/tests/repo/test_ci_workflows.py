@@ -678,6 +678,17 @@ class TestQuickGate:
         assert not step.get("continue-on-error")
         assert not step.get("if")
 
+    def test_a_hung_harness_leaves_time_to_upload_its_evidence(self) -> None:
+        job = _workflow("ci.yml")["jobs"]["browser-smoke"]
+        [step] = [
+            item
+            for item in job["steps"]
+            if item.get("run", "").startswith("pnpm test:e2e:harness ")
+        ]
+
+        assert step["timeout-minutes"] == 8
+        assert step["timeout-minutes"] < job["timeout-minutes"]
+
     def test_uploads_browser_evidence_after_failure(self) -> None:
         job = _workflow("ci.yml")["jobs"]["browser-smoke"]
         upload = job["steps"][-1]

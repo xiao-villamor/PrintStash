@@ -311,6 +311,7 @@ jobs:
           unshare --user --map-root-user --mount /usr/bin/true
       - name: Verify the installation harness
         working-directory: frontend
+        timeout-minutes: 8
         env:
           PLAYWRIGHT_HTML_OUTPUT_DIR: playwright-report/harness
         run: pnpm test:e2e:harness --fail-on-flaky-tests --output=test-results/harness

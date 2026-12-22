@@ -1,5 +1,7 @@
-import { expect } from "@playwright/test";
-import type { Admin, Installation } from "./installation.ts";
+import { existsSync, readdirSync } from "node:fs";
+import { join } from "node:path";
+import { expect, type TestInfo } from "@playwright/test";
+import { clean, diagnose, report, type Admin, type Installation } from "./installation.ts";
 
 const FACETS = `facet normal 0 0 -1
 outer loop
@@ -55,6 +57,21 @@ export async function session({ api }: Installation, admin: Admin) {
     return response.json();
   };
   const status = async (path: string) => (await fetch(`${api}/api/v1/${path}`, { headers })).status;
+  const tag = async (path: string) =>
+    (await fetch(`${api}/api/v1/${path}`, { headers })).headers.get("ETag") ?? "";
+  const edit = async (path: string, ifMatch: string) => {
+    const response = await fetch(`${api}/api/v1/${path}`, {
+      method: "PATCH",
+      headers: {
+        ...headers,
+        "Content-Type": "application/json",
+        "If-Match": ifMatch,
+        "X-PrintStash-Edit-Contract": "conditional-v1",
+      },
+      body: JSON.stringify({ description: ifMatch }),
+    });
+    return response.status;
+  };
   const upload = (name: string, endpoint: "model" | "orca"): Promise<{ job_id: string }> => {
     const form = new FormData();
     const [suffix, content] =
@@ -73,7 +90,7 @@ export async function session({ api }: Installation, admin: Admin) {
     }).toPass({ timeout: 60_000 });
     return job;
   };
-  return { finished, send, status, upload };
+  return { edit, finished, send, status, tag, upload };
 }
 
 /** Leave a trace of every kind that a reset has to remove, with work still running. */
@@ -88,4 +105,23 @@ export async function leaveTraces(installation: Installation, admin: Admin) {
   });
   await owner.send(`printers/${printer.id}/send`, { file_id: sliced.file_id, start_print: true });
   return { owner, queue: () => owner.upload("leftover-queued", "model") };
+}
+
+type Outcome = Pick<TestInfo, "attach" | "expectedStatus" | "status">;
+
+/**
+ * Clean an installation when its test ends. A failed test first keeps the state of the
+ * services and their whole logs, because `clean` removes both.
+ */
+export async function finish(home: string, info: Outcome): Promise<void> {
+  try {
+    if (info.status === info.expectedStatus) return;
+    const body = await diagnose(home).then(report, (error: Error) => error.message);
+    await info.attach("installation", { body, contentType: "text/plain" });
+    const logs = existsSync(home) ? readdirSync(home).filter((name) => name.endsWith(".log")) : [];
+    for (const name of logs)
+      await info.attach(name, { path: join(home, name), contentType: "text/plain" });
+  } finally {
+    await clean(home);
+  }
 }

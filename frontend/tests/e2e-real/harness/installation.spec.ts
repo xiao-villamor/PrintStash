@@ -11,16 +11,18 @@ import { once } from "node:events";
 import {
   cpSync,
   existsSync,
+  linkSync,
   mkdirSync,
   readFileSync,
   readdirSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { createServer } from "node:http";
 import { connect } from "node:net";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { expect, test as base, type Page } from "@playwright/test";
 import {
@@ -33,7 +35,7 @@ import {
   type Observation,
 } from "./installation.ts";
 import { signalTo } from "./processes.ts";
-import { leaveTraces, session } from "./journey.ts";
+import { finish, leaveTraces, session } from "./journey.ts";
 import { BACKEND, FRONTEND, PYTHON, databaseTemplate, prepare, webBundle } from "./prepared.ts";
 
 const ADMIN = { username: "harness-owner", password: "harness-password" };
@@ -109,7 +111,6 @@ const detachedWorkers = () => running().filter(({ command }) => command === "sle
 const test = base.extend<{
   forked: ChildProcess;
   home: string;
-  pair: [string, string];
   scratch: string;
 }>({
   // oxlint-disable-next-line no-empty-pattern -- Playwright reads a fixture's dependencies from this pattern.
@@ -136,7 +137,7 @@ const test = base.extend<{
     try {
       await provide(home);
     } finally {
-      await clean(home);
+      await finish(home, info);
     }
   },
   // oxlint-disable-next-line no-empty-pattern -- Playwright reads a fixture's dependencies from this pattern.
@@ -149,15 +150,18 @@ const test = base.extend<{
       rmSync(scratch, { recursive: true, force: true });
     }
   },
-  pair: async ({ scratch }, provide) => {
-    const pair: [string, string] = [join(scratch, "one"), join(scratch, "two")];
-    try {
-      await provide(pair);
-    } finally {
-      await Promise.all(pair.map(clean));
-    }
-  },
 });
+
+function strayDotenv(backend: string, outside: string): string {
+  const file = join(backend, ".env");
+  writeFileSync(file, `VAULT_DB_URL=sqlite:///${outside}\n`, { flag: "wx" });
+  return file;
+}
+
+const copyBackend = (backend: string) => {
+  for (const name of ["alembic", "app", "tests", "uv.lock"])
+    cpSync(join(BACKEND, name), join(backend, name), { recursive: true });
+};
 
 test.describe("start", () => {
   test("serves the application with its API on the web origin", async ({ home }) => {
@@ -189,26 +193,60 @@ test.describe("start", () => {
     expect(await open(ports)).toEqual([]);
     expect(existsSync(home)).toBe(false);
   });
+});
 
-  test("lets two installations share a vault path without sharing files", async ({
-    pair: [one, two],
-    scratch,
-  }) => {
+test.describe("two installations", () => {
+  test.describe.configure({ mode: "serial" });
+
+  let scratch = "";
+  let homes: string[] = [];
+  let installations: Installation[];
+  let owners: Awaited<ReturnType<typeof session>>[];
+
+  // oxlint-disable-next-line no-empty-pattern -- Playwright reads a hook's dependencies from this pattern.
+  test.beforeAll(async ({}, info) => {
+    scratch = info.outputPath("scratch");
+    homes = [join(scratch, "one"), join(scratch, "two")];
     const vault = join(scratch, "vault");
-    const first = await start(one, { admin: ADMIN, vault });
-    const second = await start(two, { admin: ADMIN, vault });
-    const owner = await session(first, ADMIN);
-    await owner.finished(await owner.upload("only-in-one", "orca"));
+    installations = [
+      await start(homes[0], { admin: ADMIN, vault }),
+      await start(homes[1], { admin: ADMIN, vault }),
+    ];
+    owners = await Promise.all(installations.map((one) => session(one, ADMIN)));
+    await owners[0].finished(await owners[0].upload("only-in-one", "orca"));
+  });
 
-    for (const { api } of [first, second]) {
+  // oxlint-disable-next-line no-empty-pattern -- Playwright reads a hook's dependencies from this pattern.
+  test.afterAll(async ({}, info) => {
+    try {
+      await Promise.all(homes.map((home) => finish(home, info)));
+    } finally {
+      rmSync(scratch, { recursive: true, force: true });
+    }
+  });
+
+  test("share a vault path without sharing files", async () => {
+    const vault = join(scratch, "vault");
+    for (const { api } of installations) {
       const { storage } = await (await fetch(`${api}/api/v1/health`)).json();
       expect(storage.diagnostics.roots).toContainEqual(
         expect.objectContaining({ role: "data", path: join(vault, "files") }),
       );
     }
-    expect((await observe(one)).library?.models).toEqual(["only-in-one"]);
-    expect((await observe(two)).library?.models).toEqual([]);
+    const [one, two] = await Promise.all(homes.map((home) => observe(home)));
+    expect(one.library?.models).toEqual(["only-in-one"]);
+    expect(two.library?.models).toEqual([]);
     expect(readdirSync(vault)).toEqual([]);
+  });
+
+  test("refuse the edit tag of one another", async () => {
+    const [one, two] = owners;
+    await two.finished(await two.upload("only-in-two", "orca"));
+    const foreign = await one.tag("models/1");
+    expect(await one.edit("models/1", foreign)).toBe(200);
+
+    expect(await two.edit("models/1", foreign)).toBe(412);
+    expect(await two.edit("models/1", await two.tag("models/1"))).toBe(200);
   });
 });
 
@@ -225,6 +263,9 @@ test.describe("reset", () => {
   let usedProcesses: number[];
   let processes: number[];
   let owner: Awaited<ReturnType<typeof session>>;
+  let usedTag: string;
+  let usedRecord: string;
+  let keptRecord: string;
 
   // oxlint-disable-next-line no-empty-pattern -- Playwright reads a hook's dependencies from this pattern.
   test.beforeAll(async ({}, info) => {
@@ -236,14 +277,23 @@ test.describe("reset", () => {
     owner = traces.owner;
     used = await observe(home);
     usedFiles = storedFiles(installation);
+    usedTag = await owner.tag("models/1");
+    mkdirSync(join(home, ".cache"));
+    writeFileSync(join(home, ".cache/leftover"), "");
+    writeFileSync(join(home, "leftover"), "");
+    const record = info.outputPath("previous-record");
+    linkSync(join(home, "installation.json"), record);
+    usedRecord = readFileSync(record, "utf8");
     queued = await traces.queue();
     usedProcesses = serving(portsOf(installation));
     await reset(home);
     processes = serving(portsOf(installation));
     after = await observe(home);
+    keptRecord = readFileSync(record, "utf8");
   });
 
-  test.afterAll(() => clean(home));
+  // oxlint-disable-next-line no-empty-pattern -- Playwright reads a hook's dependencies from this pattern.
+  test.afterAll(({}, info) => finish(home, info));
 
   test("leaves no user of the previous run", () => {
     expect(used.library?.users).toEqual([ADMIN.username, "leftover"]);
@@ -273,6 +323,22 @@ test.describe("reset", () => {
     expect(after.library?.storedBytes).toBe(0);
   });
 
+  test("leaves nothing the services wrote to their home directory", () => {
+    expect(readdirSync(home).filter((name) => !name.startsWith(".printstash"))).toEqual([
+      "backend.log",
+      "data",
+      "emulator.log",
+      "installation.json",
+      "tmp",
+      "web.log",
+    ]);
+  });
+
+  test("replaces its record in one step", () => {
+    expect(keptRecord).toBe(usedRecord);
+    expect(readFileSync(join(home, "installation.json"), "utf8")).not.toBe(usedRecord);
+  });
+
   test("leaves no emulator command of the previous run", () => {
     expect(used.emulator.commands).toContainEqual(expect.stringContaining("/server/files/upload"));
     expect(used.emulator.state).not.toBe("standby");
@@ -281,6 +347,14 @@ test.describe("reset", () => {
 
   test("rejects a session of the previous run", async () => {
     expect(await owner.status("auth/me")).toBe(401);
+  });
+
+  test("refuses an edit tag of the previous run", async () => {
+    const next = await session(installation, ADMIN);
+    await next.finished(await next.upload("leftover-part", "model"));
+
+    expect(await next.edit("models/1", usedTag)).toBe(412);
+    expect(await next.edit("models/1", await next.tag("models/1"))).toBe(200);
   });
 
   test("keeps only the interpreters that never served a request", () => {
@@ -347,6 +421,79 @@ test.describe("browser session", () => {
     await expect(upload(page)).toBeVisible();
     expect(await account(await cookie())).toBe(200);
     expect(await account(previous)).toBe(401);
+  });
+});
+
+test.describe("an installation in trouble", () => {
+  test.describe.configure({ mode: "serial" });
+
+  let dotenv = "";
+  let home = "";
+  let scratch = "";
+
+  // oxlint-disable-next-line no-empty-pattern -- Playwright reads a hook's dependencies from this pattern.
+  test.beforeAll(async ({}, info) => {
+    scratch = info.outputPath("scratch");
+    home = join(scratch, "installation");
+    await start(home, { admin: ADMIN });
+  });
+
+  // oxlint-disable-next-line no-empty-pattern -- Playwright reads a hook's dependencies from this pattern.
+  test.afterAll(async ({}, info) => {
+    if (dotenv) rmSync(dotenv, { force: true });
+    try {
+      await finish(home, info);
+    } finally {
+      rmSync(scratch, { recursive: true, force: true });
+    }
+  });
+
+  test("is not reset while backend/.env could redirect it", async () => {
+    const outside = join(scratch, "outside.sqlite");
+    dotenv = strayDotenv(BACKEND, outside);
+    try {
+      await expect(reset(home, { mode: "isolated" })).rejects.toThrow("backend/.env");
+    } finally {
+      rmSync(dotenv);
+    }
+
+    expect(existsSync(outside)).toBe(false);
+    expect((await diagnose(home)).failing).toEqual([]);
+  });
+
+  test("is not observed as unconfigured when its backend fails", async () => {
+    const [{ pids, port }] = (await diagnose(home)).services;
+    pids.forEach((pid) => process.kill(pid, "SIGKILL"));
+    await expect.poll(() => open([port])).toEqual([]);
+    const failing = createServer((_, response) => response.writeHead(503).end("{}"));
+    failing.listen(port, "127.0.0.1");
+    await once(failing, "listening");
+    try {
+      await expect(observe(home)).rejects.toThrow("503");
+    } finally {
+      await once(failing.close(), "close");
+    }
+  });
+
+  test("leaves the evidence of a failed test", async () => {
+    const attached = new Map<string, string>();
+    await finish(home, {
+      status: "failed",
+      expectedStatus: "passed",
+      attach: async (name, { body, path }: { body?: string | Buffer; path?: string } = {}) => {
+        attached.set(name, path ? readFileSync(path, "utf8") : String(body));
+      },
+    });
+
+    expect(attached.get("installation")).toContain("backend: gone");
+    expect(attached.get("backend.log")).toContain("Uvicorn running");
+    expect([...attached.keys()].toSorted()).toEqual([
+      "backend.log",
+      "emulator.log",
+      "installation",
+      "web.log",
+    ]);
+    expect(existsSync(home)).toBe(false);
   });
 });
 
@@ -428,16 +575,19 @@ test.describe("clean", () => {
     expect(existsSync(home)).toBe(false);
   });
 
-  test("ends the services of a directory that was deleted under them", async ({ home }) => {
+  test("ends the services of a directory that was replaced under them", async ({ home }) => {
     const ports = portsOf(await start(home, { admin: ADMIN }));
     execFileSync("rm", ["-rf", home]);
     mkdirSync(home);
     writeFileSync(join(home, "written-later"), "");
+    try {
+      await expect(clean(home)).rejects.toThrow("not an installation");
 
-    await clean(home);
-
-    expect(serving(ports)).toEqual([]);
-    expect(existsSync(home)).toBe(false);
+      expect(serving(ports)).toEqual([]);
+      expect(readdirSync(home)).toEqual(["written-later"]);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
   });
 
   test("runs by itself when a start is cancelled", async ({ home }) => {
@@ -451,6 +601,47 @@ test.describe("clean", () => {
     expect(serving(ports)).toEqual([]);
     expect(await open(ports)).toEqual([]);
     expect(existsSync(home)).toBe(false);
+  });
+
+  test("ends an installation reached through a link", async ({ home, scratch }) => {
+    const [parent, direct] = [join(scratch, "parent"), join(scratch, "direct")];
+    symlinkSync(dirname(home), parent);
+    symlinkSync(home, direct);
+    const ports = portsOf(await start(join(parent, basename(home)), { admin: ADMIN }));
+    const pids = serving(ports);
+    expect((await diagnose(direct)).failing).toEqual([]);
+
+    await clean(direct);
+
+    expect(alive(pids)).toEqual([]);
+    expect(await open(ports)).toEqual([]);
+    expect(existsSync(home)).toBe(false);
+  });
+
+  test("recovers from a damaged record", async ({ home, scratch }) => {
+    const ports = portsOf(await start(home, { admin: ADMIN }));
+    const pids = serving(ports);
+    writeFileSync(join(home, "installation.json"), "");
+    const stopped = join(scratch, "stopped");
+    cpSync(home, stopped, { recursive: true });
+
+    await clean(stopped);
+    await clean(home);
+
+    expect(existsSync(stopped)).toBe(false);
+    expect(alive(pids)).toEqual([]);
+    expect(await open(ports)).toEqual([]);
+    expect(existsSync(home)).toBe(false);
+  });
+
+  test("refuses the record of another program", async ({ scratch }) => {
+    const record = join(scratch, "installation.json");
+    writeFileSync(record, JSON.stringify({ ports: { backend: 1, emulator: 2, web: 3 } }));
+
+    await expect(clean(scratch)).rejects.toThrow("not an installation");
+    await expect(reset(scratch)).rejects.toThrow("No installation");
+
+    expect(existsSync(record)).toBe(true);
   });
 
   test("refuses a directory the harness did not create", async ({ scratch }) => {
@@ -467,8 +658,7 @@ test.describe("database template", () => {
   test("is replaced when a migration adds a head", async ({ scratch }) => {
     const backend = join(scratch, "backend");
     const cache = join(scratch, "cache");
-    for (const name of ["alembic", "app", "tests", "uv.lock"])
-      cpSync(join(BACKEND, name), join(backend, name), { recursive: true });
+    copyBackend(backend);
     const headOf = (template: string) => {
       const database = new DatabaseSync(join(template, "db/printstash.sqlite"), { readOnly: true });
       try {
@@ -489,6 +679,28 @@ test.describe("database template", () => {
 
     expect(migrated).not.toBe(before);
     expect(headOf(migrated)).toEqual([{ version_num: "ffffffffffff" }]);
+  });
+
+  test("is not built while backend/.env could redirect it", async ({ scratch }) => {
+    const [backend, cache] = [join(scratch, "backend"), join(scratch, "cache")];
+    const outside = join(scratch, "outside.sqlite");
+    copyBackend(backend);
+    strayDotenv(backend, outside);
+
+    await expect(prepare(databaseTemplate(backend), { cache })).rejects.toThrow("backend/.env");
+
+    expect(existsSync(outside)).toBe(false);
+    expect(readdirSync(cache)).toEqual([]);
+  });
+
+  test("is not kept when the migration wrote no database", async ({ scratch }) => {
+    const [backend, cache] = [join(scratch, "backend"), join(scratch, "cache")];
+    mkdirSync(join(backend, "app/db"), { recursive: true });
+    writeFileSync(join(backend, "app/db/migrate.py"), "");
+
+    await expect(prepare(databaseTemplate(backend), { cache })).rejects.toThrow("no database");
+
+    expect(readdirSync(cache)).toEqual([]);
   });
 
   test("is never written by the installations that copy it", async ({ home }) => {
@@ -514,6 +726,22 @@ test.describe("web bundle", () => {
     expect(one).toBe(two);
     expect(readdirSync(scratch)).toHaveLength(1);
     expect(existsSync(join(one, "index.html"))).toBe(true);
+  });
+
+  test("holds no server address of the shell that built it", async ({ scratch }) => {
+    const names = ["VITE_API_URL", "VITE_WS_URL"];
+    for (const name of names) process.env[name] = "http://another-server.invalid";
+    try {
+      const bundle = await prepare(webBundle, { cache: scratch });
+      const files = readdirSync(bundle, { recursive: true, withFileTypes: true })
+        .filter((entry) => entry.isFile())
+        .map((entry) => join(entry.parentPath, entry.name));
+
+      expect(files.length).toBeGreaterThan(10);
+      expect(files.filter((file) => readFileSync(file).includes("another-server"))).toEqual([]);
+    } finally {
+      for (const name of names) delete process.env[name];
+    }
   });
 });
 

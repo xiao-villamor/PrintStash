@@ -16,6 +16,43 @@ harness owns it until `clean`.
 It needs Linux, `uv sync --locked --extra dev` in `backend/` and `pnpm install` in
 `frontend/`. Binary G-code needs a converter: set `VAULT_BGCODE_EXECUTABLE`.
 
+## Options of `start`
+
+| Option   | Effect                                                                                                                                                                                                                                                           |
+| -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `admin`  | The first administrator. `null` leaves the installation unconfigured, as `--unconfigured` does.                                                                                                                                                                  |
+| `env`    | Extra environment of the backend, kept by every reset. Anything it points outside the installation, such as a database, a bucket or a folder, is not reset or cleaned.                                                                                           |
+| `vault`  | The absolute path at which the backend sees its data, through a private mount. Several installations can use the same path without sharing files, as a backup and its receiver need. The harness creates that directory, leaves it empty and does not remove it. |
+| `signal` | Cancels the start and cleans.                                                                                                                                                                                                                                    |
+
+`observe(home, { admin })` needs `admin` when the journey configured the installation
+itself or changed that password. It reads at most 100 finished Jobs, so count a longer
+history through the API.
+
+## Use it in a spec
+
+[journey.ts](journey.ts) has the shared steps. `session` signs in and then uploads, edits
+or waits for a Job as an administrator. `leaveTraces` fills an installation with one of
+each thing a reset removes. `finish` cleans, and after a failed test it first attaches the
+state of the services and their logs.
+
+```ts
+const test = base.extend<{ installation: Installation }>({
+  installation: async ({}, provide, info) => {
+    const home = info.outputPath("installation");
+    try {
+      await provide(await start(home));
+    } finally {
+      await finish(home, info);
+    }
+  },
+});
+```
+
+Call `finish` from a fixture or an `afterAll` hook, never from the body of a test.
+Playwright abandons the body of an interrupted test, so its `finally` never runs and the
+services would go on.
+
 ## How a reset stays clean
 
 A running server is never reused. Its settings, signing secret, caches and background
@@ -24,11 +61,17 @@ keeps an interpreter that only imported the application, and each reset forks a 
 server from it onto a new copy of the database. Use `--isolated` to confirm a failure:
 it replaces every process. A reset does the same by itself when the sources changed.
 
+Each copy of the database also gets an identity of its own. Edit tags carry it, so a tag
+from another installation or from before the reset is refused with 412.
+
+`start` and `reset` refuse to run while `backend/.env` exists, because it could name a
+database outside the installation. `reset` and `clean` only delete in a directory that has
+the harness's mark, `.printstash-harness`. It is written once and apart from the record,
+which changes with every reset, so `clean` also recovers from a damaged record. Both
+follow links to the real directory, because services are found by the home they started with.
+
 Close browser contexts before a reset. Their cookies and open pages belong to the
 previous run, and the server rejects that session. Read `diagnose` first too, because a reset empties the logs.
-
-In a spec, call `clean` from a fixture or an `afterAll` hook. Playwright abandons the
-body of an interrupted test, so its `finally` never runs and the services would go on.
 
 The migrated database and web bundle are built once per content of their sources under
 `../.harness/`, read-only. A new migration head is a new template. Delete the directory
