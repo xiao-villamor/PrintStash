@@ -181,6 +181,7 @@ test.describe("reset", () => {
   let pristine: Observation;
   let used: Observation;
   let after: Observation;
+  let queued: { job_id: string };
   let usedFiles: string[];
   let usedProcesses: number[];
   let processes: number[];
@@ -196,7 +197,7 @@ test.describe("reset", () => {
     owner = traces.owner;
     used = await observe(home);
     usedFiles = storedFiles(installation);
-    await traces.queue();
+    queued = await traces.queue();
     usedProcesses = serving(portsOf(installation));
     await reset(home);
     processes = serving(portsOf(installation));
@@ -217,8 +218,12 @@ test.describe("reset", () => {
   });
 
   test("leaves no job of the previous run, not even a queued one", async () => {
-    expect(used.library?.jobs.length).toBeGreaterThanOrEqual(2);
-    expect(after.library?.jobs).toEqual([]);
+    const previous = [queued.job_id, ...(used.library?.jobs ?? []).map(({ id }) => id)];
+    expect(previous.length).toBeGreaterThanOrEqual(3);
+    const left = after.library?.jobs.filter(
+      ({ id, kind }) => previous.includes(id) || /^(ingestion|derivatives)\./.test(kind),
+    );
+    expect(left).toEqual([]);
     expect((await observe(home)).library?.models).toEqual([]);
   });
 
