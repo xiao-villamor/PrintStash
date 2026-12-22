@@ -48,7 +48,7 @@ were replaced by links, because it would empty what they point at.
 [journey.ts](journey.ts) has the shared steps. `session` signs in and then uploads, edits
 or waits for a Job as an administrator. `leaveTraces` fills an installation with one of
 each thing a reset removes. `finish` cleans, and after a failed test it first attaches the
-state of the services and their logs.
+state of the services, their logs and, after killing them, every file of the `data` folder.
 
 ```ts
 const test = base.extend<{ installation: Installation }>({

@@ -745,7 +745,9 @@ test.describe("an installation in trouble", () => {
 
     expect(attached.get("installation")).toContain("backend: gone");
     expect(attached.get("backend.log")).toContain("Uvicorn running");
-    expect([...attached.keys()].toSorted()).toEqual([
+    const stored = [...attached.keys()].filter((name) => name.startsWith("data/"));
+    expect(stored.filter((name) => name.endsWith(".sqlite"))).toHaveLength(2);
+    expect([...attached.keys()].filter((name) => !stored.includes(name)).toSorted()).toEqual([
       "backend.log",
       "emulator.log",
       "installation",

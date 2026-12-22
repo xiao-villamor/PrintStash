@@ -311,6 +311,20 @@ describe("RevisionsTab", () => {
       expect(await screen.findAllByText(/part_0\.2mm\.gcode/)).not.toHaveLength(0);
     });
 
+    it.each([
+      ["running", "Reading file…"],
+      ["ready", "Not in the file"],
+    ])("explains a missing estimate when the reading is %s", async (state, text) => {
+      renderRevisions({
+        revisions: [aRevision()],
+        routes: {
+          "GET /api/v1/files/20/derivatives": json([{ kind: "metadata", state }]),
+        },
+      });
+
+      expect(await screen.findAllByText(text)).toHaveLength(2);
+    });
+
     it("shows technical details on demand for the selected revision", async () => {
       const user = userEvent.setup();
       renderRevisions({

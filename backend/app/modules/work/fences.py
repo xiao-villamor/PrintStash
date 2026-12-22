@@ -13,6 +13,7 @@ restore (see ``app.modules.storage.migration_journal``).
 from __future__ import annotations
 
 import uuid
+from collections.abc import Collection
 from datetime import datetime, timedelta
 
 from sqlalchemy import delete, update
@@ -116,6 +117,32 @@ def release(name: str, *, holder: str) -> bool:
         )
         session.commit()
     return bool(removed)
+
+
+def release_lost(prefix: str, *, owners: Collection[str]) -> int:
+    """Drop fences under ``prefix`` whose ``owner:token`` holder names no owner.
+
+    For leases that nothing outside their holding process depends on. A fence
+    that protects bytes keeps its holder's full expiry.
+    """
+    with get_session_factory().scoped_session() as session:
+        lost = [
+            (name, holder)
+            for name, holder in session.exec(
+                select(WorkFence.name, WorkFence.holder).where(
+                    col(WorkFence.name).startswith(prefix)
+                )
+            ).all()
+            if holder.rpartition(":")[0] not in owners
+        ]
+        for name, holder in lost:
+            session.execute(
+                delete(WorkFence).where(
+                    col(WorkFence.name) == name, col(WorkFence.holder) == holder
+                )
+            )
+        session.commit()
+    return len(lost)
 
 
 def heartbeat(holder: str, *, now: datetime | None = None) -> int:

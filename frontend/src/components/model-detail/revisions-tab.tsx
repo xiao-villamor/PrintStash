@@ -22,6 +22,7 @@ import { libraryWrite, savedEntry } from "@/lib/library-changes";
 import { useTags } from "@/lib/queries";
 import { formatBytes, timeAgo } from "@/lib/format";
 import { useGcodePlates } from "@/lib/queries/file-plates";
+import { useFileReading } from "@/lib/queries/file-reading";
 import { toast } from "@/lib/toast";
 import {
   FileRead,
@@ -47,6 +48,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { EntityTagsDialog } from "@/components/entity-tags-dialog";
 import { formatPlateEstimate } from "./format-plate-estimate";
+import { MissingFact } from "./missing-fact";
 import { InspectorSection, PropertyList, PropertyRow, SoftCard } from "./inspector-section";
 import { summarizePrintEstimate } from "./print-estimate";
 import { isTypingTarget, keyboardOverlayOpen } from "@/lib/keyboard-commands";
@@ -171,8 +173,29 @@ function RevisionListRow({
   );
 }
 
+function SlicedFacts({ modelId, file }: { modelId: number; file: FileRead }) {
+  const material = file.metadata?.material_type;
+  const reading = useFileReading(modelId, material == null ? file.id : null);
+  return (
+    <>
+      <EstimateRow modelId={modelId} file={file} reading={reading} />
+      <PropertyRow label={uiText("Material")}>
+        {material ?? <MissingFact reading={reading} />}
+      </PropertyRow>
+    </>
+  );
+}
+
 /** The inspected revision's estimate, with the origin the costing view repeats. */
-function EstimateRow({ modelId, file }: { modelId: number; file: FileRead }) {
+function EstimateRow({
+  modelId,
+  file,
+  reading,
+}: {
+  modelId: number;
+  file: FileRead;
+  reading: boolean;
+}) {
   const estimates = useGcodePlates(modelId, isArchive3mf(file) ? file.id : null);
   const summary = summarizePrintEstimate(file, estimates);
   const time = summary.kind === "single" || summary.kind === "plates" ? summary.time : null;
@@ -194,11 +217,7 @@ function EstimateRow({ modelId, file }: { modelId: number; file: FileRead }) {
   return (
     <PropertyRow label={uiText("modelDetail.estimate")}>
       <div className="min-w-0">
-        {text ? (
-          <span className="tabular-nums">{text}</span>
-        ) : (
-          <span className="text-muted-foreground">{uiText("Not in the file")}</span>
-        )}
+        {text ? <span className="tabular-nums">{text}</span> : <MissingFact reading={reading} />}
         {origin && <span className="block text-muted-foreground">{origin}</span>}
       </div>
     </PropertyRow>
@@ -795,14 +814,7 @@ export function RevisionsTab({
                           </DropdownMenu>
                         </div>
                         <PropertyList label={uiText("Revision facts")}>
-                          <EstimateRow modelId={modelId} file={f} />
-                          <PropertyRow label={uiText("Material")}>
-                            {f.metadata?.material_type ?? (
-                              <span className="text-muted-foreground">
-                                {uiText("Not in the file")}
-                              </span>
-                            )}
-                          </PropertyRow>
+                          <SlicedFacts modelId={modelId} file={f} />
                           <PropertyRow label={uiText("Printed")}>
                             <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
                               <RevisionResults fileId={f.id} jobs={jobs} />

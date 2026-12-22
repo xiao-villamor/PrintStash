@@ -59,6 +59,11 @@ from app.db.scopes import live
 from app.db.session import SessionFactory, get_session_factory
 from app.db.text_bounds import column_length, fits
 from app.modules.identity import rbac
+from app.modules.ingestion.commit_outcome import (
+    CommitOutcome,
+    resumed_outcome,
+    settle_committed,
+)
 from app.modules.ingestion.unused_models import withdrawn_on_failure
 from app.modules.library import taxonomy
 from app.modules.library.volume_metadata import apply_volume, incoming_volume
@@ -1182,16 +1187,6 @@ class StagedArtifact:
     on_reserved: Callable[[], None] | None = None
 
 
-@dataclass(frozen=True)
-class CommitOutcome:
-    model_id: int
-    file_id: int
-    created: bool
-    deduplicated: bool
-    committed_at: datetime
-    resumed: bool = False
-
-
 Report = Callable[..., None]
 
 
@@ -1271,20 +1266,12 @@ def commit_staged_artifact(
             select(File).where(File.ingestion_key == ingestion_key)
         ).first()
         if committed is not None:
-            assert committed.id is not None
             if batch_commit is not None:
                 from .batch_store import record_committed
 
                 record_committed(recovery, batch_commit, committed, deduplicated=False)
                 recovery.commit()
-            return CommitOutcome(
-                model_id=committed.model_id,
-                file_id=committed.id,
-                created=False,
-                deduplicated=False,
-                committed_at=committed.uploaded_at,
-                resumed=True,
-            )
+            return resumed_outcome(committed)
 
     if artifact.received_sha256 is not None:
         # Hashed as the bytes arrived, and proven to be the same file since.
@@ -1505,23 +1492,7 @@ def ingest_staged_file(
         )
         return None
     _fault_injection_checkpoint("before_terminal", job_id)
-    job_context.settle(
-        JobOutcome.COMPLETED,
-        completion="complete",
-        model_id=outcome.model_id,
-        file_id=outcome.file_id,
-        committed_at=outcome.committed_at,
-        processed=1,
-        total=1,
-        succeeded=1,
-        deduplicated=1 if outcome.deduplicated else 0,
-        result={
-            "created": outcome.created,
-            "name": artifact.original_filename,
-            **({"resumed": True} if outcome.resumed else {}),
-            **({"deduplicated": True} if outcome.deduplicated else {}),
-        },
-    )
+    settle_committed(job_context, outcome, artifact.original_filename)
     return outcome
 
 
@@ -1536,12 +1507,14 @@ def add_gcode_revision_to_model(
     revision_notes: str | None,
     is_recommended: bool,
     staged_origin: StagedRemoteObject | None = None,
+    ingestion_key: str | None = None,
 ) -> File:
     """Attach a staged G-code file as a new revision of an existing model.
 
     Synchronous and cheap: hash, publish, commit. The revision's slicer
     metadata, detected profiles and thumbnail are derivatives, so the request
-    returns as soon as the bytes are durable.
+    returns as soon as the bytes are durable. A Job passes its ``ingestion_key``
+    so that its next attempt finds the revision this one committed.
     """
     assert model.id is not None
     blob_hash = sha256_file(staged_path, on_chunk=checkpoint)
@@ -1575,6 +1548,7 @@ def add_gcode_revision_to_model(
                 is_recommended=is_recommended,
             ),
             staged_origin=staged_origin,
+            ingestion_key=ingestion_key,
         ),
     )
     assert file_row.id is not None
