@@ -20,7 +20,7 @@ from app.db.migrate import _alembic_config, run_migrations
 from app.db.url import normalize_database_url
 from tests.containers import fresh_postgres_database
 
-PREVIOUS = "b261c83808ab"
+PREVIOUS = "bd6b67c2d0fa"
 REVISION = "cba9002ba2e7"
 
 

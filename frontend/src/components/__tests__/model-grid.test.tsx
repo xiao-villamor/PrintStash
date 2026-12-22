@@ -3257,6 +3257,35 @@ describe("ModelBrowser", () => {
       expect(await screen.findByText("Renamed 1 folder")).toBeInTheDocument();
     });
 
+    it("sends only the folder names the user changed", async () => {
+      vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(1440);
+      const user = userEvent.setup();
+      const { requestsWithMethod } = renderVault({
+        collections: [aCollection(), aCollection({ id: 2, name: "Tools", path: "tools" })],
+        routes: {
+          "PATCH /api/v1/collections/1": json(aCollection({ edit_version: 2 })),
+          "PATCH /api/v1/collections/2": json(
+            aCollection({ id: 2, name: "Jigs", path: "jigs", edit_version: 2 }),
+          ),
+        },
+      });
+      await selectFolder(user);
+      await user.click(await screen.findByLabelText("Select folder Tools"));
+      await user.click(await screen.findByRole("button", { name: /Rename/ }));
+      const dialog = await screen.findByRole("dialog");
+      const name = within(dialog).getByDisplayValue("Tools");
+      await user.clear(name);
+      await user.type(name, "Jigs");
+
+      await user.click(within(dialog).getByRole("button", { name: /Rename/ }));
+
+      expect(await screen.findByText("Renamed 1 folder")).toBeInTheDocument();
+      expect(requestsWithMethod("PATCH").map(({ url }) => url)).toEqual([
+        expect.stringContaining("/collections/2"),
+      ]);
+      await waitFor(() => expect(screen.queryByText(/ selected$/)).toBeNull());
+    });
+
     it("offers no tagging when a folder is in the selection", async () => {
       // Tags belong to models; a folder has none, so the action would apply to
       // part of the selection and silently skip the rest.

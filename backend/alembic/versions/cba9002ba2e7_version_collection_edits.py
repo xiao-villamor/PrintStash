@@ -4,7 +4,7 @@ Existing Collections start at version 1. The triggers advance it for every
 writer, including older clients that send no precondition.
 
 Revision ID: cba9002ba2e7
-Revises: b261c83808ab
+Revises: bd6b67c2d0fa
 Create Date: 2026-12-21 16:16:06.719760
 
 """
@@ -18,7 +18,7 @@ from app.db import collection_edit_contracts_v1
 
 # revision identifiers, used by Alembic.
 revision: str = "cba9002ba2e7"
-down_revision: Union[str, Sequence[str], None] = "b261c83808ab"
+down_revision: Union[str, Sequence[str], None] = "bd6b67c2d0fa"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

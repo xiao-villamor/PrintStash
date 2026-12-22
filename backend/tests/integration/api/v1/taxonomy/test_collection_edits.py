@@ -16,7 +16,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import text
 from sqlmodel import Session, select
 
-from app.db.models import CollectionRole, LibraryRevision
+from app.db.models import CollectionRole, CollectionTagLink, LibraryRevision
 from tests.factories import bearer, grant_collection_role
 
 CONTRACT = {"X-PrintStash-Edit-Contract": "conditional-v1"}
@@ -317,15 +317,25 @@ class TestEditVersion:
             "UPDATE collections SET parent_id=:other WHERE id=:id",
             'UPDATE collections SET cover_selection=\'{"kind": "models"}\' WHERE id=:id',
             "INSERT INTO collection_tags (collection_id, tag_id) VALUES (:id, :tag)",
+            "DELETE FROM collection_tags WHERE tag_id=:held",
         ],
-        ids=["name", "description", "parent", "cover", "tags"],
+        ids=["name", "description", "parent", "cover", "tags", "tag-removed"],
     )
     def test_advances_for_a_writer_that_does_not_know_about_it(
         self, client, auth_headers, db_session, make_collection, make_tag, epoch, change
     ) -> None:
         collection, other = make_collection("Original"), make_collection("Other")
-        tag = make_tag("external")
-        ids = {"id": collection.id, "other": other.id, "tag": tag.id}
+        tag, held = make_tag("external"), make_tag("held")
+        db_session.add(CollectionTagLink(collection_id=collection.id, tag_id=held.id))
+        db_session.commit()
+        db_session.refresh(collection)
+        started = collection.edit_version
+        ids = {
+            "id": collection.id,
+            "other": other.id,
+            "tag": tag.id,
+            "held": held.id,
+        }
         statement = text(change)
         db_session.execute(
             statement, {key: ids[key] for key in statement.compile().params}
@@ -335,7 +345,50 @@ class TestEditVersion:
         response = client.put(
             f"/api/v1/collections/{collection.id}/readme",
             json={"readme": "Written before the change"},
-            headers={**auth_headers, **_started_from(collection.id, epoch)},
+            headers={**auth_headers, **_started_from(collection.id, epoch, started)},
         )
 
         assert response.status_code == 412, response.text
+
+    @pytest.mark.parametrize(
+        ("method", "path", "payload"),
+        [
+            ("PATCH", "", {"name": "Original"}),
+            ("PUT", "/readme", {"readme": "About"}),
+            ("PUT", "/tags", {"tags": ["steel", "brass"]}),
+            ("PUT", "/cover", {"kind": "automatic"}),
+        ],
+        ids=["name", "description", "tags", "cover"],
+    )
+    def test_stays_when_a_save_changes_nothing(
+        self, client, auth_headers, make_collection, method, path, payload
+    ) -> None:
+        collection = make_collection("Original")
+        url = f"/api/v1/collections/{collection.id}"
+        for field, value in {
+            "readme": {"readme": "About"},
+            "tags": {"tags": ["brass", "steel"]},
+        }.items():
+            client.put(f"{url}/{field}", json=value, headers=auth_headers)
+        before = client.get(f"{url}/readme", headers=auth_headers)
+
+        saved = client.request(
+            method,
+            f"{url}{path}",
+            json=payload,
+            headers={
+                **auth_headers,
+                **CONTRACT,
+                "If-Match": before.headers["etag"],
+            },
+        )
+
+        assert saved.status_code == 200, saved.text
+        assert saved.headers["etag"] == before.headers["etag"]
+        after = client.get(f"{url}/readme", headers=auth_headers)
+        assert after.headers["etag"] == before.headers["etag"]
+        assert _saved(client, auth_headers, collection.id) == {
+            "name": "Original",
+            "tags": ["brass", "steel"],
+            "readme": "About",
+        }

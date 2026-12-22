@@ -67,7 +67,7 @@ from app.modules.library import (
     taxonomy,
     trash,
 )
-from app.modules.library.edit_preconditions import EditKind, EditPrecondition, etag
+from app.modules.library.edit_preconditions import EditKind, etag
 from app.modules.library.edit_preconditions import claim as claim_edit
 from app.modules.library.model_views.trash import list_trashed_collections
 from app.modules.storage.storage_backend.contracts import StorageCollisionError
@@ -88,7 +88,7 @@ from app.schemas.collection_covers import (
     ImageCover,
     ModelsCover,
 )
-from app.schemas.editing import EditingBase
+from app.schemas.editing import EditingBase, EditPrecondition
 from app.schemas.models import (
     CollectionCreate,
     CollectionImageUpload,
@@ -161,8 +161,7 @@ def _claimed_collection(
 ) -> Collection:
     """The Collection *actor* is about to edit, its version already advanced.
 
-    The caller commits even when the edit turns out to change nothing, so the
-    version it reports is the stored one.
+    The caller ends the edit with ``_finish_edit``.
     """
     collection = get_or_404(session, Collection, collection_id, "collection_not_found")
     if collection.deleted_at is not None:
@@ -170,6 +169,15 @@ def _claimed_collection(
     rbac.require_collection_role(session, actor, collection_id, role)
     claim_edit(session, actor, collection, precondition, role=role)
     return collection
+
+
+def _finish_edit(session: Session, collection: Collection, *, changed: bool) -> None:
+    """Store a claimed edit, or give its version back when it changed nothing."""
+    if changed:
+        session.commit()
+    else:
+        session.rollback()
+    session.refresh(collection)
 
 
 def _collection_etag(collection_id: int, base: EditingBase) -> str:
@@ -421,10 +429,10 @@ def move_collection(
     elif moving and not current_user.is_superuser:
         raise HTTPException(status_code=403, detail="root_collection_admin_required")
 
-    if moving or new_name != col.name:
+    changed = moving or new_name != col.name
+    if changed:
         taxonomy.move_collection(session, col, parent=parent, name=new_name)
-    session.commit()
-    session.refresh(col)
+    _finish_edit(session, col, changed=changed)
     result = _collection_read(
         session,
         current_user,
@@ -454,17 +462,23 @@ def replace_collection_tags(
         session, current_user, collection_id, precondition, CollectionRole.EDIT
     )
 
-    session.exec(
-        delete(CollectionTagLink).where(
+    linked = session.exec(
+        select(CollectionTagLink.tag_id).where(
             CollectionTagLink.collection_id == collection_id
         )
-    )
+    ).all()
     tags = taxonomy.resolve_or_create_tags_in_transaction(session, payload.tags)
-    for tag in tags:
-        session.add(CollectionTagLink(collection_id=collection_id, tag_id=tag.id))
-    content_changed(session, "collection", [collection_id])
-    session.commit()
-    session.refresh(collection)
+    changed = set(linked) != {tag.id for tag in tags}
+    if changed:
+        session.exec(
+            delete(CollectionTagLink).where(
+                CollectionTagLink.collection_id == collection_id
+            )
+        )
+        for tag in tags:
+            session.add(CollectionTagLink(collection_id=collection_id, tag_id=tag.id))
+        content_changed(session, "collection", [collection_id])
+    _finish_edit(session, collection, changed=changed)
     result = _collection_read(
         session,
         current_user,
@@ -531,13 +545,13 @@ def set_collection_cover(
     collection = _claimed_collection(
         session, current_user, collection_id, precondition, CollectionRole.EDIT
     )
-    if selection != collection.cover_selection:
+    changed = selection != collection.cover_selection
+    if changed:
         collection.cover_selection = selection
         collection.updated_by = current_user.id
         session.add(collection)
         content_changed(session, "collection", [collection_id])
-    session.commit()
-    session.refresh(collection)
+    _finish_edit(session, collection, changed=changed)
     response.headers["ETag"] = _collection_etag(
         collection_id, EditingBase.model_validate(collection, from_attributes=True)
     )
@@ -601,12 +615,14 @@ def set_collection_readme(
     col = _claimed_collection(
         session, current_user, collection_id, precondition, CollectionRole.EDIT
     )
-    col.readme = payload.readme or None  # store empty as NULL
-    col.updated_by = current_user.id
-    session.add(col)
-    content_changed(session, "collection", [col.id])
-    session.commit()
-    session.refresh(col)
+    readme = payload.readme or None  # store empty as NULL
+    changed = readme != col.readme
+    if changed:
+        col.readme = readme
+        col.updated_by = current_user.id
+        session.add(col)
+        content_changed(session, "collection", [col.id])
+    _finish_edit(session, col, changed=changed)
     result = CollectionReadmeRead.model_validate(col, from_attributes=True)
     response.headers["ETag"] = _collection_etag(collection_id, result)
     return result

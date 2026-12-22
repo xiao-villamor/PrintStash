@@ -1934,6 +1934,7 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
     const refused: number[] = [];
     const failedFolders: string[] = [];
     for (const { collection, name } of renames) {
+      if (name.trim() === collection.name) continue;
       try {
         await renameCollection(collection.id, name, collection);
         succeeded += 1;
