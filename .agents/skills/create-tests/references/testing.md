@@ -241,6 +241,12 @@ modules that do not clear 90% are pinned individually in
 only shrink. If your change touches a pinned module, clearing its debt is in
 scope; adding a new pin is not.
 
+Splitting a pinned module into a package moves its pin to the package. The pin then
+holds the package total and still counts once against the cap. Every file of the
+package remains a module of its own: it clears 90%, or `PACKAGE_FILE_FLOORS` in the
+same file lists it with the floor it must hold. Take that floor from a measurement,
+rounded down, and raise it with the next Deep CI report.
+
 Where the numbers live:
 
 - `backend/tests/repo/test_coverage_floors.py` — aggregate, `MODULE_FLOOR`, the pin list

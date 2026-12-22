@@ -23,6 +23,7 @@ from app.api.live_access import (
     LiveAccess,
     LiveAccessEndedError,
 )
+from tests._bounds import happens
 
 FRAME = {"type": "notice"}
 
@@ -158,7 +159,7 @@ class TestAdmit:
 
         access = _access(RecordingSocket(), confirm, confirmed_at=float("-inf"))
         frame = asyncio.create_task(access.send(FRAME))
-        await answering.wait()
+        await happens(answering, "the frame to ask for a confirmation")
         admitting = asyncio.create_task(access.admit(check))
         await asyncio.sleep(0)
         release.set()

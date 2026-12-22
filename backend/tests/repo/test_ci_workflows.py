@@ -16,6 +16,7 @@ from glob import glob
 from io import BytesIO
 from itertools import product
 from pathlib import Path
+from types import ModuleType
 
 import pytest
 import yaml
@@ -998,6 +999,7 @@ class TestDeepSuite:
         assert result.stdout.splitlines() == [
             "run",
             "pytest",
+            "-vv",
             "-m",
             f"({row['markers']}) and not coverage_gate and not scale",
             *paths,
@@ -1059,7 +1061,7 @@ class TestDeepSuite:
         assert all("if" not in step for step in (combine, reports, floors))
 
     @pytest.mark.parametrize(
-        ("lane", "expected_parallel", "expression"),
+        ("lane", "expected_options", "expression"),
         [
             pytest.param(
                 "full-ordinary",
@@ -1069,14 +1071,14 @@ class TestDeepSuite:
             ),
             pytest.param(
                 "full-resources",
-                [],
+                ["-vv"],
                 "(postgres or s3 or remote_storage or bgcode or native_host) and not coverage_gate and not scale",
                 id="resources",
             ),
         ],
     )
     def test_selects_the_full_phase_in_one_invocation(
-        self, tmp_path: Path, lane: str, expected_parallel: list[str], expression: str
+        self, tmp_path: Path, lane: str, expected_options: list[str], expression: str
     ) -> None:
         fake_uv = tmp_path / "uv"
         fake_uv.write_text('#!/bin/sh\nprintf "%s\\n" "$@"\n')
@@ -1094,7 +1096,7 @@ class TestDeepSuite:
         assert result.stdout.splitlines() == [
             "run",
             "pytest",
-            *expected_parallel,
+            *expected_options,
             "-m",
             expression,
             "tests",
@@ -1389,11 +1391,32 @@ class TestDeepSuite:
             "1",
             "run",
             "pytest",
+            "-o",
+            "faulthandler_exit_on_timeout=false",
             "-m",
             "scale",
             "tests/repo/test_read_scale_budgets.py",
             "-q",
         ]
+
+    @pytest.mark.parametrize("lane", ["scale", "analytics-scale"])
+    def test_a_scale_lane_reports_a_slow_test_without_ending_it(
+        self, tmp_path: Path, lane: str
+    ) -> None:
+        fake_uv = tmp_path / "uv"
+        fake_uv.write_text('#!/bin/sh\nprintf "%s\\n" "$@"\n')
+        fake_uv.chmod(0o755)
+
+        result = subprocess.run(
+            ["bash", "scripts/test.sh", lane, "-q"],
+            cwd=REPO_ROOT / "backend",
+            env={**os.environ, "PATH": f"{tmp_path}{os.pathsep}{os.environ['PATH']}"},
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+
+        assert "faulthandler_exit_on_timeout=false" in result.stdout.splitlines()
 
     def test_caps_the_scale_run_so_a_quadratic_read_fails(self) -> None:
         job = _workflow("deep-ci.yml")["jobs"]["backend-scale"]
@@ -1777,6 +1800,40 @@ class TestImageGraph:
         assert "docker buildx imagetools create" in _commands(merge)
 
 
+def _split_package_gate(
+    monkeypatch: pytest.MonkeyPatch, covered: dict[str, int]
+) -> ModuleType:
+    """The backend coverage gate over a synthetic report of one split package.
+
+    `large.py` has 1,000 statements and the other files 100, so the package total
+    can stay healthy while a small file loses its tests.
+    """
+    path = REPO_ROOT / "backend/tests/repo/test_coverage_floors.py"
+    spec = importlib.util.spec_from_file_location("split_coverage_floors", path)
+    assert spec is not None and spec.loader is not None
+    gate = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(gate)
+    files = {
+        f"app/split/{name}": {
+            "summary": {
+                "covered_lines": lines,
+                "covered_branches": 0,
+                "num_statements": 1000 if name == "large.py" else 100,
+                "num_branches": 0,
+            }
+        }
+        for name, lines in covered.items()
+    }
+    monkeypatch.setattr(gate, "_report", lambda: {"files": files})
+    monkeypatch.setattr(gate, "PINNED_BELOW_FLOOR", {"app/split": 84.0})
+    monkeypatch.setattr(
+        gate,
+        "PACKAGE_FILE_FLOORS",
+        {"app/split": {"listed.py": 70.0, "large.py": 70.0}},
+    )
+    return gate
+
+
 class TestCoveragePolicy:
     @pytest.mark.parametrize(
         ("percentage", "fails"),
@@ -1799,6 +1856,52 @@ class TestCoveragePolicy:
                 check()
         else:
             check()
+
+    @pytest.mark.parametrize(
+        ("covered", "check", "message"),
+        [
+            (
+                {"listed.py": 69, "unlisted.py": 100, "large.py": 1000},
+                "test_every_pinned_module_holds_its_pin",
+                r"app/split/listed\.py 69\.00% < 70\.0%",
+            ),
+            (
+                {"listed.py": 100, "unlisted.py": 0, "large.py": 1000},
+                "test_every_unpinned_module_clears_the_floor",
+                r"app/split/unlisted\.py \(0\.00%\)",
+            ),
+            (
+                {"listed.py": 70, "unlisted.py": 90, "large.py": 700},
+                "test_every_pinned_module_holds_its_pin",
+                r"app/split 71\.67% < 84\.0%",
+            ),
+        ],
+        ids=["listed_file", "unlisted_file", "package_total"],
+    )
+    def test_backend_split_package_floor(
+        self, monkeypatch, covered: dict[str, int], check: str, message: str
+    ) -> None:
+        gate = _split_package_gate(monkeypatch, covered)
+
+        with pytest.raises(AssertionError, match=message):
+            getattr(gate.TestModuleFloor(), check)()
+
+    def test_backend_split_package_passes_at_its_floors(self, monkeypatch) -> None:
+        gate = _split_package_gate(
+            monkeypatch, {"listed.py": 70, "unlisted.py": 90, "large.py": 900}
+        )
+
+        gate.TestModuleFloor().test_every_pinned_module_holds_its_pin()
+        gate.TestModuleFloor().test_every_unpinned_module_clears_the_floor()
+
+    def test_backend_file_floor_needs_a_pinned_package(self, monkeypatch) -> None:
+        gate = _split_package_gate(
+            monkeypatch, {"listed.py": 70, "unlisted.py": 90, "large.py": 900}
+        )
+        monkeypatch.setattr(gate, "PINNED_BELOW_FLOOR", {})
+
+        with pytest.raises(AssertionError, match=r"app/split/listed\.py \(70\.00%\)"):
+            gate.TestModuleFloor().test_every_unpinned_module_clears_the_floor()
 
     @pytest.mark.parametrize(
         ("percentage", "fails"),

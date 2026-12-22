@@ -29,7 +29,8 @@ from app.db.models import (
     StorageObjectState,
 )
 from app.db.session import SQLiteSessionFactory, _set_sqlite_pragmas
-from app.modules.ingestion import inbox, staging_cleanup, staging_leases
+from app.modules.ingestion import staging_cleanup, staging_leases
+from app.modules.ingestion.inbox import capture_slots, completion
 from app.modules.library import source_covers, trash
 from app.modules.media.source_cover_processing import process_source_cover_upload
 from app.modules.storage.storage_backend.contracts import (
@@ -42,6 +43,7 @@ from app.modules.storage.storage_ownership import (
     provider_ref_for_backend,
     record_creation,
 )
+from app.modules.work.jobs import jobs as registry
 from tests.factories import build_job, build_model, build_user
 
 
@@ -624,14 +626,16 @@ class TestPut:
             (),
             {"state": "completed", "model_id": model_id, "result": None, "failed": 0},
         )()
-        monkeypatch.setattr(inbox.registry, "get", lambda _job_id: job)
-        monkeypatch.setattr(inbox, "get_backend", lambda: backend)
-        monkeypatch.setattr(inbox, "_record_v2_results", lambda *_args: (True, 1, 0))
+        monkeypatch.setattr(registry, "get", lambda _job_id: job)
+        monkeypatch.setattr(completion, "get_backend", lambda: backend)
         monkeypatch.setattr(
-            inbox, "_cleanup_capture_slots", lambda *_args, **_kwargs: True
+            completion, "record_v2_results", lambda *_args: (True, 1, 0)
+        )
+        monkeypatch.setattr(
+            capture_slots, "cleanup_capture_slots", lambda *_args, **_kwargs: True
         )
 
-        inbox._finish_import(row_id, execution, factory)
+        completion.finish_import(row_id, execution, factory)
 
         # Reservation, prepared receipt, then atomic cover/Inbox adoption.
         assert len(commits) == 3
@@ -1669,7 +1673,7 @@ class TestStaleGalleryImages:
         db_session.commit()
         self._gallery(db_session, backend, source, ["red", "navy"])
 
-        assert inbox._prepare_stale_gallery(db_session, []) == []
+        assert completion._prepare_stale_gallery(db_session, []) == []
 
     def test_only_positions_past_the_new_capture_are_prepared(
         self, db_session: Session

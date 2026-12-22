@@ -46,9 +46,10 @@ def definitions() -> list[JobDefinition]:
     from app.modules.backups import jobs as backup_jobs
     from app.modules.derivatives import jobs as derivative_jobs
     from app.modules.identity import jobs as identity_jobs
-    from app.modules.ingestion import inbox, library_transfer
     from app.modules.ingestion import jobs as ingest_jobs
+    from app.modules.ingestion import library_transfer
     from app.modules.ingestion.artifact_uploads import handoff
+    from app.modules.ingestion.inbox import jobs as inbox_jobs
     from app.modules.notifications import notifications
     from app.modules.printing import attempt_backfill
     from app.modules.printing import jobs as printing_jobs
@@ -77,7 +78,7 @@ def definitions() -> list[JobDefinition]:
         *ingest_jobs.definitions(),
         *handoff.definitions(),
         *library_transfer.definitions(),
-        *inbox.definitions(),
+        *inbox_jobs.definitions(),
         *derivative_jobs.definitions(),
         *optional,
         *external_library.definitions(),

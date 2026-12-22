@@ -12,9 +12,10 @@ changes those layers. The user-facing behavior and privacy contract live in
 - `backend/packages/printstash-core/src/printstash_core/imports/contracts.py`
   owns portable capture contracts shared with the browser extension. Re-export
   public contract types through the package's `imports/__init__.py`.
-- `backend/app/modules/ingestion/inbox.py` owns Pending Import state transitions,
-  selection/retry behavior, and the handoff from durable review data to an
-  import job.
+- `backend/app/modules/ingestion/inbox/` owns Pending Import state transitions,
+  one module per responsibility; each module's docstring says what it owns.
+  `review.py` owns selection/retry behavior and the handoff from durable review
+  data to an import job.
 - `backend/app/modules/ingestion/staging_leases.py` owns staging capacity, leases,
   expiry, reconciliation, and ownership transfer. A database row alone does not
   prove that staged bytes exist.

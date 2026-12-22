@@ -16,14 +16,24 @@ second number is the one that says something about the tests.
 `PINNED_BELOW_FLOOR` is a debt list, and `MAX_PINNED` prevents new debt. A
 coverage improvement is reported for maintenance but never fails a release.
 
-Goes red when: aggregate coverage falls below 90%; a new module lands under the
-module floor; or a pinned module falls below its existing pin.
+A pinned module that is later split into a package keeps its pin on the package
+total and stays one entry of the debt cap, because it is the same code as before.
+That total alone would let one untested file hide behind its siblings, so every
+file of the package is still a module of its own: it clears the module floor, or
+`PACKAGE_FILE_FLOORS` lists it with the floor it must hold. The floors listed for
+`ingestion/inbox` were measured from the tests of that area alone. They are lower
+bounds, to be raised with the next Deep CI report.
+
+Goes red when: aggregate coverage falls below 90%; a new module, or an unlisted
+file of a pinned package, lands under the module floor; or a pinned module, a
+pinned package's total or a listed file falls below its existing floor.
 """
 
 from __future__ import annotations
 
 import json
 import warnings
+from collections import Counter
 from pathlib import Path
 
 import pytest
@@ -50,12 +60,27 @@ MODULE_FLOOR = 90.0
 PINNED_BELOW_FLOOR = {
     "app/modules/library/source_covers.py": 76.5,
     "app/modules/ingestion/staging_leases.py": 79.0,
-    "app/modules/ingestion/inbox.py": 84.0,
+    "app/modules/ingestion/inbox": 84.0,
     "app/modules/library/provenance.py": 81.5,
     "app/modules/ingestion/library_transfer.py": 84.0,
     "app/modules/ingestion/ingestion.py": 85.5,
     "app/modules/ingestion/capture_provider_connections.py": 86.5,
     "app/modules/identity/ws_tickets.py": 87.0,
+}
+
+PACKAGE_FILE_FLOORS = {
+    "app/modules/ingestion/inbox": {
+        "disposal.py": 78.0,
+        "capture_sources.py": 81.0,
+        "capture_sessions.py": 82.5,
+        "capture_slots.py": 83.5,
+        "import_execution.py": 84.0,
+        "intake.py": 85.0,
+        "completion.py": 87.5,
+        "batch_import.py": 89.0,
+        "resolution.py": 89.0,
+        "stored_data.py": 89.5,
+    },
 }
 
 # Report a stale pin after a meaningful improvement without blocking the run.
@@ -82,13 +107,37 @@ def _report() -> dict:
 
 
 def _measured() -> dict[str, float]:
-    """Combined statement+branch coverage per module, keyed by repo-relative path."""
-    files = _report()["files"]
+    """Combined statement+branch coverage per module, keyed by repo-relative path.
+
+    A pinned package adds one row for its total, next to a row for each of its files.
+    """
+    covered: Counter[str] = Counter()
+    measurable: Counter[str] = Counter()
+    for path, data in _report()["files"].items():
+        summary = data["summary"]
+        packages = [pin for pin in PINNED_BELOW_FLOOR if path.startswith(f"{pin}/")]
+        for module in (path, *packages):
+            covered[module] += summary["covered_lines"] + summary["covered_branches"]
+            measurable[module] += summary["num_statements"] + summary["num_branches"]
     return {
-        path: data["summary"]["percent_covered"]
-        for path, data in files.items()
-        if data["summary"]["num_statements"] + data["summary"]["num_branches"] > 0
+        module: 100 * covered[module] / total
+        for module, total in measurable.items()
+        if total > 0
     }
+
+
+def _pins() -> dict[str, float]:
+    """Every floor below the module floor: the debt list and its packages' files.
+
+    File floors are read through the debt list, so they cannot excuse a file whose
+    package is not pinned there.
+    """
+    files = {
+        f"{package}/{name}": floor
+        for package in PINNED_BELOW_FLOOR
+        for name, floor in PACKAGE_FILE_FLOORS.get(package, {}).items()
+    }
+    return PINNED_BELOW_FLOOR | files
 
 
 class TestReport:
@@ -134,11 +183,12 @@ class TestAggregateFloor:
 class TestModuleFloor:
     def test_every_unpinned_module_clears_the_floor(self) -> None:
         measured = _measured()
+        pins = _pins()
 
         below = {
             path: percent
             for path, percent in measured.items()
-            if percent < MODULE_FLOOR and path not in PINNED_BELOW_FLOOR
+            if percent < MODULE_FLOOR and path not in pins
         }
         assert not below, (
             f"these modules are under the {MODULE_FLOOR}% floor and are not on the "
@@ -159,7 +209,7 @@ class TestModuleFloor:
         # `81.4999…` renders as `81.50` and reads as a regression against `81.5`.
         fallen = {
             path: (measured[path], pin)
-            for path, pin in PINNED_BELOW_FLOOR.items()
+            for path, pin in _pins().items()
             if path in measured and round(measured[path], 2) < pin
         }
         assert not fallen, (
@@ -173,17 +223,18 @@ class TestModuleFloor:
     def test_reports_improved_pins(self) -> None:
         """Surface stale debt during maintenance without rejecting better tests."""
         measured = _measured()
+        pins = _pins()
 
         drifted = {
             path: measured[path]
-            for path, pin in PINNED_BELOW_FLOOR.items()
+            for path, pin in pins.items()
             if path in measured and measured[path] >= pin + PIN_SLACK
         }
         if drifted:
             warnings.warn(
                 "coverage pins can be raised during maintenance: "
                 + ", ".join(
-                    f"{path} ({percent:.2f}% vs pin {PINNED_BELOW_FLOOR[path]}%)"
+                    f"{path} ({percent:.2f}% vs pin {pins[path]}%)"
                     for path, percent in sorted(drifted.items())
                 ),
                 UserWarning,
@@ -195,9 +246,9 @@ class TestDebtList:
     def test_no_pin_names_a_module_that_is_no_longer_measured(self) -> None:
         measured = _measured()
 
-        stale = sorted(set(PINNED_BELOW_FLOOR) - set(measured))
+        stale = sorted(set(_pins()) - set(measured))
         assert not stale, (
-            "PINNED_BELOW_FLOOR names modules that no longer appear in the report — "
+            "the debt list names modules that no longer appear in the report — "
             "deleted, renamed, or no longer imported by any test. Remove or retarget "
             "them: " + ", ".join(stale)
         )
@@ -207,7 +258,7 @@ class TestDebtList:
 
         cleared = {
             path: measured[path]
-            for path in PINNED_BELOW_FLOOR
+            for path in _pins()
             if path in measured and measured[path] >= MODULE_FLOOR
         }
         if cleared:
