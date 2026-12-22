@@ -15,8 +15,11 @@ and neither is a write that a test's own stand-in makes to simulate a race.
 
 It cannot see a request whose dependency and endpoint write on different
 threads, nor a write through ``engine.raw_connection()`` or to a database
-SQLAlchemy does not manage. It keeps the frame of an open write, and so its local
-variables, until that write ends.
+SQLAlchemy does not manage.
+
+Watching must not change what a call does. Holding its frame would keep its local
+variables alive after it returns, and a row that should be read again would still be
+in the session. So a call is known by a marker that lives and dies with its frame.
 
 ``KNOWN_DEFECTS`` names the application calls that still collide, each with the
 work that fixes it. An import publishes its covers while its own rows are
@@ -32,7 +35,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from types import CodeType, FrameType
-from weakref import WeakKeyDictionary
+from weakref import ReferenceType, WeakKeyDictionary, ref
 
 from sqlalchemy import event
 from sqlalchemy.engine import Connection, Engine
@@ -49,10 +52,15 @@ _RAW_WRITE = re.compile(
     re.I | re.S,
 )
 _SHOWN_CALLS = 6
+_MARKER = "<writer collision marker>"
 
 
 class WriterCollision(AssertionError):
     """An application call that a file-backed SQLite database would lock out."""
+
+
+class Call:
+    """The marker of one running application call."""
 
 
 @dataclass(frozen=True)
@@ -61,7 +69,7 @@ class Write:
 
     statement: str
     calls: tuple[tuple[CodeType, int], ...]
-    origin: FrameType
+    origin: ReferenceType[Call]
     database: object
 
     @property
@@ -142,7 +150,7 @@ class WriterCollisions:
         if conn.dialect.name != "sqlite":
             return
         held = self._open.get(conn)
-        if held is not None and not _is_running(held.origin):
+        if held is not None and not _is_running(held):
             held = None
         others = [
             write for other, write in list(self._open.items()) if other is not conn
@@ -155,19 +163,30 @@ class WriterCollisions:
         self._found.extend(
             Collision(first, write)
             for first in others
-            if first.origin is write.origin and first.database == write.database
+            if first.origin == write.origin and first.database == write.database
         )
         isolation = conn.get_execution_options().get("isolation_level")
         if held is None and isolation != "AUTOCOMMIT":
             self._open[conn] = write
 
 
-def _is_running(call: FrameType) -> bool:
-    """Whether the call is still on this thread's stack."""
+def _is_running(write: Write) -> bool:
+    """Whether the call that made the write is still on this thread's stack."""
+    call = write.origin()
+    outermost, _line = write.calls[-1]
     frame: FrameType | None = sys._getframe(1)
-    while frame is not None and frame is not call:
+    while call is not None and frame is not None:
+        if frame.f_code is outermost and frame.f_locals.get(_MARKER) is call:
+            return True
         frame = frame.f_back
-    return frame is not None
+    return False
+
+
+def _mark(frame: FrameType) -> ReferenceType[Call]:
+    call = frame.f_locals.get(_MARKER)
+    if call is None:
+        call = frame.f_locals[_MARKER] = Call()
+    return ref(call)
 
 
 def _application_write(conn: Connection, statement: str) -> Write | None:
@@ -181,7 +200,7 @@ def _application_write(conn: Connection, statement: str) -> Write | None:
         origin = frame
     if origin is None:
         return None
-    return Write(statement, tuple(calls), origin, _database(conn))
+    return Write(statement, tuple(calls), _mark(origin), _database(conn))
 
 
 def _project_frames(frame: FrameType | None) -> Iterator[FrameType]:

@@ -11,6 +11,7 @@ from collections.abc import Callable
 from functools import partial
 from pathlib import Path
 from typing import Any
+from weakref import ref
 
 import pytest
 from sqlalchemy import create_engine, text
@@ -50,6 +51,10 @@ def read_second(first, second):
 def through(first, second, stand_in):
     write(first)
     stand_in(second)
+
+def with_local(first, second, local):
+    kept = local()
+    write(first)
 
 def raw(first, second, statement):
     first.exec_driver_sql(statement)
@@ -158,6 +163,25 @@ class TestWriterCollisions:
 
     def test_accepts_a_concurrent_writer_a_test_stands_in_for(self, probe, run) -> None:
         run(probe["through"], lambda second: probe["write"](second))
+
+    def test_lets_go_of_the_local_variables_of_a_finished_call(
+        self, probe, run
+    ) -> None:
+        class Local:
+            pass
+
+        made: list[ref[Local]] = []
+
+        def local() -> Local:
+            value = Local()
+            made.append(ref(value))
+            return value
+
+        def uncommitted_call(first, second) -> None:
+            probe["with_local"](first, second, local)
+            assert made[0]() is None
+
+        run(uncommitted_call)
 
     def test_leaves_out_a_known_defect(self, probe, run, monkeypatch) -> None:
         monkeypatch.setitem(KNOWN_DEFECTS, "collision_probe.py:nested", "example")
