@@ -53,7 +53,7 @@
 
 ### Fixed
 
-- Restoring a backup no longer starts prints that may already have finished. Queued jobs come back on hold until an operator chooses **Release**, and an upload the backup caught halfway asks for its outcome. [The restored print queue](docs/disaster-recovery.md#the-restored-print-queue-is-held)
+- **Similar Models.** Opening the matches of a Model no longer fails after an update while an analysis started by the previous version is still pending.
 - **Elegoo Centauri Carbon and Carbon 2.** A lost start reply now keeps the printer reserved even after it becomes idle. Check the printer and resolve the outcome before retrying. This prevents a second start after a lost acknowledgement.
 - **OctoPrint and PrusaLink.** If the printer may have received a start command but its reply is lost, redirected or unreadable, PrintStash now keeps the printer reserved. Check the printer before resolving the outcome in the queue. Retrying an earlier transport failure could start the same print again.
 - **Fleet queue.** If the printer accepts a start but PrintStash cannot save the confirmation, the queue keeps the printer reserved and blocks retries until the outcome is resolved. Previously, retrying could start a second print.
@@ -70,6 +70,7 @@
 - **Library.** If the browser saved a collection path with invalid Unicode, the PrintStash logo now opens the Library root and keeps your last tab.
 - **3D viewer.** If you close or replace the preview while a screenshot is being encoded, PrintStash now discards the old image.
 - **Preview G-code** no longer shows an old toolpath when you switch Revisions and quickly return. A change to processing settings also cancels pending work before the viewer reloads.
+- Restoring a backup no longer starts prints that may already have finished. Queued jobs come back on hold until an operator chooses **Release**, and an upload the backup caught halfway asks for its outcome. [The restored print queue](docs/disaster-recovery.md#the-restored-print-queue-is-held)
 - **Manage saved views** now opens the menu when you return to the Library from another page. Going back and forward leaves it closed.
 - **Library.** Opening a New collection link now focuses the name field and keeps the selected filters as the collection loads. Closing the dialog and returning through browser history leaves it closed.
 - **HTTPS reverse proxies.** PrintStash now recognises an HTTPS visit when a chain of proxies sends `X-Forwarded-Proto: https, http`, and on image searches. Unknown values fall back to the scheme of the direct connection.
