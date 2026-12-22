@@ -334,7 +334,11 @@ class Transport(ABC, Generic[ConfigT]):
 
 
 class RemoteTransport(Transport[ConfigT]):
-    """A transport reached over a network through ``RemoteIO``."""
+    """A transport reached over a network through ``RemoteIO``.
+
+    ``names_generations`` is false when the version a service reports must not
+    be used to read or identify an object. Its reads then rely on size and time.
+    """
 
     remote_runtime: ClassVar[OpenDALService | AsyncSSHRuntime]
     create_strategy: ClassVar[CreateStrategy]
@@ -343,6 +347,7 @@ class RemoteTransport(Transport[ConfigT]):
     atomic_publication: ClassVar[bool] = False
     # HEAD answers in whole seconds while listings carry fractions.
     listed_mtime_whole_seconds: ClassVar[bool] = False
+    names_generations: ClassVar[bool] = True
 
     def operator_options(self, spec: TransportSpec) -> dict[str, str]:
         """OpenDAL operator options; every OpenDAL transport implements it."""

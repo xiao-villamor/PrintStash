@@ -65,6 +65,13 @@ not a verification timestamp: last verified success advances only after the
 exact archive passes digest and compatibility checks. Operational health reports
 the latest outcome and last verified time.
 
+Verification reads the archive to its last byte. A backup whose bytes no longer
+match the digest recorded when PrintStash took ownership of it fails with
+`backup_digest_mismatch`, even if the changed archive is well formed. Restore
+another copy, or create a new backup. An archive that cannot be read answers 503
+`backup_source_unavailable`: check the disk or mount and verify again. The Vault
+audit reports each damaged copy and goes on to the next one.
+
 For a failed destination, **Retry** reads a live surviving owned copy, verifies
 its exact digest, and sends that same archive to the original saved target. It
 does not build a fresh backup or substitute a cached restore download. Edited,
@@ -151,6 +158,37 @@ curl -X POST \
 
 7. Restart the full stack.
 8. Run the smoke checks from [UPGRADE.md](../UPGRADE.md).
+9. Review the print queue before you expect it to print.
+
+### The Restored Print Queue Is Held
+
+A backup lists the jobs that were waiting when it was taken. Some may have
+printed since, and a printer may hold a different plate or filament now. A
+restore therefore never uploads a file or starts a print by itself:
+
+- Every queued job comes back on hold, including batch copies and jobs that were
+  already waiting for a feed. **Printers → Queue** shows why. Restarting
+  PrintStash, reconnecting a printer or adding new jobs does not lift the hold.
+- Check that the job has not printed yet, then choose **Release** on its row.
+  Delete the jobs you no longer need. Releasing requires print access to the
+  assigned printer, or an administrator when no printer is assigned. Editing a
+  held job does not release it.
+- A released job goes through the usual checks. If it was already waiting for a
+  feed, it keeps waiting for it. A job with selected Spoolman spools also asks
+  you to review its stock, because a restore voids the selection.
+- A job the backup caught while claimed or uploading appears under **Recent**
+  with **Print outcome unknown**. Look at the printer, then use **Resolve print
+  outcome**. PrintStash sends nothing else to that printer until you do.
+- A print that was running or paused comes back unchanged, and its printer stays
+  reserved. PrintStash sends nothing to it until the printer reports on that
+  print, reports that it is idle, or you mark the job as failed or cancelled in
+  the queue. An idle report ends that job as failed.
+- A print the backup caught between its start and the first report from the
+  printer keeps the printer reserved even while it is idle. Look at the printer,
+  then mark the job as failed or cancelled.
+- Finished history comes back unchanged.
+
+New jobs added after the restore are not held.
 
 ## If The UI/API Cannot Start
 

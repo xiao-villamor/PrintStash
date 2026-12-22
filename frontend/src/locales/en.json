@@ -824,6 +824,8 @@
   "Needs review": "Needs review",
   "In progress": "In progress",
   "Release": "Release",
+  "Restored from a backup. Check that it has not printed yet, then release it.": "Restored from a backup. Check that it has not printed yet, then release it.",
+  "Release {value1}": "Release {value1}",
   "Hold": "Hold",
   "release needed": "release needed",
   "Batch #": "Batch #",

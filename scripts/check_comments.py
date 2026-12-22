@@ -55,6 +55,7 @@ DIRECTIVE = re.compile(
 LICENSE = re.compile(
     r"(?im)^\s*\**\s*(?:@license\b|@preserve\b|SPDX-|copyright\b|licensed under\b)"
 )
+PINNED_ACTION = re.compile(rb"\s*(?:- )?uses: [^@\s]+@[0-9a-f]{40} # v\d+\.\d+\.\d+")
 TEST = re.compile(r"frontend/(?:src|packages|tests)/.*\.(?:test|spec)\.tsx?$")
 
 
@@ -185,6 +186,9 @@ def extract(path, source, lang, offset=0, errors=None):
         raw = node.text.rstrip(b"\r\n")
         text = raw.decode()
         reason = protection(lang, node, text)
+        line = source[node.start_byte - node.start_point.column : node.start_byte] + raw
+        if lang == "yaml" and PINNED_ACTION.fullmatch(line):
+            reason = "directive"
         if (
             header
             and node.start_point.row == 0

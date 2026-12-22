@@ -29,7 +29,7 @@ test.describe("Browser onboarding", () => {
     await page.goto("/setup");
     await page.getByLabel("Usuario", { exact: true }).fill("first-owner");
     const mark = page.getByRole("banner").locator(`path[d="${brandMarkOutline}"]`);
-    await expect(mark).toHaveCSS("fill", "rgb(241, 244, 250)");
+    await expect(mark).toHaveCSS("fill", "rgb(250, 250, 250)");
 
     const frame = page.getByRole("region", { name: "Bienvenido a PrintStash" });
     const progress = page.getByRole("list", { name: "Progreso de configuración" });
@@ -71,7 +71,7 @@ test.describe("Browser onboarding", () => {
     await expectCenteredSetupCard(frame);
     await page.getByRole("button", { name: "Cambiar tema" }).click();
     await expect(page.locator("html")).not.toHaveClass(/dark/);
-    await expect(mark).toHaveCSS("fill", "rgb(20, 25, 35)");
+    await expect(mark).toHaveCSS("fill", "rgb(23, 23, 23)");
     await expect(next).toBeInViewport();
     await page.screenshot({ path: testInfo.outputPath("storage-es-light.png") });
   });

@@ -45,6 +45,11 @@ _S3_CODES = {
 # arbitrary occurrence of a status/token name in an object key or URL.
 _S3_ERROR = re.compile(r'\bS3Error \{ code: "([A-Za-z][A-Za-z0-9]*)",')
 _HTTP_STATUS = re.compile(r"(?m)^[ \t]*response: Parts \{ status: (401|403),")
+_OAUTH_OUTCOME = re.compile(r"\n\nSource:\n[ \t]*OAuth token exchange ([^\n]+)\n*\Z")
+_OAUTH_PROBLEMS = {
+    "rejected the source credential": StorageAccessProblem.REJECTED,
+    "was denied": StorageAccessProblem.DENIED,
+}
 
 
 def _http_problem(status: int | None) -> StorageAccessProblem | None:
@@ -92,6 +97,9 @@ def _provider_problem(exc: BaseException) -> StorageAccessProblem | None:
     status = _HTTP_STATUS.search(message)
     if status is not None:
         return _http_problem(int(status[1]))
+    sign_in = _OAUTH_OUTCOME.search(message)
+    if sign_in is not None:
+        return _OAUTH_PROBLEMS.get(sign_in[1])
     if isinstance(exc, PermissionDenied):
         return StorageAccessProblem.DENIED
     return None
