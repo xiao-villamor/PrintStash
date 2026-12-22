@@ -143,7 +143,9 @@ works end to end through the real app (and, for UI features, through
 Per-PR jobs in `.github/workflows/ci.yml` run disjoint shards of the backend
 `pr` lane, autonomous
 core tests, frontend tests, extension tests, a real-browser smoke and the
-restores between two real installations in parallel. The stable `PR gate` check propagates any required job failure or skip.
+restores between two real installations in parallel. A pull request runs the jobs that
+[its paths select](../../run-tests/references/running-tests.md#what-a-pull-request-runs).
+The stable `PR gate` check fails when a selected job fails, is cancelled or is skipped.
 `.github/workflows/deep-ci.yml` runs on manual dispatch for coverage,
 PostgreSQL/SeaweedFS contracts, compatibility matrices and full browser suites.
 The backend coverage job starts a real SeaweedFS through

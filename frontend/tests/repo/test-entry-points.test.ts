@@ -51,7 +51,9 @@ describe("test entry points", () => {
       });
 
     expect(jobs.map((job) => job.name).sort()).toEqual([
+      "ci.yml:browser-harness",
       "ci.yml:browser-smoke",
+      "ci.yml:browser-viewer",
       "ci.yml:installations",
       "deep-ci.yml:browser-mock",
       "deep-ci.yml:browser-real",

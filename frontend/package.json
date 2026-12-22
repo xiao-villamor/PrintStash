@@ -35,6 +35,7 @@
     "test:e2e:explore": "node scripts/library-explore.ts",
     "test:e2e:explore:list": "playwright test -c playwright.explore.config.ts --list --reporter=list",
     "test:e2e:pr": "playwright test --config=playwright.real.config.ts --grep @pr-smoke",
+    "test:e2e:pr:journeys": "playwright test --config=playwright.pr-journeys.config.ts",
     "harness": "node tests/e2e-real/harness/cli.ts",
     "review:model-detail": "playwright test --config=playwright.review.config.ts",
     "test:e2e:critical": "playwright test --config=playwright.real.config.ts --grep @critical && playwright test --config=playwright.storage.config.ts --grep @critical && playwright test --config=playwright.critical-backup.config.ts --grep @critical",

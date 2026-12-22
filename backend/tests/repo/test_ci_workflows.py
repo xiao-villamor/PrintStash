@@ -29,6 +29,20 @@ def _workflow(name: str) -> dict:
     return yaml.safe_load((REPO_ROOT / ".github/workflows" / name).read_text())
 
 
+def _selection() -> dict:
+    return runpy.run_path(str(REPO_ROOT / "scripts/ci_selection.py"))
+
+
+def _backend_rows() -> list[dict[str, str]]:
+    """The complete backend matrix, which `main` always runs."""
+    module = _selection()
+    return json.loads(module["outputs"](module["EVERYTHING"])["backend"])
+
+
+def _selected(job: str) -> str:
+    return f"contains(fromJSON(needs.select.outputs.jobs), '{job}')"
+
+
 def _commands(job: dict) -> str:
     return "\n".join(str(step.get("run", "")) for step in job["steps"])
 
@@ -148,6 +162,8 @@ class TestBrowserRunners:
         ("workflow", "job_name"),
         [
             ("ci.yml", "browser-smoke"),
+            ("ci.yml", "browser-viewer"),
+            ("ci.yml", "browser-harness"),
             ("ci.yml", "installations"),
             ("deep-ci.yml", "browser-mock"),
             ("deep-ci.yml", "browser-real"),
@@ -168,7 +184,8 @@ class TestInstallationNamespaces:
     @pytest.mark.parametrize(
         ("workflow", "job", "first_use"),
         [
-            ("ci.yml", "browser-smoke", "Verify the installation harness"),
+            ("ci.yml", "browser-smoke", "Verify printing and session journeys"),
+            ("ci.yml", "browser-harness", "Verify the installation harness"),
             ("ci.yml", "installations", "Restore backups into other installations"),
             ("deep-ci.yml", "browser-real", "Run isolated browser suite"),
         ],
@@ -421,7 +438,7 @@ class TestQuickGate:
         assert not upload.get("if")
 
     def test_qualifies_viewer_pilot_in_browser_gate(self) -> None:
-        job = _workflow("ci.yml")["jobs"]["browser-smoke"]
+        job = _workflow("ci.yml")["jobs"]["browser-viewer"]
         step = next(
             step
             for step in job["steps"]
@@ -474,58 +491,125 @@ class TestQuickGate:
         )
         assert steps.index(provision) < test_index
 
-    def test_propagates_required_job_failure(self) -> None:
+    def test_gate_needs_every_other_job(self) -> None:
         jobs = _workflow("ci.yml")["jobs"]
         gate = jobs["gate"]
-        assert set(gate["needs"]) == {
-            "backend",
-            "printer-core",
-            "native-kernels",
-            "frontend",
-            "frontend-tests",
-            "browser-smoke",
-            "installations",
-            "browser-extension",
-        }
+
+        assert set(gate["needs"]) == set(jobs) - {"gate"}
+        assert set(gate["needs"]) == {"select", *_selection()["JOBS"]}
         assert gate["if"] == "${{ always() }}"
-        assert 'all(.[]; .result == "success")' in _commands(gate)
+        assert gate["env"] == {"NEEDS_JSON": "${{ toJSON(needs) }}"}
         assert all(
             jobs[name].get("continue-on-error") is not True for name in gate["needs"]
         )
 
-    @pytest.mark.parametrize(
-        "scenario",
-        [
-            "complete",
-            "empty",
-            "missing",
-            "substituted",
-            "skipped",
-            "cancelled",
-            "failure",
-            "null",
-        ],
-    )
-    def test_gate_requires_exact_successful_groups(self, scenario: str) -> None:
+    def test_every_job_runs_unless_the_selection_left_it_out(self) -> None:
         jobs = _workflow("ci.yml")["jobs"]
-        gate = jobs["gate"]
-        assert gate["env"]["NEEDS_JSON"] == "${{ toJSON(needs) }}"
-        needs = {job: {"result": "success"} for job in jobs if job != "gate"}
-        if scenario == "empty":
-            needs.clear()
-        elif scenario == "missing":
-            del needs["backend"]
-        elif scenario == "substituted":
-            needs["other"] = needs.pop("backend")
-        elif scenario != "complete":
-            needs["backend"]["result"] = None if scenario == "null" else scenario
+        module = _selection()
 
+        assert not jobs["select"].get("needs") and not jobs["select"].get("if")
+        assert jobs["select"]["outputs"] == {
+            name: f"${{{{ steps.select.outputs.{name} }}}}"
+            for name in module["outputs"](module["EVERYTHING"])
+        }
+        assert not jobs["backend"].get("if"), "The repository suite always runs."
+        for name in module["JOBS"]:
+            assert jobs[name]["needs"] == "select", name
+            if name != "backend":
+                assert jobs[name]["if"] == _selected(name)
+
+    def test_selection_compares_the_change_with_its_base(self) -> None:
+        checkout, step = _workflow("ci.yml")["jobs"]["select"]["steps"]
+
+        assert checkout["with"]["fetch-depth"] == 2
+        assert step["id"] == "select"
+        assert step["run"] == (
+            'python3 scripts/ci_selection.py --event "$GITHUB_EVENT_NAME" --base HEAD^1'
+        )
+        assert not step.get("continue-on-error")
+
+    @staticmethod
+    def _gate(needs: dict, *, event: str = "pull_request") -> bool:
         result = subprocess.run(
-            ["bash", "-ec", _commands(gate)],
-            env={**os.environ, "NEEDS_JSON": json.dumps(needs)},
+            ["bash", "-ec", _commands(_workflow("ci.yml")["jobs"]["gate"])],
+            env={
+                **os.environ,
+                "NEEDS_JSON": json.dumps(needs),
+                "GITHUB_EVENT_NAME": event,
+            },
             capture_output=True,
         )
-        assert (result.returncode == 0) == (scenario == "complete")
+        return result.returncode == 0
+
+    @staticmethod
+    def _needs(*paths: str) -> dict:
+        """What GitHub reports when every job a change selects has passed."""
+        module = _selection()
+        outputs = module["outputs"](module["select"](paths))
+        selected = json.loads(outputs["jobs"])
+        return {
+            "select": {"result": "success", "outputs": outputs},
+            **{
+                job: {
+                    "result": "success" if job in selected else "skipped",
+                    "outputs": {},
+                }
+                for job in module["JOBS"]
+            },
+        }
+
+    @pytest.mark.parametrize(
+        "path", ["docs/README.md", "frontend/src/main.tsx", "backend/app/main.py", "x"]
+    )
+    def test_gate_accepts_what_the_selection_left_out(self, path: str) -> None:
+        assert self._gate(self._needs(path))
+
+    @pytest.mark.parametrize("result", ["skipped", "cancelled", "failure", None])
+    @pytest.mark.parametrize("job", ["select", *_selection()["JOBS"]])
+    def test_gate_rejects_a_selected_job_that_did_not_pass(
+        self, job: str, result: str | None
+    ) -> None:
+        needs = self._needs(".github/workflows/ci.yml")
+        needs[job]["result"] = result
+
+        assert not self._gate(needs)
+
+    @pytest.mark.parametrize("result", ["cancelled", "failure", None])
+    def test_gate_rejects_a_job_left_out_that_did_not_skip(
+        self, result: str | None
+    ) -> None:
+        needs = self._needs("docs/README.md")
+        needs["browser-smoke"]["result"] = result
+
+        assert not self._gate(needs)
+
+    @pytest.mark.parametrize("event", ["push", "merge_group", "workflow_dispatch"])
+    def test_gate_requires_every_job_outside_a_pull_request(self, event: str) -> None:
+        assert not self._gate(self._needs("docs/README.md"), event=event)
+        assert self._gate(self._needs(), event=event)
+
+    @pytest.mark.parametrize(
+        "jobs",
+        ["", "[]", "null", '["frontend"]', '["backend", "other"]'],
+        ids=["empty", "none", "null", "no-backend", "unknown"],
+    )
+    def test_gate_rejects_an_unusable_selection(self, jobs: str) -> None:
+        needs = self._needs("docs/README.md")
+        needs["select"]["outputs"]["jobs"] = jobs
+
+        assert not self._gate(needs)
+
+    @pytest.mark.parametrize("change", ["empty", "missing", "substituted"])
+    def test_gate_rejects_an_unknown_set_of_jobs(self, change: str) -> None:
+        needs = self._needs(".github/workflows/ci.yml")
+        if change == "empty":
+            needs.clear()
+        else:
+            removed = needs.pop("browser-smoke")
+            if change == "substituted":
+                needs["other"] = removed
+
+        assert not self._gate(needs)
 
     def test_pr_workflow_grants_a_read_only_token(self) -> None:
         workflow = _workflow("ci.yml")
@@ -559,7 +643,6 @@ class TestQuickGate:
             "rust/tests/render_parity.py rust/target/release/libprintstash_native.so",
         ):
             assert command in commands
-        assert not job.get("needs") and not job.get("if")
 
     def test_checks_the_canonical_3mf_crate_with_the_image_toolchain(self) -> None:
         job = _workflow("ci.yml")["jobs"]["native-kernels"]
@@ -608,14 +691,6 @@ class TestQuickGate:
         assert commands.count("pnpm --filter @printstash/domain test") == 1
         assert "pnpm test\n" not in commands
 
-    @pytest.mark.parametrize("name", ["backend", "frontend", "frontend-tests"], ids=str)
-    def test_runs_quick_partitions_without_dependencies(self, name: str) -> None:
-        job = _workflow("ci.yml")["jobs"][name]
-
-        assert not job.get("needs")
-        assert not job.get("if")
-        assert not job.get("continue-on-error", False)
-
     def test_runs_backend_pr_lane_once(self) -> None:
         jobs = _workflow("ci.yml")["jobs"]
         commands = _commands(jobs["backend"])
@@ -642,12 +717,17 @@ class TestQuickGate:
         assert "export PRINTSTASH_TEST_NO_EXTERNAL=1" in runner
 
     def test_backend_shards_cover_every_test_file_once(self) -> None:
-        rows = _workflow("ci.yml")["jobs"]["backend"]["strategy"]["matrix"]["include"]
-        assert len({row["suite"] for row in rows}) == len(rows)
+        strategy = _workflow("ci.yml")["jobs"]["backend"]["strategy"]
+        rows = _backend_rows()
+
+        assert strategy == {
+            "fail-fast": False,
+            "matrix": {"include": "${{ fromJSON(needs.select.outputs.backend) }}"},
+        }
         _pr_owners(REPO_ROOT / "backend", rows)
 
     def test_keeps_recovery_separate_from_job_engine(self) -> None:
-        rows = _workflow("ci.yml")["jobs"]["backend"]["strategy"]["matrix"]["include"]
+        rows = _backend_rows()
         owners = _pr_owners(REPO_ROOT / "backend", rows)
         e2e = Path("tests/e2e")
         for recovery in ("ingestion_batch", "ingestion_scratch", "preview"):
@@ -732,9 +812,10 @@ class TestQuickGate:
     @pytest.mark.parametrize(
         ("job_name", "script", "folder"),
         [
-            ("browser-smoke", "test:mesh", "mesh"),
+            ("browser-viewer", "test:mesh", "mesh"),
             ("browser-smoke", "test:e2e:pr", "pr-smoke"),
-            ("browser-smoke", "test:e2e:harness", "harness"),
+            ("browser-smoke", "test:e2e:pr:journeys", "pr-journeys"),
+            ("browser-harness", "test:e2e:harness", "harness"),
             ("installations", "test:e2e:installations", "installations"),
         ],
     )
@@ -756,29 +837,37 @@ class TestQuickGate:
         )
         assert not step.get("continue-on-error")
         assert not step.get("if")
-        assert not job.get("if")
 
     @pytest.mark.parametrize(
-        ("job_name", "suite", "minutes"),
-        [("browser-smoke", "harness", 8), ("installations", "installations", 10)],
+        ("job_name", "script", "config_name", "minutes"),
+        [
+            ("browser-smoke", "pr:journeys", "pr-journeys", 6),
+            ("browser-harness", "harness", "harness", 8),
+            ("installations", "installations", "installations", 10),
+        ],
     )
     def test_a_hung_suite_leaves_time_to_upload_its_evidence(
-        self, job_name: str, suite: str, minutes: int
+        self, job_name: str, script: str, config_name: str, minutes: int
     ) -> None:
         job = _workflow("ci.yml")["jobs"][job_name]
         [step] = [
             item
             for item in job["steps"]
-            if item.get("run", "").startswith(f"pnpm test:e2e:{suite} ")
+            if item.get("run", "").startswith(f"pnpm test:e2e:{script} ")
         ]
 
-        config = (REPO_ROOT / f"frontend/playwright.{suite}.config.ts").read_text()
+        config = (
+            REPO_ROOT / f"frontend/playwright.{config_name}.config.ts"
+        ).read_text()
         [limit] = re.findall(r"^  globalTimeout: ([\d_]+),$", config, re.MULTILINE)
         assert step["timeout-minutes"] == minutes
         assert int(limit) <= (step["timeout-minutes"] * 60 - 30) * 1000
         assert step["timeout-minutes"] < job["timeout-minutes"]
 
-    @pytest.mark.parametrize("job_name", ["browser-smoke", "installations"])
+    @pytest.mark.parametrize(
+        "job_name",
+        ["browser-smoke", "browser-viewer", "browser-harness", "installations"],
+    )
     def test_uploads_browser_evidence_after_failure(self, job_name: str) -> None:
         job = _workflow("ci.yml")["jobs"][job_name]
         upload = job["steps"][-1]
@@ -797,14 +886,25 @@ class TestQuickGate:
         assert package["scripts"]["test:e2e:pr"] == (
             "playwright test --config=playwright.real.config.ts --grep @pr-smoke"
         )
-        for spec in (
-            "models.spec.ts",
-            "backup-recovery.spec.ts",
-            "printer-cameras.spec.ts",
-            "library-inspector-send.spec.ts",
-        ):
-            source = (REPO_ROOT / "frontend/tests/e2e-real" / spec).read_text()
-            assert "@pr-smoke" in source
+        assert package["scripts"]["test:e2e:pr:journeys"] == (
+            "playwright test --config=playwright.pr-journeys.config.ts"
+        )
+        root = REPO_ROOT / "frontend/tests/e2e-real"
+        tagged = {
+            path.relative_to(root).as_posix(): count
+            for path in root.rglob("*.spec.ts")
+            if (count := path.read_text().count("@pr-smoke"))
+        }
+        assert tagged == {
+            "models.spec.ts": 1,
+            "backup-recovery.spec.ts": 1,
+            "printer-cameras.spec.ts": 1,
+            "library-inspector-send.spec.ts": 1,
+            "printing/withdrawn-revision.spec.ts": 1,
+            "sessions/account-switch.spec.ts": 2,
+            "sessions/reconnection.spec.ts": 1,
+            "sessions/withdrawn-access.spec.ts": 1,
+        }
 
     def test_keeps_required_check_present_on_every_pr(self) -> None:
         workflow = _workflow("ci.yml")
@@ -948,9 +1048,7 @@ class TestDeepSuite:
         job = jobs["backend"]
         rows = job["strategy"]["matrix"]["include"]
         ordinary = [row for row in rows if row["lane"] == "full-ordinary"]
-        quick_rows = _workflow("ci.yml")["jobs"]["backend"]["strategy"]["matrix"][
-            "include"
-        ]
+        quick_rows = _backend_rows()
         assert {row["suite"]: row["paths"] for row in ordinary} == {
             row["suite"]: row["paths"] for row in quick_rows
         }
