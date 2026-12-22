@@ -14,6 +14,7 @@ from app.modules.printing.camera_media.network import (
     GATEWAY_CAMERA_TIMEOUT,
     CameraUnavailable,
 )
+from tests._bounds import happens
 
 JPEG = b"\xff\xd8\xffcamera\xff\xd9"
 
@@ -124,7 +125,7 @@ class TestFrame:
         runtime = capture.CameraCapture()
         target = _target()
         first = asyncio.create_task(runtime.frame(target))
-        await entered.wait()
+        await happens(entered, "the capture to reach the camera")
         second = asyncio.create_task(runtime.frame(target))
         await asyncio.sleep(0)
         release.set()
@@ -149,7 +150,7 @@ class TestFrame:
         runtime = capture.CameraCapture()
         target = _target()
         first = asyncio.create_task(runtime.frame(target, fresh=True))
-        await entered.wait()
+        await happens(entered, "the capture to reach the camera")
 
         with pytest.raises(CameraUnavailable, match="camera_busy"):
             await runtime.frame(target, fresh=True)
