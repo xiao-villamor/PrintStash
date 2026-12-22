@@ -16,11 +16,17 @@ from sqlmodel import Session
 
 from app.core.time import utcnow
 from app.db.models import InboxItem, InboxItemState, JobKind, WorkPriority
-from app.modules.ingestion import inbox
-from app.modules.ingestion.inbox import ResolveSource
+from app.modules.ingestion.inbox import (
+    batch_import,
+    capture_slots,
+    completion,
+    disposal,
+)
+from app.modules.ingestion.inbox import jobs as inbox_jobs
+from app.modules.ingestion.inbox.jobs import ResolveSource
 
 SOURCE = ResolveSource()
-DEFINITIONS = {definition.name: definition for definition in inbox.definitions()}
+DEFINITIONS = {definition.name: definition for definition in inbox_jobs.definitions()}
 RESOLVE = DEFINITIONS[JobKind.INGESTION_INBOX_RESOLVE]
 IMPORT = DEFINITIONS[JobKind.INGESTION_INBOX_IMPORT]
 
@@ -196,7 +202,7 @@ class TestCompletionOwnership:
         db_session.add(item)
         db_session.commit()
 
-        inbox._finish_import(item.id, execution, get_session_factory())
+        completion.finish_import(item.id, execution, get_session_factory())
 
         db_session.refresh(item)
         assert item.state is InboxItemState.IMPORTING
@@ -276,8 +282,8 @@ class TestCompletionOwnership:
                 content_type="image/png",
             )
 
-        monkeypatch.setattr(inbox, "_attach_capture_cover", publish_cover)
-        inbox._finish_import(item.id, execution, get_session_factory())
+        monkeypatch.setattr(completion, "_attach_capture_cover", publish_cover)
+        completion.finish_import(item.id, execution, get_session_factory())
 
         db_session.expire_all()
         preserved = db_session.get(InboxItem, item.id)
@@ -374,7 +380,7 @@ class TestSourceCoverCompletionFence:
         db_session.add(item)
         db_session.commit()
         monkeypatch.setattr(
-            inbox,
+            completion,
             "_attach_capture_cover",
             lambda session, row: source_covers.prepare_candidate(
                 session,
@@ -385,7 +391,7 @@ class TestSourceCoverCompletionFence:
                 content_type="image/png",
             ),
         )
-        inbox._finish_import(item.id, execution, get_session_factory())
+        completion.finish_import(item.id, execution, get_session_factory())
         db_session.expire_all()
         covers = db_session.exec(
             select(ModelSourceCover).where(
@@ -493,7 +499,7 @@ class TestResolveStep:
 
         monkeypatch.setattr(importer, "inspect_archive", inspect_with_cleanup)
 
-        inbox._resolve_step(context)
+        inbox_jobs._resolve_step(context)
 
         fresh = _item(db_session, item.id)
         assert fresh.state == InboxItemState.REVIEW, fresh.error_code
@@ -555,7 +561,7 @@ class TestResolveStep:
         )
         context = build_job_context(job.id)
 
-        inbox._resolve_step(context)
+        inbox_jobs._resolve_step(context)
 
         assert observed == [True]
         assert _item(db_session, item.id).state == InboxItemState.REVIEW
@@ -633,7 +639,7 @@ class TestImportStepInputCustody:
         factory = get_session_factory()
         entered, resume = Event(), Event()
         module, name = {
-            "copy": (inbox, "_copy_import_source"),
+            "copy": (batch_import, "_copy_import_source"),
             "archive": (importer, "archive_entry_specs"),
         }[mode]
         produce = getattr(module, name)
@@ -663,7 +669,7 @@ class TestImportStepInputCustody:
                 fresh = _item(db_session, item.id)
                 assert fresh.state == InboxItemState.FAILED
                 with pytest.raises(OperationError, match="staging_cleanup_failed"):
-                    inbox.dismiss(db_session, fresh)
+                    disposal.dismiss(db_session, fresh)
                 db_session.rollback()
 
                 assert not running.done()
@@ -675,7 +681,7 @@ class TestImportStepInputCustody:
                 running.result(timeout=15)
 
         fresh = _item(db_session, item.id)
-        inbox.dismiss(db_session, fresh)
+        disposal.dismiss(db_session, fresh)
         assert fresh.state == InboxItemState.DISMISSED
         assert not source.exists()
         with factory.scoped_session() as session:
@@ -783,10 +789,10 @@ class TestImportingAgainWithFewerImages:
         db_session.add(item)
         db_session.commit()
         monkeypatch.setattr(
-            inbox, "_cleanup_capture_slots", lambda *_args, **_kwargs: True
+            capture_slots, "cleanup_capture_slots", lambda *_args, **_kwargs: True
         )
 
-        inbox._finish_import(
+        completion.finish_import(
             item.id,
             JobExecution(job.id, job.attempts, job.execution_epoch),
             get_session_factory(),

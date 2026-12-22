@@ -35,7 +35,8 @@ from app.db.models import (
     User,
 )
 from app.db.session import SessionFactory, get_session_factory
-from app.modules.ingestion import inbox, scratch_windows
+from app.modules.ingestion import importer, scratch_windows
+from app.modules.ingestion.inbox import resolution, stored_data
 from app.schemas.inbox import CaptureUploadSlotsCreate
 
 CANONICAL_URL = "https://makerworld.com/en/models/1234-widget"
@@ -58,7 +59,7 @@ def no_egress(monkeypatch: pytest.MonkeyPatch) -> list[int]:
     drains the engine. The stand-in moves the item on to review exactly as a
     real resolve does, or the resolve source would keep reporting it.
     """
-    monkeypatch.setattr(inbox.importer, "validate_public_url", lambda _url: None)
+    monkeypatch.setattr(importer, "validate_public_url", lambda _url: None)
     resolved: list[int] = []
 
     async def fake_resolve(
@@ -81,7 +82,7 @@ def no_egress(monkeypatch: pytest.MonkeyPatch) -> list[int]:
                 session.add(row)
                 session.commit()
 
-    monkeypatch.setattr(inbox, "resolve", fake_resolve)
+    monkeypatch.setattr(resolution, "resolve", fake_resolve)
     return resolved
 
 
@@ -105,7 +106,7 @@ def queued_imports() -> Callable[[], list[tuple[int, list[str]]]]:
                 .order_by(col(InboxItem.id))
             ).all()
             return [
-                (row.id, inbox.selected_ids(row.manifest_json))
+                (row.id, stored_data.selected_ids(row.manifest_json))
                 for row in rows
                 if row.id is not None
             ]

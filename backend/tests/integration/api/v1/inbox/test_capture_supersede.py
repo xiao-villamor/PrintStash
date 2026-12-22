@@ -20,7 +20,7 @@ from sqlmodel import Session, select
 
 from app.core.config import _overlay
 from app.db.models import CaptureUploadSlot, InboxItem, InboxItemState, StagingLease
-from app.modules.ingestion import inbox
+from app.modules.ingestion.inbox import disposal
 from tests.integration.api.v1.inbox.conftest import CANONICAL_URL, capture_source
 
 BODY = b"supersede-bytes"
@@ -245,7 +245,7 @@ class TestCaptureStillPending:
     ) -> None:
         headers = user_headers("supersede-race")
         _start_session(client, headers, request_key="abandoned", file_id="a.3mf")
-        real_dismiss = inbox.dismiss
+        real_dismiss = disposal.dismiss
         competitor: list[int] = []
 
         def dismiss_then_compete(session: Session, row: InboxItem) -> None:
@@ -267,7 +267,7 @@ class TestCaptureStillPending:
             assert racing.id is not None
             competitor.append(racing.id)
 
-        monkeypatch.setattr(inbox, "dismiss", dismiss_then_compete)
+        monkeypatch.setattr(disposal, "dismiss", dismiss_then_compete)
 
         retried = _start_session(client, headers, request_key="retry", file_id="b.3mf")
 
