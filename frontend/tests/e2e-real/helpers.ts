@@ -19,7 +19,6 @@ export const ADMIN = { username: "admin", password: "admin1234" };
 let cachedToken: string | null = null;
 let cachedUser: string | null = null;
 
-/** Restoring a backup ends every session, including the one this worker cached. */
 async function stillSignedIn(ctx: APIRequestContext, token: string): Promise<boolean> {
   const me = await ctx.get(`${API}/api/v1/auth/me`, {
     headers: { Authorization: `Bearer ${token}` },
