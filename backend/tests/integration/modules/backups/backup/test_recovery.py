@@ -62,3 +62,13 @@ class TestInspectRestoreRecovery:
         assert recovery.inspect_restore_recovery() is True
 
         assert journal.read_bytes() == b"\x00" * 64
+
+    def test_removes_the_staging_of_a_dead_restore(self, backup_env: BackupEnv) -> None:
+        staging = backup_env.backup_dir / ".printstash-restore-dead"
+        (staging / "rollback").mkdir(parents=True)
+        (staging / "db.sqlite3").write_bytes(b"a copy of every table")
+        (staging / "blob-00000000").write_bytes(b"a copy of every file")
+
+        recovery.inspect_restore_recovery()
+
+        assert not staging.exists()
