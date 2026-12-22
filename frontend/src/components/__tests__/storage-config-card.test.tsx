@@ -347,6 +347,22 @@ describe("StorageConfigCard", () => {
       expect(stale(["storage", "write-state", 1])).toBe(true);
     });
 
+    it("asks to check the mount when a folder loses its marker while running", async () => {
+      renderCard({
+        storageHealth: {
+          ok: false,
+          write_state: "blocked",
+          provider: "local",
+          tier: "guarded",
+          diagnostics: { root_bindings: { data: "binding_missing" } },
+        },
+      });
+
+      expect(await screen.findByText("Storage root identity problem")).toBeVisible();
+      expect(screen.getByText(/binding_missing/)).toHaveTextContent("/data/files");
+      expect(screen.queryByRole("button", { name: "Review and enroll" })).toBeNull();
+    });
+
     it("does not offer enrollment when the root binding mismatches", async () => {
       renderCard({
         storageHealth: {

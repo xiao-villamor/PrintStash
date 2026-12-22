@@ -1430,8 +1430,13 @@ class LocalStorageBackend(StorageBackend):
     def write_state(self) -> StorageWriteState:
         """Re-read both root markers, which can change while the process runs.
 
-        Startup alone turns writes on, so roots confirmed since then leave a
-        restart pending.
+        Only a root that startup already found without a marker is offered for
+        confirmation. One that loses its marker later is most likely an empty
+        mount point, and confirming it would adopt the wrong disk. Startup alone
+        turns writes on, so roots confirmed since then leave a restart pending.
+
+        The answer covers both roots together: losing either one is reported,
+        although writes to the other root still succeed.
         """
         confirmed = True
         for role, configured in (("data", self.data_dir), ("thumb", self.thumb_dir)):
@@ -1440,7 +1445,10 @@ class LocalStorageBackend(StorageBackend):
                 return StorageWriteState.BLOCKED
             if self._bind_root(role, root):
                 continue
-            if self._root_binding_diagnostics[role] != "binding_missing":
+            if (
+                not self.recovery_mode
+                or self._root_binding_diagnostics.get(role) != "binding_missing"
+            ):
                 return StorageWriteState.BLOCKED
             confirmed = False
         if not confirmed:

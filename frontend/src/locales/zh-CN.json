@@ -8672,6 +8672,7 @@
   "storageWrites.unavailable": "无法获取上传状态。",
   "storageWrites.open": "打开存储",
   "storageWrites.uploadRefused": "未保存：无法验证存储。管理员可以在“设置 → 存储”中解决此问题。",
+  "storageWrites.rootUnavailable": "存储文件夹不可用。管理员可以在“设置 → 存储”中检查。",
   "workshop.storageUnavailable": "无法获取存储数据。",
   "workshop.freeOf": "共 {total}，可用 {free}",
   "workshop.freeSpace": "可用 {free}",

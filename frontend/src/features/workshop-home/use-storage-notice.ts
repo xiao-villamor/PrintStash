@@ -8,7 +8,7 @@ const STORAGE_SETTINGS = "/settings?section=storage";
 const NOTICES = {
   roots_unconfirmed: { title: "storageWrites.blockedTitle", help: "storageWrites.confirm" },
   restart_pending: { title: "storageWrites.restartTitle", help: "storageWrites.restart" },
-  blocked: { title: "storageWrites.blockedTitle", help: "storageWrites.check" },
+  blocked: { title: "settings.storageWarningTitle", help: "storageWrites.check" },
 } as const satisfies Record<
   Exclude<StorageWriteState, "ready">,
   { title: MessageKey; help: MessageKey }
@@ -24,7 +24,8 @@ interface StorageNoticeContent {
  * Why new files are refused and the one thing that ends it, said before the
  * first upload fails: an upgrade can leave the storage folders waiting for an
  * administrator. Only accounts that can add files hear about it, and a member
- * learns who can fix it.
+ * learns who can fix it. `blocked` does not claim that every upload fails:
+ * losing one of the two folders leaves writes to the other working.
  */
 export function useStorageNotice() {
   const { t } = useI18n();
@@ -40,7 +41,11 @@ export function useStorageNotice() {
           help: t(NOTICES[state].help, { action: t("settings.storageEnrollAction") }),
           href: STORAGE_SETTINGS,
         }
-      : { title: t("storageWrites.blockedTitle"), help: t("storageWrites.member"), href: null };
+      : {
+          title: t(state === "blocked" ? NOTICES.blocked.title : "storageWrites.blockedTitle"),
+          help: t("storageWrites.member"),
+          href: null,
+        };
   }
   return {
     notice,

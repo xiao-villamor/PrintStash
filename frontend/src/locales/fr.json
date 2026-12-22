@@ -8768,6 +8768,7 @@
   "storageWrites.unavailable": "L’état des importations est indisponible.",
   "storageWrites.open": "Ouvrir Stockage",
   "storageWrites.uploadRefused": "Non enregistré : le stockage n’a pas pu être vérifié. Un administrateur peut corriger cela dans Paramètres → Stockage.",
+  "storageWrites.rootUnavailable": "Un dossier de stockage est indisponible. Un administrateur peut le vérifier dans Paramètres → Stockage.",
   "workshop.storageUnavailable": "Les chiffres de stockage sont indisponibles.",
   "workshop.freeOf": "{free} libres sur {total}",
   "workshop.freeSpace": "{free} libres",

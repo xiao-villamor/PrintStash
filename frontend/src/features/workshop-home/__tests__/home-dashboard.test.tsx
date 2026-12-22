@@ -1,5 +1,5 @@
 /** Home's arrangement edits: what each gesture does to the draft, and what reaches the account. */
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { HomeLayout, Placement } from "@/lib/api/home";
@@ -368,6 +368,21 @@ describe("blocked uploads", () => {
       "href",
       "/settings?section=storage",
     );
+  });
+
+  it("leave an error with a retry when the state cannot be read any more", async () => {
+    const app = await openHome([CLOCK], {
+      routes: { "GET /api/v1/storage/write-state": json({ state: "restart_pending" }) },
+    });
+    await screen.findByText("Restart PrintStash to allow uploads");
+
+    app.route({ "GET /api/v1/storage/write-state": json({ detail: "unavailable" }, 500) });
+    await act(() => app.client.refetchQueries({ queryKey: ["storage", "write-state"] }));
+    expect(await screen.findByText("Upload status is unavailable.")).toBeVisible();
+
+    app.route({ "GET /api/v1/storage/write-state": json({ state: "ready" }) });
+    await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(screen.queryByText("Upload status is unavailable.")).toBeNull());
   });
 
   it("are announced once when the attention list is on Home", async () => {

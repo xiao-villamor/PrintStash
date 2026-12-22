@@ -41475,7 +41475,7 @@
         "type": "string"
       },
       "StorageWriteStateRead": {
-        "description": "Whether new files are accepted; paths and causes stay with administrators.",
+        "description": "What the storage layer allows; paths and causes stay with administrators.\n\nMaintenance is not part of it: a restore refuses uploads while this is\n``ready``.",
         "properties": {
           "state": {
             "$ref": "#/components/schemas/StorageWriteState"
@@ -81173,7 +81173,7 @@
             "BearerAuth": []
           }
         ],
-        "summary": "Read whether the Vault accepts new files",
+        "summary": "Read whether the storage layer accepts new files",
         "tags": [
           "storage"
         ]

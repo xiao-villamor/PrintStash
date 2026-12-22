@@ -2,9 +2,9 @@
  * What the workshop is doing: the incidents that need a person, most urgent
  * first, then the month's prints. A read that failed never reads as "nothing".
  */
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   AttentionWidget,
   PrinterActivityWidget,
@@ -55,19 +55,21 @@ const quiet: RouteTable = {
 const writes = (state: StorageWriteState) => json({ state });
 
 describe("AttentionWidget", () => {
+  afterEach(() => vi.useRealTimers());
+
   function show(routes: RouteTable) {
     return renderApp(<AttentionWidget />, {
       auth: adminSession({ verified: true }),
       routes: { [FLEET]: fleet([]), [INBOX]: json([]), [WRITES]: writes("ready"), ...routes },
     });
   }
-  function showMember(editable: string[]) {
+  function showMember(editable: string[], state: StorageWriteState = "roots_unconfirmed") {
     return renderApp(<AttentionWidget />, {
       auth: memberSession({ verified: true }),
       routes: {
         [FLEET]: fleet([]),
         [INBOX]: json([]),
-        [WRITES]: writes("roots_unconfirmed"),
+        [WRITES]: writes(state),
         [EDITABLE]: json({ items: editable.map((name) => ({ name })), next_cursor: null }),
       },
     });
@@ -109,7 +111,7 @@ describe("AttentionWidget", () => {
     const notice = await screen.findByRole("link", { name: /New uploads are blocked/ });
     expect(notice).toHaveAttribute("href", "/settings?section=storage");
     expect(notice).toHaveTextContent(
-      "PrintStash cannot confirm that a storage folder belongs to this installation. Open Storage, check the path and choose Review and enroll.",
+      'PrintStash cannot confirm that a storage folder belongs to this installation. Open Storage, check the path and choose "Review and enroll".',
     );
     await waitFor(async () =>
       expect(await links()).toEqual(["/settings?section=storage", "/printers/2"]),
@@ -124,7 +126,7 @@ describe("AttentionWidget", () => {
     },
     {
       state: "blocked",
-      title: "New uploads are blocked",
+      title: "Storage needs attention",
       help: "Open Storage to see why.",
     },
   ] as const)("says what is left to do while storage is $state", async ({ state, title, help }) => {
@@ -146,13 +148,73 @@ describe("AttentionWidget", () => {
     expect(screen.queryByRole("link", { name: /Restart PrintStash/ })).toBeNull();
   });
 
-  it("tells a member who can upload to ask an administrator", async () => {
-    showMember(["Workshop"]);
+  it("clears the notice without a click once PrintStash is back", async () => {
+    vi.useFakeTimers();
+    const wait = (ms: number) => act(async () => vi.advanceTimersByTimeAsync(ms));
+    const app = show({ [WRITES]: writes("restart_pending") });
+    await wait(1);
+    expect(screen.getByRole("link", { name: /Restart PrintStash/ })).toBeVisible();
+
+    app.route({ [WRITES]: json({ detail: "unavailable" }, 500) });
+    await wait(15_000);
+    expect(screen.getByText("Upload status is unavailable.")).toBeVisible();
+
+    app.route({ [WRITES]: writes("ready") });
+    await wait(15_000);
+    expect(screen.getByText("Nothing needs your attention.")).toBeVisible();
+  });
+
+  it("stops asking once storage accepts files", async () => {
+    vi.useFakeTimers();
+    const app = show({});
+    await act(async () => vi.advanceTimersByTimeAsync(1));
+    expect(screen.getByText("Nothing needs your attention.")).toBeVisible();
+
+    await act(async () => vi.advanceTimersByTimeAsync(60_000));
+
+    expect(app.requests().filter(({ url }) => url === "/api/v1/storage/write-state")).toHaveLength(
+      1,
+    );
+  });
+
+  it("asks again after a read that failed while storage was accepting files", async () => {
+    vi.useFakeTimers();
+    const wait = (ms: number) => act(async () => vi.advanceTimersByTimeAsync(ms));
+    const app = show({});
+    await wait(1);
+
+    app.route({ [WRITES]: json({ detail: "unavailable" }, 500) });
+    act(() => void app.client.refetchQueries({ queryKey: ["storage", "write-state"] }));
+    await wait(1);
+    expect(screen.getByText("Upload status is unavailable.")).toBeVisible();
+
+    app.route({ [WRITES]: writes("ready") });
+    await wait(15_000);
+    expect(screen.getByText("Nothing needs your attention.")).toBeVisible();
+  });
+
+  it("waits for the storage answer before calling the workshop quiet", async () => {
+    const answer = Promise.withResolvers<Response>();
+    const app = show({ [WRITES]: () => answer.promise });
+    await waitFor(() => {
+      expect(app.requests()).toHaveLength(3);
+      expect(app.client.isFetching()).toBe(1);
+    });
+    expect(screen.queryByText("Nothing needs your attention.")).toBeNull();
+
+    answer.resolve(json({ state: "ready" }));
+
+    expect(await screen.findByText("Nothing needs your attention.")).toBeVisible();
+  });
+
+  it.each([
+    { state: "roots_unconfirmed", title: "New uploads are blocked" },
+    { state: "blocked", title: "Storage needs attention" },
+  ] as const)("tells a member to ask an administrator while $state", async ({ state, title }) => {
+    showMember(["Workshop"], state);
 
     const row = await screen.findByRole("listitem");
-    expect(row).toHaveTextContent(
-      "New uploads are blockedAn administrator needs to check the storage settings.",
-    );
+    expect(row).toHaveTextContent(`${title}An administrator needs to check the storage settings.`);
     expect(within(row).queryByRole("link")).toBeNull();
   });
 

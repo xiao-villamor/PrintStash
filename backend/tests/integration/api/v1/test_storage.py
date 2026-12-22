@@ -257,6 +257,57 @@ class TestStorageWriteState:
 
         assert self._state(client, auth_headers) == "blocked"
 
+    @pytest.mark.parametrize("folder", ["files", "thumbs"])
+    def test_a_disk_lost_while_running_is_never_offered_for_confirmation(
+        self,
+        client: TestClient,
+        auth_headers: dict[str, str],
+        tmp_path: Path,
+        db_session: Session,
+        folder: str,
+    ) -> None:
+        runtime_config.ensure_storage_identity(db_session)
+        use_local_storage(tmp_path)
+        init_backend()
+        assert self._state(client, auth_headers) == "ready"
+
+        (tmp_path / folder).rename(tmp_path / "unmounted")
+        (tmp_path / folder).mkdir()
+
+        assert self._state(client, auth_headers) == "blocked"
+
+    def test_a_lost_preview_disk_is_reported_although_files_are_still_stored(
+        self,
+        client: TestClient,
+        auth_headers: dict[str, str],
+        tmp_path: Path,
+        db_session: Session,
+    ) -> None:
+        runtime_config.ensure_storage_identity(db_session)
+        use_local_storage(tmp_path)
+        init_backend()
+        (tmp_path / "thumbs" / MARKER).unlink()
+
+        destination = tmp_path / "files" / "new.stl"
+        get_backend().create_bytes(b"x", str(destination))
+
+        assert destination.read_bytes() == b"x"
+        assert self._state(client, auth_headers) == "blocked"
+
+    def test_an_unconfirmed_data_root_is_reported(
+        self,
+        client: TestClient,
+        auth_headers: dict[str, str],
+        tmp_path: Path,
+        db_session: Session,
+    ) -> None:
+        runtime_config.ensure_storage_identity(db_session)
+        use_local_storage(tmp_path)
+        (tmp_path / "files" / MARKER).unlink()
+        init_backend()
+
+        assert self._state(client, auth_headers) == "roots_unconfirmed"
+
     def test_storage_without_safe_writes_is_blocked(
         self,
         client: TestClient,

@@ -107,13 +107,18 @@ export function useWorkshopUploadAccess() {
   };
 }
 
-/** Whether storage takes new files, asked again while Home is open so a restart clears it. */
+/**
+ * Whether storage takes new files. Asked again while Home is open until the
+ * answer is a known `ready`, so a restart clears the notice by itself; after
+ * that only entering or refocusing Home asks.
+ */
 export function useWorkshopStorageWrites(enabled: boolean) {
   const { user } = useAuth();
   return useQuery({
     ...storageWriteStateOptions(user?.id),
     enabled,
-    refetchInterval: 15_000,
+    refetchInterval: ({ state }) =>
+      state.status === "success" && state.data === "ready" ? false : 15_000,
     staleTime: 0,
     refetchOnMount: "always",
   });

@@ -294,13 +294,16 @@ export function StorageConfigCard({
     ["data", cfg?.data_dir],
     ["thumb", cfg?.thumb_dir],
   ];
-  const enrollableRoots = rootCandidates.filter(
+  const markerMissing = rootCandidates.filter(
     ([role, path]) => path && rootBindings[role] === "binding_missing",
   );
+  const blocked = storageHealth?.write_state === "blocked";
+  const enrollableRoots = blocked ? [] : markerMissing;
   const invalidRoots = rootCandidates.filter(
     ([role, path]) =>
       path && ["binding_mismatch", "binding_invalid", "missing"].includes(rootBindings[role] ?? ""),
   );
+  if (blocked) invalidRoots.push(...markerMissing);
 
   const currentProvider = providers.find((provider) => provider.id === providerId);
   const locationFields = currentProvider

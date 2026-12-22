@@ -32,7 +32,11 @@ def list_storage_providers() -> list[StorageProvider]:
 
 
 class StorageWriteStateRead(BaseModel):
-    """Whether new files are accepted; paths and causes stay with administrators."""
+    """What the storage layer allows; paths and causes stay with administrators.
+
+    Maintenance is not part of it: a restore refuses uploads while this is
+    ``ready``.
+    """
 
     state: StorageWriteState
 
@@ -40,7 +44,7 @@ class StorageWriteStateRead(BaseModel):
 @router.get(
     "/write-state",
     dependencies=[Depends(require_user)],
-    summary="Read whether the Vault accepts new files",
+    summary="Read whether the storage layer accepts new files",
 )
 def read_write_state(response: Response) -> StorageWriteStateRead:
     from app.modules.storage.storage_backend.runtime import get_backend

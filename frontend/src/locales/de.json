@@ -8768,6 +8768,7 @@
   "storageWrites.unavailable": "Der Upload-Status ist nicht verfügbar.",
   "storageWrites.open": "Speicher öffnen",
   "storageWrites.uploadRefused": "Nicht gespeichert: Der Speicher konnte nicht verifiziert werden. Ein Administrator kann das unter Einstellungen → Speicher beheben.",
+  "storageWrites.rootUnavailable": "Ein Speicherordner ist nicht verfügbar. Ein Administrator kann ihn unter Einstellungen → Speicher prüfen.",
   "workshop.storageUnavailable": "Die Speicherzahlen sind nicht verfügbar.",
   "workshop.freeOf": "{free} von {total} frei",
   "workshop.freeSpace": "{free} frei",
