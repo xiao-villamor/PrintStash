@@ -42,7 +42,8 @@ class TestTelemetryArchive:
             '"state":"printing","print_job_id":73,"nozzle_c":210.5,"bed_c":60.0,'
             '"chamber_c":null,"progress":25.0,"fan":0.0,"speed":100.0}\n'
         )
-        validate_ledger(archive, 1)
+        with archive.open("rb") as rows:
+            validate_ledger(rows, 1)
 
         restore_ledger(archive)
 
@@ -132,5 +133,8 @@ class TestTelemetryArchive:
             case "count":
                 count = 2
 
-        with pytest.raises(RuntimeError, match="backup_telemetry_invalid"):
-            validate_ledger(archive, count)
+        with (
+            archive.open("rb") as rows,
+            pytest.raises(RuntimeError, match="backup_telemetry_invalid"),
+        ):
+            validate_ledger(rows, count)

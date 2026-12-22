@@ -6,7 +6,7 @@ from collections.abc import Iterator, Sequence
 from dataclasses import astuple, dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import TypeAlias
+from typing import Protocol, TypeAlias
 
 from pydantic import TypeAdapter
 
@@ -76,29 +76,39 @@ def export_ledger(path: Path) -> dict[str, int | str] | None:
         return _write_rows(path, iter(lambda: cursor.fetchmany(_BATCH), []))
 
 
+class LedgerLines(Protocol):
+    """Anything a ledger can be read from, one bounded line at a time."""
+
+    def readline(self, size: int, /) -> bytes: ...
+
+
 def read_ledger_batches(path: Path) -> Iterator[list[LedgerRow]]:
+    with path.open("rb") as file:
+        yield from _ledger_batches(file)
+
+
+def _ledger_batches(source: LedgerLines) -> Iterator[list[LedgerRow]]:
     batch: list[LedgerRow] = []
     previous: tuple[int, datetime] | None = None
-    with path.open("rb") as file:
-        while line := file.readline(8192):
-            if not line.endswith(b"\n"):
-                raise RuntimeError("backup_telemetry_invalid")
-            record = _R_SQL.validate_json(line)
-            key = (record.printer_id, ensure_utc(record.sampled_at))
-            if record.printer_id < 1 or (previous is not None and key <= previous):
-                raise RuntimeError("backup_telemetry_invalid")
-            previous = key
-            batch.append(record)
-            if len(batch) == _BATCH:
-                yield batch
-                batch = []
-        if batch:
+    while line := source.readline(8192):
+        if not line.endswith(b"\n"):
+            raise RuntimeError("backup_telemetry_invalid")
+        record = _R_SQL.validate_json(line)
+        key = (record.printer_id, ensure_utc(record.sampled_at))
+        if record.printer_id < 1 or (previous is not None and key <= previous):
+            raise RuntimeError("backup_telemetry_invalid")
+        previous = key
+        batch.append(record)
+        if len(batch) == _BATCH:
             yield batch
+            batch = []
+    if batch:
+        yield batch
 
 
-def validate_ledger(path: Path, count: int) -> None:
+def validate_ledger(source: LedgerLines, count: int) -> None:
     try:
-        actual = sum(len(batch) for batch in read_ledger_batches(path))
+        actual = sum(len(batch) for batch in _ledger_batches(source))
     except ValueError as exc:
         raise RuntimeError("backup_telemetry_invalid") from exc
     if actual != count:

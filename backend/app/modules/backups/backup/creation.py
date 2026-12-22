@@ -178,6 +178,10 @@ def _create_selected_backup(
             "namespaces": manifest_namespaces,
             "file_count": len(file_entries),
             "total_size_bytes": total_size,
+            "database": {
+                "size": db_snapshot.stat().st_size,
+                "sha256": _archive_format_module._sha256_path(db_snapshot),
+            },
             "files": file_entries,
         }
         if ledger is not None:

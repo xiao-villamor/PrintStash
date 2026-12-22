@@ -24,8 +24,8 @@ def _stage_restore_archive(
     database_path = staging_dir / "db.sqlite3"
     staged_blobs: list[_contracts_module._StagedBlob] = []
     with tarfile.open(archive_path, mode="r:gz") as tar:
-        _, manifest_entries, telemetry = _archive_format_module._read_restore_archive(
-            tar
+        manifest, manifest_entries, telemetry = (
+            _archive_format_module._read_restore_archive(tar)
         )
         members = tar.getmembers()
         arc_to_key = _archive_format_module._restore_key_map(tar)
@@ -38,6 +38,12 @@ def _stage_restore_archive(
             raise RuntimeError("backup_member_missing:db.sqlite3")
         with database_path.open("wb") as destination:
             shutil.copyfileobj(db_member, destination)
+        database = _archive_format_module._database_evidence(manifest)
+        if (
+            database is not None
+            and _archive_format_module._sha256_path(database_path) != database.sha256
+        ):
+            raise RuntimeError("backup_member_hash_mismatch")
         _snapshot_module._validate_sqlite_snapshot(database_path)
 
         if telemetry is not None:
@@ -50,7 +56,8 @@ def _stage_restore_archive(
                 shutil.copyfileobj(source, target)
             if _archive_format_module._sha256_path(ledger) != metadata["sha256"]:
                 raise RuntimeError("backup_telemetry_invalid")
-            validate_ledger(ledger, metadata["rows"])
+            with ledger.open("rb") as rows:
+                validate_ledger(rows, metadata["rows"])
 
         for member in members:
             if not member.name.startswith("files/") or member.name == "files/":

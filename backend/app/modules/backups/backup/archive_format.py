@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
 from pathlib import Path, PurePosixPath
-from typing import Any, BinaryIO
+from typing import IO, Any, BinaryIO
 
 import app.modules.backups.backup.contracts as _contracts_module
 from app.core.logging import get_logger
@@ -46,6 +46,14 @@ class _ManifestDefect:
 
     member: str
     refusal: _RestoreRefusal = _RestoreRefusal.MANIFEST
+
+
+@dataclass(frozen=True)
+class _MemberEvidence:
+    """The size and digest a manifest declares for one member."""
+
+    size: int
+    sha256: str
 
 
 @dataclass(frozen=True)
@@ -178,6 +186,21 @@ def _has_member(tar: tarfile.TarFile, name: str) -> bool:
         return False
 
 
+def _database_evidence(manifest: dict) -> _MemberEvidence | None:
+    """What the manifest declares about its database, when it declares it well.
+
+    Archives written before the declaration existed have none. A malformed one
+    is a manifest defect, which ``_manifest_structure`` reports.
+    """
+    declared = manifest.get("database")
+    if not isinstance(declared, dict):
+        return None
+    size, sha256 = declared.get("size"), declared.get("sha256")
+    if type(size) is not int or size < 0 or not _is_sha256(sha256):
+        return None
+    return _MemberEvidence(size=size, sha256=str(sha256))
+
+
 def _restore_key_map(tar: tarfile.TarFile) -> dict[str, str]:
     """Return the arcname → original storage key map from the archive manifest.
 
@@ -232,6 +255,9 @@ def _restore_prerequisites(
     counts = Counter(member.name for member in members)
     if counts["db.sqlite3"] != 1 or not archive.getmember("db.sqlite3").isfile():
         raise RuntimeError(_RestoreRefusal.MANIFEST.value)
+    database = _database_evidence(manifest)
+    if database is not None and archive.getmember("db.sqlite3").size != database.size:
+        raise RuntimeError("backup_member_size_mismatch")
     if str(manifest["version"]) in _EVIDENCE_VERSIONS and (
         _undeclared_members(members, entries)
         or any(counts[name] != 1 for name in entries)
@@ -309,6 +335,8 @@ def _manifest_structure(manifest: dict) -> _ManifestStructure:
         or any(not isinstance(value, str) for value in manifest["namespaces"])
     ):
         defects.append(_ManifestDefect("manifest.json"))
+    if "database" in manifest and _database_evidence(manifest) is None:
+        defects.append(_ManifestDefect("db.sqlite3"))
     declared = manifest.get("files")
     if not isinstance(declared, list):
         defects.append(_ManifestDefect("files"))
@@ -458,7 +486,30 @@ def _telemetry_member(tar: tarfile.TarFile, manifest: dict):
     return members[0], metadata
 
 
+class _DigestedLines:
+    """A member read line by line while its digest accumulates.
+
+    Rewinding a compressed archive decompresses it again from its start, so the
+    rows and the digest come from one pass.
+    """
+
+    def __init__(self, stream: IO[bytes]) -> None:
+        self._stream = stream
+        self._digest = hashlib.sha256()
+
+    def readline(self, size: int, /) -> bytes:
+        line = self._stream.readline(size)
+        self._digest.update(line)
+        return line
+
+    def hexdigest(self) -> str:
+        return self._digest.hexdigest()
+
+
 def _verify_telemetry_member(tar: tarfile.TarFile, manifest: dict) -> None:
+    """Refuse a ledger restore could not install: its bytes, rows or count."""
+    from app.modules.analytics.telemetry_archive import validate_ledger
+
     declared = _telemetry_member(tar, manifest)
     if declared is None:
         return
@@ -466,9 +517,8 @@ def _verify_telemetry_member(tar: tarfile.TarFile, manifest: dict) -> None:
     stream = tar.extractfile(member)
     if stream is None:
         raise RuntimeError("backup_telemetry_invalid")
-    digest = hashlib.sha256()
     with stream:
-        while chunk := stream.read(1024 * 1024):
-            digest.update(chunk)
-    if digest.hexdigest() != metadata["sha256"]:
+        lines = _DigestedLines(stream)
+        validate_ledger(lines, metadata["rows"])
+    if lines.hexdigest() != metadata["sha256"]:
         raise RuntimeError("backup_telemetry_invalid")

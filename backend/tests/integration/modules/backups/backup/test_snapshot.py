@@ -1,5 +1,15 @@
-"""PostgreSQL uses the existing portable archive and restore marker contract."""
+"""Snapshots leave nothing behind, and PostgreSQL uses the same portable archive.
 
+A database in WAL mode grows two companion files while a connection is open. A
+validation that waited for garbage collection to close its connection left them
+in the temporary directory after every verification.
+"""
+
+import gc
+import sqlite3
+from collections.abc import Iterator
+from contextlib import closing
+from pathlib import Path
 from uuid import uuid4
 
 import pytest
@@ -25,7 +35,59 @@ from tests.factories import (
     build_passage_vector,
 )
 
-pytestmark = pytest.mark.postgres
+
+def _wal_database(path: Path) -> Path:
+    with closing(sqlite3.connect(path)) as connection, connection:
+        connection.execute("PRAGMA journal_mode=WAL")
+        connection.execute("CREATE TABLE vault (note TEXT)")
+        connection.executemany("INSERT INTO vault VALUES (?)", [("x" * 500,)] * 200)
+    return path
+
+
+@pytest.fixture
+def without_garbage_collection() -> Iterator[None]:
+    gc.disable()
+    yield
+    gc.enable()
+
+
+@pytest.mark.usefixtures("without_garbage_collection")
+class TestSnapshotValidation:
+    def test_successive_validations_leave_no_companion_files(self, tmp_path: Path):
+        for index in range(3):
+            snapshot._validate_sqlite_snapshot(_wal_database(tmp_path / f"{index}.db"))
+
+        assert sorted(path.name for path in tmp_path.iterdir()) == [
+            "0.db",
+            "1.db",
+            "2.db",
+        ]
+
+    def test_a_damaged_database_leaves_no_companion_files(self, tmp_path: Path):
+        database = _wal_database(tmp_path / "damaged.db")
+        content = bytearray(database.read_bytes())
+        content[4096 * 3 : 4096 * 6] = bytes(4096 * 3)
+        database.write_bytes(content)
+
+        with pytest.raises((sqlite3.DatabaseError, RuntimeError)):
+            snapshot._validate_sqlite_snapshot(database)
+
+        assert [path.name for path in tmp_path.iterdir()] == ["damaged.db"]
+
+    def test_another_open_database_keeps_its_companion_files(self, tmp_path: Path):
+        live = _wal_database(tmp_path / "live.db")
+        with closing(sqlite3.connect(live)) as connection, connection:
+            connection.execute("INSERT INTO vault VALUES ('pending')")
+            connection.commit()
+
+            snapshot._validate_sqlite_snapshot(_wal_database(tmp_path / "copy.db"))
+
+            assert {path.name for path in tmp_path.iterdir()} == {
+                "copy.db",
+                "live.db",
+                "live.db-shm",
+                "live.db-wal",
+            }
 
 
 @pytest.fixture
@@ -53,6 +115,7 @@ def postgres_backup(backup_env, monkeypatch):
         base.dispose()
 
 
+@pytest.mark.postgres
 class TestPostgresSnapshot:
     def test_restores_native_floats_from_portable_backup(self, postgres_backup):
         engine = postgres_backup

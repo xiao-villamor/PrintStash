@@ -8,7 +8,7 @@ import os
 import sqlite3
 import tarfile
 import tempfile
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from pathlib import Path
 from typing import Iterator
 
@@ -78,7 +78,7 @@ def _database_snapshot_size() -> int:
 
 
 def _validate_sqlite_snapshot(path: Path) -> None:
-    with sqlite3.connect(path) as connection:
+    with closing(sqlite3.connect(path)) as connection:
         result = connection.execute("PRAGMA integrity_check").fetchone()
     if result != ("ok",):
         raise RuntimeError("sqlite_snapshot_integrity_check_failed")
@@ -119,8 +119,8 @@ def _sqlite_snapshot_file() -> Iterator[Path]:
             yield snapshot_path
             return
         with (
-            sqlite3.connect(db_path, timeout=30) as source,
-            sqlite3.connect(snapshot_path, timeout=30) as destination,
+            closing(sqlite3.connect(db_path, timeout=30)) as source,
+            closing(sqlite3.connect(snapshot_path, timeout=30)) as destination,
         ):
             source.execute("PRAGMA query_only=ON")
             source.backup(destination)
@@ -270,6 +270,14 @@ def _validate_created_archive_payload(archive_path: Path) -> None:
         from app.modules.backups.backup.archive_format import _verify_telemetry_member
 
         _verify_telemetry_member(archive, manifest)
+        database = _archive_format_module._database_evidence(manifest)
+        archived = archive.extractfile("db.sqlite3")
+        if (
+            database is None
+            or archived is None
+            or _archive_format_module._sha256_stream(archived) != database.sha256
+        ):
+            raise RuntimeError("backup_database_changed")
         entries = manifest.get("files")
         if not isinstance(entries, list):
             raise RuntimeError("backup_manifest_invalid")
@@ -336,8 +344,8 @@ def _restore_database_from_path(source_path: Path) -> None:
                 source.dispose()
             return
         with (
-            sqlite3.connect(source_path, timeout=30) as source,
-            sqlite3.connect(db_path, timeout=30) as destination,
+            closing(sqlite3.connect(source_path, timeout=30)) as source,
+            closing(sqlite3.connect(db_path, timeout=30)) as destination,
         ):
             source.execute("PRAGMA query_only=ON")
             source.backup(destination)

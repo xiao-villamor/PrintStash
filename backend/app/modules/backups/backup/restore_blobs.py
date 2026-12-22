@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import secrets
 import sqlite3
+from contextlib import closing
 from pathlib import Path
 
 import app.modules.backups.backup.archive_format as _archive_format_module
@@ -68,7 +69,7 @@ def _sync_restored_ownership(
     cache_ownership: OwnedStorageObject | None = None,
 ) -> None:
     """Replace archived fingerprints with proof from this restore operation."""
-    with sqlite3.connect(database_path) as connection:
+    with closing(sqlite3.connect(database_path)) as connection, connection:
         for item in applied:
             receipt = item.receipt
             current_provider_ref = provider_ref_for_backend(
@@ -228,7 +229,7 @@ def _sync_restored_storage_identity(database_path: Path) -> None:
     identity = str(getattr(settings, "storage_identity", "") or "").strip()
     if not identity:
         return
-    with sqlite3.connect(database_path) as connection:
+    with closing(sqlite3.connect(database_path)) as connection, connection:
         columns = {
             str(row[1])
             for row in connection.execute("PRAGMA table_info(system_config)")

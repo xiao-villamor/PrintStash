@@ -7,6 +7,7 @@ unreadable disk reported as damage, costs them the backup they needed.
 
 from __future__ import annotations
 
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -179,6 +180,18 @@ class TestVerifyBackup:
     def test_a_missing_backup_is_not_reported_as_unavailable(self, backup_env) -> None:
         with pytest.raises(FileNotFoundError):
             verify_backup("absent")
+
+    def test_successive_verifications_leave_no_temporary_files(
+        self, stored, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        scratch = tmp_path / "scratch"
+        scratch.mkdir()
+        monkeypatch.setattr(tempfile, "tempdir", str(scratch))
+
+        for _attempt in range(3):
+            assert verify_backup(stored.id).valid is True
+
+        assert list(scratch.iterdir()) == []
 
 
 class TestVerifyBackupOwnership:
