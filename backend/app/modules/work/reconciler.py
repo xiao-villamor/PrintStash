@@ -1160,6 +1160,27 @@ def sweep_lost_passes(
     return cancelled
 
 
+def release_lost_claims(*, live: frozenset[str]) -> int:
+    """Free the sources whose pass died with its executor.
+
+    Only its holder releases a claim. Left to expire, a dead one turns away the
+    startup pass that would rerun the interrupted work, and nothing asks again
+    until a later tick.
+    """
+    with get_session_factory().scoped_session() as session:
+        released = affected(
+            session,
+            update(ReconcileCursor)
+            .where(
+                col(ReconcileCursor.holder).is_not(None),
+                col(ReconcileCursor.holder).not_in(live | {executors.executor_id()}),
+            )
+            .values(holder=None, holder_expires_at=None),
+        )
+        session.commit()
+    return released
+
+
 def sweep_lost_terminal_attempts(
     *, now: datetime | None = None, snapshot: EngineSnapshot | None = None
 ) -> int:
@@ -1245,12 +1266,13 @@ def sweep_lost_terminal_attempts(
 
 
 def sweep_lost_work(*, now: datetime | None = None) -> tuple[int, int]:
-    """Both lost-work sweeps over one read of the engine and the executors.
+    """Every lost-work sweep over one read of the engine and the executors.
 
     Returns how many passes and how many settled Jobs' executions were
     cancelled.
     """
     snapshot = engine_snapshot(now=now)
+    release_lost_claims(live=snapshot.live)
     passes = sweep_lost_passes(now=now, snapshot=snapshot)
     if passes:
         logger.warning("cancelled %d reconcile pass(es) of a lost executor", passes)
@@ -1291,6 +1313,7 @@ __all__ = [
     "Verdict",
     "decide",
     "execute_pass",
+    "release_lost_claims",
     "run_pass",
     "sweep_foreign_versions",
     "sweep_lost_passes",

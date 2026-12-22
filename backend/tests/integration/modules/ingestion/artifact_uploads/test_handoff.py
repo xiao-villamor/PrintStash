@@ -29,12 +29,16 @@ from app.db.models import (
     Job,
     JobKind,
     JobState,
+    Model,
     StagingLease,
     User,
 )
 from app.db.session import get_session_factory
 from app.modules.ingestion import staging_leases
 from app.modules.ingestion.artifact_uploads import handoff
+from app.modules.ingestion.ingestion import resolve_or_create_model
+from app.modules.storage.storage_backend.runtime import get_backend
+from app.modules.storage.storage_ownership import prepare_file
 from app.modules.work import service as work_service
 from app.modules.work.contracts import JobOutcome
 from app.modules.work.jobs import jobs
@@ -94,6 +98,35 @@ def _verified(
         )
         session.commit()
     return row, job.id
+
+
+def _stored(session: Session) -> list[File]:
+    digest = hashlib.sha256(STL).hexdigest()
+    return list(session.exec(select(File).where(File.sha256 == digest)))
+
+
+def _killed_before_its_row(session: Session, job_id: str) -> Path:
+    """Leave what a process killed between moving the bytes and the File row leaves."""
+    lease = staging_leases.job_leases(session, job_id)[0]
+    staged, digest = Path(lease.path), lease.sha256
+    model, _created = resolve_or_create_model(
+        session, dedup_hash=digest, model_name="Interrupted"
+    )
+    backend = get_backend()
+    key = backend.blob_key(model.slug, 1, "interrupted.stl")
+    session.commit()
+    prepare_file(
+        session,
+        backend,
+        key,
+        staged,
+        object_kind="artifact",
+        sha256=digest,
+        move=True,
+    )
+    session.commit()
+    assert not staged.exists()
+    return Path(key)
 
 
 def _settled(session: Session, make_job: MakeJob, owner: User) -> ArtifactUploadSession:
@@ -286,6 +319,57 @@ class TestRunVerifiedUploadIngestion:
         status = jobs.get(job_id)
         assert status is not None
         assert (status.state, status.error) == ("failed", "staging_expired")
+
+    def test_finishes_an_upload_killed_after_its_bytes_moved(
+        self,
+        db_session: Session,
+        make_job: MakeJob,
+        owner: User,
+        work_engine: InlineJobEngine,
+    ) -> None:
+        _upload, job_id = _verified(db_session, make_job, owner)
+        _killed_before_its_row(db_session, job_id)
+
+        _run(work_engine, db_session)
+
+        models = db_session.exec(select(Model).where(Model.name == "Interrupted")).all()
+        artifact = _stored(db_session)[0]
+        assert [model.id for model in models] == [artifact.model_id]
+        assert Path(artifact.path).read_bytes() == STL
+
+    def test_releases_the_staged_bytes_it_brought_back(
+        self,
+        db_session: Session,
+        make_job: MakeJob,
+        owner: User,
+        work_engine: InlineJobEngine,
+    ) -> None:
+        _upload, job_id = _verified(db_session, make_job, owner)
+        staged = Path(staging_leases.job_leases(db_session, job_id)[0].path)
+        _killed_before_its_row(db_session, job_id)
+
+        _run(work_engine, db_session)
+
+        assert staging_leases.job_leases(db_session, job_id) == []
+        assert not staged.exists()
+
+    def test_refuses_moved_bytes_that_are_not_the_uploaded_ones(
+        self,
+        db_session: Session,
+        make_job: MakeJob,
+        owner: User,
+        work_engine: InlineJobEngine,
+    ) -> None:
+        _upload, job_id = _verified(db_session, make_job, owner)
+        moved = _killed_before_its_row(db_session, job_id)
+        moved.write_bytes(b"x" * len(STL))
+
+        _run(work_engine, db_session)
+
+        status = jobs.get(job_id)
+        assert status is not None
+        assert (status.state, status.error) == ("failed", "staging_expired")
+        assert _stored(db_session) == []
 
     def test_ignores_a_session_that_no_longer_owns_ingestion(
         self, db_session: Session, make_job: MakeJob, owner: User

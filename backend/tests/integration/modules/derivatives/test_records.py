@@ -30,12 +30,14 @@ from app.db.models import (
 )
 from app.modules.derivatives import records
 from app.modules.derivatives.kinds import (
+    GROUPS,
     THREE_MF_VIEWER_STL_RECIPE,
     group,
     recipes_for,
     subject_key,
 )
 from app.modules.derivatives.source import DerivativeSource
+from app.modules.work.contracts import JobExecution
 from tests.factories import build_derivative
 
 
@@ -246,6 +248,45 @@ class TestBegin:
             None,
             None,
         )
+
+
+class TestBeginGroup:
+    @pytest.mark.parametrize("producer", GROUPS, ids=lambda g: g.definition.value)
+    def test_a_rerun_claims_what_a_dead_execution_left_running(
+        self, db_session: Session, mesh, make_derivative, make_job, producer
+    ) -> None:
+        recipes = producer.recipes_for(mesh.file_type)
+        for kind, recipe in recipes.items():
+            make_derivative(
+                mesh, kind, state=DerivativeState.RUNNING, recipe_version=recipe
+            )
+        job = make_job(kind=producer.definition, subject=f"file/{mesh.id}", attempts=2)
+
+        attempts = records.begin_group(
+            db_session,
+            mesh,
+            producer.definition,
+            now=utcnow(),
+            execution=JobExecution(job.id, job.attempts, job.execution_epoch),
+        )
+
+        assert attempts.keys() == recipes.keys()
+
+    def test_a_repair_outside_a_job_leaves_running_outputs_to_their_job(
+        self, db_session: Session, mesh, make_derivative
+    ) -> None:
+        for kind in recipes_for(mesh):
+            make_derivative(mesh, kind, state=DerivativeState.RUNNING)
+
+        attempts = records.begin_group(
+            db_session,
+            mesh,
+            JobKind.DERIVATIVES_MESH,
+            now=utcnow(),
+            execution=None,
+        )
+
+        assert attempts == {}
 
 
 class TestOutcomes:

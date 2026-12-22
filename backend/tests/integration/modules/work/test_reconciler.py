@@ -30,6 +30,7 @@ from app.db.models import (
     WorkPriority,
 )
 from app.modules.work import catalog as catalog_module
+from app.modules.work import executors
 from app.modules.work import reconciler as reconciler_module
 from app.modules.work.catalog import WorkCatalog, default_lanes
 from app.modules.work.contracts import (
@@ -1005,6 +1006,54 @@ class TestSweepLostPasses:
 
         assert sweep_lost_passes() == 0
         assert execution.status is EngineStatus.RUNNING
+
+
+def _claimed_by(session: Session, holder: str) -> None:
+    """A pass over ``SOURCED`` that ``holder`` began and did not release."""
+    session.add(
+        ReconcileCursor(
+            source=SOURCED,
+            holder=holder,
+            holder_expires_at=utcnow() + timedelta(minutes=2),
+        )
+    )
+    session.commit()
+
+
+class TestSweepLostClaims:
+    """A process killed inside a pass leaves its claim on that source.
+
+    Only the holder releases a claim, so until it expired every pass of the next
+    process gave way to a dead one, and the interrupted work waited for a later tick.
+    """
+
+    def test_a_pass_runs_after_its_dead_holder_is_swept(
+        self, db_session: Session, engine: InlineJobEngine, make_job, make_work_executor
+    ) -> None:
+        dead = make_work_executor("dead-executor", stale=True)
+        make_job(kind=SOURCED)
+        _claimed_by(db_session, dead.executor_id)
+
+        reconciler_module.sweep_lost_work()
+
+        assert run_pass(SOURCED).submitted == 1
+
+    @pytest.mark.parametrize("holder", ["live-executor", "own"])
+    def test_a_live_holder_keeps_its_claim(
+        self,
+        db_session: Session,
+        engine: InlineJobEngine,
+        make_job,
+        make_work_executor,
+        holder: str,
+    ) -> None:
+        make_work_executor("live-executor")
+        make_job(kind=SOURCED)
+        _claimed_by(db_session, executors.executor_id() if holder == "own" else holder)
+
+        reconciler_module.sweep_lost_work()
+
+        assert run_pass(SOURCED).submitted == 0
 
 
 def _stranded_job(

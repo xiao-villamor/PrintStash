@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import threading
 import uuid
+from contextlib import nullcontext
 from dataclasses import dataclass, replace
 from datetime import datetime
 from functools import lru_cache, wraps
@@ -58,6 +59,7 @@ from app.db.scopes import live
 from app.db.session import SessionFactory, get_session_factory
 from app.db.text_bounds import column_length, fits
 from app.modules.identity import rbac
+from app.modules.ingestion.unused_models import withdrawn_on_failure
 from app.modules.library import taxonomy
 from app.modules.library.volume_metadata import apply_volume, incoming_volume
 from app.modules.storage import storage
@@ -1354,50 +1356,58 @@ def commit_staged_artifact(
             collection=collection,
         )
         assert model.id is not None
-        _apply_taxonomy(session, model, collection, artifact.tags)
-        dest = resolve_write_target(
-            session,
-            model=model,
-            original_filename=artifact.original_filename,
-            collection=artifact.collection,
-            target_library_id=artifact.target_library_id,
-        )
-        _fault_injection_checkpoint("before_commit", ingestion_key)
-        file_row = persist_artifact(
-            session,
-            ArtifactCommand(
+        model_id = model.id
+        with (
+            withdrawn_on_failure(
+                session, session_factory, model, keep_on=ArtifactCommitUncertain
+            )
+            if created
+            else nullcontext()
+        ):
+            _apply_taxonomy(session, model, collection, artifact.tags)
+            dest = resolve_write_target(
+                session,
                 model=model,
-                staged_path=artifact.staged_path,
                 original_filename=artifact.original_filename,
-                file_type=artifact.file_type,
-                blob_hash=blob_hash,
-                destination=dest.destination(),
-                revision=Revision(
-                    label=artifact.revision_label,
-                    status=artifact.revision_status,
-                    notes=artifact.revision_notes,
-                    is_recommended=artifact.is_recommended,
-                    auto_recommend_first_gcode=artifact.auto_recommend_first_gcode,
+                collection=artifact.collection,
+                target_library_id=artifact.target_library_id,
+            )
+            _fault_injection_checkpoint("before_commit", ingestion_key)
+            file_row = persist_artifact(
+                session,
+                ArtifactCommand(
+                    model=model,
+                    staged_path=artifact.staged_path,
+                    original_filename=artifact.original_filename,
+                    file_type=artifact.file_type,
+                    blob_hash=blob_hash,
+                    destination=dest.destination(),
+                    revision=Revision(
+                        label=artifact.revision_label,
+                        status=artifact.revision_status,
+                        notes=artifact.revision_notes,
+                        is_recommended=artifact.is_recommended,
+                        auto_recommend_first_gcode=artifact.auto_recommend_first_gcode,
+                    ),
+                    meta={
+                        "native_context_json": json.dumps(
+                            artifact.native_context,
+                            sort_keys=True,
+                            separators=(",", ":"),
+                        )
+                    }
+                    if artifact.native_context is not None
+                    else None,
+                    ingestion_key=ingestion_key,
+                    provenance_context=provenance_context,
+                    staged_origin=artifact.staged_origin,
+                    batch_commit=batch_commit,
+                    on_reserved=artifact.on_reserved,
                 ),
-                meta={
-                    "native_context_json": json.dumps(
-                        artifact.native_context,
-                        sort_keys=True,
-                        separators=(",", ":"),
-                    )
-                }
-                if artifact.native_context is not None
-                else None,
-                ingestion_key=ingestion_key,
-                provenance_context=provenance_context,
-                staged_origin=artifact.staged_origin,
-                batch_commit=batch_commit,
-                on_reserved=artifact.on_reserved,
-            ),
-            session_factory=session_factory,
-        )
+                session_factory=session_factory,
+            )
         assert file_row.id is not None
-        model_id, file_id = model.id, file_row.id
+        file_id = file_row.id
     _fault_injection_checkpoint("after_commit", ingestion_key)
     verify_durable_artifact(session_factory, model_id=model_id, file_id=file_id)
     return CommitOutcome(
