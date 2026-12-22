@@ -1,6 +1,6 @@
 """Reject files over 1,500 lines and functions over 150 that a change adds or grows.
 
-    python scripts/check_sizes.py --base origin/main
+    python scripts/check_sizes.py --base "$(git merge-base origin/main HEAD)"
     python scripts/check_sizes.py --list
 
 The second form prints everything over a limit today. No list is tracked: the
@@ -8,8 +8,10 @@ base commit is the list, so shortening code needs no bookkeeping, two changes
 never edit the same record, and the lower size becomes the new ceiling once it
 is merged.
 
-A long function or file may move or be renamed. It then takes the place of one
-at least as long that the same change removes. Tests are out of scope, as are
+What is already over its limit may grow by 10 lines per change, so a small fix
+needs no refactor. Successive changes can add up. Crossing a limit gets no
+allowance. A long function or file may move or be renamed: it takes the place of
+one the same change removes, with the same allowance. Tests are out of scope, as are
 the generated and vendored files that check_comments.py excludes.
 """
 
@@ -27,6 +29,7 @@ LANGUAGES = {"python", "typescript", "tsx", "javascript"}
 TEST = re.compile(r"/(?:__tests__|test-support)/|\.(?:test|spec)\.\w+$")
 FILE_LIMIT = 1500
 FUNCTION_LIMIT = 150
+ALLOWANCE = 10
 FUNCTIONS = {
     "function_definition",
     "function_declaration",
@@ -45,8 +48,8 @@ BINDINGS = {
     "assignment_expression": "left",
 }
 ADVICE = {
-    "file": "Move a responsibility to its own module before adding here.",
-    "function": "Extract a step with its own name before adding here.",
+    "file": "Move a responsibility to its own module before adding more.",
+    "function": "Extract a step with its own name before adding more.",
 }
 
 
@@ -109,18 +112,23 @@ def measure(ref, paths):
     return {"file": files, "function": routines}, places
 
 
+def ceiling(earlier, limit):
+    """The most lines something of an earlier size may reach in one change."""
+    return earlier + ALLOWANCE if earlier > limit else limit
+
+
 def growth(before, after, limit):
-    """Yield (key, size, earlier size) for each entry the change makes worse."""
+    """Yield (key, size, earlier size, most allowed) for each entry over its ceiling."""
     freed = sorted(
         size for key, size in before.items() if size > limit and key not in after
     )
     for key, size in sorted(after.items(), key=lambda item: -item[1]):
-        if size <= max(limit, before.get(key, 0)):
-            continue
-        if key not in before and freed and freed[-1] >= size:
+        moved = key not in before and freed
+        allowed = ceiling(freed[-1] if moved else before.get(key, 0), limit)
+        if size > allowed:
+            yield key, size, before.get(key), allowed
+        elif moved and size > limit:
             freed.pop()
-            continue
-        yield key, size, before.get(key)
 
 
 def tracked(ref):
@@ -139,11 +147,11 @@ def check(base, head):
     after, places = measure(head, sorted(changed & tracked(head)))
     failed = False
     for kind, limit in (("file", FILE_LIMIT), ("function", FUNCTION_LIMIT)):
-        for key, size, earlier in growth(before[kind], after[kind], limit):
+        for key, size, earlier, allowed in growth(before[kind], after[kind], limit):
             failed = True
             origin = f"was {earlier}" if earlier else "new"
             print(
-                f"{places[key]}: {kind} of {size} lines, {origin}, limit {limit}. "
+                f"{places[key]}: {kind} of {size} lines, {origin}, may reach {allowed}. "
                 f"{ADVICE[kind]}"
             )
     return int(failed)
@@ -172,4 +180,7 @@ if __name__ == "__main__":
     try:
         sys.exit(inventory(args.head) if args.list else check(args.base, args.head))
     except subprocess.CalledProcessError:
-        sys.exit(2)
+        cli.error(
+            "Git could not read the commits to compare. Fetch them: "
+            "`git fetch origin main` locally, `fetch-depth: 2` in a CI checkout."
+        )

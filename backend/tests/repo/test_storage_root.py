@@ -18,6 +18,11 @@ HOLD_ROOT = (
     "print(private_storage_root(Path(sys.argv[1])), flush=True)\n"
     "input()\n"
 )
+REPORT_ROOT = (
+    "import os\n"
+    "import tests.conftest\n"
+    "print(os.environ['VAULT_DATA_ROOT'], flush=True)\n"
+)
 
 
 def _start_run(shared: Path) -> subprocess.Popen[str]:
@@ -46,6 +51,28 @@ class TestPrivateStorageRoot:
         assert roots[0] != roots[1]
         assert held == set(roots)
         assert list(shared.iterdir()) == []
+
+    def test_a_run_without_xdist_gets_one(self) -> None:
+        """The gate runs under xdist, so only a separate process takes this path."""
+        environment = {
+            name: value
+            for name, value in os.environ.items()
+            if not name.startswith("PYTEST_")
+        }
+
+        result = subprocess.run(
+            [sys.executable, "-c", REPORT_ROOT],
+            cwd=BACKEND_DIR,
+            env=environment,
+            capture_output=True,
+            text=True,
+            timeout=120,
+            check=True,
+        )
+
+        root = Path(result.stdout.splitlines()[-1])
+        assert root.parent == BACKEND_DIR / "tests/_data"
+        assert root.name.startswith("serial-")
 
     def test_the_suite_runs_below_the_shared_directory(self) -> None:
         root = Path(os.environ["VAULT_DATA_ROOT"])

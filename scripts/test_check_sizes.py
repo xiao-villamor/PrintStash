@@ -1,5 +1,7 @@
 """A change cannot add or grow an oversized file or function unnoticed."""
 
+import contextlib
+import io
 import subprocess
 import sys
 import tempfile
@@ -72,58 +74,73 @@ class GitSnapshots(unittest.TestCase):
         )
 
     def compare(self, before, after):
-        return self.run_script("--base", self.tree(before), "--head", self.tree(after))
+        trees = self.tree(before), self.tree(after)
+        output = io.StringIO()
+        with contextlib.chdir(self.root), contextlib.redirect_stdout(output):
+            return lint.check(*trees), output.getvalue()
 
     def test_rejects_growth(self):
         for before, after, message in [
-            ({}, {APP: lines(1501)}, f"{APP}: file of 1501 lines, new"),
+            ({}, {APP: lines(1501)}, f"{APP}: file of 1501 lines, new, may reach 1500"),
             (
                 {APP: lines(1499)},
                 {APP: lines(1507)},
-                f"{APP}: file of 1507 lines, was 1499",
+                f"{APP}: file of 1507 lines, was 1499, may reach 1500",
+            ),
+            (
+                {APP: lines(1500)},
+                {APP: lines(1501)},
+                f"{APP}: file of 1501 lines, was 1500, may reach 1500",
             ),
             (
                 {APP: lines(1600)},
-                {APP: lines(1601)},
-                f"{APP}: file of 1601 lines, was 1600",
+                {APP: lines(1611)},
+                f"{APP}: file of 1611 lines, was 1600, may reach 1610",
             ),
             (
                 {APP: lines(1600)},
-                {OTHER: lines(1601)},
-                f"{OTHER}: file of 1601 lines, new",
+                {OTHER: lines(1611)},
+                f"{OTHER}: file of 1611 lines, new, may reach 1610",
             ),
             (
                 {APP: function("a", 150)},
                 {APP: function("a", 151)},
-                f"{APP}:1: a: function of 151 lines, was 150",
+                f"{APP}:1: a: function of 151 lines, was 150, may reach 150",
+            ),
+            (
+                {APP: function("a", 160)},
+                {APP: function("a", 171)},
+                f"{APP}:1: a: function of 171 lines, was 160, may reach 170",
             ),
             (
                 {APP: function("a", 160)},
                 {APP: function("a", 160), OTHER: function("a", 160)},
-                f"{OTHER}:1: a: function of 160 lines, new",
+                f"{OTHER}:1: a: function of 160 lines, new, may reach 150",
             ),
             (
                 {},
                 {VIEW: "const View = () => {\n" + "a();\n" * 149 + "};\n"},
-                f"{VIEW}:1: View: function of 151 lines, new",
+                f"{VIEW}:1: View: function of 151 lines, new, may reach 150",
             ),
         ]:
             with self.subTest(message=message):
-                result = self.compare(before, after)
-                self.assertEqual(result.returncode, 1, result.stderr)
-                [line] = result.stdout.splitlines()
+                status, output = self.compare(before, after)
+                self.assertEqual(status, 1)
+                [line] = output.splitlines()
                 self.assertTrue(line.startswith(message), line)
                 self.assertRegex(line, r"(Move a responsibility|Extract a step)")
 
-    def test_allows_what_does_not_grow(self):
+    def test_allows_what_stays_within_its_ceiling(self):
         long = function("a", 160)
         for before, after in [
             ({}, {APP: lines(1500), OTHER: function("a", 150)}),
             ({APP: lines(1600)}, {APP: lines(1599)}),
-            ({APP: lines(1600)}, {OTHER: lines(1600)}),
+            ({APP: lines(1600)}, {APP: lines(1610)}),
+            ({APP: lines(1600)}, {OTHER: lines(1610)}),
             ({APP: lines(1600)}, {}),
+            ({APP: long}, {APP: function("a", 170)}),
             ({APP: long}, {OTHER: long}),
-            ({APP: long}, {APP: function("renamed", 155)}),
+            ({APP: long}, {APP: function("renamed", 170)}),
             ({APP: long}, {APP: function("a", 3) + long}),
             ({}, {"frontend/src/__tests__/a.test.tsx": lines(1600)}),
             ({}, {"frontend/src/generated/a.ts": lines(1600)}),
@@ -132,8 +149,8 @@ class GitSnapshots(unittest.TestCase):
             ({}, {"backend/tests/a.py": lines(1600)}),
         ]:
             with self.subTest(after=list(after)):
-                result = self.compare(before, after)
-                self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+                status, output = self.compare(before, after)
+                self.assertEqual(status, 0, output)
 
     def test_lists_what_is_over_a_limit(self):
         head = self.tree({APP: lines(1501), OTHER: function("a", 151), VIEW: ""})
@@ -149,7 +166,9 @@ class GitSnapshots(unittest.TestCase):
         )
 
     def test_rejects_missing_base(self):
-        self.assertEqual(self.run_script("--base", "missing").returncode, 2)
+        result = self.run_script("--base", "missing")
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("git fetch origin main", result.stderr)
 
 
 if __name__ == "__main__":

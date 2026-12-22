@@ -75,6 +75,7 @@ class TestPythonRuntime:
         """
         pin = REPO_ROOT / "backend/.python-version"
 
+        assert pin.is_file(), "Copy the root .python-version into backend/."
         assert pin.read_text().strip() == CURRENT_PYTHON
 
     def test_targets_current_python_in_static_tools(self) -> None:

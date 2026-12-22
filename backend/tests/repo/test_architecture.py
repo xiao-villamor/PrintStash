@@ -207,6 +207,14 @@ class TestImports:
 
         assert graph["app.modules.library.reads"] == {"app.modules.library.writes"}
 
+    def test_a_syntax_error_names_its_file(self, tmp_path):
+        write_modules(tmp_path, ("app/broken.py", "def run(:\n"))
+
+        with pytest.raises(SyntaxError) as error:
+            inspect(tmp_path)
+
+        assert error.value.filename == str(tmp_path / "app/broken.py")
+
 
 class TestMutualOwnerDependencies:
     def test_allows_a_one_way_owner_to_serve_its_dependents(self, tmp_path):
@@ -443,13 +451,16 @@ class TestMutualOwnerDependencies:
 
 
 MODULES = {
-    "app": True,
-    "app.core": True,
-    "app.core.config": False,
-    "app.modules.backups": True,
-    "app.modules.backups.backup": True,
-    "app.modules.backups.backup.targets": False,
-    "app.modules.backups.queries": False,
+    "app",
+    "app.core",
+    "app.core.config",
+    "app.modules.backups",
+    "app.modules.backups._journal",
+    "app.modules.backups._journal.entries",
+    "app.modules.backups.backup",
+    "app.modules.backups.backup.creation",
+    "app.modules.backups.backup.targets",
+    "app.modules.backups.queries",
 }
 
 
@@ -477,10 +488,45 @@ class TestOutsidePrivateUses:
                 "app.modules.backups.queries",
                 "app.modules.backups.backup._entries",
             ),
+            (
+                "from .targets import _get_target",
+                "app.modules.backups.backup.creation",
+                "app.modules.backups.backup.targets._get_target",
+            ),
+            (
+                "from app.modules.backups.queries import _page",
+                "app.modules.backups.backup.creation",
+                "app.modules.backups.queries._page",
+            ),
+            (
+                "from ._journal import _pending",
+                "app.modules.backups.queries",
+                "app.modules.backups._journal._pending",
+            ),
+            (
+                "from app.modules.backups._journal import entries",
+                "app.modules.media.mesh_isolation",
+                "app.modules.backups._journal.entries",
+            ),
+            (
+                "from app.modules.backups import _journal",
+                "app.modules.media.mesh_isolation",
+                "app.modules.backups._journal",
+            ),
         ],
-        ids=["core", "member", "sibling-of-a-subpackage", "package-itself"],
+        ids=[
+            "core",
+            "member",
+            "sibling-of-a-subpackage",
+            "package-itself",
+            "same-package",
+            "from-a-subpackage",
+            "name-inside-a-private-module",
+            "through-a-private-module",
+            "private-module-itself",
+        ],
     )
-    def test_reports_a_use_from_outside_the_package(self, source, consumer, used):
+    def test_reports_a_use_from_outside_the_owner(self, source, consumer, used):
         uses = outside_private_uses(imports(source, consumer), MODULES)
 
         assert {use.private_key for use in uses} == {f"{consumer} -> {used}"}
@@ -488,9 +534,13 @@ class TestOutsidePrivateUses:
     @pytest.mark.parametrize(
         ("source", "consumer"),
         [
-            ("from .targets import _get_target", "app.modules.backups.backup.creation"),
             (
-                "from app.modules.backups.queries import _page",
+                "from app.modules.backups._journal.entries import run",
+                "app.modules.backups.queries",
+            ),
+            ("from . import _journal", "app.modules.backups.queries"),
+            (
+                "from app.modules.backups._journal import entries",
                 "app.modules.backups.backup.creation",
             ),
             (
@@ -503,10 +553,36 @@ class TestOutsidePrivateUses:
             ),
             ("import numpy\nnumpy._core", "app.modules.backups.queries"),
         ],
-        ids=["same-package", "from-a-subpackage", "enum", "dunder", "third-party"],
+        ids=[
+            "neighbour-of-a-private-package",
+            "private-module-from-its-package",
+            "private-module-from-a-subpackage",
+            "enum",
+            "dunder",
+            "third-party",
+        ],
     )
-    def test_allows_a_use_that_breaks_no_package(self, source, consumer):
+    def test_allows_a_use_inside_the_owner(self, source, consumer):
         assert outside_private_uses(imports(source, consumer), MODULES) == set()
+
+    @pytest.mark.parametrize("package", [False, True], ids=["module", "package"])
+    def test_counts_a_use_alike_when_its_module_becomes_a_package(
+        self, tmp_path, package
+    ):
+        owner_file = "app/work/a/__init__.py" if package else "app/work/a.py"
+        write_modules(
+            tmp_path,
+            (owner_file, "_state = {}\n"),
+            ("app/work/b.py", "from app.work.a import _state\n"),
+        )
+        modules = {
+            module_name(path, tmp_path) for path in (tmp_path / "app").rglob("*.py")
+        }
+        source = (tmp_path / "app/work/b.py").read_text()
+
+        uses = outside_private_uses(imports(source, "app.work.b"), modules)
+
+        assert {use.private_key for use in uses} == {"app.work.b -> app.work.a._state"}
 
 
 class TestCheckPrivateUses:
@@ -560,6 +636,13 @@ class TestCheckPrivateUses:
     def test_allows_debt_that_stays_or_shrinks(self, compare, after):
         assert compare([("app/modules/media/one.py", self.USE)], after) == []
 
+    def test_keeps_a_use_when_its_module_becomes_a_package(self, compare):
+        user = ("app/modules/media/two.py", "from .one import _state\n")
+        before = [("app/modules/media/one.py", "_state = {}\n"), user]
+        after = [("app/modules/media/one/__init__.py", "_state = {}\n"), user]
+
+        assert compare(before, after) == []
+
     def test_does_not_trade_one_private_name_for_another(self, compare):
         path = "app/modules/media/one.py"
         other = "from app.core.config import _frozen\n"
@@ -567,6 +650,20 @@ class TestCheckPrivateUses:
         assert compare([(path, self.USE)], [(path, other)]) == [
             "app.modules.media.one -> app.core.config._frozen"
         ]
+
+
+class TestMain:
+    def test_a_missing_base_says_how_to_fetch_it(self):
+        result = subprocess.run(
+            [sys.executable, "scripts/architecture.py", "--base", "missing"],
+            cwd=BACKEND_DIR,
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+
+        assert result.returncode == 2
+        assert "git fetch origin main" in result.stderr
 
 
 class TestArchitecture:
