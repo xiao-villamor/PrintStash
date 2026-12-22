@@ -66,6 +66,7 @@ from app.modules.ingestion.commit_outcome import (
 )
 from app.modules.ingestion.unused_models import withdrawn_on_failure
 from app.modules.library import taxonomy
+from app.modules.library.restore_destination import restore_destination
 from app.modules.library.volume_metadata import apply_volume, incoming_volume
 from app.modules.storage import storage
 from app.modules.storage.hashing import sha256_file
@@ -390,7 +391,8 @@ def resolve_or_create_model(
 ) -> tuple[Model, bool]:
     """Look up a Model by content hash, creating one when absent.
 
-    Returns ``(model, created)``. On a dedup hit the model is un-trashed and,
+    Returns ``(model, created)``. On a dedup hit the model is un-trashed, at the
+    root when its collection was deleted, and,
     when *actor* is supplied, the caller's EDIT permission on its collection is
     enforced (system callers such as the library scanner pass ``actor=None``).
     Shared by the upload pipeline and the external-library scan engine so both
@@ -431,12 +433,12 @@ def resolve_or_create_model(
             session.refresh(model)
             return model, True
 
+    home_id = restore_destination(session, existing)
     if actor is not None:
-        rbac.require_model_collection_role(
-            session, actor, existing.collection_id, CollectionRole.EDIT
-        )
+        rbac.require_model_collection_role(session, actor, home_id, CollectionRole.EDIT)
     if existing.purge_token is not None:
         raise RuntimeError("resource_purge_in_progress")
+    existing.collection_id = home_id
     existing.deleted_at = None
     existing.deleted_by = None
     existing.updated_at = utcnow()

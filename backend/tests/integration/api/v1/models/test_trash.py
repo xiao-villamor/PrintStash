@@ -143,6 +143,7 @@ class TestRestoreModel:
         )
 
         assert response.status_code == 403, response.text
+        assert response.json()["detail"] == "root_collection_admin_required"
         db_session.refresh(model)
         assert (model.deleted_at is None, model.collection_id) == (False, shelf.id)
 

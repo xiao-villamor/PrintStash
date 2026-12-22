@@ -199,8 +199,9 @@ log says how many sources were changed, and how many sources and file links were
 out.
 
 If a Model in the archive is in Trash, the import restores it, as uploading the same
-file does. The Model keeps its name, description and collection. Its source images and
-part options come from the archive.
+file does. The Model keeps its name, description and collection, or goes to the library
+root if that collection was deleted. Its source images and part options come from the
+archive.
 
 ## Privacy and retained data
 

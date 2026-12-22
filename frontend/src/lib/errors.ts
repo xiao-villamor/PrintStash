@@ -327,6 +327,8 @@ const ERROR_MESSAGES = {
     "A collection with that name is already in this folder. Choose another name or destination.",
   collection_name_in_trash:
     "A collection in the Trash still holds that name in this folder. Restore or permanently delete it in Settings → Trash, or choose another name or destination.",
+  root_collection_admin_required:
+    "Only an administrator can use the Library root. If the item's folder is in the Trash, restore the folder first. Otherwise, choose a folder you can edit.",
   collection_has_children: "This collection still has subfolders. Move or delete them first.",
   collection_has_models:
     "This collection still contains models or multipart sets. Move or delete them first.",

@@ -207,6 +207,7 @@ describe("getErrorMessage", () => {
     ["collection_has_active_imports", /Pending Import still targets this collection/],
     ["collection_used_by_external_library", /External Library still files into this collection/],
     ["collection_parent_in_trash", /parent folder is in the Trash/],
+    ["root_collection_admin_required", /restore the folder first/],
   ])("explains the Trash refusal %s", (code, sentence) => {
     const message = userMessage(new ApiError(409, code, ""));
     expect(message).toMatch(sentence);

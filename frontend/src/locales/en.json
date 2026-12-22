@@ -8632,6 +8632,7 @@
   "trash.collectionPurgeHelp": "This permanently deletes the collection, its subfolders and their readme images. Deleted models and documents that were filed in it stay in the Trash and restore to the library root. This cannot be undone.",
   "trash.purgeSelectedHelp": "The selected items will be permanently deleted. Models lose their files, and collections lose their subfolders and readme images. This cannot be undone.",
   "A collection in the Trash still holds that name in this folder. Restore or permanently delete it in Settings → Trash, or choose another name or destination.": "A collection in the Trash still holds that name in this folder. Restore or permanently delete it in Settings → Trash, or choose another name or destination.",
+  "Only an administrator can use the Library root. If the item's folder is in the Trash, restore the folder first. Otherwise, choose a folder you can edit.": "Only an administrator can use the Library root. If the item's folder is in the Trash, restore the folder first. Otherwise, choose a folder you can edit.",
   "This collection still has subfolders. Move or delete them first.": "This collection still has subfolders. Move or delete them first.",
   "This collection still contains models or multipart sets. Move or delete them first.": "This collection still contains models or multipart sets. Move or delete them first.",
   "This collection still contains documents. Move or delete them first.": "This collection still contains documents. Move or delete them first.",
