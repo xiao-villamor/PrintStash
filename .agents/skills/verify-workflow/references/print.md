@@ -19,7 +19,7 @@ row "Queue".
 | Route | [`create_queue_job`, `decide_operator_release`](../../../../backend/app/api/v1/fleet.py) |
 | Choice of printer | [`choose_printer`, `operator_decision`](../../../../backend/app/modules/printing/fleet.py) |
 | Sending | [`dispatch_next`, `transfer_artifact`](../../../../backend/app/modules/printing/printer_jobs.py) |
-| End of a print | [`OperatorGateState.PENDING`](../../../../backend/app/modules/printing/run_reconciliation.py) |
+| End of a print | [`hold_bed`](../../../../backend/app/modules/printing/dispatch_leases.py) |
 
 ## Healthy
 
