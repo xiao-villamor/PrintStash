@@ -311,12 +311,12 @@ class TestBambuLanProvider:
         # Every translated state must resolve to a concrete (non-UNKNOWN)
         # PrinterStatus, proving the provider and hub vocabularies agree.
         from app.db.models import PrinterStatus
-        from app.modules.printing.printer_hub import _derive_printer_status
+        from app.modules.printing.printer_reports import derive_printer_status
 
         provider = BambuLanProvider("192.168.1.50", "SN123", "acc")
         for bambu_state in ("RUNNING", "PAUSE", "FINISH", "FAILED", "IDLE"):
             snap = provider._normalize_status({"print": {"gcode_state": bambu_state}})
-            _, vault_status = _derive_printer_status(snap)
+            _, vault_status = derive_printer_status(snap)
             assert vault_status != PrinterStatus.UNKNOWN, bambu_state
 
     def test_start_sends_cached_gcode_command(self):

@@ -57,6 +57,8 @@ from app.modules.printing import (
     fleet,
     job_import,
     print_spools,
+    printer_hub,
+    run_reconciliation,
     spool_consumption,
     spool_consumption_admin,
     spool_reservations,
@@ -283,6 +285,12 @@ def usage_db(threaded_hub_db: None) -> None:
         runtime_config.set_spoolman_config(session, base_url=SPOOLMAN)
         runtime_config.set_spoolman_enabled(session, True)
         runtime_config.set_spoolman_write_enabled(session, True)
+
+
+def _set_hub_clock(monkeypatch: pytest.MonkeyPatch, now: datetime) -> None:
+    """Pin the time a frame is received and the time it is reconciled."""
+    monkeypatch.setattr(printer_hub, "utcnow", lambda: now)
+    monkeypatch.setattr(run_reconciliation, "utcnow", lambda: now)
 
 
 def _record_dispatch(
@@ -1868,9 +1876,7 @@ class TestSpoolConsumption:
 
         def advance_clock() -> None:
             current_time = utcnow() + timedelta(minutes=10)
-            monkeypatch.setattr(
-                "app.modules.printing.printer_hub.utcnow", lambda: current_time
-            )
+            _set_hub_clock(monkeypatch, current_time)
 
         assert _finish(printer_id, job_id, advance_clock, frames=[active, complete]) > 0
 
@@ -1916,9 +1922,7 @@ class TestSpoolConsumption:
                     }
                 )
                 future = utcnow() + timedelta(minutes=10)
-                monkeypatch.setattr(
-                    "app.modules.printing.printer_hub.utcnow", lambda: future
-                )
+                _set_hub_clock(monkeypatch, future)
                 for state in ("printing", "paused", "printing", terminal):
                     await on_status(
                         {"print_stats": {"state": state, "filament_used": 1000}}
@@ -2085,9 +2089,7 @@ class TestSpoolConsumption:
                             session.commit()
                     if reconnect != "recent":
                         future = utcnow() + timedelta(minutes=10)
-                        monkeypatch.setattr(
-                            "app.modules.printing.printer_hub.utcnow", lambda: future
-                        )
+                        _set_hub_clock(monkeypatch, future)
                     self.streams += 1
                 else:
                     await on_status(returned)
@@ -2183,7 +2185,7 @@ class TestSpoolConsumption:
     ) -> None:
         printer_id, job_id = _record_dispatch(db_session, NON_NATIVE, 1)
         future = utcnow() + timedelta(minutes=10)
-        monkeypatch.setattr("app.modules.printing.printer_hub.utcnow", lambda: future)
+        _set_hub_clock(monkeypatch, future)
         report = _frame("complete", 1000)
         report["print_stats"]["state"] = terminal
 

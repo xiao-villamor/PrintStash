@@ -1,0 +1,581 @@
+"""Decide which recorded PrintJob a printer report is about.
+
+A report rarely names its job. It carries a filename, sometimes a run ID or a
+start time, sometimes typed Bambu identities. The functions here compare that
+evidence with rows the caller has already read and answer with a
+``MatchDecision``. They write nothing: ``run_reconciliation`` is the only
+place that acts on the answer.
+
+Whether an uploading job holds a live start intent is the one fact read on
+demand. The caller supplies it as ``has_start_intent`` because it is a query
+that most reports never need.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Iterator, Sequence
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from enum import Enum
+from typing import Any
+
+from app.core.time import ensure_utc
+from app.db.models import PrinterProvider, PrintJob, PrintJobState
+from app.modules.printing import dispatch_leases
+from app.modules.printing.printer_reports import (
+    TERMINAL_REPORT_STATES,
+    ReportedRun,
+    bambu_identity,
+)
+
+OBSERVED_ACTIVE_JOB_STATES = (PrintJobState.PRINTING, PrintJobState.PAUSED)
+_ACTIVE_REPORT_STATES = ("printing", "paused")
+_UNFINISHED_JOB_STATES = (
+    PrintJobState.UPLOADING,
+    PrintJobState.STARTED,
+    *OBSERVED_ACTIVE_JOB_STATES,
+)
+
+PendingStart = tuple[int, datetime]
+StartIntent = Callable[[PrintJob], bool]
+
+
+@dataclass(frozen=True)
+class RunReport:
+    """What one provider report says about the run on a printer.
+
+    ``run`` drops the provider's run ID when the report carries typed Bambu
+    identities, which then decide alone. ``pending_start`` names the command
+    this connection provisionally tied to the run before its identity arrived.
+    """
+
+    printer_id: int
+    provider: PrinterProvider | None
+    state: str
+    filename: str
+    run: ReportedRun
+    identity: dict[str, str]
+    cache_path: object
+    observed_at: datetime
+    pending_start: PendingStart | None
+    pending_terminal: bool
+    resume_active: bool
+
+    @classmethod
+    def from_print_stats(
+        cls,
+        print_stats: dict[str, Any],
+        *,
+        printer_id: int,
+        provider: PrinterProvider | None,
+        state: str,
+        filename: str,
+        observed_at: datetime,
+    ) -> RunReport:
+        identity = bambu_identity(print_stats)
+        run = ReportedRun.from_print_stats(print_stats)
+        return cls(
+            printer_id=printer_id,
+            provider=provider,
+            state=state,
+            filename=filename,
+            run=ReportedRun(None, run.started_at) if identity else run,
+            identity=identity,
+            cache_path=print_stats.get("external_gcode_file"),
+            observed_at=observed_at,
+            pending_start=print_stats.get("_moonraker_pending_start"),
+            pending_terminal=print_stats.get("_moonraker_pending_terminal") is True,
+            resume_active=print_stats.get("_moonraker_resume_active") is True,
+        )
+
+    @property
+    def moonraker(self) -> bool:
+        return self.provider is PrinterProvider.MOONRAKER
+
+    @property
+    def bambu(self) -> bool:
+        return self.provider is PrinterProvider.BAMBU_LAN
+
+    @property
+    def active(self) -> bool:
+        return self.state in _ACTIVE_REPORT_STATES
+
+    @property
+    def provider_job_id(self) -> str | None:
+        """The most specific typed Bambu identity: task, then subtask, then project."""
+        return next(iter(self.identity.values()), None)
+
+
+@dataclass(frozen=True)
+class Matched:
+    """The report is about ``job``, provisionally while ``pending_start`` is set."""
+
+    job: PrintJob
+    pending_start: PendingStart | None = None
+
+
+@dataclass(frozen=True)
+class StartUnproven:
+    """The report may be the start of an upload whose command is unconfirmed."""
+
+    pending_start: PendingStart
+
+
+class NoMatch(Enum):
+    """Why no recorded job was chosen: none fits, or more than one could."""
+
+    UNRECORDED = "unrecorded"
+    AMBIGUOUS = "ambiguous"
+
+
+MatchDecision = Matched | StartUnproven | NoMatch
+
+
+def _requires_moonraker_admission(job: PrintJob) -> bool:
+    return job.spool_selection_target is not None
+
+
+def _can_match_moonraker_job(
+    job: PrintJob, report: RunReport, has_start_intent: StartIntent
+) -> bool:
+    reported, now = report.run, report.observed_at
+    if _requires_moonraker_admission(job):
+        if job.provider_job_id is not None and job.provider_started_at is not None:
+            return reported.started_at in (None, job.provider_started_at)
+        if (
+            reported.run_id is None
+            or reported.started_at is None
+            or not dispatch_leases.start_matches_request(
+                job, reported.started_at, before=now
+            )
+        ):
+            return False
+        if report.state in TERMINAL_REPORT_STATES:
+            return job.start_confirmed_at is not None
+        if not report.active or not dispatch_leases.fresh_start_request(job, now):
+            return False
+        if job.state is PrintJobState.STARTED:
+            return job.start_confirmed_at is not None
+    if job.state is not PrintJobState.UPLOADING:
+        return True
+    return report.active and has_start_intent(job)
+
+
+def _admits(job: PrintJob, report: RunReport, has_start_intent: StartIntent) -> bool:
+    return not report.moonraker or _can_match_moonraker_job(
+        job, report, has_start_intent
+    )
+
+
+def _awaiting_moonraker_identity(
+    job: PrintJob, report: RunReport, has_start_intent: StartIntent
+) -> bool:
+    """Let a split status/history announcement attach before recording an external run."""
+    reported, now = report.run, report.observed_at
+    return (
+        _requires_moonraker_admission(job)
+        and (job.provider_job_id is None or job.provider_started_at is None)
+        and (reported.run_id is None or reported.started_at is None)
+        and dispatch_leases.fresh_start_request(job, now)
+        and (
+            reported.started_at is None
+            or dispatch_leases.start_matches_request(
+                job, reported.started_at, before=now
+            )
+        )
+        and (
+            (
+                job.state in (PrintJobState.STARTED, *OBSERVED_ACTIVE_JOB_STATES)
+                and job.start_confirmed_at is not None
+            )
+            or (job.state is PrintJobState.UPLOADING and has_start_intent(job))
+        )
+    )
+
+
+def _can_resume_moonraker_job(job: PrintJob, report: RunReport) -> bool:
+    """Recover previously observed activity without proving a fresh start."""
+    reported, now = report.run, report.observed_at
+    requested = job.start_requested_at
+    confirmed = job.start_confirmed_at
+    return (
+        _requires_moonraker_admission(job)
+        and job.state in OBSERVED_ACTIVE_JOB_STATES
+        and job.provider_job_id is None
+        and job.provider_started_at is None
+        and requested is not None
+        and confirmed is not None
+        and ensure_utc(requested) <= ensure_utc(confirmed) <= ensure_utc(now)
+        and (
+            reported.started_at is None
+            or dispatch_leases.start_matches_request(
+                job, reported.started_at, before=now
+            )
+        )
+    )
+
+
+def _bambu_identity_matches(
+    incoming: dict[str, str], candidate: dict[str, str]
+) -> bool:
+    """Match only same-typed identities and reject conflicting fields."""
+
+    shared_fields = incoming.keys() & candidate.keys()
+    return bool(shared_fields) and all(
+        incoming[field] == candidate[field] for field in shared_fields
+    )
+
+
+def _identityless_filename_match_allowed(
+    bambu_printer: bool, candidate: PrintJob
+) -> bool:
+    """Allow filename fallback without overriding an external Bambu identity.
+
+    Callers use this only when the incoming report has no usable typed IDs.
+    External rows with missing or zero IDs have the same filename-only evidence
+    as provider-neutral reports; typed external rows still require identity.
+    """
+    if not bambu_printer:
+        return True
+    if candidate.state == PrintJobState.UPLOADING:
+        return False
+    return candidate.source == "vault" or not bambu_identity(candidate)
+
+
+def _bambu_project_task_transition(report: RunReport, candidate: PrintJob) -> bool:
+    """Allow only an active project-only to task-only filename hand-off."""
+
+    candidate_identity = bambu_identity(candidate)
+    if (
+        candidate.source != "external"
+        or candidate.remote_filename != report.filename
+        or candidate.finished_at is not None
+        or candidate.started_at is None
+        or candidate.state not in OBSERVED_ACTIVE_JOB_STATES
+        or not report.active
+        or set(candidate_identity) != {"external_project_id"}
+        or set(report.identity) != {"external_task_id"}
+    ):
+        return False
+    return (
+        candidate_identity["external_project_id"] != report.identity["external_task_id"]
+    )
+
+
+def still_matches(
+    job: PrintJob, report: RunReport, has_start_intent: StartIntent
+) -> bool:
+    """Whether the job matched to this printer's previous report is still the one."""
+    if (
+        job.dedupe_absorbed_at is not None
+        or job.printer_id != report.printer_id
+        or job.finished_at is not None
+        or job.state is PrintJobState.QUEUED
+        or job.hold_reason is not None
+        or not _admits(job, report, has_start_intent)
+    ):
+        return False
+    if report.identity:
+        return _bambu_identity_matches(
+            report.identity, bambu_identity(job)
+        ) or _bambu_project_task_transition(report, job)
+    return (
+        job.remote_filename == report.filename
+        and _identityless_filename_match_allowed(report.bambu, job)
+        and not report.run.contradicts(job)
+    )
+
+
+def match_typed_identity(
+    report: RunReport, rows: Sequence[PrintJob]
+) -> PrintJob | None:
+    """The job carrying this report's Bambu identity, or the project sent with it."""
+    for candidate in rows:
+        if _bambu_identity_matches(report.identity, bambu_identity(candidate)):
+            return candidate
+    subtask = report.identity.get("external_subtask_id")
+    if not report.bambu or not subtask:
+        return None
+    return next(
+        (
+            row
+            for row in rows
+            if row.source == "vault"
+            and row.plate_index is not None
+            and row.provider_job_id == subtask
+            and row.finished_at is None
+            and not bambu_identity(row)
+            and row.state in (PrintJobState.UPLOADING, PrintJobState.STARTED)
+        ),
+        None,
+    )
+
+
+def unknown_outcomes_named_by(
+    report: RunReport, rows: Sequence[PrintJob], *, now: datetime
+) -> Iterator[PrintJob]:
+    """Recent dispatches with an unknown outcome that this report proves started."""
+    subtask = report.identity.get("external_subtask_id")
+    if (
+        not report.bambu
+        or not subtask
+        or report.state not in (*_ACTIVE_REPORT_STATES, "complete")
+    ):
+        return
+    for row in rows:
+        if (
+            row.provider_job_id == subtask
+            and row.state == PrintJobState.FAILED
+            and row.error == dispatch_leases.OUTCOME_UNKNOWN
+            and timedelta(0)
+            <= ensure_utc(now) - ensure_utc(row.dispatch_claimed_at or row.created_at)
+            <= dispatch_leases.DISPATCH_LEASE_MAX_AGE
+        ):
+            yield row
+
+
+def _recent_plain_start(
+    report: RunReport, rows: Sequence[PrintJob], now: datetime
+) -> PrintJob | None:
+    """The one acknowledged plain G-code start at the exact reported cache path."""
+    if not report.bambu or not report.identity or not report.active:
+        return None
+    starting = [
+        row
+        for row in rows
+        if row.source == "vault"
+        and row.plate_index is None
+        and row.state == PrintJobState.STARTED
+        and row.started_at is not None
+        and row.finished_at is None
+        and not bambu_identity(row)
+        and row.provider_job_id is None
+        and report.cache_path == f"/cache/{row.remote_filename}"
+        and timedelta(0)
+        <= ensure_utc(now) - ensure_utc(row.started_at)
+        <= timedelta(seconds=60)
+    ]
+    return starting[0] if len(starting) == 1 else None
+
+
+def _named_run(
+    report: RunReport, rows: Sequence[PrintJob], has_start_intent: StartIntent
+) -> PrintJob | None:
+    """The job that already carries the reported run ID."""
+    run = report.run
+    if run.run_id is None:
+        return None
+    return next(
+        (
+            candidate
+            for candidate in rows
+            if (
+                candidate.remote_filename == report.filename
+                or (
+                    run.started_at is not None
+                    and candidate.provider_started_at is not None
+                )
+            )
+            and candidate.dedupe_absorbed_at is None
+            and run.names(candidate)
+            and not run.contradicts(candidate)
+            and _admits(candidate, report, has_start_intent)
+        ),
+        None,
+    )
+
+
+def _unfinished_with_filename(
+    report: RunReport, rows: Sequence[PrintJob], has_start_intent: StartIntent
+) -> list[PrintJob]:
+    if report.identity:
+        return []
+    return [
+        candidate
+        for candidate in rows
+        if candidate.remote_filename == report.filename
+        and candidate.finished_at is None
+        and candidate.dedupe_absorbed_at is None
+        and candidate.state in _UNFINISHED_JOB_STATES
+        and _identityless_filename_match_allowed(report.bambu, candidate)
+        and not report.run.contradicts(candidate)
+        and _admits(candidate, report, has_start_intent)
+    ]
+
+
+def _choose_by_filename(
+    report: RunReport, candidates: Sequence[PrintJob]
+) -> PrintJob | None:
+    """Take the newest candidate, except on Moonraker, where it must stand alone."""
+    if not report.moonraker:
+        return next(iter(candidates), None)
+    active_candidates = [
+        candidate
+        for candidate in candidates
+        if candidate.state in OBSERVED_ACTIVE_JOB_STATES
+    ]
+    exact_terminal_commands = [
+        candidate
+        for candidate in candidates
+        if report.state in TERMINAL_REPORT_STATES
+        and _requires_moonraker_admission(candidate)
+        and candidate.provider_job_id is None
+        and candidate.provider_started_at is None
+    ]
+    matching = exact_terminal_commands or active_candidates or candidates
+    return matching[0] if len(matching) == 1 else None
+
+
+def _match_pending_start(
+    report: RunReport, rows: Sequence[PrintJob], pending: PendingStart
+) -> PrintJob | None:
+    """Keep following the command this connection provisionally matched."""
+    run = report.run
+    return next(
+        (
+            candidate
+            for candidate in rows
+            if (candidate.id, candidate.start_requested_at) == pending
+            and candidate.remote_filename == report.filename
+            and candidate.state in _UNFINISHED_JOB_STATES
+            and candidate.finished_at is None
+            and candidate.provider_job_id is None
+            and candidate.provider_started_at is None
+            and candidate.dedupe_absorbed_at is None
+            and not run.contradicts(candidate)
+            and (
+                run.started_at is None
+                or dispatch_leases.start_matches_request(
+                    candidate, run.started_at, before=report.observed_at
+                )
+            )
+        ),
+        None,
+    )
+
+
+def _match_awaited_start(
+    report: RunReport,
+    rows: Sequence[PrintJob],
+    has_start_intent: StartIntent,
+    *,
+    resumable: bool,
+) -> Matched | NoMatch:
+    """Tie an unidentified run to the only command that could have started it."""
+    awaiting = [
+        candidate
+        for candidate in rows
+        if candidate.remote_filename == report.filename
+        and candidate.finished_at is None
+        and candidate.dedupe_absorbed_at is None
+        and (
+            _awaiting_moonraker_identity(candidate, report, has_start_intent)
+            or (resumable and _can_resume_moonraker_job(candidate, report))
+        )
+    ]
+    if not awaiting:
+        return NoMatch.UNRECORDED
+    if len(awaiting) > 1:
+        return NoMatch.AMBIGUOUS
+    [job] = awaiting
+    assert job.id is not None
+    assert job.start_requested_at is not None
+    return Matched(job, (job.id, job.start_requested_at))
+
+
+def _match_provisionally(
+    report: RunReport,
+    rows: Sequence[PrintJob],
+    has_start_intent: StartIntent,
+    *,
+    resumable: bool,
+) -> MatchDecision:
+    if not report.moonraker:
+        return NoMatch.UNRECORDED
+    decision: Matched | NoMatch = NoMatch.UNRECORDED
+    if report.pending_start is not None:
+        job = _match_pending_start(report, rows, report.pending_start)
+        if job is not None:
+            decision = Matched(job, report.pending_start)
+    elif report.active:
+        decision = _match_awaited_start(
+            report, rows, has_start_intent, resumable=resumable
+        )
+    if (
+        isinstance(decision, Matched)
+        and decision.pending_start is not None
+        and decision.job.state is PrintJobState.UPLOADING
+        and not (
+            report.pending_terminal
+            and report.run.run_id is not None
+            and report.run.started_at is not None
+            and has_start_intent(decision.job)
+        )
+    ):
+        return StartUnproven(decision.pending_start)
+    return decision
+
+
+def _latest_finished(report: RunReport, rows: Sequence[PrintJob]) -> PrintJob | None:
+    """The finished job a repeated terminal report is still talking about."""
+    if report.identity or report.state not in TERMINAL_REPORT_STATES:
+        return None
+    latest = next(
+        (
+            candidate
+            for candidate in rows
+            if candidate.remote_filename == report.filename
+            and candidate.finished_at is not None
+            and candidate.dedupe_absorbed_at is None
+            and _identityless_filename_match_allowed(report.bambu, candidate)
+        ),
+        None,
+    )
+    if latest is None or report.run.contradicts(latest):
+        return None
+    return latest
+
+
+def match_run(
+    report: RunReport,
+    rows: Sequence[PrintJob],
+    has_start_intent: StartIntent,
+    *,
+    now: datetime,
+) -> MatchDecision:
+    """Match a report no typed identity settled, from the strongest evidence down.
+
+    ``rows`` holds the printer's live, dispatched jobs, newest first.
+    """
+    job = next(
+        (row for row in rows if _bambu_project_task_transition(report, row)), None
+    )
+    if job is None:
+        job = _recent_plain_start(report, rows, now)
+    if job is None:
+        job = _named_run(report, rows, has_start_intent)
+    if job is not None:
+        return Matched(job)
+    candidates = _unfinished_with_filename(report, rows, has_start_intent)
+    job = _choose_by_filename(report, candidates)
+    if job is not None:
+        return Matched(job)
+    provisional = _match_provisionally(
+        report,
+        rows,
+        has_start_intent,
+        resumable=report.resume_active and not candidates,
+    )
+    if provisional is not NoMatch.UNRECORDED:
+        return provisional
+    latest = _latest_finished(report, rows)
+    return NoMatch.UNRECORDED if latest is None else Matched(latest)
+
+
+def repeats_finished_run(job: PrintJob, report: RunReport) -> bool:
+    """Whether a report matched to a finished job only repeats that job's outcome."""
+    return not report.active or (
+        report.run.started_at is not None
+        and job.provider_started_at is not None
+        and not report.run.contradicts(job)
+    )

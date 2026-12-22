@@ -49,11 +49,21 @@ from app.db.session import (
 )
 from app.db.url import normalize_database_url
 from app.modules.administration import runtime_config
-from app.modules.printing import dispatch_leases, printer_jobs, restored_jobs
+from app.modules.printing import (
+    dispatch_leases,
+    external_artifacts,
+    material_reports,
+    printer_jobs,
+    printer_reports,
+    restored_jobs,
+    run_reconciliation,
+)
 from app.modules.printing import jobs as printing_jobs
 from app.modules.printing import printer_hub as printer_hub_module
+from app.modules.printing.material_reports import record_material_report
 from app.modules.printing.printer_hub import PrinterHub
 from app.modules.printing.printer_provider import ProviderError
+from app.modules.printing.run_reconciliation import ReconciledJob
 from app.modules.work import nudge
 from app.modules.work.sources import mark_idle
 from app.runtime.realtime import InProcessBus
@@ -423,13 +433,13 @@ class TestPrinterHubHandleStatus:
     def test_reported_int_is_none_for_a_value_that_is_not_a_number(
         self, value: object
     ) -> None:
-        assert printer_hub_module._reported_int(value) is None
+        assert printer_reports.reported_int(value) is None
 
     @pytest.mark.parametrize("value", ["bad", object()], ids=["string", "object"])
     def test_reported_float_is_none_for_a_value_that_is_not_a_number(
         self, value: object
     ) -> None:
-        assert printer_hub_module._reported_float(value) is None
+        assert printer_reports.reported_float(value) is None
 
     def test_attach_sends_the_current_snapshot_to_a_new_client(
         self, hub: PrinterHub, db_session: Session
@@ -457,7 +467,10 @@ class TestPrinterHubHandleStatus:
 
 class TestStateMapping:
     def test_state_map_values(self):
-        from app.modules.printing.printer_hub import _STATE_MAP, _WEBHOOK_STATE_MAP
+        from app.modules.printing.printer_reports import (
+            _STATE_MAP,
+            _WEBHOOK_STATE_MAP,
+        )
 
         assert _STATE_MAP["standby"] == PrinterStatus.READY
         assert _STATE_MAP["printing"] == PrinterStatus.PRINTING
@@ -473,38 +486,33 @@ class TestStateMapping:
         assert _WEBHOOK_STATE_MAP["error"] == PrinterStatus.ERROR
 
     def test_derive_status_uses_webhook_state_when_print_stats_missing(self):
-        from app.modules.printing.printer_hub import _derive_printer_status
-
         status = {
             "webhooks": {"state": "ready", "state_message": "Printer is ready"},
             "virtual_sdcard": {"progress": 0.0},
         }
-        ms_state, vault_status = _derive_printer_status(status)
+        ms_state, vault_status = printer_reports.derive_printer_status(status)
         assert ms_state == "ready"
         assert vault_status == PrinterStatus.READY
 
     def test_derive_status_print_stats_takes_precedence(self):
-        from app.modules.printing.printer_hub import _derive_printer_status
-
         status = {
             "print_stats": {"state": "printing"},
             "webhooks": {"state": "ready"},
         }
-        assert _derive_printer_status(status) == ("printing", PrinterStatus.PRINTING)
+        assert printer_reports.derive_printer_status(status) == (
+            "printing",
+            PrinterStatus.PRINTING,
+        )
 
     def test_derive_status_unknown_state_maps_to_unknown(self):
-        from app.modules.printing.printer_hub import _derive_printer_status
-
-        ms_state, vault_status = _derive_printer_status(
+        ms_state, vault_status = printer_reports.derive_printer_status(
             {"print_stats": {"state": "warming_up"}}
         )
         assert ms_state == "warming_up"
         assert vault_status == PrinterStatus.UNKNOWN
 
     def test_derive_status_empty_snapshot_is_unknown(self):
-        from app.modules.printing.printer_hub import _derive_printer_status
-
-        assert _derive_printer_status({}) == ("", PrinterStatus.UNKNOWN)
+        assert printer_reports.derive_printer_status({}) == ("", PrinterStatus.UNKNOWN)
 
 
 class TestPrinterHubSyncActiveJob:
@@ -1197,12 +1205,10 @@ class TestPrinterHubSyncActiveJob:
     def test_active_job_cache_is_used_on_repeat_tick(self, hub, db_session):
         """After the first tick, a same-filename tick hits the cache: the
         expensive filtered-select lookup runs at most once, not per tick."""
-        import app.modules.printing.printer_hub as printer_hub_mod
-
         pid, job = self._setup_job(db_session)
 
         select_calls = 0
-        real_select = printer_hub_mod.select
+        real_select = run_reconciliation.select
 
         def _counting_select(*args, **kwargs):
             nonlocal select_calls
@@ -1213,13 +1219,13 @@ class TestPrinterHubSyncActiveJob:
             await hub._sync_active_job(pid, state, "sync.gcode", 0.1, stats)
 
         asyncio.run(_tick("printing", {"state": "printing"}))
-        assert hub._active_job_cache[pid] == ("sync.gcode", job.id)
+        assert hub._runs.active_jobs[pid] == ("sync.gcode", job.id)
 
-        printer_hub_mod.select = _counting_select
+        run_reconciliation.select = _counting_select
         try:
             asyncio.run(_tick("printing", {"state": "printing"}))
         finally:
-            printer_hub_mod.select = real_select
+            run_reconciliation.select = real_select
 
         assert select_calls == 0, "cache hit should skip the PrintJob select"
 
@@ -1332,7 +1338,7 @@ class TestPrinterHubSyncActiveJob:
         assert db_session.get_one(PrintFailure, job.id).category is FailureCategory.CLOG
 
     def test_material_state_sync_reconciles_the_slot_rows(
-        self, printer: Printer, hub: PrinterHub, db_session
+        self, printer: Printer, db_session
     ) -> None:
         printer = build_printer(
             db_session,
@@ -1344,7 +1350,8 @@ class TestPrinterHubSyncActiveJob:
         )
         assert printer.id is not None
 
-        hub._sync_material_state_db(
+        record_material_report(
+            get_session_factory(),
             printer.id,
             [
                 {},
@@ -1400,7 +1407,8 @@ class TestPrinterHubSyncActiveJob:
         ).all()
         assert [row.nozzle_diameter_mm for row in tools] == [0.4, None]
 
-        hub._sync_material_state_db(
+        record_material_report(
+            get_session_factory(),
             printer.id,
             [{"slot_key": "ams:0:0", "label": "Updated", "state": "empty"}],
             tools=[{"tool_key": "tool0", "label": "Updated", "nozzle_diameter_mm": -1}],
@@ -1427,27 +1435,32 @@ class TestPrinterHubSyncActiveJob:
         printer.provider_material_sync_enabled = False
         db_session.add(printer)
         db_session.commit()
-        hub._sync_material_state_db(printer.id, [{"slot_key": "ignored"}])
-        hub._sync_material_state_db(999_999, [{"slot_key": "ignored"}])
+        record_material_report(
+            get_session_factory(), printer.id, [{"slot_key": "ignored"}]
+        )
+        record_material_report(
+            get_session_factory(), 999_999, [{"slot_key": "ignored"}]
+        )
 
     def test_refreshes_an_equivalent_provider_observation_without_revising_the_printer(
-        self, printer: Printer, hub: PrinterHub, db_session: Session, monkeypatch
+        self, printer: Printer, db_session: Session, monkeypatch
     ) -> None:
         first = printer.updated_at + timedelta(seconds=1)
         next_report = first + timedelta(seconds=1)
-        monkeypatch.setattr(printer_hub_module, "utcnow", lambda: first)
+        monkeypatch.setattr(material_reports, "utcnow", lambda: first)
         slot = {
             "slot_key": "feed",
             "state": "loaded",
             "external_spool_id": 7,
         }
         tool = {"tool_key": "tool0", "nozzle_diameter_mm": 0.6}
-        hub._sync_material_state_db(printer.id, [slot], [tool])
+        record_material_report(get_session_factory(), printer.id, [slot], [tool])
         db_session.refresh(printer)
         version = printer.updated_at
-        monkeypatch.setattr(printer_hub_module, "utcnow", lambda: next_report)
+        monkeypatch.setattr(material_reports, "utcnow", lambda: next_report)
 
-        hub._sync_material_state_db(
+        record_material_report(
+            get_session_factory(),
             printer.id,
             [{**slot, "material_type": "PLA", "color_hex": "#AABBCC"}],
             [tool],
@@ -1474,17 +1487,16 @@ class TestPrinterHubSyncActiveJob:
     def test_revises_the_printer_for_changed_provider_material_facts(
         self,
         printer: Printer,
-        hub: PrinterHub,
         db_session: Session,
         monkeypatch,
         change,
     ) -> None:
         first = printer.updated_at + timedelta(seconds=1)
         latest = first + timedelta(seconds=1)
-        monkeypatch.setattr(printer_hub_module, "utcnow", lambda: first)
+        monkeypatch.setattr(material_reports, "utcnow", lambda: first)
         slot = {"slot_key": "feed", "state": "loaded", "external_spool_id": 7}
         tool = {"tool_key": "tool0", "nozzle_diameter_mm": 0.4}
-        hub._sync_material_state_db(printer.id, [slot], [tool])
+        record_material_report(get_session_factory(), printer.id, [slot], [tool])
         slots, tools = [slot], [tool]
         if change == "slot-fact":
             slots = [{**slot, "external_spool_id": 8}]
@@ -1500,24 +1512,27 @@ class TestPrinterHubSyncActiveJob:
             [persisted_slot] = db_session.exec(select(PrinterMaterialSlot)).all()
             persisted_slot.observed_at = None
             db_session.commit()
-        monkeypatch.setattr(printer_hub_module, "utcnow", lambda: latest)
+        monkeypatch.setattr(material_reports, "utcnow", lambda: latest)
 
-        hub._sync_material_state_db(printer.id, slots, tools)
+        record_material_report(get_session_factory(), printer.id, slots, tools)
 
         db_session.refresh(printer)
         assert printer.updated_at == latest
 
     @pytest.mark.parametrize("retired", [False, True], ids=["disabled", "retired"])
     def test_ignores_material_sync_when_printer_is_ineligible(
-        self, hub: PrinterHub, db_session: Session, retired
+        self, db_session: Session, retired
     ) -> None:
         printer = build_printer(
             db_session, trashed=retired, provider_material_sync_enabled=retired
         )
         version = printer.updated_at
 
-        hub._sync_material_state_db(
-            printer.id, [{"slot_key": "unexpected"}], [{"tool_key": "unexpected"}]
+        record_material_report(
+            get_session_factory(),
+            printer.id,
+            [{"slot_key": "unexpected"}],
+            [{"tool_key": "unexpected"}],
         )
 
         db_session.refresh(printer)
@@ -1597,9 +1612,10 @@ class TestPrinterHubSyncActiveJob:
 
     @pytest.mark.parametrize("reference", [None, True, 0, -7, 7.5, "7"])
     def test_ignores_invalid_moonraker_reference(
-        self, hub: PrinterHub, printer: Printer, db_session: Session, reference: object
+        self, printer: Printer, db_session: Session, reference: object
     ) -> None:
-        hub._sync_material_state_db(
+        record_material_report(
+            get_session_factory(),
             printer.id,
             [
                 {
@@ -1615,9 +1631,10 @@ class TestPrinterHubSyncActiveJob:
         assert (row.spool_id, row.state) == (None, MaterialSlotState.UNKNOWN)
 
     def test_ignores_material_report_from_replaced_provider(
-        self, hub: PrinterHub, printer: Printer, db_session: Session
+        self, printer: Printer, db_session: Session
     ) -> None:
-        hub._sync_material_state_db(
+        record_material_report(
+            get_session_factory(),
             printer.id,
             [{"slot_key": "ams:0:0", "state": "loaded", "material_type": "PLA"}],
             provider=PrinterProvider.BAMBU_LAN,
@@ -1626,7 +1643,7 @@ class TestPrinterHubSyncActiveJob:
         assert db_session.exec(select(PrinterMaterialSlot)).all() == []
 
     def test_external_capture_failure_paths_are_persistent(
-        self, printer: Printer, hub: PrinterHub, db_session
+        self, printer: Printer, db_session
     ) -> None:
         artifact = a_gcode_artifact(db_session, "Queue cube")
         job = build_print_job(
@@ -1641,8 +1658,12 @@ class TestPrinterHubSyncActiveJob:
 
         with _capture_limit_mb(0):
             asyncio.run(
-                hub._capture_external_artifact(
-                    printer.id, job.id, "/cache/external.gcode", MagicMock()
+                external_artifacts.capture_external_artifact(
+                    get_session_factory(),
+                    printer.id,
+                    job.id,
+                    "/cache/external.gcode",
+                    MagicMock(),
                 )
             )
         db_session.expire_all()
@@ -1665,8 +1686,12 @@ class TestPrinterHubSyncActiveJob:
         client.download_artifact = AsyncMock(side_effect=DownloadError())
         with _capture_limit_mb(1):
             asyncio.run(
-                hub._capture_external_artifact(
-                    printer.id, job.id, "/cache/external.gcode", client
+                external_artifacts.capture_external_artifact(
+                    get_session_factory(),
+                    printer.id,
+                    job.id,
+                    "/cache/external.gcode",
+                    client,
                 )
             )
         db_session.expire_all()
@@ -1676,14 +1701,16 @@ class TestPrinterHubSyncActiveJob:
         assert failed.artifact_capture_error_code == "download_failed"
         assert failed.artifact_capture_error_message
 
-        hub._mark_capture_failed(999_999, "ignored")
+        external_artifacts.mark_capture_failed(
+            get_session_factory(), 999_999, "ignored"
+        )
         failed.artifact_evidence = "metadata_only"
         db_session.add(failed)
         db_session.commit()
-        hub._mark_capture_failed(job.id, "ignored")
+        external_artifacts.mark_capture_failed(get_session_factory(), job.id, "ignored")
 
     def test_external_capture_persists_what_it_downloaded(
-        self, printer: Printer, hub: PrinterHub
+        self, printer: Printer
     ) -> None:
         client = MagicMock()
 
@@ -1695,18 +1722,22 @@ class TestPrinterHubSyncActiveJob:
 
         with (
             _capture_limit_mb(1),
-            patch.object(hub, "_persist_external_artifact") as persist,
+            patch.object(external_artifacts, "persist_external_artifact") as persist,
         ):
             asyncio.run(
-                hub._capture_external_artifact(
-                    printer.id, 2, "/cache/external.gcode", client
+                external_artifacts.capture_external_artifact(
+                    get_session_factory(),
+                    printer.id,
+                    2,
+                    "/cache/external.gcode",
+                    client,
                 )
             )
 
         persist.assert_called_once()
 
     def test_external_capture_downloads_beside_the_library(
-        self, printer: Printer, hub: PrinterHub
+        self, printer: Printer
     ) -> None:
         requested: list[Path] = []
 
@@ -1717,17 +1748,24 @@ class TestPrinterHubSyncActiveJob:
         client = MagicMock()
         client.download_artifact = AsyncMock(side_effect=download)
 
-        with _capture_limit_mb(1), patch.object(hub, "_persist_external_artifact"):
+        with (
+            _capture_limit_mb(1),
+            patch.object(external_artifacts, "persist_external_artifact"),
+        ):
             asyncio.run(
-                hub._capture_external_artifact(
-                    printer.id, 2, "/cache/external.gcode", client
+                external_artifacts.capture_external_artifact(
+                    get_session_factory(),
+                    printer.id,
+                    2,
+                    "/cache/external.gcode",
+                    client,
                 )
             )
 
         assert requested[0].parent.parent == Path(settings.staging_dir)
 
     def test_external_capture_reserves_before_download(
-        self, printer: Printer, hub: PrinterHub, db_session, monkeypatch
+        self, printer: Printer, db_session, monkeypatch
     ) -> None:
         artifact = a_gcode_artifact(db_session, "Capacity capture")
         job = build_print_job(
@@ -1744,8 +1782,12 @@ class TestPrinterHubSyncActiveJob:
 
         with _capture_limit_mb(1):
             asyncio.run(
-                hub._capture_external_artifact(
-                    printer.id, job.id, "/cache/external.gcode", client
+                external_artifacts.capture_external_artifact(
+                    get_session_factory(),
+                    printer.id,
+                    job.id,
+                    "/cache/external.gcode",
+                    client,
                 )
             )
 
@@ -1756,15 +1798,19 @@ class TestPrinterHubSyncActiveJob:
         assert failed.artifact_capture_error_code == "storage_capacity_exceeded"
 
     def test_external_capture_lets_cancellation_propagate(
-        self, printer: Printer, hub: PrinterHub
+        self, printer: Printer
     ) -> None:
         client = MagicMock()
         client.download_artifact = AsyncMock(side_effect=asyncio.CancelledError())
 
         with _capture_limit_mb(1), pytest.raises(asyncio.CancelledError):
             asyncio.run(
-                hub._capture_external_artifact(
-                    printer.id, 2, "/cache/external.gcode", client
+                external_artifacts.capture_external_artifact(
+                    get_session_factory(),
+                    printer.id,
+                    2,
+                    "/cache/external.gcode",
+                    client,
                 )
             )
 
@@ -1907,7 +1953,7 @@ class TestProviderJobDisappearance:
         ]
         first = datetime(2026, 1, 2, 3, 4, 5)
         ticks = (first + timedelta(seconds=n) for n in range(10))
-        monkeypatch.setattr(printer_hub_module, "utcnow", lambda: next(ticks))
+        monkeypatch.setattr(run_reconciliation, "utcnow", lambda: next(ticks))
 
         self._report_idle(hub, printer.id)
 
@@ -2130,20 +2176,20 @@ class TestProviderJobDisappearance:
         before = self._record(db_session)
         factory = _RejectsFirstCommit()
         hub = PrinterHub(InProcessBus(), session_factory=factory)
-        hub._active_job_cache[printer_id] = (self._FILENAME, job_id)
+        hub._runs.active_jobs[printer_id] = (self._FILENAME, job_id)
         stats = {"state": "idle", "filename": ""}
 
         asyncio.run(hub._sync_active_job(printer_id, "idle", None, 0.0, stats))
         assert factory.rejected
         assert self._record(db_session) == before
-        assert hub._active_job_cache[printer_id] == (self._FILENAME, job_id)
+        assert hub._runs.active_jobs[printer_id] == (self._FILENAME, job_id)
 
         asyncio.run(hub._sync_active_job(printer_id, "idle", None, 0.0, stats))
         assert db_session.get_one(PrintJob, job_id).state is PrintJobState.FAILED
         commitment = db_session.get_one(SpoolReservationAttempt, commitment_id)
         assert commitment.version == 2
         assert len(db_session.exec(select(NotificationDelivery)).all()) == 1
-        assert printer_id not in hub._active_job_cache
+        assert printer_id not in hub._runs.active_jobs
 
     def test_locks_follow_the_shared_settlement_order(self, hub, db_session):
         printer_id, _, _ = self._committed_run(db_session, "locks")
@@ -2551,9 +2597,9 @@ class TestWorkshopObservations:
             if progress == 0.25:
                 entered.set()
                 await release.wait()
-                return printer_hub_module._ReconciledJob(active_job_id=1, capture=None)
+                return ReconciledJob(active_job_id=1, capture=None)
             if newer_confirms:
-                return printer_hub_module._ReconciledJob(active_job_id=2, capture=None)
+                return ReconciledJob(active_job_id=2, capture=None)
             return None
 
         monkeypatch.setattr(hub, "_sync_active_job", reconcile)
@@ -2594,8 +2640,8 @@ class TestWorkshopObservations:
             if progress == 0.25:
                 entered.set()
                 await release.wait()
-                return printer_hub_module._ReconciledJob(active_job_id=1, capture=None)
-            return printer_hub_module._ReconciledJob(active_job_id=2, capture=None)
+                return ReconciledJob(active_job_id=1, capture=None)
+            return ReconciledJob(active_job_id=2, capture=None)
 
         monkeypatch.setattr(hub, "_sync_active_job", reconcile)
 
@@ -2727,9 +2773,9 @@ class TestWorkshopPolling:
             if progress == 0.4:
                 entered.set()
                 await release.wait()
-                return printer_hub_module._ReconciledJob(active_job_id=2, capture=None)
+                return ReconciledJob(active_job_id=2, capture=None)
             if cycles == 0:
-                return printer_hub_module._ReconciledJob(active_job_id=1, capture=None)
+                return ReconciledJob(active_job_id=1, capture=None)
             return None
 
         class PollClient:
@@ -2785,7 +2831,7 @@ class TestWorkshopPolling:
             elapsed = stats["print_duration"]
             reconciled.append(elapsed)
             job_id = 2 if elapsed == 14 else 1
-            return printer_hub_module._ReconciledJob(active_job_id=job_id, capture=None)
+            return ReconciledJob(active_job_id=job_id, capture=None)
 
         monkeypatch.setattr(hub, "_sync_active_job_db", reconcile)
 
