@@ -22,6 +22,7 @@ from sqlmodel import Session, SQLModel
 from app.db import (
     analytics_failure_capture_v1,
     analytics_statistics_capture_v2,
+    collection_edit_contracts_v1,
     library_authorization_v2,
     library_browse_v2,
     library_browse_v4,
@@ -152,10 +153,12 @@ def _copying_library_rows(connection):
     library_browse_v4.uninstall(connection)
     library_browse_v2.uninstall(connection)
     library_authorization_v2.uninstall(connection)
+    collection_edit_contracts_v1.uninstall(connection)
     library_contracts_v1.uninstall(connection)
     connection.execute(text("DELETE FROM library_revision"))
     yield
     library_contracts_v1.install(connection)
+    collection_edit_contracts_v1.install(connection)
     library_authorization_v2.install(connection)
     library_browse_v2.install(connection)
     library_browse_v4.install(connection)

@@ -798,7 +798,7 @@ class ImportedPrintJobRead(BaseModel):
     imported: bool = False
 
 
-class CollectionRead(BaseModel):
+class CollectionRead(EditingBase):
     id: int
     name: str
     slug: str
@@ -849,7 +849,7 @@ class CollectionCreate(BaseModel):
     parent_id: Optional[int] = None
 
 
-class CollectionReadmeRead(BaseModel):
+class CollectionReadmeRead(EditingBase):
     readme: Optional[str] = None
 
 

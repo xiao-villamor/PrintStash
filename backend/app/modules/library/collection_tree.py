@@ -56,6 +56,8 @@ class _Row:
     parent_id: int | None
     has_readme: bool
     has_custom_cover: bool
+    edit_epoch: str
+    edit_version: int
     sort_name: str
 
 
@@ -69,6 +71,8 @@ def _columns() -> tuple[Any, ...]:
         # Only whether a readme exists; the text can be large.
         func.coalesce(func.length(Collection.readme), 0) > 0,
         col(Collection.cover_selection).is_not(None),
+        Collection.edit_epoch,
+        Collection.edit_version,
         func.lower(Collection.name),
     )
 
@@ -302,6 +306,8 @@ def _nodes(
             tags=tags.get(row.id, []),
             has_readme=row.has_readme,
             has_custom_cover=row.has_custom_cover,
+            edit_epoch=row.edit_epoch,
+            edit_version=row.edit_version,
             child_count=children.get(row.id, 0),
             descendant_count=subtrees[row.path].collections,
             display_path=display[row.path],

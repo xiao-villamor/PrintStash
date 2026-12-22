@@ -16,6 +16,7 @@ from sqlmodel import Session, col, select
 
 from app.core.errors import ErrorKind, OperationError
 from app.db.models import (
+    Collection,
     CollectionRole,
     Document,
     LibraryRevision,
@@ -35,6 +36,7 @@ class EditKind(str, Enum):
     MODEL = "model"
     MULTIPART = "multipart"
     DOCUMENT = "document"
+    COLLECTION = "collection"
 
 
 def etag(kind: EditKind, id: int, version: int, epoch: str) -> str:
@@ -57,7 +59,7 @@ def expected_base(
     expected: EditingBase | None = None
     if precondition.if_match is not None:
         match = re.fullmatch(
-            r'"(model|multipart|document)-([1-9][0-9]*)-e([0-9a-f]{32})-v([1-9][0-9]*)"',
+            r'"(model|multipart|document|collection)-([1-9][0-9]*)-e([0-9a-f]{32})-v([1-9][0-9]*)"',
             precondition.if_match,
         )
         if match is None or match[1] != kind.value or int(match[2]) != id:
@@ -69,14 +71,22 @@ def expected_base(
 def claim(
     session: Session,
     actor: User,
-    row: Model | MultipartModel | Document,
+    row: Model | MultipartModel | Document | Collection,
     precondition: EditPrecondition,
+    *,
+    role: CollectionRole = CollectionRole.EDIT,
 ) -> None:
+    """Advance *row*'s version from the one the caller started from.
+
+    *role* is what the write needs on the Collection that governs *row*, which
+    for a Collection is itself.
+    """
     entity = type(row)
     kind = {
         Model: EditKind.MODEL,
         MultipartModel: EditKind.MULTIPART,
         Document: EditKind.DOCUMENT,
+        Collection: EditKind.COLLECTION,
     }[entity]
     if row.id is None:
         raise ValueError("edit_claim_requires_persisted_aggregate")
@@ -116,12 +126,13 @@ def claim(
     set_committed_value(row, "edit_version", claimed)
     # A concurrent move can have changed the collection between initial lookup
     # and the atomic UPDATE; authorize the row we actually locked/refreshed.
-    collection_id = (
-        document_access.collection_id(session, row)
-        if isinstance(row, Document)
-        else row.collection_id
-    )
-    rbac.require_collection_role(session, actor, collection_id, CollectionRole.EDIT)
+    if isinstance(row, Collection):
+        collection_id = row.id
+    elif isinstance(row, Document):
+        collection_id = document_access.collection_id(session, row)
+    else:
+        collection_id = row.collection_id
+    rbac.require_collection_role(session, actor, collection_id, role)
 
 
 def validate_batch(
