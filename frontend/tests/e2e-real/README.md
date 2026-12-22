@@ -422,7 +422,7 @@ sends no further setup probe.
 
 - `provider-connections.spec.ts`: issue a pairing code, claim without an account session, resolve competing browser-name drafts through explicit review, then confirm revocation.
 
-- `collections.spec.ts`: ancestor heading/bulk renames through browser Back, reload and persisted Recent, retaining the Model and downloadable Artifact.
+- `collections.spec.ts`: ancestor heading/bulk renames through browser Back, reload and persisted Recent, retaining the Model and downloadable Artifact. Two tabs edit the same description and the same name: the later save is refused, its draft stays, and only a reviewed save replaces the first one.
 - `saved-views.spec.ts`: keyboard save and rename starts in the named field, replaces the selected name, and persists after reload.
 
 - `uploads.spec.ts`: repeated identical STL uploads report the existing Model, retain the destination after reload, and link to the unchanged Model and downloadable bytes.
