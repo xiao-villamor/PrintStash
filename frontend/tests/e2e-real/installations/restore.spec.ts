@@ -30,7 +30,7 @@ async function readTelemetry(page: Page, printerId: number, from: Date, to: Date
 }
 
 test.describe("restore into another installation", () => {
-  test("brings back the whole Library and names the lost credential", async ({ site }) => {
+  test("brings back the whole Library except the lost credential", async ({ site }) => {
     const source = await site.install("source", SOURCE_ADMIN);
     const sourcePage = await site.signIn(source, SOURCE_ADMIN);
     const library = await createLibrary(sourcePage, "travelling-model");
