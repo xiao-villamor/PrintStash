@@ -79,6 +79,7 @@ from tests.factories import (
     build_printer,
 )
 from tests.factories.printers import record_observation
+from tests.integration.modules.printing._hub_sessions import run_session
 
 
 @contextmanager
@@ -2712,7 +2713,7 @@ class TestWorkshopPolling:
                     stop_event.set()
 
         hub._provider_builder = lambda _printer: PollClient()
-        await asyncio.wait_for(hub._run_printer(printer.id, stop), timeout=10)
+        await run_session(hub, printer.id, connections=3, stop=stop)
 
         assert attribution == [job.id] * 3
         assert printer.id not in hub.live_print_observations
@@ -2743,7 +2744,7 @@ class TestWorkshopPolling:
 
         hub._provider_builder = lambda _printer: PollClient()
         monkeypatch.setattr(printer_hub_module.asyncio, "sleep", stop_after_disconnect)
-        await asyncio.wait_for(hub._run_printer(printer.id, stop), timeout=10)
+        await run_session(hub, printer.id, connections=2, stop=stop)
 
         assert cycles == 2
         assert printer.id not in hub.snapshots
@@ -2797,7 +2798,7 @@ class TestWorkshopPolling:
         hub._provider_builder = lambda _printer: PollClient()
         monkeypatch.setattr(hub, "_sync_active_job", reconcile)
         try:
-            await asyncio.wait_for(hub._run_printer(printer.id, stop), timeout=10)
+            await run_session(hub, printer.id, connections=2, stop=stop)
         finally:
             release.set()
             if pending is not None:
@@ -2862,7 +2863,7 @@ class TestWorkshopPolling:
                     cycle += 1
 
         hub._provider_builder = lambda _printer: PollClient()
-        await asyncio.wait_for(hub._run_printer(printer.id, stop), timeout=10)
+        await run_session(hub, printer.id, connections=4, stop=stop)
 
         assert reconciled == [650, 8, 14]
         assert [row.progress for row in observed] == [frame[2] for frame in frames]
@@ -2920,7 +2921,7 @@ class TestWorkshopPolling:
                     stop_event.set()
 
         hub._provider_builder = lambda _printer: PollClient()
-        await asyncio.wait_for(hub._run_printer(printer.id, stop), timeout=10)
+        await run_session(hub, printer.id, connections=2, stop=stop)
 
         assert [row.progress for row in observed] == [0.75, 0.02]
         assert [row.job_id for row in observed] == [job.id, None]

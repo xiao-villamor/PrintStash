@@ -77,6 +77,7 @@ from tests.factories import (
     build_printer,
     build_user,
 )
+from tests.integration.modules.printing._hub_sessions import run_session
 
 REMOTE = "cube.gcode"
 SPOOLMAN = "http://spoolman.invalid"
@@ -357,7 +358,7 @@ def _finish(
                 printer.moonraker_url, before_finish, frames
             ),
         )
-        await asyncio.wait_for(hub._run_printer(printer_id, asyncio.Event()), timeout=5)
+        await run_session(hub, printer_id)
 
     asyncio.run(run())
     with get_session_factory().session() as session:
@@ -381,7 +382,7 @@ def _drive_usage(
                 printer.moonraker_url, frames=frames
             ),
         )
-        await asyncio.wait_for(hub._run_printer(printer_id, asyncio.Event()), timeout=5)
+        await run_session(hub, printer_id)
 
     asyncio.run(run())
 
@@ -700,11 +701,9 @@ class TestSpoolConsumption:
                     ready_to_finish=barrier.wait,
                 ),
             )
-            async with asyncio.timeout(10):
-                await asyncio.gather(
-                    hub._run_printer(first, asyncio.Event()),
-                    hub._run_printer(second, asyncio.Event()),
-                )
+            async with asyncio.TaskGroup() as sessions:
+                sessions.create_task(run_session(hub, first))
+                sessions.create_task(run_session(hub, second))
 
         asyncio.run(run())
         assert len(spoolman_wire.decrements) == 1
@@ -1150,9 +1149,7 @@ class TestSpoolConsumption:
             hub = PrinterHub(
                 provider_builder=lambda printer: _Moonraker(printer.moonraker_url)
             )
-            await asyncio.wait_for(
-                hub._run_printer(printer_id, asyncio.Event()), timeout=5
-            )
+            await run_session(hub, printer_id)
 
         asyncio.run(run())
 
@@ -1256,9 +1253,7 @@ class TestSpoolConsumption:
                     frames=[_frame("printing"), final],
                 ),
             )
-            await asyncio.wait_for(
-                hub._run_printer(printer_id, asyncio.Event()), timeout=5
-            )
+            await run_session(hub, printer_id)
 
         asyncio.run(run())
 
@@ -1329,6 +1324,8 @@ class TestSpoolConsumption:
         db_session,
         spoolman_wire,
     ) -> None:
+        """A running print keeps its receipt; once the printer has lost it, a purge takes both."""
+        refused: list[PrintJobState] = []
         printer_id, job_id = _record_dispatch(db_session, NON_NATIVE, 1)
 
         def purge_during_print() -> None:
@@ -1341,12 +1338,17 @@ class TestSpoolConsumption:
                 file = session.get_one(File, job.file_id)
                 file.deleted_at = utcnow().replace(tzinfo=None)
                 session.flush()
-                trash.hard_delete_file(
-                    session,
-                    file,
-                    ownership_preflighted=True,
-                    prepared_deletions=[],
-                )
+                state = job.state
+                try:
+                    trash.hard_delete_file(
+                        session,
+                        file,
+                        ownership_preflighted=True,
+                        prepared_deletions=[],
+                    )
+                except trash.StockPurgeConflictError:
+                    refused.append(state)
+                    raise
                 session.commit()
 
         async def run() -> None:
@@ -1356,12 +1358,11 @@ class TestSpoolConsumption:
                     before_finish=purge_during_print,
                 ),
             )
-            await asyncio.wait_for(
-                hub._run_printer(printer_id, asyncio.Event()), timeout=5
-            )
+            await run_session(hub, printer_id, connections=2)
 
         asyncio.run(run())
 
+        assert refused == [PrintJobState.PRINTING]
         with get_session_factory().session() as session:
             assert session.exec(select(SpoolConsumptionReceipt)).all() == []
         assert spoolman_wire.decrements == []
@@ -1382,9 +1383,7 @@ class TestSpoolConsumption:
             hub = PrinterHub(
                 provider_builder=lambda printer: AlreadyPrinting(printer.moonraker_url)
             )
-            await asyncio.wait_for(
-                hub._run_printer(printer_id, asyncio.Event()), timeout=5
-            )
+            await run_session(hub, printer_id)
 
         asyncio.run(run())
         db_session.expire_all()
@@ -1425,9 +1424,7 @@ class TestSpoolConsumption:
                     printer.moonraker_url
                 ),
             )
-            await asyncio.wait_for(
-                hub._run_printer(printer_id, asyncio.Event()), timeout=5
-            )
+            await run_session(hub, printer_id, connections=2)
 
         asyncio.run(run())
 
@@ -1941,9 +1938,7 @@ class TestSpoolConsumption:
                     printer.moonraker_url
                 )
             )
-            await asyncio.wait_for(
-                hub._run_printer(printer_id, asyncio.Event()), timeout=3
-            )
+            await run_session(hub, printer_id)
 
         asyncio.run(run())
         assert states == [
@@ -2107,9 +2102,7 @@ class TestSpoolConsumption:
         async def run() -> None:
             provider = ReconnectWithoutHistory(f"http://{NON_NATIVE}")
             hub = PrinterHub(provider_builder=lambda printer: provider)
-            await asyncio.wait_for(
-                hub._run_printer(printer_id, asyncio.Event()), timeout=3
-            )
+            await run_session(hub, printer_id, connections=2)
 
         asyncio.run(run())
         db_session.expire_all()
@@ -2209,9 +2202,7 @@ class TestSpoolConsumption:
                     printer.moonraker_url
                 )
             )
-            await asyncio.wait_for(
-                hub._run_printer(printer_id, asyncio.Event()), timeout=3
-            )
+            await run_session(hub, printer_id)
 
         asyncio.run(run())
         db_session.expire_all()
@@ -2425,13 +2416,18 @@ class TestSpoolConsumption:
                 provider_builder=lambda printer: DelayedProbe(printer.moonraker_url)
             )
             await hub.attach(printer_id, observe)
-            task = asyncio.create_task(hub._run_printer(printer_id, asyncio.Event()))
+            session = asyncio.create_task(run_session(hub, printer_id))
+            probing = asyncio.create_task(entered.wait())
             try:
-                await asyncio.wait_for(entered.wait(), timeout=3)
+                await asyncio.wait(
+                    {session, probing}, return_when=asyncio.FIRST_COMPLETED
+                )
+                assert probing.done(), "the session ended without its ownership probe"
                 assert phase in observed
             finally:
+                probing.cancel()
                 release.set()
-                await asyncio.wait_for(task, timeout=3)
+                await session
 
         asyncio.run(run())
 
