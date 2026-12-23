@@ -27,8 +27,9 @@ const UNUSED: Entry = { unused: "no screen calls it" };
  * Every function of `src/lib/api` that sends a change of the Library, by its module.
  *
  * `tests/repo/explorer-inventory.test.ts` fails when the web application gains one that is not
- * here, so whoever adds it decides whether the explorer does it. What changes another part of the
- * product is in [elsewhere.ts](../elsewhere.ts).
+ * here, so whoever adds it decides whether the explorer does it. Printers have
+ * [their own](../printing/inventory.ts), and what changes another part of the product is in
+ * [elsewhere.ts](../elsewhere.ts).
  */
 export const WRITES = {
   "artifact-uploads": {

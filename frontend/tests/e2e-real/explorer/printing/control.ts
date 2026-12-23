@@ -1,0 +1,194 @@
+import { alike, machineOf, nextOn, type Workshop } from "../../observer/workshop.ts";
+import type { Artifact } from "../../observer/world.ts";
+import type { Page } from "@playwright/test";
+import type { Press } from "../act.ts";
+import { button, clicking } from "../controls.ts";
+import type { ActsOf } from "../domains.ts";
+import { onModel } from "../library/steps.ts";
+import { chooseDestination, openPrepare, openPrinters, printerId } from "./page.ts";
+import { onPrinter, onPrinters, pagesOf, type PrintingStep, type PrintingSteps } from "./steps.ts";
+import { queueable } from "./queue.ts";
+import type { World } from "../../observer/world.ts";
+
+type Changes = Pick<
+  PrintingSteps,
+  | "send-file"
+  | "send-print"
+  | "start-file"
+  | "delete-file"
+  | "pause-print"
+  | "resume-print"
+  | "cancel-print"
+  | "drain-printer"
+  | "undrain-printer"
+>;
+
+async function send(page: Page, printer: string, start: boolean, twice: boolean): Promise<Press> {
+  const dialog = await openPrepare(page);
+  await dialog.getByRole("radio", { name: "Send now", exact: true }).click();
+  await chooseDestination(page, dialog, printer);
+  await dialog.getByRole("checkbox", { name: "Start print immediately" }).setChecked(start);
+  return clicking(button(dialog, start ? "Send & start print" : "Send to printer"), twice);
+}
+
+async function onFile(page: Page, { name }: Artifact, does: "Start" | "Delete"): Promise<Press> {
+  const files = page.getByRole("region", { name: "Printer files", exact: true });
+  const row = files.getByRole("row").filter({ hasText: name.replace(/\.gcode$/, "__vault-") });
+  await row.getByRole("button").first().click();
+  const chosen = files.getByRole("complementary", { name: "Selected file" });
+  await button(chosen, does).click();
+  return clicking(button(page.getByRole("dialog"), does), false);
+}
+
+async function route(page: Page, printer: string, name: string, twice: boolean): Promise<Press> {
+  await openPrinters(page, "Maintenance");
+  await button(page.getByRole("main"), `More actions for ${printer}`).click();
+  return clicking(page.getByRole("menuitem", { name, exact: true }), twice);
+}
+
+const command = (page: Page, name: string) =>
+  button(page.getByRole("region", { name: "Current job", exact: true }), name);
+
+/** The acts that send something to a printer at once, or stop it taking more. */
+export const controlActs: ActsOf<Changes> = {
+  "send-file": {
+    does: "change",
+    weight: 5,
+    where: ({ model }) => onModel(model),
+    asks: ({ file, printer }) => ({ do: "send-print", file, printer, start: false }),
+    changes: ({ printer }) => pagesOf(printer),
+    prepare: (page, { printer }, { twice }) => send(page, printer, false, twice),
+  },
+  "send-print": {
+    does: "change",
+    weight: 9,
+    where: ({ model }) => onModel(model),
+    asks: ({ file, printer }) => ({ do: "send-print", file, printer, start: true }),
+    changes: ({ printer }) => pagesOf(printer),
+    prepare: (page, { printer }, { twice }) => send(page, printer, true, twice),
+  },
+  "start-file": {
+    does: "change",
+    weight: 8,
+    where: ({ printer }) => onPrinter(printer, "files"),
+    asks: ({ file, printer }) => ({ do: "start-file", file, printer }),
+    changes: ({ printer }) => pagesOf(printer),
+    prepare: async (page, { file }) => onFile(page, file, "Start"),
+  },
+  "delete-file": {
+    does: "change",
+    weight: 4,
+    where: ({ printer }) => onPrinter(printer, "files"),
+    asks: ({ file, printer }) => ({ do: "delete-file", file, printer }),
+    changes: () => [],
+    prepare: async (page, { file }) => onFile(page, file, "Delete"),
+  },
+  "pause-print": {
+    does: "change",
+    weight: 8,
+    where: ({ printer }) => onPrinter(printer),
+    asks: ({ printer }) => ({ do: "control-print", printer, control: "pause" }),
+    changes: ({ printer }) => pagesOf(printer),
+    prepare: async (page, _step, { twice }) => clicking(command(page, "Pause"), twice),
+  },
+  "resume-print": {
+    does: "change",
+    weight: 10,
+    where: ({ printer }) => onPrinter(printer),
+    asks: ({ printer }) => ({ do: "control-print", printer, control: "resume" }),
+    changes: ({ printer }) => pagesOf(printer),
+    prepare: async (page, _step, { twice }) => clicking(command(page, "Resume"), twice),
+  },
+  "cancel-print": {
+    does: "change",
+    weight: 9,
+    where: ({ printer }) => onPrinter(printer),
+    asks: ({ printer }) => ({ do: "control-print", printer, control: "cancel" }),
+    changes: ({ printer }) => pagesOf(printer),
+    prepare: async (page, _step, { twice }) => {
+      await command(page, "Cancel").click();
+      return clicking(button(page.getByRole("dialog"), "Cancel print"), twice);
+    },
+    byColleague: async (desk, { printer }) =>
+      void (await desk.call("POST", `printers/${printerId(desk, printer)}/cancel`)),
+  },
+  "drain-printer": {
+    does: "change",
+    weight: 3,
+    where: onPrinters,
+    leaves: () => ({ page: "maintenance" }),
+    asks: ({ printer }) => ({ do: "drain-printer", printer, on: true }),
+    changes: () => [onPrinters()],
+    prepare: (page, { printer }, { twice }) => route(page, printer, "Soft drain", twice),
+  },
+  "undrain-printer": {
+    does: "change",
+    weight: 8,
+    where: onPrinters,
+    leaves: () => ({ page: "maintenance" }),
+    asks: ({ printer }) => ({ do: "drain-printer", printer, on: false }),
+    changes: () => [onPrinters()],
+    prepare: (page, { printer }, { twice }) => route(page, printer, "Resume routing", twice),
+  },
+};
+
+/** Whether nothing is about to change at a printer, so that a step can count on it. */
+export function isCalm(workshop: Workshop, printer: string): boolean {
+  const { line, behind } = machineOf(workshop, printer);
+  return line !== "down" && behind === null && !nextOn(workshop, printer);
+}
+
+/** How the file of a Model can be sent to a printer now. */
+export function sendable(world: World, name: string): PrintingStep[] {
+  const { workshop } = world;
+  if (!workshop) return [];
+  return queueable(world, name, 0)
+    .filter(({ printer }) => isCalm(workshop, printer))
+    .flatMap(({ model, file, printer }) => [
+      { act: "send-file" as const, model, file, printer },
+      { act: "send-print" as const, model, file, printer },
+    ]);
+}
+
+/** The files that a printer got from PrintStash and still holds. */
+export function heldBy({ machines, prints }: Workshop, printer: string): Artifact[] {
+  const held = new Map<string, Artifact>();
+  for (const { command: order, sha256 } of machines.find(({ name }) => name === printer)
+    ?.received ?? []) {
+    const file = prints.find((print) => alike(print.file.sha256, sha256))?.file;
+    if (order === "upload" && file) held.set(sha256, { name: file.name, sha256 });
+    if (order === "delete") held.delete(sha256);
+  }
+  return [...held.values()];
+}
+
+/** What can be changed on the page of a printer. */
+export function changesOfPrinter(workshop: Workshop, printer: string, tab: string): PrintingStep[] {
+  if (!isCalm(workshop, printer)) return [];
+  const { does } = machineOf(workshop, printer);
+  if (tab === "status") {
+    if (does === "printing")
+      return [
+        { act: "pause-print", printer },
+        { act: "cancel-print", printer },
+      ];
+    return does === "paused"
+      ? [
+          { act: "resume-print", printer },
+          { act: "cancel-print", printer },
+        ]
+      : [];
+  }
+  if (tab !== "files" || does !== "ready") return [];
+  return heldBy(workshop, printer).flatMap((file) => [
+    { act: "start-file" as const, file, printer },
+    { act: "delete-file" as const, file, printer },
+  ]);
+}
+
+/** What can be changed on the page of all printers. */
+export const changesOfPrinters = ({ machines }: Workshop): PrintingStep[] =>
+  machines.map(({ name, drained }) => ({
+    act: drained ? ("undrain-printer" as const) : ("drain-printer" as const),
+    printer: name,
+  }));
