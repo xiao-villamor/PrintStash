@@ -195,7 +195,8 @@ and then only the fault is patched, not the DB.
 - **Every query over a soft-deletable table** — a trashed row is invisible
   through the read path (`scopes.live()`), and visible through
   `scopes.trashed()`.
-- **Every migration** — the upgrade-path test; a `postgres`-marked case when
+- **Every migration** — the upgrade-path test, except for a plain nullable
+  column; a `postgres`-marked case when
   the SQL is dialect-sensitive.
 - **Every provider change** — the shared conformance pack picks it up;
   normalisation goes in `unit/modules/printing/`, wire-level behaviour in

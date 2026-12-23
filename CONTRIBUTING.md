@@ -91,7 +91,7 @@ Run the relevant checks before opening a PR:
 
 ```bash
 cd backend
-uv run pytest tests -v
+./scripts/test.sh fast <the tests your change affects> -q
 uv run ruff check app/ tests/
 uv run ruff format <files you changed>
 uv run --locked python scripts/check_pyright.py

@@ -179,8 +179,8 @@ number on `src/pages/**` does not mean untested.
 `MAX_CONJUNCTION_NAMES` in `frontend/tests/repo/suite-hygiene.test.ts` may only
 fall. When it trips, split the test whose name joins two behaviours.
 
-Code that cannot execute in the harness, such as `stl-viewer`, `gcode-viewer`,
-`pdf-viewer` and the lazy route table, is named in the report as unreachable.
+When you report coverage, name the files that cannot execute in the harness, such
+as `stl-viewer`, `gcode-viewer`, `pdf-viewer` and the lazy route table.
 `/* istanbul ignore */` or `# pragma: no cover` needs a sentence in the PR saying
 what makes the code unreachable from a test.
 

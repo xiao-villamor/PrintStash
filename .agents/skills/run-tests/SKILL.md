@@ -46,7 +46,8 @@ pnpm exec playwright test tests/e2e-real/thing.spec.ts --config=playwright.real.
   changed.
 - After committing, run the
   [comment ratchet](../../../CONTRIBUTING.md#code-comments). CI refuses a new
-  comment in production code or tests.
+  prose comment in production code or tests. Required test headers, tool
+  directives and safety justifications are allowed.
 - The [real browser suite](../create-tests/references/tests/playwright.md#run-the-real-suite-beside-other-work)
   needs private ports, and a converter setting when Docker is absent.
 

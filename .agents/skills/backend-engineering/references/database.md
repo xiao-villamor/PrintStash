@@ -82,9 +82,10 @@ drops and adds columns in the same table.
 - **It is a rename.** Create the revision without `--autogenerate` and write
   `op.alter_column("tags", "name", new_column_name="label")` **outside** a batch
   block, so SQLite renames in place. Then confirm `--autogenerate` emits nothing.
-- **It is a drop plus an unrelated add.** Name it:
-  `-x allow_column_drop=tags.name` (comma-separated for several). The
-  acknowledgement is written into the migration's message.
+- **It is a drop plus an unrelated add.** Name it before the subcommand:
+  `uv run alembic -x allow_column_drop=tags.name revision --autogenerate -m "…"`
+  (comma-separated for several). The acknowledgement is written into the
+  migration's message.
 - **You are not sure.** Read what uses the column first. A downgrade cannot bring
   the data back.
 
@@ -102,9 +103,9 @@ catch them.
 3. **Never guard a constraint operation on the dialect.** `if not is_sqlite:` around
    `op.create_foreign_key` gives two installations two schemas. Use
    `op.batch_alter_table`. `tests/repo/test_migration_patterns.py` enforces it.
-4. **A migration that repairs data or rebuilds a table ships with a test that runs
-   it**, in `tests/integration/db/migrations/`. The parity tests cover a plain
-   nullable column.
+4. **Every migration ships with a test that runs it**, in
+   `tests/integration/db/migrations/`. The one exception is a plain nullable column,
+   which the parity tests cover. A generated `drop_column` rebuilds the table too.
 
 ### SQLite rebuilds the table for a constraint
 
