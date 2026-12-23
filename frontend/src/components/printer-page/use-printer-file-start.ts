@@ -2,12 +2,13 @@ import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 
 import { useProjectFeeds } from "@/components/project-feed-picker";
+import { startBlockedBy } from "@/components/print-start";
 import { usePrinterFileMutation } from "@/features/printers/queries";
 import { uiText } from "@/lib/locale";
 import { gcodePlatesOptions } from "@/lib/queries/file-plates";
 import { toast } from "@/lib/toast";
 import type { UseRequireAuthReturn } from "@/lib/use-require-auth";
-import type { PrinterFileRead, PrinterRead } from "@/types";
+import type { PrinterFileRead, PrinterRead, PrinterSnapshot } from "@/types";
 import type { FeedSelection } from "@/types/printers";
 import type { PrinterConnection } from "./use-printer-connection";
 
@@ -15,12 +16,14 @@ import type { PrinterConnection } from "./use-printer-connection";
 export function usePrinterFileStart({
   printerId,
   printer,
+  snapshot,
   auth,
   connection: { beginRequest, clearError },
   onStarted,
 }: {
   printerId: number;
   printer: PrinterRead | null;
+  snapshot: PrinterSnapshot;
   auth: UseRequireAuthReturn;
   connection: PrinterConnection;
   onStarted: () => void;
@@ -78,6 +81,7 @@ export function usePrinterFileStart({
 
   return {
     start,
+    blockReason: printer && startBlockedBy(printer, snapshot),
     startingId,
     target,
     plates,

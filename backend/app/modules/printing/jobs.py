@@ -17,6 +17,7 @@ losing the job it was running, wakes it immediately.
 
 from __future__ import annotations
 
+import time
 from datetime import datetime
 
 from sqlmodel import Session, col, select
@@ -118,6 +119,11 @@ class DispatchSource:
 
 
 def _drain(ctx: JobContext) -> None:
+    """Send what can be sent, and rest only once nothing is left to try.
+
+    A slice whose time ran out, for example in an upload to a printer that then
+    refused the start, has not looked at the jobs for the other printers.
+    """
     from app.modules.printing.printer_jobs import (
         drain_dispatch_queue,
         reconcile_stranded_dispatches,
@@ -126,10 +132,11 @@ def _drain(ctx: JobContext) -> None:
 
     mark = idle_mark(JobKind.PRINTING_DISPATCH)
     stranded = reconcile_stranded_dispatches()
+    slice_ends = time.monotonic() + SLICE_SECONDS
     dispatched = run_async(
         drain_dispatch_queue(provider_builder(), budget_seconds=SLICE_SECONDS)
     )
-    if dispatched == 0:
+    if dispatched == 0 and time.monotonic() < slice_ends:
         park_unless_woken(JobKind.PRINTING_DISPATCH, seconds=IDLE_SECONDS, mark=mark)
     else:
         clear_idle(JobKind.PRINTING_DISPATCH)

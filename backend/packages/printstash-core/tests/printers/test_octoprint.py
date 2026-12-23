@@ -932,7 +932,12 @@ class TestStatusStateMapping:
             ),
             pytest.param({"paused": True}, 40.0, "paused", id="paused"),
             pytest.param({"pausing": True}, 40.0, "paused", id="pausing"),
-            pytest.param({"cancelling": True}, 40.0, "cancelled", id="cancelling"),
+            pytest.param(
+                {"printing": True, "cancelling": True},
+                40.0,
+                "cancelling",
+                id="cancelling",
+            ),
             pytest.param({"error": True}, 0.0, "error", id="error"),
             pytest.param({"closedOrError": True}, 0.0, "error", id="closed-or-error"),
             pytest.param({}, 100.0, "complete", id="complete-at-100"),

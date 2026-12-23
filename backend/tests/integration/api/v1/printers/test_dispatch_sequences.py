@@ -104,7 +104,7 @@ def _predict(route: str, boundary: str, actions: tuple[Action, ...]) -> Outcome:
     for action in actions:
         match action:
             case Action.BUSY:
-                return Outcome(issued, "printer_not_ready")
+                return Outcome(issued, "printer_busy")
             case Action.FAIL_UPLOAD:
                 return Outcome(issued, "printer_offline")
             case Action.WITHDRAW if "start" not in issued:
@@ -145,6 +145,12 @@ def _post(client, headers, printer_id, file_id, route):
         headers=headers,
         json={"file_id": file_id, **options},
     )
+
+
+def _leased():
+    """A start also asks before it records anything; no attempt exists yet."""
+    with get_session_factory().scoped_session() as session:
+        return session.exec(select(PrinterDispatchLease)).first() is not None
 
 
 def _simulate(
@@ -199,6 +205,8 @@ def _simulate(
                 raise ProviderError("upload failed", code="printer_offline")
 
     async def status(_provider):
+        if not _leased():
+            return {"result": {"status": {"print_stats": {"state": "ready"}}}}
         await receive("status")
         state = (
             "printing" if completed == [Action.BUSY] and len(commands) == 1 else "ready"
@@ -226,10 +234,16 @@ def _check_outcome(db_session, printer_id, file_id, route, expected):
     assert db_session.exec(select(PrinterFile.file_id)).all() == (
         [file_id] if expected.uploaded else []
     )
-    if expected.error == "printer_not_ready" and route != "queue":
-        assert jobs == []
+    if expected.error == "printer_busy":
         assert leases == []
-        return None
+        if route != "queue":
+            assert jobs == []
+            return None
+        [waiting] = jobs
+        assert (waiting.state, waiting.error) == ("queued", None)
+        assert waiting.start_requested_at is None
+        assert waiting.finished_at is None
+        return waiting
     [job] = jobs
     assert (job.printer_id, job.file_id) == (printer_id, file_id)
     assert job.state == ("failed" if expected.error else "started")
@@ -316,8 +330,9 @@ class TestDispatchSequences:
         commands = []
 
         async def status(_provider):
-            commands.append("status")
-            if grant is not None:
+            if _leased():
+                commands.append("status")
+            if grant is not None and _leased():
                 with get_session_factory().scoped_session() as control:
                     control.delete(control.get_one(*grant_key))
                     control.commit()
@@ -393,8 +408,9 @@ class TestDispatchSequences:
                 },
             )
             assert queued.status_code == 201, queued.text
-            assert (
-                asyncio.run(printer_jobs.dispatch_next(builder)) == queued.json()["id"]
+            waits = expected.error == "printer_busy"
+            assert asyncio.run(printer_jobs.dispatch_next(builder)) == (
+                None if waits else queued.json()["id"]
             )
         else:
             response = submit(route)
@@ -407,7 +423,7 @@ class TestDispatchSequences:
                 assert response.json()["detail"] == expected.error
             elif expected.error:
                 conflict = expected.error in {
-                    "printer_not_ready",
+                    "printer_busy",
                     "revision_unavailable",
                 }
                 assert response.status_code == (409 if conflict else 502), response.text
@@ -440,16 +456,17 @@ class TestDispatchSequences:
             assert db_session.exec(select(PrinterDispatchLease.job_id)).one() == job.id
             assert tuple(commands) == expected.commands
         elif expected.error in (
-            "printer_not_ready",
+            "printer_busy",
             "printer_offline",
             "provider_command_rejected",
         ):
             if route == "queue":
                 assert job is not None
-                retry = client.post(
-                    f"/api/v1/fleet/queue/{job.id}/retry", headers=auth_headers
-                )
-                assert retry.status_code == 200, retry.text
+                if expected.error != "printer_busy":
+                    retry = client.post(
+                        f"/api/v1/fleet/queue/{job.id}/retry", headers=auth_headers
+                    )
+                    assert retry.status_code == 200, retry.text
                 assert asyncio.run(printer_jobs.dispatch_next(builder)) == job.id
             else:
                 retry = submit(route)

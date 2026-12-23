@@ -1505,6 +1505,79 @@ describe("PrinterDetailPage", () => {
       );
     });
 
+    it.each([
+      ["paused", "A print is paused on this printer. Finish or cancel it before starting another."],
+      ["printing", "This printer is printing. Wait for it to finish before starting another."],
+    ] as const)("says why it offers no start while a print is %s", async (status, reason) => {
+      const user = userEvent.setup();
+      renderPrinter({
+        printer: aPrinter({ id: 4, name: "Voron", status }),
+        routes: {
+          "GET /api/v1/printers/4/files": json([aPrinterFile()]),
+        },
+      });
+      await openFiles(user);
+
+      const start = await screen.findByRole("button", { name: "Start" });
+      expect(start).toBeDisabled();
+      expect(start).toHaveAccessibleDescription(reason);
+      expect(screen.getByText(reason)).toBeVisible();
+    });
+
+    it("follows the live state of the printer over its stored status", async () => {
+      const user = userEvent.setup();
+      renderPrinter({
+        printer: aPrinter({ id: 4, name: "Voron", status: "ready" }),
+        routes: { "GET /api/v1/printers/4/files": json([aPrinterFile()]) },
+      });
+      await openFiles(user);
+      const start = await screen.findByRole("button", { name: "Start" });
+
+      await pushSnapshot({ print_stats: { state: "paused" } });
+      expect(start).toBeDisabled();
+      await pushSnapshot({ print_stats: { state: "complete" } });
+      expect(start).toBeEnabled();
+    });
+
+    it.each(["attention", "busy", "cancelling"])(
+      "offers no start while the printer reports %s",
+      async (state) => {
+        const user = userEvent.setup();
+        renderPrinter({
+          printer: aPrinter({ id: 4, name: "Voron", status: "ready" }),
+          routes: { "GET /api/v1/printers/4/files": json([aPrinterFile()]) },
+        });
+        await openFiles(user);
+
+        await pushSnapshot({ print_stats: { state } });
+
+        const start = await screen.findByRole("button", { name: "Start" });
+        expect(start).toBeDisabled();
+        expect(start).toHaveAccessibleDescription(
+          "This printer is busy or needs attention. Check it before starting a print.",
+        );
+      },
+    );
+
+    it("tells that the printer is occupied when it refuses a start", async () => {
+      const user = userEvent.setup();
+      renderPrinter({
+        routes: {
+          "GET /api/v1/printers/4/files": json([aPrinterFile()]),
+          "POST /api/v1/printers/4/start": json({ detail: "printer_busy" }, 409),
+        },
+      });
+      await openFiles(user);
+
+      await user.click(await screen.findByRole("button", { name: "Start" }));
+
+      expect(
+        await screen.findByText(
+          "This printer is busy with a print or needs attention. Finish or clear that before starting another.",
+        ),
+      ).toBeVisible();
+    });
+
     it("will not let a viewer start anything", async () => {
       const user = userEvent.setup();
       renderPrinter({
@@ -2693,14 +2766,21 @@ describe("PrinterDetailPage", () => {
       // presses it again.
       const user = userEvent.setup();
       renderPrinter({
-        routes: { "POST /api/v1/printers/4/pause": json({ detail: "printer_busy" }, 409) },
+        routes: {
+          "POST /api/v1/printers/4/pause": json(
+            { detail: "operation_not_supported_for_provider" },
+            409,
+          ),
+        },
       });
       await screen.findByText("Voron");
       await pushSnapshot(PRINTING);
 
       await user.click(await screen.findByRole("button", { name: /Pause/ }));
 
-      expect(await screen.findByText("Printer busy.")).toBeInTheDocument();
+      expect(
+        await screen.findByText("This action is unavailable for the printer integration."),
+      ).toBeInTheDocument();
     });
   });
 });
@@ -3779,6 +3859,20 @@ describe("PrinterDetailPage state lifetimes", () => {
       await waitFor(() => expect(dialog).not.toBeInTheDocument());
       expect(commands(app)).toEqual(["/api/v1/printers/4/start"]);
       expect(screen.getByRole("tab", { name: "Status" })).toHaveAttribute("aria-selected", "true");
+    });
+
+    it("stops offering the start when a print begins behind the question", async () => {
+      const { app, dialog } = await openStartDialog(userEvent.setup());
+      const start = within(dialog).getByRole("button", { name: "Start" });
+      await waitFor(() => expect(start).toBeEnabled());
+
+      await pushSnapshot({ print_stats: { state: "printing" } });
+
+      expect(start).toBeDisabled();
+      expect(start).toHaveAccessibleDescription(
+        "This printer is printing. Wait for it to finish before starting another.",
+      );
+      expect(commands(app)).toEqual([]);
     });
 
     it("starts nothing once the question is dismissed", async () => {

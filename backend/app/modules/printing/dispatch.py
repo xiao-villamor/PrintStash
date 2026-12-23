@@ -8,10 +8,10 @@ separate durable phases; SQL cannot roll back an accepted printer command.
 from __future__ import annotations
 
 import asyncio
-from typing import Callable
+from typing import Awaitable, Callable
 
 from printstash_core.gcode import declared_print_artifact_format
-from printstash_core.printers import LastRun
+from printstash_core.printers import LastRun, StartRefusal
 from sqlmodel import Session
 
 from app.core.errors import ErrorKind, OperationError
@@ -25,6 +25,7 @@ from app.db.models import (
     FileType,
     Model,
     Printer,
+    PrinterDispatchLease,
     PrinterProvider,
     PrinterRole,
     PrintJob,
@@ -44,7 +45,13 @@ from app.modules.printing import (
     production_costing,
     spool_reservations,
 )
-from app.modules.printing.dispatch_readiness import check_readiness
+from app.modules.printing.dispatch_readiness import (
+    StartRefused,
+    UnreadableAnswer,
+    proves_no_start,
+    require_ready_to_send,
+    require_ready_to_start,
+)
 from app.modules.printing.printer_files import build_traceable_remote_filename
 from app.modules.printing.printer_jobs import (
     PrinterJobError,
@@ -56,6 +63,7 @@ from app.modules.printing.printer_provider import (
     PrinterProviderClient,
     ProviderError,
 )
+from app.modules.printing.unattributed import forget_unused_unattributed_artifact
 from app.modules.storage.storage_backend.contracts import StorageBackend
 from app.schemas.feed_assignments import FeedAssignmentRead
 from app.schemas.printers import (
@@ -66,17 +74,58 @@ from app.schemas.printers import (
 logger = get_logger(__name__)
 
 
-async def require_ready_before_send(
-    provider: PrinterProviderClient,
+async def answer_before_start(
+    session: Session,
+    attempt: dispatch_leases.DispatchAttempt,
+    printer_id: int,
+    question: Awaitable[LastRun | None],
+    *,
+    introduced_placeholder: bool = False,
 ) -> LastRun | None:
-    """Refuse a busy printer; return the run it showed when it had to be asked."""
+    """Settle a direct send or start whose printer cannot take the print.
+
+    A refusal or a transport error leaves no trace of the attempt. An answer
+    that cannot be read is a failure worth keeping, so its job stays as failed.
+    """
     try:
-        readiness = await check_readiness(provider)
-    except ProviderError as exc:
+        return await question
+    except UnreadableAnswer as exc:
+        dispatch_leases.fail(session, attempt, exc.code)
+        session.commit()
         raise OperationError(exc.code, kind=ErrorKind.UPSTREAM) from exc
-    if not readiness.ready:
-        raise OperationError("printer_not_ready", kind=ErrorKind.CONFLICT)
-    return readiness.last_run
+    except ProviderError as exc:
+        dispatch_leases.withdraw(session, attempt, printer_id)
+        if introduced_placeholder:
+            forget_unused_unattributed_artifact(session)
+        raise _no_start(exc) from exc
+
+
+async def ask_before_recording(
+    session: Session, printer_id: int, provider: PrinterProviderClient
+) -> None:
+    """Find out about a printer that refuses the start before anything is written.
+
+    The lease needs a job, and a job that is recorded and withdrawn moves the
+    Library's revision for every open page. So this answer only saves that
+    write: ``answer_before_start`` asks again under the lease, and that decides.
+    A printer another start already holds is not asked at all.
+    """
+    if session.get(PrinterDispatchLease, printer_id) is not None:
+        raise OperationError(StartRefusal.NOT_READY.value, kind=ErrorKind.CONFLICT)
+    session.commit()
+    try:
+        await require_ready_to_start(provider)
+    except UnreadableAnswer:
+        return
+    except ProviderError as exc:
+        raise _no_start(exc) from exc
+
+
+def _no_start(exc: ProviderError) -> OperationError:
+    refused = isinstance(exc, StartRefused)
+    return OperationError(
+        exc.code, kind=ErrorKind.CONFLICT if refused else ErrorKind.UPSTREAM
+    )
 
 
 def require_live_gcode(session: Session, file_id: int) -> File:
@@ -264,7 +313,7 @@ async def send_to_printer(
     job_id = attempt.job_id
     if not dispatch_leases.acquire(session, printer_id, job_id):
         session.rollback()
-        raise OperationError("printer_not_ready", kind=ErrorKind.CONFLICT)
+        raise OperationError(StartRefusal.NOT_READY.value, kind=ErrorKind.CONFLICT)
     if native_project and payload.start_print:
         job.provider_job_id = project_subtask_id(session, printer_id)
     print_spools.stage_plan(session, job, plan, selection_target=selection)
@@ -289,11 +338,12 @@ async def send_to_printer(
             raise
     printer_version = p.edit_version
     session.commit()
-    try:
-        last_run = await require_ready_before_send(provider)
-    except OperationError:
-        dispatch_leases.withdraw(session, attempt, printer_id)
-        raise
+    last_run = await answer_before_start(
+        session,
+        attempt,
+        printer_id,
+        require_ready_to_send(provider, starting=payload.start_print),
+    )
     session.refresh(job)
     subtask_id = job.provider_job_id
     feeds = (
@@ -342,8 +392,7 @@ async def send_to_printer(
             attempt,
             code,
             definitely_not_started=(
-                code == "provider_command_rejected"
-                or code in FeedHoldReason._value2member_map_
+                proves_no_start(code) or code in FeedHoldReason._value2member_map_
             ),
         )
         session.commit()
@@ -351,7 +400,7 @@ async def send_to_printer(
             "invalid_binary_gcode": ErrorKind.INVALID,
             "print_artifact_extension_mismatch": ErrorKind.INVALID,
             "artifact_format_not_supported": ErrorKind.CONFLICT,
-            "printer_not_ready": ErrorKind.CONFLICT,
+            **dict.fromkeys(StartRefusal, ErrorKind.CONFLICT),
             dispatch_leases.INTERRUPTED_BEFORE_START: ErrorKind.CONFLICT,
             dispatch_leases.REVISION_UNAVAILABLE: ErrorKind.CONFLICT,
             materials.CONFIRMATION_REQUIRED: ErrorKind.CONFLICT,

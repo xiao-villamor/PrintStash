@@ -58,6 +58,14 @@ class MotionAxis(StrEnum):
         return "xyz".index(self.value)
 
 
+class StartRefusal(StrEnum):
+    """Why a print was not started, each one proof that no start was accepted."""
+
+    BUSY = "printer_busy"
+    NOT_READY = "printer_not_ready"
+    NO_ANSWER = "printer_did_not_answer"
+
+
 class TuningControl(StrEnum):
     FAN = "fan"
     SPEED = "speed"
@@ -131,6 +139,13 @@ class ProviderCapabilities:
     support_level: str = "stable"
     support_notes: tuple[str, ...] = ()
     requires_ready_before_send: bool = False
+    refuses_start_over_print: bool = False
+    """Whether the printer itself rejects a start while it has a print.
+
+    False where a start replaces a paused print, and where no source says that
+    it does not. PrintStash is then the only guard, so it starts nothing
+    without an answer about the current print.
+    """
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "supported", frozenset(self.supported))

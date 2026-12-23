@@ -512,6 +512,11 @@ class TestStateMapping:
         assert ms_state == "warming_up"
         assert vault_status == PrinterStatus.UNKNOWN
 
+    def test_a_printer_that_needs_attention_shows_an_error(self):
+        assert printer_reports.derive_printer_status(
+            {"print_stats": {"state": "attention"}}
+        ) == ("attention", PrinterStatus.ERROR)
+
     def test_derive_status_empty_snapshot_is_unknown(self):
         assert printer_reports.derive_printer_status({}) == ("", PrinterStatus.UNKNOWN)
 

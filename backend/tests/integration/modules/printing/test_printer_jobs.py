@@ -18,7 +18,7 @@ from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
 import pytest
-from printstash_core.printers import Capability, PrintArtifactFormat
+from printstash_core.printers import Capability, LastRun, PrintArtifactFormat
 from sqlmodel import Session
 
 from app.db.models import (
@@ -62,6 +62,9 @@ from tests.fixtures.three_mf_projects import build_sliced_project
 
 def _provider_builder(provider: PrinterProviderClient):
     return lambda _printer: provider
+
+
+_HAS_NOT_PRINTED = LastRun(state="standby", filename=None, history_empty=True)
 
 
 def _unused_provider_builder(_printer: Printer) -> PrinterProviderClient:
@@ -283,6 +286,7 @@ class TestTransferArtifact:
             supported=frozenset({Capability.START, Capability.UPLOAD}),
             accepted_print_formats=frozenset({PrintArtifactFormat.GCODE_TEXT}),
         )
+        provider.last_run = AsyncMock(return_value=_HAS_NOT_PRINTED)
         provider.start.side_effect = ProviderError(
             "dispatch_outcome_unknown", code="dispatch_outcome_unknown"
         )
@@ -331,6 +335,9 @@ class TestTransferArtifact:
 
             async def upload(self, local: Path, _remote: str) -> None:
                 uploaded.append(local.read_bytes())
+
+            async def last_run(self) -> LastRun:
+                return _HAS_NOT_PRINTED
 
             async def start(self, _remote: str) -> None:
                 return None
@@ -535,7 +542,7 @@ class TestDispatchClaimed:
                 )
             )  # noqa: SLF001
 
-    def test_dispatch_claimed_raises_printer_not_ready_when_requires_ready_before_send(
+    def test_dispatch_claimed_refuses_a_printer_that_is_printing(
         self,
         db_session: Session,
     ) -> None:
@@ -552,7 +559,7 @@ class TestDispatchClaimed:
             "result": {"status": {"print_stats": {"state": "printing"}}}
         }
 
-        with pytest.raises(ProviderError, match="printer_not_ready"):
+        with pytest.raises(ProviderError, match="printer_busy"):
             asyncio.run(
                 printer_jobs._dispatch_claimed(
                     DispatchAttempt.of(job), _provider_builder(provider)
@@ -608,7 +615,9 @@ class TestDrainDispatchQueue:
     ) -> None:
         queue = [41, 42, None]
 
-        async def fake_dispatch_next(_provider_builder, *, deadline=None) -> int | None:
+        async def fake_dispatch_next(
+            _provider_builder, *, deadline=None, refused=None
+        ) -> int | None:
             return queue.pop(0)
 
         monkeypatch.setattr(printer_jobs, "dispatch_next", fake_dispatch_next)
@@ -630,7 +639,7 @@ class TestDrainDispatchQueue:
         calls: list[int] = []
 
         async def failing_dispatch_next(
-            _provider_builder, *, deadline=None
+            _provider_builder, *, deadline=None, refused=None
         ) -> int | None:
             calls.append(1)
             raise RuntimeError("simulated tick failure")
@@ -650,7 +659,9 @@ class TestDrainDispatchQueue:
     def test_a_successful_claim_clears_the_last_error(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        async def nothing_queued(_provider_builder, *, deadline=None) -> int | None:
+        async def nothing_queued(
+            _provider_builder, *, deadline=None, refused=None
+        ) -> int | None:
             return None
 
         monkeypatch.setattr(printer_jobs, "dispatch_next", nothing_queued)
@@ -669,7 +680,9 @@ class TestDrainDispatchQueue:
     ) -> None:
         # A slice returns so the lane can run other Jobs; a queue that never
         # empties is continued by the next slice, not by this one.
-        async def always_one(_provider_builder, *, deadline=None) -> int | None:
+        async def always_one(
+            _provider_builder, *, deadline=None, refused=None
+        ) -> int | None:
             await asyncio.sleep(0.01)
             return 7
 
@@ -756,6 +769,7 @@ class TestDispatchNext:
     def _accepting_provider() -> AsyncMock:
         provider = AsyncMock(spec=PrinterProviderClient)
         provider.capabilities = capabilities_for_provider(PrinterProvider.MOONRAKER)
+        provider.last_run = AsyncMock(return_value=_HAS_NOT_PRINTED)
         return provider
 
     def test_member_holding_both_grants_prints(

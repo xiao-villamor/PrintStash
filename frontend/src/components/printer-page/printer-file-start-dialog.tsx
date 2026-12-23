@@ -1,3 +1,5 @@
+import { useId } from "react";
+
 import { Button } from "@/components/ui/button";
 import { ErrorState } from "@/components/ui/error-state";
 import { Modal } from "@/components/ui/modal";
@@ -34,10 +36,11 @@ function FeedChoice({ plates, feeds }: Pick<PrinterFileStart, "plates" | "feeds"
 
 /** Which loaded filament each colour of a sliced project prints with. */
 export function PrinterFileStartDialog({
-  fileStart: { target, startingId, plates, feeds, dismiss, confirm },
+  fileStart: { target, blockReason, startingId, plates, feeds, dismiss, confirm },
 }: {
   fileStart: PrinterFileStart;
 }) {
+  const blockReasonId = useId();
   return (
     <Modal
       open={target !== null}
@@ -52,7 +55,8 @@ export function PrinterFileStartDialog({
               {uiText("Cancel")}
             </Button>
             <Button
-              disabled={feeds.invalid || plates.isPending || plates.isError}
+              disabled={blockReason !== null || feeds.invalid || plates.isPending || plates.isError}
+              aria-describedby={blockReason ? blockReasonId : undefined}
               loading={startingId === target.id}
               onClick={confirm}
             >
@@ -63,6 +67,11 @@ export function PrinterFileStartDialog({
       }
     >
       <FeedChoice plates={plates} feeds={feeds} />
+      {blockReason && (
+        <p id={blockReasonId} className="mt-3 text-sm text-warning">
+          {blockReason}
+        </p>
+      )}
     </Modal>
   );
 }

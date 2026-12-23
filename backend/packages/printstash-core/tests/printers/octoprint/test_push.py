@@ -110,7 +110,7 @@ class TestPush:
         socket = _FakeSocket(
             [
                 _current({"printing": True}, 40.0),
-                _current({"cancelling": True}, 40.0),
+                _current({"printing": True, "cancelling": True}, 40.0),
                 {
                     "event": {
                         "type": "PrintCancelled",
@@ -134,7 +134,7 @@ class TestPush:
         assert urls == ["ws://push.octopi.local/sockjs/websocket"]
         assert socket.sent == [{"auth": "printstash:s-1"}]
         states = [status["print_stats"]["state"] for status in received]
-        assert states == ["printing", "cancelled", "cancelled"]
+        assert states == ["printing", "cancelling", "cancelled"]
         # A push without a temperature reading does not blank the heaters.
         assert "heater_bed" not in received[0]
         assert received[2] == {

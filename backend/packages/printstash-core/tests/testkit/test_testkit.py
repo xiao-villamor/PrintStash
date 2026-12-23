@@ -26,6 +26,7 @@ transport would defeat their whole purpose.
 
 from __future__ import annotations
 
+import pytest
 from fastapi.testclient import TestClient
 
 from printstash_core_testkit import (
@@ -176,6 +177,39 @@ class TestMoonrakerHistory:
         assert run["filename"] == "part.gcode"
         assert run["status"] == "completed"
         assert run["start_time"] <= run["end_time"]
+
+
+class TestOctoPrintStart:
+    """OctoPrint selects no file while it has a print, whatever its state."""
+
+    @pytest.mark.parametrize("state", ["printing", "paused", "cancelling"])
+    def test_refuses_a_start_over_a_print(self, state: str) -> None:
+        app, sim = create_octoprint_app(print_seconds=600)
+        sim.start("on-the-bed.gcode")
+        if state != "printing":
+            sim.pause()
+        if state == "cancelling":
+            sim.cancel()
+
+        reply = TestClient(app).post(
+            "/api/files/local/existing.gcode", json={"command": "select", "print": True}
+        )
+
+        assert reply.status_code == 409
+        assert sim.filename == "on-the-bed.gcode"
+
+    def test_a_cancel_counts_as_printing_until_it_ends(self) -> None:
+        app, sim = create_octoprint_app(print_seconds=600, cancel_seconds=0.0)
+        client = TestClient(app)
+        sim.start("on-the-bed.gcode")
+        sim.cancel()
+
+        def flags() -> tuple[bool, bool, bool]:
+            shown = client.get("/api/printer").json()["state"]["flags"]
+            return shown["printing"], shown["cancelling"], shown["ready"]
+
+        assert flags() == (True, True, False)
+        assert flags() == (False, False, True)
 
 
 class TestRecorder:

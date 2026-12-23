@@ -31,6 +31,7 @@ from typing import Any
 import httpx
 import pytest
 
+from printstash_core.printers import moonraker
 from printstash_core.printers.contracts import PrinterClient
 from printstash_core.printers.history import LastRun, RunOutcome
 from printstash_core.printers.models import (
@@ -909,6 +910,76 @@ class TestPrintActions:
         assert getattr(failure.value, "code", None) != "dispatch_outcome_unknown"
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("shown", "code"),
+        [
+            pytest.param(
+                {"state": "printing", "filename": "other.gcode"},
+                "printer_busy",
+                id="another-file",
+            ),
+            pytest.param(
+                {"state": "printing", "filename": "cube.gcode"},
+                "dispatch_outcome_unknown",
+                id="our-file",
+            ),
+            pytest.param(
+                {"state": "printing", "filename": "/Cube.gcode"},
+                "dispatch_outcome_unknown",
+                id="our-file-spelled-otherwise",
+            ),
+            pytest.param(
+                {"state": "standby", "filename": "other.gcode"},
+                "dispatch_outcome_unknown",
+                id="nothing-prints",
+            ),
+            pytest.param(
+                {"state": "printing", "filename": ""},
+                "dispatch_outcome_unknown",
+                id="no-filename",
+            ),
+            pytest.param(
+                None, "dispatch_outcome_unknown", id="the-printer-does-not-say"
+            ),
+        ],
+    )
+    async def test_sd_busy_proves_no_start_only_while_another_file_prints(
+        self, shown: dict[str, str] | None, code: str
+    ) -> None:
+        """A macro can start our file and have its own resume refused."""
+        busy = {"error": {"code": 400, "message": "SD busy", "traceback": ""}}
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            if request.url.path == "/printer/print/start":
+                return httpx.Response(400, json=busy)
+            if shown is None:
+                return httpx.Response(503)
+            return httpx.Response(
+                200, json={"result": {"status": {"print_stats": shown}}}
+            )
+
+        client = _client(handler)
+        try:
+            with pytest.raises(MoonrakerError) as failure:
+                await client.start_print("cube.gcode")
+        finally:
+            await client.aclose()
+
+        assert getattr(failure.value, "code", None) == code
+
+    @pytest.mark.asyncio
+    async def test_leaves_another_refusal_as_klipper_words_it(self) -> None:
+        body = {"error": {"code": 400, "message": "Unable to open file"}}
+        client = _client(lambda _request: httpx.Response(400, json=body))
+        try:
+            with pytest.raises(MoonrakerError, match="Unable to open file") as failure:
+                await client.start_print("cube.gcode")
+        finally:
+            await client.aclose()
+
+        assert getattr(failure.value, "code", None) is None
+
+    @pytest.mark.asyncio
     async def test_sends_a_gcode_script_verbatim(self) -> None:
         seen: list[httpx.URL] = []
 
@@ -1381,6 +1452,39 @@ class TestLastRun:
         client = self._printer(history, state="Complete", filename="cube.gcode")
 
         assert await client.last_run() == LastRun("complete", "cube.gcode")
+
+    @pytest.mark.asyncio
+    async def test_a_slow_history_does_not_hide_a_paused_print(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        async def handler(request: httpx.Request) -> httpx.Response:
+            if request.url.path == "/server/history/list":
+                await asyncio.Event().wait()
+            stats = {"state": "paused", "filename": "cube.gcode"}
+            return httpx.Response(
+                200, json={"result": {"status": {"print_stats": stats}}}
+            )
+
+        monkeypatch.setattr(moonraker, "_LAST_RUN_HISTORY_TIMEOUT", 0.01)
+
+        assert await _client(handler).last_run() == LastRun("paused", "cube.gcode")
+
+    @pytest.mark.parametrize("state", ["printing", "paused"])
+    @pytest.mark.asyncio
+    async def test_an_unfinished_print_is_answered_without_its_history(
+        self, state: str
+    ) -> None:
+        asked: list[str] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            asked.append(request.url.path)
+            stats = {"state": state, "filename": "cube.gcode"}
+            return httpx.Response(
+                200, json={"result": {"status": {"print_stats": stats}}}
+            )
+
+        assert await _client(handler).last_run() == LastRun(state, "cube.gcode")
+        assert asked == ["/printer/objects/query"]
 
 
 class TestPrintHistory:

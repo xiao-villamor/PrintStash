@@ -86,10 +86,9 @@ def run_shown_by(snapshot: PrinterSnapshot) -> LastRun:
 
 
 async def observe_last_run(provider: object) -> LastRun | None:
-    """Ask for the newest run, or None when the printer does not say.
+    """Ask for the newest run, or None when the printer does not say in time.
 
-    The answer is evidence and never permission: a printer that cannot give it
-    still receives the start, and one that is slow does not delay it for long.
+    What no answer means for the start is decided in ``dispatch_readiness``.
     """
     try:
         async with asyncio.timeout(_LAST_RUN_DEADLINE_S):
