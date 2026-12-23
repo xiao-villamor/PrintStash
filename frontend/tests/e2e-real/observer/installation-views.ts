@@ -69,6 +69,7 @@ export async function installationViews(
       return read(reloaded);
     },
     evidence: browser.evidence,
+    said: browser.said,
     waiting: () => {
       const waited = browser.flying(current()) + (copy?.page ? browser.flying(copy.page) : 0);
       return waited ? `${waited} requests of the page` : null;

@@ -585,6 +585,7 @@ describe("report", () => {
         startState: "stocked" as const,
         discrepancies: [finding],
         besides: [],
+        said: [],
         ms: 900,
       },
       {
@@ -592,6 +593,7 @@ describe("report", () => {
         startState: "stocked" as const,
         discrepancies: [finding],
         besides: [],
+        said: [],
         ms: 5_000,
       },
     ];

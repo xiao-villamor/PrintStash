@@ -202,9 +202,27 @@ describe("keep", () => {
 
 describe("judgeCase", () => {
   const agrees: Attempt = { end: "agrees", taken: [note] };
-  const fails: Attempt = { end: "found", taken: [note], discrepancies: [lost], besides: [] };
-  const other: Attempt = { end: "found", taken: [note], discrepancies: [stale], besides: [] };
-  const both: Attempt = { end: "found", taken: [note], discrepancies: [lost, stale], besides: [] };
+  const fails: Attempt = {
+    end: "found",
+    taken: [note],
+    discrepancies: [lost],
+    besides: [],
+    said: [],
+  };
+  const other: Attempt = {
+    end: "found",
+    taken: [note],
+    discrepancies: [stale],
+    besides: [],
+    said: [],
+  };
+  const both: Attempt = {
+    end: "found",
+    taken: [note],
+    discrepancies: [lost, stale],
+    besides: [],
+    said: [],
+  };
   const early: Attempt = { ...other, taken: [] };
   const skipped: Attempt = { end: "agrees", taken: [] };
   const silent: Attempt = { end: "inconclusive", taken: [], reason: "unreachable" };

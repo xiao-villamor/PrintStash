@@ -4,6 +4,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { ACTS, type Bare } from "../e2e-real/explorer/domains";
+import { titled } from "../e2e-real/explorer/library/several";
 import { intentOf } from "../e2e-real/explorer/offers";
 import type { Composition } from "../e2e-real/observer/sets";
 import type { Intent } from "../e2e-real/observer/world";
@@ -318,5 +319,21 @@ describe("the acts of the Library", () => {
     expect(new Set(ASKED.map(({ step }) => step.act))).toEqual(
       new Set(changing.map(([name]) => name)),
     );
+  });
+});
+
+describe("the dialog of several things", () => {
+  it.each([
+    { what: "Move" as const, name: "Move 2 items", other: "Move 1 item" },
+    { what: "Tag" as const, name: "Tag 2 models", other: "Tag 12 models" },
+    {
+      what: "Delete" as const,
+      name: "Delete 2 selected items?",
+      other: "Delete 1 selected item?",
+    },
+  ])("to $what counts each of them", ({ what, name, other }) => {
+    expect(titled(what, ["anvil"], ["spares"]).test(name)).toBe(true);
+    expect(titled(what, ["anvil"], ["spares"]).test(other)).toBe(false);
+    expect(titled(what, ["anvil"]).test(name)).toBe(false);
   });
 });

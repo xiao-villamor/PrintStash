@@ -115,6 +115,7 @@ function theatre() {
     doers: new Array<Doer>(),
     colleague: new Array<Bare>(),
     isPrevented: false,
+    said: new Array<string>(),
     state: holding(...models),
   };
   const cast: Cast = {
@@ -154,6 +155,7 @@ function theatre() {
         return seen.verdicts.shift() ?? agrees;
       },
       state: () => seen.state,
+      said: () => seen.said,
     },
     colleague: { act: async (step) => void seen.colleague.push(step) },
   };
@@ -221,6 +223,22 @@ describe("a journey", () => {
       await journey.take(change);
       await expect(journey.take(favorite)).resolves.toBeUndefined();
       expect(seen.outcomes).toEqual(["done", "done"]);
+    });
+    it("keeps what the page said, with the step it was in", async () => {
+      const journey = await begin();
+      seen.said.push("notice: Saved");
+      await journey.take(change);
+      seen.said.push("PATCH /api/v1/models/1 answered 500");
+      seen.blocks = 1;
+      seen.said.push("notice: Try again");
+      const error = await journey.take(favorite).catch((failure: Error) => failure);
+      expect(error).toMatchObject({
+        said: [
+          "step 0: notice: Saved",
+          "step 1: PATCH /api/v1/models/1 answered 500",
+          "step 1: notice: Try again",
+        ],
+      });
     });
     it("reports it at once when nothing else is wrong", async () => {
       seen.blocks = 1;

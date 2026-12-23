@@ -179,7 +179,7 @@ describe("a run", () => {
   });
   it("keeps what it found when the browser does not close", async () => {
     scene.does.take = async () => {
-      throw new Found([finding], ["page.reload: Timeout"]);
+      throw new Found([finding], ["page.reload: Timeout"], ["step 1: notice: Try again"]);
     };
     scene.does.close = async () => {
       throw new Error("The browser hangs");
@@ -189,6 +189,7 @@ describe("a run", () => {
       verdict: "discrepancy",
       discrepancies: [finding],
       besides: ["page.reload: Timeout"],
+      said: ["step 1: notice: Try again"],
       unclosed: ["The browser hangs"],
     });
     expect([...scene.running]).toEqual(["browser"]);

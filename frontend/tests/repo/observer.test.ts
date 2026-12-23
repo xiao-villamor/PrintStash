@@ -99,6 +99,7 @@ function installation() {
         absent: reload.absent ?? page.absent,
       }),
     evidence: () => ({ problems: [...problems], notices: [...notices] }),
+    said: () => [...notices],
     work: async () => ({ open: [...open], failed: [...failed] }),
     derived: async () => [...unmade],
     waiting: () => waits.page,

@@ -55,7 +55,7 @@ function fake(product: Product, { budget = 1_000 } = {}) {
       if (discrepancies === "no answer")
         return { end: "inconclusive", taken: [], reason: "unreachable" };
       if (!discrepancies.length) return { end: "agrees", taken: sequence };
-      return { end: "found", taken: sequence, discrepancies, besides: [] };
+      return { end: "found", taken: sequence, discrepancies, besides: [], said: [] };
     },
   };
 }
@@ -81,7 +81,9 @@ describe("reduce", () => {
 
   describe("with a failure while the start is prepared", () => {
     const early = (attempt: number): Attempt | null =>
-      attempt % 2 ? { end: "found", taken: [], discrepancies: [stale], besides: [] } : null;
+      attempt % 2
+        ? { end: "found", taken: [], discrepancies: [stale], besides: [], said: [] }
+        : null;
     it("repeats a journey that it kept from its steps", async () => {
       const product = fake(needsTag);
       let attempts = 0;
@@ -404,7 +406,7 @@ describe("reduce with the steps that are really possible", () => {
       };
       await walk(journey, sequence).catch(() => undefined);
       if (!found) return { end: "agrees", taken: steps };
-      return { end: "found", taken: steps, discrepancies: [found], besides: [] };
+      return { end: "found", taken: steps, discrepancies: [found], besides: [], said: [] };
     };
     return { taken, play, msLeft: () => 1_000 };
   };

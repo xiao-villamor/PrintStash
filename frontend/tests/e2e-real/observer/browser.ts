@@ -10,6 +10,7 @@ const CHILDREN = "/api/v1/collections/children";
 const ENDLESS = 120;
 const TIMED = 40;
 const OLD_MS = 10_000;
+const CHANGES = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 const FILE = /^(?:POST|PUT) \S*\/(?:chunks\/\d+|gcode-revisions|images|cover|upload|ingest\/\w+)$/;
 const ERROR_CODE = /^[a-z][a-z0-9_]*$/;
 
@@ -65,6 +66,9 @@ export type Unended = { found: string; request: number | null };
  * only the error code of an answer 409. A request that the page cancelled itself is not
  * a failure, and one that succeeds later is marked as recovered.
  *
+ * `said` tells in order, for somebody who reads a report, every notice, every change that was asked
+ * for and every answer with an error. Nothing is judged by it, and nothing is forgotten.
+ *
  * `unended` is what a page still waits for: requests that it goes on making, or one that has had
  * no answer for `oldMs`. The fastest timer of the product asks 40 times in the time of a check. A
  * page is in a loop if it asks for some addresses more often than that, and for these together
@@ -84,6 +88,7 @@ export async function watchBrowser(
   const lists = new Map<Page | null, number>();
   const notices: string[] = [];
   const begun: { page: Page | null; address: string }[] = [];
+  const said: string[] = [];
   let started = 0;
   const clean = (text: string) => redact(text, secrets).slice(0, MAX_TEXT);
   const pageOf = (request: Request) => {
@@ -148,8 +153,10 @@ export async function watchBrowser(
     const code = response?.status() === 409 ? await codeOf(response) : null;
     flying.delete(request);
     if (!response) return;
-    if (response.status() >= 400)
-      return failed(request, failure, `status ${response.status()}`, code);
+    const status = response.status();
+    if (status >= 400 || CHANGES.has(request.method()))
+      said.push(`${addressOf(request)} answered ${status}${code ? ` ${clean(code)}` : ""}`);
+    if (status >= 400) return failed(request, failure, `status ${status}`, code);
     if (request.method() === "GET" && new URL(request.url()).pathname === LIST)
       lists.set(flight.page, Math.max(flight.begun, lists.get(flight.page) ?? 0));
     for (const { problem, request: key } of problems)
@@ -159,6 +166,7 @@ export async function watchBrowser(
     const flight = { ...landed(request), begun: started };
     flying.delete(request);
     const reason = request.failure()?.errorText ?? "failed";
+    said.push(`${addressOf(request)} got no answer: ${clean(reason)}`);
     if (reason !== "net::ERR_ABORTED") failed(request, flight, reason);
   };
   const onError = (error: { error(): Error }) =>
@@ -178,6 +186,7 @@ export async function watchBrowser(
 
   await context.exposeBinding("reportNoticeToObserver", (_source, text: string) => {
     notices.push(clean(text));
+    said.push(`notice: ${clean(text)}`);
   });
   await context.addInitScript(reportNotices);
   for (const page of context.pages()) await page.evaluate(reportNotices);
@@ -205,6 +214,7 @@ export async function watchBrowser(
       }
       return { problems: problems.map(({ problem }) => problem), notices: [...notices] };
     },
+    said: () => [...said],
     flying: (page: Page) => [...flying].filter(([, owner]) => owner.page === page).length,
     started: () => started,
     unended: (page: Page, since: number): Unended | null => {

@@ -37,7 +37,8 @@ export type Judged = { printed: Printed; problems: Problem[] };
  * `activity` counts the requests that pages began. `unended` names what the open page never
  * finished since such a count: a request without an answer, or one that it makes endlessly. `endCheck` ends the
  * visit of `reloaded` and forgets what a verdict was given on. `lost` says that the browser is
- * gone, so nothing more can be read from it.
+ * gone, so nothing more can be read from it. `said` is what the pages told and were told so far,
+ * for a report.
  */
 export type Views = {
   stored(): Promise<Stored>;
@@ -45,6 +46,7 @@ export type Views = {
   shown(): Promise<Shown>;
   reloaded(): Promise<Shown>;
   evidence(): Evidence;
+  said(): string[];
   work(): Promise<Work>;
   derived(stored: Stored): Promise<string[]>;
   waiting(): string | null;
@@ -462,6 +464,7 @@ export async function createObserver(views: Views, limits: Partial<Limits> = {})
     record: (intent: Intent, outcome: Outcome, by?: Doer): Action => note({ intent }, outcome, by),
     retry: (action: Action, outcome: Outcome): Action => note(action, outcome),
     check,
+    said: views.said,
     state: () => ({ world: candidates[0].world, stored: previous ?? initial }),
   };
 }

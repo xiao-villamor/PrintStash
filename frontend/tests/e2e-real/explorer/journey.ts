@@ -35,15 +35,18 @@ export type Finding = Omit<Discrepancy, "kind"> & {
 
 /**
  * The journey met something that is not written down. `besides` says what else went wrong in the
- * same step, such as a page that could not be loaded again after it.
+ * same step, such as a page that could not be loaded again after it. `said` is what the pages told
+ * and were told, with the step it was in: a finding that does not repeat has no other witness.
  */
 export class Found extends Error {
   readonly discrepancies: Finding[];
   readonly besides: string[];
-  constructor(discrepancies: Finding[], besides: string[] = []) {
+  readonly said: string[];
+  constructor(discrepancies: Finding[], besides: string[] = [], said: string[] = []) {
     super(discrepancies.map(({ kind, subject }) => `${kind}: ${subject}`).join("; "));
     this.discrepancies = discrepancies;
     this.besides = besides;
+    this.said = said;
   }
 }
 
@@ -134,6 +137,7 @@ export type Cast = {
 export type Notes = { known: Known[]; recognise: Recognise; tally: Tally };
 
 const MAX_MESSAGE = 400;
+const MAX_SAID = 60;
 const COVERED = /<(?:(?! - ).)*? intercepts pointer events/;
 
 function shortened(message: string): string {
@@ -165,6 +169,13 @@ export async function follow(
   let recent: Step[] = [];
   let lost: { step: Step; action: ReturnType<typeof observer.record> } | null = null;
   let situation: Situation;
+  const before: number[] = [];
+
+  const said = (): string[] =>
+    observer
+      .said()
+      .map((text, at) => `step ${before.findLastIndex((count) => count <= at) + 1}: ${text}`)
+      .slice(-MAX_SAID);
 
   const survey = async (): Promise<Situation> => {
     const { world: whole, stored } = observer.state();
@@ -280,7 +291,7 @@ export async function follow(
     const { discrepancies } = verdict;
     const covered = discrepancies.map((one) => covering(known, one, recent));
     const sources = sourcesOf(discrepancies, covered);
-    if (!sources) throw new Found(discrepancies);
+    if (!sources) throw new Found(discrepancies, [], said());
     if (isAgain) throw new Recognised("an open case is still there on the page loaded again");
     excuse(sources, discrepancies);
     await refresh();
@@ -325,7 +336,11 @@ export async function follow(
       async () => (isOvertaken(step) ? refresh() : undefined),
     ]);
     if (failure instanceof Found)
-      throw new Found(failure.discrepancies, [...(blocked ? [blocked] : []), ...besides]);
+      throw new Found(
+        failure.discrepancies,
+        [...(blocked ? [blocked] : []), ...besides],
+        failure.said,
+      );
     if (failure) throw failure;
     if (besides.length && (blocked === null || excused)) throw new Error(besides.join("; "));
     return { blocked, excused, besides };
@@ -341,7 +356,7 @@ export async function follow(
       found,
     };
     const sources = sourcesOf([finding]);
-    if (!sources) return new Found([finding], besides);
+    if (!sources) return new Found([finding], besides, said());
     excuse(sources, [finding]);
     return new Recognised("a step is impossible because of an open case");
   };
@@ -365,6 +380,7 @@ export async function follow(
       if (!isDeepStrictEqual(fitted(offersFor(situation), step), step))
         throw new NotOffered(`the user could not ${trialOf(step)} here`);
       steps.push(step);
+      before.push(observer.said().length);
       if (LOADS.has(step.act)) recent = [];
       tally.actions += 1;
       tally.acts[step.act] = (tally.acts[step.act] ?? 0) + 1;
