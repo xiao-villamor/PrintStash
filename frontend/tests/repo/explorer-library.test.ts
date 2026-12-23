@@ -188,6 +188,19 @@ const ASKED: { step: Bare; asks: Intent }[] = [
   },
   { step: { act: "delete-view", view: "a" }, asks: { do: "delete-view", view: "a" } },
   {
+    step: { act: "cover-model", model: "anvil", image: picture },
+    asks: edit(["anvil"], { cover: "new" }),
+  },
+  { step: { act: "uncover-model", model: "anvil" }, asks: edit(["anvil"], { cover: null }) },
+  {
+    step: { act: "cover-collection", collection: "tools", image: picture },
+    asks: { do: "about-collection", collection: "tools", set: { cover: "picture" } },
+  },
+  {
+    step: { act: "uncover-collection", collection: "tools" },
+    asks: { do: "about-collection", collection: "tools", set: { cover: null } },
+  },
+  {
     step: { act: "write-document", document: "guide", collection: "tools", text: "x" },
     asks: written({ name: "guide", holds: "text", content: "x" }),
   },
