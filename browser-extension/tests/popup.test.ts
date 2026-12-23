@@ -3613,7 +3613,9 @@ describe("popup browser adapters", () => {
     for (let attempt = 0; attempt < 4; attempt += 1) await settle();
 
     expect(element("#manual-file-panel").hidden).toBe(false);
-    expect(element("#status").textContent).toContain("Download the file from Printables, then attach it here.");
+    expect(element("#status").textContent).toContain(
+      "Download the file from Printables, then attach it here.",
+    );
     expect(fetchImpl.mock.calls.some(([url]) => url.endsWith("/api/v1/inbox"))).toBe(false);
 
     const input = requiredElement("#manual-file", HTMLInputElement);
@@ -3687,7 +3689,9 @@ describe("popup browser adapters", () => {
     for (let attempt = 0; attempt < 4; attempt += 1) await settle();
 
     expect(element("#manual-file-panel").hidden).toBe(false);
-    expect(element("#status").textContent).toContain("Download the file from Printables, then attach it here.");
+    expect(element("#status").textContent).toContain(
+      "Download the file from Printables, then attach it here.",
+    );
     expect(fetchImpl.mock.calls.some(([url]) => url.endsWith("/api/v1/inbox"))).toBe(false);
   });
 
