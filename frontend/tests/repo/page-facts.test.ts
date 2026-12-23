@@ -58,11 +58,13 @@ const ROOT = `${TREE}- main:
   - heading "Library" [level=1]
   - region "Library":
     - checkbox "Select folder Parts"
+    - button "Parts 1 model"
   - radio "All 1" [checked]
 ${card("bracket")}`;
 const PARTS = `${TREE}- main:
   - heading "Parts" [level=1]
   - checkbox "Select folder Small"
+  - button "Small 0 models"
   - radio "All 1" [checked]
   - article:
     - 'checkbox "Select gear: \\"big\\""'
@@ -110,6 +112,8 @@ describe("page facts", () => {
     { fact: "cards", at: "/", from: "Select bracket", to: "Select bolt" },
     { fact: "total", at: "/", from: "All 1", to: "All 2" },
     { fact: "folders", at: "/", from: "Select folder Parts", to: "Select folder Old" },
+    { fact: "folder counts", at: "/", from: "Parts 1 model", to: "Parts 2 models" },
+    { fact: "folder counts", at: COLLECTION, from: "Small 0 models", to: "Small 1 model" },
     { fact: "tree", at: "/", from: 'treeitem "bracket"', to: 'treeitem "bolt"' },
     { fact: "name", at: "/models/2", from: 'gear: \\"big\\"" [', to: 'gear" [' },
     { fact: "description", at: "/models/2", from: "Print: two", to: "Print: one" },
@@ -131,6 +135,14 @@ describe("page facts", () => {
       .replace("from favorites", () => (fact === "favorite" ? "to favorites" : "from favorites"));
     expect(wrong).not.toBe(snapshot);
     expect(subjects(at, wrong)).toContain(fact);
+  });
+  it("reads the count of a folder with thousands of Models", () => {
+    const { facts } = factsOf("/", ROOT.replace("Parts 1 model", "Parts 1,234 models"));
+    expect(facts).toContainEqual({
+      name: "folder counts",
+      values: ["Parts 1234"],
+      complete: true,
+    });
   });
   it("notices an absent card although the count is right for the store", () => {
     expect(subjects("/", ROOT.replace(card("bracket"), ""))).toEqual(["page"]);

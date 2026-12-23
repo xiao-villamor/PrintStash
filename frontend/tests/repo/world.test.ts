@@ -119,6 +119,27 @@ describe("world", () => {
       ["sliced", "Parts"],
     ]);
   });
+  it("lets one of two Models with the same G-code gain a copy of it", () => {
+    const sliced = add("sliced", null, "gear");
+    const [meshed] = apply(empty, add("gear", null)).models;
+    const mesh = { name: "gear.stl", sha256: "mesh" };
+    const both: World = {
+      ...empty,
+      models: [
+        { ...meshed, name: "meshed", files: [...meshed.files, mesh] },
+        { ...meshed, name: "sliced" },
+      ],
+    };
+    const counts = results(both, sliced).map(({ models }) =>
+      models.map(({ files }) => files.length),
+    );
+    expect(counts).toEqual([
+      [2, 1],
+      [3, 1],
+      [2, 2],
+      [3, 2],
+    ]);
+  });
   it("allows G-code of a Model with a mesh to begin a Model of its own", () => {
     const gcode = { name: "gear.gcode", sha256: "sliced" };
     const sliced: Intent = { do: "add-model", details: details("copy"), files: [gcode] };

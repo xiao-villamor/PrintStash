@@ -12,7 +12,8 @@ const verdict = await observer.check();
 ```
 
 - `record(intent, outcome)` says what the user asked for and how it ended for them:
-  `done`, `refused` or `lost` (the response never arrived). An [intent](world.ts) is plain
+  `done`, `refused`, `lost` (the response never arrived) or `doubtful` (the page may have been
+  out of date, so the product may refuse the action if it says so). An [intent](world.ts) is plain
   data, so a journey can be stored and replayed. Use `look` for anything that must change
   nothing: opening a page, going back, reloading, cancelling a dialog.
 - `retry(action, outcome)` says that the user repeated an action. It must not take effect twice.
@@ -57,7 +58,8 @@ page may begin a request in between:
 
 1. No Job is queued, running or interrupted, system Jobs included. Maintenance that only a
    schedule starts, such as retention, is not waited for: after a start it takes many seconds,
-   and what it breaks is still seen by the next check. If it fails, that is reported.
+   and what it breaks is still seen by the next check. If it fails, that is reported, even
+   beside a refused or lost action.
 2. No derived output of a file is pending, queued or running. A finished upload has some of
    these for a moment before a Job exists for them, so an empty list of Jobs is not enough.
 3. No page waits for a request.
@@ -67,8 +69,8 @@ If settled views disagree, they are read again until they have disagreed for `pa
 blamed. If that point is not reached within `timeoutMs` (60 s), the check is inconclusive.
 
 A page learns of its own user's actions at once, and of anybody else's from a periodic
-refresh, seen 5 to 12 s later. If a generator acts through another session, pass a
-`patienceMs` above that, or the open page is reported as `page-disagrees`.
+refresh, seen 5 to 12 s later in the Library. An open Model was not seen to follow within 15 s. If somebody else acted, pass `outdated`: then only the page loaded again
+must show what is stored.
 
 ## A page that is not drawn
 

@@ -78,6 +78,8 @@ function treeFacts(page: Node): Fact[] {
   return [{ name: everything ? "tree" : "folder tree", values, complete }];
 }
 
+const COUNT = /^([\d,]+) models?$/;
+
 type Reading = { facts: Fact[]; absent: string[] };
 
 function readLibrary(main: Node): Reading {
@@ -87,14 +89,19 @@ function readLibrary(main: Node): Reading {
   );
   const [total] = matches(find(main, "radio"), /^All ([\d,]+)$/);
   const count = total === undefined ? null : total.replaceAll(",", "");
+  const folders = matches(find(main, "checkbox"), /^Select folder (.*)$/);
+  const listed = count !== null && !find(main, "button", MORE).length;
+  const counts = folders.flatMap((folder) =>
+    find(main, "button").flatMap(({ name }) => {
+      const held = name.startsWith(`${folder} `) && COUNT.exec(name.slice(folder.length + 1))?.[1];
+      return held ? [`${folder} ${held.replaceAll(",", "")}`] : [];
+    }),
+  );
   const facts = [
     { name: "cards", values: cards, complete: String(cards.length) === count },
     ...(count === null ? [] : [{ name: "total", values: [count], complete: true }]),
-    {
-      name: "folders",
-      values: matches(find(main, "checkbox"), /^Select folder (.*)$/),
-      complete: count !== null && !find(main, "button", MORE).length,
-    },
+    { name: "folders", values: folders, complete: listed },
+    { name: "folder counts", values: counts, complete: listed && counts.length === folders.length },
   ];
   const absent = [
     ...(count === null ? ["total"] : []),

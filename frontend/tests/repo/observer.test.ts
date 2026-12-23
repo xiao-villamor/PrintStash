@@ -407,6 +407,75 @@ describe("observer", () => {
     });
   });
 
+  describe("a change from a page that may be out of date", () => {
+    const changed = async (write: (world: World) => void) => {
+      const world = installation();
+      const observer = await createObserver(world.views, LIMITS);
+      observer.record(describeGear, "doubtful");
+      write(world);
+      return kindsOf(await observer.check());
+    };
+    it("may be saved", async () => {
+      const saved = gear({ description: "Two", tags: ["x"] });
+      expect(await changed(({ stored }) => (stored.models = [saved]))).toEqual([]);
+    });
+    it("may be refused if its user is told", async () => {
+      expect(await changed(({ notices }) => notices.push("Somebody changed it"))).toEqual([]);
+    });
+    it("may not be dropped in silence", async () => {
+      expect(await changed(nothing)).toEqual(["refused-in-silence"]);
+    });
+    it("may not be saved by half", async () => {
+      const half = gear({ description: "Two" });
+      expect(
+        await changed(({ stored, notices }) => {
+          stored.models = [half];
+          notices.push("Somebody changed it");
+        }),
+      ).toContain("half-applied");
+    });
+  });
+
+  describe("a change by somebody else", () => {
+    const seen = async (outdated: boolean, reloaded: Fact) => {
+      const world = installation();
+      const observer = await createObserver(world.views, LIMITS);
+      observer.record(add, "done");
+      world.stored.models.push(bracket());
+      world.reload.facts = [reloaded];
+      return kindsOf(await observer.check({ outdated }));
+    };
+    it("may be unknown to the open page", async () => {
+      expect(await seen(true, cards("Gear", "Bracket"))).toEqual([]);
+      expect(await seen(false, cards("Gear", "Bracket"))).toEqual(["page-disagrees"]);
+    });
+    it("is not looked for on a page that nobody loads again", async () => {
+      const world = installation();
+      const observer = await createObserver(world.views, LIMITS);
+      world.reload.facts = [cards("Other")];
+      expect(kindsOf(await observer.check({ reload: false }))).toEqual([]);
+      expect(kindsOf(await observer.check())).toContain("reload-disagrees");
+    });
+    it("must be on a page loaded again", async () => {
+      expect(await seen(true, cards("Gear"))).toEqual(["page-disagrees"]);
+    });
+  });
+
+  describe("work that failed beside a refused or lost action", () => {
+    it.each<{ outcome: Outcome; kind: string; kinds: Kind[] }>([
+      { outcome: "refused", kind: "storage.inventory", kinds: ["work-failed"] },
+      { outcome: "lost", kind: "storage.inventory", kinds: ["work-failed"] },
+      { outcome: "lost", kind: "derivatives.preview", kinds: [] },
+    ])("$kind gives $kinds after $outcome", async ({ outcome, kind, kinds }) => {
+      const world = installation();
+      const observer = await createObserver(world.views, LIMITS);
+      observer.record(describeGear, outcome);
+      world.notices.push("Could not save");
+      world.failed.push({ id: "a", kind, error: "crashed" });
+      expect(kindsOf(await observer.check())).toEqual(kinds);
+    });
+  });
+
   describe("prints", () => {
     it("notices other bytes although the printer already held the right file", async () => {
       const world = installation();

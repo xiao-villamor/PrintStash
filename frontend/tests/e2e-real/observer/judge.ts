@@ -421,7 +421,16 @@ function owedBy(
     values: leaves(scope?.folders ?? stored.collections),
     exact: scope !== null,
   });
-  if (scope) owed.set("total", { values: [String(models.length)], exact: true });
+  if (scope) {
+    const counts = scope.folders.map(({ path }) => {
+      const inside = stored.models.filter(({ collection }) =>
+        `${collection}/`.startsWith(`${path}/`),
+      );
+      return `${leaf(path)} ${inside.length}`;
+    });
+    owed.set("folder counts", { values: counts, exact: true });
+    owed.set("total", { values: [String(models.length)], exact: true });
+  }
   const { asked, model } = modelAt(address, stored);
   if (!asked) return owed;
   const only = (value: string | null | undefined) => ({
@@ -563,7 +572,7 @@ export function compareProblems(
     if (read && gone.has(asked) && !gone.has(here)) {
       if (troubled || !told.length) return [];
       const subject = `${problem.method} ${problem.address}`;
-      const expected = "no error for what the user deleted";
+      const expected = `no error, as ${gone.get(asked)} is deleted`;
       return [{ kind: "needless-error", subject, expected, found: told.join("; ") }];
     }
     if (told.length) return [];

@@ -11,7 +11,8 @@ const PAGE = 200;
 const READ_TIMEOUT_MS = 15_000;
 const OPEN_JOB = new Set(["queued", "running", "interrupted"]);
 const OPEN_DERIVATIVE = new Set(["pending", "queued", "running"]);
-const MAINTENANCE = new Set([
+/** Jobs that only a schedule starts, so no check waits for them and no user causes them. */
+export const MAINTENANCE = new Set([
   "backups.trash_gc",
   "identity.retention",
   "ingestion.inbox_retention",

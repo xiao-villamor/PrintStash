@@ -1,5 +1,5 @@
 import { setTimeout as pause } from "node:timers/promises";
-import { ReadFailed, Unreachable, type Work } from "./api.ts";
+import { MAINTENANCE, ReadFailed, Unreachable, type Work } from "./api.ts";
 import type { Evidence } from "./browser.ts";
 import {
   adopt,
@@ -53,6 +53,13 @@ export type Limits = {
   patienceMs: number;
   timeoutMs: number;
 };
+/**
+ * What one check asks for apart from the usual. `outdated` says that somebody else changed what
+ * is stored: the open page may not know it, so only a page loaded again must be right. Without
+ * `reload` no page is loaded again, for a check after a step that changed nothing.
+ */
+export type Special = Partial<Limits> & { outdated?: boolean; reload?: boolean };
+type Asked = Required<Pick<Special, "outdated" | "reload">>;
 const LIMITS: Limits = { patienceMs: 5_000, timeoutMs: 60_000 };
 const POLL_MS = { page: 20, work: 100 };
 const DELETES = new Set<Intent["do"]>(["delete", "purge", "delete-collection"]);
@@ -101,6 +108,7 @@ export async function createObserver(views: Views, limits: Partial<Limits> = {})
   let outcomes: Outcome[] = [];
   let latest: Intent | null = null;
   let refused: Told[] = [];
+  let doubted: Told[] = [];
   let heard = 0;
   let previous: Stored | null = null;
   const failures = new Set<string>();
@@ -129,7 +137,7 @@ export async function createObserver(views: Views, limits: Partial<Limits> = {})
       ),
     );
     const partial = found.filter((one) => !everywhere.includes(one));
-    if (partial.length && outcomes.includes("lost")) {
+    if (partial.length && outcomes.some((one) => one === "lost" || one === "doubtful")) {
       const half = partly("half-applied", "all of it or none of it", partial);
       return { matching: kept, discrepancies: [...everywhere, ...half] };
     }
@@ -141,17 +149,17 @@ export async function createObserver(views: Views, limits: Partial<Limits> = {})
     return { matching: kept, discrepancies: found };
   };
 
-  const failedWork = ({ failed }: Work): Discrepancy[] =>
-    outcomes.some((outcome) => outcome !== "done")
-      ? []
-      : failed
-          .filter(({ id }) => !failures.has(id))
-          .map(({ kind, error }) => ({
-            kind: "work-failed",
-            subject: kind,
-            expected: "completed",
-            found: error,
-          }));
+  const failedWork = ({ failed }: Work): Discrepancy[] => {
+    const troubled = outcomes.some((outcome) => outcome !== "done");
+    return failed
+      .filter(({ id, kind }) => !failures.has(id) && (!troubled || MAINTENANCE.has(kind)))
+      .map(({ kind, error }) => ({
+        kind: "work-failed",
+        subject: kind,
+        expected: "completed",
+        found: error,
+      }));
+  };
 
   const waitingFor = (work: Work) => {
     if (work.open.length) return { idle: false, detail: `work: ${work.open.join(", ")}` };
@@ -168,7 +176,7 @@ export async function createObserver(views: Views, limits: Partial<Limits> = {})
     detail: "the page began a request while it was read",
   };
 
-  const look = async (ended: AbortSignal): Promise<Look> => {
+  const look = async (ended: AbortSignal, { outdated, reload }: Asked): Promise<Look> => {
     const activity = views.activity();
     const busy = views.waiting();
     if (busy !== null) return { settled: false, idle: true, detail: busy };
@@ -186,20 +194,23 @@ export async function createObserver(views: Views, limits: Partial<Limits> = {})
     if (views.activity() !== activity) return began;
     let { problems, notices } = views.evidence();
     const { matching, discrepancies } = compareWorlds(stored, printed);
-    const untold = isStaleAfterLoss(shown);
+    const untold = outdated || isStaleAfterLoss(shown);
+    const unsaved = doubted.filter(
+      ({ action }) => !matching.some(({ landed }) => landed.has(action)),
+    );
     const held = new Map(resourcesOf(stored));
     const gone = new Map([...seen].filter(([resource]) => !held.has(resource)));
     const troubled = outcomes.some((outcome) => outcome !== "done");
-    const closes = !troubled && latest !== null && DELETES.has(latest.do);
+    const closes = !outdated && !troubled && latest !== null && DELETES.has(latest.do);
     const found = [
       ...discrepancies,
       ...failedWork(work),
-      ...compareTold(refused, notices),
+      ...compareTold([...refused, ...unsaved], notices),
       ...compareProblems(problems, notices, shown, { gone, troubled }),
       ...(closes ? compareStay(shown, gone) : []),
       ...(untold ? [] : compareShown(shown, stored)),
     ];
-    if (!found.length) {
+    if (!found.length && reload) {
       if (ended.aborted) throw new Unread("the check has ended");
       const reloaded = await views.reloaded();
       found.push(...(untold ? [] : compareReload(shown, reloaded)));
@@ -214,9 +225,9 @@ export async function createObserver(views: Views, limits: Partial<Limits> = {})
     return { settled: true, discrepancies: found, judged, read, matching };
   };
 
-  const lookSafely = async (ended: AbortSignal): Promise<Look> => {
+  const lookSafely = async (ended: AbortSignal, asked: Asked): Promise<Look> => {
     try {
-      return await look(ended);
+      return await look(ended, asked);
     } catch (error) {
       if (!(error instanceof ReadFailed)) throw error;
       const { message } = error;
@@ -241,6 +252,7 @@ export async function createObserver(views: Views, limits: Partial<Limits> = {})
     outcomes = [];
     latest = null;
     refused = [];
+    doubted = [];
     heard = views.evidence().notices.length;
     for (const { id } of failed) failures.add(id);
     await views.endCheck(read);
@@ -251,14 +263,17 @@ export async function createObserver(views: Views, limits: Partial<Limits> = {})
     return { verdict: "inconclusive", reason, detail, ...took };
   };
 
-  const lookWithin = async (ms: number): Promise<Look | { gone: Inconclusive; detail: string }> => {
+  const lookWithin = async (
+    ms: number,
+    asked: Asked,
+  ): Promise<Look | { gone: Inconclusive; detail: string }> => {
     if (views.lost()) return { gone: "browser-lost", detail: "the page is closed or crashed" };
     const ended = new AbortController();
     const overdue = pause(Math.max(ms, 0), null, { signal: ended.signal }).then(() => {
       throw new Unread("a view did not answer in time");
     });
     try {
-      return await Promise.race([lookSafely(ended.signal), overdue]);
+      return await Promise.race([lookSafely(ended.signal, asked), overdue]);
     } catch (error) {
       if (!(error instanceof Error)) throw error;
       if (views.lost()) return { gone: "browser-lost", detail: error.message };
@@ -271,7 +286,11 @@ export async function createObserver(views: Views, limits: Partial<Limits> = {})
     }
   };
 
-  const check = async (special: Partial<Limits> = {}): Promise<Verdict> => {
+  const check = async ({
+    outdated = false,
+    reload = true,
+    ...special
+  }: Special = {}): Promise<Verdict> => {
     const { patienceMs, timeoutMs } = { ...usual, ...special };
     const begun = performance.now();
     const elapsed = () => performance.now() - begun;
@@ -280,7 +299,7 @@ export async function createObserver(views: Views, limits: Partial<Limits> = {})
     let before = 0;
     let since: number | null = null;
     for (;;) {
-      const view = await lookWithin(timeoutMs - elapsed());
+      const view = await lookWithin(timeoutMs - elapsed(), { outdated, reload });
       const now = elapsed();
       if ("gone" in view) return giveUp(view.gone, view.detail, { ms: now, workMs });
       let detail = "";
@@ -314,9 +333,9 @@ export async function createObserver(views: Views, limits: Partial<Limits> = {})
     outcomes.push(outcome);
     latest = action.intent;
     const now = views.evidence().notices.length;
-    const last = refused.at(-1);
-    if (last && last.to === null) last.to = now;
+    for (const told of [...refused, ...doubted]) told.to ??= now;
     if (outcome === "refused") refused.push({ action, from: heard, to: null });
+    if (outcome === "doubtful") doubted.push({ action, from: heard, to: null });
     heard = now;
     return action;
   };

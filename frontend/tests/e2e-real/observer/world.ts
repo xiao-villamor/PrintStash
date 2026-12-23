@@ -170,11 +170,21 @@ export function results(world: World, intent: Intent): World[] {
   );
   const again = intent.files.filter(({ sha256 }) => known.has(sha256));
   if (!again.length) return [after];
-  const models = after.models.map((model) => {
-    const copies = again.filter(({ sha256 }) => model.files.some((file) => file.sha256 === sha256));
-    return copies.length ? { ...model, files: [...model.files, ...copies] } : model;
-  });
-  const copied = [after, { ...after, models }];
+  const copied = after.models.reduce(
+    (worlds, holder) => {
+      const copies = again.filter(({ sha256 }) =>
+        holder.files.some((file) => file.sha256 === sha256),
+      );
+      if (!copies.length) return worlds;
+      const more = { ...holder, files: [...holder.files, ...copies] };
+      const add = (one: World) => ({
+        ...one,
+        models: one.models.map((model) => (model === holder ? more : model)),
+      });
+      return [...worlds, ...worlds.map(add)];
+    },
+    [after],
+  );
   const holders = [
     ...world.models,
     ...world.trash.flatMap(({ contents }) => contents ?? []),
@@ -250,7 +260,11 @@ export function apply(world: World, intent: Intent): World {
   }
 }
 
-export type Outcome = "done" | "refused" | "lost";
+/**
+ * How an action ended for the user. `doubtful` is one that looked done on a page that may have
+ * been out of date: the product may refuse it, but then it must say so.
+ */
+export type Outcome = "done" | "doubtful" | "refused" | "lost";
 
 /** One recorded action. Keep it to record a retry of the same action. */
 export type Action = { readonly intent: Intent };
@@ -269,13 +283,15 @@ export function advance(candidates: Candidate[], action: Action, outcome: Outcom
     if (candidate.landed.has(action)) return [candidate];
     let after: Candidate[] = [];
     try {
-      const landed = outcome === "lost" ? new Set([...candidate.landed, action]) : candidate.landed;
+      const open = outcome === "lost" || outcome === "doubtful";
+      const landed = open ? new Set([...candidate.landed, action]) : candidate.landed;
       after = results(candidate.world, action.intent).map((world) => ({ world, landed }));
     } catch (error) {
       if (!(error instanceof Impossible)) throw error;
       if (outcome === "done" && candidates.length === 1) throw error;
     }
-    return { done: after, refused: [candidate], lost: [candidate, ...after] }[outcome];
+    const either = [candidate, ...after];
+    return { done: after, doubtful: either, refused: [candidate], lost: either }[outcome];
   });
   if (!next.length) throw new Impossible(`Nothing the user did allows: ${action.intent.do}`);
   return next;
