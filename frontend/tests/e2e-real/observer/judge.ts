@@ -253,10 +253,6 @@ function finishedNow(world: World, { finished = [], models }: Stored) {
   return { files, open };
 }
 
-/**
- * The files whose print has ended well since the observer last looked. The product calls each of
- * them good, once, unless its user has judged it, and no other file with the same bytes.
- */
 const printedWell = (world: World, stored: Stored): number[] =>
   world.workshop && stored.workshop
     ? endedWell(world.workshop, stored.workshop)
