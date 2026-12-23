@@ -8,13 +8,10 @@ import {
   isGcode,
   type About,
   type Action,
-  type Doc,
-  type Filed,
   type Grant,
   type Mark,
   type Model,
   type Order,
-  type Papers,
   type Person,
   type Role,
   type Trashed,
@@ -565,7 +562,6 @@ export function compareStored(world: World, stored: Stored): Discrepancy[] {
   ];
 }
 
-/** Something that is stored. A list of what is `elsewhere` does not have to name it. */
 type Listed = { id: number; name: string; collection: string | null; elsewhere?: boolean };
 
 function accessOf(stored: Stored, person: StoredPerson): Discrepancy[] {
@@ -921,11 +917,11 @@ function owedBy(address: string, deep: boolean, stored: Stored): Map<string, Owe
 function undrawn({ address, absent, alerts }: Shown, stored: Stored): Discrepancy[] {
   const { asked, model } = modelAt(address, stored);
   if (alerts.length || (asked && !model)) return [];
-  const isExpected: Record<string, boolean> = {
-    collection: Boolean(model?.collection),
-    attachments: stored.documents?.some((one) => one.model === model?.id) ?? false,
-  };
-  const owed = absent.filter((name) => isExpected[name] ?? true);
+  const spare = [
+    ...(model?.collection ? [] : ["collection"]),
+    ...(stored.documents?.some((one) => one.model === model?.id) ? [] : ["attachments"]),
+  ];
+  const owed = absent.filter((name) => !spare.includes(name));
   if (!owed.length) return [];
   return [
     {

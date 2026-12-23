@@ -218,7 +218,6 @@ function countDifference({ expected, found }: Finding, steps: Step[]): string {
   return [...new Set(wrong)].toSorted().join(", ");
 }
 
-/** Whether a list of parts still has the one that was removed, and is right in all the rest. */
 function keptPart({ expected, found }: Finding, part: string): "before others" | "last" | null {
   const held = found.split(", ");
   const owed = BLANK.has(expected) ? "" : expected;

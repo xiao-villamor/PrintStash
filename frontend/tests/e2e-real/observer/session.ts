@@ -4,7 +4,6 @@ import type { Role } from "./world.ts";
 /** The view could not be read, for a reason that says nothing about the product. */
 export class Unreachable extends Error {}
 class SignedOut extends Unreachable {}
-/** The product answered that its user may not have this. */
 class NotAllowed extends Unreachable {}
 /** The product is running and what it returned cannot be right. */
 export class ReadFailed extends Error {}

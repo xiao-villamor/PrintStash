@@ -142,7 +142,6 @@ const isTheirs = (step: Bare): boolean => {
   return act.does === "change" && act.byColleague !== undefined;
 };
 
-/** What people try without the right to it is told best while one of them is at the browser. */
 const urgencyOf = ({ act }: Bare, { whole }: Situation) =>
   act === "overstep" && whole.person ? TRIED : 1;
 const sumOf = (steps: Bare[], situation: Situation) =>

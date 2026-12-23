@@ -38,7 +38,6 @@ type Shelves<Expected extends Named, Found extends Entry> = {
   held: Found[];
   buried: Buried[];
 };
-/** How a kind of thing is called, and whether it has a place of its own that is still there. */
 type Wording = {
   subject: (name: string) => string;
   counted: string;

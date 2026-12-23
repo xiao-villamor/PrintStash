@@ -94,7 +94,11 @@ function wantedBy(step: Overstep): Intent {
   return { do: "delete-collection", collection: step.collection };
 }
 
-type Asked = { method: string; path: string; body?: Record<string, unknown> };
+type Asked = {
+  method: string;
+  path: string;
+  body?: Record<string, string | number | boolean | null>;
+};
 
 async function askedBy(desk: Desk, step: Overstep): Promise<Asked> {
   const at = (collection: string | null) =>

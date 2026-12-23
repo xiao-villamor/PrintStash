@@ -22,7 +22,6 @@ type Vault = {
 type Trash = Required<Pick<Stored, "trash" | "documentTrash" | "setTrash">>;
 
 type Holder = "model" | "collection" | "document" | "set" | "trash";
-/** An address that must not answer to somebody who is not shown the thing that it is of. */
 type Door = { of: Holder; id: number; path: string; what: string };
 
 const papersOf = (door: Pick<Door, "of" | "id">, paper: StoredDocument, what: string): Door[] => [
