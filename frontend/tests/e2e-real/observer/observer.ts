@@ -1,6 +1,7 @@
 import { setTimeout as pause } from "node:timers/promises";
+import { isDeepStrictEqual } from "node:util";
 import { ErrorAnswered, MAINTENANCE, ReadFailed, Unreachable, type Work } from "./api.ts";
-import type { Evidence } from "./browser.ts";
+import type { Evidence, Unended } from "./browser.ts";
 import {
   adopt,
   comparePrinted,
@@ -45,7 +46,7 @@ export type Views = {
   derived(stored: Stored): Promise<string[]>;
   waiting(): string | null;
   activity(): number;
-  unended(since: number): string | null;
+  unended(since: number): Unended | null;
   endCheck(judged: Judged | null): Promise<void>;
   lost(): boolean;
 };
@@ -110,8 +111,8 @@ const describe = ({ kind, subject, expected, found }: Discrepancy) =>
  * After a verdict against the product, the observer takes what is stored as its new starting
  * point, so a stored defect is reported once. An inconclusive check forgets nothing: the next
  * one judges it again. It is `unended` if the page alone kept it from settling: the installation
- * had nothing to do and answered request after request, while the page had none of its own
- * answered, or never stopped making them. `state` is what the observer holds true since the last verdict, for
+ * had nothing to do and answered request after request, while one and the same request of the page
+ * was not answered, or the page never stopped making them. `state` is what the observer holds true since the last verdict, for
  * whoever chooses the next action.
  */
 export async function createObserver(views: Views, limits: Partial<Limits> = {}) {
@@ -314,7 +315,7 @@ export async function createObserver(views: Views, limits: Partial<Limits> = {})
   const unendedSince = async (activity: number): Promise<string | null> => {
     const before = views.unended(activity);
     if (before === null || !(await isAtRest())) return null;
-    return views.unended(activity) === before ? before : null;
+    return isDeepStrictEqual(views.unended(activity), before) ? before.found : null;
   };
 
   const lookWithin = async (

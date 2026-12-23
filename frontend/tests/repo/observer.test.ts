@@ -3,6 +3,7 @@
  * one must raise nothing. Each kind of discrepancy is fed through the public interface.
  */
 import { afterEach, describe, expect, it } from "vitest";
+import type { Unended } from "../e2e-real/observer/browser";
 import { ErrorAnswered, ReadFailed, Unreachable } from "../e2e-real/observer/api";
 import {
   adopt,
@@ -50,7 +51,7 @@ const cards = (...values: string[]): Fact => ({ name: "cards", values, complete:
 
 type Reload = { [View in "facts" | "absent"]: Shown[View] | null };
 type Failure = { read: Error | null; lost: boolean };
-type Waits = { page: string | null; unended: string | null };
+type Waits = { page: string | null; unended: Unended | null };
 
 function installation() {
   const stored: Stored = {
@@ -1247,7 +1248,7 @@ describe("observer", () => {
       const observer = await createObserver(world.views, LIMITS);
       Object.assign(world.waits, {
         page: "1 requests of the page",
-        unended: "GET / is not answered",
+        unended: { found: "GET / is not answered", request: 1 },
       });
       spoil(world);
       return observer.check();
@@ -1269,7 +1270,14 @@ describe("observer", () => {
         cause: "the page makes other requests",
         spoil: ({ views }) => {
           let asked = 0;
-          views.unended = () => `GET /${(asked += 1)} is not answered`;
+          views.unended = () => ({ found: `GET /${(asked += 1)} is not answered`, request: 1 });
+        },
+      },
+      {
+        cause: "the page asks the same once more after each answer",
+        spoil: ({ views }) => {
+          let request = 0;
+          views.unended = () => ({ found: "GET / is not answered", request: (request += 1) });
         },
       },
       { cause: "nothing is known to be open", spoil: ({ waits }) => (waits.unended = null) },

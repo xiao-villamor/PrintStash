@@ -71,9 +71,10 @@ journey is then played again from the same start. `page-never-settles` is found 
 this holds both times, after the same steps:
 
 - The installation answers and has no open work, while the page still does not settle.
-- The page is seen to do something that does not end: a request of it has no answer, or it asks
-  the same thing at least 120 times in one check, which is three times what the fastest timer of
-  the product can do. The failure names that request, and it must be the same one.
+- The page is seen to do something that does not end. Either one and the same request of it has
+  had no answer for 10 s, and is not a file being sent. Or it asks at least 120 times in one
+  check for the same thing, or for a few things in turn, which is three times what the fastest
+  timer of the product can do. The failure names what it asks for, and it must be the same.
 
 Time alone is never the reason. A slow machine makes fewer requests, not more, and it leaves
 the installation busy or late with its own answers, which gives no verdict as before.

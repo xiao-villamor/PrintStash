@@ -31,8 +31,9 @@ another.
 | `disagrees`    | The product is wrong. Each discrepancy has a kind, a subject and the expected and found values.         |
 | `inconclusive` | The installation did not settle, a service did not answer or the browser is gone. Nothing is forgotten. |
 
-If only the page kept a check from settling, `unended` names the request that has no answer or
-that the page goes on making. Otherwise it is null.
+If only the page kept a check from settling, `unended` names the request that has had no answer
+for 10 s, or those that the page goes on making. Otherwise it is null, as it is while a file is
+sent, which may take any time.
 
 After `disagrees`, what is stored becomes the new starting point, so a stored defect is
 reported once. A page that stays wrong is reported at every check.

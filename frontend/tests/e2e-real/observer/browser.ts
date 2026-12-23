@@ -8,6 +8,9 @@ const LIST = "/api/v1/models/browse";
 const LOOKUP = "/api/v1/collections/lookup";
 const CHILDREN = "/api/v1/collections/children";
 const ENDLESS = 120;
+const TIMED = 40;
+const OLD_MS = 10_000;
+const FILE = /^(?:POST|PUT) \S*\/(?:chunks\/\d+|gcode-revisions|images|cover|upload|ingest\/\w+)$/;
 const ERROR_CODE = /^[a-z][a-z0-9_]*$/;
 
 declare global {
@@ -44,12 +47,15 @@ function reportNotices() {
   scan();
 }
 
-type Flight = { page: Page | null; notices: number; begun: number };
+type Flight = { page: Page | null; notices: number; begun: number; at: number };
 type Watched = { problem: Problem; request: string | null; flight: Flight | null };
 
 const hasLeftLibrary = (page: Page) => page.isClosed() || new URL(page.url()).pathname !== "/";
 
 export type Evidence = { problems: Problem[]; notices: string[] };
+
+/** What a page waits for. `request` tells one request from another, and is null for a loop. */
+export type Unended = { found: string; request: number | null };
 
 /**
  * Record what goes wrong in every page of a browser context, without credentials.
@@ -59,14 +65,20 @@ export type Evidence = { problems: Problem[]; notices: string[] };
  * only the error code of an answer 409. A request that the page cancelled itself is not
  * a failure, and one that succeeds later is marked as recovered.
  *
- * `unended` is what a page still waits for: a request without an answer, or one that it goes on
- * making. The limit for that is three times what the fastest timer of the product can reach in
- * the time of a check, and a slow machine makes fewer requests, not more.
+ * `unended` is what a page still waits for: requests that it goes on making, or one that has had
+ * no answer for `oldMs`. The fastest timer of the product asks 40 times in the time of a check. A
+ * page is in a loop if it asks for some addresses more often than that, and for these together
+ * three times as often. A slow machine makes fewer requests, not more. A file that is being sent
+ * may take any time, so nothing is said of it.
  *
  * A tab opened by a page keeps its window and changes its document after the init script ran,
  * so it is asked for notices again once it has loaded.
  */
-export async function watchBrowser(context: BrowserContext, secrets: readonly string[] = []) {
+export async function watchBrowser(
+  context: BrowserContext,
+  secrets: readonly string[] = [],
+  { oldMs } = { oldMs: OLD_MS },
+) {
   const flying = new Map<Request, Flight>();
   const problems: Watched[] = [];
   const lists = new Map<Page | null, number>();
@@ -120,10 +132,15 @@ export async function watchBrowser(context: BrowserContext, secrets: readonly st
     started += 1;
     const page = pageOf(request);
     begun.push({ page, address: addressOf(request) });
-    flying.set(request, { page, notices: notices.length, begun: started });
+    flying.set(request, {
+      page,
+      notices: notices.length,
+      begun: started,
+      at: performance.now(),
+    });
   };
   const landed = (request: Request): Flight =>
-    flying.get(request) ?? { page: pageOf(request), notices: 0, begun: 0 };
+    flying.get(request) ?? { page: pageOf(request), notices: 0, begun: 0, at: 0 };
   const onFinished = async (request: Request) => {
     const flight = landed(request);
     const failure = { ...flight, begun: started };
@@ -190,13 +207,21 @@ export async function watchBrowser(context: BrowserContext, secrets: readonly st
     },
     flying: (page: Page) => [...flying].filter(([, owner]) => owner.page === page).length,
     started: () => started,
-    unended: (page: Page, since: number): string | null => {
-      const [oldest] = [...flying].filter(([, owner]) => owner.page === page);
-      if (oldest) return `${addressOf(oldest[0])} is not answered`;
+    unended: (page: Page, since: number): Unended | null => {
       const own = begun.slice(since).filter((one) => one.page === page);
       const alike = Map.groupBy(own, ({ address }) => address);
-      const [most] = [...alike].toSorted(([, a], [, b]) => b.length - a.length);
-      return most && most[1].length >= ENDLESS ? `${most[0]} is asked for again and again` : null;
+      const loops = [...alike].filter(([, { length }]) => length > TIMED);
+      if (loops.reduce((sum, [, { length }]) => sum + length, 0) >= ENDLESS) {
+        const names = loops.map(([address]) => address).toSorted();
+        return { found: `${names.join(", ")} is asked for again and again`, request: null };
+      }
+      const old = [...flying].find(
+        ([request, owner]) =>
+          owner.page === page &&
+          performance.now() - owner.at >= oldMs &&
+          !FILE.test(addressOf(request)),
+      );
+      return old ? { found: `${addressOf(old[0])} is not answered`, request: old[1].begun } : null;
     },
     forget: (judged: Problem[]) => {
       const left = problems.filter(({ problem }) => !judged.includes(problem));

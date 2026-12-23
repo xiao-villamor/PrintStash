@@ -5,6 +5,7 @@ import { compareProblems } from "./judge";
 
 const ORIGIN = "http://page.test";
 const SECRET = "a known password";
+const OLD_MS = 300;
 type Watch = Awaited<ReturnType<typeof watchBrowser>>;
 
 const test = base.extend<{ watch: Watch }>({
@@ -14,10 +15,10 @@ const test = base.extend<{ watch: Watch }>({
       if (pathname === "/")
         return route.fulfill({ contentType: "text/html", body: "<main></main>" });
       if (pathname === "/reset") return route.abort("connectionreset");
-      if (pathname === "/hang") return undefined;
-      return route.fulfill({ status: Number(pathname.slice(1)), body: "{}" });
+      if (pathname.startsWith("/hang")) return undefined;
+      return route.fulfill({ status: Number(pathname.split("/")[1]), body: "{}" });
     });
-    const watch = await watchBrowser(context, [SECRET]);
+    const watch = await watchBrowser(context, [SECRET], { oldMs: OLD_MS });
     await page.goto(ORIGIN);
     await provide(watch);
     watch.close();
@@ -70,21 +71,59 @@ test.describe("browser evidence", () => {
     await expect.poll(() => kinds(watch)).toEqual(["console-error"]);
   });
 
-  test("names a request that is never answered", async ({ page, watch }) => {
+  test("names a request that is not answered for long", async ({ page, watch }) => {
     void request(page, "/hang?token=1").catch(() => 0);
     await expect.poll(() => watch.flying(page)).toBe(1);
-    expect(watch.unended(page, watch.started())).toBe("GET /hang is not answered");
+    expect(watch.unended(page, watch.started())).toBeNull();
+    await expect.poll(() => watch.unended(page, 0)?.found).toBe("GET /hang is not answered");
+    expect(watch.unended(page, 0)).toEqual(watch.unended(page, 0));
   });
 
-  test("names a request that the page goes on making", async ({ page, watch }) => {
-    const since = watch.started();
-    await page.evaluate(async () => {
-      for (let time = 0; time < 130; time += 1) await fetch(`/200?time=${time}`);
-    });
-    await expect.poll(() => watch.flying(page)).toBe(0);
-    expect(watch.unended(page, since)).toBe("GET /200 is asked for again and again");
-    expect(watch.unended(page, watch.started())).toBeNull();
+  test("tells a request from the next one to the same address", async ({ page, watch }) => {
+    const hanging = async () => {
+      await page.goto(ORIGIN);
+      void request(page, "/hang").catch(() => 0);
+      await expect.poll(() => watch.unended(page, 0)?.found).toBe("GET /hang is not answered");
+      return watch.unended(page, 0);
+    };
+    const one = await hanging();
+    const other = await hanging();
+    expect(one).not.toEqual(other);
   });
+
+  test("names nothing for a file that is still being sent", async ({ page, watch }) => {
+    const chunk = "/hang/api/v1/artifact-uploads/7bec933b087248fcb884f94dca59d2db/chunks/0";
+    void page.evaluate((url) => fetch(url, { method: "PUT", body: "bytes" }), chunk).catch(() => 0);
+    await expect.poll(() => watch.flying(page)).toBe(1);
+    await page.waitForTimeout(OLD_MS * 2);
+    expect(watch.unended(page, 0)).toBeNull();
+  });
+
+  for (const { what, paths, found } of [
+    { what: "a request", paths: ["/200?time="], found: "GET /200" },
+    {
+      what: "requests in turn",
+      paths: ["/200?time=", "/201?time="],
+      found: "GET /200, GET /201",
+    },
+    {
+      what: "a request that is named anew each time",
+      paths: ["/200/jobs/7bec933b-0872-48fc-b884-f94dca59d2"],
+      found: "GET /200/jobs/[hidden]",
+    },
+  ])
+    test(`names ${what} that the page goes on making`, async ({ page, watch }) => {
+      const since = watch.started();
+      await page.evaluate(async (all) => {
+        void fetch("/hang");
+        for (let time = 10; time < 140; time += 1)
+          await fetch(`${all[time % all.length]}${(time % 90) + 10}`);
+      }, paths);
+      const unended = { found: `${found} is asked for again and again`, request: null };
+      expect(watch.unended(page, since)).toEqual(unended);
+      const { found: waits } = watch.unended(page, watch.started()) ?? {};
+      expect(waits).toBe("GET /hang is not answered");
+    });
 
   test("names nothing for a page that asks as often as a timer may", async ({ page, watch }) => {
     const since = watch.started();
