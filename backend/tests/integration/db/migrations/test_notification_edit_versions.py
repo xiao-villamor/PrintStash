@@ -11,6 +11,7 @@ from app.db.migrate import _alembic_config, run_migrations
 from app.db.url import normalize_database_url
 from tests.containers import fresh_postgres_database
 from tests.factories import build_notification_channel, build_system_config
+from tests.factories.migration_rows import orm_writable
 
 PREVIOUS = "7af8bb13c174"
 REVISION = "c9852ff533ee"
@@ -25,17 +26,21 @@ def legacy_notification_url(request, tmp_path):
         if request.param == "postgresql"
         else f"sqlite:///{tmp_path / 'notification-edit.sqlite'}"
     )
-    run_migrations(url)
+    config = _alembic_config(url)
+    if request.param == "postgresql":
+        run_migrations(url)
+        command.downgrade(config, PREVIOUS)
+    else:
+        command.upgrade(config, PREVIOUS)
     engine = create_engine(normalize_database_url(url))
     try:
-        with Session(engine) as session:
+        with orm_writable(engine), Session(engine) as session:
             build_system_config(session, currency="EUR", notifications_enabled=True)
             build_notification_channel(
                 session, name="Preserved", events=["print_completed"]
             )
     finally:
         engine.dispose()
-    command.downgrade(_alembic_config(url), PREVIOUS)
     return url
 
 

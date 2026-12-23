@@ -7,7 +7,7 @@ import pytest
 from sqlalchemy import create_engine
 
 from alembic import command
-from app.db.migrate import _alembic_config
+from app.db.migrate import _alembic_config, schema_is_current
 from tests.integration.db.migrations.conftest import UPGRADE, SqlitePrefixes
 
 BEFORE = "a1c7e4f9b23d"
@@ -50,6 +50,9 @@ class TestMigrationSnapshots:
     def test_each_revision_has_its_own_snapshot(self, sqlite_at_revision):
         assert _revision(sqlite_at_revision(BEFORE)) == BEFORE
         assert _revision(sqlite_at_revision(AFTER)) == AFTER
+
+    def test_the_head_copy_carries_every_migration(self, sqlite_at_head):
+        assert schema_is_current(sqlite_at_head)
 
 
 class TestSharedPrefix:

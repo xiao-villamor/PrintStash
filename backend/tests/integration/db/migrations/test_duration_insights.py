@@ -88,8 +88,11 @@ class TestDurationInsightsMigration:
             else fresh_postgres_database("duration_insights")
         )
         config = _alembic_config(url)
-        run_migrations(url)
-        command.downgrade(config, _PREVIOUS)
+        if dialect == "postgresql":
+            run_migrations(url)
+            command.downgrade(config, _PREVIOUS)
+        else:
+            command.upgrade(config, _PREVIOUS)
         engine = create_engine(normalize_database_url(url))
         try:
             with Session(engine) as session:

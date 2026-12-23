@@ -22,8 +22,11 @@ class TestSharedIdentity:
             else f"sqlite:///{tmp_path / 'old.db'}"
         )
         config = _alembic_config(url)
-        run_migrations(url)
-        command.downgrade(config, "d894076ee590")
+        if backend == "postgresql":
+            run_migrations(url)
+            command.downgrade(config, "d894076ee590")
+        else:
+            command.upgrade(config, "d894076ee590")
         engine = create_engine(normalize_database_url(url))
         try:
             with Session(engine) as session:
