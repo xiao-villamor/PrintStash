@@ -9,7 +9,7 @@ docs/adr/0008-restored-secrets.md.
 """
 
 import json
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass
 from itertools import batched
 from pathlib import Path
@@ -51,12 +51,25 @@ from app.db.models.inference import InferenceEndpoint
 from app.db.scopes import live
 from app.db.session import get_session_factory
 from app.modules.administration import audit, runtime_config
+from app.modules.administration import withheld_secrets as withheld
 from app.modules.backups.backup.contracts import LostCredential, LostCredentialKind
 from app.modules.backups.backup.restore_access import known_actor
 
 _ACTION = "restore.credentials_lost"
 _BATCH = 500
 _SETTLED_MIGRATION = ("active", "cleaned", "discarded", "complete")
+_TYPED_STORAGE = ("storage_provider_secret_json",)
+_HOSTED: Mapping[withheld.Service, Callable[[SystemConfig], LostCredential]] = {
+    withheld.VAULT_S3: lambda config: LostCredential(
+        LostCredentialKind.STORAGE, runtime_config.storage_bucket(config)
+    ),
+    withheld.SIGN_IN: lambda _: LostCredential(
+        LostCredentialKind.SIGN_IN_PROVIDER, None
+    ),
+    withheld.BACKUP_S3: lambda config: LostCredential(
+        LostCredentialKind.BACKUP_STORAGE, config.backup_s3_bucket
+    ),
+}
 
 
 @dataclass(frozen=True)
@@ -124,16 +137,6 @@ def _rules() -> tuple[_Rule, ...]:
                 _cleared("makerworld_token", makerworld_token_updated_at=None),
             ),
         ),
-        _Rule(
-            SystemConfig,
-            (_cleared("oidc_client_secret"),),
-            _Named(lost.SIGN_IN_PROVIDER),
-        ),
-        _Rule(
-            SystemConfig,
-            (_cleared("backup_s3_access_key", "backup_s3_secret_key"),),
-            _Named(lost.BACKUP_STORAGE, col(SystemConfig.backup_s3_bucket)),
-        ),
         _Rule(SystemConfig, (_cleared("spoolman_api_key"),), _Named(lost.SPOOLMAN)),
         _Rule(
             Printer,
@@ -167,7 +170,17 @@ def _rules() -> tuple[_Rule, ...]:
         _Rule(
             StorageConnection,
             (_Clear(("secret_json",), {"secret_json": "{}"}),),
-            _Named(lost.STORAGE_CONNECTION, col(StorageConnection.name)),
+            _Named(
+                lost.STORAGE_CONNECTION,
+                col(StorageConnection.name),
+                func.coalesce(
+                    func.json_extract(
+                        col(StorageConnection.config_json), "$.private_key_path"
+                    ),
+                    "",
+                )
+                == "",
+            ),
         ),
         _Rule(
             VaultMigrationRun,
@@ -250,13 +263,17 @@ def _rules() -> tuple[_Rule, ...]:
 def forget_unreadable_secrets(database_path: Path) -> None:
     """Leave the snapshot without a value this server cannot read, and audit which."""
     actor_id, ip = audit.current_audit_context()
+    live_config = _live_hosts()
     engine = create_engine(
         URL.create("sqlite", database=str(database_path)), hide_parameters=True
     )
     try:
         with Session(engine) as session:
-            entered = [lost for rule in _rules() for lost in _forget(session, rule)]
-            lost = _forget_storage(session) + entered
+            hosted = _forget_hosted(session)
+            forgotten = [_forget(session, rule) for rule in _rules()]
+            unreadable = bool(hosted) or any(found for found, _ in forgotten)
+            lost = _settle_hosted(session, hosted, live_config, unreadable=unreadable)
+            lost += [credential for _, named in forgotten for credential in named]
             audit.record(
                 session,
                 action=_ACTION,
@@ -290,31 +307,107 @@ def reported_losses() -> list[LostCredential]:
     ]
 
 
-def _forget_storage(session: Session) -> list[LostCredential]:
-    """Drop the Vault's credentials, unless those in use here open the same storage.
+def _live_hosts() -> SystemConfig:
+    """Where this server puts each service, read without asking for a readable secret.
+
+    A live value nobody can read must not stop the restore that replaces it.
+    """
+    names = sorted({"storage_provider"}.union(*(service.fields for service in _HOSTED)))
+    with get_session_factory().scoped_session() as session:
+        row = session.execute(
+            select(
+                *(type_coerce(col(getattr(SystemConfig, name)), Text) for name in names)
+            )
+        ).first()
+    config = SystemConfig()
+    for name, value in zip(names, row or (), strict=row is not None):
+        readable = secrets.is_readable(value)
+        setattr(config, name, secrets.decrypt_secret(value) if readable else value)
+    return config
+
+
+def _forget_hosted(session: Session) -> frozenset[tuple[str, ...]]:
+    """Clear the unreadable secrets of services at a host the archive names."""
+    lost = set()
+    for columns in (_TYPED_STORAGE, *(service.secrets for service in _HOSTED)):
+        if keys := _unreadable(session, SystemConfig, columns, None):
+            _lose(session, SystemConfig, _cleared(*columns), keys)
+            lost.add(columns)
+    return frozenset(lost)
+
+
+def _settle_hosted(
+    session: Session,
+    lost: frozenset[tuple[str, ...]],
+    live_config: SystemConfig,
+    *,
+    unreadable: bool,
+) -> list[LostCredential]:
+    """Decide what each service may sign in with, and name those left without.
 
     Reads the whole configuration, so the rest of it has to be readable by now.
     """
-    loss = _cleared("storage_provider_secret_json", "s3_access_key", "s3_secret_key")
-    unreadable = _unreadable(session, SystemConfig, loss.columns, None)
-    if not unreadable:
+    config = session.exec(select(SystemConfig)).first()
+    if config is None or not unreadable:
         return []
-    _lose(session, SystemConfig, loss, unreadable)
-    config = session.exec(select(SystemConfig)).one()
+    named = []
+    if config.storage_provider:
+        if (
+            _TYPED_STORAGE in lost
+            and not _adopt_storage_in_use(session, config)
+            and runtime_config.lacks_storage_credentials(config)
+        ):
+            named.append(withheld.VAULT_S3)
+    elif _withholds(withheld.VAULT_S3, config, live_config, lost) and not (
+        withheld.VAULT_S3.secrets in lost and _adopt_storage_in_use(session, config)
+    ):
+        _withhold(session, withheld.VAULT_S3)
+        if withheld.vault_is_s3(config):
+            named.append(withheld.VAULT_S3)
+    for service in (withheld.SIGN_IN, withheld.BACKUP_S3):
+        if _withholds(service, config, live_config, lost):
+            _withhold(session, service)
+            named.append(service)
+    return [_HOSTED[service](config) for service in named]
+
+
+def _withholds(
+    service: withheld.Service,
+    config: SystemConfig,
+    live_config: SystemConfig,
+    lost: frozenset[tuple[str, ...]],
+) -> bool:
+    """Whether the environment's secret must not go where this archive puts a service."""
+    target = withheld.configured_target(service, config)
+    trusted = target is not None and target in (
+        withheld.environment_target(service),
+        withheld.configured_target(service, live_config),
+    )
+    if service.secrets in lost:
+        return not (trusted and withheld.environment_holds(service))
+    complete = all(getattr(config, name) for name in service.secrets)
+    if target is None or trusted or complete:
+        return False
+    return service is not withheld.SIGN_IN or withheld.environment_holds(service)
+
+
+def _withhold(session: Session, service: withheld.Service) -> None:
+    session.execute(
+        update(SystemConfig).values(dict.fromkeys(service.secrets, withheld.WITHHELD))
+    )
+
+
+def _adopt_storage_in_use(session: Session, config: SystemConfig) -> bool:
+    """Keep the credentials in use here, if they open the storage of the archive."""
     in_use = runtime_config.storage_credentials_in_use(config)
-    if in_use is not None:
-        session.execute(update(SystemConfig).values(in_use))
-        return []
-    if not runtime_config.needs_storage_credentials(config):
-        return []
-    return [
-        LostCredential(
-            LostCredentialKind.STORAGE, runtime_config.storage_bucket(config)
-        )
-    ]
+    if in_use is None:
+        return False
+    session.execute(update(SystemConfig).values(in_use))
+    return True
 
 
-def _forget(session: Session, rule: _Rule) -> list[LostCredential]:
+def _forget(session: Session, rule: _Rule) -> tuple[bool, list[LostCredential]]:
+    """Whether the archive held something unreadable, and what to enter again."""
     found = [
         (loss, _unreadable(session, rule.model, loss.columns, rule.only))
         for loss in rule.losses
@@ -322,7 +415,7 @@ def _forget(session: Session, rule: _Rule) -> list[LostCredential]:
     named = _name(session, rule, {key for _, keys in found for key in keys})
     for loss, keys in found:
         _lose(session, rule.model, loss, keys)
-    return named
+    return any(keys for _, keys in found), named
 
 
 def _primary_key(model: type[SQLModel]) -> ColumnElement[Any]:

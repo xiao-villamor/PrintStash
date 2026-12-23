@@ -27,6 +27,7 @@ from app.core.config import (
 from app.core.logging import get_logger
 from app.core.time import utcnow
 from app.db.models import File, LibraryRevision, SystemConfig
+from app.modules.administration import withheld_secrets as withheld
 from app.modules.storage.storage_providers import (
     SFTPProviderConfig,
     StorageProviderConfig,
@@ -217,6 +218,8 @@ def _merge_config_overlay(config: SystemConfig) -> None:
         _set("s3_region", config.s3_region)
         _set("s3_access_key", config.s3_access_key)
         _set("s3_secret_key", config.s3_secret_key)
+        if withheld.vault_is_s3(config) and withheld.applies(withheld.VAULT_S3, config):
+            _overlay["storage_provider_error"] = _CREDENTIALS_WITHHELD
         if config.storage_backend == "s3":
             # Recovery-only startup deliberately does not persist repairs, but
             # must still use the historical root rather than ambient env.
@@ -249,6 +252,8 @@ def _merge_config_overlay(config: SystemConfig) -> None:
     _set("oidc_redirect_uri", config.oidc_redirect_uri)
     if config.oidc_allow_insecure_http is not None:
         _overlay["oidc_allow_insecure_http"] = config.oidc_allow_insecure_http
+    for service in withheld.SERVICES:
+        _overlay.update(withheld.overlay(service, config))
 
 
 def apply_overlay(session: Session) -> None:
@@ -363,8 +368,6 @@ def _typed_environment_provider_config() -> dict[str, object]:
         except AttributeError:
             return value not in (None, "")
 
-    from app.modules.storage.storage_providers import provider_transport
-
     provider = settings.storage_provider
     transport = provider_transport(provider)
     root = settings.storage_root.strip()
@@ -460,6 +463,9 @@ def publish_config_edit(config: SystemConfig, fields: frozenset[str]) -> None:
             if name in {"data_dir", "thumb_dir"}:
                 value = Path(value)
             _overlay[name] = value
+    for service in withheld.SERVICES:
+        if fields & service.fields:
+            _overlay.update(withheld.published(service, config))
     if "storage_backend" in fields and config.s3_root is not None:
         _overlay["s3_root"] = config.s3_root
     if fields & {"storage_provider", "storage_provider_config"}:
@@ -477,6 +483,7 @@ def publish_config_edit(config: SystemConfig, fields: frozenset[str]) -> None:
         ensure_dirs()
 
 
+_CREDENTIALS_WITHHELD = "storage_credentials_missing_after_restore"
 _STORED_PROVIDER_INVALID = "stored_provider_configuration_invalid"
 _ENVIRONMENT_PROVIDER_INVALID = "environment_provider_configuration_invalid"
 
@@ -528,14 +535,16 @@ def _stored_provider_config(
     """The stored provider, or ``None`` when there is none or it cannot be used.
 
     A restore without the key of its archive keeps the provider and loses its
-    secrets. Those of ``entered`` complete it, to tell the storage they are for.
+    secrets. Those of ``entered`` complete it, to tell the storage they are for. A
+    provider that needs no secret is complete already.
     """
     if not config.storage_provider or not config.storage_provider_config_json:
         return None
     try:
         nonsecret, stored_secrets = _stored_provider_json(config)
-        if not stored_secrets and entered is not None:
-            _, stored_secrets = split_provider_config(entered)
+        if entered is not None and lacks_storage_credentials(config):
+            _, entered_secrets = split_provider_config(entered)
+            stored_secrets = entered_secrets | stored_secrets
         return merge_provider_secrets(nonsecret, stored_secrets)
     except ValueError:
         logger.exception("stored provider configuration is invalid")
@@ -561,13 +570,6 @@ def _provider_in_use() -> StorageProviderConfig | None:
     )
 
 
-def needs_storage_credentials(config: SystemConfig) -> bool:
-    """Whether the Vault of this configuration is behind a sign-in."""
-    if config.storage_provider:
-        return provider_transport(config.storage_provider) != "local"
-    return config.storage_backend == "s3"
-
-
 def _storage_without_credentials(config: SystemConfig) -> dict[str, Any]:
     if config.storage_provider:
         return _json_object(
@@ -576,8 +578,8 @@ def _storage_without_credentials(config: SystemConfig) -> dict[str, Any]:
     return {
         "provider": "s3",
         "bucket": config.s3_bucket,
-        "endpoint_url": config.s3_endpoint_url,
-        "region": config.s3_region,
+        "endpoint_url": config.s3_endpoint_url or "",
+        "region": config.s3_region or "auto",
         "root": config.s3_root or LEGACY_S3_ROOT,
     }
 
@@ -589,6 +591,20 @@ def storage_bucket(config: SystemConfig) -> str | None:
     except ValueError:
         return None
     return str(bucket) if bucket else None
+
+
+def lacks_storage_credentials(config: SystemConfig) -> bool:
+    """Whether a typed Vault cannot be opened with what its configuration holds.
+
+    An SFTP Vault that signs in with a mounted key file has no secret to miss.
+    """
+    if not config.storage_provider:
+        return False
+    try:
+        merge_provider_secrets(*_stored_provider_json(config))
+    except ValueError:
+        return True
+    return False
 
 
 def storage_credentials_in_use(config: SystemConfig) -> dict[str, str | None] | None:
@@ -698,7 +714,6 @@ def resolve_requested_storage_provider(
     provider: str,
     raw_config: dict[str, Any],
 ) -> StorageProviderConfig:
-    from app.modules.storage.storage_providers import provider_transport
 
     if config.storage_provider == provider:
         # Omitted fields keep their stored values. A damaged store has none to
@@ -808,7 +823,12 @@ def storage_namespace_change_requires_migration(
             # A same-provider edit keeps the namespace only if it repeats the
             # stored one, which a damaged row cannot show.
             _stored_provider_json(config)
-        current = _stored_provider_config(config, entered=requested)
+        current = (
+            _restored_legacy_storage(config, requested)
+            if withheld.vault_is_s3(config)
+            and withheld.applies(withheld.VAULT_S3, config)
+            else _stored_provider_config(config, entered=requested)
+        )
         changed_legacy = current is None or (
             storage_provider_signature(current) != storage_provider_signature(requested)
         )
@@ -817,6 +837,17 @@ def storage_namespace_change_requires_migration(
         # pinned host key returns the actionable validation error.
         resolve_transport(requested)
     return changed_legacy, requested
+
+
+def _restored_legacy_storage(
+    config: SystemConfig, entered: StorageProviderConfig
+) -> StorageProviderConfig | None:
+    """The S3 settings of an earlier release, completed by the entered credentials."""
+    _, credentials = split_provider_config(entered)
+    try:
+        return merge_provider_secrets(_storage_without_credentials(config), credentials)
+    except ValueError:
+        return None
 
 
 def has_storage_state(session: Session) -> bool:
@@ -1335,6 +1366,8 @@ def get_editing_config(config: SystemConfig | None) -> dict:
 def _configuration_values(config: SystemConfig | None, *, for_editing: bool) -> dict:
     def value(name: str):
         if for_editing and config is not None:
+            if withheld.hides(name, config):
+                return ""
             override = getattr(config, name, None)
             return getattr(settings.frozen, name) if override is None else override
         # Before the singleton exists there are only deployment/runtime defaults.

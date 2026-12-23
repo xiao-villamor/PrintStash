@@ -30,29 +30,10 @@ async function readTelemetry(page: Page, printerId: number, from: Date, to: Date
 }
 
 test.describe("restore into another installation", () => {
-  test("brings back the whole Library", async ({ site }) => {
+  test("brings back the whole Library and names the lost credential", async ({ site }) => {
     const source = await site.install("source", SOURCE_ADMIN);
     const sourcePage = await site.signIn(source, SOURCE_ADMIN);
     const library = await createLibrary(sourcePage, "travelling-model");
-    const archive = await downloadNewBackup(sourcePage);
-    await stop(source.home);
-
-    const target = await site.install("target", TARGET_ADMIN);
-    const targetPage = await site.signIn(target, TARGET_ADMIN);
-    await ingestModelFixture(targetPage, "replaced-model", "gcode");
-    const uploaded = await uploadBackup(targetPage, archive);
-    expect(uploaded.status()).toBe(201);
-    await restoreFromSettings(targetPage, (await uploaded.json()).backup_id);
-    await site.restart(target);
-
-    const restored = await site.signIn(target, SOURCE_ADMIN);
-    await expectLibrary(restored, library);
-    await ingestModelFixture(restored, "added-after-the-restore", "gcode");
-  });
-
-  test("names the printer credential to enter again without the key", async ({ site }) => {
-    const source = await site.install("source", SOURCE_ADMIN);
-    const sourcePage = await site.signIn(source, SOURCE_ADMIN);
     const registered = await sourcePage.request.post("/api/v1/printers", {
       data: {
         name: "Locked printer",
@@ -68,6 +49,7 @@ test.describe("restore into another installation", () => {
 
     const target = await site.install("target", TARGET_ADMIN);
     const targetPage = await site.signIn(target, TARGET_ADMIN);
+    await ingestModelFixture(targetPage, "replaced-model", "gcode");
     const uploaded = await uploadBackup(targetPage, archive);
     expect(uploaded.status()).toBe(201);
     await restoreFromSettings(targetPage, (await uploaded.json()).backup_id);
@@ -78,10 +60,12 @@ test.describe("restore into another installation", () => {
     await site.restart(target);
 
     const restored = await site.signIn(target, SOURCE_ADMIN);
+    await expectLibrary(restored, library);
     const changed = await restored.request.patch(`/api/v1/printers/${id}`, {
       data: { api_key: "printer-key" },
     });
     expect(changed.status(), await changed.text()).toBe(200);
+    await ingestModelFixture(restored, "added-after-the-restore", "gcode");
   });
 
   test("ends the sessions of the installation it replaces", async ({ moved, site }) => {

@@ -83,12 +83,17 @@ function AdoptionDialogs({ adoption }: { adoption: BackupArchives["adoption"] })
 
 function LostCredentialsDialog({ restore }: { restore: BackupArchives["restore"] }) {
   const { t } = useI18n();
+  const filesUnreachable = restore.lost.some(({ kind }) => kind === "storage");
   return (
     <Modal
       open={restore.lost.length > 0}
       onClose={restore.acknowledge}
       title={t("settings.backupLostTitle")}
-      description={t("settings.backupLostDescription")}
+      description={t(
+        filesUnreachable
+          ? "settings.backupLostStorageDescription"
+          : "settings.backupLostDescription",
+      )}
       className="settings-dialog sm:max-w-md"
       footer={<Button onClick={restore.acknowledge}>{t("settings.backupLostContinue")}</Button>}
     >

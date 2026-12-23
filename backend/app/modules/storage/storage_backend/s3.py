@@ -140,6 +140,8 @@ class S3StorageBackend(StorageBackend):
         import boto3
         from botocore.config import Config as BotoConfig
 
+        if transport is None and settings.storage_provider_error:
+            raise StorageConfigurationError(settings.storage_provider_error)
         # An explicit transport is an isolated snapshot; setup checks must never
         # change the process-wide settings or bind the candidate backend.
         options = (

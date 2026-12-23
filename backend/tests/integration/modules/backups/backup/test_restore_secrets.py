@@ -10,7 +10,9 @@ named.
 from __future__ import annotations
 
 import json
+import sqlite3
 from collections.abc import Callable
+from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -19,14 +21,14 @@ from cryptography.fernet import Fernet
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import text
-from sqlmodel import SQLModel, select
+from sqlmodel import select
 
 from app.core.config import DEFAULT_JWT_SECRET, _overlay, settings
 from app.core.secrets import decrypt_secret
-from app.db.encrypted import EncryptedText
 from app.db.models import (
     AuditLog,
     ExternalLibrary,
+    LibrarySourceKind,
     NotificationChannel,
     PrinterProvider,
     StorageConnectionPurpose,
@@ -37,7 +39,12 @@ from app.db.models import (
 from app.db.models.cameras import CameraKind, PrinterCamera
 from app.db.models.energy import EnergyConnection, EnergyCredential
 from app.modules.administration import runtime_config
-from app.modules.backups.backup import creation, restore, restore_journal, snapshot
+from app.modules.backups.backup import (
+    creation,
+    restore,
+    restore_journal,
+    snapshot,
+)
 from app.runtime.maintenance import RestoreConflictError
 from tests.factories import (
     build_printer,
@@ -55,26 +62,26 @@ from tests.integration._backup_harness import (
     BackupEnv,
     archive_from_revision,
     backup_admin_headers,
+    change_archived_database,
     read_model_names,
     seed_model_with_blob,
 )
+from tests.integration._lost_key import ENCRYPTED, lose_the_installation
 
 BEFORE_CAMERAS = "be5cd8cdd20b"
-ENCRYPTED = [
-    (table.name, column.name)
-    for table in SQLModel.metadata.sorted_tables
-    for column in table.columns
-    if isinstance(column.type, EncryptedText)
-] + [
-    ("ingest_requests", "source_credential"),
-    ("artifact_upload_sessions", "protected_native_id"),
-]
 BUCKET = {
     "provider": "s3",
     "bucket": "vault",
     "endpoint_url": "https://s3.invalid",
     "region": "eu-west-1",
     "root": "PrintStash",
+}
+NAS = {
+    "provider": "sftp",
+    "host": "nas.invalid",
+    "username": "vault",
+    "host_key": "nas.invalid ssh-ed25519 AAAATEST",
+    "root": "models",
 }
 KEYS = {"access_key": "typed-access", "secret_key": "typed-secret"}
 Rows = dict[tuple[str, str], list[str | None]]
@@ -90,22 +97,6 @@ def _stored(env: BackupEnv) -> Rows:
             )
             for table, column in ENCRYPTED
         }
-
-
-def _lose_the_installation(env: BackupEnv, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Continue as a new installation: another key, and no secret stored yet."""
-    with env.new_session() as session:
-        connection = session.connection()
-        connection.execute(text("PRAGMA defer_foreign_keys = ON"))
-        connection.execute(text("DELETE FROM external_libraries"))
-        for table, column in ENCRYPTED:
-            connection.execute(
-                text(f"UPDATE {table} SET {column} = NULL")
-                if table == "system_config"
-                else text(f"DELETE FROM {table}")
-            )
-        session.commit()
-    monkeypatch.setitem(_overlay, "secrets_key", Fernet.generate_key().decode())
 
 
 def _fill(env: BackupEnv) -> None:
@@ -139,7 +130,7 @@ def lose_the_key(
 
     def run(**running: object) -> Restored:
         backup = creation.create_backup()
-        _lose_the_installation(backup_env, monkeypatch)
+        lose_the_installation(backup_env, monkeypatch)
         for name, value in running.items():
             monkeypatch.setitem(_overlay, name, value)
         result = restore.restore_backup(backup.id)
@@ -247,6 +238,42 @@ class TestLostKey:
 
         assert lose_the_key().get(path) is not None
 
+    @pytest.mark.parametrize(
+        ("sign_in", "secrets", "lost"),
+        [
+            (
+                {"private_key_path": "/run/secrets/nas_key"},
+                {},
+                [],
+            ),
+            (
+                {},
+                {"password": "nas-password"},
+                [{"kind": "storage_connection", "name": "NAS"}],
+            ),
+        ],
+        ids=["key_file", "password"],
+    )
+    def test_names_a_connection_only_if_it_signs_in_with_a_secret(
+        self,
+        backup_env: BackupEnv,
+        lose_the_key: Lose,
+        sign_in: dict[str, str],
+        secrets: dict[str, str],
+        lost: list[dict[str, str]],
+    ) -> None:
+        with backup_env.new_session() as session:
+            build_storage_connection(
+                session,
+                "NAS",
+                purpose=StorageConnectionPurpose.LIBRARY,
+                kind=LibrarySourceKind.SFTP,
+                config_json=json.dumps(NAS | sign_in),
+                secret_json=json.dumps(secrets),
+            )
+
+        assert lose_the_key().lost == lost
+
     def test_restores_an_older_archive(
         self, backup_env: BackupEnv, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -254,7 +281,7 @@ class TestLostKey:
             build_printer(session, "Voron", api_key="moonraker-key")
         backup = creation.create_backup()
         archive_from_revision(backup_env, backup, BEFORE_CAMERAS)
-        _lose_the_installation(backup_env, monkeypatch)
+        lose_the_installation(backup_env, monkeypatch)
 
         result = restore.restore_backup(backup.id)
 
@@ -286,6 +313,57 @@ class TestKeptKey:
 
         assert lose_the_key().lost == []
         assert _stored(backup_env)["printers", "api_key"] == ["plain"]
+
+
+class TestDamagedLeftover:
+    """One unreadable value left by an earlier provider, in an archive with its key."""
+
+    def test_keeps_the_readable_password_of_the_vault(
+        self, backup_env: BackupEnv
+    ) -> None:
+        with backup_env.new_session() as session:
+            build_system_config(
+                session,
+                storage_backend="local",
+                storage_provider="sftp",
+                storage_provider_config_json=json.dumps(NAS),
+                storage_provider_secret_json=json.dumps({"password": "nas-password"}),
+            )
+        backup = creation.create_backup()
+
+        def damage(database: Path) -> None:
+            with closing(sqlite3.connect(database)) as connection, connection:
+                connection.execute(
+                    "UPDATE system_config SET s3_secret_key = 'enc:v1:damaged'"
+                )
+
+        change_archived_database(backup_env, backup, damage)
+
+        result = restore.restore_backup(backup.id)
+
+        config = _config(backup_env)
+        assert json.loads(config.storage_provider_secret_json or "") == {
+            "password": "nas-password"
+        }
+        assert config.s3_secret_key is None
+        assert result["lost_credentials"] == []
+
+    def test_does_not_stop_the_restore_that_replaces_it(
+        self, backup_env: BackupEnv
+    ) -> None:
+        with backup_env.new_session() as session:
+            build_system_config(session, oidc_client_secret="sso-secret")
+        backup = creation.create_backup()
+        with backup_env.new_session() as session:
+            session.connection().execute(
+                text("UPDATE system_config SET s3_secret_key = 'enc:v1:damaged'")
+            )
+            session.commit()
+
+        result = restore.restore_backup(backup.id)
+
+        assert _config(backup_env).oidc_client_secret == "sso-secret"
+        assert result["lost_credentials"] == []
 
 
 class TestSigningSecret:
@@ -333,6 +411,20 @@ def _configured_s3(env: BackupEnv, **changes: str) -> None:
         )
 
 
+def _configured_by_an_older_release(env: BackupEnv) -> None:
+    with env.new_session() as session:
+        build_system_config(
+            session,
+            storage_backend="s3",
+            s3_bucket=BUCKET["bucket"],
+            s3_endpoint_url=BUCKET["endpoint_url"],
+            s3_region=BUCKET["region"],
+            s3_root=BUCKET["root"],
+            s3_access_key="old-access",
+            s3_secret_key="old-secret",
+        )
+
+
 def _config(env: BackupEnv) -> SystemConfig:
     with env.new_session() as session:
         return session.exec(select(SystemConfig)).one()
@@ -358,17 +450,7 @@ class TestActiveStorage:
     def test_keeps_reaching_a_bucket_configured_by_an_older_release(
         self, backup_env: BackupEnv, lose_the_key: Lose
     ) -> None:
-        with backup_env.new_session() as session:
-            build_system_config(
-                session,
-                storage_backend="s3",
-                s3_bucket=BUCKET["bucket"],
-                s3_endpoint_url=BUCKET["endpoint_url"],
-                s3_region=BUCKET["region"],
-                s3_root=BUCKET["root"],
-                s3_access_key="old-access",
-                s3_secret_key="old-secret",
-            )
+        _configured_by_an_older_release(backup_env)
 
         restored = lose_the_key(storage_provider_config=self.RUNNING)
 
@@ -402,6 +484,33 @@ class TestActiveStorage:
         status: int,
     ) -> None:
         _configured_s3(backup_env)
+        seed_model_with_blob(backup_env, name="Widget", content=b"solid w\n")
+        restored = lose_the_key()
+        assert restored.lost == [{"kind": "storage", "name": "vault"}]
+
+        response = restored.client.put(
+            "/api/v1/config",
+            json={
+                "storage_provider": "s3",
+                "storage_provider_config": BUCKET | KEYS | changes,
+            },
+        )
+
+        assert response.status_code == status, response.text
+
+    @pytest.mark.parametrize(
+        ("changes", "status"),
+        [({}, 200), ({"bucket": "another"}, 409)],
+        ids=["same_bucket", "another_bucket"],
+    )
+    def test_accepts_new_credentials_for_a_bucket_of_an_older_release(
+        self,
+        backup_env: BackupEnv,
+        lose_the_key: Lose,
+        changes: dict[str, str],
+        status: int,
+    ) -> None:
+        _configured_by_an_older_release(backup_env)
         seed_model_with_blob(backup_env, name="Widget", content=b"solid w\n")
         restored = lose_the_key()
         assert restored.lost == [{"kind": "storage", "name": "vault"}]
@@ -556,7 +665,7 @@ class TestInterruptedRestore:
             build_printer(session, "Voron", api_key="moonraker-key")
         original_key = settings.secrets_key
         backup = creation.create_backup()
-        _lose_the_installation(backup_env, monkeypatch)
+        lose_the_installation(backup_env, monkeypatch)
 
         def die(*_: object) -> None:
             raise OSError("power lost")
@@ -577,7 +686,7 @@ class TestInterruptedRestore:
     ) -> None:
         _fill(backup_env)
         backup = creation.create_backup()
-        _lose_the_installation(backup_env, monkeypatch)
+        lose_the_installation(backup_env, monkeypatch)
         with backup_env.new_session() as session:
             build_printer(session, "New", api_key="new-key")
         before = _stored(backup_env)

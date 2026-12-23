@@ -2457,9 +2457,11 @@ describe("SettingsPanel", () => {
     it("says that a backup does not hold the encryption key", async () => {
       renderSettings({ at: "/settings?section=backup", routes: backupRoutes("backup-key-notice") });
 
-      expect(
-        await screen.findByText(/A backup does not contain the encryption key/),
-      ).toHaveTextContent("/data/db/.printstash-secrets-key");
+      const notice = await screen.findByText(/A backup does not contain the encryption key/);
+      expect(notice).toHaveTextContent(
+        "the file db/.printstash-secrets-key in the PrintStash data folder, or what VAULT_SECRETS_KEY or VAULT_SECRETS_KEY_FILE sets",
+      );
+      expect(notice).not.toHaveTextContent("/data/");
     });
 
     it("takes a backup on demand", async () => {
@@ -4466,6 +4468,23 @@ describe("SettingsPanel", () => {
             .getAllByRole("listitem")
             .map((item) => item.textContent),
         ).toEqual(["Spoolman API key", "Printer: Voron", "Printer: Voron"]);
+      });
+
+      it.each([
+        {
+          case: "are back",
+          lost: "printer" as const,
+          says: "Your files and Library are back.",
+        },
+        {
+          case: "wait for their storage",
+          lost: "storage" as const,
+          says: "Your Library is back, but its files cannot be opened until you enter the credentials of their storage again.",
+        },
+      ])("says that the files $case", async ({ lost, says }) => {
+        const { dialog } = await restoreWithoutKey([{ kind: lost, name: "vault" }]);
+
+        expect(dialog).toHaveTextContent(says);
       });
 
       it("keeps the list on screen until it is dismissed", async () => {

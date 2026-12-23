@@ -15,6 +15,7 @@ import hashlib
 import io
 import json
 import tarfile
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterator
@@ -216,8 +217,21 @@ def user_headers_in_env(
 
 def archive_from_revision(env: BackupEnv, backup: BackupMeta, revision: str) -> None:
     """Give the archive the database an older release would have written."""
+
+    def downgrade(database: Path) -> None:
+        config = _alembic_config(f"sqlite:///{database}")
+        command.stamp(config, "head")
+        command.downgrade(config, revision)
+
+    change_archived_database(env, backup, downgrade)
+
+
+def change_archived_database(
+    env: BackupEnv, backup: BackupMeta, change: Callable[[Path], None]
+) -> None:
+    """Edit the database inside an archive this installation owns."""
     archive = Path(backup.path)
-    database = env.root / "older.sqlite"
+    database = env.root / "archived.sqlite"
     with tarfile.open(archive, mode="r:gz") as source:
         members = [
             (member, stream.read())
@@ -227,9 +241,7 @@ def archive_from_revision(env: BackupEnv, backup: BackupMeta, revision: str) -> 
     database.write_bytes(
         next(data for member, data in members if member.name == "db.sqlite3")
     )
-    config = _alembic_config(f"sqlite:///{database}")
-    command.stamp(config, "head")
-    command.downgrade(config, revision)
+    change(database)
     output = io.BytesIO()
     with tarfile.open(fileobj=output, mode="w:gz") as destination:
         for member, data in members:
