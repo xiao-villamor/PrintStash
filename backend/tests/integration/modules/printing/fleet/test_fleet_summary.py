@@ -10,7 +10,7 @@ bounded read has to keep.
 
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 import pytest
 from sqlalchemy import func
@@ -36,13 +36,144 @@ from tests.factories import (
 )
 from tests.factories.library_scale import build_library_at_scale
 from tests.factories.print_history_scale import build_print_history_at_scale
+from tests.factories.printers import (
+    build_printer_maintenance_window,
+    build_printer_tool,
+)
 from tests.fakes.sqlite_work import sqlite_work
+
+NOW = datetime(2026, 3, 1, 12)
+TICK = timedelta(microseconds=1)
 
 
 def _row(summary: dict[str, object], printer: Printer) -> dict[str, object]:
     rows = summary["printers"]
     assert isinstance(rows, list)
     return next(row for row in rows if row["printer_id"] == printer.id)
+
+
+def _reported_row(
+    session: Session,
+    printer: Printer,
+    *,
+    filename: str = "live.gcode",
+    progress: object = None,
+    remaining_minutes: object = None,
+) -> dict[str, object]:
+    """The card of *printer* while it reports that it is printing *filename*."""
+    assert printer.id is not None
+    snapshot = {
+        "print_stats": {
+            "state": "printing",
+            "filename": filename,
+            "remaining_minutes": remaining_minutes,
+        },
+        "virtual_sdcard": {"progress": progress},
+    }
+    return _row(
+        fleet.fleet_summary(session, {printer.id}, snapshots={printer.id: snapshot}),
+        printer,
+    )
+
+
+class TestFleetSummaryScope:
+    def test_answers_an_empty_fleet_with_zeros(self, db_session: Session) -> None:
+        assert fleet.fleet_summary(db_session) == {
+            "total_printers": 0,
+            "queued_jobs": 0,
+            "active_jobs": 0,
+            "draining_printers": 0,
+            "maintenance_printers": 0,
+            "attention_jobs": 0,
+            "printers": [],
+        }
+
+    def test_omits_a_removed_printer(
+        self, db_session: Session, printer: Printer
+    ) -> None:
+        removed = build_printer(db_session, trashed=True, drain_mode=True)
+
+        summary = fleet.fleet_summary(db_session, {printer.id, removed.id})
+
+        assert (summary["total_printers"], summary["draining_printers"]) == (1, 0)
+
+    def test_omits_live_work_that_was_trashed(
+        self, db_session: Session, printer: Printer, artifact: File
+    ) -> None:
+        for state in (PrintJobState.QUEUED, PrintJobState.PRINTING):
+            build_print_job(
+                db_session, artifact, printer=printer, state=state, deleted_at=utcnow()
+            )
+
+        summary = fleet.fleet_summary(db_session, {printer.id})
+
+        assert (summary["queued_jobs"], summary["active_jobs"]) == (0, 0)
+        assert _row(summary, printer)["next_job_id"] is None
+
+    @pytest.mark.parametrize(
+        ("include_unassigned", "queued"),
+        [
+            pytest.param(True, 1, id="administrator"),
+            pytest.param(False, 0, id="printer-role"),
+        ],
+    )
+    def test_counts_unassigned_work_only_when_the_caller_may_see_it(
+        self,
+        db_session: Session,
+        artifact: File,
+        include_unassigned: bool,
+        queued: int,
+    ) -> None:
+        build_print_job(db_session, artifact)
+
+        summary = fleet.fleet_summary(
+            db_session, set(), include_unassigned_queue=include_unassigned
+        )
+
+        assert summary["queued_jobs"] == queued
+
+    @pytest.mark.parametrize(
+        ("starts_in", "ends_in", "under_maintenance"),
+        [
+            pytest.param(timedelta(0), timedelta(hours=1), True, id="at-the-start"),
+            pytest.param(TICK, timedelta(hours=1), False, id="just-before-the-start"),
+            pytest.param(-timedelta(hours=1), TICK, True, id="just-before-the-end"),
+            pytest.param(-timedelta(hours=1), timedelta(0), False, id="at-the-end"),
+        ],
+    )
+    def test_applies_a_maintenance_window_from_its_start_until_its_end(
+        self,
+        db_session: Session,
+        printer: Printer,
+        monkeypatch: pytest.MonkeyPatch,
+        starts_in: timedelta,
+        ends_in: timedelta,
+        under_maintenance: bool,
+    ) -> None:
+        monkeypatch.setattr(fleet, "utcnow", lambda: NOW)
+        build_printer_maintenance_window(
+            db_session, printer, starts_at=NOW + starts_in, ends_at=NOW + ends_in
+        )
+
+        summary = fleet.fleet_summary(db_session, {printer.id})
+
+        assert summary["maintenance_printers"] == int(under_maintenance)
+        assert _row(summary, printer)["maintenance"] is under_maintenance
+
+    def test_ignores_a_deleted_maintenance_window(
+        self, db_session: Session, printer: Printer
+    ) -> None:
+        build_printer_maintenance_window(
+            db_session,
+            printer,
+            starts_at=utcnow() - timedelta(hours=1),
+            ends_at=utcnow() + timedelta(hours=1),
+            deleted_at=utcnow(),
+        )
+
+        summary = fleet.fleet_summary(db_session, {printer.id})
+
+        assert summary["maintenance_printers"] == 0
 
 
 class TestFleetSummaryAttention:
@@ -226,6 +357,160 @@ class TestFleetSummaryPrinterRow:
         row = _row(fleet.fleet_summary(db_session, {printer.id}), printer)
 
         assert (row["next_job_id"], row["next_priority"]) == (rush.id, JobPriority.RUSH)
+
+    @pytest.mark.parametrize(
+        ("earlier", "later"),
+        [
+            pytest.param(
+                {"queue_position": 1, "created_at": NOW},
+                {"queue_position": 2, "created_at": NOW - TICK},
+                id="queue-position",
+            ),
+            pytest.param(
+                {"queue_position": 1, "created_at": NOW},
+                {"queue_position": 1, "created_at": NOW + TICK},
+                id="queued-time",
+            ),
+        ],
+    )
+    def test_breaks_a_priority_tie_by_the_queue_order(
+        self,
+        db_session: Session,
+        printer: Printer,
+        artifact: File,
+        earlier: dict[str, object],
+        later: dict[str, object],
+    ) -> None:
+        build_print_job(db_session, artifact, printer=printer, **later)
+        first = build_print_job(db_session, artifact, printer=printer, **earlier)
+
+        row = _row(fleet.fleet_summary(db_session, {printer.id}), printer)
+
+        assert row["next_job_id"] == first.id
+
+    def test_names_the_job_whose_file_the_printer_reports(
+        self, db_session: Session, artifact: File
+    ) -> None:
+        printer = build_printer(db_session, status=PrinterStatus.PRINTING)
+        reported = build_print_job(
+            db_session,
+            artifact,
+            printer=printer,
+            state=PrintJobState.PRINTING,
+            remote_filename="reported.gcode",
+            updated_at=NOW,
+            progress=0.2,
+        )
+        build_print_job(
+            db_session,
+            artifact,
+            printer=printer,
+            state=PrintJobState.PRINTING,
+            remote_filename="newer.gcode",
+            updated_at=NOW + TICK,
+        )
+
+        row = _reported_row(db_session, printer, filename="reported.gcode")
+
+        assert (row["current_job_id"], row["progress"]) == (reported.id, 0.2)
+
+    def test_withholds_another_jobs_progress_from_an_unknown_file(
+        self, db_session: Session, artifact: File
+    ) -> None:
+        printer = build_printer(db_session, status=PrinterStatus.PRINTING)
+        build_print_job(
+            db_session,
+            artifact,
+            printer=printer,
+            state=PrintJobState.PRINTING,
+            remote_filename="ours.gcode",
+            progress=0.7,
+        )
+
+        row = _reported_row(db_session, printer, filename="theirs.gcode")
+
+        assert (row["current_job_name"], row["progress"]) == ("theirs.gcode", None)
+
+    @pytest.mark.parametrize(
+        ("progress", "minutes", "expected"),
+        [
+            pytest.param(0, 0, (0.0, 0), id="lower-limit"),
+            pytest.param(1, 90.0, (1.0, 90), id="upper-limit"),
+            pytest.param(1.01, -1, (None, None), id="out-of-range"),
+            pytest.param(True, 1.5, (None, None), id="not-a-whole-reading"),
+            pytest.param(None, None, (None, None), id="missing"),
+        ],
+    )
+    def test_reports_only_plausible_live_readings(
+        self,
+        db_session: Session,
+        progress: object,
+        minutes: object,
+        expected: tuple[float | None, int | None],
+    ) -> None:
+        printer = build_printer(db_session, status=PrinterStatus.PAUSED)
+
+        row = _reported_row(
+            db_session, printer, progress=progress, remaining_minutes=minutes
+        )
+
+        assert (row["progress"], row["remaining_minutes"]) == expected
+
+    def test_ignores_the_reported_file_of_an_idle_printer(
+        self, db_session: Session, printer: Printer
+    ) -> None:
+        row = _reported_row(db_session, printer, progress=0.5, remaining_minutes=4)
+
+        assert (
+            row["current_job_name"],
+            row["progress"],
+            row["remaining_minutes"],
+        ) == (None, None, None)
+
+    @pytest.mark.parametrize(
+        ("status", "synced", "nozzle"),
+        [
+            pytest.param(PrinterStatus.READY, True, 0.6, id="provider-is-current"),
+            pytest.param(PrinterStatus.READY, False, 0.4, id="sync-is-off"),
+            pytest.param(PrinterStatus.OFFLINE, True, 0.4, id="printer-is-offline"),
+        ],
+    )
+    def test_prefers_the_nozzle_the_provider_currently_reports(
+        self,
+        db_session: Session,
+        status: PrinterStatus,
+        synced: bool,
+        nozzle: float,
+    ) -> None:
+        printer = build_printer(
+            db_session, status=status, provider_material_sync_enabled=synced
+        )
+        build_printer_tool(db_session, printer, nozzle_diameter_mm=0.4)
+        build_printer_tool(
+            db_session,
+            printer,
+            nozzle_diameter_mm=0.6,
+            source=MaterialSource.BAMBU_AMS,
+        )
+
+        row = _row(fleet.fleet_summary(db_session, {printer.id}), printer)
+
+        assert row["nozzle_diameter_mm"] == nozzle
+
+    def test_keeps_each_printers_materials_on_its_own_card(
+        self, db_session: Session, printer: Printer
+    ) -> None:
+        other = build_printer(db_session, name="Other")
+        build_material_slot(db_session, other, slot_key="right", color_hex="#112233")
+        build_printer_tool(db_session, other, nozzle_diameter_mm=0.8)
+        build_material_slot(db_session, printer, slot_key="left", material_type=None)
+
+        summary = fleet.fleet_summary(db_session, {printer.id, other.id})
+
+        assert [
+            (row["loaded_slots"], row["nozzle_diameter_mm"])
+            for row in (_row(summary, printer), _row(summary, other))
+        ] == [(["left"], None), (["right · PLA · #112233"], 0.8)]
 
 
 @pytest.mark.usefixtures("no_planner_statistics")
