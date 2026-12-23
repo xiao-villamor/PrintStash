@@ -1,9 +1,9 @@
 import { isDeepStrictEqual } from "node:util";
 import type { Journey } from "./journey.ts";
+import { parentOf } from "./names.ts";
 import { doneBy, type Bare, type Offer, type Step } from "./offers.ts";
 
 const TABS = new Set<Step["act"]>(["open-tab", "switch-tab"]);
-const parentOf = (path: string) => path.slice(0, Math.max(path.lastIndexOf("/"), 0));
 
 function adapted(offer: Step, wanted: Step): Step | null {
   if (offer.act === "colleague" && wanted.act === "colleague") {

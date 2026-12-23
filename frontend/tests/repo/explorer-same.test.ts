@@ -68,6 +68,17 @@ describe("failureOf", () => {
       one: page("total at /?c=tools", "1", "2"),
       other: page("total at /", "4", "7"),
     },
+    ...[
+      ["timed out after 31.2 s", "timed out after 30.7 s"],
+      ["HTTP request 3 of 7 failed", "HTTP request 4 of 9 failed"],
+      ["the G-code 3 is broken", "the G-code 4 is broken"],
+      ["left over (12)", "left over (14)"],
+      ["500 files are missing", "404 files are missing"],
+    ].map(([one, other]) => ({
+      name: `another amount in ${one}`,
+      one: seen("work-failed", "render", "completed", one, reload),
+      other: seen("work-failed", "render", "completed", other, reload),
+    })),
     {
       name: "another number of entries",
       one: page("cards at /", "a, b", "a"),
@@ -316,6 +327,22 @@ describe("failureOf", () => {
       one: seen("missing", "file a.gcode of a", "#", "no such file", withFile),
       other: seen("missing", "file a.gcode of b", "#", "no such file", withFile),
     },
+    ...[
+      ["Request failed: HTTP 500", "Request failed: HTTP 404"],
+      ["HTTP/1.1 502 Bad Gateway", "HTTP/1.1 503 Bad Gateway"],
+      ["the server responded (500)", "the server responded (404)"],
+      ["status code: 500", "status code: 404"],
+      ["exited with code 1", "exited with code 139"],
+      ["exit status 1", "exit status 2"],
+      ["exited with 1", "exited with 2"],
+      ["returned code -9", "returned code -11"],
+      ["died with signal 9", "died with signal 11"],
+      ["[Errno 28] failed", "[Errno 13] failed"],
+    ].map(([one, other]) => ({
+      name: `${other} instead of ${one}`,
+      one: seen("work-failed", "render", "completed", one, reload),
+      other: seen("work-failed", "render", "completed", other, reload),
+    })),
     {
       name: "another answer of the API",
       one: seen("api-error", "public API", "an answer", "/api/v1/models answered 404"),

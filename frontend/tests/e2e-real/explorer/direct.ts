@@ -1,3 +1,4 @@
+import { parentOf } from "./names.ts";
 import type { Bare, Step } from "./offers.ts";
 import { isChange, thingOf, wordsOf } from "./same.ts";
 
@@ -25,7 +26,7 @@ function spotOf(step: Step, before: Step[]): Spot | null {
     case "open-model":
       return inside(homeOf(step.model, [...before, step]));
     case "create-collection":
-      return inside(step.collection.slice(0, Math.max(step.collection.lastIndexOf("/"), 0)));
+      return inside(parentOf(step.collection));
     case "rename-collection":
       return inside(step.collection);
     case "upload":

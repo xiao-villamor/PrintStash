@@ -1,4 +1,5 @@
 import type { StartState } from "./colleague.ts";
+import { parentOf } from "./names.ts";
 import {
   destinationOf,
   LOOKS,
@@ -17,8 +18,6 @@ const TRIED_BEFORE = 0.1;
 const NEW_ACT = 3;
 const ROAD = 0.12;
 const CHANGED = 0.4;
-const parentOf = (path: string) =>
-  path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : null;
 const nameOf = (place: Place): string =>
   JSON.stringify(
     place.page === "library"
@@ -43,10 +42,10 @@ function changedBy(step: Step, { world }: Pick<Situation, "world">): Place[] {
     case "colleague":
       return changedBy(step.step, { world });
     case "create-collection":
-      return [library(parentOf(step.collection))];
+      return [library(parentOf(step.collection) || null)];
     case "rename-collection":
       return [
-        library(parentOf(step.collection)),
+        library(parentOf(step.collection) || null),
         ...world.models
           .filter(({ collection }) => collection === step.collection)
           .map(({ name }): Place => ({ page: "model", model: name })),

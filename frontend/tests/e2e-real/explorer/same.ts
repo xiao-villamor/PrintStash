@@ -1,6 +1,7 @@
 import { KINDS } from "../observer/judge.ts";
 import { overtakingOf } from "./colleague.ts";
 import type { Finding } from "./journey.ts";
+import { escaped, leaf, parentOf } from "./names.ts";
 import { doneBy, intentOf, outcomeOf, type Step } from "./offers.ts";
 
 const PLAIN = new Set(["type", "sort", "c", "cid"]);
@@ -19,10 +20,10 @@ const COUNTS = new Set(["total", "revisions"]);
 const BLANK = new Set(["", "none", "nothing"]);
 const PART = /^(\S+) (.*?): (.*) → (.*)$/;
 const THING = /^(Model|collection|file) (?!sent to)(?:(.*?\.\w+) of )?(.*)$/;
-const AMOUNT = /(?<!\d|\bstatus(?: of| code)?["':=\s]*|\banswered |\berrors?(?: #?|\/))\d+/gi;
+const AMOUNT =
+  /(?<!\d|\b(?:HTTP(?:\/[\d.]+)?|status(?: of)?|(?<!G-)code|exit(?:ed)?(?: with)?|signal|errno)["':=\s]*-?|\banswered |\berrors?(?: #?|\/)|\((?=[45]\d\d\)))\d+/gi;
 const UNTOUCHED = "nothing that was changed";
 
-const leaf = (path: string) => path.slice(path.lastIndexOf("/") + 1);
 const hadNoEffect = (step: Step) =>
   step.trouble === "request-lost" || outcomeOf(step) === "refused";
 
@@ -75,8 +76,6 @@ function roleOf(name: string, steps: Step[]): string {
   return wordsOf(steps.filter(isChange)).includes(name) ? "something changed before" : UNTOUCHED;
 }
 
-const escaped = (text: string) => text.replaceAll(/[.*+?^${}()|[\]\\/]/g, String.raw`\$&`);
-
 function withRoles(text: string, steps: Step[]): string {
   const known = wordsOf(steps).filter((word) => roleOf(word, steps) !== UNTOUCHED);
   if (!known.length) return blank(text);
@@ -107,7 +106,7 @@ function originOf(thing: string, before: Step[]): Origin {
     const done = doneBy(step);
     if (done.act === "rename" && done.to === name) name = done.model;
     if (done.act === "rename-collection") {
-      const target = [...done.collection.split("/").slice(0, -1), done.to].join("/");
+      const target = [parentOf(done.collection), done.to].filter(Boolean).join("/");
       if (name === target || name.startsWith(`${target}/`))
         name = done.collection + name.slice(target.length);
     }
