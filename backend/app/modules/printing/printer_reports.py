@@ -31,7 +31,9 @@ _STATE_MAP: Dict[str, PrinterStatus] = {
     "paused": PrinterStatus.PAUSED,
     "complete": PrinterStatus.READY,
     "cancelled": PrinterStatus.READY,
+    "cancelling": PrinterStatus.PRINTING,
     "error": PrinterStatus.ERROR,
+    "attention": PrinterStatus.ERROR,
     "shutdown": PrinterStatus.OFFLINE,
     "running": PrinterStatus.PRINTING,
     "idle": PrinterStatus.READY,
@@ -50,7 +52,9 @@ _WEBHOOK_STATE_MAP: Dict[str, PrinterStatus] = {
 NO_ACTIVE_JOB_STATES = frozenset({"idle", "ready", "standby"})
 
 
-TERMINAL_REPORT_STATES = frozenset({"complete", "cancelled", "error", "failed"})
+TERMINAL_REPORT_STATES = frozenset(
+    {"complete", "cancelled", "cancelling", "error", "failed"}
+)
 
 
 def derive_printer_status(

@@ -481,16 +481,32 @@ class TestNormalizeStatus:
             ("COMPLETE", "complete"),
             ("STOPPED", "cancelled"),
             ("CANCELLED", "cancelled"),
-            ("ERROR", "error"),
-            ("ATTENTION", "error"),
+            ("ERROR", "attention"),
+            ("ATTENTION", "attention"),
         ],
     )
     def test_translates_every_prusalink_state(self, raw: str, normalized: str) -> None:
         status = PrusaLinkClient._normalize_status({"printer": {"state": raw}}, {})
 
-        # `ATTENTION` is the filament-runout state; treating it as anything but
-        # an error would leave the job apparently printing with no filament.
         assert status["print_stats"]["state"] == normalized
+
+    @pytest.mark.parametrize(
+        ("raw", "normalized"),
+        [
+            ("PRINTING", "printing"),
+            ("PAUSED", "paused"),
+            ("ATTENTION", "paused"),
+            ("ERROR", "attention"),
+        ],
+    )
+    def test_translates_the_state_of_a_job(self, raw: str, normalized: str) -> None:
+        """A job in attention waits for a person, and Prusa's firmware calls it paused."""
+        status = PrusaLinkClient._normalize_status(
+            {"printer": {"state": raw}}, {**PRINTING_JOB, "state": raw}
+        )
+
+        assert status["print_stats"]["state"] == normalized
+        assert status["print_stats"]["filename"] == "cube.gcode"
 
     @pytest.mark.parametrize(
         ("job_id", "run_id"),

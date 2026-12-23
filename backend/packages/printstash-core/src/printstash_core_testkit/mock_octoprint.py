@@ -29,16 +29,11 @@ from starlette.datastructures import UploadFile
 from .print_sim import PrintSim
 
 # print_stats.state -> OctoPrint state flags, mirrors OctoPrintClient._normalize_status.
-# ponytail: real OctoPrint's "cancelling" flag is transient (clears once the
-# cancel finishes); this fake holds it True until the next print starts so a
-# 2s poll reliably observes it. Real-world implication: PrinterHub relies on
-# catching that transient window, so a slow poll against a real OctoPrint
-# instance can miss a cancel entirely — worth a follow-up if that's observed.
 _ACTIVE_FLAGS = {
-    "printing": {"printing": True},
-    "paused": {"paused": True},
-    "cancelled": {"cancelling": True},
-    "error": {"error": True, "closedOrError": True},
+    "printing": {"printing": True, "ready": False},
+    "paused": {"paused": True, "ready": False},
+    "cancelled": {"printing": True, "cancelling": True, "ready": False},
+    "error": {"error": True, "closedOrError": True, "ready": False},
 }
 
 
@@ -48,7 +43,13 @@ def create_app(
     total_seconds: float = 600.0,
     print_seconds: float = 5.0,
     api_key: Optional[str] = None,
+    cancel_seconds: float = 4.0,
 ) -> tuple[FastAPI, PrintSim]:
+    """Build the service and the print it simulates.
+
+    OctoPrint counts a cancel as printing until it finishes
+    (``MachineCom.PRINTING_STATES``), which takes ``cancel_seconds`` here.
+    """
     sim = PrintSim(
         total_mm=total_mm, total_seconds=total_seconds, print_seconds=print_seconds
     )
@@ -62,6 +63,27 @@ def create_app(
         }
     ]
     app = FastAPI()
+    cancel_began: list[float] = []
+
+    def _settle() -> None:
+        """Latch a completed print, and end a cancel that has taken its time."""
+        sim.progress()
+        if sim.state != "cancelled":
+            cancel_began.clear()
+        elif not cancel_began:
+            cancel_began.append(time.monotonic())
+        elif time.monotonic() - cancel_began[0] >= cancel_seconds:
+            cancel_began.clear()
+            sim.state = "standby"
+
+    def _require_ready() -> None:
+        """OctoPrint 1.10.3 selects no file while it has a print (``is_ready``)."""
+        _settle()
+        if sim.is_active() or sim.state in ("cancelled", "error"):
+            raise HTTPException(
+                status_code=409,
+                detail="Printer is already printing, cannot select a new file",
+            )
 
     def _check_key(x_api_key: Optional[str]) -> None:
         if api_key and x_api_key != api_key:
@@ -75,7 +97,7 @@ def create_app(
     @app.get("/api/printer")
     async def printer(x_api_key: Optional[str] = Header(None)) -> dict:
         _check_key(x_api_key)
-        sim.progress()  # latch completion so flags reflect the current instant
+        _settle()
         flags = {
             "operational": True,
             "printing": False,
@@ -179,6 +201,7 @@ def create_app(
         should_print = str(form.get("print", "")).lower() in ("true", "1", "yes")
         should_select = str(form.get("select", "")).lower() in ("true", "1", "yes")
         if should_print:
+            _require_ready()
             sim.start(path)
         return JSONResponse(
             {"done": True, "files": {"local": {"name": name, "path": path}}},
@@ -199,8 +222,10 @@ def create_app(
     ) -> Response:
         _check_key(x_api_key)
         body = await request.json()
-        if body.get("command") == "select" and body.get("print"):
-            sim.start(path)
+        if body.get("command") == "select":
+            _require_ready()
+            if body.get("print"):
+                sim.start(path)
         return Response(status_code=204)
 
     return app, sim

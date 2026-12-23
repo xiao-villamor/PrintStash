@@ -75,11 +75,23 @@ def _full_report(info=1):
 class TestStart:
     @pytest.mark.asyncio
     @pytest.mark.parametrize("filename", ["cube.gcode", "cube.3mf"])
-    @pytest.mark.parametrize("state", ["RUNNING", "SLICING"])
-    async def test_busy_report_refuses_start_in_the_same_session(self, filename, state):
+    @pytest.mark.parametrize(
+        ("state", "code"),
+        [
+            ("RUNNING", "printer_busy"),
+            ("SLICING", "printer_busy"),
+            ("PREPARE", "printer_busy"),
+            ("PAUSE", "printer_busy"),
+            ("INIT", "printer_not_ready"),
+            ("", "printer_not_ready"),
+        ],
+    )
+    async def test_busy_report_refuses_start_in_the_same_session(
+        self, filename, state, code
+    ):
         wire = StartSession(state)
         client = make_client(mqtt_client_factory=lambda: wire)
-        with pytest.raises(ProviderError, match="printer_not_ready"):
+        with pytest.raises(ProviderError, match=code):
             if filename.endswith(".3mf"):
                 await client.start_project(filename, 2, "1742")
             else:
