@@ -17,7 +17,6 @@ from fastapi import (
     Request,
     Response,
     WebSocket,
-    WebSocketDisconnect,
 )
 from printstash_core.printers import (
     Capability,
@@ -35,7 +34,7 @@ from sqlmodel import Session, col, select
 from app.api.command_actor import CommandActor, command_session, require_command_user
 from app.api.command_execution import run_command
 from app.api.edit_preconditions import edit_precondition
-from app.api.live_access import SocketAccess
+from app.api.live_access import SocketAccess, until_disconnect
 from app.bootstrap.dependencies import get_hub, get_hub_from_ws
 from app.core.errors import OperationError
 from app.core.http import get_or_404
@@ -1690,6 +1689,9 @@ async def printer_ws(
         {"type": "snapshot", "printer_id": <id>, "data": {...full snapshot...}}
         {"type": "update",   "printer_id": <id>, "data": {...changed objects...}}
         {"type": "offline",  "printer_id": <id>}
+        {"type": "alive",    "printer_id": <id>}
+
+    A printer can be quiet for hours. ``alive`` tells that from a dead link.
     """
     identity = await _printer_ws_identity(websocket, printer_id)
     confirmed_at = time.monotonic()
@@ -1707,18 +1709,9 @@ async def printer_ws(
     )
     try:
         await hub.attach(printer_id, access.send)
-        await access.serve(_until_disconnect(websocket))
+        await access.serve(until_disconnect(websocket, access, printer_id))
     finally:
         await hub.detach(printer_id, access.send)
-
-
-async def _until_disconnect(websocket: WebSocket) -> None:
-    """Discard client messages; only the disconnect matters."""
-    try:
-        while True:
-            await websocket.receive_text()
-    except WebSocketDisconnect:
-        pass
 
 
 async def _printer_ws_identity(

@@ -35,7 +35,7 @@ import { usePrinterFileInventory } from "./printer-page/use-printer-file-invento
 import { usePrinterFileStart } from "./printer-page/use-printer-file-start";
 import { usePrinterMachine } from "./printer-page/use-printer-machine";
 import { usePrinterTabs } from "./printer-page/use-printer-tabs";
-import { usePrinterTelemetry } from "./printer-page/use-printer-telemetry";
+import { unknownStateReason, usePrinterTelemetry } from "./printer-page/use-printer-telemetry";
 import { usePrinterWork } from "./printer-page/use-printer-work";
 import "./printer-detail-content.css";
 import "./printer-detail.css";
@@ -87,8 +87,6 @@ function PrinterDetailView({ printerId, initialPrinter }: PrinterDetailProps) {
   const connection = usePrinterConnection(printerId, resources, telemetry);
   const commands = usePrinterCommands({
     printerId,
-    printer,
-    live: telemetry.live,
     auth,
     beginRequest: connection.beginRequest,
   });
@@ -96,15 +94,28 @@ function PrinterDetailView({ printerId, initialPrinter }: PrinterDetailProps) {
   const fileStart = usePrinterFileStart({
     printerId,
     printer,
-    snapshot: telemetry.snapshot,
+    telemetry,
     auth,
     connection,
     onStarted: () => tabs.open("status"),
   });
   const [addJobOpen, setAddJobOpen] = useState(false);
 
+  const stateReason = unknownStateReason(telemetry.state);
+  const confirmations = (
+    <PrinterCommandConfirmations
+      key="confirmations"
+      commands={commands}
+      blockReason={stateReason}
+    />
+  );
   if (!printer)
-    return <PrinterUnavailable printerId={printerId} resources={resources} cameras={cameras} />;
+    return (
+      <>
+        {confirmations}
+        <PrinterUnavailable printerId={printerId} resources={resources} cameras={cameras} />
+      </>
+    );
 
   const { access } = printer;
   return (
@@ -120,8 +131,12 @@ function PrinterDetailView({ printerId, initialPrinter }: PrinterDetailProps) {
         </Suspense>
       )}
       <PrinterFileStartDialog fileStart={fileStart} />
-      <PrinterCommandConfirmations commands={commands} />
-      <PrinterFileDeletionDialog printerName={printer.name} deletion={inventory.deletion} />
+      {confirmations}
+      <PrinterFileDeletionDialog
+        printerName={printer.name}
+        deletion={inventory.deletion}
+        blockReason={stateReason}
+      />
       <div className="w-full space-y-6">
         <PrinterHeading
           printer={printer}
@@ -165,6 +180,7 @@ function PrinterDetailView({ printerId, initialPrinter }: PrinterDetailProps) {
             activeFilename={work.running?.filename}
             authBlockReason={auth.blockReason}
             inventory={inventory}
+            deletionBlockReason={stateReason}
             fileStart={fileStart}
             onOpenJobs={() => tabs.open("jobs")}
           />

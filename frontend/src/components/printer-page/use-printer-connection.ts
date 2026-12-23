@@ -17,6 +17,31 @@ import type { PrinterTelemetry } from "./use-printer-telemetry";
 
 const RECONNECT_MIN_MS = 3_000;
 const RECONNECT_MAX_MS = 30_000;
+const SILENCE_MS = 15_000;
+
+function abandon(socket: WebSocket) {
+  socket.onopen = null;
+  socket.onclose = null;
+  socket.onmessage = null;
+  socket.onerror = null;
+  socket.close();
+}
+
+function watchSilence(onSilence: () => void) {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const stop = () => {
+    if (timer !== null) clearTimeout(timer);
+    timer = null;
+  };
+  return {
+    stop,
+    heard: (type: string) => {
+      if (timer === null && type !== "alive") return;
+      stop();
+      timer = setTimeout(onSilence, SILENCE_MS);
+    },
+  };
+}
 
 /**
  * The printer's live socket, and the lifetime of everything asked of this printer.
@@ -25,6 +50,10 @@ const RECONNECT_MAX_MS = 30_000;
  * drop, the laptop waking up): it retries quickly after a blip and backs off during a long
  * one, while the header says Reconnecting. Only a refusal is final. Malformed frames are
  * ignored.
+ *
+ * A dead link often closes nothing, and its last frame would pass for the present. The
+ * server says `alive` every few seconds, so a silence is a lost socket. So is a browser
+ * that reports it went offline.
  *
  * Some providers repeat the whole print state on every heater tick. A transition rereads the
  * jobs at once; unchanged reports are bounded by the fleet cadence or idle history freshness.
@@ -53,10 +82,18 @@ export function usePrinterConnection(
     let socket: WebSocket | null = null;
     let controller: AbortController | null = null;
     let reconnect: ReturnType<typeof setTimeout> | null = null;
+    const silence = watchSilence(lose);
     let opened = false;
     let failures = 0;
     let latest: PrinterSnapshot = {};
     let lastJobRead = 0;
+
+    function release() {
+      silence.stop();
+      const previous = socket;
+      socket = null;
+      if (previous) abandon(previous);
+    }
 
     function retire() {
       generation += 1;
@@ -67,15 +104,7 @@ export function usePrinterConnection(
       controller = null;
       if (reconnect !== null) clearTimeout(reconnect);
       reconnect = null;
-      const previous = socket;
-      socket = null;
-      if (previous) {
-        previous.onopen = null;
-        previous.onclose = null;
-        previous.onmessage = null;
-        previous.onerror = null;
-        previous.close();
-      }
+      release();
     }
 
     function scheduleReconnect() {
@@ -87,9 +116,16 @@ export function usePrinterConnection(
       }, delay);
     }
 
-    function disconnect(state: "waiting" | "offline") {
+    function disconnect(state: "lost" | "offline") {
       latest = {};
       disconnectTelemetry(state);
+    }
+
+    function lose() {
+      if (!socket) return;
+      release();
+      disconnect("lost");
+      scheduleReconnect();
     }
 
     async function connect() {
@@ -114,20 +150,14 @@ export function usePrinterConnection(
           opened = true;
         };
         ws.onclose = () => {
-          if (!current()) return;
-          socket = null;
-          ws.onopen = null;
-          ws.onclose = null;
-          ws.onmessage = null;
-          ws.onerror = null;
-          disconnect("waiting");
-          scheduleReconnect();
+          if (current()) lose();
         };
         ws.onerror = () => {};
         ws.onmessage = (ev) => {
           if (!current()) return;
           try {
             const msg = JSON.parse(ev.data);
+            silence.heard(msg.type);
             if (msg.type === "offline") {
               disconnect("offline");
               return;
@@ -163,7 +193,7 @@ export function usePrinterConnection(
           );
           return;
         }
-        disconnect("waiting");
+        disconnect("lost");
         scheduleReconnect();
       }
     }
@@ -172,15 +202,18 @@ export function usePrinterConnection(
     void connect();
     const stopAuth = onAuthChange(() => {
       retire();
-      disconnect("waiting");
+      disconnect("lost");
       forgetHeaters();
       setError(null);
       if (isLoggedIn()) void connect();
     });
+    window.addEventListener("offline", lose);
     return () => {
       disposed = true;
+      window.removeEventListener("offline", lose);
       stopAuth();
       retire();
+      disconnect("lost");
     };
   }, [accessDenied, printerId, loadJobs, refreshAll, report, disconnectTelemetry, forgetHeaters]);
 

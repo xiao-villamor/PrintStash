@@ -15,6 +15,7 @@ from fastapi.testclient import TestClient
 from sqlmodel import Session
 from starlette.websockets import WebSocketDisconnect
 
+from app.api import live_access
 from tests.factories import build_printer
 
 
@@ -76,6 +77,27 @@ class TestPrinterWebSocketAuth:
                 headers={"Authorization": "Bearer not-a-real-token"},
             ):
                 pass
+
+
+class TestPrinterWebSocketLife:
+    def test_says_it_is_alive_while_the_printer_is_quiet(
+        self,
+        client: TestClient,
+        auth_headers: dict[str, str],
+        db_session: Session,
+        monkeypatch: pytest.MonkeyPatch,
+    ):
+        monkeypatch.setattr(live_access, "ALIVE_SECONDS", 0.05)
+        printer = build_printer(
+            db_session, name="Quiet", moonraker_url="http://printer.local"
+        )
+
+        with client.websocket_connect(
+            f"/api/v1/printers/{printer.id}/ws", headers=auth_headers
+        ) as socket:
+            frames = [socket.receive_json() for _ in range(2)]
+
+        assert frames == [{"type": "alive", "printer_id": printer.id}] * 2
 
 
 class TestWsTicket:

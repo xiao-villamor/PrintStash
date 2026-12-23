@@ -28,6 +28,7 @@ logger = get_logger(__name__)
 
 RECHECK_SECONDS = 2.0
 MAX_AGE_SECONDS = 5.0
+ALIVE_SECONDS = 5.0
 
 ACCESS_WITHDRAWN = 1008
 ACCESS_UNVERIFIABLE = 1011
@@ -148,3 +149,18 @@ class SocketAccess:
             await self._websocket.close(code=code)
         except WebSocketDisconnect:
             logger.debug("client left before its connection was closed")
+
+
+async def until_disconnect(
+    websocket: WebSocket, access: SocketAccess, printer_id: int
+) -> None:
+    """Discard what a printer's watcher sends, and tell it that the connection lives."""
+    try:
+        while True:
+            try:
+                async with asyncio.timeout(ALIVE_SECONDS):
+                    await websocket.receive_text()
+            except TimeoutError:
+                await access.send({"type": "alive", "printer_id": printer_id})
+    except WebSocketDisconnect, SocketAccessEndedError:
+        return

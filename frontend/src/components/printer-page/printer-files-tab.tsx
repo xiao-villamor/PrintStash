@@ -25,6 +25,7 @@ export function PrinterFilesTab({
   activeFilename,
   authBlockReason,
   inventory: { sync, syncing, deletion },
+  deletionBlockReason,
   fileStart,
   onOpenJobs,
 }: {
@@ -33,6 +34,7 @@ export function PrinterFilesTab({
   activeFilename: string | undefined;
   authBlockReason: string | null;
   inventory: PrinterFileInventory;
+  deletionBlockReason: string | null;
   fileStart: PrinterFileStart;
   onOpenJobs: () => void;
 }) {
@@ -45,6 +47,7 @@ export function PrinterFilesTab({
       activeFilename={activeFilename}
       authBlockReason={authBlockReason}
       startBlockReason={fileStart.blockReason}
+      deletionBlockReason={deletionBlockReason}
       startingId={fileStart.startingId}
       deletingId={deletion.deletingId}
       syncing={syncing}

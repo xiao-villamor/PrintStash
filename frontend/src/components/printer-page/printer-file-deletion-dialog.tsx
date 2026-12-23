@@ -6,9 +6,11 @@ import type { PrinterFileInventory } from "./use-printer-file-inventory";
 export function PrinterFileDeletionDialog({
   printerName,
   deletion: { target, deletingId, dismiss, confirm },
+  blockReason,
 }: {
   printerName: string;
   deletion: PrinterFileInventory["deletion"];
+  blockReason: string | null;
 }) {
   return (
     <ConfirmModal
@@ -16,6 +18,7 @@ export function PrinterFileDeletionDialog({
       onClose={dismiss}
       onConfirm={confirm}
       busy={deletingId !== null}
+      confirmDisabled={blockReason !== null}
       title={uiText("Delete printer file?")}
       description={
         target
@@ -25,6 +28,8 @@ export function PrinterFileDeletionDialog({
             })
           : uiText("This file will be deleted from the printer.")
       }
-    />
+    >
+      {blockReason && <p className="text-sm text-warning">{blockReason}</p>}
+    </ConfirmModal>
   );
 }

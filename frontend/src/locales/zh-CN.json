@@ -6538,6 +6538,8 @@
   "{value1} preheat command sent": "已发送 {value1} 预热命令",
   "Cooldown command sent": "已发送降温命令",
   "Emergency stop command sent": "已发送紧急停止命令",
+  "Emergency stop not confirmed. The printer may still be running.": "紧急停止未得到确认。打印机可能仍在运行。",
+  "No answer arrived in time.": "未能及时收到响应。",
   "Target command sent for {value1} °C": "已发送 {value1} °C 目标温度命令",
   "Home {value1} command sent": "已发送 {value1} 回零命令",
   "Home all command sent": "已发送各轴回零命令",

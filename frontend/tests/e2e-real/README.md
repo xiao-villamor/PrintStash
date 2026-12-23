@@ -70,7 +70,8 @@ does when the printer keeps none.
 `withdrawn-revision.spec.ts` withdraws or replaces a Revision that another page
 has selected. `queue-material.spec.ts` runs three plates with material short for
 one. `late-reports.spec.ts` delays, repeats and swaps status reports, and cuts the
-printer's power. They compare the page and the API with the exact commands and
+printer's power. `emergency-stop.spec.ts` cuts the page off from the printer, then from the
+server, and confirms an emergency stop that has to say it was not sent. They compare the page and the API with the exact commands and
 bytes that the emulator received.
 
 ### Journeys of the PR gate

@@ -2,30 +2,20 @@ import { useRef, useState } from "react";
 
 import type { CommandResult } from "@/components/printer-bed-surface";
 import type { PREHEAT_PRESETS, PrinterCommandPanel } from "@/features/printers/controls";
-import {
-  cancelPrinter,
-  emergencyStopPrinter,
-  pausePrinter,
-  resumePrinter,
-  setPrinterTemperature,
-} from "@/lib/api";
+import { cancelPrinter, pausePrinter, resumePrinter, setPrinterTemperature } from "@/lib/api";
 import { parseApiError } from "@/lib/errors";
 import { uiMessage } from "@/lib/locale";
 import type { UseRequireAuthReturn } from "@/lib/use-require-auth";
-import type { PrinterRead } from "@/types";
 import {
   displayCommandReceipts,
   type CommandOutcome,
   type CommandOutcomes,
   type CommandSuccess,
 } from "./command-receipts";
+import { useEmergencyStop } from "./use-emergency-stop";
 import type { PrinterConnection } from "./use-printer-connection";
 
 type CommandKey = keyof CommandOutcomes;
-
-function canStop(printer: PrinterRead | null) {
-  return Boolean(printer?.access.can_control && printer.capabilities.can_send_gcode);
-}
 
 async function setBothHeaters(
   printerId: number,
@@ -46,24 +36,18 @@ async function setBothHeaters(
  */
 export function usePrinterCommands({
   printerId,
-  printer,
-  live,
   auth,
   beginRequest,
 }: {
   printerId: number;
-  printer: PrinterRead | null;
-  live: boolean;
   auth: UseRequireAuthReturn;
   beginRequest: PrinterConnection["beginRequest"];
 }) {
   const [pending, setPending] = useState<PrinterCommandPanel | null>(null);
   const [outcomes, setOutcomes] = useState<CommandOutcomes>({});
-  const [stopping, setStopping] = useState(false);
-  const [confirmingStop, setConfirmingStop] = useState(false);
   const [confirmingCancel, setConfirmingCancel] = useState(false);
   const commandPending = useRef<symbol | null>(null);
-  const stopPending = useRef<symbol | null>(null);
+  const emergency = useEmergencyStop(printerId, auth);
 
   function settle(key: CommandKey, outcome: CommandOutcome | undefined) {
     setOutcomes((previous) => ({ ...previous, [key]: outcome }));
@@ -79,7 +63,7 @@ export function usePrinterCommands({
       auth.showAuthRequiredToast();
       return;
     }
-    if (commandPending.current || stopPending.current) return;
+    if (commandPending.current || emergency.inFlight()) return;
     const operation = Symbol(key);
     commandPending.current = operation;
     const request = beginRequest();
@@ -113,38 +97,9 @@ export function usePrinterCommands({
     setConfirmingCancel(false);
   }
 
-  async function confirmStop() {
-    if (stopPending.current) return;
-    if (!auth.isAuthenticated || !live || !canStop(printer)) {
-      setConfirmingStop(false);
-      return;
-    }
-    const operation = Symbol("emergency stop");
-    stopPending.current = operation;
-    const request = beginRequest();
-    setStopping(true);
-    settle("emergency", undefined);
-    try {
-      await emergencyStopPrinter(printerId);
-      if (request.isCurrent())
-        settle("emergency", {
-          kind: "success",
-          message: uiMessage("Emergency stop command sent"),
-        });
-    } catch (error) {
-      if (request.isCurrent()) settle("emergency", { kind: "error", error: parseApiError(error) });
-    } finally {
-      if (stopPending.current === operation) {
-        stopPending.current = null;
-        setStopping(false);
-        setConfirmingStop(false);
-      }
-    }
-  }
-
   return {
     pending,
-    busy: pending !== null || stopping,
+    busy: pending !== null || emergency.sending,
     receipts: displayCommandReceipts(outcomes),
     run,
     pause: () => run("job", () => pausePrinter(printerId), uiMessage("Pause command sent")),
@@ -177,18 +132,7 @@ export function usePrinterCommands({
       dismiss: () => setConfirmingCancel(false),
       confirm: confirmCancel,
     },
-    emergency: {
-      open: confirmingStop,
-      sending: stopping,
-      ask: () => {
-        if (auth.isAuthenticated) setConfirmingStop(true);
-        else auth.showAuthRequiredToast();
-      },
-      dismiss: () => {
-        if (!stopping) setConfirmingStop(false);
-      },
-      confirm: confirmStop,
-    },
+    emergency,
   };
 }
 

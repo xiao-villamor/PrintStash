@@ -18,4 +18,8 @@ One lost channel closes the whole connection. A frame already handed to a socket
 
 An unanswered check also closes the connection, with code 1011 instead of 1008. A database that is being restored cannot vouch for anyone.
 
+## Say that a quiet connection is alive
+
+A dead link closes nothing at the browser, and a page that goes on showing its last frame offers controls for a state that may be long gone. A printer can be quiet for hours, so silence alone proves nothing. The printer socket therefore sends `alive` every five seconds, and the page takes fifteen seconds of silence for a lost connection. The events socket carries no state to act on and has polling as its recovery, so it sends none.
+
 [Connection tests](../../backend/tests/integration/api/test_live_access.py) cover each revocation and its timing. A [process test](../../backend/tests/e2e/test_live_access.py) commits the revocation outside the process that holds the socket.

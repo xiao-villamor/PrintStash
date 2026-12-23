@@ -5,7 +5,8 @@ import { emptyHeaterHistory, observeHeaters } from "@/features/printers/telemetr
 import { uiText } from "@/lib/locale";
 import type { PrinterRead, PrinterSnapshot } from "@/types";
 
-export type TelemetryState = "waiting" | "live" | "offline";
+/** `waiting` has heard nothing yet. `lost` knew the state, and does not any more. */
+export type TelemetryState = "waiting" | "live" | "lost" | "offline";
 
 interface TelemetryFrame {
   snapshot: PrinterSnapshot;
@@ -35,10 +36,10 @@ export function usePrinterTelemetry(printer: PrinterRead | null) {
     );
   }, []);
 
-  const disconnect = useCallback((next: "waiting" | "offline") => {
+  const disconnect = useCallback((next: "lost" | "offline") => {
     connection.current += 1;
     setSnapshot({});
-    setState(next);
+    setState((previous) => (next === "lost" && previous === "waiting" ? "waiting" : next));
   }, []);
 
   const forgetHeaters = useCallback(() => setObserved(emptyHeaterHistory), []);
@@ -53,4 +54,19 @@ export function connectionLabel(printer: PrinterRead, telemetry: TelemetryState)
   return telemetry === "offline" || printer.status === "offline"
     ? uiText("Offline")
     : uiText("Reconnecting…");
+}
+
+/** Why nothing that depends on the printer's state may be started, once that state is gone. */
+export function unknownStateReason(telemetry: TelemetryState) {
+  switch (telemetry) {
+    case "lost":
+      return uiText("Waiting for live printer status.");
+    case "offline":
+      return uiText(
+        "Printer is offline. Check its address and connection before sending commands.",
+      );
+    case "waiting":
+    case "live":
+      return null;
+  }
 }
