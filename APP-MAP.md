@@ -57,7 +57,7 @@ Each row starts with the visible action. For Library, Prepare print and the view
 | Setup → create owner, check vault storage | `features/setup/entry.ts` `components/setup-storage-choice.tsx` | `setup.py` | `administration/setup_bootstrap.py` `administration/setup_storage.py` | `identity.py` `administration.py` |
 | Setup → preview style and sample library | `components/preview-appearance.tsx` `lib/queries/settings-config.ts` | `config.py` | `ingestion/samples.py` `administration/config_edits.py` | `administration.py` `library.py` |
 | Setup → sampling interval and retention in Settings | `components/telemetry-sampling.tsx` `components/telemetry-retention-settings.tsx` | `analytics.py` | `analytics/telemetry_sampling.py` `analytics/retention.py` | `administration.py` `analytics.py` |
-| Getting started → import files or connect a source | `features/setup/guide.ts` `components/setup-folder.tsx` | `ingest.py` `external_libraries.py` | `ingestion/ingestion.py` `sources/external_library.py` | `ingestion.py` `sources.py` |
+| Getting started → import files or connect a source | `features/setup/guide.ts` `components/setup-folder.tsx` | `ingest.py` `external_libraries.py` | `ingestion/ingestion.py` `sources/external_library/` | `ingestion.py` `sources.py` |
 | Home → add, arrange and save widgets | `features/workshop-home/home-dashboard.tsx` `features/workshop-home/use-home-editor.ts` | `home.py` | `workshop_home/layout.py` | `home.py` |
 | Settings → Design → choose startup destination (local storage) | `features/workshop-home/entry.ts` `features/workshop-home/startup-setting.tsx` | — | — | — |
 | Task list → inspect, cancel, retry or discard staging | `components/task-list.tsx` `lib/task-center.ts` | `jobs.py` | `work/service.py` `ingestion/staging_leases.py` | `work.py` `ingestion.py` |
@@ -72,7 +72,7 @@ Each row starts with the visible action. For Library, Prepare print and the view
 | Inbox detail → review archive contents, recover staged inputs | `components/archive-review.tsx` `components/staged-input-recovery.tsx` | `inbox.py` | `ingestion/inbox/review.py` `ingestion/archive_plan.py` `ingestion/nested_archives.py` | `ingestion.py` |
 | Library → browse retained archives and download originals | `components/folder-archives.tsx` `features/library/source-archives.ts` | `source_archives.py` | `sources/source_archives.py` | `sources.py` |
 | Settings → Imports, connect source accounts and pair browser | `components/provider-connections-panel.tsx` `components/makerworld-connect-card.tsx` | `provider_connections.py` `config.py` | `ingestion/provider_connections.py` `ingestion/capture_provider_connections.py` | `identity.py` `administration.py` |
-| Settings → Libraries, scan or watch read-only originals | `components/external-libraries-panel.tsx` `components/edit-library-source-modal.tsx` | `external_libraries.py` | `sources/external_library.py` `sources/library_watcher.py` `sources/remote_discovery.py` | `sources.py` |
+| Settings → Libraries, scan or watch read-only originals | `components/external-libraries-panel.tsx` `components/edit-library-source-modal.tsx` | `external_libraries.py` | `sources/external_library/` `sources/library_watcher.py` `sources/remote_discovery.py` | `sources.py` |
 
 ### Browse, organize and find
 
@@ -99,7 +99,7 @@ Each row starts with the visible action. For Library, Prepare print and the view
 | Overview → browse gallery, attribution and sources | `components/model-gallery-drag.tsx` `components/model-detail/source-tab.tsx` `features/library/provenance.ts` | `models.py` | `library/provenance.py` `library/source_covers.py` | `provenance.py` |
 | Files → download, open in slicer or convert a project | `components/model-detail/files-tab.tsx` `components/slicer-open-button.tsx` `components/conversion-review-dialog.tsx` | `files.py` | `storage/artifact_delivery.py` `media/project_conversion.py` | `library.py` `media.py` |
 | Files → preview G-code, layers and plates | `components/gcode-viewer.tsx` `lib/gcode-worker.ts` `components/model-detail/plate-picker.tsx` | `files.py` | `media/toolpath.py` `derivatives/plates.py` `media/bgcode.py` | `library.py` `media.py` |
-| Files → retry failed thumbnails or previews | `components/derivative-status.tsx` `lib/queries/derivative-evidence.ts` | `files.py` | `derivatives/repair.py` `derivatives/producers.py` | `media.py` `work.py` |
+| Files → retry failed thumbnails or previews | `components/derivative-status.tsx` `lib/queries/derivative-evidence.ts` | `files.py` | `derivatives/repair.py` `derivatives/producers/` | `media.py` `work.py` |
 | Documentation → upload and open attachments | `components/document-browser.tsx` `pages/document-detail.tsx` `lib/queries/documents.ts` | `documents.py` | `library/document_uploads.py` `library/document_access.py` | `library.py` |
 | Revisions → add, label and compare versions | `components/model-detail/add-revision-modal.tsx` `components/model-detail/revision-compare.tsx` | `models.py` | `ingestion/ingestion.py` `library/revisions.py` `library/revision_labels.py` | `library.py` |
 | Print settings → inspect extracted slicer profiles | `components/model-detail/project-profile.tsx` `components/slicer-profile-details.tsx` | `files.py` `slicer_profiles.py` | `derivatives/project_profiles.py` `printing/slicer_profiles.py` | `library.py` |

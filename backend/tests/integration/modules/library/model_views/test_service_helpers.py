@@ -28,11 +28,9 @@ from app.db.models import (
 from app.modules.ingestion import importer as imp
 from app.modules.ingestion.ingestion import _collision_safe_path
 from app.modules.printing.moonraker import MoonrakerClient
-from app.modules.sources.external_library import (
-    _collection_path_for,
-    _walk_pinned,
-    is_due,
-)
+from app.modules.sources.external_library import is_due
+from app.modules.sources.external_library.folder_homes import collection_path_for
+from app.modules.sources.external_library.pinned_tree import walk_pinned
 from tests.factories import (
     build_file,
     build_model,
@@ -442,7 +440,7 @@ class TestWalk:
         (tmp_path / "sub").mkdir()
         (tmp_path / "sub" / "d.3mf").write_text("x")  # recurses
 
-        snapshot = _walk_pinned(tmp_path)
+        snapshot = walk_pinned(tmp_path)
         try:
             names = {Path(k).name for k in snapshot.files}
         finally:
@@ -450,7 +448,7 @@ class TestWalk:
         assert names == {"a.stl", "b.STL", "d.3mf"}
 
     def test_empty_dir_yields_nothing(self, tmp_path: Path) -> None:
-        snapshot = _walk_pinned(tmp_path)
+        snapshot = walk_pinned(tmp_path)
         try:
             assert snapshot.files == {}
         finally:
@@ -467,22 +465,20 @@ class TestCollectionPathForMirror:
 
     def test_nested_dirs_become_collection_path(self) -> None:
         lib = self._lib("/nas/lib")
-        out = _collection_path_for(
-            None, lib, Path("/nas/lib/Functional/Brackets/x.stl")
-        )
+        out = collection_path_for(None, lib, Path("/nas/lib/Functional/Brackets/x.stl"))
         assert out == "Functional/Brackets"
 
     def test_root_level_file_has_no_collection(self) -> None:
         lib = self._lib("/nas/lib")
-        assert _collection_path_for(None, lib, Path("/nas/lib/x.stl")) is None
+        assert collection_path_for(None, lib, Path("/nas/lib/x.stl")) is None
 
     def test_file_outside_root_returns_none(self) -> None:
         lib = self._lib("/nas/lib")
-        assert _collection_path_for(None, lib, Path("/elsewhere/x.stl")) is None
+        assert collection_path_for(None, lib, Path("/elsewhere/x.stl")) is None
 
     def test_trailing_slash_on_root_is_tolerated(self) -> None:
         lib = self._lib("/nas/lib/")
-        out = _collection_path_for(None, lib, Path("/nas/lib/Toys/x.stl"))
+        out = collection_path_for(None, lib, Path("/nas/lib/Toys/x.stl"))
         assert out == "Toys"
 
 

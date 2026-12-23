@@ -31,6 +31,7 @@ from app.db.models import (
 )
 from app.db.scopes import live
 from app.modules.sources import external_library
+from app.modules.sources.external_library import mounted_scan, pinned_tree
 from tests._env import use_local_storage
 from tests.factories import build_external_library
 from tests.factories.ops import build_job, build_job_context
@@ -153,14 +154,14 @@ class TestScanLibrary:
         drop_gcode(nas, "good-2.gcode", marker="g3")
         lib = build_external_library(db_session, nas, name="nas")
 
-        real_index = external_library._index_external_file
+        real_index = mounted_scan.index_mounted_file
 
-        def flaky(session, library, source_path, size, mtime, **options):  # type: ignore[no-untyped-def]
-            if source_path.name == "bad.gcode":
+        def flaky(session, library, entry, **options):  # type: ignore[no-untyped-def]
+            if entry.name == "bad.gcode":
                 raise RuntimeError("simulated parse failure")
-            return real_index(session, library, source_path, size, mtime, **options)
+            return real_index(session, library, entry, **options)
 
-        monkeypatch.setattr(external_library, "_index_external_file", flaky)
+        monkeypatch.setattr(mounted_scan, "index_mounted_file", flaky)
 
         summary = external_library.scan_library(lib.id)
 
@@ -170,6 +171,41 @@ class TestScanLibrary:
         assert "bad.gcode" in summary["errors"][0]
         db_session.refresh(lib)
         # A completed-with-failures scan is PARTIAL, not a misleading green OK.
+        assert lib.last_scan_status == ExternalLibraryScanStatus.PARTIAL
+
+    def test_a_folder_corrected_meanwhile_ends_what_the_old_one_adds(
+        self, tmp_path: Path, db_session: Session, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The scan lists a folder and its owner then points the library at another.
+        What was listed is no longer in the library, so it must not enter it."""
+        use_local_storage(tmp_path)
+        enable_feature(db_session)
+        wrong, right = tmp_path / "wrong", tmp_path / "right"
+        for index in range(3):
+            drop_gcode(wrong, f"private-{index}.gcode", marker=f"w{index}")
+        drop_gcode(right, "part.gcode", marker="r")
+        lib = build_external_library(db_session, wrong, name="nas")
+        real_index = mounted_scan.index_mounted_file
+        indexed = []
+
+        def corrected(session, library, entry, **options):  # type: ignore[no-untyped-def]
+            if indexed:
+                library.root_path = str(right)
+                session.add(library)
+                session.commit()
+            indexed.append(entry.name)
+            return real_index(session, library, entry, **options)
+
+        monkeypatch.setattr(mounted_scan, "index_mounted_file", corrected)
+
+        summary = external_library.scan_library(lib.id)
+
+        assert summary["added"] == 1
+        assert len(external_files(db_session)) == 1
+        assert [error.rpartition(": ")[2] for error in summary["errors"]] == [
+            "path_outside_library_root"
+        ] * 2
+        db_session.refresh(lib)
         assert lib.last_scan_status == ExternalLibraryScanStatus.PARTIAL
 
     def test_unexpected_failure_never_strands_scan_running(
@@ -187,7 +223,7 @@ class TestScanLibrary:
         def boom(*_args, **_kwargs):  # the walk fails, outside any per-file boundary
             raise OSError("transport endpoint is not connected")
 
-        monkeypatch.setattr(external_library, "_walk_pinned", boom)
+        monkeypatch.setattr(mounted_scan, "walk_pinned", boom)
 
         summary = external_library.scan_library(lib.id)
 
@@ -214,7 +250,7 @@ class TestScanLibrary:
         second.unlink()
 
         listings = 0
-        scandir = external_library.os.scandir
+        scandir = pinned_tree.os.scandir
 
         def partial_listing(directory):  # type: ignore[no-untyped-def]
             nonlocal listings
@@ -223,7 +259,7 @@ class TestScanLibrary:
                 raise OSError("nested listing failed")
             return scandir(directory)
 
-        monkeypatch.setattr(external_library.os, "scandir", partial_listing)
+        monkeypatch.setattr(pinned_tree.os, "scandir", partial_listing)
         summary = external_library.scan_library(lib.id)
 
         assert summary["aborted"] is True

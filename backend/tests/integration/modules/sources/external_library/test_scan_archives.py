@@ -27,6 +27,7 @@ from app.db.models import (
     SourceArchive,
 )
 from app.modules.sources import external_library
+from app.modules.sources.external_library import remote_scan
 from app.modules.sources.library_source import SourceEntry, SourcePage
 from tests._env import use_local_storage
 from tests.integration.modules.sources.external_library._helpers import (
@@ -362,9 +363,7 @@ def remote(db_session: Session, make_external_library, monkeypatch):
 
     def serve(*pages: SourcePage) -> None:
         source = _Source(*pages)
-        monkeypatch.setattr(
-            external_library, "source_for_library", lambda _library: source
-        )
+        monkeypatch.setattr(remote_scan, "source_for_library", lambda _library: source)
 
     return library, serve
 

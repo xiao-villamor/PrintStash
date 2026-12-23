@@ -23,6 +23,7 @@ from app.db.models import ExternalLibraryArchiveMode, File, LibrarySourceKind
 from app.db.scopes import live
 from app.modules.ingestion.ingestion import resolve_write_target
 from app.modules.sources import archive_member_content, external_library
+from app.modules.sources.external_library import remote_scan
 from app.modules.sources.library_source import (
     LibrarySourceError,
     SourceContent,
@@ -231,7 +232,7 @@ class TestRemoteReading:
         objects = tmp_path / "objects"
         objects.mkdir()
         source = _Bucket(objects, _kit())
-        monkeypatch.setattr(external_library, "source_for_library", lambda _l: source)
+        monkeypatch.setattr(remote_scan, "source_for_library", lambda _l: source)
         monkeypatch.setattr(
             archive_member_content,
             "source_for_library",

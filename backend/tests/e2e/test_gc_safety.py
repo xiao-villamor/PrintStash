@@ -10,7 +10,7 @@ from sqlmodel import select
 
 from app.core.config import settings
 from app.db.models import File
-from app.modules.sources import external_library
+from app.modules.sources.external_library import remote_scan
 from app.modules.sources.library_source import SourceContent, SourceEntry, SourcePage
 from app.modules.storage import artifact_content
 from tests.e2e._jobs import settle
@@ -57,7 +57,7 @@ class TestAdminGc:
         source_path.write_bytes((FIXTURES_DIR / "sample.gcode").read_bytes())
         source_bytes = source_path.read_bytes()
         source = _RemoteSource(source_path)
-        monkeypatch.setattr(external_library, "source_for_library", lambda _lib: source)
+        monkeypatch.setattr(remote_scan, "source_for_library", lambda _lib: source)
         monkeypatch.setattr(
             artifact_content,
             "source_for_file",

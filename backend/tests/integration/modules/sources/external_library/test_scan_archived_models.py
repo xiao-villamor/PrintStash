@@ -37,6 +37,7 @@ from app.db.models import (
 )
 from app.db.scopes import live
 from app.modules.sources import archived_models, external_library
+from app.modules.sources.external_library import remote_scan, remote_slice
 from app.modules.sources.library_source import (
     LibrarySourceError,
     SourceContent,
@@ -779,7 +780,7 @@ def bucket(tmp_path: Path, db_session: Session, make_external_library, monkeypat
     scratch = tmp_path / "remote-reads"
     scratch.mkdir()
     source = _Bucket(scratch)
-    monkeypatch.setattr(external_library, "source_for_library", lambda _lib: source)
+    monkeypatch.setattr(remote_scan, "source_for_library", lambda _lib: source)
     library = make_external_library(
         "",
         source_kind=LibrarySourceKind.S3,
@@ -894,7 +895,7 @@ class TestRemote:
         self, db_session: Session, bucket, monkeypatch
     ) -> None:
         library, source = bucket
-        monkeypatch.setattr(external_library, "_REMOTE_SLICE_MAX_BYTES", 4096)
+        monkeypatch.setattr(remote_slice, "SLICE_MAX_BYTES", 4096)
         source.put(
             "models/huge.zip", zip_bytes({"a.stl": stl("huge") * 8}, compress=False)
         )
@@ -919,3 +920,19 @@ class TestRemote:
 
         assert source.reads == []
         assert _indexed(db_session) == {}
+
+    def test_leaving_index_mode_removes_the_remote_models(
+        self, db_session: Session, bucket
+    ) -> None:
+        library, source = bucket
+        source.put("models/kit.zip", zip_bytes({"a.stl": stl("remote-leaving")}))
+        external_library.scan_remote_library(library.id)
+        library.archive_mode = ExternalLibraryArchiveMode.LIST
+        db_session.add(library)
+        db_session.commit()
+
+        summary = external_library.scan_remote_library(library.id)
+
+        assert _indexed(db_session) == {}
+        assert (summary["removed"], summary["error"]) == (1, None)
+        assert summary["archives"] == 1

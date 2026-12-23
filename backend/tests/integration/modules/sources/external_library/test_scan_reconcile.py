@@ -36,6 +36,7 @@ from app.db.models import (
 from app.modules.ingestion import ingestion
 from app.modules.library.model_views.browse import revision
 from app.modules.sources import external_library
+from app.modules.sources.external_library import indexing
 from app.modules.storage.storage_opendal import OpenDALStorageBackend
 from app.modules.storage.storage_providers import TransportKind, TransportSpec
 from tests._env import use_local_storage
@@ -161,13 +162,13 @@ class TestScanLibrary:
         os.utime(path, (jittered, jittered))
 
         calls = {"n": 0}
-        real_hash = external_library.sha256_file
+        real_hash = indexing.sha256_file
 
         def counting_hash(p):  # type: ignore[no-untyped-def]
             calls["n"] += 1
             return real_hash(p)
 
-        monkeypatch.setattr(external_library, "sha256_file", counting_hash)
+        monkeypatch.setattr(indexing, "sha256_file", counting_hash)
 
         summary = external_library.scan_library(lib.id)
 
