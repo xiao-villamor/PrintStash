@@ -14,6 +14,7 @@ const test = base.extend<{ watch: Watch }>({
       if (pathname === "/")
         return route.fulfill({ contentType: "text/html", body: "<main></main>" });
       if (pathname === "/reset") return route.abort("connectionreset");
+      if (pathname === "/hang") return undefined;
       return route.fulfill({ status: Number(pathname.slice(1)), body: "{}" });
     });
     const watch = await watchBrowser(context, [SECRET]);
@@ -67,6 +68,31 @@ test.describe("browser evidence", () => {
   test("names a console error", async ({ page, watch }) => {
     await page.evaluate(() => console.error("duplicate key"));
     await expect.poll(() => kinds(watch)).toEqual(["console-error"]);
+  });
+
+  test("names a request that is never answered", async ({ page, watch }) => {
+    void request(page, "/hang?token=1").catch(() => 0);
+    await expect.poll(() => watch.flying(page)).toBe(1);
+    expect(watch.unended(page, watch.started())).toBe("GET /hang is not answered");
+  });
+
+  test("names a request that the page goes on making", async ({ page, watch }) => {
+    const since = watch.started();
+    await page.evaluate(async () => {
+      for (let time = 0; time < 130; time += 1) await fetch(`/200?time=${time}`);
+    });
+    await expect.poll(() => watch.flying(page)).toBe(0);
+    expect(watch.unended(page, since)).toBe("GET /200 is asked for again and again");
+    expect(watch.unended(page, watch.started())).toBeNull();
+  });
+
+  test("names nothing for a page that asks as often as a timer may", async ({ page, watch }) => {
+    const since = watch.started();
+    await page.evaluate(async () => {
+      for (let time = 0; time < 40; time += 1) await fetch("/200");
+    });
+    await expect.poll(() => watch.flying(page)).toBe(0);
+    expect(watch.unended(page, since)).toBeNull();
   });
 
   for (const path of ["/500", "/404", "/reset"])

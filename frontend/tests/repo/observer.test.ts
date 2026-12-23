@@ -14,7 +14,7 @@ import {
   type StoredModel,
 } from "../e2e-real/observer/judge";
 import { createObserver, Unread, type Observer, type Views } from "../e2e-real/observer/observer";
-import type { Details, Intent, Outcome } from "../e2e-real/observer/world";
+import type { Artifact, Details, Intent, Kept, Mark, Outcome } from "../e2e-real/observer/world";
 
 const LIMITS = { patienceMs: 60, timeoutMs: 400 };
 const UPLOAD = "POST /server/files/upload";
@@ -40,7 +40,7 @@ const cards = (...values: string[]): Fact => ({ name: "cards", values, complete:
 
 type Reload = { [View in "facts" | "absent"]: Shown[View] | null };
 type Failure = { read: Error | null; lost: boolean };
-type Waits = { page: string | null };
+type Waits = { page: string | null; unended: string | null };
 
 function installation() {
   const stored: Stored = {
@@ -67,7 +67,7 @@ function installation() {
   };
   const reload: Reload = { facts: null, absent: null };
   const failure: Failure = { read: null, lost: false };
-  const waits: Waits = { page: null };
+  const waits: Waits = { page: null, unended: null };
   const views: Views = {
     stored: async () => {
       if (failure.read) throw failure.read;
@@ -89,6 +89,7 @@ function installation() {
     derived: async () => [...unmade],
     waiting: () => waits.page,
     activity: () => 0,
+    unended: () => waits.unended,
     endCheck: async (judged) => {
       if (!judged) return;
       printer.commands.splice(0, judged.printed.commands.length);
@@ -990,6 +991,228 @@ describe("observer", () => {
       world.failure.read = new Unread("Execution context was destroyed");
       later(() => (world.failure.read = null));
       expect(await observer.check()).toMatchObject({ verdict: "agrees" });
+    });
+  });
+
+  describe("what a Model, a collection and its user hold besides", () => {
+    const mark = (sha256: string, more: Partial<Mark> = {}): Mark => ({
+      sha256,
+      label: "",
+      status: "",
+      notes: "",
+      tags: [],
+      recommended: false,
+      ...more,
+    });
+    const files = [
+      file("gear", "gear.gcode"),
+      file("slice", "slice.gcode"),
+      file("mesh", "mesh.stl"),
+    ];
+    const full = (kept: Partial<Kept> = {}, held = files) =>
+      gear({
+        files: held,
+        kept: {
+          source: "",
+          marks: [mark("gear", { recommended: true }), mark("slice"), mark("mesh")].filter(
+            ({ sha256 }) => held.some((one) => one.sha256 === sha256),
+          ),
+          trashedFiles: [],
+          ...kept,
+        },
+      });
+    const parts = { id: 1, path: "Parts", address: "parts", description: "", tags: [""].slice(1) };
+    type Case = {
+      name: string;
+      intent: Intent;
+      right: (stored: Stored) => void;
+      wrong: (stored: Stored) => void;
+      kind: Kind;
+      about: string;
+    };
+    const setModel = (kept: Partial<Kept>, held?: Artifact[]) => (stored: Stored) =>
+      void (stored.models = [full(kept, held)]);
+
+    it.each<Case>([
+      {
+        name: "the status of a revision",
+        intent: { do: "mark", model: "Gear", sha256: "slice", set: { status: "failed" } },
+        right: setModel({
+          marks: [
+            mark("gear", { recommended: true }),
+            mark("slice", { status: "failed" }),
+            mark("mesh"),
+          ],
+        }),
+        wrong: nothing,
+        kind: "field-changed",
+        about: "status of file slice.gcode of Gear",
+      },
+      {
+        name: "the notes of another revision",
+        intent: { do: "mark", model: "Gear", sha256: "slice", set: { status: "failed" } },
+        right: setModel({
+          marks: [
+            mark("gear", { recommended: true }),
+            mark("slice", { status: "failed" }),
+            mark("mesh"),
+          ],
+        }),
+        wrong: setModel({
+          marks: [
+            mark("gear", { recommended: true, notes: "Lost" }),
+            mark("slice", { status: "failed" }),
+            mark("mesh"),
+          ],
+        }),
+        kind: "field-changed",
+        about: "notes of file gear.gcode of Gear",
+      },
+      {
+        name: "a second recommended revision",
+        intent: { do: "mark", model: "Gear", sha256: "slice", set: { recommended: true } },
+        right: setModel({
+          marks: [mark("gear"), mark("slice", { recommended: true }), mark("mesh")],
+        }),
+        wrong: setModel({
+          marks: [
+            mark("gear", { recommended: true }),
+            mark("slice", { recommended: true }),
+            mark("mesh"),
+          ],
+        }),
+        kind: "field-changed",
+        about: "recommended of file gear.gcode of Gear",
+      },
+      {
+        name: "no recommended revision after the last one went",
+        intent: { do: "remove-file", model: "Gear", sha256: "gear" },
+        right: setModel(
+          { marks: [mark("slice", { recommended: true }), mark("mesh")] },
+          files.slice(1),
+        ),
+        wrong: setModel({ marks: [mark("slice"), mark("mesh")] }, files.slice(1)),
+        kind: "field-changed",
+        about: "recommended files of Gear",
+      },
+      {
+        name: "the tag of a file",
+        intent: { do: "mark", model: "Gear", sha256: "mesh", set: { tags: ["petg"] } },
+        right: setModel({
+          marks: [
+            mark("gear", { recommended: true }),
+            mark("slice"),
+            mark("mesh", { tags: ["petg"] }),
+          ],
+        }),
+        wrong: nothing,
+        kind: "field-changed",
+        about: "tags of file mesh.stl of Gear",
+      },
+      {
+        name: "the source of a Model",
+        intent: { do: "link-source", model: "Gear", source: "https://example.com/" },
+        right: setModel({ source: "https://example.com/" }),
+        wrong: nothing,
+        kind: "field-changed",
+        about: "source of Gear",
+      },
+      {
+        name: "a file that is in no trash",
+        intent: { do: "trash-file", model: "Gear", sha256: "mesh" },
+        right: setModel({ trashedFiles: [{ name: "mesh.stl", sha256: null }] }, files.slice(0, 2)),
+        wrong: setModel({}, files.slice(0, 2)),
+        kind: "field-changed",
+        about: "trashed files of Gear",
+      },
+      {
+        name: "the description of a collection",
+        intent: { do: "about-collection", collection: "Parts", set: { description: "Few" } },
+        right: (stored) => void (stored.collections = [{ ...parts, description: "Few" }]),
+        wrong: nothing,
+        kind: "field-changed",
+        about: "description of collection Parts",
+      },
+      {
+        name: "the tags of a collection",
+        intent: { do: "about-collection", collection: "Parts", set: { tags: ["petg"] } },
+        right: (stored) => void (stored.collections = [{ ...parts, tags: ["petg"] }]),
+        wrong: nothing,
+        kind: "field-changed",
+        about: "tags of collection Parts",
+      },
+      {
+        name: "a saved view",
+        intent: { do: "rename-view", view: "old", to: "new" },
+        right: (stored) => void (stored.views = ["new"]),
+        wrong: (stored) => void (stored.views = ["old", "new"]),
+        kind: "unexpected",
+        about: "saved view old",
+      },
+    ])("judges $name", async ({ intent, right, wrong, kind, about }) => {
+      const judged = async (change: (stored: Stored) => void) => {
+        const world = installation();
+        Object.assign(world.stored, { models: [full()], collections: [parts], views: ["old"] });
+        const observer = await createObserver(world.views, LIMITS);
+        observer.record(intent, "done");
+        change(world.stored);
+        const verdict = await observer.check({ reload: false });
+        const found = verdict.verdict === "disagrees" ? verdict.discrepancies : [];
+        return found.map(({ kind, subject }) => [kind, subject]);
+      };
+      expect(await judged(right)).toEqual([]);
+      expect(await judged(wrong)).toEqual([[kind, about]]);
+    });
+    it("remembers the bytes of a file in the trash of its Model", async () => {
+      const world = installation();
+      world.stored.models = [full()];
+      const observer = await createObserver(world.views, LIMITS);
+      observer.record({ do: "trash-file", model: "Gear", sha256: "mesh" }, "done");
+      setModel(
+        { trashedFiles: [{ name: "mesh.stl", sha256: null }] },
+        files.slice(0, 2),
+      )(world.stored);
+      await observer.check({ reload: false });
+      observer.record({ do: "restore-file", model: "Gear", sha256: "mesh" }, "done");
+      setModel({}, [...files.slice(0, 2), file("other", "mesh.stl")])(world.stored);
+      expect(kindsOf(await observer.check({ reload: false }))).toEqual(["bytes-changed"]);
+    });
+  });
+
+  describe("a page that never settles", () => {
+    const waiting = async (spoil: (world: World) => void) => {
+      const world = installation();
+      const observer = await createObserver(world.views, LIMITS);
+      Object.assign(world.waits, {
+        page: "1 requests of the page",
+        unended: "GET / is not answered",
+      });
+      spoil(world);
+      return observer.check();
+    };
+    it("is told from one that waits for the installation", async () => {
+      expect(await waiting(nothing)).toMatchObject({
+        reason: "unsettled",
+        unended: "GET / is not answered",
+      });
+    });
+    it.each<{ cause: string; spoil: (world: World) => void }>([
+      { cause: "the installation works", spoil: ({ open }) => open.push("preview") },
+      { cause: "an output is not made", spoil: ({ unmade }) => unmade.push("derived preview") },
+      {
+        cause: "the installation does not answer",
+        spoil: ({ failure }) => (failure.read = new Unreachable("models did not answer")),
+      },
+      {
+        cause: "the page makes other requests",
+        spoil: ({ views }) => {
+          let asked = 0;
+          views.unended = () => `GET /${(asked += 1)} is not answered`;
+        },
+      },
+      { cause: "nothing is known to be open", spoil: ({ waits }) => (waits.unended = null) },
+    ])("is no such page while $cause", async ({ spoil }) => {
+      expect(await waiting(spoil)).toMatchObject({ verdict: "inconclusive", unended: null });
     });
   });
 

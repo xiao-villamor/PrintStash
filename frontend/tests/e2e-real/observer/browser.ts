@@ -7,6 +7,7 @@ const MAX_TEXT = 400;
 const LIST = "/api/v1/models/browse";
 const LOOKUP = "/api/v1/collections/lookup";
 const CHILDREN = "/api/v1/collections/children";
+const ENDLESS = 120;
 const ERROR_CODE = /^[a-z][a-z0-9_]*$/;
 
 declare global {
@@ -58,6 +59,10 @@ export type Evidence = { problems: Problem[]; notices: string[] };
  * only the error code of an answer 409. A request that the page cancelled itself is not
  * a failure, and one that succeeds later is marked as recovered.
  *
+ * `unended` is what a page still waits for: a request without an answer, or one that it goes on
+ * making. The limit for that is three times what the fastest timer of the product can reach in
+ * the time of a check, and a slow machine makes fewer requests, not more.
+ *
  * A tab opened by a page keeps its window and changes its document after the init script ran,
  * so it is asked for notices again once it has loaded.
  */
@@ -66,6 +71,7 @@ export async function watchBrowser(context: BrowserContext, secrets: readonly st
   const problems: Watched[] = [];
   const lists = new Map<Page | null, number>();
   const notices: string[] = [];
+  const begun: { page: Page | null; address: string }[] = [];
   let started = 0;
   const clean = (text: string) => redact(text, secrets).slice(0, MAX_TEXT);
   const pageOf = (request: Request) => {
@@ -75,6 +81,8 @@ export async function watchBrowser(context: BrowserContext, secrets: readonly st
       return null;
     }
   };
+  const addressOf = (request: Request) =>
+    clean(`${request.method()} ${new URL(request.url()).pathname}`);
   const keyOf = (request: Request) => `${request.method()} ${request.url()}`;
   const lookupOf = ({ pathname, searchParams }: URL) => {
     const parent = searchParams.get("parent_id");
@@ -110,7 +118,9 @@ export async function watchBrowser(context: BrowserContext, secrets: readonly st
   const onRequest = (request: Request) => {
     if (STREAMS.has(request.resourceType())) return;
     started += 1;
-    flying.set(request, { page: pageOf(request), notices: notices.length, begun: started });
+    const page = pageOf(request);
+    begun.push({ page, address: addressOf(request) });
+    flying.set(request, { page, notices: notices.length, begun: started });
   };
   const landed = (request: Request): Flight =>
     flying.get(request) ?? { page: pageOf(request), notices: 0, begun: 0 };
@@ -180,6 +190,14 @@ export async function watchBrowser(context: BrowserContext, secrets: readonly st
     },
     flying: (page: Page) => [...flying].filter(([, owner]) => owner.page === page).length,
     started: () => started,
+    unended: (page: Page, since: number): string | null => {
+      const [oldest] = [...flying].filter(([, owner]) => owner.page === page);
+      if (oldest) return `${addressOf(oldest[0])} is not answered`;
+      const own = begun.slice(since).filter((one) => one.page === page);
+      const alike = Map.groupBy(own, ({ address }) => address);
+      const [most] = [...alike].toSorted(([, a], [, b]) => b.length - a.length);
+      return most && most[1].length >= ENDLESS ? `${most[0]} is asked for again and again` : null;
+    },
     forget: (judged: Problem[]) => {
       const left = problems.filter(({ problem }) => !judged.includes(problem));
       problems.splice(0, Infinity, ...left);

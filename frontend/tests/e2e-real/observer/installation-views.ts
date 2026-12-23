@@ -72,6 +72,7 @@ export async function installationViews(
       return waited ? `${waited} requests of the page` : null;
     },
     activity: browser.started,
+    unended: (since) => browser.unended(current(), since),
     endCheck: async (judged) => {
       if (judged) {
         browser.forget(judged.problems);

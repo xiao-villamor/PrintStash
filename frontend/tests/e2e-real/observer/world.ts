@@ -8,17 +8,38 @@ export type Details = {
   favorite: boolean;
 };
 
-export type Model = Details & { id: number | null; files: Artifact[] };
+/** What the user noted on a file. `recommended` is null when the product has to choose. */
+export type Mark = {
+  sha256: string;
+  label: string;
+  status: string;
+  notes: string;
+  tags: string[];
+  recommended: boolean | null;
+};
+/** A file in the trash of its Model. `sha256` is null if it was there before the observer looked. */
+export type TrashedFile = { name: string; sha256: string | null };
+/** What a Model holds besides its details: its source, notes on files, and files in its trash. */
+export type Kept = { source: string; marks: Mark[]; trashedFiles: TrashedFile[] };
+
+/** A Model. Without `kept`, that is not known yet, and nothing is said about it. */
+export type Model = Details & { id: number | null; files: Artifact[]; kept?: Kept };
+
+/** The description and tags of a collection. */
+export type About = { collection: string; description: string; tags: string[] };
 
 /** A Model in Trash. `contents` is null when it was there before the observer looked. */
 export type Trashed = { id: number | null; name: string; contents: Model | null };
 
 /** Collections deleted in one action. They come back together. */
-export type TrashedCollection = { collection: string; paths: string[] };
+export type TrashedCollection = { collection: string; paths: string[]; about?: About[] };
 
 export type Order = { sha256: string; start: boolean };
 
-/** What the user has reason to believe exists. Collections are paths of names, `Parts/Gears`. */
+/**
+ * What the user has reason to believe exists. Collections are paths of names, `Parts/Gears`, and
+ * `about` says what is known of some of them. `views` are the names of what the user saved.
+ */
 export type World = {
   models: Model[];
   trash: Trashed[];
@@ -26,9 +47,14 @@ export type World = {
   collections: string[];
   trashedCollections: TrashedCollection[];
   orders: Order[];
+  about?: About[];
+  views?: string[];
 };
 
-/** What the user asked for, in the names the user sees. Plain data, so a journey can be stored. */
+/**
+ * What the user asked for, in the names the user sees. Plain data, so a journey can be stored.
+ * `all` is one action on several things that the product changes one after another.
+ */
 export type Intent =
   | { do: "look" }
   | { do: "create-collection"; collection: string }
@@ -40,6 +66,18 @@ export type Intent =
   | { do: "add-file"; model: string; file: Artifact }
   | { do: "remove-file"; model: string; sha256: string }
   | { do: "edit"; models: string[]; set: Partial<Details> }
+  | { do: "tag"; models: string[]; add: string[]; remove: string[] }
+  | { do: "link-source"; model: string; source: string }
+  | { do: "mark"; model: string; sha256: string; set: Partial<Omit<Mark, "sha256">> }
+  | { do: "trash-file"; model: string; sha256: string }
+  | { do: "restore-file"; model: string; sha256: string }
+  | { do: "move-collection"; collection: string; to: string | null }
+  | { do: "about-collection"; collection: string; set: Partial<Omit<About, "collection">> }
+  | { do: "delete-tag"; tag: string }
+  | { do: "save-view"; view: string }
+  | { do: "rename-view"; view: string; to: string }
+  | { do: "delete-view"; view: string }
+  | { do: "all"; parts: Intent[] }
   | { do: "delete"; models: string[] }
   | { do: "restore"; models: string[] }
   | { do: "purge"; models: string[] }
@@ -117,9 +155,60 @@ function change(world: World, name: string, edit: (model: Model) => Model): Worl
   };
 }
 
-function renameCollection(world: World, collection: string, to: string): World {
+function changeKept(world: World, name: string, edit: (kept: Kept, model: Model) => Kept): World {
+  return change(world, name, (model) =>
+    model.kept ? { ...model, kept: edit(model.kept, model) } : model,
+  );
+}
+
+function without<File extends TrashedFile>(files: File[], sha256: string, place: string) {
+  const at = files.findIndex((file) => file.sha256 === sha256);
+  if (at < 0) throw new Impossible(`No such file in ${place}`);
+  return { file: files[at], rest: files.toSpliced(at, 1) };
+}
+
+function mark(world: World, { model: name, sha256, set }: Extract<Intent, { do: "mark" }>): World {
+  return changeKept(world, name, (kept) => ({
+    ...kept,
+    marks: kept.marks.map((one) => {
+      if (one.sha256 === sha256) return { ...one, ...set };
+      return set.recommended ? { ...one, recommended: false } : one;
+    }),
+  }));
+}
+
+function trashFile(world: World, name: string, sha256: string): World {
+  return change(world, name, (model) => {
+    const { file, rest } = without(model.files, sha256, model.name);
+    if (!model.kept) return { ...model, files: rest };
+    const trashedFiles = [...model.kept.trashedFiles, file];
+    return { ...model, files: rest, kept: { ...model.kept, trashedFiles } };
+  });
+}
+
+function restoreFile(world: World, name: string, sha256: string): World {
+  return change(world, name, (model) => {
+    if (!model.kept) throw new Impossible(`The trashed files of ${model.name} are not known`);
+    const { file, rest } = without(model.kept.trashedFiles, sha256, `the trash of ${model.name}`);
+    return {
+      ...model,
+      files: [...model.files, { name: file.name, sha256 }],
+      kept: { ...model.kept, trashedFiles: rest },
+    };
+  });
+}
+
+function unmarked(kept: Kept, sha256: string): Kept {
+  const gone = kept.marks.find((one) => one.sha256 === sha256);
+  const left = kept.marks.filter((one) => one !== gone);
+  const marks = gone?.recommended ? left.map((one) => ({ ...one, recommended: null })) : left;
+  return { ...kept, marks };
+}
+
+function relocate(world: World, collection: string, target: string): World {
   known(world.collections, collection);
-  const target = [...collection.split("/").slice(0, -1), to].join("/");
+  if (target !== collection && within(target, collection))
+    throw new Impossible(`${collection} cannot go into itself`);
   const moved = (path: string) =>
     within(path, collection) ? target + path.slice(collection.length) : path;
   return {
@@ -128,6 +217,7 @@ function renameCollection(world: World, collection: string, to: string): World {
     models: world.models.map((model) =>
       model.collection === null ? model : { ...model, collection: moved(model.collection) },
     ),
+    about: world.about?.map((one) => ({ ...one, collection: moved(one.collection) })),
   };
 }
 
@@ -147,7 +237,39 @@ function deleteCollection(world: World, collection: string): World {
     ...rest,
     trash: detached,
     collections: world.collections.filter((path) => !removed.includes(path)),
-    trashedCollections: [...world.trashedCollections, { collection, paths: removed }],
+    trashedCollections: [
+      ...world.trashedCollections,
+      {
+        collection,
+        paths: removed,
+        about: world.about?.filter((one) => removed.includes(one.collection)),
+      },
+    ],
+    about: world.about?.filter((one) => !removed.includes(one.collection)),
+  };
+}
+
+function withoutTag(world: World, tag: string): World {
+  const left = <Tagged extends { tags: string[] }>(one: Tagged): Tagged => ({
+    ...one,
+    tags: one.tags.filter((other) => other !== tag),
+  });
+  const untagged = (model: Model): Model => ({
+    ...left(model),
+    kept: model.kept && { ...model.kept, marks: model.kept.marks.map(left) },
+  });
+  return {
+    ...world,
+    models: world.models.map(untagged),
+    trash: world.trash.map((entry) => ({
+      ...entry,
+      contents: entry.contents && untagged(entry.contents),
+    })),
+    about: world.about?.map(left),
+    trashedCollections: world.trashedCollections.map((entry) => ({
+      ...entry,
+      about: entry.about?.map(left),
+    })),
   };
 }
 
@@ -202,7 +324,25 @@ export function apply(world: World, intent: Intent): World {
     case "create-collection":
       return { ...world, collections: [...world.collections, intent.collection] };
     case "rename-collection":
-      return renameCollection(world, intent.collection, intent.to);
+      return relocate(
+        world,
+        intent.collection,
+        [...intent.collection.split("/").slice(0, -1), intent.to].join("/"),
+      );
+    case "move-collection": {
+      const { collection, to } = intent;
+      if (to !== null) known(world.collections, to);
+      const name = collection.slice(collection.lastIndexOf("/") + 1);
+      return relocate(world, collection, to === null ? name : `${to}/${name}`);
+    }
+    case "about-collection":
+      known(world.collections, intent.collection);
+      return {
+        ...world,
+        about: world.about?.map((one) =>
+          one.collection === intent.collection ? { ...one, ...intent.set } : one,
+        ),
+      };
     case "delete-collection":
       return deleteCollection(world, intent.collection);
     case "restore-collection":
@@ -216,6 +356,7 @@ export function apply(world: World, intent: Intent): World {
         ...world,
         collections: [...world.collections, ...back],
         trashedCollections: world.trashedCollections.filter((entry) => entry !== chosen),
+        about: world.about && [...world.about, ...(back.length ? (chosen.about ?? []) : [])],
       };
     }
     case "add-model":
@@ -230,8 +371,43 @@ export function apply(world: World, intent: Intent): World {
         const files = model.files.filter(({ sha256 }) => sha256 !== intent.sha256);
         if (files.length === model.files.length)
           throw new Impossible(`No such file in ${model.name}`);
-        return { ...model, files };
+        const { kept } = model;
+        return kept
+          ? { ...model, files, kept: unmarked(kept, intent.sha256) }
+          : { ...model, files };
       });
+    case "trash-file":
+      return trashFile(world, intent.model, intent.sha256);
+    case "restore-file":
+      return restoreFile(world, intent.model, intent.sha256);
+    case "mark":
+      return mark(world, intent);
+    case "link-source":
+      return changeKept(world, intent.model, (kept) => ({ ...kept, source: intent.source }));
+    case "tag":
+      return intent.models.reduce(
+        (edited, name) =>
+          change(edited, name, (model) => {
+            const left = model.tags.filter(
+              (tag) => ![...intent.remove, ...intent.add].includes(tag),
+            );
+            return { ...model, tags: [...left, ...intent.add] };
+          }),
+        world,
+      );
+    case "delete-tag":
+      return withoutTag(world, intent.tag);
+    case "save-view":
+      return { ...world, views: world.views && [...world.views, intent.view] };
+    case "rename-view":
+    case "delete-view": {
+      const { views } = world;
+      if (views && !views.includes(intent.view)) throw new Impossible(`No view ${intent.view}`);
+      const now = intent.do === "rename-view" ? [intent.to] : [];
+      return { ...world, views: views?.flatMap((name) => (name === intent.view ? now : [name])) };
+    }
+    case "all":
+      return intent.parts.reduce(apply, world);
     case "edit":
       return intent.models.reduce(
         (edited, name) => change(edited, name, (model) => ({ ...model, ...intent.set })),
@@ -272,6 +448,15 @@ export type Action = { readonly intent: Intent };
 /** A world the user could be in, and the lost actions that took effect in it. */
 export type Candidate = { world: World; landed: ReadonlySet<Action> };
 
+/** The worlds that a part of an action on several things leaves, which the user must be told of. */
+function partly(world: World, { parts }: Extract<Intent, { do: "all" }>): World[] {
+  const some = parts.reduce<World[]>(
+    (worlds, part) => [...worlds, ...worlds.map((one) => apply(one, part))],
+    [world],
+  );
+  return some.slice(1, -1);
+}
+
 /**
  * Every world that can follow an action.
  *
@@ -286,6 +471,10 @@ export function advance(candidates: Candidate[], action: Action, outcome: Outcom
       const open = outcome === "lost" || outcome === "doubtful";
       const landed = open ? new Set([...candidate.landed, action]) : candidate.landed;
       after = results(candidate.world, action.intent).map((world) => ({ world, landed }));
+      if (open && action.intent.do === "all")
+        after.push(
+          ...partly(candidate.world, action.intent).map((world) => ({ ...candidate, world })),
+        );
     } catch (error) {
       if (!(error instanceof Impossible)) throw error;
       if (outcome === "done" && candidates.length === 1) throw error;

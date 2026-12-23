@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import type { Stored, StoredModel } from "./judge.ts";
+import type { Kept } from "./world.ts";
 
 /** The view could not be read, for a reason that says nothing about the product. */
 export class Unreachable extends Error {}
@@ -62,7 +63,14 @@ export async function reach(
   return response;
 }
 
-type ApiCollection = { id: number; name: string; path: string; parent_id: number | null };
+type ApiCollection = {
+  id: number;
+  name: string;
+  path: string;
+  parent_id: number | null;
+  tags: string[];
+  has_readme: boolean;
+};
 type ApiModel = {
   id: number;
   name: string;
@@ -70,7 +78,18 @@ type ApiModel = {
   tags: string[];
   collection_id: number | null;
   starred: boolean;
-  files: { id: number; original_filename: string; file_type: string }[];
+  source_url: string | null;
+  files: {
+    id: number;
+    original_filename: string;
+    file_type: string;
+    tags: string[];
+    revision_label: string | null;
+    revision_status: string | null;
+    revision_notes: string | null;
+    is_recommended: boolean;
+  }[];
+  trashed_source_files: { original_filename: string }[];
 };
 type ApiJob = { job_id: string; kind: string; state: string; error: string | null };
 
@@ -121,10 +140,27 @@ export async function connect(
   const modelOf = async (id: number, pathOf: (id: number) => string): Promise<StoredModel> => {
     const model = await json<ApiModel>(`models/${id}`);
     const collection = model.collection_id === null ? null : pathOf(model.collection_id);
-    const files = model.files.map(async (file) => {
-      const body = await (await read(`files/${file.id}/download`)).arrayBuffer();
-      return { name: file.original_filename, sha256: sha256(new Uint8Array(body)) };
-    });
+    const files = await Promise.all(
+      model.files.map(async (file) => {
+        const body = await (await read(`files/${file.id}/download`)).arrayBuffer();
+        return { name: file.original_filename, sha256: sha256(new Uint8Array(body)) };
+      }),
+    );
+    const kept: Kept = {
+      source: model.source_url ?? "",
+      marks: model.files.map((file, at) => ({
+        sha256: files[at].sha256,
+        label: file.revision_label ?? "",
+        status: file.revision_status ?? "",
+        notes: file.revision_notes ?? "",
+        tags: file.tags,
+        recommended: file.is_recommended,
+      })),
+      trashedFiles: model.trashed_source_files.map((file) => ({
+        name: file.original_filename,
+        sha256: null,
+      })),
+    };
     return {
       id,
       name: model.name,
@@ -132,29 +168,43 @@ export async function connect(
       tags: model.tags,
       collection,
       favorite: model.starred,
-      files: await Promise.all(files),
+      files,
+      kept,
       fileIds: model.files.map((file) => file.id),
       gcodes: model.files.filter(({ file_type: type }) => type === "gcode").length,
     };
   };
 
   const stored = async (): Promise<Stored> => {
-    const [listed, trash, collections, trashedCollections] = await Promise.all([
+    const [listed, trash, collections, trashedCollections, views] = await Promise.all([
       all<{ id: number }>("models"),
       all<{ id: number; name: string }>("models/trash"),
       json<ApiCollection[]>("collections"),
       json<{ name: string }[]>("collections/trash"),
+      json<{ name: string }[]>("saved-views"),
     ]);
     const pathOf = (id: number): string => {
       const found = collections.find((collection) => collection.id === id);
       if (!found) throw new ReadFailed(`collection ${id} is used and not listed`);
       return found.parent_id === null ? found.name : `${pathOf(found.parent_id)}/${found.name}`;
     };
+    const described = await Promise.all(
+      collections.map(async ({ id, path, tags, has_readme: has }) => ({
+        id,
+        path: pathOf(id),
+        address: path,
+        tags,
+        description: has
+          ? ((await json<{ readme: string | null }>(`collections/${id}/readme`)).readme ?? "")
+          : "",
+      })),
+    );
     return {
       models: await Promise.all(listed.map(({ id }) => modelOf(id, pathOf))),
       trash: trash.map(({ id, name }) => ({ id, name })),
-      collections: collections.map(({ id, path }) => ({ id, path: pathOf(id), address: path })),
+      collections: described,
       trashedCollections: trashedCollections.map(({ name }) => name),
+      views: views.map(({ name }) => name),
     };
   };
 
