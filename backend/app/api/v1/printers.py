@@ -85,6 +85,11 @@ from app.modules.printing import (
     production_attempts,
     production_costing,
 )
+from app.modules.printing.dispatch_readiness import (
+    PRINTER_BUSY,
+    PRINTER_NOT_READY,
+    require_ready_to_start,
+)
 from app.modules.printing.printer_files import (
     confirmed_revision_id,
     list_printer_files,
@@ -102,7 +107,6 @@ from app.modules.printing.printer_provider import (
     get_provider_client,
     provider_diagnostic_summary,
 )
-from app.modules.printing.start_evidence import observe_last_run
 from app.modules.printing.unattributed import ensure_unattributed_artifact
 from app.modules.storage.storage_backend.runtime import get_backend
 from app.modules.work import nudge
@@ -1079,7 +1083,7 @@ async def start_printer_file(
     job_id = attempt.job_id
     if not dispatch_leases.acquire(session, printer_id, job_id):
         session.rollback()
-        raise HTTPException(status_code=409, detail="printer_not_ready")
+        raise HTTPException(status_code=409, detail=PRINTER_NOT_READY)
     if native_project:
         job.provider_job_id = project_subtask_id(session, printer_id)
     assert current_user.id is not None
@@ -1091,7 +1095,7 @@ async def start_printer_file(
     session.commit()
 
     try:
-        last_run = await dispatch.require_ready_before_send(provider)
+        last_run = await dispatch.readiness_answer(require_ready_to_start(provider))
     except OperationError:
         dispatch_leases.withdraw(session, attempt, printer_id)
         raise
@@ -1101,7 +1105,7 @@ async def start_printer_file(
             dispatch_leases.begin_start,
             attempt,
             authority=authority,
-            last_run=last_run or await observe_last_run(provider),
+            last_run=last_run,
         )
         if (
             native_project
@@ -1128,7 +1132,8 @@ async def start_printer_file(
         session.commit()
         raise HTTPException(
             status_code=409
-            if code in {"printer_not_ready", dispatch_leases.REVISION_UNAVAILABLE}
+            if code
+            in {PRINTER_BUSY, PRINTER_NOT_READY, dispatch_leases.REVISION_UNAVAILABLE}
             or code.startswith("feed_")
             else 502,
             detail=code,

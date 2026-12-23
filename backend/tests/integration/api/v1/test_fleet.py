@@ -824,7 +824,7 @@ class TestQueueScheduler:
     def test_dispatch_sql_does_not_block_the_event_loop(self, monkeypatch) -> None:
         from app.modules.printing import printer_jobs
 
-        def _slow_claim() -> None:
+        def _slow_claim(*_skipped: object) -> None:
             time.sleep(0.2)
             return None
 

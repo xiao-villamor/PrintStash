@@ -53,6 +53,8 @@ For a new wire protocol:
 
 - Upload never auto-starts a print; start is an explicit user action
   (Bambu additionally requires the printer to be idle).
+- A start never replaces a print that is running or paused. Every start asks
+  `require_ready_to_start` in `app/modules/printing/dispatch_readiness.py`.
 - New providers ship as **beta** until someone runs the smoke test on real
   hardware and logs it in the Hardware Validation Log
   (`docs/provider-support.md`) — mocked-transport tests don't count as

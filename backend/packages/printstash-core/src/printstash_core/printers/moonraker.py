@@ -125,6 +125,7 @@ _MEASURE_BED_COMMAND = "BED_MESH_CALIBRATE"
 _BED_MEASUREMENT_TIMEOUT = 105.0  # Probe grids commonly outlast an ordinary request.
 _BED_MEASUREMENT_READ_TIMEOUT = 5.0
 _SPOOLMAN_READ_TIMEOUT = 5.0
+_LAST_RUN_HISTORY_TIMEOUT = 2.0
 _IDLE_PRINT_STATES = frozenset({"standby", "complete", "cancelled"})
 _LIVE_PRINT_STATES = _IDLE_PRINT_STATES | {"printing", "paused"}
 
@@ -363,7 +364,8 @@ class MoonrakerClient:
         """The newest history job, whatever Klipper's own status still shows.
 
         Restarting Klipper empties ``print_stats``, so the status alone can
-        lose the previous run while the history keeps it.
+        lose the previous run while the history keeps it. The state also
+        decides whether a start is allowed, so a slow history never costs it.
         """
         status = await self._query_objects({"print_stats": ["state", "filename"]})
         result = status.get("result")
@@ -372,10 +374,13 @@ class MoonrakerClient:
         shown = stats if isinstance(stats, Mapping) else {}
         state, filename = shown.get("state"), shown.get("filename")
         try:
-            data = await self._request(
-                "GET", "/server/history/list", params={"limit": 1, "order": "desc"}
-            )
-        except MoonrakerError:
+            async with asyncio.timeout(_LAST_RUN_HISTORY_TIMEOUT):
+                data = await self._request(
+                    "GET",
+                    "/server/history/list",
+                    params={"limit": 1, "order": "desc"},
+                )
+        except MoonrakerError, TimeoutError:
             data = {}
         listing = data.get("result")
         jobs = listing.get("jobs") if isinstance(listing, Mapping) else None

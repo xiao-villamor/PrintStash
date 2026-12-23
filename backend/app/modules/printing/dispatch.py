@@ -8,7 +8,7 @@ separate durable phases; SQL cannot roll back an accepted printer command.
 from __future__ import annotations
 
 import asyncio
-from typing import Callable
+from typing import Awaitable, Callable
 
 from printstash_core.gcode import declared_print_artifact_format
 from printstash_core.printers import LastRun
@@ -44,7 +44,12 @@ from app.modules.printing import (
     production_costing,
     spool_reservations,
 )
-from app.modules.printing.dispatch_readiness import check_readiness
+from app.modules.printing.dispatch_readiness import (
+    PRINTER_BUSY,
+    PRINTER_NOT_READY,
+    StartRefused,
+    require_ready_to_send,
+)
 from app.modules.printing.printer_files import build_traceable_remote_filename
 from app.modules.printing.printer_jobs import (
     PrinterJobError,
@@ -66,17 +71,14 @@ from app.schemas.printers import (
 logger = get_logger(__name__)
 
 
-async def require_ready_before_send(
-    provider: PrinterProviderClient,
-) -> LastRun | None:
-    """Refuse a busy printer; return the run it showed when it had to be asked."""
+async def readiness_answer(question: Awaitable[LastRun | None]) -> LastRun | None:
+    """Report a printer that cannot take the print in the direct routes' terms."""
     try:
-        readiness = await check_readiness(provider)
+        return await question
+    except StartRefused as exc:
+        raise OperationError(exc.code, kind=ErrorKind.CONFLICT) from exc
     except ProviderError as exc:
         raise OperationError(exc.code, kind=ErrorKind.UPSTREAM) from exc
-    if not readiness.ready:
-        raise OperationError("printer_not_ready", kind=ErrorKind.CONFLICT)
-    return readiness.last_run
 
 
 def require_live_gcode(session: Session, file_id: int) -> File:
@@ -264,7 +266,7 @@ async def send_to_printer(
     job_id = attempt.job_id
     if not dispatch_leases.acquire(session, printer_id, job_id):
         session.rollback()
-        raise OperationError("printer_not_ready", kind=ErrorKind.CONFLICT)
+        raise OperationError(PRINTER_NOT_READY, kind=ErrorKind.CONFLICT)
     if native_project and payload.start_print:
         job.provider_job_id = project_subtask_id(session, printer_id)
     print_spools.stage_plan(session, job, plan, selection_target=selection)
@@ -290,7 +292,9 @@ async def send_to_printer(
     printer_version = p.edit_version
     session.commit()
     try:
-        last_run = await require_ready_before_send(provider)
+        last_run = await readiness_answer(
+            require_ready_to_send(provider, starting=payload.start_print)
+        )
     except OperationError:
         dispatch_leases.withdraw(session, attempt, printer_id)
         raise
@@ -351,7 +355,8 @@ async def send_to_printer(
             "invalid_binary_gcode": ErrorKind.INVALID,
             "print_artifact_extension_mismatch": ErrorKind.INVALID,
             "artifact_format_not_supported": ErrorKind.CONFLICT,
-            "printer_not_ready": ErrorKind.CONFLICT,
+            PRINTER_BUSY: ErrorKind.CONFLICT,
+            PRINTER_NOT_READY: ErrorKind.CONFLICT,
             dispatch_leases.INTERRUPTED_BEFORE_START: ErrorKind.CONFLICT,
             dispatch_leases.REVISION_UNAVAILABLE: ErrorKind.CONFLICT,
             materials.CONFIRMATION_REQUIRED: ErrorKind.CONFLICT,

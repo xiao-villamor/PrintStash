@@ -96,6 +96,7 @@ function PrinterDetailView({ printerId, initialPrinter }: PrinterDetailProps) {
   const fileStart = usePrinterFileStart({
     printerId,
     printer,
+    snapshot: telemetry.snapshot,
     auth,
     connection,
     onStarted: () => tabs.open("status"),

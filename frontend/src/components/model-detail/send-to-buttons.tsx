@@ -19,6 +19,7 @@ import { parseApiError, userMessage } from "@/lib/errors";
 import { isSpoolSelectionTargetChanged, spoolmanErrorMessage } from "@/lib/spoolman-failures";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { gcodePlatesOptions } from "@/lib/queries/file-plates";
+import { printInTheWay } from "@/features/printers/telemetry";
 import { refreshFleet } from "@/features/printers/queries";
 import { chooseSpool, currentSpool, type SpoolChoice } from "@/features/printers/spool-plan";
 import { getSessionVersion, requireSessionVersion } from "@/lib/session-transport";
@@ -377,6 +378,12 @@ export function SendToButtons({
   const selectedPrintersCanStart = selectedPrinters.every(
     (printer) => printer.capabilities.can_start,
   );
+  const occupiedPrinters = selectedPrinters.filter((printer) => printInTheWay(printer));
+  const occupiedReason = occupiedPrinters.length
+    ? uiText("modelDetail.printInTheWay", {
+        value1: occupiedPrinters.map((printer) => printer.name).join(", "),
+      })
+    : null;
   const onlineCount = selectedPrinters.filter(online).length;
   const selectedUploads = printerFiles.filter(
     (row) =>
@@ -789,6 +796,7 @@ export function SendToButtons({
               reservationRefusalReason(error) ||
               (error.status === 409 &&
                 (error.code === "printer_not_ready" ||
+                  error.code === "printer_busy" ||
                   error.code === "feed_spool_mapping_conflict" ||
                   error.code === "dispatch_interrupted_before_start"));
             if (!definitelyRefused) retired.push(printer.id);
@@ -956,7 +964,9 @@ export function SendToButtons({
                 ? uiText("modelDetail.choosePrinter")
                 : preparingModel && onlineCount !== selectedPrinters.length
                   ? uiText("Choose online printers to send now.")
-                  : null;
+                  : startPrint
+                    ? occupiedReason
+                    : null;
   const queueDestination =
     routingStrategy === "manual"
       ? (queuePrinter?.name ?? uiText("Choose printer"))
@@ -1748,7 +1758,12 @@ export function SendToButtons({
                         directRetryProofs.current.clear();
                         setStartPrint(checked);
                       }}
-                      disabled={!selectedPrinters.length || !selectedPrintersCanStart || sending}
+                      disabled={
+                        !selectedPrinters.length ||
+                        !selectedPrintersCanStart ||
+                        (occupiedReason !== null && !startPrint) ||
+                        sending
+                      }
                     >
                       <span className="block text-xs leading-relaxed text-muted-foreground">
                         {uiText(
@@ -1759,6 +1774,9 @@ export function SendToButtons({
                         <span className="block text-xs text-warning">
                           {uiText("Remove upload-only printers to enable this option.")}
                         </span>
+                      )}
+                      {occupiedReason && !startPrint && (
+                        <span className="block text-xs text-warning">{occupiedReason}</span>
                       )}
                     </PrintConfirmationField>
                   )}

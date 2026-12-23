@@ -31,6 +31,7 @@ from typing import Any
 import httpx
 import pytest
 
+from printstash_core.printers import moonraker
 from printstash_core.printers.contracts import PrinterClient
 from printstash_core.printers.history import LastRun, RunOutcome
 from printstash_core.printers.models import (
@@ -1381,6 +1382,22 @@ class TestLastRun:
         client = self._printer(history, state="Complete", filename="cube.gcode")
 
         assert await client.last_run() == LastRun("complete", "cube.gcode")
+
+    @pytest.mark.asyncio
+    async def test_a_slow_history_does_not_hide_a_paused_print(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        async def handler(request: httpx.Request) -> httpx.Response:
+            if request.url.path == "/server/history/list":
+                await asyncio.Event().wait()
+            stats = {"state": "paused", "filename": "cube.gcode"}
+            return httpx.Response(
+                200, json={"result": {"status": {"print_stats": stats}}}
+            )
+
+        monkeypatch.setattr(moonraker, "_LAST_RUN_HISTORY_TIMEOUT", 0.01)
+
+        assert await _client(handler).last_run() == LastRun("paused", "cube.gcode")
 
 
 class TestPrintHistory:

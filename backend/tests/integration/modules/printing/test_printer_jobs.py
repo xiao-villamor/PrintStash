@@ -535,7 +535,7 @@ class TestDispatchClaimed:
                 )
             )  # noqa: SLF001
 
-    def test_dispatch_claimed_raises_printer_not_ready_when_requires_ready_before_send(
+    def test_dispatch_claimed_refuses_a_printer_that_is_printing(
         self,
         db_session: Session,
     ) -> None:
@@ -552,7 +552,7 @@ class TestDispatchClaimed:
             "result": {"status": {"print_stats": {"state": "printing"}}}
         }
 
-        with pytest.raises(ProviderError, match="printer_not_ready"):
+        with pytest.raises(ProviderError, match="printer_busy"):
             asyncio.run(
                 printer_jobs._dispatch_claimed(
                     DispatchAttempt.of(job), _provider_builder(provider)

@@ -122,6 +122,7 @@
 - The OpenAPI document now describes the public Model and file fields returned by `GET /api/v1/share/{token}`, including when the compact mesh URL can be omitted.
 - OpenAPI now describes the Similar Models candidate list and detail responses, including the alignment matrix and how a missing source appears in a comparison.
 - Importing a Printables ZIP through the browser extension keeps its STL files together on one Model with a shared publication gallery. Each STL remains available to download.
+- **Starting a print.** A start no longer replaces a print that is running or paused on a Moonraker, OctoPrint, PrusaLink or Elegoo printer. **Send now** and **Files** say why the start is not offered, and queued jobs wait for the current print. See [Starting while a print is running or paused](docs/provider-support.md#starting-while-a-print-is-running-or-paused).
 - Photos saved by the browser extension appear again on Model cards, in the expanded gallery and in the inspector’s Images tab.
 - **Phones and tablets** keep navigation, search and page actions within reach, even in landscape or with the library tree open. Home, model details, printer history and reports adapt to the space available. On phones, **Home** is first in the bottom bar, **Search** is available from the top bar and administrators can open **Materials** from **More**.
 - **3D and G-code previews** load when the bundled stylesheet uses shorthand colours. On shared models, long filenames sit below the preview so you can still rotate the model and switch layers.

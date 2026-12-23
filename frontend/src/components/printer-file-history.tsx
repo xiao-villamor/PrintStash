@@ -304,6 +304,7 @@ interface PrinterFilesProps {
   files: readonly PrinterFileRead[];
   activeFilename?: string | null;
   authBlockReason?: string | null;
+  startBlockReason?: string | null;
   startingId: number | null;
   deletingId: number | null;
   syncing: boolean;
@@ -319,6 +320,7 @@ export function PrinterFiles({
   files,
   activeFilename,
   authBlockReason,
+  startBlockReason,
   startingId,
   deletingId,
   syncing,
@@ -330,6 +332,7 @@ export function PrinterFiles({
 }: PrinterFilesProps) {
   useUiLocale();
   const id = useId();
+  const startBlockReasonId = useId();
   const status = useReadStatus(printerKeys.files(printer.id));
   const rootLabel =
     printer.provider === "moonraker"
@@ -602,9 +605,13 @@ export function PrinterFiles({
                         disabled={
                           !printer.access.can_print ||
                           !printer.capabilities.can_start ||
+                          startBlockReason != null ||
                           selectionBusy
                         }
-                        title={authBlockReason ?? uiText("Start this printer file")}
+                        aria-describedby={startBlockReason ? startBlockReasonId : undefined}
+                        title={
+                          authBlockReason ?? startBlockReason ?? uiText("Start this printer file")
+                        }
                       >
                         {uiText("Start")}
                       </Button>
@@ -636,6 +643,11 @@ export function PrinterFiles({
                       </Button>
                     )}
                   </div>
+                  {startBlockReason && (
+                    <p id={startBlockReasonId} className="mt-2 text-xs text-muted-foreground">
+                      {startBlockReason}
+                    </p>
+                  )}
                 </>
               ) : (
                 <p className="mt-2 text-sm text-muted-foreground">

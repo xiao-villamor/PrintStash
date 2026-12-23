@@ -1037,7 +1037,7 @@ class TestBambuPrinter:
                 headers=auth_headers,
             )
         assert resp.status_code == 409
-        assert resp.json()["detail"] == "printer_not_ready"
+        assert resp.json()["detail"] == "printer_busy"
 
     def test_send_rejects_bgcode_for_text_only_provider(
         self, client: TestClient, db_session: Session, auth_headers

@@ -443,14 +443,14 @@ class BambuClient:
             }
         }
 
-    @staticmethod
-    def _require_idle(report: dict[str, Any]) -> None:
-        if str(report.get("gcode_state", "")).upper() not in {
-            "IDLE",
-            "FINISH",
-            "FAILED",
-        }:
-            raise ProviderError("printer_not_ready", code="printer_not_ready")
+    @classmethod
+    def _require_idle(cls, report: dict[str, Any]) -> None:
+        state = str(report.get("gcode_state", "")).lower()
+        if state in {"idle", "finish", "failed"}:
+            return
+        occupied = cls._STATE_TO_MOONRAKER.get(state) in {"printing", "paused"}
+        code = "printer_busy" if occupied else "printer_not_ready"
+        raise ProviderError(code, code=code)
 
     async def _send_command(
         self,

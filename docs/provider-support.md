@@ -412,6 +412,30 @@ evidence and repeat printing. **Materials & maintenance** puts the loaded feeds,
 nozzle, service history and scheduling controls together. **Diagnostics** shows
 individual check results and the capabilities reported for the integration.
 
+## Starting while a print is running or paused
+
+PrintStash never starts a file on a printer that reports a print running or
+paused. Before each start it asks the printer for its state, and this applies to
+queued jobs, direct sends, files already on the printer, API keys and MCP tools
+alike.
+
+- **Send and Files** do not offer the start while the printer is printing or
+  paused, and say why. If the print began a moment earlier, the server refuses
+  the start with `409 printer_busy`.
+- **Queued jobs** wait. The job stays queued and starts after the current print
+  finishes or is cancelled. Jobs for other printers continue.
+- **Sending without starting** still works on a busy Moonraker, OctoPrint,
+  PrusaLink or Elegoo printer. Bambu accepts files only while it is idle.
+
+For a send that also starts, PrintStash asks before the upload and again right
+before the start command. Bambu repeats its check on the connection that carries
+the start. A state PrintStash does not recognize refuses the start with
+`409 printer_not_ready`. A printer that does not answer within five seconds is
+different: Bambu refuses, and the other providers still receive the start.
+
+A print begun at the printer in the instant between its answer and the start
+command cannot be detected, because these printers accept no conditional start.
+
 ## Uncertain print starts
 
 For Moonraker, OctoPrint and PrusaLink, a lost or unreadable reply or an
@@ -448,7 +472,8 @@ the printer's history and spool accounting use this same rule, with or without a
 verified spool, and it does not depend on the printer's clock being right. A
 print that begins more than a day after the start is always another print. If the
 printer does not answer the question within five seconds, the start is still
-sent.
+sent, except on Bambu. The same answer says whether the printer already
+[has a print running or paused](#starting-while-a-print-is-running-or-paused).
 
 What identifies a print depends on the provider:
 

@@ -134,7 +134,7 @@ class TestSendToPrinter:
             )
 
         assert resp.status_code == 409, resp.json()
-        assert resp.json()["detail"] == "printer_not_ready"
+        assert resp.json()["detail"] == "printer_busy"
         jobs = db_session.exec(
             select(PrintJob).where(PrintJob.printer_id == p.id)
         ).all()

@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from functools import partial
 from pathlib import Path
-from typing import Any, Callable, Protocol, cast
+from typing import Any, Callable, Collection, Protocol, cast
 
 from printstash_core.gcode import PrintArtifactFormatError, classify_print_artifact
 from printstash_core.printers import LastRun
@@ -55,18 +55,21 @@ from app.modules.printing import (
     production_costing,
     spool_reservations,
 )
-from app.modules.printing.dispatch_readiness import check_readiness
+from app.modules.printing.dispatch_readiness import (
+    PRINTER_BUSY,
+    ReadinessClient,
+    require_ready_to_send,
+    require_ready_to_start,
+)
 from app.modules.printing.printer_files import (
     build_traceable_remote_filename,
     upsert_printer_file,
 )
 from app.modules.printing.printer_provider import (
     PrinterProviderClient,
-    ProviderCapabilities,
     ProviderError,
     PrusaLinkProvider,
 )
-from app.modules.printing.start_evidence import observe_last_run
 from app.modules.storage.artifact_content import (
     ArtifactContentError,
     ArtifactContentMissingError,
@@ -192,10 +195,8 @@ class DispatchOutcomeUnknownError(PrinterJobError):
         super().__init__(dispatch_leases.OUTCOME_UNKNOWN)
 
 
-class TransferClient(Protocol):
+class TransferClient(ReadinessClient, Protocol):
     """The printer operations a transfer uses, whichever provider supplies them."""
-
-    capabilities: ProviderCapabilities
 
     async def upload(
         self, local_path: Path, remote_filename: str
@@ -302,8 +303,9 @@ async def transfer_artifact(
 ) -> TransferReceipt:
     """Single storage-to-provider transfer seam for immediate and queued sends.
 
-    ``last_run`` is what the readiness check already learned; without it the
-    printer is asked just before the start.
+    ``last_run`` is the answer of a provider that repeats the readiness check in
+    its own start command. Without it the printer is asked just before the start,
+    after everything else that can take time.
     """
     try:
         try:
@@ -366,16 +368,18 @@ async def transfer_artifact(
                     prusalink = (
                         provider if isinstance(provider, PrusaLinkProvider) else None
                     )
-                    if attempt is not None and last_run is None:
-                        last_run = await observe_last_run(provider)
+                    observation = None
                     if managed_start is not None:
-                        assert attempt is not None
                         try:
                             observation = await spool_reservations.observe(
                                 managed_start.actor, managed_start.selection_target
                             )
                         except OperationError as exc:
                             raise dispatch_leases.StockStartRefused(exc.code) from exc
+                    if last_run is None:
+                        last_run = await require_ready_to_start(provider)
+                    if managed_start is not None:
+                        assert attempt is not None
 
                         def fence() -> None:
                             nonlocal requested_at
@@ -498,9 +502,13 @@ class StockDispatchCandidate:
 
 
 def _claim_next_sync(
-    excluded: set[int] | None = None,
+    excluded: Collection[int] = (),
+    occupied: Collection[int] = (),
 ) -> dispatch_leases.DispatchAttempt | StockDispatchCandidate | None:
-    """Resolve and claim one job using a bounded, fixed-query scheduler batch."""
+    """Resolve and claim one job using a bounded, fixed-query scheduler batch.
+
+    Skips the jobs in ``excluded`` and the printers in ``occupied``.
+    """
     claimed_at = utcnow()
     with get_session_factory().scoped_session() as session:
         candidate_scope = col(PrintJob.id).not_in(excluded) if excluded else true()
@@ -537,7 +545,7 @@ def _claim_next_sync(
         }
         file_ids = {int(row.file_id) for row in candidates}
         model_ids = {int(row.model_id) for row in candidates}
-        routing = fleet.build_routing_snapshot(session, file_ids)
+        routing = fleet.build_routing_snapshot(session, file_ids, occupied=occupied)
         assigned_feeds = feed_assignments.selections_for_jobs(
             session,
             {
@@ -912,13 +920,16 @@ def _hold_stock_candidate(
 def _claim_stock_dispatch(
     candidate: StockDispatchCandidate,
     observation: spool_reservations.StockObservation,
+    occupied: Collection[int] = (),
 ) -> dispatch_leases.FleetStockClaim | StockReason | None:
     assert candidate.actor is not None
     with get_session_factory().scoped_session() as session:
         job = _lock_stock_candidate(session, candidate)
         if job is None:
             return None
-        routing = fleet.build_routing_snapshot(session, {job.file_id})
+        routing = fleet.build_routing_snapshot(
+            session, {job.file_id}, occupied=occupied
+        )
         feeds = feed_assignments.selections_for_jobs(session, {candidate.job_id})
         printer, reason = fleet.choose_printer(
             session,
@@ -989,16 +1000,16 @@ def _claim_stock_dispatch(
         return claim
 
 
-async def dispatch_next(
-    provider_builder: ProviderBuilder, *, deadline: float | None = None
-) -> int | None:
-    """Atomically claim and dispatch oldest eligible assigned fleet job."""
-    claimed = await asyncio.to_thread(_claim_next_sync)
-    excluded: set[int] = set()
-    claim = None
+async def _claim_next(
+    excluded: set[int], occupied: set[int], deadline: float | None
+) -> tuple[
+    dispatch_leases.DispatchAttempt | None, dispatch_leases.FleetStockClaim | None
+]:
+    """Claim the next job, holding each verified plan its stock refuses."""
+    claimed = await asyncio.to_thread(_claim_next_sync, excluded, occupied)
     while isinstance(claimed, StockDispatchCandidate):
         if deadline is not None and time.monotonic() >= deadline:
-            return None
+            return None, None
         held = False
         if claimed.actor is None:
             held = await asyncio.to_thread(
@@ -1017,12 +1028,10 @@ async def dispatch_next(
                     claimed.actor, claimed.selection_target
                 )
                 result = await asyncio.to_thread(
-                    _claim_stock_dispatch, claimed, observation
+                    _claim_stock_dispatch, claimed, observation, occupied
                 )
                 if isinstance(result, dispatch_leases.FleetStockClaim):
-                    claim = result
-                    claimed = claim.attempt
-                    break
+                    return result.attempt, result
                 held = result is not None
             except OperationError as exc:
                 logger.info(
@@ -1039,17 +1048,45 @@ async def dispatch_next(
         if not held:
             excluded.add(claimed.job_id)
         if len(excluded) >= _CANDIDATE_BATCH_SIZE:
-            return None
-        claimed = await asyncio.to_thread(_claim_next_sync, excluded)
-    if claimed is None:
-        return None
-    job_id = claimed.job_id
+            return None, None
+        claimed = await asyncio.to_thread(_claim_next_sync, excluded, occupied)
+    return claimed, None
 
+
+async def dispatch_next(
+    provider_builder: ProviderBuilder, *, deadline: float | None = None
+) -> int | None:
+    """Atomically claim and dispatch oldest eligible assigned fleet job.
+
+    A printer that turns out to have a print of its own keeps it: the job goes
+    back to the queue, and the next job for another printer takes its turn.
+    """
+    excluded: set[int] = set()
+    occupied: set[int] = set()
+    while True:
+        attempt, claim = await _claim_next(excluded, occupied, deadline)
+        if attempt is None:
+            return None
+        busy_printer_id = await _dispatch_attempt(attempt, claim, provider_builder)
+        if busy_printer_id is None:
+            return attempt.job_id
+        occupied.add(busy_printer_id)
+        if deadline is not None and time.monotonic() >= deadline:
+            return None
+
+
+async def _dispatch_attempt(
+    attempt: dispatch_leases.DispatchAttempt,
+    claim: dispatch_leases.FleetStockClaim | None,
+    provider_builder: ProviderBuilder,
+) -> int | None:
+    """Send one claimed job; return the printer it still waits for, if any."""
+    job_id = attempt.job_id
     try:
         if claim is None:
-            await _dispatch_claimed(claimed, provider_builder)
+            await _dispatch_claimed(attempt, provider_builder)
         else:
-            await _dispatch_claimed(claimed, provider_builder, claim=claim)
+            await _dispatch_claimed(attempt, provider_builder, claim=claim)
         record_fleet_dispatch("started")
     except dispatch_leases.StockHoldWriteError as exc:
         raise exc.error from None
@@ -1059,6 +1096,10 @@ async def dispatch_next(
             if isinstance(exc, (ProviderError, PrinterJobError, OperationError))
             else "provider_error"
         )
+        if code == PRINTER_BUSY:
+            logger.info("fleet dispatch waits for a busy printer job=%s", job_id)
+            record_fleet_dispatch("waiting")
+            return await asyncio.to_thread(_return_to_queue, attempt, claim=claim)
         logger.warning("fleet dispatch failed job=%s code=%s", job_id, code)
         record_fleet_dispatch("failed")
         if (
@@ -1069,8 +1110,8 @@ async def dispatch_next(
             if exc.needs_hold_check:
                 await asyncio.to_thread(dispatch_leases.hold_stock_claim, claim, reason)
         else:
-            await asyncio.to_thread(_mark_dispatch_failed, claimed, code, claim=claim)
-    return job_id
+            await asyncio.to_thread(_mark_dispatch_failed, attempt, code, claim=claim)
+    return None
 
 
 @dataclass(frozen=True)
@@ -1173,52 +1214,73 @@ def _load_dispatch_context(
         )
 
 
+def _return_to_queue(
+    attempt: dispatch_leases.DispatchAttempt,
+    *,
+    claim: dispatch_leases.FleetStockClaim | None = None,
+    hold: FeedHoldReason | None = None,
+) -> int | None:
+    """Give back a claimed job whose start was certainly never sent.
+
+    Returns the printer it had claimed, or ``None`` when this attempt no longer
+    owned the job.
+    """
+    with get_session_factory().scoped_session() as session:
+        job = (
+            dispatch_leases.lock_stock_claim(session, claim)
+            if claim is not None
+            else production_attempts.lock_job(session, attempt.job_id)
+        )
+        if job is None or not attempt.owns(job):
+            return None
+        printer_id = job.printer_id
+        dispatch_leases.lock_stock_settlement(session, [job])
+        changed = (
+            session.exec(
+                update(PrintJob)
+                .where(attempt.transferring())
+                .values(
+                    state=PrintJobState.QUEUED,
+                    hold_reason=hold,
+                    provider_job_id=None,
+                    dispatch_claimed_at=None,
+                    start_requested_at=None,
+                    start_confirmed_at=None,
+                    production_cost=None,
+                    production_rates=None,
+                    updated_at=utcnow(),
+                )
+            ).rowcount
+            == 1
+        )
+        if not changed:
+            return None
+        dispatch_leases.release_unstarted(session, job, confirmed=True)
+        session.commit()
+        return printer_id
+
+
 def _mark_dispatch_failed(
     attempt: dispatch_leases.DispatchAttempt,
     code: str,
     *,
     claim: dispatch_leases.FleetStockClaim | None = None,
 ) -> None:
+    if code in FeedHoldReason._value2member_map_:
+        _return_to_queue(attempt, claim=claim, hold=FeedHoldReason(code))
+        return
     with get_session_factory().scoped_session() as session:
-        job = None
-        if claim is not None:
-            job = dispatch_leases.lock_stock_claim(session, claim)
-            if job is None:
-                return
-        if code in FeedHoldReason._value2member_map_:
-            if job is None:
-                job = production_attempts.lock_job(session, attempt.job_id)
-            if job is None or not attempt.owns(job):
-                return
-            dispatch_leases.lock_stock_settlement(session, [job])
-            changed = (
-                session.exec(
-                    update(PrintJob)
-                    .where(attempt.transferring())
-                    .values(
-                        state=PrintJobState.QUEUED,
-                        hold_reason=FeedHoldReason(code),
-                        provider_job_id=None,
-                        dispatch_claimed_at=None,
-                        start_requested_at=None,
-                        start_confirmed_at=None,
-                        production_cost=None,
-                        production_rates=None,
-                        updated_at=utcnow(),
-                    )
-                ).rowcount
-                == 1
-            )
-            if changed:
-                dispatch_leases.release_unstarted(session, job, confirmed=True)
-        else:
-            dispatch_leases.fail(
-                session,
-                attempt,
-                code,
-                queued=True,
-                definitely_not_started=code == "provider_command_rejected",
-            )
+        if claim is not None and (
+            dispatch_leases.lock_stock_claim(session, claim) is None
+        ):
+            return
+        dispatch_leases.fail(
+            session,
+            attempt,
+            code,
+            queued=True,
+            definitely_not_started=code == "provider_command_rejected",
+        )
         session.commit()
 
 
@@ -1273,9 +1335,7 @@ async def _dispatch_claimed(
             "operation_not_supported_for_provider",
             code="operation_not_supported_for_provider",
         )
-    readiness = await check_readiness(provider)
-    if not readiness.ready:
-        raise ProviderError("printer_not_ready", code="printer_not_ready")
+    last_run = await require_ready_to_send(provider, starting=True)
 
     receipt = await transfer_artifact(
         get_backend(),
@@ -1291,7 +1351,7 @@ async def _dispatch_claimed(
         attempt=attempt if context.leased or context.authority is not None else None,
         authority=context.authority,
         managed_start=context.stock_start,
-        last_run=readiness.last_run,
+        last_run=last_run,
     )
 
     try:
