@@ -189,6 +189,11 @@ export async function follow(
       lost = null;
       return;
     }
+    if (user.wasWithheld()) {
+      observer.record({ do: "look" }, "done");
+      lost = null;
+      return;
+    }
     const outcome = outcomeOf(step);
     const intent = intentOf(step);
     const unsure =

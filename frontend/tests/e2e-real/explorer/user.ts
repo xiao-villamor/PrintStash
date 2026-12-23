@@ -145,6 +145,7 @@ export async function signInUser(
     },
   };
 
+  let withheld = false;
   const noteOutcome = (page: Page, step: Step) => {
     const outcome = outcomeOf(step);
     if (outcome === "lost") unsure.add(page);
@@ -162,6 +163,7 @@ export async function signInUser(
       if (failed.has(page)) await putAway(page);
     }
     noteOutcome(page, step);
+    withheld = false;
     const matches = (url: URL) => url.pathname.startsWith("/api/v1/");
     const handler =
       step.trouble && step.trouble !== "double" && step.trouble !== "overtaken"
@@ -179,13 +181,18 @@ export async function signInUser(
       }
       if (handler && step.trouble === "slow") await context.route(matches, handler);
       const twice = step.trouble === "double";
-      const { press, after } =
-        step.act === "repeat"
-          ? await pressAgain(page, step.step)
-          : await act.prepare(page, doneBy(step), { twice, again: false, bench });
+      const {
+        press,
+        after,
+        isWithheld = false,
+      } = step.act === "repeat"
+        ? await pressAgain(page, step.step)
+        : await act.prepare(page, doneBy(step), { twice, again: false, bench });
       if (handler && step.trouble !== "slow") await context.route(matches, handler);
       if (step.trouble === "overtaken") await overtake();
       await press();
+      withheld = isWithheld;
+      if (withheld) failed.add(page);
       for (const tab of tabs) if (tab !== page) behind.add(tab);
       if (after && step.trouble !== "overtaken" && (!handler || step.trouble === "slow")) {
         await after();
@@ -208,6 +215,7 @@ export async function signInUser(
     },
     tabs: () => tabs.length,
     isBehind: () => behind.has(tabs[at]),
+    wasWithheld: () => withheld,
     caughtUp: () => behind.delete(tabs[at]),
     fallBehind: () => tabs.forEach((tab) => behind.add(tab)),
     history: async () => {

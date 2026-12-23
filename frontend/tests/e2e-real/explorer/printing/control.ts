@@ -9,6 +9,7 @@ import { chooseDestination, openPrepare, openPrinters, printerId } from "./page.
 import { onPrinter, onPrinters, pagesOf, type PrintingStep, type PrintingSteps } from "./steps.ts";
 import { queueable } from "./queue.ts";
 import type { World } from "../../observer/world.ts";
+import { chosen, isOccupied, sendAnyway, startAnyway, withheld, type Choice } from "./withheld.ts";
 
 type Changes = Pick<
   PrintingSteps,
@@ -23,13 +24,27 @@ type Changes = Pick<
   | "undrain-printer"
 >;
 
-async function send(page: Page, printer: string, start: boolean, twice: boolean): Promise<Press> {
+async function openSend(page: Page, printer: string): Promise<Locator> {
   const dialog = await openPrepare(page);
   await dialog.getByRole("radio", { name: "Send now", exact: true }).click();
   await chooseDestination(page, dialog, printer);
-  await dialog.getByRole("checkbox", { name: "Start print immediately" }).setChecked(start);
-  return clicking(button(dialog, start ? "Send & start print" : "Send to printer"), twice);
+  return dialog;
 }
+
+const STARTS = "Start print immediately";
+const HAS_PRINT = /^(A print is paused on this printer|This printer is printing)\./;
+
+async function isOffered(offer: Locator, reason: Locator): Promise<boolean> {
+  await offer.or(reason).first().waitFor();
+  return offer.isVisible();
+}
+
+const choose = <T>(page: Page, printer: string, look: Choice<T>["look"]) =>
+  chosen({
+    look,
+    isOccupied: () => isOccupied(page, printer),
+    reload: async () => void (await page.reload()),
+  });
 
 async function chosenFile(page: Page, { name }: Artifact): Promise<Locator> {
   const files = page.getByRole("region", { name: "Printer files", exact: true });
@@ -55,7 +70,12 @@ export const controlActs: ActsOf<Changes> = {
     where: ({ model }) => onModel(model),
     asks: ({ model, file, printer }) => ({ do: "send-print", model, file, printer, start: false }),
     changes: ({ printer }) => pagesOf(printer),
-    prepare: (page, { printer }, { twice }) => send(page, printer, false, twice),
+    prepare: async (page, { printer }, { twice }) => {
+      const dialog = await openSend(page, printer);
+      const start = dialog.getByRole("checkbox", { name: STARTS });
+      if (await start.isChecked()) await start.uncheck();
+      return clicking(button(dialog, "Send to printer"), twice);
+    },
   },
   "send-print": {
     does: "change",
@@ -63,7 +83,23 @@ export const controlActs: ActsOf<Changes> = {
     where: ({ model }) => onModel(model),
     asks: ({ model, file, printer }) => ({ do: "send-print", model, file, printer, start: true }),
     changes: ({ printer }) => pagesOf(printer),
-    prepare: (page, { printer }, { twice }) => send(page, printer, true, twice),
+    prepare: async (page, { file, printer }, { twice }) => {
+      const look = async () => {
+        const dialog = await openSend(page, printer);
+        const start = dialog.getByRole("checkbox", { name: STARTS, disabled: false });
+        const reason = dialog.getByText(`Printing or paused: ${printer}.`);
+        return { offers: await isOffered(start, reason), seen: { dialog, start, reason } };
+      };
+      const { offers, seen } = await choose(page, printer, look);
+      const { dialog, start, reason } = seen;
+      if (!offers)
+        return withheld(
+          () => reason.waitFor(),
+          () => sendAnyway(page, file, printer),
+        );
+      await start.check();
+      return clicking(button(dialog, "Send & start print"), twice);
+    },
   },
   "start-file": {
     does: "change",
@@ -72,8 +108,22 @@ export const controlActs: ActsOf<Changes> = {
     asks: ({ file, printer }) => ({ do: "start-file", file, printer }),
     changes: ({ printer }) => pagesOf(printer),
     leaves: ({ printer }) => onPrinter(printer),
-    prepare: async (page, { file }, { twice }) =>
-      clicking(button(await chosenFile(page, file), "Start"), twice),
+    prepare: async (page, { file, printer }, { twice }) => {
+      const look = async () => {
+        const held = await chosenFile(page, file);
+        const start = held.getByRole("button", { name: "Start", exact: true, disabled: false });
+        const reason = held.getByText(HAS_PRINT);
+        return { offers: await isOffered(start, reason), seen: { start, reason } };
+      };
+      const { offers, seen } = await choose(page, printer, look);
+      const { start, reason } = seen;
+      if (!offers)
+        return withheld(
+          () => reason.waitFor(),
+          () => startAnyway(page, file, printer),
+        );
+      return clicking(start, twice);
+    },
   },
   "delete-file": {
     does: "change",

@@ -8,6 +8,7 @@ import { describe, expect, it } from "vitest";
 import { actOf, type Bare } from "../e2e-real/explorer/domains";
 import { intentOf } from "../e2e-real/explorer/offers";
 import { printing } from "../e2e-real/explorer/printing/domain";
+import { chosen, withheld } from "../e2e-real/explorer/printing/withheld";
 import type { Machine } from "../e2e-real/observer/workshop";
 import type { Intent } from "../e2e-real/observer/world";
 
@@ -186,6 +187,53 @@ describe("the acts of printing", () => {
     const page: Page = JSON.parse("null");
     const { press } = await act.prepare(page, step, { twice: false, again: false, bench: null });
     await expect(press()).rejects.toThrow("without a bench");
+  });
+  it.each([
+    { name: "is refused", status: 409, detail: "printer_busy" },
+    { name: "is accepted, for the observer to judge", status: 201, detail: null },
+  ])("ask for a start that no page offers, which $name", async (answer) => {
+    const { press, isWithheld } = withheld(
+      async () => undefined,
+      async () => answer,
+    );
+    await press();
+    expect(isWithheld).toBe(true);
+  });
+  it.each([
+    { name: "fails", status: 500, detail: "internal_error" },
+    { name: "is refused for another reason", status: 409, detail: "printer_not_ready" },
+  ])("report a start that no page offers if it $name", async (answer) => {
+    const { press } = withheld(
+      async () => undefined,
+      async () => answer,
+    );
+    await expect(press()).rejects.toThrow(`${answer.status} ${answer.detail}`);
+  });
+  it.each([
+    { when: "the page offers it", offers: [true], occupied: false, looks: 1, offered: true },
+    { when: "the printer has a print", offers: [false], occupied: true, looks: 1, offered: false },
+    { when: "the page is old", offers: [false, true], occupied: false, looks: 2, offered: true },
+    { when: "no print is why", offers: [false, false], occupied: false, looks: 2, offered: false },
+  ])("look for a start again only if the page may be old: $when", async (given) => {
+    const seen = { looks: 0, reloads: 0 };
+    const { offers } = await chosen({
+      look: async () => ({ offers: given.offers[seen.looks++], seen: null }),
+      isOccupied: async () => given.occupied,
+      reload: async () => void (seen.reloads += 1),
+    });
+    expect([offers, seen]).toEqual([
+      given.offered,
+      { looks: given.looks, reloads: given.looks - 1 },
+    ]);
+  });
+  it("report a page that does not say why it offers no start", async () => {
+    let asked = 0;
+    const silent = async () => {
+      throw new Error("nothing is said");
+    };
+    const { press } = withheld(silent, async () => ({ status: 409, detail: `${(asked += 1)}` }));
+    await expect(press()).rejects.toThrow("nothing is said");
+    expect(asked).toBe(0);
   });
   it("are all named here, if they change something", () => {
     const changing = Object.entries(printing.acts).filter(([, { does }]) => does === "change");

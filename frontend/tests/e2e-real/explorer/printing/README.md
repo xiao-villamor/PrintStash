@@ -47,9 +47,14 @@ may be unknown until it is back.
 
 The limit is 50 s because PrintStash looks at a queue that nothing woke every 30 s.
 
-A printer that prints, or is paused in a print, must not begin another one. Told to do so, it may
-refuse or not be asked. Then the failed attempt is in the history, or the user is told. It keeps the
-file that it prints: nobody can write or delete that one meanwhile.
+A printer that prints, or is paused in a print, must not begin another one, and PrintStash must not
+ask it to. A start then sends nothing and leaves no print in the history. The pages do not offer it
+and say why. `send-print` and `start-file` look for that reason, then ask the API for the start all
+the same, which must be refused with `printer_busy` ([withheld.ts](withheld.ts)). If PrintStash lists no print
+there, the page is old, and its user loads it again. If the printer itself answers that it is busy
+with the same file, nobody knows whose start that was, and the print is `unknown`. A print in the queue
+waits. A print that is replaced by another start is always reported. A printer also keeps the file
+that it prints: nobody can write or delete that one meanwhile.
 
 A print that is tried again keeps its place, so it may go before the one whose turn it was, or after.
 

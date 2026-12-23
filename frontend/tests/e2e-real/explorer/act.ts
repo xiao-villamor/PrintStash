@@ -25,9 +25,14 @@ export type StartState = "empty" | "stocked" | "lived-in" | "workshop" | "busy";
 
 /**
  * The last thing that a user does in a step, after everything was filled in. What goes wrong
- * around the step begins just before it. `after` waits until the page says that it is done.
+ * around the step begins just before it. `after` waits until the page says that it is done. It
+ * `isWithheld` if the page does not offer it and says why, so that nothing may come of it.
  */
-export type Press = { press: () => Promise<void>; after?: () => Promise<void> };
+export type Press = {
+  press: () => Promise<void>;
+  after?: () => Promise<void>;
+  isWithheld?: true;
+};
 
 /**
  * How a change is made: whether the button is pressed `twice`, and `again` after a lost answer.

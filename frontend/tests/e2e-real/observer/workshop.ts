@@ -280,11 +280,8 @@ const reachable = (workshop: Workshop, printer: string) =>
   machineOf(workshop, printer).line !== "down";
 
 function toldToPrint(workshop: Workshop, print: Print): Workshop[] {
-  const { file, printer } = print;
-  if (!isPrinting(machineOf(workshop, printer).does)) return [begun(added(workshop, print), print)];
-  const failed: Print = { ...print, state: "failed" };
-  const refused = told(workshop, printer, { command: "refused start", sha256: file.sha256 });
-  return [workshop, added(refused, failed), added(workshop, failed)];
+  if (isPrinting(machineOf(workshop, print.printer).does)) return [workshop];
+  return [begun(added(workshop, print), print)];
 }
 
 function sent(
@@ -294,8 +291,9 @@ function sent(
   const print = printOf({ name, sha256 }, printer, { model });
   if (!reachable(workshop, printer))
     return [added(workshop, { ...print, state: "failed" }), workshop];
-  const busy = runningOn(workshop, printer) ?? unknownOn(workshop, printer);
   const { does } = machineOf(workshop, printer);
+  if (start && isPrinting(does)) return [workshop];
+  const busy = runningOn(workshop, printer) ?? unknownOn(workshop, printer);
   if (busy && isPrinting(does) && alike(busy.file.sha256, sha256)) {
     const refused = told(workshop, printer, { command: "refused upload", sha256 });
     const failed: Print = { ...print, state: "failed" };
@@ -303,7 +301,7 @@ function sent(
   }
   const uploaded = told(workshop, printer, upload(print.file));
   if (!start) return [added(uploaded, { ...print, state: "completed", counted: true })];
-  return [...(isPrinting(does) ? [workshop] : []), ...toldToPrint(uploaded, print)];
+  return toldToPrint(uploaded, print);
 }
 
 /** Whether a printer is asked for something that it may not take. */

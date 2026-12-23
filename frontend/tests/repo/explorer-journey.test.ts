@@ -20,7 +20,7 @@ import { deletedIn } from "../e2e-real/explorer/colleague";
 import { knownFindings, type Known } from "../e2e-real/explorer/known";
 import type { Stored } from "../e2e-real/observer/judge";
 import type { Doer, Special, Verdict } from "../e2e-real/observer/observer";
-import type { Outcome } from "../e2e-real/observer/world";
+import type { Intent, Outcome } from "../e2e-real/observer/world";
 
 const unknown: Recognise = (findings) => findings.map(() => undefined);
 const agrees: Verdict = { verdict: "agrees", judged: ["page name"], ms: 1, workMs: 0 };
@@ -78,6 +78,8 @@ function theatre() {
     verdicts: new Array<Verdict>(),
     checks: new Array<Special>(),
     outcomes: new Array<Outcome>(),
+    asked: new Array<Intent["do"]>(),
+    withheld: false,
     doers: new Array<Doer>(),
     colleague: new Array<Bare>(),
     state: holding(...models),
@@ -99,6 +101,7 @@ function theatre() {
       },
       tabs: () => 1,
       isBehind: () => false,
+      wasWithheld: () => seen.withheld,
       caughtUp: () => true,
       fallBehind: () => undefined,
       history: async () => ({ back: false, forward: false }),
@@ -106,6 +109,7 @@ function theatre() {
     observer: {
       record: (intent, outcome, by = "user") => {
         seen.outcomes.push(outcome);
+        seen.asked.push(intent.do);
         seen.doers.push(by);
         return { intent };
       },
@@ -166,6 +170,14 @@ describe("a journey", () => {
   let { seen, begin } = theatre();
   beforeEach(() => {
     ({ seen, begin } = theatre());
+  });
+
+  it("expects nothing of a step that its page did not offer", async () => {
+    const journey = await begin();
+    seen.withheld = true;
+    await journey.take(lost);
+    expect(seen.asked).toEqual(["look"]);
+    expect(journey.situation()).toMatchObject({ lost: null });
   });
 
   describe("with a step its user could not do", () => {

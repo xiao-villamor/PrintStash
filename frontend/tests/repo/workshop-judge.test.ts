@@ -19,6 +19,7 @@ import {
   TURN_MS,
   worked,
   type Print,
+  type Receipt,
   type Workshop,
   type WorkshopIntent,
 } from "../e2e-real/observer/workshop";
@@ -355,17 +356,46 @@ describe("a printer that is busy", () => {
       .filter(({ world: { workshop } }) => workshop && !found(workshop, stored).length)
       .map(({ landed }) => landed.has(action));
   };
-  it.each([
-    { name: "is told no", received: orders(wedge), prints: [...busy.prints, failed] },
+  it.each<{ name: string; received: Receipt[]; prints: StoredPrint[]; reported: string }>([
     {
-      name: "tells no itself",
-      received: [...orders(wedge), refusal],
+      name: "a print that failed",
+      received: orders(wedge),
       prints: [...busy.prints, failed],
+      reported: "duplicated print of clamp.gcode on Voron",
     },
-  ])("may refuse another start when PrintStash $name", ({ received, prints }) => {
+    {
+      name: "a file that was sent first",
+      received: [...orders(wedge), ...orders(clamp).slice(0, 1)],
+      prints: busy.prints,
+      reported: "command-extra upload on Voron",
+    },
+    {
+      name: "a start that it had to refuse",
+      received: [...orders(wedge), refusal],
+      prints: busy.prints,
+      reported: "command-extra refused start on Voron",
+    },
+  ])("is not asked for a start, so $name is reported", ({ received, prints, reported }) => {
     const stored = { machines: [printing(wedge, { received }), machine("Prusa")], prints };
-    const ends = worked(known(busy), begin, NOW).map((workshop) => found(workshop, stored));
-    expect(ends).toContainEqual([]);
+    for (const intent of [begin, send(clamp, true)])
+      for (const workshop of worked(known(busy), intent, NOW))
+        expect(found(workshop, stored)).toEqual([reported]);
+  });
+  it("keeps a print that is paused", () => {
+    const paused = after(busy, { do: "control-print", printer: "Voron", control: "pause" });
+    const received = [...orders(wedge), { command: "pause", sha256: "" }, ...orders(clamp)];
+    const replaced = {
+      machines: [printing(clamp, { received }), machine("Prusa")],
+      prints: [...busy.prints, print(4, clamp, { state: "printing" })],
+    };
+    for (const workshop of worked(paused, begin, NOW))
+      expect(found(workshop, replaced)).toEqual(
+        expect.arrayContaining([
+          "field-changed what Voron does",
+          "field-changed what Voron prints",
+          "command-extra start on Voron",
+        ]),
+      );
   });
   it.each([
     { name: "a file that it holds", intent: begin },
@@ -374,11 +404,6 @@ describe("a printer that is busy", () => {
     { name: "the file that it prints, without a start", intent: send(wedge, false) },
   ])("has not taken $name when nothing came of it, so its user must be told", ({ intent }) => {
     expect(asked(busy, intent)).toEqual([false]);
-  });
-  it("has taken what it refused itself", () => {
-    const received = [...orders(wedge), refusal];
-    const machines = [printing(wedge, { received }), machine("Prusa")];
-    expect(asked({ machines, prints: [...busy.prints, failed] })).toEqual([true]);
   });
   it("keeps the file that it prints", () => {
     const received = [...orders(wedge), { command: "refused upload", sha256: wedge.sha256 }];
