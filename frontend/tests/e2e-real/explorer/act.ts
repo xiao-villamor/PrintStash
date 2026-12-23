@@ -134,6 +134,7 @@ export type State = (string | number | boolean | null | undefined | State)[];
  *   Both give null for a page of another domain.
  * - `stateOf` tells one state from another, leaving names and identities out.
  * - `drafts` are the fields that a page opens for an edit in place, which Escape closes.
+ *   `putAway` leaves what a page keeps when a change fails, so that its user can try again.
  * - `stock` fills an empty installation for a start, and `before` is what the colleague does then,
  *   watched by the observer.
  */
@@ -147,6 +148,7 @@ export type Domain<Steps, Place, Bare, Situation> = {
   wayTo(place: Place, before: Before): StepOf<Steps>[] | null;
   stateOf(situation: Situation): State;
   drafts(page: Page): Locator[];
+  putAway(page: Page): Promise<void>;
   stock(call: Call, start: StartState): Promise<void>;
   before(start: StartState): StepOf<Steps>[];
 };

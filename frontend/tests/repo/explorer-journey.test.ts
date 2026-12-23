@@ -66,6 +66,7 @@ const holding = (...held: typeof models): ReturnType<Cast["observer"]["state"]> 
 function theatre() {
   const seen = {
     blocks: 0,
+    blocked: "No such button",
     reloads: 0,
     reload: async (): Promise<void> => undefined,
     leave: async (): Promise<void> => undefined,
@@ -84,7 +85,7 @@ function theatre() {
       act: async (step, overtake) => {
         if (step.act === "favorite" && seen.blocks > 0) {
           seen.blocks -= 1;
-          throw new Error("No such button");
+          throw new Error(seen.blocked);
         }
         if (step.trouble === "overtaken") await overtake?.();
         return seen.leave;
@@ -187,6 +188,14 @@ describe("a journey", () => {
       seen.blocks = 1;
       const journey = await begin();
       await expect(journey.take(favorite)).rejects.toBeInstanceOf(Found);
+    });
+    it("says what was in the way of a click, however late the browser names it", async () => {
+      seen.blocks = 1;
+      seen.blocked = `locator.click: Timeout. Call log: ${"- waiting ".repeat(60)}- <div class="bar">2 selected</div> from <main>…</main> subtree intercepts pointer events - retrying`;
+      const journey = await begin();
+      const error = await journey.take(favorite).catch((failure: Error) => failure);
+      const found = expect.stringMatching(/^locator\.click.*<div class="bar">2 selected<\/div>/);
+      expect(error).toMatchObject({ discrepancies: [{ found }] });
     });
     it("gives no verdict on one that its user was never offered", async () => {
       const journey = await begin();

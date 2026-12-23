@@ -4,7 +4,7 @@ import type { DomainOf, Situation } from "../domains.ts";
 import { changesInLibrary, collectionActs } from "./collections.ts";
 import { doors, looks, looksAt } from "./looks.ts";
 import { changesOfModel, modelActs } from "./models.ts";
-import { collectionName, title } from "./page.ts";
+import { collectionName, stopSelecting, title } from "./page.ts";
 import { changesOfFiles, revisionActs } from "./revisions.ts";
 import { changesOfSeveral, changesOfSeveralInTrash, severalActs } from "./several.ts";
 import { isTop, type LibraryStep, type LibrarySteps } from "./steps.ts";
@@ -124,6 +124,7 @@ export const library: DomainOf<LibrarySteps> = {
     few(world.models.flatMap(({ kept }) => kept?.trashedFiles ?? []).length),
   ],
   drafts: (page) => [title(page), collectionName(page)],
+  putAway: stopSelecting,
   stock,
   before: deletedIn,
 };

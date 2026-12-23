@@ -129,6 +129,16 @@ export type Cast = {
 /** What a journey goes on after, and where it counts what it did. */
 export type Notes = { known: Known[]; recognise: Recognise; tally: Tally };
 
+const MAX_MESSAGE = 400;
+const COVERED = /<(?:(?! - ).)*? intercepts pointer events/;
+
+function shortened(message: string): string {
+  const text = message.replaceAll(/\s+/g, " ");
+  const [start, rest] = [text.slice(0, MAX_MESSAGE), text.slice(MAX_MESSAGE)];
+  const [cover] = COVERED.exec(rest) ?? [];
+  return cover ? `${start} … ${cover}` : start;
+}
+
 /**
  * One user in one new installation, watched by the observer.
  *
@@ -280,7 +290,7 @@ export async function follow(
       end = await perform(step);
     } catch (error) {
       if (!(error instanceof Error)) throw error;
-      blocked = error.message.replaceAll(/\s+/g, " ").slice(0, 400);
+      blocked = shortened(error.message);
     }
     let excused = false;
     let failure: Error | null = null;

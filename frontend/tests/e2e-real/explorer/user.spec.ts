@@ -10,6 +10,9 @@ const ORIGIN = "http://page.test";
 const PAGE = `<nav aria-label="Navigation"></nav>
 <button>Upload</button>
 <main>
+  <div id="selection" hidden style="position: fixed; inset: 0; background: white">
+    <button onclick="this.parentElement.hidden = true">Done</button>
+  </div>
   <h1>anvil</h1>
   <button aria-label="Rename anvil">Rename</button>
   <button aria-label="Add anvil to favorites">Star</button>
@@ -76,5 +79,19 @@ test.describe("the explorer's user", () => {
     await user.page().evaluate("window.stuck = true");
     await expect(user.act(rename("second"))).rejects.toThrow("Rename anvil");
     expect(await user.page().evaluate("window.saved")).toEqual(["first"]);
+  });
+
+  for (const trouble of ["refused", "request-lost"] as const)
+    test(`a selection kept by a change that was ${trouble} is left`, async ({ user }) => {
+      await user.act({ ...rename("first"), trouble });
+      await user.page().evaluate("selection.hidden = false");
+      await user.act(rename("second"));
+      expect(await user.page().evaluate("window.saved")).toEqual(["first", "second"]);
+    });
+
+  test("a selection kept by a change that was done stays in the way", async ({ user }) => {
+    await user.act(rename("first"));
+    await user.page().evaluate("selection.hidden = false");
+    await expect(user.act(rename("second"))).rejects.toThrow("intercepts pointer events");
   });
 });

@@ -4,7 +4,7 @@ import type { Installation } from "../harness/installation.ts";
 import type { Press, Seat, Trouble } from "./act.ts";
 import { button, overlay } from "./controls.ts";
 import { actOf, DOMAINS, type Bare, type Step } from "./domains.ts";
-import { doneBy } from "./offers.ts";
+import { doneBy, outcomeOf } from "./offers.ts";
 
 const CONTROL_MS = 15_000;
 const SLOW_MS = 700;
@@ -50,6 +50,10 @@ async function dismiss(page: Page) {
   }
 }
 
+async function putAway(page: Page) {
+  for (const domain of DOMAINS) await domain.putAway(page);
+}
+
 function trouble(kind: Exclude<Trouble, "double" | "overtaken">) {
   let left = kind === "refused" ? Infinity : 1;
   return async (route: Route) => {
@@ -82,6 +86,9 @@ const visit = async (context: BrowserContext, open: () => Promise<void>): Promis
  * `overtake` between opening an edit and saving it, if that is the trouble. `isBehind` says
  * whether another tab or user changed something since this one was last checked, which
  * `fallBehind` says of every tab.
+ *
+ * What a change that may have failed keeps on the page, such as a selection, is put away before
+ * the next step. After one that was done it is the product's fault, and stays in the way.
  */
 export async function signInUser(context: BrowserContext, { admin }: Installation) {
   if (!admin) throw new Error("The user signs in as the administrator of the installation");
@@ -89,6 +96,8 @@ export async function signInUser(context: BrowserContext, { admin }: Installatio
   const tabs = [await context.newPage()];
   let at = 0;
   const behind = new Set<Page>();
+  const unsure = new Set<Page>();
+  const failed = new Set<Page>();
   const floors = new Map<Page, number>();
   const signIn = async (page: Page) => {
     await page.getByLabel("Username").fill(admin.username);
@@ -129,12 +138,23 @@ export async function signInUser(context: BrowserContext, { admin }: Installatio
     },
   };
 
+  const noteOutcome = (page: Page, step: Step) => {
+    const outcome = outcomeOf(step);
+    if (outcome === "lost") unsure.add(page);
+    if (outcome !== "done" || unsure.has(page) || behind.has(page)) failed.add(page);
+    else failed.delete(page);
+  };
+
   const act = async (
     step: Step,
     overtake: () => Promise<void> = async () => undefined,
   ): Promise<() => Promise<void>> => {
     const page = tabs[at];
-    if (step.act !== "repeat") await dismiss(page);
+    if (step.act !== "repeat") {
+      await dismiss(page);
+      if (failed.has(page)) await putAway(page);
+    }
+    noteOutcome(page, step);
     const matches = (url: URL) => url.pathname.startsWith("/api/v1/");
     const handler =
       step.trouble && step.trouble !== "double" && step.trouble !== "overtaken"
@@ -177,7 +197,7 @@ export async function signInUser(context: BrowserContext, { admin }: Installatio
     address: () => tabs[at].url(),
     reload: async () => {
       await tabs[at].reload();
-      behind.delete(tabs[at]);
+      for (const about of [behind, unsure, failed]) about.delete(tabs[at]);
     },
     tabs: () => tabs.length,
     isBehind: () => behind.has(tabs[at]),
