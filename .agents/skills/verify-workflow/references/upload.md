@@ -14,7 +14,7 @@ row "transfer large files in parts". The browser always uploads this way.
 | Browser | [`runModelUpload`](../../../../frontend/src/lib/model-upload-workflow.ts) → [`uploadArtifact`](../../../../frontend/src/lib/artifact-upload.ts) |
 | Route | [`finalize_artifact_upload`](../../../../backend/app/api/v1/artifact_uploads.py), which answers with a Job |
 | Facts | [`parse`](../../../../backend/packages/printstash-core/src/printstash_core/gcode/parser.py), read back as [`MetadataRead`](../../../../backend/app/schemas/models.py) |
-| Thumbnail | [`extract`](../../../../backend/app/modules/media/thumbnail.py), published by [`_publish_thumbnail`](../../../../backend/app/modules/derivatives/producers.py) |
+| Thumbnail | [`extract`](../../../../backend/app/modules/media/thumbnail.py), published by [`publish_thumbnail`](../../../../backend/app/modules/derivatives/producers/covers.py) |
 
 ## Healthy
 

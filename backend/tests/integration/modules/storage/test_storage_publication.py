@@ -257,9 +257,10 @@ class TestPublicationTransactions:
             setup.refresh(file)
             setup.expunge(file)
         factory = SQLiteSessionFactory(engine)
-        monkeypatch.setattr(producers, "get_session_factory", lambda: factory)
+        for module in (producers.covers, producers.runs):
+            monkeypatch.setattr(module, "get_session_factory", lambda: factory)
         backend = get_backend()
-        monkeypatch.setattr(producers, "get_backend", lambda: backend)
+        monkeypatch.setattr(producers.covers, "get_backend", lambda: backend)
         at_domain_claim = Event()
         keys = []
         original = records.mark_ready
@@ -275,7 +276,7 @@ class TestPublicationTransactions:
             authority.exec(select(Job).where(Job.id == job_id).with_for_update()).one()
 
             def publish():
-                return producers._publish_thumbnail(
+                return producers.covers.publish_thumbnail(
                     file,
                     content.png(),
                     attempt=attempt,

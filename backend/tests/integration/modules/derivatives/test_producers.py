@@ -173,7 +173,7 @@ def viewer_conversion():
     """Stand in for conversion while retaining the real staged stream custody."""
     import hashlib
 
-    prepare = producers.stl_isolation.prepare_stl
+    prepare = producers.native_files.stl_isolation.prepare_stl
 
     @contextmanager
     def converted(data: bytes, workspace: Path):
@@ -1150,7 +1150,7 @@ class TestDeriveMesh:
         def crash(*_args, **_kwargs):
             raise mesh_isolation.MeshWorkerError(ThumbnailFailureReason.RESOURCE_LIMIT)
 
-        monkeypatch.setattr(producers.mesh_isolation, "generate", crash)
+        monkeypatch.setattr(producers.mesh.mesh_isolation, "generate", crash)
 
         result = producers.derive_mesh(artifact.id)
 
@@ -1389,7 +1389,7 @@ class TestDeriveMesh:
         def collision(*_args, **_kwargs):
             raise ThumbnailPublicationError("thumbnail_key_collision")
 
-        monkeypatch.setattr(producers, "prepare_thumbnail", collision)
+        monkeypatch.setattr(producers.covers, "prepare_thumbnail", collision)
 
         with pytest.raises(
             ThumbnailPublicationError, match="^thumbnail_key_collision$"
@@ -2592,7 +2592,7 @@ class TestBegin:
 
         artifact = stored("mesh.stl", content.binary_stl())
         with StatementLog().recording() as sql:
-            _, attempts = producers._begin(artifact.id, JobKind.DERIVATIVES_MESH)
+            _, attempts = producers.runs.begin(artifact.id, JobKind.DERIVATIVES_MESH)
 
         assert set(attempts) == {DerivativeKind.METADATA, DerivativeKind.THUMBNAIL}
         assert len({attempt.token for attempt in attempts.values()}) == len(attempts)
@@ -2609,7 +2609,7 @@ class TestBegin:
         )
         db_session.commit()
 
-        _, attempts = producers._begin(artifact.id, JobKind.DERIVATIVES_MESH)
+        _, attempts = producers.runs.begin(artifact.id, JobKind.DERIVATIVES_MESH)
 
         assert set(attempts) == {DerivativeKind.THUMBNAIL}
         db_session.refresh(row)
@@ -2622,7 +2622,7 @@ class TestBegin:
             file.revision_notes = "claimed"
             session.add(file)
 
-        producers._begin(artifact.id, JobKind.DERIVATIVES_GCODE, claimed=rename)
+        producers.runs.begin(artifact.id, JobKind.DERIVATIVES_GCODE, claimed=rename)
 
         db_session.refresh(artifact)
         assert artifact.revision_notes == "claimed"
@@ -2636,7 +2636,7 @@ class TestBegin:
             raise RuntimeError("continuation unavailable")
 
         with pytest.raises(RuntimeError, match="continuation unavailable"):
-            producers._begin(artifact.id, JobKind.DERIVATIVES_GCODE, claimed=refuse)
+            producers.runs.begin(artifact.id, JobKind.DERIVATIVES_GCODE, claimed=refuse)
 
         assert db_session.exec(select(ArtifactDerivative)).all() == []
 
@@ -2649,7 +2649,9 @@ class TestBegin:
 
         transactions.clear()
 
-        begun = producers._begin(artifact.id, JobKind.DERIVATIVES_GCODE, claimed=rename)
+        begun = producers.runs.begin(
+            artifact.id, JobKind.DERIVATIVES_GCODE, claimed=rename
+        )
 
         assert begun is not None
         file, _attempts = begun
@@ -2662,7 +2664,7 @@ class TestBegin:
     def test_an_artifact_that_is_gone_claims_nothing(self, db_session):
         called: list[int | None] = []
 
-        begun = producers._begin(
+        begun = producers.runs.begin(
             404,
             JobKind.DERIVATIVES_GCODE,
             claimed=lambda _session, file, _attempts, _config: called.append(file.id),
@@ -2681,7 +2683,7 @@ class TestAttemptPublication:
         from app.modules.derivatives.kinds import group
 
         artifact = stored("cancel.gcode", content.gcode())
-        file, attempts = producers._begin(artifact.id, JobKind.DERIVATIVES_GCODE)
+        file, attempts = producers.runs.begin(artifact.id, JobKind.DERIVATIVES_GCODE)
         records.cancel(
             db_session,
             artifact,
@@ -2691,7 +2693,7 @@ class TestAttemptPublication:
         db_session.commit()
 
         with pytest.raises(records.AttemptSuperseded):
-            producers._publish_thumbnail(
+            producers.covers.publish_thumbnail(
                 file,
                 content.png(),
                 attempt=attempts[DerivativeKind.THUMBNAIL],
@@ -3274,7 +3276,9 @@ class TestDeriveViewerStl:
             with viewer_conversion(content.binary_stl(), workspace) as output:
                 yield output
 
-        monkeypatch.setattr(producers.stl_isolation, "prepare_stl", converted)
+        monkeypatch.setattr(
+            producers.native_files.stl_isolation, "prepare_stl", converted
+        )
 
         assert producers.derive_viewer_stl(artifact.id).kinds == {}
 
@@ -3322,7 +3326,7 @@ class TestDeriveViewerStl:
             db_session.commit()
             with monkeypatch.context() as patch:
                 patch.setattr(
-                    producers.stl_isolation,
+                    producers.native_files.stl_isolation,
                     "prepare_stl",
                     lambda *_args, **kwargs: viewer_conversion(
                         fresh_bytes, kwargs["workspace"]
@@ -3347,7 +3351,9 @@ class TestDeriveViewerStl:
             with viewer_conversion(content.binary_stl(), workspace) as output:
                 yield output
 
-        monkeypatch.setattr(producers.stl_isolation, "prepare_stl", converted)
+        monkeypatch.setattr(
+            producers.native_files.stl_isolation, "prepare_stl", converted
+        )
 
         assert producers.derive_viewer_stl(artifact.id).kinds == {}
 
@@ -3394,7 +3400,7 @@ class TestDeriveViewerStl:
             db_session.commit()
             with monkeypatch.context() as patch:
                 patch.setattr(
-                    producers.stl_isolation,
+                    producers.native_files.stl_isolation,
                     "prepare_stl",
                     lambda *_args, **kwargs: viewer_conversion(
                         fresh_bytes, kwargs["workspace"]
@@ -3415,7 +3421,7 @@ class TestDeriveViewerStl:
             db_session.rollback()
             raise mesh_isolation.MeshWorkerError(ThumbnailFailureReason.RESOURCE_LIMIT)
 
-        monkeypatch.setattr(producers.stl_isolation, "prepare_stl", failed)
+        monkeypatch.setattr(producers.native_files.stl_isolation, "prepare_stl", failed)
 
         assert producers.derive_viewer_stl(artifact.id).kinds == {}
 
@@ -3445,7 +3451,9 @@ class TestSourcePreparationAdmission:
             pytest.fail("oversized source reached native processing")
 
         monkeypatch.setattr(mesh_isolation, "generate", unexpected)
-        monkeypatch.setattr(producers.stl_isolation, "prepare_stl", unexpected)
+        monkeypatch.setattr(
+            producers.native_files.stl_isolation, "prepare_stl", unexpected
+        )
         if viewer:
             result = producers.derive_viewer_stl(artifact.id)
             kinds = {DerivativeKind.VIEWER_STL}
@@ -3828,7 +3836,7 @@ class TestStagedMeshPublication:
             reached_final.append(True)
             raise AssertionError("worker continued after publication failure")
 
-        monkeypatch.setattr(producers, "prepare_thumbnail", publication)
+        monkeypatch.setattr(producers.covers, "prepare_thumbnail", publication)
         monkeypatch.setattr(mesh_isolation, "generate", worker)
         with pytest.raises(RuntimeError) as error:
             producers.derive_mesh(artifact.id)
