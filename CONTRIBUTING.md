@@ -93,7 +93,7 @@ Run the relevant checks before opening a PR:
 cd backend
 uv run pytest tests -v
 uv run ruff check app/ tests/
-uv run ruff format app/ tests/
+uv run ruff format <files you changed>
 uv run --locked python scripts/check_pyright.py
 uv run --locked python scripts/check_ty.py --required
 ```

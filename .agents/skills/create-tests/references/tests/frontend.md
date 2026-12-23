@@ -115,7 +115,7 @@ module scope.
 
 ## File anatomy (vitest specifics)
 
-Follow the anatomy in SKILL.md. In vitest:
+Follow the [anatomy](../testing.md#inside-a-test-file). In vitest:
 
 ```ts
 /**
@@ -153,8 +153,7 @@ describe("sendJson", () => { ... });
 
 ### `it.each` / `describe.each`
 
-Same rule as SKILL.md: one behaviour, several inputs, identical assertion
-shape. Use object cases with a `label` so the name reads as the variant:
+Use object cases with a `label` so the name reads as the variant:
 
 ```ts
 it.each([
@@ -166,9 +165,8 @@ it.each([
 });
 ```
 
-`describe.each` for sweeping a component across a registry (every provider
-in `PRINTER_PROVIDERS`, every locale) — derive the array from the production
-constant, never copy it. A case whose assertion differs is its own `it`.
+`describe.each` for sweeping a component across a registry (every locale) —
+derive the array from the production constant, never copy it. A case whose assertion differs is its own `it`.
 
 ## Repo-specific gates a test change can trip
 
@@ -183,50 +181,11 @@ constant, never copy it. A case whose assertion differs is its own `it`.
 
 ## Coverage
 
-`pnpm coverage` — measures the app and both workspace packages, then runs
-`scripts/coverage-gate.mjs`. Report at `coverage/index.html` (and
-`packages/*/coverage/index.html`).
-
-Two things to know before reading the number.
-
-**It covers all of `src/`, and the number is low.** The include used to be
-`src/lib/**` — 1,639 of 8,530 statements — and reported 86%. Widened, the app
-reads **36% statements / 31% branches**, and none of that drop is a regression:
-it is the 6,053 statements of `src/components/**` that were never in the picture.
-There was also no coverage step in the CI frontend job at all, so the thresholds
-in `vite.config.ts` were enforced nowhere. Both are fixed; the gap is now visible
-and gated.
-
-**Coverage cannot see Playwright.** Route-level behaviour lives in
-`tests/e2e/` (mock API) and `tests/e2e-real/` (live backend), and none of it
-appears in any coverage report. So `src/pages/**` at ~43% is a record of what
-vitest reaches, not a claim about what is tested — and, more to the point,
-**adding a Playwright test moves no coverage number.** On a UI feature the matrix
-is the only evidence you have.
-
-Floors live in `scripts/coverage-gate.mjs`, not in `vite.config.ts`: vitest
-thresholds can only enforce a lower bound. Exceeding a floor by more than its
-slack prints a maintenance notice; only a regression fails. There
-is one floor per area (`src/lib/`, `src/components/`, `src/pages/`, `src/`) plus
-one per workspace package, because a single aggregate over 8,530 statements hides
-a whole directory rotting. A file under a directory with no floor also fails the
-gate rather than averaging into a neighbour.
-
-`@printstash/ui` sits at 32% statements / 16% branches. It is small, but
-`DESIGN.md` requires every component to compose those primitives, so one
-uncovered branch in `overlay.ts` is an uncovered branch in every dialog — treat
-it as the highest-yield target in the frontend, not the smallest.
+`pnpm coverage` measures the app and both workspace packages.
+[Coverage floors](../../../run-tests/references/running-tests.md#coverage-regression-floors)
+has the gate. A file under a directory with no floor fails it.
 
 ## Validate
 
-```bash
-cd frontend
-pnpm lint && pnpm format:check && pnpm typecheck
-pnpm exec vitest run <affected-test-paths>
-```
-
-Select the files by the changed behavior using [running tests](../../../run-tests/references/running-tests.md).
-PR CI runs `pnpm test` across the app and workspace packages; `Deep CI` runs
-`pnpm coverage` on manual dispatch;
-use those full commands locally for release validation, an explicit request,
-or work on the suite or coverage floors.
+Run the [frontend lanes](../../../run-tests/SKILL.md#run-the-selected-lanes) with
+the affected test paths.

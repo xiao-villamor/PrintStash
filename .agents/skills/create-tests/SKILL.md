@@ -11,8 +11,7 @@ Use one test per behavior, parameterized when several inputs prove the same
 invariant. Every new feature needs one e2e test for its headline capability.
 
 Read the [test-design policy](references/testing.md) before changing a test.
-It owns the matrix format, full behavior sweep, tier rules, and coverage
-floors. Load each applicable runtime reference from it. Use
+It owns the matrix format, full behavior sweep and tier rules. Load each applicable runtime reference from it. Use
 [run-tests](../run-tests/SKILL.md) for local and CI execution.
 
 ## Plan from intent and walk the implementation
