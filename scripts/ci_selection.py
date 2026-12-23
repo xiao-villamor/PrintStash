@@ -38,7 +38,6 @@ BACKEND_SUITES = {
         " tests/integration/api/v1/provider_connections"
         " tests/integration/api/v1/spoolman tests/integration/api/v1/storage"
         " tests/integration/api/v1/taxonomy tests/integration/modules/ingestion"
-        " tests/integration/modules/derivatives"
     ),
     "integration-migrations-a": (
         "tests/integration/db/migrations/test_[a-lqr]*.py"
@@ -57,6 +56,7 @@ BACKEND_SUITES = {
     ),
     "integration-library-media": (
         "tests/integration/modules/library tests/integration/modules/media"
+        " tests/integration/modules/derivatives"
     ),
     "integration-administration": (
         "tests/integration/modules/administration tests/integration/modules/analytics"
