@@ -93,8 +93,30 @@ html[data-detached] body.popup {
   gap: var(--space-12);
   min-height: 0;
   margin: calc(-1 * var(--space-4));
+  margin-bottom: 0;
   padding: var(--space-4);
   overflow-y: auto;
+}
+
+@property --scroll-fade {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+@keyframes scroll-fade {
+  from,
+  90% {
+    --scroll-fade: var(--space-16);
+  }
+}
+
+@supports (animation-timeline: scroll()) {
+  #capture-content {
+    mask-image: linear-gradient(#000 calc(100% - var(--scroll-fade)), transparent);
+    animation: scroll-fade linear;
+    animation-timeline: scroll(self);
+  }
 }
 
 .popup-tabs,
@@ -1505,8 +1527,8 @@ label.file-picker-button:active {
 }
 
 .page-thumb {
-  width: 72px;
-  height: 72px;
+  width: 64px;
+  height: 64px;
   flex: none;
   border-radius: var(--radius-lg);
   background: var(--muted);
@@ -1541,7 +1563,7 @@ label.file-picker-button:active {
   display: flex;
   align-items: center;
   gap: var(--space-8);
-  min-height: 44px;
+  min-height: 40px;
   padding: 0 var(--space-12);
 }
 
@@ -1606,7 +1628,7 @@ button.row-open:active:not(:disabled) {
   justify-content: flex-start;
   text-align: start;
   width: 100%;
-  min-height: 44px;
+  min-height: 36px;
   border: 0;
   border-radius: var(--radius-lg);
   padding: 0 var(--space-12);
@@ -1883,8 +1905,8 @@ button#import-again:hover {
 }
 
 .capture-loading-model .skeleton:first-child {
-  width: 72px;
-  height: 72px;
+  width: 64px;
+  height: 64px;
   flex: none;
 }
 

@@ -553,6 +553,15 @@ describe("loaded extension", () => {
         await browser.$("#page-done").click();
         assert.equal(await browser.$("#file-count").getText(), "2 of 104");
         assert.equal(await browser.$("#grouping-hint").getText(), "Each file becomes a part.");
+        const spacing = await browser.execute(() => {
+          const box = (id: string) => document.querySelector(id)!.getBoundingClientRect();
+          return {
+            collection: box("#capture-content").bottom - box("#capture-collection").bottom,
+            action: box("#capture-action-bar").top - box("#capture-content").bottom,
+          };
+        });
+        assert.ok(spacing.collection >= 0, `Collection is cut by ${-spacing.collection}px`);
+        assert.ok(spacing.action >= 12, `Import is ${spacing.action}px from the form`);
         await browser.$("#change-images").click();
         const secondImage = browser.$(".gallery-option:nth-child(2) input");
         await secondImage.waitForExist();

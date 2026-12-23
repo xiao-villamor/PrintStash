@@ -58,6 +58,7 @@
 
 - Browser extension: double-clicking **Import** no longer cancels the import. **Cancel import** takes that button's place, and the second click used to land on it.
 - Browser extension: the highlight around **Import** and the other buttons is no longer cut off at the edge of the panel.
+- Browser extension: the review shows the whole **Collection** field above **Import** instead of cutting it in half. The rest of a longer form fades out at the edge.
 - Browser extension: when a site's files can't be read, the message points to **Choose file** in the same panel instead of Pending Imports. A MakerWorld listing too large to read now says so.
 - Browser extension: opening the panel no longer flashes the connection form or a form that disappears once PrintStash says it already has the model. Reviewing the files no longer moves the fields below them, and **Escape** on the files or images page returns to the summary instead of closing the panel.
 - **Similar Models.** Opening the matches of a Model no longer fails after an update while an analysis started by the previous version is still pending.
