@@ -19,7 +19,8 @@ afterEach(() => {
 
 type Entry = { kind: string; state: string };
 type Rules = {
-  models?: { id: number; collection_id: number; files: { id: number }[] }[];
+  models?: { id: number; collection_id: number | null; files: { id: number }[] }[];
+  bytes?: Record<number, string>;
   accepts?: (token: string) => boolean;
   jobs?: Entry[];
   outputs?: Entry[];
@@ -30,6 +31,7 @@ type Rules = {
 
 async function service({
   models = [],
+  bytes = {},
   accepts = () => true,
   jobs = [],
   outputs = [],
@@ -61,6 +63,11 @@ async function service({
     if (reply !== undefined) {
       if (Number.isInteger(reply)) answer(Number(reply), "{}");
       else answer(200, String(reply));
+      return;
+    }
+    const [, file] = /\/files\/(\d+)\/download$/.exec(pathname) ?? [];
+    if (file) {
+      answer(200, bytes[Number(file)] ?? "");
       return;
     }
     const one = models.find(({ id }) => pathname === `/api/v1/models/${id}`);
@@ -108,6 +115,21 @@ describe("connect", () => {
     });
     const api = await connect(url, admin);
     await expect(api.stored()).rejects.toThrow(new ReadFailed("documents answered no list"));
+  });
+  it("reads the bytes of a file again only when it is not quick", async () => {
+    const bytes = { 3: "G28" };
+    const file = { id: 3, original_filename: "gear.gcode", tags: [] };
+    const model = { id: 1, collection_id: null, trashed_source_files: [], files: [file] };
+    const { url, asked } = await service({ models: [model], bytes });
+    const api = await connect(url, admin);
+    const digestOf = async (quick: boolean) => (await api.stored(quick)).models[0].files[0].sha256;
+    const before = await digestOf(true);
+    bytes[3] = "G1 X9";
+    expect(await digestOf(true)).toBe(before);
+    expect(asked.filter((path) => path.endsWith("/download"))).toHaveLength(1);
+    const after = await digestOf(false);
+    expect(after).not.toBe(before);
+    expect(await digestOf(true)).toBe(after);
   });
   describe("when a read is slow", () => {
     const slow = "/api/v1/models/trash";

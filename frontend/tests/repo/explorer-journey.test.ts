@@ -18,10 +18,10 @@ import {
 } from "../e2e-real/explorer/journey";
 import { deletedIn } from "../e2e-real/explorer/colleague";
 import { Prevented } from "../e2e-real/explorer/controls";
-import type { Known } from "../e2e-real/explorer/known";
+import { knownFindings, type Known } from "../e2e-real/explorer/known";
 import type { Stored } from "../e2e-real/observer/judge";
 import type { Doer, Special, Verdict } from "../e2e-real/observer/observer";
-import type { Outcome } from "../e2e-real/observer/world";
+import type { Intent, Outcome } from "../e2e-real/observer/world";
 
 const unknown: Recognise = (findings) => findings.map(() => undefined);
 const agrees: Verdict = { verdict: "agrees", judged: ["page name"], ms: 1, workMs: 0 };
@@ -94,8 +94,8 @@ const favorite: Step = { act: "favorite", model: "anvil", on: true };
 
 const holding = (...held: typeof models): ReturnType<Cast["observer"]["state"]> => {
   const stored: Stored = { models: held, trash: [], collections: [], trashedCollections: [] };
-  const world = { ...stored, trash: [], purged: [], collections: [], orders: [] };
-  return { stored, world: { ...world, trashedCollections: [] } };
+  const nothing = { trash: [], purged: [], collections: [], orders: [], trashedCollections: [] };
+  return { stored, world: { ...nothing, models: held } };
 };
 
 function theatre() {
@@ -107,11 +107,14 @@ function theatre() {
     reload: async (): Promise<void> => undefined,
     leave: async (): Promise<void> => undefined,
     recognise: unknown,
+    known,
     tally: newTally(),
     retried: 0,
     verdicts: new Array<Verdict>(),
     checks: new Array<Special>(),
     outcomes: new Array<Outcome>(),
+    asked: new Array<Intent["do"]>(),
+    withheld: false,
     doers: new Array<Doer>(),
     colleague: new Array<Bare>(),
     isPrevented: false,
@@ -136,6 +139,7 @@ function theatre() {
       },
       tabs: () => 1,
       isBehind: () => false,
+      wasWithheld: () => seen.withheld,
       caughtUp: () => true,
       fallBehind: () => undefined,
       history: async () => ({ back: false, forward: false }),
@@ -143,6 +147,7 @@ function theatre() {
     observer: {
       record: (intent, outcome, by = "user") => {
         seen.outcomes.push(outcome);
+        seen.asked.push(intent.do);
         seen.doers.push(by);
         return { intent };
       },
@@ -161,7 +166,7 @@ function theatre() {
   };
   const begin = (start: StartState = "empty") =>
     follow(cast, start, {
-      known,
+      known: seen.known,
       recognise: (findings, steps) => seen.recognise(findings, steps),
       tally: seen.tally,
     });
@@ -204,6 +209,14 @@ describe("a journey", () => {
   let { seen, begin } = theatre();
   beforeEach(() => {
     ({ seen, begin } = theatre());
+  });
+
+  it("expects nothing of a step that its page did not offer", async () => {
+    const journey = await begin();
+    seen.withheld = true;
+    await journey.take(lost);
+    expect(seen.asked).toEqual(["look"]);
+    expect(journey.situation()).toMatchObject({ lost: null });
   });
 
   describe("with a step its user could not do", () => {
@@ -432,6 +445,97 @@ describe("a journey", () => {
     });
   });
 
+  describe("with a known finding that changes without its user", () => {
+    const badge: Known = {
+      id: "badge",
+      reason: "",
+      kind: "page-disagrees",
+      subject: "^status of the printer",
+      after: null,
+      found: "ready|printing",
+    };
+    const old: Verdict = {
+      ...stale,
+      discrepancies: [
+        {
+          kind: "page-disagrees",
+          subject: "status of the printer at /printers/1",
+          expected: "printing",
+          found: "ready",
+        },
+      ],
+    };
+    const standing = (...statuses: string[]) => {
+      const state = holding(...models);
+      const machines = statuses.map((status, id) => ({
+        id,
+        name: String(id),
+        status,
+        drained: false,
+        asks: false,
+        does: "ready" as const,
+        prints: null,
+        received: [],
+        runs: [],
+      }));
+      return { ...state, stored: { ...state.stored, workshop: { machines, prints: [] } } };
+    };
+    beforeEach(() => {
+      seen.known = [badge];
+      seen.state = standing("ready");
+    });
+    it("goes on once the page is loaded again", async () => {
+      seen.verdicts = [old];
+      const journey = await begin();
+      await journey.take(favorite);
+      expect(seen.tally.known).toEqual({ badge: 1 });
+      expect(seen.checks[0].isLasting).toBeDefined();
+      expect(seen.checks[1].isLasting).toBeUndefined();
+    });
+    it("reports it when the loaded page shows it too", async () => {
+      seen.verdicts = [old, old];
+      const journey = await begin();
+      await expect(journey.take(favorite)).rejects.toBeInstanceOf(Found);
+    });
+    it("loads the page once more if a printer changed meanwhile", async () => {
+      seen.verdicts = [old, old];
+      seen.reload = async () => {
+        seen.state = standing(seen.reloads === 1 ? "printing" : "ready");
+      };
+      const journey = await begin();
+      await journey.take(favorite);
+      expect(seen.reloads).toBe(2);
+      expect(seen.tally.known).toEqual({ badge: 2 });
+    });
+  });
+
+  describe("with a known finding of its start", () => {
+    const unmarked: Verdict = {
+      ...stale,
+      discrepancies: [
+        {
+          kind: "field-changed",
+          subject: "status of file anvil.gcode of anvil",
+          expected: '"known_good"',
+          found: '""',
+        },
+      ],
+    };
+    beforeEach(() => {
+      seen.known = knownFindings();
+      seen.verdicts = [unmarked];
+    });
+    it("goes on when it is met before the first step", async () => {
+      const journey = await begin("busy");
+      await journey.take(favorite);
+      expect(seen.tally.known).toEqual({ "print-settled-by-history-stays-unmarked": 1 });
+    });
+    it("reports the same after a step", async () => {
+      const journey = await begin("empty");
+      await expect(journey.take(favorite)).rejects.toBeInstanceOf(Found);
+    });
+  });
+
   it("remembers where it met a known finding", async () => {
     seen.verdicts = [stale];
     const journey = await begin();
@@ -472,6 +576,7 @@ describe("a journey", () => {
         steps: [],
         doers: deletedIn("lived-in").map(() => "colleague"),
       },
+      { what: "what they set up", start: "busy", steps: [], doers: ["colleague"] },
     ])("tells the observer that they did $what", async ({ start, steps, doers }) => {
       const journey = await begin(start);
       for (const step of steps) await journey.take(step);
@@ -513,6 +618,11 @@ describe("a journey", () => {
         expect(seen.reloads).toBe(1);
       },
     );
+    it("finds a start that is wrong before the first step", async () => {
+      seen.verdicts.push(stale);
+      await expect(begin("busy")).rejects.toThrow(Found);
+      expect(seen.checks).toEqual([{ reload: false }]);
+    });
     it("lets a change that they overtook be refused aloud", async () => {
       const journey = await begin();
       await journey.take({ ...change, trouble: "overtaken" });

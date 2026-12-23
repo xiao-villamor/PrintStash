@@ -35,6 +35,7 @@ export async function pressIfPossible(
   { press, control }: Press,
   usualMs: number,
 ): Promise<void> {
+  if (!control) throw new Error("Nothing on the page is pressed, so nobody can take it away");
   const wasVisible = (await control.count()) === 1 && (await control.isVisible());
   page.setDefaultTimeout(BARRED_MS);
   try {

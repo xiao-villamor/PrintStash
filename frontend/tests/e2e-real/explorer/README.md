@@ -1,6 +1,6 @@
 # Explorer
 
-Lets a generator use the Library as a person would, in a real browser and a real
+Lets a generator use the Library and the printers as a person would, in a real browser and a real
 installation, while the [observer](../observer/README.md) judges every step.
 
 ```bash
@@ -24,8 +24,11 @@ installation before each journey. `--journeys` and `--length` (8 steps) limit a 
 begins once the first installation is up. While the user works in one installation, another is
 made ready.
 
-Journeys begin in turn from each of these, and twice as often from `lived-in`, or from one of
-them with `--start`:
+`--domain` says what to explore: `library`, which is the default, [`printing`](printing/README.md)
+or `all`.
+
+Journeys in the Library begin in turn from each of these, and twice as often from `lived-in`, or
+from one of them with `--start`. The starts of the other domains are in their own README.
 
 | Start      | What the Library holds                                                                    |
 | ---------- | ----------------------------------------------------------------------------------------- |
@@ -123,7 +126,8 @@ how a browser performs it, what it asks of the product and how it ends. [act.ts]
 what a domain and an act are. [library](library/domain.ts) is the Library, the page of a Model
 and Trash. [documents](documents/domain.ts) are those of a collection or of a Model,
 [sets](sets/domain.ts) are the multipart sets, and [people](people/domain.ts) is who is at the
-browser and what each person may do. [browsing.ts](browsing.ts) has the acts about the browser itself, such as another tab.
+browser and what each person may do.
+[printing](printing/README.md) is printers, their queue and prints. [browsing.ts](browsing.ts) has the acts about the browser itself, such as another tab.
 To add a domain, write it in a folder of its own and name its steps, its pages and itself in
 [domains.ts](domains.ts), and take what it covers out of [elsewhere.ts](elsewhere.ts). It fills its
 own part of each start state, so no file of another domain changes for that.
@@ -169,6 +173,8 @@ its refusal is accepted, and every other change must be saved.
 
 When the right to save is withdrawn, the button may go away or be disabled. A button that is there,
 enabled and does not answer is reported like in any other step.
+
+Nothing goes wrong around an act that happens away from the page, such as a printer that finishes.
 
 [colleague.ts](colleague.ts) is a second user, an administrator who works through the public API.
 An open page need not know what they did. The page loaded again must, and the user goes on from
@@ -273,14 +279,18 @@ and the difference is in that step's own words. In a list nothing else may diffe
 that never took effect may only explain what the list shows too much, not what it lacks. Outside
 lists, `found` is a pattern for the whole observed text, not for a part of it. The journey
 then loads the page again and judges it again. If the step itself was impossible, it is tried
-once more there. Remove an entry when its defect is fixed.
+once more there. An entry whose `after` is null is about what changes without a step, such as
+what a printer does. Its `subject` and `found` alone tell it, and the check does not wait for it
+to pass. Remove an entry when its defect is fixed.
 
 ## What it does not do
 
-- Print, or use anything outside the Library, its documents and multipart sets, Trash and the
-  rights of people.
-- What the [table](#what-a-user-can-do-and-what-is-tried) calls `left`, such as archives, share
-  links and the print history.
+- Use anything outside the Library, its documents and multipart sets, Trash, the rights of people,
+  printers and their queue.
+- Give anybody but the administrator the right to use a printer. The printers go on while somebody
+  else is at the browser, who sees nothing of them.
+- What the [table](#what-a-user-can-do-and-what-is-tried) calls `left`, such as archives and
+  share links.
 - Choose Models as the cover of a collection, or a picture of the source as the cover of a Model.
 - Build a multipart set from a selection in the Library, attach a guide to one, or rename a part.
 - Take documents out of Trash in the browser, because no page lists them.

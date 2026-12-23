@@ -19,6 +19,13 @@ import {
   type World,
   type Written,
 } from "./world.ts";
+import {
+  adoptWorkshop,
+  compareWorkshop,
+  owedByWorkshop,
+  endedWell,
+  type StoredWorkshop,
+} from "./workshop-judge.ts";
 
 export const KINDS = [
   "missing",
@@ -99,11 +106,15 @@ export type StoredPerson = {
   reached: string[];
 };
 
+/** A print that was started and has ended well, and the file in the Library that it is of. */
+export type Finished = { id: number; fileId: number };
+
 /**
  * What the public API holds. A collection has a `path` of names and its product `address`. Its
  * description and tags are judged only where they were read, and so are the saved `views`, the
- * documents, the multipart `sets` and the `people`. If this is only what one of them may see, `seenBy` says who, and
- * a `role` what they may do.
+ * documents, the multipart `sets` and the `people`. The prints that are `finished` are read where no
+ * `workshop` holds them. If this is only what one of them may see, `seenBy` says who, and a `role`
+ * what they may do.
  */
 export type Stored = {
   models: StoredModel[];
@@ -111,6 +122,8 @@ export type Stored = {
   collections: StoredCollection[];
   trashedCollections: string[];
   views?: string[];
+  finished?: Finished[];
+  workshop?: StoredWorkshop;
   documents?: StoredDocument[];
   documentTrash?: Pick<StoredDocument, "id" | "name" | "collection" | "model">[];
   sets?: StoredSet[];
@@ -121,12 +134,14 @@ export type Stored = {
 
 /**
  * One list a page shows, such as its Model cards. It is incomplete when the page says it
- * holds more than it lists, and then only what is listed can be judged.
+ * holds more than it lists, and then only what is listed can be judged. It is `passing` when the
+ * page need not show it again once it is loaded again.
  */
-export type Fact = { name: string; values: string[]; complete: boolean };
+export type Fact = { name: string; values: string[]; complete: boolean; passing?: true };
 /**
  * What a page shows. `deep` is whether the Library says that it includes the Models of
  * subfolders. `absent` names the facts that a drawn page of this address has, and this one lacks.
+ * The page of a printer that says it is out of reach is `away`.
  */
 export type Shown = {
   address: string;
@@ -134,6 +149,7 @@ export type Shown = {
   absent: string[];
   alerts: string[];
   deep: boolean;
+  away?: boolean;
 };
 
 /**
@@ -260,11 +276,14 @@ function marksOf(expected: Model, found: StoredModel): Discrepancy[] {
   const same = (a: Mark, b: Mark) => {
     const [before, now] = [marksWords(a), marksWords(b)];
     if (before.recommended === "undecided") now.recommended = before.recommended;
-    return a.sha256 === b.sha256 && JSON.stringify(before) === JSON.stringify(now);
+    const isSame = a.file === undefined || b.file === undefined || a.file === b.file;
+    return isSame && a.sha256 === b.sha256 && JSON.stringify(before) === JSON.stringify(now);
   };
   const surplus = minus(held, marks, (a, b) => same(b, a));
   const wrong = minus(marks, held, same).flatMap((one) => {
-    const now = surplus.find(({ sha256 }) => sha256 === one.sha256);
+    const now =
+      surplus.find(({ file }) => file !== undefined && file === one.file) ??
+      surplus.find(({ sha256 }) => sha256 === one.sha256);
     if (!now) return [];
     const [before, after] = [marksWords(one), marksWords(now)];
     const fields = ["label", "status", "notes", "tags", "recommended"] as const;
@@ -282,21 +301,36 @@ function marksOf(expected: Model, found: StoredModel): Discrepancy[] {
 }
 
 const UNJUDGED = new Set(["", "needs_test"]);
-const GOOD = "known_good";
 
-function afterPrinting(model: Model, { kept: now }: StoredModel, printed: string[]): Model {
+function finishedNow(world: World, { finished = [], models }: Stored) {
+  const open = [...(world.printed ?? [])];
+  const marks = models.flatMap(({ kept }) => kept?.marks ?? []);
+  const files = finished.flatMap(({ id, fileId }) => {
+    const mark = marks.find(({ file }) => file === fileId);
+    const at = mark ? open.indexOf(mark.sha256) : -1;
+    if (at < 0 || world.finished?.includes(id)) return [];
+    open.splice(at, 1);
+    return [fileId];
+  });
+  return { files, open };
+}
+
+const printedWell = (world: World, stored: Stored): number[] =>
+  world.workshop && stored.workshop
+    ? endedWell(world.workshop, stored.workshop)
+    : finishedNow(world, stored).files;
+
+function afterPrinting(model: Model, { kept: now }: StoredModel, printed: number[]): Model {
   if (!model.kept) return model;
-  const goodOf = (marks: Mark[] = [], sha256: string) =>
-    marks.filter((one) => one.sha256 === sha256 && one.status === GOOD).length;
-  const marks: Mark[] = [];
-  for (const [at, one] of model.kept.marks.entries()) {
-    const known = [...marks, ...model.kept.marks.slice(at)];
-    const isGood =
-      printed.includes(one.sha256) &&
-      UNJUDGED.has(one.status) &&
-      goodOf(known, one.sha256) < goodOf(now?.marks, one.sha256);
-    marks.push(isGood ? { ...one, status: GOOD } : one);
-  }
+  const marks = printed.reduce((known, id) => {
+    const found = now?.marks.find(({ file }) => file === id);
+    const own =
+      known.find(({ file }) => file === id) ??
+      known.find(({ file, sha256 }) => file === undefined && sha256 === found?.sha256);
+    return known.map((one) =>
+      one === own && UNJUDGED.has(one.status) ? { ...one, status: "known_good" } : one,
+    );
+  }, model.kept.marks);
   return { ...model, kept: { ...model.kept, marks } };
 }
 
@@ -341,6 +375,7 @@ export function pairModels(expected: Model[], stored: StoredModel[]) {
 }
 
 function modelsOf(world: World, stored: Stored): Discrepancy[] {
+  const printed = printedWell(world, stored);
   const { pairs, lost, extra } = pairModels(world.models, stored.models);
   const trashed = (name: string) => stored.trash.some((entry) => entry.name === name);
   const removed = [...world.trash.map(({ name }) => name), ...world.purged];
@@ -362,7 +397,7 @@ function modelsOf(world: World, stored: Stored): Discrepancy[] {
         : []),
       ...detailsOf(expected, found),
       ...filesOf(expected, found),
-      ...keptOf(afterPrinting(expected, found, world.printed ?? []), found),
+      ...keptOf(afterPrinting(expected, found, printed), found),
     ]),
     ...lost.map(({ name }) => ({
       kind: "missing" as const,
@@ -558,6 +593,7 @@ export function compareStored(world: World, stored: Stored): Discrepancy[] {
     ...viewsOf(world, stored),
     ...documentsOf(world, stored, pairModels(world.models, stored.models).pairs),
     ...setsOf(world, stored),
+    ...compareWorkshop(world.workshop, stored.workshop, stored.models),
     ...(world.people ?? []).flatMap((person) => rightsOf(world, person, stored)),
   ];
 }
@@ -894,6 +930,9 @@ function owedBy(address: string, deep: boolean, stored: Stored): Map<string, Owe
     owed.set("folder counts", exactly(counts));
     owed.set("total", exactly([String(cards.length)]));
   }
+  if (stored.workshop)
+    for (const [name, values] of owedByWorkshop(address, stored.workshop))
+      owed.set(name, exactly(values));
   const { asked, model } = modelAt(address, stored);
   if (!asked) return owed;
   const only = (value: string | null | undefined) => exactly(value ? [value] : []);
@@ -914,9 +953,12 @@ function owedBy(address: string, deep: boolean, stored: Stored): Map<string, Owe
   return owed;
 }
 
+const PRINTERS = /^\/printers(?:[/?]|$)/;
+
 function undrawn({ address, absent, alerts }: Shown, stored: Stored): Discrepancy[] {
   const { asked, model } = modelAt(address, stored);
   if (alerts.length || (asked && !model)) return [];
+  if (stored.seenBy !== undefined && PRINTERS.test(address)) return [];
   const spare = [
     ...(model?.collection ? [] : ["collection"]),
     ...(stored.documents?.some((one) => one.model === model?.id) ? [] : ["attachments"]),
@@ -957,7 +999,8 @@ export function compareShown(shown: Shown, stored: Stored): Discrepancy[] {
 
 /** Everything that a page shows differently once it is loaded again. */
 export function compareReload(shown: Shown, reloaded: Shown): Discrepancy[] {
-  return shown.facts.flatMap(({ name, values, complete }) => {
+  return shown.facts.flatMap(({ name, values, complete, passing }) => {
+    if (passing) return [];
     const again = reloaded.facts.find((fact) => fact.name === name);
     if (again && (!complete || !again.complete || say(values) === say(again.values))) return [];
     return [
@@ -1014,6 +1057,8 @@ export function compareRefusals(problems: Problem[]): Discrepancy[] {
 
 const RESOURCE =
   /^\/api\/v1\/((?:models|files|collections|documents|multipart-models)\/\d+)(?=[/?]|$)/;
+
+const PRINTER = /^\/api\/v1\/(printers\/\d+)\//;
 
 /** The name the user knows a resource by, and the resource that stays the same if it is renamed. */
 export type Seen = Map<string, SeenAs>;
@@ -1085,18 +1130,22 @@ export function compareStay({ address, alerts }: Shown, gone: Map<string, string
  * collection in `taken`, which somebody else deleted, is not accepted, and says so: it is
  * another failure than a look-up of a collection that is still there or was renamed.
  *
+ * A printer in `offline` cannot be asked for anything, so the page need not tell each read of it
+ * that failed, if it shows that the printer is out of reach.
+ *
  * The product answers 409 when what a page may see changed while its thumbnails were read, and
  * the page must then read the Library's list again.
  */
 export function compareProblems(
   problems: Problem[],
   notices: string[],
-  { address, alerts }: Shown,
+  { address, alerts, away }: Shown,
   {
     gone,
     troubled,
     taken = [],
-  }: { gone: Map<string, string>; troubled: boolean; taken?: string[] },
+    offline = [],
+  }: { gone: Map<string, string>; troubled: boolean; taken?: string[]; offline?: string[] },
 ): Discrepancy[] {
   const here = pageOf(address);
   return problems.flatMap((problem): Discrepancy[] => {
@@ -1118,6 +1167,9 @@ export function compareProblems(
       return [{ kind: "needless-error", subject, expected, found: told.join("; ") }];
     }
     if (told.length) return [];
+    const [, printer = ""] = PRINTER.exec(problem.address) ?? [];
+    const isShown = away === true && here === printer;
+    if (isShown && problem.method === "GET" && offline.includes(printer)) return [];
     return [
       {
         kind: "request-unhandled",
@@ -1239,7 +1291,9 @@ export function adopt(world: World, stored: Stored): World {
     orders: [],
     about: aboutIn(stored),
     views: stored.views,
-    printed: world.printed,
+    printed: finishedNow(world, stored).open,
+    finished: stored.finished?.map(({ id }) => id),
+    workshop: adoptWorkshop(world.workshop, stored.workshop, stored.models),
     ...filedIn(world, stored),
     ...setsIn(world, stored),
     people: stored.people?.map(({ name, grants, views }) => ({ name, grants, views })),

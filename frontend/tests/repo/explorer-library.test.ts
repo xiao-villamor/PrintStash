@@ -5,6 +5,7 @@
 import { describe, expect, it } from "vitest";
 import { ACTS, type Bare } from "../e2e-real/explorer/domains";
 import { titled } from "../e2e-real/explorer/library/several";
+import { printing } from "../e2e-real/explorer/printing/domain";
 import { intentOf } from "../e2e-real/explorer/offers";
 import type { Composition } from "../e2e-real/observer/sets";
 import type { Intent } from "../e2e-real/observer/world";
@@ -315,7 +316,9 @@ describe("the acts of the Library", () => {
     expect(intentOf(step)).toEqual(asks);
   });
   it("are all named here, if they change something", () => {
-    const changing = Object.entries(ACTS).filter(([, { does }]) => does === "change");
+    const changing = Object.entries(ACTS).filter(
+      ([name, { does }]) => does === "change" && !(name in printing.acts),
+    );
     expect(new Set(ASKED.map(({ step }) => step.act))).toEqual(
       new Set(changing.map(([name]) => name)),
     );

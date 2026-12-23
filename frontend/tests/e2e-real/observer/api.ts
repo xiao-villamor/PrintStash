@@ -26,7 +26,13 @@ export type Work = { open: string[]; failed: { id: string; kind: string; error: 
 
 const IMAGES = /\/api\/v1\/documents\/(\d+)\/images\/(([0-9a-f]+)\.\w+)/g;
 
-/** The public API, read as an administrator with a session of its own, and as other `people`. */
+/**
+ * The public API, read as an administrator with a session of its own, and as other `people`.
+ *
+ * `stored` reads the bytes of every file. A `quick` one takes those of a file that was read before
+ * for the same, because the product never writes to a file again: a change has another id. Whoever
+ * reads quickly must read everything once more in the end, or bytes that changed are never found.
+ */
 export async function connect(
   api: string,
   admin: Account,
@@ -34,6 +40,7 @@ export async function connect(
 ) {
   const secrets: string[] = [];
   const finished = new Set<number>();
+  const digests = new Map<number, string>();
   const { read, json, all } = await openSession(api, admin, {
     patienceMs,
     secrets,
@@ -137,18 +144,32 @@ export async function connect(
     return { cover: await bytesOf(picture), picture };
   };
 
-  const modelOf = async (id: number, pathOf: (id: number) => string): Promise<StoredModel> => {
+  const digestOf = async (id: number, quick: boolean): Promise<string> => {
+    const before = quick ? digests.get(id) : undefined;
+    if (before !== undefined) return before;
+    const body = await (await read(`files/${id}/download`)).arrayBuffer();
+    const digest = sha256(new Uint8Array(body));
+    digests.set(id, digest);
+    return digest;
+  };
+
+  const modelOf = async (
+    id: number,
+    pathOf: (id: number) => string,
+    quick: boolean,
+  ): Promise<StoredModel> => {
     const model = await json<ApiModel>(`models/${id}`);
     const collection = model.collection_id === null ? null : pathOf(model.collection_id);
     const files = await Promise.all(
-      model.files.map(async (file) => {
-        const body = await (await read(`files/${file.id}/download`)).arrayBuffer();
-        return { name: file.original_filename, sha256: sha256(new Uint8Array(body)) };
-      }),
+      model.files.map(async (file) => ({
+        name: file.original_filename,
+        sha256: await digestOf(file.id, quick),
+      })),
     );
     const kept: Kept = {
       source: model.source_url ?? "",
       marks: model.files.map((file, at) => ({
+        file: file.id,
         sha256: files[at].sha256,
         label: file.revision_label ?? "",
         status: file.revision_status ?? "",
@@ -176,7 +197,7 @@ export async function connect(
     };
   };
 
-  const stored = async (): Promise<Stored> => {
+  const stored = async (quick = false): Promise<Stored> => {
     const [listed, trash, collections, trashedCollections, views] = await Promise.all([
       all<{ id: number }>("models"),
       all<{ id: number; name: string; collection: string | null }>("models/trash"),
@@ -208,7 +229,7 @@ export async function connect(
     );
     const described = pictured.map(({ picture: _picture, ...one }) => one);
     const isLive = (id: number) => collections.some((collection) => collection.id === id);
-    const models = await Promise.all(listed.map(({ id }) => modelOf(id, pathOf)));
+    const models = await Promise.all(listed.map(({ id }) => modelOf(id, pathOf, quick)));
     const documents = await documentsOf(models, pathOf);
     const sets = await Promise.all(composed.map(({ id }) => setOf(id, pathOf)));
     const buried = (list: { id: number; name: string; collection: string | null }[]) =>
@@ -272,5 +293,5 @@ export async function connect(
     });
     return (await Promise.all(outputs)).flat();
   };
-  return { stored, work, derived, secrets };
+  return { stored, work, derived, secrets, json };
 }

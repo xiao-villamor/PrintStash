@@ -120,6 +120,7 @@ export const library: DomainOf<LibrarySteps> = {
   changes,
   theirs,
   needs: needsOf,
+  owes: () => [],
   placeAt: ({ pathname, searchParams }, { models, collections }) => {
     const id = /^\/models\/(\d+)$/.exec(pathname)?.[1];
     const model = models.find((entry) => String(entry.id) === id);
@@ -148,4 +149,5 @@ export const library: DomainOf<LibrarySteps> = {
   putAway: stopSelecting,
   stock,
   before: deletedIn,
+  given: () => [],
 };

@@ -3,8 +3,9 @@
  * its user could not do is a false alarm, and an empty run must not read as proof.
  */
 import { describe, expect, it } from "vitest";
-import type { Place, Situation, Step } from "../e2e-real/explorer/domains";
+import type { Focus, Place, Situation, Step } from "../e2e-real/explorer/domains";
 import { artifact, contentOf } from "../e2e-real/explorer/files";
+import { printing as PRINTING } from "../e2e-real/explorer/printing/domain";
 import type { Host } from "../e2e-real/explorer/generator";
 import { barringOf, overtakingOf, STARTS } from "../e2e-real/explorer/colleague";
 import { createGuide } from "../e2e-real/explorer/guide";
@@ -30,9 +31,11 @@ import { fitted } from "../e2e-real/explorer/shorter";
 import type { Discrepancy } from "../e2e-real/observer/judge";
 import { worldFor } from "../e2e-real/observer/people";
 import type { MultipartSet } from "../e2e-real/observer/sets";
+import type { Machine, Print, Workshop } from "../e2e-real/observer/workshop";
 import {
   advance,
   results,
+  type Artifact,
   type Candidate,
   type Doc,
   type Grant,
@@ -127,6 +130,71 @@ const at = (place: Place, changes: Partial<Situation> = {}): Situation => ({
   lost: null,
   ...changes,
 });
+const wedge = artifact("wedge.gcode");
+const bolt = artifact("bolt.gcode");
+const printer = (name: string, changes: Partial<Machine> = {}): Machine => ({
+  name,
+  does: "ready",
+  asks: false,
+  drained: false,
+  line: "up",
+  behind: null,
+  received: [{ command: "upload", sha256: bolt.sha256 }],
+  ...changes,
+});
+const print = (file: Artifact, on: string, changes: Partial<Print> = {}): Print => ({
+  id: 1,
+  file,
+  fileId: null,
+  model: null,
+  printer: on,
+  state: "queued",
+  known: null,
+  priority: "normal",
+  gate: "none",
+  outside: false,
+  due: null,
+  anywhere: false,
+  canRetry: false,
+  counted: true,
+  said: false,
+  began: false,
+  ...changes,
+});
+const workshop: Workshop = {
+  machines: [
+    printer("Voron", { does: "printing" }),
+    printer("Prusa", { does: "paused" }),
+    printer("Ender", { does: "error", drained: true }),
+    printer("Mini", { line: "down" }),
+    printer("Delta", { line: "slow" }),
+    printer("Core"),
+    printer("Kobra"),
+    printer("Creality", { does: "printing" }),
+  ],
+  prints: [
+    print(wedge, "Voron", { state: "printing" }),
+    print(bolt, "Voron"),
+    print(wedge, "Voron"),
+    print(wedge, "Prusa", { state: "paused" }),
+    print(wedge, "Ender", { state: "failed", canRetry: true }),
+    print(wedge, "Delta", { state: "completed", gate: "pending" }),
+    print(bolt, "Core"),
+    print(wedge, "Creality", { state: "unknown" }),
+  ],
+};
+const worldWithPrinters: World = { ...world, workshop };
+const PRINTING_PLACES: { name: string; place: Place }[] = [
+  { name: "the printers", place: { page: "printers" } },
+  { name: "the queue", place: { page: "queue" } },
+  { name: "the Model of a print", place: { page: "model", model: "bolt" } },
+  ...["Voron", "Prusa", "Core", "Kobra"].flatMap((name) =>
+    (["status", "files", "jobs"] as const).map((tab) => ({
+      name: `the ${tab} of ${name}`,
+      place: { page: "printer" as const, printer: name, tab },
+    })),
+  ),
+];
 const PLACES: { name: string; place: Place }[] = [
   { name: "the Library", place: root },
   { name: "a collection", place: { page: "library", collection: "tools", filtered: false } },
@@ -155,6 +223,8 @@ const TOOLS: Place = { page: "library", collection: "tools", filtered: false };
 const stepsAt = (situation: Situation) => offersFor(situation).map(({ step }) => step);
 const actsAt = (situation: Situation) => new Set(stepsAt(situation).map(({ act }) => act));
 
+const printingAt = (place: Place) => stepsAt(at(place, { world: worldWithPrinters }));
+
 describe("offers", () => {
   it.each<{ page: string; changes: Partial<Situation>; acts: string[] }>([
     { page: "knows them", changes: {}, acts: ["save-view", "rename-view", "delete-view"] },
@@ -162,6 +232,67 @@ describe("offers", () => {
   ])("are $acts of saved views when the page $page", ({ changes, acts }) => {
     const offered = [...actsAt(at(root, changes))].filter((act) => act.endsWith("-view"));
     expect(offered).toEqual(acts);
+  });
+  it.each(PRINTING_PLACES)("are possible with printers at $name", ({ place }) => {
+    const steps = printingAt(place);
+    expect(steps.length).toBeGreaterThan(3);
+    for (const step of steps)
+      expect(() => results(worldWithPrinters, intentOf(step))).not.toThrow();
+  });
+  it("leave out printers where there are none", () => {
+    const acts = actsAt(at({ page: "model", model: "bolt" }));
+    expect([...acts].filter((act) => act in PRINTING.acts)).toEqual([]);
+  });
+  it("leave the printers to themselves while somebody else is at the browser", () => {
+    const places = [...PLACES, ...PRINTING_PLACES].map(({ place }) => place);
+    const steps = places.flatMap((place) => stepsAt(asPerson(place, {}, worldWithPrinters)));
+    const own = new Set(steps.map(({ act }) => act).filter((act) => act in PRINTING.acts));
+    const theirs = steps.flatMap((step) => (step.act === "colleague" ? [step.step.act] : []));
+    expect([...own].filter((act) => !/^(?:printer-|await-printer$)/.test(act))).toEqual([]);
+    expect(own).toContain("printer-finishes");
+    expect(theirs).toContain("queue-print");
+  });
+  it("give no trouble to what happens at a printer", () => {
+    const apart = printingAt({ page: "printers" }).filter(({ act }) => act.startsWith("printer-"));
+    expect(apart.length).toBeGreaterThan(5);
+    expect(apart.filter(({ trouble }) => trouble)).toEqual([]);
+  });
+  it.each<{ act: Step["act"]; place: Place; printers: string[] }>([
+    {
+      act: "pause-print",
+      place: { page: "printer", printer: "Voron", tab: "status" },
+      printers: ["Voron"],
+    },
+    {
+      act: "resume-print",
+      place: { page: "printer", printer: "Prusa", tab: "status" },
+      printers: ["Prusa"],
+    },
+    {
+      act: "cancel-print",
+      place: { page: "printer", printer: "Core", tab: "status" },
+      printers: [],
+    },
+    { act: "confirm-print", place: { page: "queue" }, printers: ["Creality"] },
+    { act: "retry-print", place: { page: "queue" }, printers: ["Ender"] },
+    { act: "release-printer", place: { page: "queue" }, printers: ["Delta"] },
+    { act: "remove-print", place: { page: "queue" }, printers: ["Voron"] },
+    { act: "undrain-printer", place: { page: "printers" }, printers: ["Ender"] },
+    { act: "printer-returns", place: { page: "printers" }, printers: ["Mini", "Delta"] },
+    { act: "printer-is-cleared", place: { page: "printers" }, printers: ["Ender"] },
+    {
+      act: "start-file",
+      place: { page: "printer", printer: "Kobra", tab: "files" },
+      printers: ["Kobra"],
+    },
+    { act: "start-file", place: { page: "printer", printer: "Mini", tab: "files" }, printers: [] },
+    { act: "resolve-print", place: { page: "queue" }, printers: ["Voron", "Prusa"] },
+    { act: "await-printer", place: { page: "printers" }, printers: ["Core"] },
+  ])("let $act only be done to $printers", ({ act, place, printers }) => {
+    const named = printingAt(place).flatMap((step) =>
+      step.act === act && "printer" in step ? [step.printer] : [],
+    );
+    expect(new Set(named)).toEqual(new Set(printers));
   });
   it.each(PLACES)("are all possible in the observer's model at $name", ({ place }) => {
     const steps = stepsAt(at(place, { back: true, forward: true }));
@@ -174,7 +305,7 @@ describe("offers", () => {
       ...actsAt(at(place, { back: true, forward: true, lost })),
       ...actsAt(at(place, { tabs: 2 })),
       ...stepsAt(at(place)).map((step) => doneBy(step).act),
-    ]);
+    ]).concat(PRINTING_PLACES.flatMap(({ place }) => printingAt(place).map(({ act }) => act)));
     expect(new Set(acts)).toEqual(new Set(Object.keys(WEIGHTS)));
   });
   it.each<{ act: Step["act"]; place: Place }>([
@@ -345,6 +476,14 @@ describe("the guide", () => {
     expect(weigh("stocked")).toBeLessThan(before / 5);
     expect(weigh("empty")).toBeGreaterThan(weigh("stocked") * 5);
   });
+  it("values a road only for what the domain can do at its end", () => {
+    const situation = at({ page: "queue" }, { world: worldWithPrinters });
+    const road = (focus: Focus) =>
+      createGuide(focus)
+        .weigh(offersFor(situation), situation, "busy")
+        .find(({ step }) => step.act === "open-library")?.weight;
+    expect(road("printing")).toBeLessThan(road("all") ?? 0);
+  });
   it("offers the steps it was given", () => {
     const offers = offersFor(onModel);
     const weighed = createGuide().weigh(offers, onModel, "stocked");
@@ -369,7 +508,9 @@ describe("the guide", () => {
       ...[inTools, withoutSets].flatMap((stored) =>
         stepsAt(asPerson(place.page === "library" ? TOOLS : place, {}, stored)),
       ),
-    ]).map(trialOf);
+    ])
+      .concat(PRINTING_PLACES.flatMap(({ place }) => printingAt(place)))
+      .map(trialOf);
     expect([...new Set(offered)].filter((trial) => !TRIALS.includes(trial))).toEqual([]);
     expect(
       TRIALS.filter((trial) => !trial.startsWith("repeat") && !offered.includes(trial)),
@@ -511,12 +652,29 @@ describe("known findings", () => {
     const step: Step = { act: "favorite", model: "anvil", on: true };
     expect(covering([lost], shown, [step])).toBe(lost);
   });
+  it("cover what changes without its user by nothing but its page", () => {
+    const badge = knownFindings().find(({ after }) => after === null);
+    const shown: Discrepancy = {
+      kind: "page-disagrees",
+      subject: "status of the printer at /printers/2",
+      expected: "paused",
+      found: "printing",
+    };
+    expect(badge && covering([badge], shown, [])).toBe(badge);
+    const others = [
+      { ...shown, found: "printing twice" },
+      { ...shown, subject: "current print at /printers/2" },
+      { ...shown, subject: "status of the printer at /printers" },
+      { ...shown, kind: "reload-disagrees" as const },
+    ];
+    expect(others.filter((one) => badge && covering([badge], one, []))).toEqual([]);
+  });
   it("each say why they are accepted", () => {
     const written = knownFindings();
     expect(new Set(written.map(({ id }) => id)).size).toBe(written.length);
-    for (const { reason, after } of written) {
+    for (const { reason, after, found } of written) {
       expect(reason.length).toBeGreaterThan(40);
-      expect(after.length).toBeGreaterThan(0);
+      expect(after?.length ?? found?.length).toBeGreaterThan(0);
     }
   });
 });
@@ -527,6 +685,7 @@ describe("report", () => {
     discoveries: [],
     inconclusive: [],
     repeated: [],
+    unjudged: [],
     unclosed: [],
     journeys: 10,
     ms: 60_000,

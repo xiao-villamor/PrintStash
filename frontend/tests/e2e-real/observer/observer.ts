@@ -25,6 +25,8 @@ import {
   type Stored,
   type Told,
 } from "./judge.ts";
+import { mayBeInVain } from "./workshop.ts";
+import { compareWorkshop, outOfReach, type StoredWorkshop } from "./workshop-judge.ts";
 import { advance, type Action, type Candidate, type Intent, type Outcome } from "./world.ts";
 
 export type Judged = { printed: Printed; problems: Problem[] };
@@ -32,6 +34,8 @@ export type Judged = { printed: Printed; problems: Problem[] };
 /**
  * The four outside views, and whether any of them is still about to change.
  *
+ * `stored` may be `quick`, and then the bytes of a file that was read before are not read again.
+ * `printing` is the part of it that is about printers, given the Models that were read.
  * `reloaded` reads the same address in a page loaded from nothing. `waiting` names what a page
  * still waits for, `derived` names the outputs of stored files that are not made yet, and
  * `activity` counts the requests that pages began. `unended` names what the open page never
@@ -41,7 +45,8 @@ export type Judged = { printed: Printed; problems: Problem[] };
  * for a report.
  */
 export type Views = {
-  stored(): Promise<Stored>;
+  stored(quick?: boolean): Promise<Stored>;
+  printing?(models: Stored["models"]): Promise<StoredWorkshop>;
   printed(): Promise<Printed>;
   shown(): Promise<Shown>;
   reloaded(): Promise<Shown>;
@@ -58,20 +63,32 @@ export type Views = {
 
 /**
  * `patienceMs` is how long settled views may go on disagreeing before the product is blamed.
- * `timeoutMs` is how long to wait for the installation to settle before giving up.
+ * `timeoutMs` is how long to wait for the installation to settle before giving up. A `quick` check
+ * does not read the bytes of a file again.
  */
 export type Limits = {
   patienceMs: number;
   timeoutMs: number;
+  quick: boolean;
 };
 /**
  * What one check asks for apart from the usual. `outdated` says that somebody else changed what
  * is stored: the open page may not know it, so only a page loaded again must be right. Without
- * `reload` no page is loaded again, for a check after a step that changed nothing.
+ * `reload` no page is loaded again, for a check after a step that changed nothing. `isLasting` says
+ * that no patience helps against what was found, so that the verdict need not wait for it.
+ * `withinMs` is for what the product does in its own time: nothing is reported before, however
+ * long it stands, and the work of the installation meanwhile does not make that time longer. Until
+ * then only the printers are read again, and the rest once they are right.
  */
-export type Special = Partial<Limits> & { outdated?: boolean; reload?: boolean };
-type Asked = Required<Pick<Special, "outdated" | "reload">>;
-const LIMITS: Limits = { patienceMs: 5_000, timeoutMs: 60_000 };
+export type Special = Partial<Limits> & {
+  outdated?: boolean;
+  reload?: boolean;
+  isLasting?: (discrepancies: Discrepancy[]) => boolean;
+  withinMs?: number;
+};
+type Asked = Required<Pick<Special, "outdated" | "reload">> & Pick<Limits, "quick">;
+const LIMITS: Limits = { patienceMs: 5_000, timeoutMs: 60_000, quick: false };
+const LASTING_MS = 1_000;
 const POLL_MS = { page: 20, work: 100 };
 const ANSWERS = 10;
 const DELETES = new Set<Intent["do"]>(["delete", "purge", "delete-collection"]);
@@ -131,6 +148,7 @@ export async function createObserver(views: Views, limits: Partial<Limits> = {})
   let latest: Intent | null = null;
   let refused: Told[] = [];
   let doubted: Told[] = [];
+  let inVain: Told[] = [];
   let heard = 0;
   let previous: Stored | null = null;
   const failures = new Set<string>();
@@ -204,7 +222,7 @@ export async function createObserver(views: Views, limits: Partial<Limits> = {})
     detail: "the page began a request while it was read",
   };
 
-  const look = async (ended: AbortSignal, { outdated, reload }: Asked): Promise<Look> => {
+  const look = async (ended: AbortSignal, { outdated, reload, quick }: Asked): Promise<Look> => {
     const activity = views.activity();
     const reading = async <T>(answer: Promise<T>): Promise<T> => {
       try {
@@ -222,7 +240,7 @@ export async function createObserver(views: Views, limits: Partial<Limits> = {})
     if (before) return { settled: false, ...before };
     if (views.activity() !== activity) return began;
     const [stored, printed, shown] = await Promise.all([
-      reading(views.stored()),
+      reading(views.stored(quick)),
       reading(views.printed()),
       views.shown(),
     ]);
@@ -235,10 +253,10 @@ export async function createObserver(views: Views, limits: Partial<Limits> = {})
     if (views.activity() !== activity) return began;
     let { problems, notices } = views.evidence();
     const { matching, discrepancies } = compareWorlds(stored, printed);
+    const offline = outOfReach(matching[0].world.workshop, stored.workshop);
     const untold = outdated || isStaleAfterLoss(shown);
-    const unsaved = doubted.filter(
-      ({ action }) => !matching.some(({ landed }) => landed.has(action)),
-    );
+    const hasNotLanded = ({ action }: Told) => !matching.some(({ landed }) => landed.has(action));
+    const unsaved = [...doubted, ...(discrepancies.length ? [] : inVain)].filter(hasNotLanded);
     const theirs = storedFor(stored, person());
     const gone = goneFrom(seen, theirs);
     const troubled = outcomes.some((outcome) => outcome !== "done");
@@ -249,7 +267,7 @@ export async function createObserver(views: Views, limits: Partial<Limits> = {})
       ...failedWork(work),
       ...compareTold([...refused, ...unsaved], notices),
       ...compareRefusals(problems),
-      ...compareProblems(problems, notices, shown, { gone, troubled, taken }),
+      ...compareProblems(problems, notices, shown, { gone, troubled, taken, offline }),
       ...(closes ? compareStay(shown, gone) : []),
       ...(untold ? [] : compareShown(shown, theirs)),
     ];
@@ -261,7 +279,8 @@ export async function createObserver(views: Views, limits: Partial<Limits> = {})
       const loading = views.waiting();
       if (loading !== null) return { settled: false, idle: true, detail: loading };
       ({ problems, notices } = views.evidence());
-      found.push(...compareProblems(problems, notices, reloaded, { gone, troubled, taken }));
+      const known = { gone, troubled, taken, offline };
+      found.push(...compareProblems(problems, notices, reloaded, known));
     }
     const judged = ["api", "printer", "browser", ...shown.facts.map(({ name }) => `page ${name}`)];
     const read = { stored, printed, problems, failed: work.failed };
@@ -301,6 +320,7 @@ export async function createObserver(views: Views, limits: Partial<Limits> = {})
     latest = null;
     refused = [];
     doubted = [];
+    inVain = [];
     heard = views.evidence().notices.length;
     for (const { id } of failed) failures.add(id);
     await views.endCheck(read);
@@ -356,12 +376,28 @@ export async function createObserver(views: Views, limits: Partial<Limits> = {})
     }
   };
 
+  const arePrintersRight = async ({ models }: Stored): Promise<boolean> => {
+    if (!views.printing) return true;
+    try {
+      const printing = await views.printing(models);
+      return candidates.some(
+        ({ world }) => !compareWorkshop(world.workshop, printing, models).length,
+      );
+    } catch (error) {
+      if (error instanceof Unreachable || error instanceof ReadFailed) return true;
+      throw error;
+    }
+  };
+
   const check = async ({
     outdated = false,
     reload = true,
+    isLasting = () => false,
+    withinMs = 0,
     ...special
   }: Special = {}): Promise<Verdict> => {
-    const { patienceMs, timeoutMs } = { ...usual, ...special };
+    const { patienceMs, timeoutMs, quick } = { ...usual, ...special };
+    const limitMs = timeoutMs + withinMs;
     const begun = performance.now();
     const activity = views.activity();
     const elapsed = () => performance.now() - begun;
@@ -370,7 +406,7 @@ export async function createObserver(views: Views, limits: Partial<Limits> = {})
     let before = 0;
     let since: number | null = null;
     for (;;) {
-      const view = await lookWithin(timeoutMs - elapsed(), { outdated, reload });
+      const view = await lookWithin(limitMs - elapsed(), { outdated, reload, quick });
       const now = elapsed();
       if (answered.length) {
         const { discrepancies } = failedRead(answered);
@@ -384,13 +420,17 @@ export async function createObserver(views: Views, limits: Partial<Limits> = {})
         const { discrepancies, judged } = view;
         disagreed += now - (since ?? now);
         since = now;
-        if (!discrepancies.length || disagreed >= patienceMs) {
+        const enough = isLasting(discrepancies) ? LASTING_MS : patienceMs;
+        if (!discrepancies.length || (disagreed >= enough && now >= withinMs)) {
           await settle(view);
           const took = { ms: elapsed(), workMs };
           if (!discrepancies.length) return { verdict: "agrees", judged, ...took };
           return { verdict: "disagrees", discrepancies, ...took };
         }
         detail = discrepancies.map(describe).join("; ");
+        const stored = view.read?.stored;
+        while (stored && elapsed() < withinMs && !(await arePrintersRight(stored)))
+          await pause(POLL_MS.work);
       } else {
         since = null;
         if (!view.idle) {
@@ -400,7 +440,7 @@ export async function createObserver(views: Views, limits: Partial<Limits> = {})
         detail = view.detail;
       }
       before = now;
-      if (now >= timeoutMs) {
+      if (now >= limitMs) {
         const discrepancies = compareRefusals(views.evidence().problems);
         if (!discrepancies.length) {
           const unended = !view.settled && view.idle ? await unendedSince(activity) : null;
@@ -424,9 +464,11 @@ export async function createObserver(views: Views, limits: Partial<Limits> = {})
     outcomes.push(outcome);
     latest = action.intent;
     const now = views.evidence().notices.length;
-    for (const told of [...refused, ...doubted]) told.to ??= now;
+    for (const told of [...refused, ...doubted, ...inVain]) told.to ??= now;
     if (outcome === "refused" && by === "user") refused.push({ action, from: heard, to: null });
     if (outcome === "doubtful") doubted.push({ action, from: heard, to: null });
+    if (outcome === "done" && by === "user" && mayBeInVain(action.intent))
+      inVain.push({ action, from: heard, to: null });
     heard = now;
     return action;
   };
@@ -446,7 +488,7 @@ export async function createObserver(views: Views, limits: Partial<Limits> = {})
     try {
       const { open, failed } = await views.work();
       for (const { id } of failed) failures.add(id);
-      initial = await views.stored();
+      initial = await views.stored(usual.quick);
       open.push(...(await views.derived(initial)));
       if (!open.length) break;
       if (late) throw new Unreachable(`The installation did not settle: ${open.join(", ")}`);

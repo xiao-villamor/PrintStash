@@ -55,6 +55,7 @@ export function worldFor(world: World): World {
     sets: world.sets?.filter(({ collection }) => sees(collection)).map(own),
     trashedSets: [],
     views: person.views,
+    workshop: undefined,
   };
 }
 
@@ -85,6 +86,7 @@ export function withinReach(stored: Stored, name: string | null): Stored {
       const own = role(holder ? holder.collection : entry.collection);
       return own ? [{ ...entry, role: own }] : [];
     }),
+    workshop: undefined,
     seenBy: name,
   };
 }

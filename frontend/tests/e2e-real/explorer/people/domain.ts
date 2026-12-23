@@ -160,6 +160,8 @@ export const people: DomainOf<PeopleSteps> = {
   putAway: async () => undefined,
   stock,
   before: () => [],
+  given: () => [],
+  owes: () => [],
 };
 
 const rolesOf = (person: Person | null, role: Role) =>

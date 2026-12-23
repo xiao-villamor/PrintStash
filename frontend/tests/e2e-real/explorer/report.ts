@@ -32,6 +32,9 @@ export type Repeat = {
   ended: Attempt["end"];
 };
 
+/** What the product still had to do when a journey ended, and nobody waited for. */
+export type Unjudged = { journey: number; what: string };
+
 /** What is needed to do a journey again, and what it ended in if that was stored. */
 export type Replay = {
   seed: number;
@@ -42,13 +45,14 @@ export type Replay = {
 
 /**
  * What a run did. `inconclusive` says why each journey without a verdict ended, `repeated` holds
- * the journeys that had none at first, `stopped` says whether somebody ended the run and
+ * the journeys that had none at first, `unjudged` what was still to come, `stopped` says whether somebody ended the run and
  * `unclosed` what it could not end or remove.
  */
 export type Run = {
   discoveries: Discovery[];
   inconclusive: string[];
   repeated: Repeat[];
+  unjudged: Unjudged[];
   unclosed: string[];
   journeys: number;
   ms: number;
@@ -75,7 +79,7 @@ const shortestOf = ({ discoveries }: Run): Discovery | undefined =>
 
 const times = (count: number) => (count === 1 ? "once" : `${count} times`);
 
-function remarksOf({ journeys, repeated, unclosed, tally }: Run): string[] {
+function remarksOf({ journeys, repeated, unjudged, unclosed, tally }: Run): string[] {
   const met = [
     ...Object.entries(tally.known).map(([id, count]) => `the known finding ${id} ${times(count)}`),
     ...Object.entries(tally.cases).map(([id, count]) => `the open case ${id} ${times(count)}`),
@@ -85,6 +89,11 @@ function remarksOf({ journeys, repeated, unclosed, tally }: Run): string[] {
     ...(repeated.length
       ? [
           `${repeated.length} of ${journeys} journeys gave no verdict at first and were played again`,
+        ]
+      : []),
+    ...(unjudged.length
+      ? [
+          `not judged: ${unjudged.map(({ what, journey }) => `${what} in journey ${journey}`).join(", ")}`,
         ]
       : []),
     ...(unclosed.length ? [`not everything could be ended: ${unclosed.join(", ")}`] : []),
@@ -121,7 +130,7 @@ const median = (values: number[]) =>
  * first. What was written down already and which journeys were played again is always said.
  */
 export function summarize(run: Run) {
-  const { discoveries, inconclusive, repeated, unclosed, journeys, ms, tally } = run;
+  const { discoveries, inconclusive, repeated, unjudged, unclosed, journeys, ms, tally } = run;
   const verdict = verdictOf(run);
   const [first] = discoveries;
   const shortest = shortestOf(run);
@@ -152,6 +161,7 @@ export function summarize(run: Run) {
     actionsPerMinute: perMinute(tally.actions),
     inconclusive,
     repeated,
+    unjudged,
     unclosed,
     known: tally.known,
     cases: tally.cases,

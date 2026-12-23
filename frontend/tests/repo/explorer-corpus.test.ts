@@ -307,7 +307,7 @@ describe("recogniserOf", () => {
       );
   });
   describe("of a part that cannot be removed", () => {
-    const [kept] = corpus().filter(({ id }) => id.startsWith("field-changed-"));
+    const [kept] = corpus().filter(({ id }) => id === "field-changed-ae964a9c61");
     const make: Step = {
       act: "new-set",
       set: "kit",
@@ -351,7 +351,7 @@ describe("recogniserOf", () => {
     });
   });
   it.each([
-    { start: "field-changed-", from: "1 clamp", to: "9 clamp" },
+    { start: "field-changed-ae964a9c61", from: "1 clamp", to: "9 clamp" },
     { start: "duplicated-", from: "2 documents", to: "3 documents" },
   ])("compares the amounts of $start", ({ start, from, to }) => {
     const [kept] = corpus().filter(({ id }) => id.startsWith(start));

@@ -1,5 +1,6 @@
 import type { BrowserContext, Page, Route } from "@playwright/test";
 import { setTimeout as pause } from "node:timers/promises";
+import type { Bench } from "../harness/bench.ts";
 import type { Installation } from "../harness/installation.ts";
 import type { Member } from "../observer/session.ts";
 import type { Press, Seat, Trouble } from "./act.ts";
@@ -25,7 +26,7 @@ async function pressAgain(page: Page, step: Bare): Promise<Press> {
   const open = await act.repeat?.(page);
   if (open) return open;
   await dismiss(page);
-  return act.prepare(page, step, { twice: false, again: true });
+  return act.prepare(page, step, { twice: false, again: true, bench: null });
 }
 
 async function dismiss(page: Page) {
@@ -56,6 +57,8 @@ async function putAway(page: Page) {
   for (const domain of DOMAINS) await domain.putAway(page);
 }
 
+const ASKS = /\/(?:fleet\/compatibility|ws-ticket)$/;
+
 type ByRoute = Exclude<Trouble, "double" | "overtaken" | "barred">;
 const isByRoute = (kind: Trouble | undefined): kind is ByRoute =>
   kind !== undefined && !["double", "overtaken", "barred"].includes(kind);
@@ -70,7 +73,7 @@ function trouble(kind: ByRoute) {
       await pause(SLOW_MS);
       return route.fallback();
     }
-    if (!CHANGES.has(request.method()) || left <= 0) return route.fallback();
+    if (!CHANGES.has(request.method()) || ASKS.test(pathname) || left <= 0) return route.fallback();
     left -= 1;
     if (kind === "refused")
       return route.fulfill({ status: 503, json: { detail: "The service is busy. Try later." } });
@@ -100,7 +103,7 @@ const visit = async (context: BrowserContext, open: () => Promise<void>): Promis
 export async function signInUser(
   context: BrowserContext,
   { admin }: Installation,
-  people: Member[] = [],
+  { people = [], bench = null }: { people?: Member[]; bench?: Bench | null } = {},
 ) {
   if (!admin) throw new Error("The user signs in as the administrator of the installation");
   context.setDefaultTimeout(CONTROL_MS);
@@ -169,6 +172,7 @@ export async function signInUser(
     },
   };
 
+  let withheld = false;
   const noteOutcome = (page: Page, step: Step) => {
     const outcome = outcomeOf(step);
     if (outcome === "lost") unsure.add(page);
@@ -186,6 +190,7 @@ export async function signInUser(
       if (failed.has(page)) await putAway(page);
     }
     noteOutcome(page, step);
+    withheld = false;
     const matches = (url: URL) => url.pathname.startsWith("/api/v1/");
     const handler = isByRoute(step.trouble) ? trouble(step.trouble) : null;
     const isOvertaken = step.trouble === "overtaken" || step.trouble === "barred";
@@ -204,11 +209,13 @@ export async function signInUser(
       const pressing =
         step.act === "repeat"
           ? await pressAgain(page, step.step)
-          : await act.prepare(page, doneBy(step), { twice, again: false });
+          : await act.prepare(page, doneBy(step), { twice, again: false, bench });
       if (handler && step.trouble !== "slow") await context.route(matches, handler);
       if (isOvertaken) await overtake();
       if (step.trouble === "barred") await pressIfPossible(page, pressing, CONTROL_MS);
       else await pressing.press();
+      withheld = pressing.isWithheld ?? false;
+      if (withheld) failed.add(page);
       for (const tab of tabs) if (tab !== page) behind.add(tab);
       const { after } = pressing;
       if (after && !isOvertaken && (!handler || step.trouble === "slow")) {
@@ -232,6 +239,7 @@ export async function signInUser(
     },
     tabs: () => tabs.length,
     isBehind: () => behind.has(tabs[at]),
+    wasWithheld: () => withheld,
     caughtUp: () => behind.delete(tabs[at]),
     fallBehind: () => tabs.forEach((tab) => behind.add(tab)),
     history: async () => {

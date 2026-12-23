@@ -19,6 +19,8 @@ import {
   type StoredPerson,
 } from "../e2e-real/observer/judge";
 import { createObserver, Unread, type Observer, type Views } from "../e2e-real/observer/observer";
+import type { Line } from "../e2e-real/observer/workshop";
+import type { StoredWorkshop } from "../e2e-real/observer/workshop-judge";
 import {
   apply,
   type Artifact,
@@ -28,6 +30,7 @@ import {
   type Kept,
   type Mark,
   type Outcome,
+  type World as Known,
 } from "../e2e-real/observer/world";
 
 const LIMITS = { patienceMs: 60, timeoutMs: 400 };
@@ -626,6 +629,104 @@ describe("observer", () => {
     });
   });
 
+  describe("a printer", () => {
+    const received = [
+      { command: "upload", sha256: "gear" },
+      { command: "start", sha256: "gear" },
+    ];
+    const printing: StoredWorkshop = {
+      machines: [
+        {
+          id: 1,
+          name: "Voron",
+          status: "printing",
+          drained: false,
+          asks: false,
+          does: "printing",
+          prints: "gear",
+          received,
+          runs: [],
+        },
+      ],
+      prints: [
+        {
+          id: 1,
+          file: file("gear"),
+          fileId: 10,
+          printer: "Voron",
+          state: "printing",
+          gate: "none",
+          priority: "normal",
+          outside: false,
+          canRetry: false,
+          seconds: null,
+          run: null,
+        },
+      ],
+    };
+    const workplace = async () => {
+      const world = installation();
+      world.stored.workshop = structuredClone(printing);
+      world.page.address = "/printers/1";
+      world.show();
+      return { world, observer: await createObserver(world.views, LIMITS) };
+    };
+    const read = (address: string, method = "GET"): Problem => ({
+      ...failedRead,
+      method,
+      address,
+      reason: "status 502",
+    });
+    const mesh = "/api/v1/printers/1/bed-mesh";
+    const send: Intent = {
+      do: "send-print",
+      model: "Gear",
+      file: file("wedge"),
+      printer: "Voron",
+      start: true,
+    };
+    const down = { do: "connect", printer: "Voron", line: "down" } as const;
+
+    it("cannot be asked while it is out of reach, if its page says so", async () => {
+      const { world, observer } = await workplace();
+      observer.record(down, "done", "colleague");
+      world.page.away = true;
+      world.problems.push(read(mesh));
+      expect(kindsOf(await observer.check())).toEqual([]);
+    });
+    it.each<{ but: string; wrong: (world: World) => void; problem?: Problem; line?: Line }>([
+      { but: "a page that does not say so", wrong: ({ page }) => (page.away = false) },
+      { but: "the page of another printer", wrong: ({ page }) => (page.address = "/printers/2") },
+      { but: "a printer in reach", wrong: nothing, line: "slow" },
+      { but: "a command", wrong: nothing, problem: read(mesh, "POST") },
+      { but: "another printer", wrong: nothing, problem: read("/api/v1/printers/2/bed-mesh") },
+      { but: "another read", wrong: nothing, problem: read("/api/v1/models/1") },
+    ])("does not excuse $but", async ({ wrong, problem = read(mesh), line = "down" }) => {
+      const { world, observer } = await workplace();
+      const joined: Intent = { do: "connect", printer: "Voron", line };
+      observer.record(joined, "done", "colleague");
+      world.page.away = true;
+      world.problems.push(problem);
+      wrong(world);
+      expect(kindsOf(await observer.check())).toEqual(["request-unhandled"]);
+    });
+    it.each<{ how: string; notice: string[]; kinds: Kind[] }>([
+      { how: "aloud", notice: ["The printer is busy"], kinds: [] },
+      { how: "in silence", notice: [], kinds: ["refused-in-silence"] },
+    ])("that is busy may refuse a print $how: $kinds", async ({ notice, kinds }) => {
+      const { world, observer } = await workplace();
+      observer.record(send, "done");
+      world.notices.push(...notice);
+      expect(kindsOf(await observer.check())).toEqual(kinds);
+    });
+    it("that began a print over another one is not blamed for its silence too", async () => {
+      const { world, observer } = await workplace();
+      observer.record(send, "done");
+      world.stored.workshop?.machines[0].received.push({ command: "start", sha256: "wedge" });
+      expect(kindsOf(await observer.check())).toEqual(["command-extra"]);
+    });
+  });
+
   describe("a sidebar with a filter", () => {
     const shown = async (address: string, name: string, ...values: string[]) => {
       const world = installation();
@@ -1031,6 +1132,32 @@ describe("observer", () => {
       later(() => world.show(cards("Gear")));
       expect(await observer.check()).toMatchObject({ verdict: "agrees" });
     });
+    it("reports what is wrong after the time of the product, however often it works", async () => {
+      const world = installation();
+      const observer = await createObserver(world.views, LIMITS);
+      world.show(cards());
+      const work = world.views.work;
+      let looks = 0;
+      world.views.work = async () => {
+        looks += 1;
+        return looks % 10 ? work() : { open: ["printing.dispatch"], failed: [] };
+      };
+      const withinMs = LIMITS.timeoutMs + 50;
+      const verdict = await observer.check({ withinMs });
+      expect(verdict).toMatchObject({ verdict: "disagrees" });
+      expect(verdict.ms).toBeGreaterThanOrEqual(withinMs);
+    });
+    it("spends no patience on what never ends", async () => {
+      const world = installation();
+      const observer = await createObserver(world.views, { patienceMs: 60_000, timeoutMs: 90_000 });
+      world.show(cards());
+      const isLasting = (found: { kind: string }[]) =>
+        found.every(({ kind }) => kind === "missing");
+      const other = observer.check({ timeoutMs: 1_200, isLasting });
+      expect(await other).toMatchObject({ verdict: "inconclusive" });
+      const verdict = await observer.check({ isLasting: () => true });
+      expect(verdict).toMatchObject({ verdict: "disagrees" });
+    });
     it("reads again a page that was navigating", async () => {
       const world = installation();
       const observer = await createObserver(world.views, LIMITS);
@@ -1078,58 +1205,6 @@ describe("observer", () => {
     };
     const setModel = (kept: Partial<Kept>, held?: Artifact[]) => (stored: Stored) =>
       void (stored.models = [full(kept, held)]);
-
-    it.each<{ name: string; before: string; after: string; start: boolean; found: string[] }>([
-      { name: "a file nobody judged", before: "", after: "known_good", start: true, found: [] },
-      { name: "a test", before: "needs_test", after: "known_good", start: true, found: [] },
-      {
-        name: "a file that was only sent",
-        before: "",
-        after: "known_good",
-        start: false,
-        found: ["status of file gear.gcode of Gear"],
-      },
-      {
-        name: "a file that the user called failed",
-        before: "failed",
-        after: "known_good",
-        start: true,
-        found: ["status of file gear.gcode of Gear"],
-      },
-      {
-        name: "a file that becomes failed",
-        before: "",
-        after: "failed",
-        start: true,
-        found: ["status of file gear.gcode of Gear"],
-      },
-    ])("judges the status that a print gives $name", ({ before, after, start, found }) => {
-      const world = (status: string): Stored => ({
-        models: [full({ marks: [mark("gear", { status })] }, [file("gear", "gear.gcode")])],
-        trash: [],
-        collections: [],
-        trashedCollections: [],
-      });
-      const empty = { ...world(before), trash: [], purged: [], orders: [], models: [] };
-      const known = adopt({ ...empty, collections: [], trashedCollections: [] }, world(before));
-      const printed = adopt(apply(known, order(start)), world(before));
-      const subjects = compareStored(printed, world(after)).map(({ subject }) => subject);
-      expect(subjects).toEqual(found);
-    });
-    it("lets a print mark only one of two copies of a file", () => {
-      const copies = [file("gear", "gear.gcode"), file("gear", "copy.gcode")];
-      const world = (...states: string[]): Stored => ({
-        models: [full({ marks: states.map((status) => mark("gear", { status })) }, copies)],
-        trash: [],
-        collections: [],
-        trashedCollections: [],
-      });
-      const [before, after] = [world("", ""), world("known_good", "")];
-      const empty = { ...before, models: [], trash: [], purged: [], orders: [] };
-      const known = adopt({ ...empty, collections: [], trashedCollections: [] }, before);
-      expect(compareStored(apply(known, order(true)), after)).toEqual([]);
-      expect(compareStored(known, after)).toHaveLength(1);
-    });
 
     it.each<Case>([
       {
@@ -1764,11 +1839,229 @@ describe("observer", () => {
     ]);
     expect(stored.models).toHaveLength(2);
   });
+  it("reads every byte again unless it is asked to be quick", async () => {
+    const world = installation();
+    const reads: (boolean | undefined)[] = [];
+    const views = {
+      ...world.views,
+      stored: async (quick?: boolean) => {
+        reads.push(quick);
+        return world.views.stored();
+      },
+    };
+    const observer = await createObserver(views, { ...LIMITS, quick: true });
+    await observer.check();
+    await observer.check({ quick: false });
+    expect(reads).toEqual([true, true, false]);
+  });
+  it("reads only the printers while it waits for one", async () => {
+    const world = installation();
+    const machine = (drained: boolean) => ({
+      id: 1,
+      name: "Voron",
+      status: "ready",
+      drained,
+      asks: false,
+      does: "ready" as const,
+      prints: null,
+      received: [],
+      runs: [],
+    });
+    world.stored.workshop = { machines: [machine(false)], prints: [] };
+    let [reads, waits] = [0, 0];
+    const views: Views = {
+      ...world.views,
+      stored: async () => {
+        reads += 1;
+        return world.views.stored();
+      },
+      printing: async () => {
+        waits += 1;
+        if (waits < 3) return { machines: [machine(false)], prints: [] };
+        world.stored.workshop = { machines: [machine(true)], prints: [] };
+        return world.stored.workshop;
+      },
+    };
+    const observer = await createObserver(views, LIMITS);
+    observer.record({ do: "drain-printer", printer: "Voron", on: true }, "done");
+    expect(kindsOf(await observer.check({ withinMs: 5_000 }))).toEqual([]);
+    expect([reads, waits]).toEqual([3, 3]);
+  });
   it("names the page facts it judged", async () => {
     const world = installation();
     const observer = await createObserver(world.views, LIMITS);
     world.page.address = "/statistics";
     world.show();
     expect(await observer.check()).toMatchObject({ judged: ["api", "printer", "browser"] });
+  });
+});
+
+describe("the status that a print gives", () => {
+  type Statuses = Record<"printed" | "copy" | "elsewhere", string>;
+  const FILES = { printed: 1, copy: 2, elsewhere: 3 };
+  const PRINT = 9;
+  const bytes = { name: "gear.gcode", sha256: "gear" };
+  const nobody: Statuses = { printed: "", copy: "", elsewhere: "" };
+
+  const holding = (id: number, name: string, held: number[], status: string[]): StoredModel => ({
+    id,
+    name,
+    description: "",
+    tags: [],
+    collection: null,
+    favorite: false,
+    files: held.map(() => bytes),
+    fileIds: held,
+    gcodes: held.length,
+    kept: {
+      source: "",
+      marks: held.map((id, at) => ({
+        file: id,
+        sha256: bytes.sha256,
+        label: "",
+        status: status[at],
+        notes: "",
+        tags: [],
+        recommended: false,
+      })),
+      trashedFiles: [],
+    },
+  });
+  const library = ({ printed, copy, elsewhere }: Statuses): Stored => ({
+    models: [
+      holding(1, "Gear", [FILES.printed, FILES.copy], [printed, copy]),
+      holding(2, "Twin", [FILES.elsewhere], [elsewhere]),
+    ],
+    trash: [],
+    collections: [],
+    trashedCollections: [],
+  });
+  const nothing: Known = {
+    models: [],
+    trash: [],
+    purged: [],
+    collections: [],
+    trashedCollections: [],
+    orders: [],
+  };
+
+  const plain = (statuses: Statuses, isOver: boolean): Stored => ({
+    ...library(statuses),
+    finished: isOver ? [{ id: PRINT, fileId: FILES.printed }] : [],
+  });
+  const bench = (statuses: Statuses, isOver: boolean): Stored => ({
+    ...library(statuses),
+    workshop: {
+      machines: [
+        {
+          id: 1,
+          name: "Voron",
+          status: isOver ? "ready" : "printing",
+          drained: false,
+          asks: false,
+          does: isOver ? "ready" : "printing",
+          prints: isOver ? null : bytes.sha256,
+          received: [],
+          runs: isOver ? [{ id: "1", seconds: 60, whole: 60, mm: 400 }] : [],
+        },
+      ],
+      prints: [
+        {
+          id: PRINT,
+          file: bytes,
+          fileId: FILES.printed,
+          printer: "Voron",
+          state: isOver ? "completed" : "printing",
+          gate: "none",
+          priority: "normal",
+          outside: false,
+          canRetry: false,
+          seconds: isOver ? 60 : null,
+          run: isOver ? "1" : null,
+        },
+      ],
+    },
+  });
+  const installations: {
+    where: string;
+    stored: (statuses: Statuses, isOver: boolean) => Stored;
+    intent: Intent;
+  }[] = [
+    { where: "any installation", stored: plain, intent: order(true) },
+    {
+      where: "a workshop",
+      stored: bench,
+      intent: { do: "happen", printer: "Voron", what: "finish", file: null },
+    },
+  ];
+
+  describe.each(installations)("in $where", ({ stored, intent }) => {
+    const printing = (before: Statuses) =>
+      apply(adopt(nothing, stored(before, false)), intent.do === "print" ? order(true) : intent);
+    const wrong = (world: Known, now: Stored) =>
+      compareStored(world, now).map(({ subject, found }) => `${subject}: ${found}`);
+    const STATUS = "status of file gear.gcode of";
+
+    it.each([
+      { before: "", after: "known_good", reports: [] },
+      { before: "needs_test", after: "known_good", reports: [] },
+      { before: "failed", after: "failed", reports: [] },
+      { before: "", after: "", reports: [`${STATUS} Gear: ""`] },
+      { before: "", after: "failed", reports: [`${STATUS} Gear: "failed"`] },
+      { before: "failed", after: "known_good", reports: [`${STATUS} Gear: "known_good"`] },
+    ])("goes from '$before' to '$after' with $reports.length reports", (one) => {
+      const world = printing({ ...nobody, printed: one.before });
+      expect(wrong(world, stored({ ...nobody, printed: one.after }, true))).toEqual(one.reports);
+    });
+
+    it.each([
+      {
+        name: "the same bytes in another Model instead",
+        after: { ...nobody, elsewhere: "known_good" },
+        reports: [`${STATUS} Gear: ""`, `${STATUS} Twin: "known_good"`],
+      },
+      {
+        name: "the copies in both Models",
+        after: { printed: "known_good", copy: "", elsewhere: "known_good" },
+        reports: [`${STATUS} Twin: "known_good"`],
+      },
+      {
+        name: "both copies in one Model",
+        after: { printed: "known_good", copy: "known_good", elsewhere: "" },
+        reports: [`${STATUS} Gear: "known_good"`],
+      },
+      {
+        name: "the other copy in the Model",
+        after: { ...nobody, copy: "known_good" },
+        reports: [`${STATUS} Gear: ""`, `${STATUS} Gear: "known_good"`],
+      },
+    ])("is reported on $name", ({ after, reports }) => {
+      expect(wrong(printing(nobody), stored(after, true))).toEqual(reports);
+    });
+
+    it.each([{ status: "" }, { status: "needs_test" }])(
+      "does not excuse a later '$status' that was not saved",
+      ({ status }) => {
+        const good = { ...nobody, printed: "known_good" };
+        const over = adopt(printing(nobody), stored(good, true));
+        const judged = apply(over, {
+          do: "mark",
+          model: "Gear",
+          sha256: bytes.sha256,
+          set: { status },
+        });
+        const kept = { ...nobody, printed: status, copy: status };
+        expect(wrong(judged, stored({ ...kept, printed: "known_good" }, true))).toEqual([
+          `${STATUS} Gear: "known_good"`,
+        ]);
+        expect(wrong(judged, stored(kept, true))).toEqual([]);
+      },
+    );
+  });
+
+  it("is reported on a file that was only sent", () => {
+    const world = apply(adopt(nothing, plain(nobody, false)), order(false));
+    const after = plain({ ...nobody, printed: "known_good" }, true);
+    expect(compareStored(world, after)).toHaveLength(1);
   });
 });

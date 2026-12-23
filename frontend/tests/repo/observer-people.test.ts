@@ -153,6 +153,24 @@ describe("what a person sees", () => {
     expect(documents?.map(({ name }) => name)).toEqual(["guide", "manual"]);
     expect({ trashedCollections, views }).toEqual({ trashedCollections: [], views: ["mine"] });
   });
+  it("is nothing of the printers, which nobody lets them use", () => {
+    const workshop = { machines: [], prints: [] };
+    const world = { ...known(), workshop };
+    expect(storedFor({ ...installation(), workshop }, "robin").workshop).toBeUndefined();
+    expect(worldFor({ ...world, person: "robin" }).workshop).toBeUndefined();
+    expect(worldFor(world).workshop).toEqual(workshop);
+  });
+  it.each<{ person: string | null; address: string; wrong: string[] }>([
+    { person: "robin", address: "/printers", wrong: [] },
+    { person: "robin", address: "/printers/1", wrong: [] },
+    { person: "robin", address: "/printers?tab=queue", wrong: [] },
+    { person: "robin", address: "/", wrong: ["page-incomplete"] },
+    { person: null, address: "/printers", wrong: ["page-incomplete"] },
+  ])("is judged on $address for $person: $wrong", ({ person, address, wrong }) => {
+    const shown = { address, facts: [], absent: ["printers"], alerts: [], deep: false };
+    const found = compareShown(shown, storedFor(installation(), person));
+    expect(found.map(({ kind }) => kind)).toEqual(wrong);
+  });
   it("is a collection by its whole path only if they see all of it", () => {
     const seen = (...grants: Grant[]) =>
       worldFor({ ...known(installation({ grants })), person: "robin" }).collections;

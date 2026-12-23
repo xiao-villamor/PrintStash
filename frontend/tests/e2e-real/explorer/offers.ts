@@ -1,6 +1,6 @@
 import type { Stored } from "../observer/judge.ts";
 import type { Intent, Outcome, World } from "../observer/world.ts";
-import type { Renamed, Trouble } from "./act.ts";
+import { always, type Renamed, type Trouble } from "./act.ts";
 import { browsing } from "./browsing.ts";
 import { barringOf, isAllowed } from "./colleague.ts";
 import {
@@ -56,6 +56,8 @@ export const LOOKS: ReadonlySet<string> = new Set(
 );
 
 type Risks = {
+  isApart?: true;
+  isRefused?: unknown;
   canDouble?: false;
   canRefuse?: false;
   overtaking?: object;
@@ -64,16 +66,18 @@ type Risks = {
   isAdministrators?: true;
 };
 
-const troublesOf = ({ canDouble, canRefuse, overtaking }: Risks) =>
+const troublesOf = ({ isApart, isRefused, canDouble, canRefuse, overtaking }: Risks) =>
   TROUBLE.filter(
     ([trouble]) =>
+      !isApart &&
+      !(isRefused === always && trouble !== "slow") &&
       !(trouble === "double" && canDouble === false) &&
       !(trouble === "refused" && canRefuse === false) &&
       (trouble !== "overtaken" || overtaking !== undefined),
   );
 
-const canBeBarred = ({ canRefuse, isPersonal, isTheirsAlone, isAdministrators }: Risks) =>
-  canRefuse !== false && !isPersonal && !isTheirsAlone && !isAdministrators;
+const canBeBarred = ({ isApart, canRefuse, isPersonal, isTheirsAlone, isAdministrators }: Risks) =>
+  !isApart && canRefuse !== false && !isPersonal && !isTheirsAlone && !isAdministrators;
 
 const troubled = (step: Bare, weight: number, whole: World): Offer[] => {
   const act = actOf(step);
@@ -128,12 +132,13 @@ const namesIn = (step: Step): string[] => {
   if ("set" in step) return [step.set, ...renamed];
   if ("models" in step)
     return [...step.models, ...("collections" in step ? step.collections : []), ...renamed];
+  if ("printer" in step) return [step.printer];
   if ("model" in step) return [step.model, ...renamed];
   const collection = "collection" in step ? step.collection : null;
   return collection === null ? [] : [collection, ...renamed];
 };
 
-/** Whether two steps are about the same Model or collection. */
+/** Whether two steps are about the same Model, collection or printer. */
 export const sharesTarget = (one: Step, other: Step): boolean =>
   namesIn(one).some((name) => namesIn(other).includes(name));
 

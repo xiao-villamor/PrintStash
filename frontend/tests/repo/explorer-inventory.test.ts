@@ -1,5 +1,5 @@
 /**
- * Nothing that a user can change in the Library escapes the explorer unnoticed.
+ * Nothing that a user can change in the Library or on a printer escapes the explorer unnoticed.
  *
  * A new write in the web application must be named in the inventory, with the act that does it or
  * the reason why there is none. Otherwise the explorer covers less with each feature, and its
@@ -11,6 +11,7 @@ import { describe, expect, it } from "vitest";
 import { ACTS } from "../e2e-real/explorer/domains";
 import { APART, ELSEWHERE, type Elsewhere } from "../e2e-real/explorer/elsewhere";
 import { BESIDES, HABITS, WRITES, type Entry } from "../e2e-real/explorer/library/inventory";
+import { PRINTING_HABITS, PRINTING_WRITES } from "../e2e-real/explorer/printing/inventory";
 import { writesOf, type Sources } from "../e2e-real/explorer/writes";
 
 const ROOT = resolve(import.meta.dirname, "../../src");
@@ -24,9 +25,14 @@ const sources: Sources = new Map(
     .map((path) => [relative(ROOT, path), readFileSync(path, "utf8")]),
 );
 
-const entries: [string, Entry][] = Object.entries(WRITES).flatMap(([module, writes]) =>
-  Object.entries(writes).map(([write, entry]): [string, Entry] => [`${module}: ${write}`, entry]),
-);
+type Table = Record<string, Record<string, Entry>>;
+
+const habits = [HABITS, BESIDES, PRINTING_HABITS].flatMap((table): Entry[] => Object.values(table));
+const entriesOf = (table: Table): [string, Entry][] =>
+  Object.entries(table).flatMap(([module, writes]) =>
+    Object.entries(writes).map(([write, entry]): [string, Entry] => [`${module}: ${write}`, entry]),
+  );
+const entries = [...entriesOf(WRITES), ...entriesOf(PRINTING_WRITES)];
 const elsewhere = (table: Record<string, Elsewhere>): string[] =>
   Object.entries(table).flatMap(([module, { writes }]) =>
     writes.map((write) => `${module}: ${write}`),
@@ -35,7 +41,7 @@ const listed = (found: Map<string, string[]>): string[] =>
   [...found].flatMap(([module, writes]) => writes.map((write) => `${module}: ${write}`));
 const named = [...entries.map(([name]) => name), ...elsewhere(ELSEWHERE), ...elsewhere(APART)];
 
-describe("the inventory of the Library", () => {
+describe("the inventory of the explorer", () => {
   const { api, apart } = writesOf(sources);
   const found = [...listed(api), ...listed(apart)];
 
@@ -56,13 +62,11 @@ describe("the inventory of the Library", () => {
     );
     expect(used.map(([name]) => name)).toEqual([]);
   });
-  it("gives every act that changes the Library something to cover", () => {
+  it("gives every act that changes something to cover", () => {
     const covered = new Set(
-      [
-        ...entries.map(([, entry]) => entry),
-        ...Object.values(HABITS),
-        ...Object.values(BESIDES),
-      ].flatMap((entry) => ("acts" in entry ? entry.acts : [])),
+      [...entries.map(([, entry]) => entry), ...habits].flatMap((entry) =>
+        "acts" in entry ? entry.acts : [],
+      ),
     );
     const idle = Object.entries(ACTS)
       .filter(([, { does }]) => does === "change")

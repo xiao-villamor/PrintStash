@@ -16,7 +16,6 @@ const FIRST_ONLY = "its answer is never lost: a trouble meets only the first cal
 const left = (reason: string): Entry => ({ left: reason });
 
 const PREVIEWS = left("it draws pictures again and changes nothing that the observer reads");
-const HISTORY = left("the observer does not hold the print history of a Model yet");
 const BUCKET = left("only an installation with S3 storage asks for it");
 const SIMILAR = left("the observer does not hold which Models are similar yet");
 const PROVENANCE = left("only a Model that was imported from a site has one");
@@ -26,8 +25,9 @@ const UNUSED: Entry = { unused: "no screen calls it" };
  * Every function of `src/lib/api` that sends a change of the Library, by its module.
  *
  * `tests/repo/explorer-inventory.test.ts` fails when the web application gains one that is not
- * here, so whoever adds it decides whether the explorer does it. What changes another part of the
- * product is in [elsewhere.ts](../elsewhere.ts).
+ * here, so whoever adds it decides whether the explorer does it. Printers have
+ * [their own](../printing/inventory.ts), and what changes another part of the product is in
+ * [elsewhere.ts](../elsewhere.ts).
  */
 export const WRITES = {
   "artifact-uploads": {
@@ -75,9 +75,9 @@ export const WRITES = {
     restoreSourceFile: by("restore-file"),
     deleteFileRevision: by("trash-revision"),
     addGcodeRevision: by("add-revision"),
-    createManualPrintJob: HISTORY,
-    updatePrintFailureCategory: HISTORY,
-    importPrintJobsFromPrinter: HISTORY,
+    createManualPrintJob: by("record-print"),
+    updatePrintFailureCategory: left("the observer does not hold why a print failed yet"),
+    importPrintJobsFromPrinter: left("the history of these printers is read without it"),
     regenerateModelPreviews: PREVIEWS,
     importLibraryArchive: left("it is done in the settings, with the archive of a whole Library"),
     inspectArchive: left("the explorer has no archives to upload"),

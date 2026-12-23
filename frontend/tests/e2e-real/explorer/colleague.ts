@@ -1,13 +1,14 @@
+import type { Bench } from "../harness/bench.ts";
 import type { Installation } from "../harness/installation.ts";
 import { fromComputer, type Member } from "../observer/session.ts";
 import type { Stored } from "../observer/judge.ts";
 import { allows, personIn, roleIn } from "../observer/people.ts";
-import type { World } from "../observer/world.ts";
+import type { Intent, World } from "../observer/world.ts";
 import type { Call, StartState } from "./act.ts";
 import { actOf, DOMAINS, type Bare, type Step } from "./domains.ts";
 import { PEOPLE } from "./people/steps.ts";
 
-export const STARTS: StartState[] = ["lived-in", "stocked", "empty"];
+export const STARTS: StartState[] = ["lived-in", "stocked", "empty", "workshop", "busy"];
 
 const PASSWORD = "Colleague-of-the-explorer-1";
 const NAME = "colleague";
@@ -15,6 +16,10 @@ const NAME = "colleague";
 /** What a colleague does before a journey begins. */
 export const deletedIn = (start: StartState): Bare[] =>
   DOMAINS.flatMap(({ before }) => before(start));
+
+/** What the start was meant to hold, for the observer to compare before the first step. */
+export const givenIn = (start: StartState): Intent[] =>
+  DOMAINS.flatMap(({ given }) => given(start));
 
 const SIGNED_OUT = 401;
 const COMPUTER = 100;
@@ -88,7 +93,7 @@ export function barringOf(step: Bare, whole: World): Bare | null {
  * `stock` fills an empty installation and `act` does one step to what is stored. `people` are the
  * accounts of the others, who may do nothing before somebody lets them.
  */
-export async function hireColleague({ api, admin }: Installation) {
+export async function hireColleague({ api, admin }: Installation, bench: Bench | null = null) {
   if (!admin) throw new Error("The colleague gets an account from the administrator");
   const { call: owner } = await signedIn(api, admin.username, admin.password);
   const account = JSON.stringify({ username: NAME, password: PASSWORD });
@@ -117,7 +122,7 @@ export async function hireColleague({ api, admin }: Installation) {
       await act.byColleague({ call, stored, as }, step);
     },
     stock: async (start: StartState): Promise<void> => {
-      for (const domain of DOMAINS) await domain.stock(call, start);
+      for (const domain of DOMAINS) await domain.stock(call, start, bench);
     },
   };
 }

@@ -46,4 +46,13 @@ describe("a press that fails", () => {
     expect(error).toMatchObject({ message: "Timeout 3000ms exceeded" });
     expect(timeouts).toEqual([3_000, 15_000]);
   });
+  it("cannot be prevented without a control", async () => {
+    const press = async () => undefined;
+    const pressing = pressIfPossible(
+      { setDefaultTimeout: () => undefined },
+      { control: null, press },
+      1,
+    );
+    await expect(pressing).rejects.toThrow("Nothing on the page is pressed");
+  });
 });

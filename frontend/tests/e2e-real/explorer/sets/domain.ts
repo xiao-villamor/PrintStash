@@ -189,4 +189,6 @@ export const sets: DomainOf<SetSteps> = {
   putAway: async () => undefined,
   stock: async () => undefined,
   before: () => [],
+  given: () => [],
+  owes: () => [],
 };
