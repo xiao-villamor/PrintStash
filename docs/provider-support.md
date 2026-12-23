@@ -883,7 +883,7 @@ history does not appear in Statistics at once.
 A print sent from the Library that history reports as completed marks its
 Revision as known good, as a live report does, if **Auto-mark known good on
 successful print** is on and nobody gave the Revision a failed or archived
-verdict.
+verdict. A print that PrintStash did not send never marks its Revision.
 
 A print cancelled in PrintStash ends at once, and its duration and filament are
 added when the printer reports how it ended. The report must carry the identity

@@ -254,7 +254,7 @@ function PrintersAndPrintsCard({
             </p>
             <p className="mt-0.5 text-sm text-muted-foreground">
               {uiText(
-                "Automatically promote a revision to known-good after its first successful print. A manual failed/archived verdict is never overridden.",
+                "Automatically promote a revision to known-good after its first successful print sent from PrintStash. A manual failed/archived verdict is never overridden.",
               )}
             </p>
           </div>

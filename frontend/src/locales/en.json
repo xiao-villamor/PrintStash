@@ -1152,7 +1152,7 @@
   "Sessions expire periodically — if imports start failing with a login error, disconnect and connect again.": "Sessions expire periodically — if imports start failing with a login error, disconnect and connect again.",
   "Choose whether printer cards include a visual. Plain cards remain more compact and information-dense.": "Choose whether printer cards include a visual. Plain cards remain more compact and information-dense.",
   "Adds a brand-neutral printer visual above each card.": "Adds a brand-neutral printer visual above each card.",
-  "Automatically promote a revision to known-good after its first successful print. A manual failed/archived verdict is never overridden.": "Automatically promote a revision to known-good after its first successful print. A manual failed/archived verdict is never overridden.",
+  "Automatically promote a revision to known-good after its first successful print sent from PrintStash. A manual failed/archived verdict is never overridden.": "Automatically promote a revision to known-good after its first successful print sent from PrintStash. A manual failed/archived verdict is never overridden.",
   "Currency used to display cost figures in statistics and filament pricing.": "Currency used to display cost figures in statistics and filament pricing.",
   "Select a sample value to change the metric shown on your model cards.": "Select a sample value to change the metric shown on your model cards.",
   "Choose which metadata fields appear on model detail pages.": "Choose which metadata fields appear on model detail pages.",

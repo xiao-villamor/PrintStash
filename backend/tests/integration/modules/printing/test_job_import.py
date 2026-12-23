@@ -490,15 +490,12 @@ class TestUnattributedCapture:
             (captured.id, gcode.id)
         ]
 
-    def test_attached_completion_promotes_the_revision(
+    def test_attached_completion_leaves_the_revision_unmarked(
         self, db_session, gcode, printer, captured
     ):
         _import(db_session, gcode, printer, [_run()])
 
-        assert (
-            db_session.get_one(File, gcode.id).revision_status
-            == FileRevisionStatus.KNOWN_GOOD
-        )
+        assert db_session.get_one(File, gcode.id).revision_status is None
 
 
 class TestStatistics:
@@ -820,7 +817,7 @@ class TestRecordedRunCompletion:
 
 
 class TestKnownGood:
-    """A print from the Library marks its revision however its end is learnt."""
+    """Only a print PrintStash sent marks its revision, however its end is learnt."""
 
     @pytest.fixture
     def open_job(self, gcode, printer, make_print_job):
@@ -948,6 +945,12 @@ class TestKnownGood:
 
         _sync(db_session, printer, [_provider_run()])
 
+        assert db_session.get_one(File, gcode.id).revision_status is None
+
+    def test_a_print_only_history_knows_marks_nothing(self, db_session, gcode, printer):
+        [result] = _sync(db_session, printer, [_provider_run()])
+
+        assert (result.imported, result.file_id) == (True, gcode.id)
         assert db_session.get_one(File, gcode.id).revision_status is None
 
 

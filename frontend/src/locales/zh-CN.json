@@ -1143,7 +1143,7 @@
   "Sessions expire periodically — if imports start failing with a login error, disconnect and connect again.": "会话会定期过期 — 如果导入开始因登录错误而失败，请断开连接后重新连接。",
   "Choose whether printer cards include a visual. Plain cards remain more compact and information-dense.": "选择打印机卡片是否显示图片。纯文字卡片更紧凑，信息密度更高。",
   "Adds a brand-neutral printer visual above each card.": "在每张卡片上方添加不带品牌标识的打印机图片。",
-  "Automatically promote a revision to known-good after its first successful print. A manual failed/archived verdict is never overridden.": "版本首次成功打印后，自动将其标记为已验证。手动设置的失败或已归档结论不会被覆盖。",
+  "Automatically promote a revision to known-good after its first successful print sent from PrintStash. A manual failed/archived verdict is never overridden.": "通过 PrintStash 发送的版本首次成功打印后，自动将其标记为已验证。手动设置的失败或已归档结论不会被覆盖。",
   "Currency used to display cost figures in statistics and filament pricing.": "用于显示统计数据和耗材价格的货币。",
   "Select a sample value to change the metric shown on your model cards.": "选择一个示例值，以更改模型卡片上显示的指标。",
   "Choose which metadata fields appear on model detail pages.": "选择模型详情页上显示哪些元数据字段。",
