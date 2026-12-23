@@ -5,6 +5,8 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { ErrorAnswered, ReadFailed, Unreachable } from "../e2e-real/observer/api";
 import {
+  adopt,
+  compareStored,
   KINDS,
   type Fact,
   type Kind,
@@ -14,7 +16,15 @@ import {
   type StoredModel,
 } from "../e2e-real/observer/judge";
 import { createObserver, Unread, type Observer, type Views } from "../e2e-real/observer/observer";
-import type { Artifact, Details, Intent, Kept, Mark, Outcome } from "../e2e-real/observer/world";
+import {
+  apply,
+  type Artifact,
+  type Details,
+  type Intent,
+  type Kept,
+  type Mark,
+  type Outcome,
+} from "../e2e-real/observer/world";
 
 const LIMITS = { patienceMs: 60, timeoutMs: 400 };
 const UPLOAD = "POST /server/files/upload";
@@ -1032,6 +1042,44 @@ describe("observer", () => {
     };
     const setModel = (kept: Partial<Kept>, held?: Artifact[]) => (stored: Stored) =>
       void (stored.models = [full(kept, held)]);
+
+    it.each<{ name: string; before: string; after: string; start: boolean; found: string[] }>([
+      { name: "a file nobody judged", before: "", after: "known_good", start: true, found: [] },
+      { name: "a test", before: "needs_test", after: "known_good", start: true, found: [] },
+      {
+        name: "a file that was only sent",
+        before: "",
+        after: "known_good",
+        start: false,
+        found: ["status of file gear.gcode of Gear"],
+      },
+      {
+        name: "a file that the user called failed",
+        before: "failed",
+        after: "known_good",
+        start: true,
+        found: ["status of file gear.gcode of Gear"],
+      },
+      {
+        name: "a file that becomes failed",
+        before: "",
+        after: "failed",
+        start: true,
+        found: ["status of file gear.gcode of Gear"],
+      },
+    ])("judges the status that a print gives $name", ({ before, after, start, found }) => {
+      const world = (status: string): Stored => ({
+        models: [full({ marks: [mark("gear", { status })] }, [file("gear", "gear.gcode")])],
+        trash: [],
+        collections: [],
+        trashedCollections: [],
+      });
+      const empty = { ...world(before), trash: [], purged: [], orders: [], models: [] };
+      const known = adopt({ ...empty, collections: [], trashedCollections: [] }, world(before));
+      const printed = adopt(apply(known, order(start)), world(before));
+      const subjects = compareStored(printed, world(after)).map(({ subject }) => subject);
+      expect(subjects).toEqual(found);
+    });
 
     it.each<Case>([
       {

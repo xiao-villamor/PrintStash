@@ -120,6 +120,12 @@ it may show the whole state from before. The page loaded again must show what is
 An action on several things, `{ do: "all", parts }`, may stop between them. Any of its parts may
 then have taken effect, each in full.
 
+## After a print
+
+Once a print has ended well, the product may call a Revision good that nobody judged, or that needed
+a test. The observer accepts that for a file whose print the user started, and no other change of
+its status.
+
 ## The same file twice
 
 Stored bytes never make a second Model. If the user uploads the same file again on purpose,

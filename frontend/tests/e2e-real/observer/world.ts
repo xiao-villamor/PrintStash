@@ -39,6 +39,8 @@ export type Order = { sha256: string; start: boolean };
 /**
  * What the user has reason to believe exists. Collections are paths of names, `Parts/Gears`, and
  * `about` says what is known of some of them. `views` are the names of what the user saved.
+ * `printed` are the files that a printer was told to print. Once a print has ended well, the
+ * product may call a file good that nobody has judged yet.
  */
 export type World = {
   models: Model[];
@@ -49,6 +51,7 @@ export type World = {
   orders: Order[];
   about?: About[];
   views?: string[];
+  printed?: string[];
 };
 
 /**
@@ -432,7 +435,11 @@ export function apply(world: World, intent: Intent): World {
       };
     }
     case "print":
-      return { ...world, orders: [...world.orders, intent.order] };
+      return {
+        ...world,
+        orders: [...world.orders, intent.order],
+        printed: [...(world.printed ?? []), ...(intent.order.start ? [intent.order.sha256] : [])],
+      };
   }
 }
 

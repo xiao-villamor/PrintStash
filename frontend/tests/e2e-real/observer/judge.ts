@@ -223,6 +223,19 @@ function marksOf(expected: Model, found: StoredModel): Discrepancy[] {
     : wrong;
 }
 
+const UNJUDGED = new Set(["", "needs_test"]);
+const GOOD = "known_good";
+
+function afterPrinting(model: Model, { kept: now }: StoredModel, printed: string[]): Model {
+  if (!model.kept) return model;
+  const isGood = ({ sha256, status }: Mark) =>
+    printed.includes(sha256) &&
+    UNJUDGED.has(status) &&
+    now?.marks.some((one) => one.sha256 === sha256 && one.status === GOOD);
+  const marks = model.kept.marks.map((one) => (isGood(one) ? { ...one, status: GOOD } : one));
+  return { ...model, kept: { ...model.kept, marks } };
+}
+
 function keptOf(expected: Model, found: StoredModel): Discrepancy[] {
   if (!expected.kept || !found.kept) return [];
   const [before, now] = [expected.kept, found.kept];
@@ -285,7 +298,7 @@ function modelsOf(world: World, stored: Stored): Discrepancy[] {
         : []),
       ...detailsOf(expected, found),
       ...filesOf(expected, found),
-      ...keptOf(expected, found),
+      ...keptOf(afterPrinting(expected, found, world.printed ?? []), found),
     ]),
     ...lost.map(({ name }) => ({
       kind: "missing" as const,
@@ -901,5 +914,6 @@ export function adopt(world: World, stored: Stored): World {
     orders: [],
     about: aboutIn(stored),
     views: stored.views,
+    printed: world.printed,
   };
 }
