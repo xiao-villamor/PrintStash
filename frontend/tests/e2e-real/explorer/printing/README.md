@@ -1,0 +1,59 @@
+# Printing
+
+The domain of the explorer about printers, their queue, what they print and its history.
+
+```bash
+node scripts/explore.ts --generator seeded --seed 7 --budget 10m --domain printing --out DIR
+```
+
+`--domain printing` keeps to these acts and to the steps of the Library that lead to a file.
+`--domain all` mixes them with everything that changes the Library, so a Model may be deleted
+while it prints. The default is `library`, which has no printers.
+
+| Start      | What it holds                                                                                                                                     |
+| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `workshop` | The Library of `stocked`, and two printers that do nothing.                                                                                       |
+| `busy`     | The same, with a print on the Voron and another behind it. A print on the Prusa has ended and waits for its operator, with another behind it too. |
+
+[inventory.ts](inventory.ts) says for every write of the web application which act does it, or
+why there is none. `tests/repo/explorer-inventory.test.ts` fails when one is missing.
+
+## The printers
+
+They are always the emulator's. [bench.ts](../../harness/bench.ts) stands at the machines, apart
+from PrintStash. It works their screens and owns the line between each printer and PrintStash,
+which can be slow, cut, or `mute`: then the printer begins the next print and its answer is lost.
+
+A print would last an hour by the emulator's clock. It ends when the act `printer-finishes`,
+`printer-fails` or `printer-cancels` ends it, so no journey waits for one.
+
+## What is expected
+
+[workshop.ts](../../observer/workshop.ts) holds what should be true and
+[workshop-judge.ts](../../observer/workshop-judge.ts) compares it after every step with
+
+- what each emulator received, order by order and with the bytes of the file at that moment,
+- what the emulator does and its own history,
+- the public API, and
+- the page that is open, and the page loaded again.
+
+The queue starts prints in its own time. A print whose turn it is may therefore wait or have
+begun, and must have begun after 50 s. `await-printer` waits for that. Until then the explorer
+does nothing to that print or its printer, because the outcome would depend on who is first.
+PrintStash also has 50 s to notice that a printer is gone or back. What a printer did meanwhile
+may be unknown until it is back.
+
+The limit is 50 s because PrintStash looks at a queue that nothing woke every 30 s.
+
+A print that has ended well makes a Revision that nobody has judged `known_good`.
+
+## What it does not do
+
+- Queue several Revisions, or a Model with more than one G-code file.
+- Let a colleague change the same print between opening an edit and saving it.
+- Send again after a lost answer. Nobody can know whether the first one arrived, and sending
+  twice is two orders.
+- Resolve a print that PrintStash lost sight of. `resolve-print` only checks that a print that
+  still runs cannot be closed.
+- Look at temperatures, materials, cameras, costs or maintenance.
+- Use printers of another kind than Moonraker.

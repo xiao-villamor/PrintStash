@@ -43,7 +43,7 @@ reported once. A page that stays wrong is reported at every check.
 | View    | Read from                                                                                                                                                                                                                                               |
 | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | API     | Models with their fields, source, Revisions and trashed files, collections with their description and tags, Trash, saved views, and every file downloaded and hashed again.                                                                             |
-| Printer | The commands in the emulator's log and the bytes of the files it holds.                                                                                                                                                                                 |
+| Printer | The commands in the emulator's log and the bytes of the files it holds. With registered printers also what each does, its history, and the bytes at the time of each command.                                                                           |
 | Page    | The accessibility tree of the user's page: cards, folders, counts, sidebar, Trash rows, the fields and Revisions of a Model, and the tags and description of a collection. `alerts` and toasts about an error or a warning are recorded as they appear. |
 | Reload  | The same address in a second tab, which gets a copy of the session storage. The user's own tab is not disturbed.                                                                                                                                        |
 
@@ -77,7 +77,7 @@ page may begin a request in between:
 
 If settled views disagree, they are read again until they have disagreed for `patienceMs`
 (5 s) while settled, because a page draws after its answer arrives. Only then is the product
-blamed. If that point is not reached within `timeoutMs` (60 s), the check is inconclusive. A
+blamed. `isLasting` may say that no patience helps against what was found, and then 1 s is enough. If that point is not reached within `timeoutMs` (60 s), the check is inconclusive. A
 read of the API that takes more than 15 s is asked for once more within the same check. If that
 is too slow as well, the check is inconclusive.
 
@@ -111,6 +111,14 @@ with two limits. The old address of a collection that was renamed is not deleted
 it is reported. So is a look-up of a collection that a colleague deleted, because nobody told
 the user. These are two failures: what was expected tells them apart, so an open case of one
 never excuses the other.
+
+## Printers and prints
+
+If printers are registered, the world has a `workshop`: the printers, and every print that was
+asked for or began by itself. [workshop-judge.ts](workshop-judge.ts) compares it with the
+emulators and the API, and [workshop-facts.ts](workshop-facts.ts) reads the pages.
+[Printing](../explorer/printing/README.md#what-is-expected) says what is expected, and how long
+the queue and a lost printer may take.
 
 ## After a lost response
 
@@ -146,7 +154,7 @@ may add nothing.
   search text does not change the sidebar, which must then be whole.
 - Models beyond those a long page has drawn, except by their count.
 - Where one tag of a Model ends on its page: the words of its tags are compared.
-- Multipart Models, documents and print history. The model does not hold them, and a page
+- Multipart Models and documents. The model does not hold them, and a page
   listing multipart Models would be reported as wrong.
 - What the page shows of the notes and tags of a file, of trashed files and of saved views. These
   are judged by what is stored. Of the source, the page is only asked whether there is one, and
