@@ -165,4 +165,5 @@ export type Domain<Steps, Place, Bare, Situation> = {
   putAway(page: Page): Promise<void>;
   stock(call: Call, start: StartState, bench: Bench | null): Promise<void>;
   before(start: StartState): StepOf<Steps>[];
+  given(start: StartState): Intent[];
 };

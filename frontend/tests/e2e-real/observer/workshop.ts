@@ -77,8 +77,12 @@ export type Happening = "finish" | "fail" | "pause" | "resume" | "cancel" | "sta
 
 type Chosen = { model: string; file: Artifact; printer: string };
 
-/** What the user asked of the printers, or what happened to one. */
+/**
+ * What the user asked of the printers, or what happened to one. `set-up` is what somebody
+ * prepared before, whatever was known.
+ */
 export type WorkshopIntent =
+  | { do: "set-up"; workshop: Workshop }
   | ({ do: "queue-print"; copies: number; priority: Priority } & Chosen)
   | ({ do: "record-print"; state: "completed" | "failed" } & Chosen)
   | ({ do: "send-print"; start: boolean } & Chosen)
@@ -97,6 +101,7 @@ export type WorkshopIntent =
   | { do: "await-printer"; printer: string };
 
 const NAMES = new Set<string>([
+  "set-up",
   "queue-print",
   "record-print",
   "send-print",
@@ -357,6 +362,8 @@ function decided(
  */
 export function worked(workshop: Workshop, intent: WorkshopIntent, now: number): Workshop[] {
   switch (intent.do) {
+    case "set-up":
+      return [intent.workshop];
     case "queue-print": {
       const { model, file, printer, copies, priority } = intent;
       machineOf(workshop, printer);

@@ -7,7 +7,7 @@ import { observeTabs } from "../observer/installation-views.ts";
 import type { Discrepancy } from "../observer/judge.ts";
 import type { Special } from "../observer/observer.ts";
 import type { StartState } from "./act.ts";
-import { deletedIn, overtakingOf, type Colleague } from "./colleague.ts";
+import { deletedIn, givenIn, overtakingOf, type Colleague } from "./colleague.ts";
 import { actOf, type Situation, type Step } from "./domains.ts";
 import { covering, type Known } from "./known.ts";
 import {
@@ -343,10 +343,10 @@ export async function follow(
     await colleague.act(step, observer.state().stored);
     observer.record(intentOf(step), "done", "colleague");
   }
-  if (deleted.length) {
-    await refresh();
-    await judge({ reload: false });
-  }
+  const given = givenIn(start);
+  for (const intent of given) observer.record(intent, "done", "colleague");
+  if (deleted.length) await refresh();
+  if (deleted.length || given.length) await judge({ reload: false });
   situation = await survey();
   return {
     steps,

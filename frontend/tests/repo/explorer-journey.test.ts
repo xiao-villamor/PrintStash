@@ -417,10 +417,16 @@ describe("a journey", () => {
         steps: [],
         doers: deletedIn("lived-in").map(() => "colleague"),
       },
+      { what: "what they set up", start: "busy", steps: [], doers: ["colleague"] },
     ])("tells the observer that they did $what", async ({ start, steps, doers }) => {
       const journey = await begin(start);
       for (const step of steps) await journey.take(step);
       expect(seen.doers).toEqual(doers);
+    });
+    it("finds a start that is wrong before the first step", async () => {
+      seen.verdicts.push(stale);
+      await expect(begin("busy")).rejects.toThrow(Found);
+      expect(seen.checks).toEqual([{ reload: false }]);
     });
     it("lets a change that they overtook be refused aloud", async () => {
       const journey = await begin();

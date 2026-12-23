@@ -1,7 +1,7 @@
 import type { Bench } from "../harness/bench.ts";
 import type { Installation } from "../harness/installation.ts";
 import type { Stored } from "../observer/judge.ts";
-import type { World } from "../observer/world.ts";
+import type { Intent, World } from "../observer/world.ts";
 import type { Call, StartState } from "./act.ts";
 import { actOf, DOMAINS, type Bare, type Step } from "./domains.ts";
 
@@ -13,6 +13,10 @@ const NAME = "colleague";
 /** What a colleague does before a journey begins. */
 export const deletedIn = (start: StartState): Bare[] =>
   DOMAINS.flatMap(({ before }) => before(start));
+
+/** What the start was meant to hold, for the observer to compare before the first step. */
+export const givenIn = (start: StartState): Intent[] =>
+  DOMAINS.flatMap(({ given }) => given(start));
 
 async function signedIn(api: string, username: string, password: string): Promise<Call> {
   let token = "";

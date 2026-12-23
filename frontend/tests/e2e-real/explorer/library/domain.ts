@@ -127,4 +127,5 @@ export const library: DomainOf<LibrarySteps> = {
   putAway: stopSelecting,
   stock,
   before: deletedIn,
+  given: () => [],
 };

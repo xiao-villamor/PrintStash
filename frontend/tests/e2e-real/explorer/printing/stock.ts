@@ -1,11 +1,54 @@
 import { setTimeout as pause } from "node:timers/promises";
 import { PRINTERS, type Bench } from "../../harness/bench.ts";
+import { started, worked, type Machine, type Workshop } from "../../observer/workshop.ts";
+import type { Intent } from "../../observer/world.ts";
 import type { Call, StartState } from "../act.ts";
+import { artifact } from "../files.ts";
 
 const DEADLINE_MS = 60_000;
 const POLL_MS = 100;
 
 const PRINTER_TO_RELEASE = "Prusa";
+
+const ready = (name: string): Machine => ({
+  name,
+  does: "ready",
+  asks: name === PRINTER_TO_RELEASE,
+  drained: false,
+  line: "up",
+  behind: null,
+  received: [],
+});
+
+const begun = (workshop: Workshop): Workshop =>
+  workshop.prints
+    .filter(({ state }) => state === "queued")
+    .reduce((after, print) => started(after, print), workshop);
+
+const asked = (workshop: Workshop, model: string, printer: string): Workshop =>
+  worked(
+    workshop,
+    {
+      do: "queue-print",
+      model,
+      file: artifact(`${model}.gcode`),
+      printer,
+      copies: 1,
+      priority: "normal",
+    },
+    0,
+  )[0];
+
+/** The printers and prints that `stock` asks for, so that a start which went wrong is found. */
+export function given(start: StartState): Intent[] {
+  if (!hasPrinters(start)) return [];
+  const idle: Workshop = { machines: PRINTERS.map(ready), prints: [] };
+  if (start !== "busy") return [{ do: "set-up", workshop: idle }];
+  const first = begun(asked(asked(idle, "wedge", "Voron"), "anvil", PRINTER_TO_RELEASE));
+  const waiting = asked(asked(first, "clamp", "Voron"), "wedge", PRINTER_TO_RELEASE);
+  const finish = { do: "happen", printer: PRINTER_TO_RELEASE, what: "finish", file: null } as const;
+  return [{ do: "set-up", workshop: worked(waiting, finish, 0)[0] }];
+}
 
 type Listed = { id: number; name?: string; status?: string; state?: string };
 

@@ -5,6 +5,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { artifact } from "../e2e-real/explorer/files";
+import { given } from "../e2e-real/explorer/printing/stock";
 import {
   results,
   type Artifact,
@@ -270,6 +271,43 @@ describe("a wrong print", () => {
   it("is reported if its file was deleted before its turn", () => {
     const held = models.filter(({ name }) => name !== "clamp");
     expect(found(after(busy, finish), next, NOW, held)).toContain("command-extra start on Voron");
+  });
+});
+
+describe("the start of a journey", () => {
+  const start = (prusa: Partial<StoredMachine>, prints: StoredPrint[]): StoredWorkshop => ({
+    machines: [printing(wedge), machine("Prusa", { received: orders(anvil), ...prusa })],
+    prints: [
+      print(1, wedge, { state: "printing" }),
+      print(2, anvil, { printer: "Prusa", state: "completed", gate: "pending" }),
+      print(3, clamp),
+      ...prints,
+    ],
+  });
+  const behind = (changes: Partial<StoredPrint> = {}) =>
+    print(4, wedge, { printer: "Prusa", ...changes });
+  const wrong = (stored: StoredWorkshop) => {
+    const [intent] = given("busy");
+    if (intent.do !== "set-up") throw new Error("The start sets up a workshop");
+    return found(intent.workshop, stored);
+  };
+
+  it("is as it was set up", () => {
+    expect(wrong(start({}, [behind()]))).toEqual([]);
+  });
+  it("is reported if a print began on a printer that nobody released", () => {
+    const began = {
+      status: "printing",
+      does: "printing" as const,
+      prints: wedge.sha256,
+      received: [...orders(anvil), ...orders(wedge)],
+    };
+    expect(wrong(start(began, [behind({ state: "printing" })]))).toContain(
+      "command-extra start on Prusa",
+    );
+  });
+  it("is reported if a print is missing", () => {
+    expect(wrong(start({}, []))).toEqual(["missing print of wedge.gcode on Prusa"]);
   });
 });
 

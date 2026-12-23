@@ -4,7 +4,7 @@ import { doors, looks, looksAt } from "./looks.ts";
 import { happenings, machineActs } from "./machine.ts";
 import { changesInQueue, queueable, queueActs, recordable, waitingIn } from "./queue.ts";
 import { TABS, type PrintingStep, type PrintingSteps } from "./steps.ts";
-import { stock } from "./stock.ts";
+import { given, stock } from "./stock.ts";
 
 function changes({ world, place, serial }: Situation): PrintingStep[] {
   const { workshop } = world;
@@ -94,6 +94,7 @@ export const printing: DomainOf<PrintingSteps> = {
   putAway: async () => undefined,
   stock,
   before: () => [],
+  given,
 };
 
 /** Steps of the Library that lead to what can be printed. */
