@@ -130,14 +130,14 @@ holds then, as [library/stock.ts](library/stock.ts) does. The types ask for that
 
 ### What a user can do, and what is tried
 
-[library/inventory.ts](library/inventory.ts) names every function of `src/lib/api` that changes
-the Library, and says which acts do it or why none does. [elsewhere.ts](elsewhere.ts) names those
-of the other parts, and what sends a change from outside `src/lib/api`.
+[library/inventory.ts](library/inventory.ts) names every function of `src/lib/api` that changes the
+Library, and says which acts do it or why none does. [elsewhere.ts](elsewhere.ts) names those of the
+other parts, and what sends a change from outside `src/lib/api`.
 `tests/repo/explorer-inventory.test.ts` reads all of `src` by its syntax ([writes.ts](writes.ts)).
-It fails when something sends a change and is not named, when what is named has gone, or when an
-act that changes the Library is in no entry. Whoever adds such a function therefore decides whether
-the explorer does it. The table also lists what is not one
-call, such as acting on several things at once or taking something back.
+It fails when something sends a change and is not named, when what is named has gone, or when an act
+that changes the Library is in no entry. Whoever adds such a function therefore decides whether the
+explorer does it. The table also lists what is not one call, such as acting on several things at
+once or taking something back.
 
 An act on several things is one intent with a part for each, and all of them must be saved. After a
 lost answer any of the parts may have been. Undo is offered for a few seconds only, so the acts
@@ -222,11 +222,12 @@ commit a new case.
 Paths, addresses, credentials and emails are replaced before the journey is repeated, so what was
 confirmed is what is kept.
 
-Exploring goes on after an open case. It recognises one by the failure that the case was kept
-for, with the [rule above](#reduce-a-failure), and only if what led to it in the shortest journey happened here
-too, in the same order: the changes before its last step, and what went wrong around any of them,
-such as a lost answer. What the case was kept with is only accepted beside that failure. The page is then loaded again. If the case is still there, the journey ends
-and the next one begins. A replay, a reduction and `--corpus` do not go on after open cases.
+Exploring goes on after an open case. It recognises one by the failure that the case was kept for,
+with the [rule above](#reduce-a-failure), and only if what led to it in the shortest journey
+happened here too, in the same order: the changes before its last step, and what went wrong around
+any of them, such as a lost answer. What the case was kept with is only accepted beside that
+failure. The page is then loaded again. If the case is still there, the journey ends and the next
+one begins. A replay, a reduction and `--corpus` do not go on after open cases.
 
 `--corpus` repeats all of them without the generator or its seed. It exits with 0 if every case
 is as its status says, 1 if one is not, and 2 if one could not be judged, for example because a
