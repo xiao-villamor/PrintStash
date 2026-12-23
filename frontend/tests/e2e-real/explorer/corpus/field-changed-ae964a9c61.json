@@ -1,0 +1,68 @@
+{
+  "id": "field-changed-ae964a9c61",
+  "status": "open",
+  "class": "product",
+  "priority": "high",
+  "note": "A part of a multipart set that is not the last one cannot be removed. The product deletes the row of the last part, and the database deletes the choices of that part with it, before they are given to the part that takes its place. The next write finds no row (StaleDataError in _apply_parts, multipart_models.py), the server answers 500 and saves nothing. The last part can be removed.",
+  "failure": "field-changed | parts of the set of the last step | # <something changed before> (<something changed before>) → # <the part of the last step> (<the part of the last step>), # <something changed before> (<something changed before>)",
+  "commit": "82df174013f512029440e4d07b229d80c4756d37",
+  "changed": true,
+  "seed": 0,
+  "generator": {
+    "name": "by hand",
+    "version": "1"
+  },
+  "startState": "stocked",
+  "sequence": [
+    {
+      "act": "colleague",
+      "step": {
+        "act": "new-set",
+        "set": "lamp set",
+        "collection": null,
+        "description": "Glue it",
+        "models": ["anvil", "clamp"]
+      }
+    },
+    {
+      "act": "open-set",
+      "set": "lamp set",
+      "collection": null
+    },
+    {
+      "act": "remove-part",
+      "set": "lamp set",
+      "part": "anvil"
+    }
+  ],
+  "minimal": [
+    {
+      "act": "colleague",
+      "step": {
+        "act": "new-set",
+        "set": "lamp set",
+        "collection": null,
+        "description": "Glue it",
+        "models": ["anvil", "clamp"]
+      }
+    },
+    {
+      "act": "open-set",
+      "set": "lamp set",
+      "collection": null
+    },
+    {
+      "act": "remove-part",
+      "set": "lamp set",
+      "part": "anvil"
+    }
+  ],
+  "discrepancies": [
+    {
+      "kind": "field-changed",
+      "subject": "parts of multipart set lamp set",
+      "expected": "1 clamp (clamp)",
+      "found": "1 anvil (anvil), 1 clamp (clamp)"
+    }
+  ]
+}
