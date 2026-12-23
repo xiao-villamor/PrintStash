@@ -496,10 +496,10 @@ upload. The others answer right before the start command. A later report of that
 same print does not close the job. The first different print does. Live status,
 the printer's history and spool accounting use this same rule, with or without a
 verified spool, and it does not depend on the printer's clock being right. A
-print that begins more than a day after the start is always another print. If the
-printer does not answer the question within five seconds, the start is still
-sent, except on Bambu. The same answer says whether the printer already
-[has a print running or paused](#starting-while-a-print-is-running-or-paused).
+print that begins more than a day after the start is always another print. The
+same answer says whether the printer already has a print, so what happens
+without it depends on the provider: see
+[Starting while a print is running or paused](#starting-while-a-print-is-running-or-paused).
 
 What identifies a print depends on the provider:
 
