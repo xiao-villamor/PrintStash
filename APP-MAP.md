@@ -137,7 +137,7 @@ Each row starts with the visible action. For Library, Prepare print and the view
 
 | Access and action | UI and related client | Router | Logic | Records |
 |---|---|---|---|---|
-| Overview, rankings and printer history → compare outcomes | `pages/statistics.tsx` `components/statistics/catalog-rankings.tsx` `lib/queries/statistics.ts` | `models.py` `analytics.py` | `library/model_views/statistics.py` `analytics/reads.py` | `analytics.py` `printing.py` |
+| Overview, rankings and printer history → compare outcomes | `pages/statistics.tsx` `components/statistics/catalog-rankings.tsx` `lib/queries/statistics.ts` | `models.py` `analytics.py` | `library/model_views/statistics.py` `library/model_views/print_panels.py` `analytics/reads.py` | `analytics.py` `printing.py` |
 | Series and dashboards → chart metrics and arrange panels | `components/statistics-series.tsx` `components/statistics/statistics-dashboards.tsx` | `analytics.py` `statistics_dashboards.py` | `analytics/metric_series.py` `analytics/dashboards.py` | `analytics.py` |
 | Insights → examine evidence, resolve findings and subscribe | `components/print-insights.tsx` `components/insight-controls.tsx` `lib/queries/insights.ts` | `analytics.py` | `analytics/insights.py` `analytics/insight_actions.py` `analytics/insight_subscriptions.py` | `analytics.py` |
 | Costs → reports and export | `features/printers/cost-reports/index.tsx` `lib/api/cost-reports.ts` | `cost_reports.py` | `printing/expenses/reporting/read.py` `printing/expenses/reporting/export.py` | `attempt_receipts.py` `cost_lots.py` `shipments.py` |

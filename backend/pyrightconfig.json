@@ -95,6 +95,7 @@
     "app/modules/library/model_views/library_insights.py",
     "app/modules/library/model_views/outliner.py",
     "app/modules/library/model_views/previews.py",
+    "app/modules/library/model_views/print_panels.py",
     "app/modules/library/model_views/profiles.py",
     "app/modules/library/model_views/thumbnails.py",
     "app/modules/library/model_views/viewer_meshes.py",
