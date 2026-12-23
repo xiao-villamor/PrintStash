@@ -1,0 +1,112 @@
+{
+  "id": "field-changed-7fd754a8d1",
+  "status": "open",
+  "class": "product",
+  "priority": "high",
+  "note": "Start in the Files of a paused printer begins that file over the paused print, which is lost, and PrintStash goes on showing both. The button asks nothing, and is not disabled while the printer is paused. The cause in the server is the same as of field-changed-3cc8ae6898: check_readiness lets every Moonraker printer through, and Klipper accepts a start while it is paused.",
+  "failure": "field-changed | what <the printer of the last step> does | paused → printing",
+  "commit": "851aa078a5d94350d639376de0e6a383254756fa",
+  "changed": false,
+  "seed": 0,
+  "generator": {
+    "name": "replay",
+    "version": "replay"
+  },
+  "startState": "busy",
+  "sequence": [
+    {
+      "act": "printer-pauses",
+      "printer": "Voron"
+    },
+    {
+      "act": "open-printers"
+    },
+    {
+      "act": "open-printer",
+      "printer": "Voron"
+    },
+    {
+      "act": "show-printer",
+      "printer": "Voron",
+      "tab": "files"
+    },
+    {
+      "act": "start-file",
+      "file": {
+        "name": "wedge.gcode",
+        "sha256": "26351de84e539d5a89c18be66a7b1693e1a22d346f7fae3032de85dcdff842cc"
+      },
+      "printer": "Voron"
+    }
+  ],
+  "minimal": [
+    {
+      "act": "printer-pauses",
+      "printer": "Voron"
+    },
+    {
+      "act": "open-printers"
+    },
+    {
+      "act": "open-printer",
+      "printer": "Voron"
+    },
+    {
+      "act": "show-printer",
+      "printer": "Voron",
+      "tab": "files"
+    },
+    {
+      "act": "start-file",
+      "file": {
+        "name": "wedge.gcode",
+        "sha256": "26351de84e539d5a89c18be66a7b1693e1a22d346f7fae3032de85dcdff842cc"
+      },
+      "printer": "Voron"
+    }
+  ],
+  "discrepancies": [
+    {
+      "kind": "field-changed",
+      "subject": "what Voron does",
+      "expected": "paused",
+      "found": "printing"
+    },
+    {
+      "kind": "field-changed",
+      "subject": "status of Voron",
+      "expected": "paused",
+      "found": "printing"
+    },
+    {
+      "kind": "command-extra",
+      "subject": "start on Voron",
+      "expected": "nothing",
+      "found": "wedge.gcode"
+    },
+    {
+      "kind": "field-changed",
+      "subject": "state of print of wedge.gcode on Voron",
+      "expected": "paused",
+      "found": "printing"
+    },
+    {
+      "kind": "duplicated",
+      "subject": "print of wedge.gcode on Voron",
+      "expected": "2 of this file",
+      "found": "3 of this file"
+    },
+    {
+      "kind": "page-disagrees",
+      "subject": "status of the printer at /printers/1",
+      "expected": "printing",
+      "found": "paused"
+    },
+    {
+      "kind": "page-disagrees",
+      "subject": "current print at /printers/1",
+      "expected": "wedge.gcode: printing, wedge.gcode: printing",
+      "found": "wedge.gcode: printing"
+    }
+  ]
+}
