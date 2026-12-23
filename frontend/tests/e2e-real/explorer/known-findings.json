@@ -18,6 +18,7 @@
   {
     "id": "deleted-collection-stays-open",
     "reason": "When the user deletes the collection that is open, the Library stays on it and says that it may have moved, been deleted or become unavailable, instead of opening another page.",
+    "found": "This collection may have moved, been deleted, or become unavailable to your account\\. Back to library Retry",
     "kind": "page-disagrees",
     "subject": "^page at /\\?(?:.*&)?c=",
     "after": [
@@ -29,6 +30,7 @@
   {
     "id": "slow-deletion-shows-not-found",
     "reason": "When the answer to a deletion is slow, the page of the Model says that it does not exist while its user waits, because the news of the deletion comes before the answer. It leaves the page once the answer arrives.",
+    "found": "404Model not foundThis model doesn’t exist or has been deleted\\.Back to Library",
     "kind": "needless-error",
     "subject": "^GET /api/v1/(?:models|files)/",
     "after": [

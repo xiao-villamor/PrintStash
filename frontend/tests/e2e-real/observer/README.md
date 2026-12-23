@@ -16,6 +16,7 @@ const verdict = await observer.check();
   out of date, so the product may refuse the action if it says so). An [intent](world.ts) is plain
   data, so a journey can be stored and replayed. Use `look` for anything that must change
   nothing: opening a page, going back, reloading, cancelling a dialog.
+  Pass `"colleague"` as a third argument for what somebody else did.
 - `retry(action, outcome)` says that the user repeated an action. It must not take effect twice.
 - `check()` waits for the installation to settle and gives one of three verdicts.
 
@@ -48,8 +49,13 @@ reported once. A page that stays wrong is reported at every check.
 
 Uncaught errors, console errors and failed requests come from the browser. A failed request
 is handled if a notice appeared after it began or if the same request later succeeded.
-[redact.ts](redact.ts) removes credentials, cookies and tokens from everything kept. Headers,
-cookies and bodies are never read.
+[redact.ts](redact.ts) removes credentials, cookies and tokens from everything kept. Headers
+and cookies are never read, and of all bodies only the error code of an answer 409.
+
+One refusal is part of the product's contract. The read of thumbnails is answered 409
+`browse_refresh_required` when what the user may see changed meanwhile. It is accepted once the
+same page has read the Library's list again, or has left the Library. Any other 409 is judged
+like every failed request, and so is this one if the page does nothing about it.
 
 ## When the installation has settled
 
@@ -68,8 +74,12 @@ If settled views disagree, they are read again until they have disagreed for `pa
 (5 s) while settled, because a page draws after its answer arrives. Only then is the product
 blamed. If that point is not reached within `timeoutMs` (60 s), the check is inconclusive. A
 read of the API that takes more than 15 s is asked for once more within the same check. If that
-is too slow as well, the check is inconclusive. An answer that is an error is never asked for
-again.
+is too slow as well, the check is inconclusive.
+
+An answer that is an error is reported at once as `api-error`, even if the next read would
+succeed, because no patience makes it right. What the check had to judge is judged by the next
+one. Only a 404 is read again, and only if a page began a request meanwhile, which may have
+deleted what was asked for.
 
 A page learns of its own user's actions at once, and of anybody else's from a periodic
 refresh, seen 5 to 12 s later in the Library. An open Model was not seen to follow within 15 s. If somebody else acted, pass `outdated`: then only the page loaded again
@@ -91,6 +101,10 @@ error for it (`needless-error`), or if the page stays on the Model or collection
 deletion that succeeded (`page-disagrees`). While the user cannot know whether the deletion
 worked, or after they go back to that address, the page may say that it does not exist.
 
+The same holds for a look-up of a collection by its path or id, with two limits. The old address
+of a collection that was renamed is not deleted, so a 404 for it is reported. So is a look-up of
+a collection that a colleague deleted, because nobody told the user.
+
 ## After a lost response
 
 Two worlds are possible until a check: the action took effect in full, or not at all.
@@ -111,7 +125,9 @@ may add nothing.
 - Anything but text and state in the accessibility tree: layout, colours, thumbnails, the 3D
   view, focus and motion.
 - The content of a page it has no reader for, such as Search or Statistics. `judged` then has
-  no `page` entry. With filters, a page is only checked for Models that do not exist.
+  no `page` entry. With filters, a page is only checked for Models and collections that do not
+  exist, and its sidebar for the branches that hold a favorite if that is the only filter. A
+  search text does not change the sidebar, which must then be whole.
 - Models beyond those a long page has drawn, except by their count.
 - Where one tag of a Model ends on its page: the words of its tags are compared.
 - Multipart Models, documents, Revision labels and recommendations, print history and

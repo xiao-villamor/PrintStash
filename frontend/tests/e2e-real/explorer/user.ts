@@ -36,6 +36,8 @@ const collectionName = (page: Page) =>
     .getByRole("dialog", { name: "New collection", exact: true })
     .getByRole("textbox", { name: "Name", exact: true })
     .or(page.getByRole("textbox", { name: "Collection name", exact: true }));
+const title = (page: Page) =>
+  page.getByRole("main").getByRole("textbox", { name: "Model name", exact: true });
 const overlay = (page: Page) =>
   page.getByRole("dialog").or(page.getByRole("alertdialog")).or(page.getByRole("menu"));
 const place = (page: Page, name: string) =>
@@ -96,9 +98,8 @@ async function prepare(page: Page, step: Step, twice: boolean): Promise<Press> {
     }
     case "rename": {
       await button(page, `Rename ${step.model}`).click();
-      const title = page.getByRole("textbox", { name: "Model name", exact: true });
-      await title.fill(step.to);
-      return entering(title, twice);
+      await title(page).fill(step.to);
+      return entering(title(page), twice);
     }
     case "describe":
       await button(page, "Edit details").click();
@@ -163,12 +164,13 @@ async function pressAgain(page: Page, step: Step): Promise<Press> {
 }
 
 async function dismiss(page: Page) {
-  const open = overlay(page).filter({ visible: true }).or(collectionName(page));
+  const open = overlay(page).filter({ visible: true }).or(collectionName(page)).or(title(page));
   for (let tries = 0; tries < 5; tries += 1) {
     const before = await open.count();
     if (!before) return;
     const discard = button(page, /^Discard/);
     if (await discard.isVisible()) await discard.click();
+    else if (before === 1 && (await title(page).isVisible())) await title(page).press("Escape");
     else await page.keyboard.press("Escape");
     const deadline = performance.now() + CLOSING_MS;
     while ((await open.count()) >= before && performance.now() < deadline) await pause(50);

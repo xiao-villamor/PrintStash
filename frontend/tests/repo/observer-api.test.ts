@@ -4,7 +4,7 @@
  */
 import { createServer, type Server } from "node:http";
 import { afterEach, describe, expect, it } from "vitest";
-import { connect, ReadFailed, Unreachable } from "../e2e-real/observer/api";
+import { connect, ErrorAnswered, ReadFailed, Unreachable } from "../e2e-real/observer/api";
 
 const admin = { username: "admin", password: "synthetic-password" };
 const servers: Server[] = [];
@@ -116,7 +116,7 @@ describe("connect", () => {
     it("still blames the product for a failure that follows", async () => {
       const { url } = await service({ hangs: once, fails: slow });
       const api = await connect(url, admin, 200);
-      await expect(api.stored()).rejects.toThrow(new ReadFailed(`${slow} answered 500`));
+      await expect(api.stored()).rejects.toThrow(new ErrorAnswered(slow, 500));
     });
     it("does not repeat a failure", async () => {
       const { url, asked } = await service({ fails: slow });

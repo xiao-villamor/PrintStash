@@ -4,8 +4,16 @@ import type { Stored, StoredModel } from "./judge.ts";
 /** The view could not be read, for a reason that says nothing about the product. */
 export class Unreachable extends Error {}
 class SignedOut extends Unreachable {}
-/** The product is running and failed to answer a read. */
+/** The product is running and what it returned cannot be right. */
 export class ReadFailed extends Error {}
+/** The product answered a read with an error. */
+export class ErrorAnswered extends ReadFailed {
+  readonly status: number;
+  constructor(pathname: string, status: number) {
+    super(`${pathname} answered ${status}`);
+    this.status = status;
+  }
+}
 
 const PAGE = 200;
 const READ_TIMEOUT_MS = 15_000;
@@ -50,7 +58,7 @@ export async function reach(
   if (response.status === 401) throw new SignedOut(`${pathname} refused the observer: 401`);
   if (NOT_ALLOWED.has(response.status))
     throw new Unreachable(`${pathname} refused the observer: ${response.status}`);
-  if (!response.ok) throw new ReadFailed(`${pathname} answered ${response.status}`);
+  if (!response.ok) throw new ErrorAnswered(pathname, response.status);
   return response;
 }
 

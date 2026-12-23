@@ -1,9 +1,12 @@
-import type { BrowserContext, Page, Request } from "@playwright/test";
+import type { BrowserContext, Page, Request, Response } from "@playwright/test";
 import type { Problem } from "./judge.ts";
 import { redact } from "./redact.ts";
 
 const STREAMS = new Set(["eventsource", "websocket", "media", "ping"]);
 const MAX_TEXT = 400;
+const LIST = "/api/v1/models/browse";
+const LOOKUP = "/api/v1/collections/lookup";
+const ERROR_CODE = /^[a-z][a-z0-9_]*$/;
 
 declare global {
   interface Window {
@@ -39,21 +42,29 @@ function reportNotices() {
   scan();
 }
 
+/** Where a request came from, and how many had begun until it did or, once it failed, until then. */
+type Flight = { page: Page | null; notices: number; order: number };
+type Watched = { problem: Problem; request: string | null; flight: Flight | null };
+
+const hasLeftLibrary = (page: Page) => page.isClosed() || new URL(page.url()).pathname !== "/";
+
 export type Evidence = { problems: Problem[]; notices: string[] };
 
 /**
  * Record what goes wrong in every page of a browser context, without credentials.
  *
- * It keeps methods, addresses without their query values, status codes and messages. It
- * never reads headers, cookies or bodies. A request that the page cancelled itself is not
+ * It keeps methods, addresses without their query values, status codes and messages, and which
+ * collection a failed look-up asked for. It never reads headers or cookies, and of all bodies
+ * only the error code of an answer 409. A request that the page cancelled itself is not
  * a failure, and one that succeeds later is marked as recovered.
  *
  * A tab opened by a page keeps its window and changes its document after the init script ran,
  * so it is asked for notices again once it has loaded.
  */
 export async function watchBrowser(context: BrowserContext, secrets: readonly string[] = []) {
-  const flying = new Map<Request, { page: Page | null; notices: number }>();
-  const problems: { problem: Problem; request: string | null }[] = [];
+  const flying = new Map<Request, Flight>();
+  const problems: Watched[] = [];
+  const lists = new Map<Page | null, number>();
   const notices: string[] = [];
   let started = 0;
   const clean = (text: string) => redact(text, secrets).slice(0, MAX_TEXT);
@@ -65,51 +76,74 @@ export async function watchBrowser(context: BrowserContext, secrets: readonly st
     }
   };
   const keyOf = (request: Request) => `${request.method()} ${request.url()}`;
-  const failed = (request: Request, reason: string, before: number) => {
-    const { pathname, search } = new URL(request.url());
-    const address = clean(pathname + search);
+  const lookupOf = ({ pathname, searchParams }: URL) => {
+    if (pathname !== LOOKUP) return null;
+    const [id, path] = [searchParams.get("id"), searchParams.get("path")];
+    const asked = id === null ? `?c=${path}` : `collections/${id}`;
+    return secrets.some((secret) => secret && asked.includes(secret)) ? null : asked;
+  };
+  const failed = (request: Request, flight: Flight, reason: string, code: string | null = null) => {
+    const url = new URL(request.url());
     problems.push({
       problem: {
         kind: "request",
         method: request.method(),
-        address,
+        address: clean(url.pathname + url.search),
         reason: clean(reason),
-        notices: before,
+        code: code && clean(code),
+        lookup: lookupOf(url),
+        notices: flight.notices,
         recovered: false,
+        reread: false,
       },
       request: keyOf(request),
+      flight,
     });
+  };
+  const codeOf = async (response: Response): Promise<string | null> => {
+    const answer: { detail?: unknown } | null = await response.json().catch(() => null);
+    const detail = String(answer?.detail);
+    return ERROR_CODE.test(detail) ? detail : null;
   };
   const onRequest = (request: Request) => {
     if (STREAMS.has(request.resourceType())) return;
     started += 1;
-    flying.set(request, { page: pageOf(request), notices: notices.length });
+    flying.set(request, { page: pageOf(request), notices: notices.length, order: started });
   };
+  const landed = (request: Request): Flight =>
+    flying.get(request) ?? { page: pageOf(request), notices: 0, order: 0 };
   const onFinished = async (request: Request) => {
-    const before = flying.get(request)?.notices ?? 0;
-    const status = (await request.response().catch(() => null))?.status();
+    const flight = landed(request);
+    const failure = { ...flight, order: started };
+    const response = await request.response().catch(() => null);
+    const code = response?.status() === 409 ? await codeOf(response) : null;
     flying.delete(request);
-    if (status === undefined) return;
-    if (status >= 400) return failed(request, `status ${status}`, before);
+    if (!response) return;
+    if (response.status() >= 400)
+      return failed(request, failure, `status ${response.status()}`, code);
+    if (request.method() === "GET" && new URL(request.url()).pathname === LIST)
+      lists.set(flight.page, Math.max(flight.order, lists.get(flight.page) ?? 0));
     for (const { problem, request: key } of problems)
       if (problem.kind === "request" && key === keyOf(request)) problem.recovered = true;
   };
   const onFailed = (request: Request) => {
-    const before = flying.get(request)?.notices ?? 0;
+    const flight = { ...landed(request), order: started };
     flying.delete(request);
     const reason = request.failure()?.errorText ?? "failed";
-    if (reason !== "net::ERR_ABORTED") failed(request, reason, before);
+    if (reason !== "net::ERR_ABORTED") failed(request, flight, reason);
   };
   const onError = (error: { error(): Error }) =>
     problems.push({
       problem: { kind: "page-error", text: clean(error.error().message) },
       request: null,
+      flight: null,
     });
   const onConsole = (message: { type(): string; text(): string }) => {
     if (message.type() !== "error" || message.text().startsWith("Failed to load resource")) return;
     problems.push({
       problem: { kind: "console-error", text: clean(message.text()) },
       request: null,
+      flight: null,
     });
   };
 
@@ -134,10 +168,14 @@ export async function watchBrowser(context: BrowserContext, secrets: readonly st
   });
 
   return {
-    evidence: (): Evidence => ({
-      problems: problems.map(({ problem }) => problem),
-      notices: [...notices],
-    }),
+    evidence: (): Evidence => {
+      for (const { problem, flight } of problems) {
+        if (problem.kind !== "request" || !flight?.page) continue;
+        const { page, order } = flight;
+        if (hasLeftLibrary(page) || (lists.get(page) ?? 0) > order) problem.reread = true;
+      }
+      return { problems: problems.map(({ problem }) => problem), notices: [...notices] };
+    },
     flying: (page: Page) => [...flying].filter(([, owner]) => owner.page === page).length,
     started: () => started,
     forget: (judged: Problem[]) => {

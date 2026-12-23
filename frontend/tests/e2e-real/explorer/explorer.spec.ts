@@ -24,6 +24,29 @@ const SEQUENCES: { what: string; start: StartState; steps: Step[] }[] = [
     ],
   },
   {
+    what: "a Model whose first new name was not saved",
+    start: "stocked",
+    steps: [
+      { act: "open-model", model: "anvil" },
+      { act: "rename", model: "anvil", to: "Bracket mk 6", trouble: "request-lost" },
+      { act: "rename", model: "anvil", to: "gear, small 7" },
+      { act: "rename", model: "gear, small 7", to: "hinge 8", trouble: "refused" },
+      { act: "open-library" },
+    ],
+  },
+  {
+    what: "a Library that shows only favorites",
+    start: "stocked",
+    steps: [
+      { act: "open-collection", collection: "tools" },
+      { act: "open-model", model: "clamp" },
+      { act: "favorite", model: "clamp", on: true },
+      { act: "open-library" },
+      { act: "filter-favorites" },
+      { act: "clear-filters" },
+    ],
+  },
+  {
     what: "a Model that a colleague changes too",
     start: "lived-in",
     steps: [

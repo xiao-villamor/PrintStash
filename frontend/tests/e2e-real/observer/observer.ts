@@ -1,5 +1,5 @@
 import { setTimeout as pause } from "node:timers/promises";
-import { MAINTENANCE, ReadFailed, Unreachable, type Work } from "./api.ts";
+import { ErrorAnswered, MAINTENANCE, ReadFailed, Unreachable, type Work } from "./api.ts";
 import type { Evidence } from "./browser.ts";
 import {
   adopt,
@@ -10,10 +10,12 @@ import {
   compareStay,
   compareStored,
   compareTold,
-  resourcesOf,
+  goneFrom,
+  seenIn,
   type Discrepancy,
   type Printed,
   type Problem,
+  type Seen,
   type Shown,
   type Stored,
   type Told,
@@ -64,6 +66,9 @@ const LIMITS: Limits = { patienceMs: 5_000, timeoutMs: 60_000 };
 const POLL_MS = { page: 20, work: 100 };
 const DELETES = new Set<Intent["do"]>(["delete", "purge", "delete-collection"]);
 
+/** Who did an action. What a colleague deleted, the user has no reason to know. */
+export type Doer = "user" | "colleague";
+
 type Inconclusive = "unsettled" | "unreachable" | "browser-lost";
 
 /** A page could not be read at this moment, for example because it was navigating. */
@@ -97,7 +102,7 @@ const describe = ({ kind, subject, expected, found }: Discrepancy) =>
  *
  * Record each action with its outcome, then ask for a verdict. Whoever chooses the actions
  * needs nothing else, and may record several before a check. Keep an action to `retry` it,
- * which must not take effect twice. After a verdict against the product, the observer takes
+ * which must not take effect twice. Say so if a `colleague` did it and not the user. After a verdict against the product, the observer takes
  * what is stored as its new starting point, so a stored defect is reported once. An
  * inconclusive check forgets nothing: the next one judges it again. `state` is what the
  * observer holds true since the last verdict, for whoever chooses the next action.
@@ -112,7 +117,9 @@ export async function createObserver(views: Views, limits: Partial<Limits> = {})
   let heard = 0;
   let previous: Stored | null = null;
   const failures = new Set<string>();
-  const seen = new Map<string, string>();
+  const seen: Seen = new Map();
+  let taken: string[] = [];
+  let answered: ErrorAnswered[] = [];
 
   const compareWorlds = (stored: Stored, printed: Printed) => {
     const compared = candidates.map((candidate) => ({
@@ -178,17 +185,30 @@ export async function createObserver(views: Views, limits: Partial<Limits> = {})
 
   const look = async (ended: AbortSignal, { outdated, reload }: Asked): Promise<Look> => {
     const activity = views.activity();
+    const reading = async <T>(answer: Promise<T>): Promise<T> => {
+      try {
+        return await answer;
+      } catch (error) {
+        const moved = error instanceof ErrorAnswered && error.status === 404;
+        if (error instanceof ErrorAnswered && !(moved && views.activity() !== activity))
+          answered.push(error);
+        throw error;
+      }
+    };
     const busy = views.waiting();
     if (busy !== null) return { settled: false, idle: true, detail: busy };
-    const before = waitingFor(await views.work());
+    const before = waitingFor(await reading(views.work()));
     if (before) return { settled: false, ...before };
     if (views.activity() !== activity) return began;
     const [stored, printed, shown] = await Promise.all([
-      views.stored(),
-      views.printed(),
+      reading(views.stored()),
+      reading(views.printed()),
       views.shown(),
     ]);
-    const [work, unmade] = await Promise.all([views.work(), views.derived(stored)]);
+    const [work, unmade] = await Promise.all([
+      reading(views.work()),
+      reading(views.derived(stored)),
+    ]);
     const after = waitingFor({ ...work, open: [...work.open, ...unmade] });
     if (after) return { settled: false, ...after };
     if (views.activity() !== activity) return began;
@@ -198,15 +218,14 @@ export async function createObserver(views: Views, limits: Partial<Limits> = {})
     const unsaved = doubted.filter(
       ({ action }) => !matching.some(({ landed }) => landed.has(action)),
     );
-    const held = new Map(resourcesOf(stored));
-    const gone = new Map([...seen].filter(([resource]) => !held.has(resource)));
+    const gone = goneFrom(seen, stored);
     const troubled = outcomes.some((outcome) => outcome !== "done");
     const closes = !outdated && !troubled && latest !== null && DELETES.has(latest.do);
     const found = [
       ...discrepancies,
       ...failedWork(work),
       ...compareTold([...refused, ...unsaved], notices),
-      ...compareProblems(problems, notices, shown, { gone, troubled }),
+      ...compareProblems(problems, notices, shown, { gone, troubled, taken }),
       ...(closes ? compareStay(shown, gone) : []),
       ...(untold ? [] : compareShown(shown, stored)),
     ];
@@ -218,27 +237,32 @@ export async function createObserver(views: Views, limits: Partial<Limits> = {})
       const loading = views.waiting();
       if (loading !== null) return { settled: false, idle: true, detail: loading };
       ({ problems, notices } = views.evidence());
-      found.push(...compareProblems(problems, notices, reloaded, { gone, troubled }));
+      found.push(...compareProblems(problems, notices, reloaded, { gone, troubled, taken }));
     }
     const judged = ["api", "printer", "browser", ...shown.facts.map(({ name }) => `page ${name}`)];
     const read = { stored, printed, problems, failed: work.failed };
     return { settled: true, discrepancies: found, judged, read, matching };
   };
 
+  const failedRead = (errors: ReadFailed[]): Extract<Look, { settled: true }> => ({
+    settled: true,
+    discrepancies: [...new Set(errors.map(({ message }) => message))].map((found) => ({
+      kind: "api-error",
+      subject: "public API",
+      expected: "an answer",
+      found,
+    })),
+    judged: [],
+    read: null,
+    matching: candidates,
+  });
+
   const lookSafely = async (ended: AbortSignal, asked: Asked): Promise<Look> => {
     try {
       return await look(ended, asked);
     } catch (error) {
       if (!(error instanceof ReadFailed)) throw error;
-      const { message } = error;
-      const failure = { kind: "api-error" as const, subject: "public API", expected: "an answer" };
-      return {
-        settled: true,
-        discrepancies: [{ ...failure, found: message }],
-        judged: [],
-        read: null,
-        matching: candidates,
-      };
+      return failedRead([error]);
     }
   };
 
@@ -248,7 +272,7 @@ export async function createObserver(views: Views, limits: Partial<Limits> = {})
     const { stored, failed } = read;
     candidates = matching.map(({ world, landed }) => ({ world: adopt(world, stored), landed }));
     previous = stored;
-    for (const [resource, name] of resourcesOf(stored)) seen.set(resource, name);
+    for (const [resource, as] of seenIn(stored)) seen.set(resource, as);
     outcomes = [];
     latest = null;
     refused = [];
@@ -301,6 +325,12 @@ export async function createObserver(views: Views, limits: Partial<Limits> = {})
     for (;;) {
       const view = await lookWithin(timeoutMs - elapsed(), { outdated, reload });
       const now = elapsed();
+      if (answered.length) {
+        const { discrepancies } = failedRead(answered);
+        answered = [];
+        await views.endCheck(null).catch(() => undefined);
+        return { verdict: "disagrees", discrepancies, ms: elapsed(), workMs };
+      }
       if ("gone" in view) return giveUp(view.gone, view.detail, { ms: now, workMs });
       let detail = "";
       if (view.settled) {
@@ -328,7 +358,12 @@ export async function createObserver(views: Views, limits: Partial<Limits> = {})
     }
   };
 
-  const note = (action: Action, outcome: Outcome) => {
+  const note = (action: Action, outcome: Outcome, by: Doer = "user") => {
+    if (action.intent.do === "delete-collection") {
+      const { collection } = action.intent;
+      taken = taken.filter((path) => path !== collection);
+      if (by === "colleague") taken.push(collection);
+    }
     candidates = advance(candidates, action, outcome);
     outcomes.push(outcome);
     latest = action.intent;
@@ -351,21 +386,26 @@ export async function createObserver(views: Views, limits: Partial<Limits> = {})
   const deadline = performance.now() + usual.timeoutMs;
   let initial: Stored;
   for (;;) {
-    const { open, failed } = await views.work();
-    for (const { id } of failed) failures.add(id);
-    initial = await views.stored();
-    open.push(...(await views.derived(initial)));
-    if (!open.length) break;
-    if (performance.now() > deadline)
-      throw new Unreachable(`The installation did not settle: ${open.join(", ")}`);
+    const late = performance.now() > deadline;
+    try {
+      const { open, failed } = await views.work();
+      for (const { id } of failed) failures.add(id);
+      initial = await views.stored();
+      open.push(...(await views.derived(initial)));
+      if (!open.length) break;
+      if (late) throw new Unreachable(`The installation did not settle: ${open.join(", ")}`);
+    } catch (error) {
+      if (late || !(error instanceof ErrorAnswered)) throw error;
+      answered.push(error);
+    }
     await pause(POLL_MS.work);
   }
   previous = initial;
-  for (const [resource, name] of resourcesOf(initial)) seen.set(resource, name);
+  for (const [resource, as] of seenIn(initial)) seen.set(resource, as);
   candidates = [{ world: adopt(nothing, initial), landed: new Set() }];
 
   return {
-    record: (intent: Intent, outcome: Outcome): Action => note({ intent }, outcome),
+    record: (intent: Intent, outcome: Outcome, by?: Doer): Action => note({ intent }, outcome, by),
     retry: (action: Action, outcome: Outcome): Action => note(action, outcome),
     check,
     state: () => ({ world: candidates[0].world, stored: previous ?? initial }),

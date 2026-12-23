@@ -68,6 +68,10 @@ export type Printed = {
 /**
  * What the browser reported. `notices` counts those the user had when the request began, and
  * `recovered` says whether the same request succeeded later.
+ *
+ * `code` is the error code of an answer 409. `lookup` is the collection that a look-up asked
+ * for, as `seenIn` names it. `reread` says whether the page has read the Library's list
+ * again since the failure, or does not show the Library any more.
  */
 export type Problem =
   | { kind: "page-error" | "console-error"; text: string }
@@ -76,8 +80,11 @@ export type Problem =
       method: string;
       address: string;
       reason: string;
+      code: string | null;
+      lookup: string | null;
       notices: number;
       recovered: boolean;
+      reread: boolean;
     };
 
 export type Told = { action: Action; from: number; to: number | null };
@@ -86,7 +93,8 @@ const say = (values: string[]) => (values.length ? values.toSorted().join(", ") 
 const quote = (value: string | null) => (value === null ? "none" : JSON.stringify(value));
 const short = (sha256: string) => sha256.slice(0, 12);
 
-function minus<T>(from: T[], taken: T[], same: (a: T, b: T) => boolean): T[] {
+/** What is left of a list without what was taken from it, one entry for each. */
+export function minus<T>(from: T[], taken: T[], same: (a: T, b: T) => boolean): T[] {
   const left = [...taken];
   return from.filter((entry) => {
     const at = left.findIndex((other) => same(entry, other));
@@ -384,43 +392,72 @@ const modelAt = (address: string, { models }: Stored) => {
   return { asked: id !== undefined, model: models.find((entry) => String(entry.id) === id) };
 };
 
-function owedBy(
-  address: string,
-  deep: boolean,
-  stored: Stored,
-): Map<string, { values: string[]; exact: boolean }> {
+/** The filters that leave only branches with a match in the sidebar. A search text is not one. */
+const NARROWING = [
+  "favorites",
+  "tag",
+  "printer_id",
+  "printer_presence",
+  "file_type",
+  "material_type",
+  "slicer_name",
+  "printer_model",
+  "revision_status",
+  "print_outcome",
+  "storage",
+  "printed",
+  "has_similar_candidates",
+  "uploaded_after",
+  "uploaded_before",
+  "printed_after",
+  "printed_before",
+  "print_duration_min_s",
+  "print_duration_max_s",
+];
+
+/** What a list may show, and what of it must be there. */
+type Owed = { may: string[]; must: string[] };
+const exactly = (values: string[]): Owed => ({ may: values, must: values });
+
+function branchesOf({ pathname, searchParams }: URL, { models, collections }: Stored) {
+  const branches = (held: StoredModel[], paths: string[]) => {
+    const folders = [...new Set(paths.map((path) => path.split("/")[0]))];
+    const loose = names(held.filter(({ collection }) => collection === null));
+    return { tree: [...folders, ...loose], "folder tree": folders };
+  };
+  const all = branches(
+    models,
+    collections.map(({ path }) => path),
+  );
+  const narrowed = NARROWING.filter((key) => pathname === "/" && searchParams.has(key));
+  const starred = models.filter(({ favorite }) => favorite);
+  const byFavorite = narrowed.join() === "favorites" && searchParams.get("favorites") === "true";
+  const matching = branches(
+    byFavorite ? starred : [],
+    byFavorite ? starred.flatMap(({ collection }) => collection ?? []) : [],
+  );
+  const owed = (fact: "tree" | "folder tree"): [string, Owed] => [
+    fact,
+    { may: all[fact], must: (narrowed.length ? matching : all)[fact] },
+  ];
+  return [owed("tree"), owed("folder tree")];
+}
+
+function owedBy(address: string, deep: boolean, stored: Stored): Map<string, Owed> {
   const url = new URL(address, "http://page");
-  const owed = new Map([
-    [
-      "tree",
-      {
-        values: [
-          ...leaves(stored.collections.filter(({ path }) => !path.includes("/"))),
-          ...names(stored.models.filter(({ collection }) => collection === null)),
-        ],
-        exact: true,
-      },
-    ],
-    [
-      "folder tree",
-      {
-        values: leaves(stored.collections.filter(({ path }) => !path.includes("/"))),
-        exact: true,
-      },
-    ],
-    ["deleted Models", { values: names(stored.trash), exact: true }],
-    ["deleted collections", { values: stored.trashedCollections, exact: true }],
+  const owed = new Map<string, Owed>([
+    ...branchesOf(url, stored),
+    ["deleted Models", exactly(names(stored.trash))],
+    ["deleted collections", exactly(stored.trashedCollections)],
   ]);
   const plain =
     [...url.searchParams.keys()].every((key) => NEUTRAL.has(key)) &&
     (url.searchParams.get("type") ?? "all") === "all";
   const scope = plain ? scopeOf(url, deep, stored) : null;
   const models = scope?.models ?? stored.models;
-  owed.set("cards", { values: names(models), exact: scope !== null });
-  owed.set("folders", {
-    values: leaves(scope?.folders ?? stored.collections),
-    exact: scope !== null,
-  });
+  const folders = leaves(scope?.folders ?? stored.collections);
+  owed.set("cards", { may: names(models), must: scope ? names(models) : [] });
+  owed.set("folders", { may: folders, must: scope ? folders : [] });
   if (scope) {
     const counts = scope.folders.map(({ path }) => {
       const inside = stored.models.filter(({ collection }) =>
@@ -428,19 +465,16 @@ function owedBy(
       );
       return `${leaf(path)} ${inside.length}`;
     });
-    owed.set("folder counts", { values: counts, exact: true });
-    owed.set("total", { values: [String(models.length)], exact: true });
+    owed.set("folder counts", exactly(counts));
+    owed.set("total", exactly([String(models.length)]));
   }
   const { asked, model } = modelAt(address, stored);
   if (!asked) return owed;
-  const only = (value: string | null | undefined) => ({
-    values: value ? [value] : [],
-    exact: true,
-  });
+  const only = (value: string | null | undefined) => exactly(value ? [value] : []);
   owed.set("name", only(model?.name));
   owed.set("description", only(model?.description));
   owed.set("collection", only(model?.collection?.replaceAll("/", " / ")));
-  owed.set("tags", { values: (model?.tags ?? []).flatMap((tag) => tag.split(/\s+/)), exact: true });
+  owed.set("tags", exactly((model?.tags ?? []).flatMap((tag) => tag.split(/\s+/))));
   owed.set("favorite", only(model && String(model.favorite)));
   owed.set("revisions", only(model && String(model.gcodes)));
   return owed;
@@ -468,14 +502,14 @@ export function compareShown(shown: Shown, stored: Stored): Discrepancy[] {
   const wrong = facts.flatMap(({ name, values, complete }) => {
     const rule = owed.get(name);
     if (!rule) return [];
-    const extra = minus(values, rule.values, sameText);
-    const absent = complete && rule.exact ? minus(rule.values, values, sameText) : [];
+    const extra = minus(values, rule.may, sameText);
+    const absent = complete ? minus(rule.must, values, sameText) : [];
     if (!extra.length && !absent.length) return [];
     return [
       {
         kind: "page-disagrees" as const,
         subject: `${name} at ${address}`,
-        expected: say(rule.values),
+        expected: say(absent.length ? [...minus(values, extra, sameText), ...absent] : rule.may),
         found: say(values),
       },
     ];
@@ -511,22 +545,56 @@ export function compareTold(refused: Told[], notices: string[]): Discrepancy[] {
     }));
 }
 
+const THUMBNAILS = /^\/api\/v1\/models\/browse\/thumbnails(?:\?|$)/;
+
+const isOutdatedRead = ({ method, address, reason, code }: Problem & { kind: "request" }) =>
+  method === "GET" &&
+  THUMBNAILS.test(address) &&
+  reason === "status 409" &&
+  code === "browse_refresh_required";
+
 const RESOURCE = /^\/api\/v1\/((?:models|files|collections)\/\d+)(?=[/?]|$)/;
 
+/** The name the user knows a resource by, and the resource that stays the same if it is renamed. */
+export type Seen = Map<string, SeenAs>;
+type SeenAs = { name: string; identity: string };
+
 /**
- * What the public API and the pages can be asked for, with the name the user knows it by. A
- * page of the Library is named by the address of its collection.
+ * What the public API and the pages can be asked for. A page of the Library is named by the
+ * address of its collection.
  */
-export const resourcesOf = ({ models, collections }: Stored): [string, string][] => [
-  ...models.flatMap(({ id, name, fileIds }): [string, string][] => [
-    [`models/${id}`, name],
-    ...fileIds.map((file): [string, string] => [`files/${file}`, name]),
-  ]),
-  ...collections.flatMap(({ id, path, address }): [string, string][] => [
-    [`collections/${id}`, path],
-    [`?c=${address}`, path],
-  ]),
-];
+export function seenIn({ models, collections }: Stored): Seen {
+  const own = (resource: string, name: string): [string, SeenAs] => [
+    resource,
+    { name, identity: resource },
+  ];
+  return new Map([
+    ...models.flatMap(({ id, name, fileIds }) => [
+      own(`models/${id}`, name),
+      ...fileIds.map((file) => own(`files/${file}`, name)),
+    ]),
+    ...collections.flatMap(({ id, path, address }): [string, SeenAs][] => {
+      const [resource, seen] = own(`collections/${id}`, path);
+      return [
+        [resource, seen],
+        [`?c=${address}`, seen],
+      ];
+    }),
+  ]);
+}
+
+/**
+ * What was seen before and is not stored any more. The old address of a collection that was
+ * renamed or moved is not gone: whoever asks for it asks for something that still exists.
+ */
+export function goneFrom(seen: Seen, stored: Stored): Map<string, string> {
+  const held = seenIn(stored);
+  return new Map(
+    [...seen]
+      .filter(([resource, { identity }]) => !held.has(resource) && !held.has(identity))
+      .map(([resource, { name }]) => [resource, name]),
+  );
+}
 
 function pageOf(address: string): string {
   const { pathname, searchParams } = new URL(address, "http://page");
@@ -550,14 +618,22 @@ export function compareStay({ address, alerts }: Shown, gone: Map<string, string
 /**
  * Errors of the page, and failed requests that it neither repeated nor told the user about.
  *
- * `gone` is what the user has deleted. A page may ask for that once more and be answered 404,
- * and then an error is what the user must not see, unless something else is `troubled`.
+ * `gone` is what is deleted. A page may ask for that once more and be answered 404, and then an
+ * error is what the user must not see, unless something else is `troubled`. A look-up of a
+ * collection in `taken`, which somebody else deleted, is not accepted.
+ *
+ * The product answers 409 when what a page may see changed while its thumbnails were read, and
+ * the page must then read the Library's list again.
  */
 export function compareProblems(
   problems: Problem[],
   notices: string[],
   { address, alerts }: Shown,
-  { gone, troubled }: { gone: Map<string, string>; troubled: boolean },
+  {
+    gone,
+    troubled,
+    taken = [],
+  }: { gone: Map<string, string>; troubled: boolean; taken?: string[] },
 ): Discrepancy[] {
   const here = pageOf(address);
   return problems.flatMap((problem): Discrepancy[] => {
@@ -565,11 +641,14 @@ export function compareProblems(
       return [
         { kind: problem.kind, subject: "browser", expected: "no error", found: problem.text },
       ];
-    if (problem.recovered) return [];
-    const [, asked = ""] = RESOURCE.exec(problem.address) ?? [];
+    if (problem.recovered || (isOutdatedRead(problem) && problem.reread)) return [];
+    const [, named = ""] = RESOURCE.exec(problem.address) ?? [];
+    const asked = problem.lookup ?? named;
     const read = problem.method === "GET" && problem.reason === "status 404";
     const told = [...alerts, ...notices.slice(problem.notices)];
-    if (read && gone.has(asked) && !gone.has(here)) {
+    const path = `${gone.get(asked)}/`;
+    const foreign = problem.lookup !== null && taken.some((one) => path.startsWith(`${one}/`));
+    if (read && gone.has(asked) && !foreign && !gone.has(here)) {
       if (troubled || !told.length) return [];
       const subject = `${problem.method} ${problem.address}`;
       const expected = `no error, as ${gone.get(asked)} is deleted`;
