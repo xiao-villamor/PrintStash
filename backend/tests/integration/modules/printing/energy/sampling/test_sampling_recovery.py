@@ -12,7 +12,7 @@ from unittest.mock import AsyncMock
 from uuid import UUID
 
 import pytest
-from printstash_core.printers import Capability, PrintArtifactFormat
+from printstash_core.printers import Capability, LastRun, PrintArtifactFormat
 from pydantic import SecretStr
 from sqlmodel import Session, col, select
 
@@ -310,6 +310,9 @@ class TestSamplingRecovery:
         provider.capabilities = ProviderCapabilities(
             supported=frozenset({Capability.START, Capability.UPLOAD}),
             accepted_print_formats=frozenset({PrintArtifactFormat.GCODE_TEXT}),
+        )
+        provider.last_run = AsyncMock(
+            return_value=LastRun(state="standby", filename=None, history_empty=True)
         )
         monkeypatch.setattr(
             printer_jobs, "_provider_builder", lambda _printer: provider
