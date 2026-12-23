@@ -15,11 +15,11 @@ row "Queue".
 
 | Layer | Code |
 | --- | --- |
-| Browser | [`enqueueFleetJob`, `decideFleetOperatorGate`](../../../../frontend/src/lib/api/fleet.ts), from [`FleetQueuePanel`](../../../../frontend/src/components/fleet-panels.tsx) |
+| Browser | [`enqueueFleetJob`](../../../../frontend/src/lib/api/fleet.ts) from [`SendToButtons`](../../../../frontend/src/components/model-detail/send-to-buttons.tsx), and `decideFleetOperatorGate` from [`FleetQueuePanel`](../../../../frontend/src/components/fleet-panels.tsx) |
 | Route | [`create_queue_job`, `decide_operator_release`](../../../../backend/app/api/v1/fleet.py) |
 | Choice of printer | [`choose_printer`, `operator_decision`](../../../../backend/app/modules/printing/fleet.py) |
 | Sending | [`dispatch_next`, `transfer_artifact`](../../../../backend/app/modules/printing/printer_jobs.py) |
-| End of a print | [`hold_bed`](../../../../backend/app/modules/printing/dispatch_leases.py) |
+| End of a print | [`reconcile_run`](../../../../backend/app/modules/printing/run_reconciliation.py), then [`hold_bed`](../../../../backend/app/modules/printing/dispatch_leases.py) |
 
 ## Healthy
 
@@ -34,7 +34,8 @@ row "Queue".
 | `facts` → `files on the printer` | One file, whose hash the workflow compared with the upload. `emulator` also lists `existing.gcode`, which the emulator always has. |
 | `emulator` → `commands` | Each start, `/printer/print/start`, follows an upload to the [emulator](../../../../backend/packages/printstash-core/src/printstash_core_testkit/mock_printer.py) |
 
-`problems` lists `heater-history` with status 502, and `expected` says why.
+`problems` lists `heater-history` with status 502, and `expected` says why. `notices` can
+say **Macros unavailable** and **Console history unavailable**: the emulator has neither.
 
 ## Not healthy
 
@@ -43,7 +44,7 @@ row "Queue".
 | The second job is not `queued` while the bed waits | `choose_printer`: it must refuse a printer with a pending release |
 | A job stays `queued` with nothing in its way | Its `blocked_reason`, then `dispatch_next`. An idle dispatcher looks again after 30 seconds, unless [`wake_dispatch`](../../../../backend/app/modules/printing/jobs.py) tells it to. |
 | `started`, but no start in `commands` | `transfer_artifact`, then the backend log, whose path `diagnose` prints |
-| A start in `commands`, but the job never completes | [`PrinterHub`](../../../../backend/app/modules/printing/printer_hub.py), which follows the printer |
+| A start in `commands`, but the job never completes | `reconcile_run`, to which [`PrinterHub`](../../../../backend/app/modules/printing/printer_hub.py) passes each report |
 | Nothing happens after **Release** | `operator_decision`, then the `/operator-decision` request in `problems` |
 
 ## Prove

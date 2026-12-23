@@ -12,7 +12,8 @@ row "Trash".
 
 | Layer | Code |
 | --- | --- |
-| Browser | [`useTaxonomyCommands`](../../../../frontend/src/features/library/taxonomy.ts) for collections, [`useSettingsTrashCommand`](../../../../frontend/src/lib/queries/settings-trash.ts) for Trash |
+| Browser | [`useTaxonomyCommands`](../../../../frontend/src/features/library/taxonomy.ts) for collections, [`moveLibraryModels`](../../../../frontend/src/features/library/batch-edits.ts) for moves, [`ModelTagsField`](../../../../frontend/src/components/model-detail/model-tags-field.tsx) for tags, [`useSettingsTrashCommand`](../../../../frontend/src/lib/queries/settings-trash.ts) for Trash |
+| Route | [`batch_move_models`, `batch_tag_models`, `delete_model`, `restore_model`](../../../../backend/app/api/v1/models.py) |
 | Move and tag | [`batch_move_models`, `batch_tag_models`](../../../../backend/app/modules/library/commands.py) |
 | Trash | [`soft_delete_model`, `restore_model`, `restore_resource`](../../../../backend/app/modules/library/trash.py) |
 
@@ -32,8 +33,8 @@ row "Trash".
 | Sign | Look at |
 | --- | --- |
 | The two facts differ | `restore_resource`, then `soft_delete_model`: one of them changed more than the deletion mark |
-| The move step fails | The `/batch/move` request in `problems`, answered by [`batch_move_models`](../../../../backend/app/api/v1/models.py): 409 or 412 is a stale version, 403 is access |
-| The API is right, but the card is missing or stays | [`useLibraryBrowse`](../../../../frontend/src/features/library/browse.ts): the page kept an old list |
+| The tag or move step fails | The `/batch/` request in `problems`. If there is none, it answered 200 with the Model in `failed`: `_claim_batch_models` found a stale version. |
+| The API is right, but the card is missing or stays | [`page_items`](../../../../backend/app/modules/library/model_views/browse.py): it answers the page, not `facts`. Then [`useLibraryBrowse`](../../../../frontend/src/features/library/browse.ts). |
 | The Model is in `models` and in `trashed` | [`live`](../../../../backend/app/db/scopes.py), the filter that every read must apply |
 
 ## Prove
