@@ -57,6 +57,7 @@ from app.api.command_actor import (
 )
 from app.api.command_execution import bounded_command
 from app.api.edit_preconditions import edit_precondition
+from app.api.revision_upload import RevisionUploadActor, authorize_revision_upload
 from app.core.config import settings
 from app.core.security import (
     ApiKeyOperation,
@@ -1430,10 +1431,13 @@ def delete_model_source_cover(
     summary="Add a G-code revision to an existing model",
     description=(
         "Uploads a new sliced G-code artifact directly onto the target model. "
-        "Manual revisions default to needs_test unless another status is provided."
+        "Manual revisions default to needs_test unless another status is provided. "
+        "A library API key or a connected assistant can only add a needs_test "
+        "revision and cannot mark it recommended."
     ),
 )
 @bounded_command
+@allow_scoped_api_key(ApiKeyOperation.UPLOAD)
 def add_gcode_revision(
     model_id: int,
     file: UploadFile = UploadFileParam(..., description="The .gcode revision file"),
@@ -1441,9 +1445,13 @@ def add_gcode_revision(
     revision_status: Optional[FileRevisionStatus] = Form(FileRevisionStatus.NEEDS_TEST),
     revision_notes: Optional[str] = Form(None, max_length=4096),
     is_recommended: bool = Form(False),
-    actor: CommandActor = Depends(require_command_writer),
+    authorization: RevisionUploadActor = Depends(authorize_revision_upload),
 ) -> ModelRead:
-    with command_session(actor) as (session, current_user):
+    authorization.require(
+        model_id,
+        outcome=revision_status != FileRevisionStatus.NEEDS_TEST or is_recommended,
+    )
+    with command_session(authorization.actor) as (session, current_user):
         model = _require_model_role(
             session, current_user, model_id, CollectionRole.EDIT
         )

@@ -8888,7 +8888,7 @@
   "oauth.account": "Sesión iniciada como {account}. El acceso se limita a lo que puede hacer tu cuenta.",
   "oauth.library": "Biblioteca",
   "oauth.read": "Ver y descargar archivos",
-  "oauth.upload": "Subir modelos",
+  "oauth.upload": "Subir modelos y G-code",
   "oauth.edit": "Editar y organizar modelos",
   "oauth.printers": "Impresoras",
   "oauth.printersRead": "Ver el estado, los trabajos y los costes",

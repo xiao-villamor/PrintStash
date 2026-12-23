@@ -8888,7 +8888,7 @@
   "oauth.account": "Signed in as {account}. Access is limited to what your account can do.",
   "oauth.library": "Library",
   "oauth.read": "View and download files",
-  "oauth.upload": "Upload models",
+  "oauth.upload": "Upload models and G-code",
   "oauth.edit": "Edit and organize models",
   "oauth.printers": "Printers",
   "oauth.printersRead": "View status, jobs and costs",

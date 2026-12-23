@@ -35,7 +35,12 @@ from fastapi import (
 )
 from sqlmodel import Session
 
-from app.api.command_actor import CommandActor, command_session, require_command_writer
+from app.api.command_actor import (
+    CommandActor,
+    command_session,
+    require_command_writer,
+    upload_ticket_actor,
+)
 from app.api.command_execution import bounded_command
 from app.core.config import settings
 from app.core.errors import OperationError
@@ -90,13 +95,7 @@ def authorize_model_upload(
     grant = mcp_upload.verify_upload_ticket(credential, resource) if resource else None
     if grant is None:
         raise HTTPException(status_code=401, detail="invalid_mcp_upload_ticket")
-    delegated = {
-        "sub": grant.sub,
-        "auth_version": grant.auth_version,
-        "exp": grant.exp,
-        "scope": "write",
-    }
-    return ModelUploadActor(require_command_writer(delegated), grant.collection_id)
+    return ModelUploadActor(upload_ticket_actor(grant), grant.collection_id)
 
 
 def _require_ingest_collection(

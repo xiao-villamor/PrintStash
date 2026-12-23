@@ -8792,7 +8792,7 @@
   "oauth.account": "{account} としてログイン中。アクセスはあなたのアカウントの権限内に限られます。",
   "oauth.library": "ライブラリ",
   "oauth.read": "ファイルの閲覧とダウンロード",
-  "oauth.upload": "モデルのアップロード",
+  "oauth.upload": "モデルと G-code のアップロード",
   "oauth.edit": "モデルの編集と整理",
   "oauth.printers": "プリンター",
   "oauth.printersRead": "状態、ジョブ、コストの確認",
