@@ -445,6 +445,60 @@ describe("SendToQueue", () => {
     expect(enqueueFleetJob).not.toHaveBeenCalled();
   });
 
+  describe("a printer with a print in the way", () => {
+    const reason =
+      "Printing or paused: Farm printer. Send without starting, or add the job to the queue to print it afterwards.";
+
+    it.each(["printing", "paused"] as const)(
+      "takes the file without a start while it is %s",
+      async (status) => {
+        renderPanel({ open: true, printers: [{ ...printer, status }] });
+
+        expect(screen.getByRole("checkbox", { name: "Start print immediately" })).toBeDisabled();
+        expect(screen.getByText(reason)).toBeVisible();
+        await userEvent.click(screen.getByRole("button", { name: "Send to printer" }));
+
+        await waitFor(() => expect(sendToPrinter).toHaveBeenCalledTimes(1));
+        expect(sendToPrinter.mock.calls[0]?.[1]).toMatchObject({ start_print: false });
+      },
+    );
+
+    it("offers only the queue on a printer that takes no file while it prints", async () => {
+      const bambu = { ...printer, provider: "bambu_lan" as const, status: "paused" as const };
+      renderPanel({ open: true, printers: [bambu] });
+
+      expect(
+        screen.getAllByText(
+          "Printing or paused: Farm printer. Add the job to the queue to print it afterwards.",
+        )[0],
+      ).toBeVisible();
+      expect(screen.queryByText(reason)).not.toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Send to printer" })).toBeDisabled();
+    });
+
+    it("withdraws a start that was chosen before the print began", async () => {
+      const panel = renderPanel({ open: true });
+      const start = screen.getByRole("checkbox", { name: "Start print immediately" });
+      await userEvent.click(start);
+      expect(screen.getByRole("button", { name: "Send & start print" })).toBeEnabled();
+
+      act(() => {
+        panel.client.setQueryData(queryKeys.printers, [{ ...printer, status: "printing" }]);
+      });
+
+      await waitFor(() =>
+        expect(screen.getByRole("button", { name: "Send & start print" })).toBeDisabled(),
+      );
+      expect(
+        screen.getByRole("button", { name: "Send & start print" }),
+      ).toHaveAccessibleDescription(reason);
+      await userEvent.click(start);
+      expect(start).not.toBeChecked();
+      expect(screen.getByRole("button", { name: "Send to printer" })).toBeEnabled();
+      expect(sendToPrinter).not.toHaveBeenCalled();
+    });
+  });
+
   it("discards a bound mismatch review after the destination loses print access", async () => {
     const pending =
       Promise.withResolvers<Awaited<ReturnType<SendToCommands["checkFleetCompatibility"]>>>();
@@ -905,6 +959,8 @@ describe("SendToQueue", () => {
   it.each([
     "stock_shortage",
     "printer_not_ready",
+    "printer_busy",
+    "printer_did_not_answer",
     "dispatch_interrupted_before_start",
     "feed_spool_mapping_conflict",
   ])("keeps a %s refusal as the only retry after a partial verified start", async (refusal) => {

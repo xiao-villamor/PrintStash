@@ -19,6 +19,8 @@ import { parseApiError, userMessage } from "@/lib/errors";
 import { isSpoolSelectionTargetChanged, spoolmanErrorMessage } from "@/lib/spoolman-failures";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { gcodePlatesOptions } from "@/lib/queries/file-plates";
+import { occupiedDestinations, refusedBeforeStart } from "@/components/print-start";
+import { StartAfterUploadField } from "@/components/start-after-upload-field";
 import { refreshFleet } from "@/features/printers/queries";
 import { chooseSpool, currentSpool, type SpoolChoice } from "@/features/printers/spool-plan";
 import { getSessionVersion, requireSessionVersion } from "@/lib/session-transport";
@@ -64,7 +66,6 @@ import { ChoiceField } from "./choice-field";
 import { QueueCorrectedEstimate, QueueHistoryAdvice } from "@/components/queue-advice";
 import { revisionLabel } from "@/features/printers/saved-revision";
 import {
-  PrintConfirmationField,
   QueueCompatibilityField,
   QueueDialogActions,
   QueueDispatchDetails,
@@ -377,6 +378,7 @@ export function SendToButtons({
   const selectedPrintersCanStart = selectedPrinters.every(
     (printer) => printer.capabilities.can_start,
   );
+  const occupied = occupiedDestinations(selectedPrinters);
   const onlineCount = selectedPrinters.filter(online).length;
   const selectedUploads = printerFiles.filter(
     (row) =>
@@ -783,14 +785,8 @@ export function SendToButtons({
             const needsNewReview =
               isSpoolSelectionTargetChanged(result.reason) ||
               compatibilityConfirmationRequired(error);
-            // These conflicts prove the start command was never published.
             const definitelyRefused =
-              needsNewReview ||
-              reservationRefusalReason(error) ||
-              (error.status === 409 &&
-                (error.code === "printer_not_ready" ||
-                  error.code === "feed_spool_mapping_conflict" ||
-                  error.code === "dispatch_interrupted_before_start"));
+              needsNewReview || reservationRefusalReason(error) || refusedBeforeStart(error);
             if (!definitelyRefused) retired.push(printer.id);
             const proof = proofs.get(printer.id);
             if (proof && definitelyRefused && !needsNewReview) {
@@ -956,7 +952,9 @@ export function SendToButtons({
                 ? uiText("modelDetail.choosePrinter")
                 : preparingModel && onlineCount !== selectedPrinters.length
                   ? uiText("Choose online printers to send now.")
-                  : null;
+                  : occupied && (startPrint || !occupied.takesFile)
+                    ? occupied.reason
+                    : null;
   const queueDestination =
     routingStrategy === "manual"
       ? (queuePrinter?.name ?? uiText("Choose printer"))
@@ -1740,27 +1738,16 @@ export function SendToButtons({
                       </div>
                     )}
                   {deliveryMode === "send" && (
-                    <PrintConfirmationField
-                      label={uiText("Start after upload")}
-                      ariaLabel={uiText("Start print immediately")}
+                    <StartAfterUploadField
+                      printers={selectedPrinters}
+                      occupiedReason={occupied?.reason ?? null}
                       checked={startPrint}
+                      disabled={sending}
                       onChange={(checked) => {
                         directRetryProofs.current.clear();
                         setStartPrint(checked);
                       }}
-                      disabled={!selectedPrinters.length || !selectedPrintersCanStart || sending}
-                    >
-                      <span className="block text-xs leading-relaxed text-muted-foreground">
-                        {uiText(
-                          "Off by default. When enabled, selected printers begin printing after upload.",
-                        )}
-                      </span>
-                      {!selectedPrintersCanStart && selectedPrinters.length > 0 && (
-                        <span className="block text-xs text-warning">
-                          {uiText("Remove upload-only printers to enable this option.")}
-                        </span>
-                      )}
-                    </PrintConfirmationField>
+                    />
                   )}
 
                   {deliveryMode === "send" && feeds.fields}

@@ -146,10 +146,14 @@ def _withdraw_before_reply(monkeypatch, client, headers, artifact, operation):
     url = f"/api/v1/models/{artifact.model_id}/files/{artifact.id}/revision"
     command = getattr(BambuLanProvider, operation)
 
+    removed: list[int] = []
+
     async def reply(provider, *args):
         result = await command(provider, *args)
-        removal = await asyncio.to_thread(client.delete, url, headers=headers)
-        assert removal.status_code == 200, removal.text
+        if not removed:
+            removal = await asyncio.to_thread(client.delete, url, headers=headers)
+            removed.append(removal.status_code)
+            assert removal.status_code == 200, removal.text
         return result
 
     monkeypatch.setattr(BambuLanProvider, operation, reply)
@@ -370,7 +374,7 @@ class TestBambuPrinter:
         assert response.status_code == 200, response.text
         assert response.json()["source"] == source
         assert (response.json()["file_id"] == revision.id) is not withdrawn
-        assert bambu_calls == ["query_status", "start"]
+        assert bambu_calls == ["query_status", "query_status", "start"]
 
     def test_sync_cannot_turn_a_withdrawn_marker_into_an_external_start(
         self,
@@ -426,7 +430,7 @@ class TestBambuPrinter:
 
         assert response.status_code == 200, response.text
         assert response.json()["source"] == "external"
-        assert bambu_calls == ["query_status", "start"]
+        assert bambu_calls == ["query_status", "query_status", "start"]
 
     def test_start_requires_edit_on_the_linked_collection(
         self,
@@ -497,7 +501,7 @@ class TestBambuPrinter:
         assert response.json()["source"] == "vault"
         assert response.json()["file_id"] == selected.id
         assert response.json()["model_id"] == selected.model_id
-        assert bambu_calls == ["query_status", "start"]
+        assert bambu_calls == ["query_status", "query_status", "start"]
 
     def test_bambu_starts_a_remote_file_with_a_live_revision(
         self, client, auth_headers, make_model, make_file, make_printer, bambu_calls
@@ -514,7 +518,7 @@ class TestBambuPrinter:
         assert response.status_code == 200, response.text
         assert response.json()["source"] == "vault"
         assert response.json()["file_id"] == artifact.id
-        assert bambu_calls == ["query_status", "start"]
+        assert bambu_calls == ["query_status", "query_status", "start"]
 
     @pytest.mark.parametrize(
         ("filename", "model_trashed"),
@@ -590,7 +594,13 @@ class TestBambuPrinter:
             pytest.param(
                 "send", True, "query_status", ["query_status"], id="send-start"
             ),
-            pytest.param("start", True, "query_status", ["query_status"], id="remote"),
+            pytest.param(
+                "start",
+                True,
+                "query_status",
+                ["query_status", "query_status"],
+                id="remote",
+            ),
             pytest.param(
                 "send", True, "upload", ["query_status", "upload"], id="uploaded"
             ),
@@ -1037,7 +1047,7 @@ class TestBambuPrinter:
                 headers=auth_headers,
             )
         assert resp.status_code == 409
-        assert resp.json()["detail"] == "printer_not_ready"
+        assert resp.json()["detail"] == "printer_busy"
 
     def test_send_rejects_bgcode_for_text_only_provider(
         self, client: TestClient, db_session: Session, auth_headers

@@ -75,11 +75,12 @@ def selection_reason(
 def validate(
     session: Session,
     printer: Printer | None,
-    file_id: int,
+    file_id: int | None,
     plate_index: int | None,
     selections: Sequence[FeedSelection],
     strategy: RoutingStrategy = RoutingStrategy.MANUAL,
 ) -> None:
+    """Refuse feeds that do not fit; a file only the printer has takes none."""
     if selections and (
         strategy != RoutingStrategy.MANUAL
         or printer is None
@@ -92,6 +93,7 @@ def validate(
         printer is None
         or printer.id is None
         or printer.provider != PrinterProvider.BAMBU_LAN
+        or file_id is None
         or plate_index is None
     ):
         return

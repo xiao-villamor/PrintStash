@@ -412,6 +412,61 @@ evidence and repeat printing. **Materials & maintenance** puts the loaded feeds,
 nozzle, service history and scheduling controls together. **Diagnostics** shows
 individual check results and the capabilities reported for the integration.
 
+## Starting while a print is running or paused
+
+PrintStash never starts a file on a printer that reports a print running or
+paused. Before each start it asks the printer for its state, and this applies to
+queued jobs, direct sends, files already on the printer, API keys and MCP tools
+alike.
+
+- **Send and Files** do not offer the start while the printer is printing or
+  paused, and say why. If the print began a moment earlier, the server refuses
+  the start with `409 printer_busy`.
+- **Queued jobs** wait, and the queue shows why. The job stays queued and starts
+  after the current print finishes or is cancelled. Jobs for other printers
+  continue, and printers that do not answer are asked again only after the others
+  had their turn.
+- **Sending without starting** still works on a busy Moonraker, OctoPrint,
+  PrusaLink or Elegoo printer. Bambu accepts files only while it is idle.
+
+For a send that also starts, PrintStash asks before the upload and again right
+before the start command. A start from **Files** is also asked twice, before
+PrintStash records the job and right before the command. Bambu repeats its check on the connection that carries
+the start. A state PrintStash does not recognize refuses the start with
+`409 printer_not_ready`.
+
+These states also count as a print in progress:
+
+- **PrusaLink:** Attention and Error. Both wait for a person and can hide a print
+  that has not ended. A job in Attention shows as paused, as Prusa's own
+  firmware reports it.
+- **Elegoo:** homing, file and printer checks, levelling, preheating and
+  resonance testing. The same steps run from the printer's menu refuse a start
+  until they end.
+- **OctoPrint:** a cancel that has not finished.
+
+What happens when the printer does not answer within five seconds, or answers
+with an error, depends on whether the printer itself refuses a start while it
+has a print:
+
+| Printer | Refuses by itself | Without an answer |
+| --- | --- | --- |
+| Moonraker | No: Klipper replaces a paused print | Nothing starts: `409 printer_did_not_answer`, and a queued job waits |
+| Elegoo | Not documented | Same as Moonraker |
+| Bambu | Not relied on | The send fails and nothing starts |
+| OctoPrint, PrusaLink | Yes | The start is sent, and the printer decides |
+
+A print begun at the printer in the instant between its answer and the start
+command cannot be detected, because these printers accept no conditional start.
+Klipper refuses the start if a print is running. When Moonraker then shows
+another file, PrintStash reports `409 printer_busy`. When it shows the same file,
+or none, the outcome is [uncertain](#uncertain-print-starts), because a macro can
+start the file and report the refusal of its own second start. Klipper does not
+refuse if the print is already paused.
+
+The G-code console is not covered. An administrator who types a start command
+there, such as `SDCARD_PRINT_FILE`, sends it to Klipper as written.
+
 ## Uncertain print starts
 
 For Moonraker, OctoPrint and PrusaLink, a lost or unreadable reply or an
@@ -446,9 +501,10 @@ upload. The others answer right before the start command. A later report of that
 same print does not close the job. The first different print does. Live status,
 the printer's history and spool accounting use this same rule, with or without a
 verified spool, and it does not depend on the printer's clock being right. A
-print that begins more than a day after the start is always another print. If the
-printer does not answer the question within five seconds, the start is still
-sent.
+print that begins more than a day after the start is always another print. The
+same answer says whether the printer already has a print, so what happens
+without it depends on the provider: see
+[Starting while a print is running or paused](#starting-while-a-print-is-running-or-paused).
 
 What identifies a print depends on the provider:
 

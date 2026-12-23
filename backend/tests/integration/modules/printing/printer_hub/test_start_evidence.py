@@ -13,8 +13,11 @@ import asyncio
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 
+import httpx
 import pytest
 from printstash_core.printers import LastRun, ProviderError, ProviderRun, RunOutcome
+from printstash_core.printers.models import MoonrakerConfig
+from printstash_core.printers.moonraker import MoonrakerClient
 from sqlmodel import Session, col, select
 
 from app.core.time import utcnow
@@ -693,6 +696,35 @@ class TestObserveLastRun:
         monkeypatch.setattr(start_evidence, "_LAST_RUN_DEADLINE_S", 0.01)
 
         assert asyncio.run(start_evidence.observe_last_run(Dripping())) is None
+
+    @pytest.mark.parametrize("state", ["paused", "printing", "standby"])
+    def test_a_slow_moonraker_still_says_what_it_does(self, state: str) -> None:
+        """With the limits as they ship, which is why this test takes seconds."""
+
+        async def answer(request: httpx.Request) -> httpx.Response:
+            slow = request.url.path == "/server/history/list"
+            await asyncio.sleep(3.0 if slow else 3.3)
+            stats = {"state": state, "filename": FILE}
+            return httpx.Response(
+                200, json={"result": {"status": {"print_stats": stats}}}
+            )
+
+        async def observe() -> LastRun | None:
+            client = MoonrakerClient(
+                MoonrakerConfig("http://printer.test"),
+                http_client_factory=lambda: httpx.AsyncClient(
+                    transport=httpx.MockTransport(answer)
+                ),
+            )
+            try:
+                return await start_evidence.observe_last_run(client)
+            finally:
+                await client.aclose()
+
+        observed = asyncio.run(observe())
+
+        assert observed is not None
+        assert observed.state == state
 
     def test_a_status_reply_names_the_run(self) -> None:
         class Status:

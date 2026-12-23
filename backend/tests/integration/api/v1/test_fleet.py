@@ -36,6 +36,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from printstash_core.printers import LastRun
 from sqlalchemy import event
 from sqlmodel import Session, select
 
@@ -591,6 +592,9 @@ class TestQueueScheduler:
         from app.modules.printing.printer_provider import capabilities_for_provider
 
         provider.capabilities = capabilities_for_provider(printer.provider)
+        provider.last_run = AsyncMock(
+            return_value=LastRun(state="standby", filename=None, history_empty=True)
+        )
         with (
             patch(
                 "app.modules.printing.printer_jobs.get_backend", return_value=Backend()
@@ -722,6 +726,9 @@ class TestQueueScheduler:
         from app.modules.printing.printer_provider import capabilities_for_provider
 
         provider.capabilities = capabilities_for_provider(printer.provider)
+        provider.last_run = AsyncMock(
+            return_value=LastRun(state="standby", filename=None, history_empty=True)
+        )
         with (
             patch(
                 "app.modules.printing.printer_jobs.get_backend", return_value=Backend()
@@ -824,7 +831,7 @@ class TestQueueScheduler:
     def test_dispatch_sql_does_not_block_the_event_loop(self, monkeypatch) -> None:
         from app.modules.printing import printer_jobs
 
-        def _slow_claim() -> None:
+        def _slow_claim(*_skipped: object) -> None:
             time.sleep(0.2)
             return None
 

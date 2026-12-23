@@ -44,6 +44,7 @@ from app.modules.printing.printer_provider import (
 from app.modules.storage.storage_backend.runtime import get_backend
 from tests.factories import a_gcode_artifact, build_printer
 from tests.fakes.mock_centauri import (
+    FirstPush,
     SimulatedCC2Broker,
     StartFault,
     start_cc1_server,
@@ -75,7 +76,8 @@ class Centauri:
     sim: PrintSim
     clock: list[float]
     starts: list[str]
-    before_start: list[Callable[[], None]] = field(default_factory=list)
+    after_upload: list[Callable[[], None]] = field(default_factory=list)
+    after_answer: list[Callable[[], None]] = field(default_factory=list)
 
     def __post_init__(self) -> None:
         registry = build_provider_registry()
@@ -132,6 +134,7 @@ def centauri(
     )
     monkeypatch.setattr(cc2_transport, "CONTROL_TIMEOUT_S", REPLY_TIMEOUT_S)
     after_upload: list[Callable[[], None]] = []
+    after_answer: list[Callable[[], None]] = []
     storage = FastAPI()
 
     @storage.api_route("/{path:path}", methods=["POST", "PUT"])
@@ -145,7 +148,11 @@ def centauri(
         stack.callback(uploads.stop)
         monkeypatch.setattr(upload_transport, "UPLOAD_PORT", uploads.port)
 
-        async def begin(variant: str, fault: StartFault | None = None) -> Centauri:
+        async def begin(
+            variant: str,
+            fault: StartFault | None = None,
+            first_push: FirstPush = FirstPush.AT_ONCE,
+        ) -> Centauri:
             clock = [0.0]
             sim = PrintSim(
                 total_mm=1000.0,
@@ -153,7 +160,12 @@ def centauri(
                 print_seconds=PRINT_SECONDS,
                 monotonic=lambda: clock[0],
             )
-            carbon = start_cc1_server(sim, first_start=fault)
+            carbon = start_cc1_server(
+                sim,
+                first_start=fault,
+                after_answer=after_answer,
+                first_push=first_push,
+            )
             stack.callback(carbon.stop)
             monkeypatch.setattr(carbon_transport, "WS_PORT", carbon.port)
             broker = SimulatedCC2Broker(sim, first_start=fault)
@@ -193,7 +205,8 @@ def centauri(
                 sim=sim,
                 clock=clock,
                 starts={CARBON: carbon.starts, CARBON_2: broker.starts}[variant],
-                before_start=after_upload,
+                after_upload=after_upload,
+                after_answer=after_answer,
             )
 
         yield begin
@@ -235,6 +248,40 @@ class TestQueuedStart:
         assert job.start_confirmed_at is None
         assert not job.retryable
         assert printer.holds_printer()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "first_push", [FirstPush.AFTER_A_FULL_PERIOD, FirstPush.NEVER]
+    )
+    async def test_an_idle_carbon_slow_to_push_its_status_starts(
+        self, centauri, first_push
+    ) -> None:
+        printer = await centauri(CARBON, first_push=first_push)
+
+        assert await printer.dispatch() == printer.job_id
+
+        assert printer.starts == ["standby"]
+        assert printer.job().state == PrintJobState.STARTED
+
+    @pytest.mark.asyncio
+    async def test_waits_for_a_printer_that_stops_answering_before_the_start(
+        self, centauri, monkeypatch, closed_port
+    ) -> None:
+        printer = await centauri(CARBON)
+        listening = carbon_transport.WS_PORT
+        printer.after_upload.append(
+            lambda: monkeypatch.setattr(carbon_transport, "WS_PORT", closed_port)
+        )
+        assert await printer.dispatch() is None
+        assert printer.starts == []
+        assert printer.job().state == PrintJobState.QUEUED
+        assert not printer.holds_printer()
+
+        monkeypatch.setattr(carbon_transport, "WS_PORT", listening)
+        await printer.dispatch()
+
+        assert printer.starts == ["standby"]
+        assert printer.job().state == PrintJobState.STARTED
 
     @pytest.mark.asyncio
     async def test_an_unsatisfactory_carbon_ack_holds_the_printer(
@@ -309,8 +356,10 @@ class TestRetry:
     ) -> None:
         printer = await centauri(CARBON)
         listening = carbon_transport.WS_PORT
-        printer.before_start.append(
-            lambda: monkeypatch.setattr(carbon_transport, "WS_PORT", closed_port)
+        printer.after_upload.append(
+            lambda: printer.after_answer.append(
+                lambda: monkeypatch.setattr(carbon_transport, "WS_PORT", closed_port)
+            )
         )
         await printer.dispatch()
         assert printer.starts == []

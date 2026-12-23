@@ -203,6 +203,12 @@ class TestProviderCapabilities:
             is False
         )
 
+    def test_trusts_no_printer_to_refuse_a_start_over_a_print(self) -> None:
+        assert (
+            ProviderCapabilities(supported=frozenset()).refuses_start_over_print
+            is False
+        )
+
     @pytest.mark.parametrize(
         ("flag", "capability"),
         [

@@ -46,6 +46,7 @@ PRUSALINK_CAPABILITIES = ProviderCapabilities(
             Capability.SERVER_INFO,
         }
     ),
+    refuses_start_over_print=True,
     support_level="beta",
     accepted_print_formats=frozenset(
         {PrintArtifactFormat.GCODE_TEXT, PrintArtifactFormat.BGCODE_BINARY}
@@ -260,6 +261,12 @@ class PrusaLinkClient:
     def _normalize_status(
         status: dict[str, Any], job: dict[str, Any]
     ) -> dict[str, Any]:
+        """Name the printer's state the way every provider does.
+
+        ATTENTION and ERROR both wait for a person and can hide a print, so
+        neither reads as a finished one. Prusa's own firmware reports a job in
+        ATTENTION as paused.
+        """
         raw_printer = status.get("printer")
         printer: dict[str, Any] = raw_printer if isinstance(raw_printer, dict) else {}
         raw_job = job.get("job")
@@ -287,11 +294,14 @@ class PrusaLinkClient:
             "complete": "complete",
             "stopped": "cancelled",
             "cancelled": "cancelled",
-            "error": "error",
-            "attention": "error",
+            "error": "attention",
         }
         raw_file = job_data.get("file")
         file_data: dict[str, Any] = raw_file if isinstance(raw_file, dict) else {}
+        filename = file_data.get("name") or job_data.get("filename")
+        run_id = _run_id(job_data.get("id"))
+        if raw_state == "attention" and (filename or run_id):
+            raw_state = "paused"
         progress_data = job_data.get("progress")
         if isinstance(progress_data, dict):
             progress_value = progress_data.get("completion", 0)
@@ -317,13 +327,13 @@ class PrusaLinkClient:
         return {
             "print_stats": {
                 "state": state_map.get(raw_state, raw_state),
-                "filename": file_data.get("name") or job_data.get("filename"),
+                "filename": filename,
                 "message": job_data.get("message") or status.get("message") or "",
                 "print_duration": job_data.get("time_printing")
                 or job_data.get("time_elapsed"),
                 # Both PrusaLink implementations keep a per-run job ID in the
                 # printer's EEPROM: it survives reboots and changes per run.
-                "run_id": _run_id(job_data.get("id")),
+                "run_id": run_id,
             },
             "virtual_sdcard": {"progress": max(0.0, min(1.0, progress))},
             "heater_bed": {"temperature": bed_actual, "target": bed_target},

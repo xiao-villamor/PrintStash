@@ -44,6 +44,7 @@ export function PrinterFilesTab({
       files={files}
       activeFilename={activeFilename}
       authBlockReason={authBlockReason}
+      startBlockReason={fileStart.blockReason}
       startingId={fileStart.startingId}
       deletingId={deletion.deletingId}
       syncing={syncing}

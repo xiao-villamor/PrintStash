@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 from dataclasses import dataclass
 from dataclasses import field as dataclass_field
 from datetime import datetime
@@ -142,8 +142,16 @@ def _occupies_its_printer(now: datetime) -> ColumnElement[bool]:
 
 
 def build_routing_snapshot(
-    session: Session, file_ids: set[int] | None = None
+    session: Session,
+    file_ids: set[int] | None = None,
+    *,
+    refused: Collection[int] = (),
 ) -> RoutingSnapshot:
+    """Read the fleet for routing.
+
+    ``refused`` names printers that just refused a start, before their recorded
+    status says why. They receive nothing, like one being dispatched to.
+    """
     now = utcnow()
     printer_rows = session.exec(
         select(Printer, PrinterDispatchLease.job_id)
@@ -257,7 +265,7 @@ def build_routing_snapshot(
         printers=printers,
         active_maintenance_ids=frozenset(maintenance_ids),
         active_counts=counts,
-        dispatching_printer_ids=dispatching_ids,
+        dispatching_printer_ids=dispatching_ids.union(refused),
         pending_release_ids=frozenset(pending_release_ids),
         slots_by_printer={key: tuple(value) for key, value in slots_by_printer.items()},
         tools_by_printer={key: tuple(value) for key, value in tools_by_printer.items()},

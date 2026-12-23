@@ -46,6 +46,7 @@ export const SHARED_PRINTER_CONTRACT = {
       "supportLevel": "stable",
       "supportNotes": [],
       "requiresReadyBeforeSend": false,
+      "refusesStartOverPrint": false,
       "acceptedPrintFormats": [
         "gcode_text"
       ],
@@ -87,6 +88,7 @@ export const SHARED_PRINTER_CONTRACT = {
         "File deletion, raw G-code controls, and measured filament consumption are unavailable."
       ],
       "requiresReadyBeforeSend": true,
+      "refusesStartOverPrint": false,
       "acceptedPrintFormats": [
         "gcode_text"
       ],
@@ -129,6 +131,7 @@ export const SHARED_PRINTER_CONTRACT = {
         "Raw G-code controls and measured filament consumption are unavailable."
       ],
       "requiresReadyBeforeSend": false,
+      "refusesStartOverPrint": true,
       "acceptedPrintFormats": [
         "gcode_text",
         "bgcode_binary"
@@ -188,6 +191,7 @@ export const SHARED_PRINTER_CONTRACT = {
         "File inventory and deletion remain unavailable."
       ],
       "requiresReadyBeforeSend": false,
+      "refusesStartOverPrint": false,
       "acceptedPrintFormats": [
         "gcode_text"
       ],
@@ -241,6 +245,7 @@ export const SHARED_PRINTER_CONTRACT = {
         "Print history keeps only the latest run of each file, and counts a cancel as a failure."
       ],
       "requiresReadyBeforeSend": false,
+      "refusesStartOverPrint": true,
       "acceptedPrintFormats": [
         "gcode_text"
       ],
