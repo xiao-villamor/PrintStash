@@ -1,11 +1,12 @@
 import type { Stored, StoredPerson } from "./judge.ts";
 import type { Grant, Person, Role, World } from "./world.ts";
 
-const ORDER: Role[] = ["view", "edit", "admin"];
+/** What somebody may do in a collection, each more than the one before. */
+export const ROLES: Role[] = ["view", "edit", "admin"];
 
 /** Whether a role is enough for what needs another. */
 export const allows = (role: Role | null, needed: Role): boolean =>
-  role !== null && ORDER.indexOf(role) >= ORDER.indexOf(needed);
+  role !== null && ROLES.indexOf(role) >= ROLES.indexOf(needed);
 
 /** The best role that some grants give in a collection. Nothing gives one outside of them. */
 export function roleIn(grants: Grant[], collection: string | null): Role | null {

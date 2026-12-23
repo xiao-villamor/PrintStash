@@ -1,4 +1,6 @@
-import { setsOf, twinOf } from "./compare-sets.ts";
+import { documentsOf, filedIn, papersIn } from "./compare-documents.ts";
+import { setsOf } from "./compare-sets.ts";
+import { pairUp } from "./shelf.ts";
 import { allows, roleIn } from "./people.ts";
 import type { MultipartSet, Part } from "./sets.ts";
 import { quote, say, short } from "./words.ts";
@@ -81,7 +83,7 @@ type Given = { id: number; name: string; role: Role | null };
 /**
  * What the public API gives to somebody who asks for it with their own session. `grants` is what
  * an administrator reads of their rights. `reached` is what they were not shown, and got by asking
- * for it directly.
+ * for it directly. `closedSets` were listed to them, and did not open.
  */
 export type StoredPerson = {
   name: string;
@@ -92,7 +94,10 @@ export type StoredPerson = {
   collections: Given[];
   trashedCollections: string[];
   documents: Given[];
-  sets?: (Given & { starred: boolean })[];
+  documentTrash: { id: number; name: string }[];
+  sets: (Given & { starred: boolean })[];
+  setTrash: { id: number; name: string }[];
+  closedSets: number[];
   views: string[];
   reached: string[];
 };
@@ -524,7 +529,7 @@ function rightsOf(world: World, person: Person, stored: Stored): Discrepancy[] {
   return [
     ...differs(`rights of ${name}`, sayGrants(person.grants), sayGrants(found.grants)),
     ...differs(`favorites of ${name}`, say(favorites), say(names(starred))),
-    ...(found.sets && world.sets
+    ...(world.sets
       ? differs(
           `favorite multipart sets of ${name}`,
           say(
@@ -546,116 +551,6 @@ function rightsOf(world: World, person: Person, stored: Stored): Discrepancy[] {
   ];
 }
 
-const nameOfPaper = (name: string, home: string | null) =>
-  home === null ? `document ${name}` : `document ${name} of ${home}`;
-
-function papersOf(
-  home: string | null,
-  kept: Filed[],
-  trashed: Filed[],
-  held: StoredDocument[],
-  buried: { id: number; name: string }[],
-): Discrepancy[] {
-  const pairs = kept.map((expected) => ({
-    expected,
-    found:
-      held.find(({ id }) => id === expected.id) ??
-      held.find(({ name, id }) => name === expected.name && !kept.some((one) => one.id === id)),
-  }));
-  const paired = pairs.map(({ found }) => found);
-  const subject = (name: string) => nameOfPaper(name, home);
-  const [lost, extra] = [
-    minus<{ name: string }>(trashed, buried, (a, b) => a.name === b.name),
-    minus<{ name: string }>(buried, trashed, (a, b) => a.name === b.name),
-  ];
-  return [
-    ...pairs.flatMap(({ expected, found }): Discrepancy[] => {
-      const about = subject(expected.name);
-      if (!found) {
-        const now = buried.some(({ name }) => name === expected.name) ? "in Trash" : "nowhere";
-        return [{ kind: "missing", subject: about, expected: "in its place", found: now }];
-      }
-      const place = home === null;
-      return [
-        ...differs(`name of ${about}`, quote(expected.name), quote(found.name)),
-        ...(expected.holds === "unknown" ||
-        (expected.content === found.content && expected.holds === found.holds)
-          ? []
-          : [
-              {
-                kind:
-                  expected.holds === "file"
-                    ? ("bytes-changed" as const)
-                    : ("field-changed" as const),
-                subject: `${expected.holds} of ${about}`,
-                expected:
-                  expected.holds === "file" ? short(expected.content) : quote(expected.content),
-                found: found.holds === "file" ? short(found.content) : quote(found.content),
-              },
-            ]),
-        ...(place
-          ? differs(`collection of ${about}`, quote(expected.collection), quote(found.collection))
-          : []),
-      ];
-    }),
-    ...held
-      .filter((one) => !paired.includes(one))
-      .map(({ name }) => ({
-        kind: kept.some((one) => one.name === name)
-          ? ("duplicated" as const)
-          : trashed.some((one) => one.name === name)
-            ? ("returned" as const)
-            : ("unexpected" as const),
-        subject: subject(name),
-        expected: `${kept.length} documents`,
-        found: `${held.length} documents`,
-      })),
-    ...lost
-      .filter(({ name }) => !held.some((one) => one.name === name))
-      .map(({ name }) => ({
-        kind: "missing" as const,
-        subject: subject(name),
-        expected: "in Trash",
-        found: "nowhere",
-      })),
-    ...extra
-      .filter(({ name }) => !kept.some((one) => one.name === name))
-      .map(({ name }) => ({
-        kind: "unexpected" as const,
-        subject: subject(name),
-        expected: "not in Trash",
-        found: "in Trash",
-      })),
-  ];
-}
-
-function documentsOf(world: World, stored: Stored): Discrepancy[] {
-  const { documents: held, documentTrash: buried = [] } = stored;
-  if (!held || !world.documents) return [];
-  const loose = papersOf(
-    null,
-    world.documents,
-    world.trashedDocuments ?? [],
-    held.filter(({ model }) => model === null),
-    buried.filter(({ model }) => model === null),
-  );
-  const kept = pairModels(world.models, stored.models).pairs.flatMap(({ expected, found }) => {
-    const of = ({ model }: { model: number | null }) => model === found.id;
-    const filed = (one: Doc): Filed => ({ ...one, collection: null });
-    const { kept: papers = [], trashed = [] } = expected.papers ?? {};
-    return expected.papers
-      ? papersOf(
-          expected.name,
-          papers.map(filed),
-          trashed.map(filed),
-          held.filter(of),
-          buried.filter(of),
-        )
-      : [];
-  });
-  return [...loose, ...kept];
-}
-
 /** Everything the store has wrong about one world. */
 export function compareStored(world: World, stored: Stored): Discrepancy[] {
   return [
@@ -664,63 +559,90 @@ export function compareStored(world: World, stored: Stored): Discrepancy[] {
     ...collectionsOf(world, stored),
     ...aboutOf(world, stored),
     ...viewsOf(world, stored),
-    ...documentsOf(world, stored),
+    ...documentsOf(world, stored, pairModels(world.models, stored.models).pairs),
     ...setsOf(world, stored),
     ...(world.people ?? []).flatMap((person) => rightsOf(world, person, stored)),
   ];
 }
 
-type Listed = { id: number; name: string; collection: string | null };
+/** Something that is stored. A list of what is `elsewhere` does not have to name it. */
+type Listed = { id: number; name: string; collection: string | null; elsewhere?: boolean };
+
+function accessOf(stored: Stored, person: StoredPerson): Discrepancy[] {
+  const finding = (
+    kind: "exposed" | "withheld",
+    what: string,
+    expected: string,
+    found: string,
+  ) => ({
+    kind,
+    subject: `${what} to ${person.name}`,
+    expected,
+    found,
+  });
+  const compared = (what: string, all: Listed[], given: Partial<Given>[], needsRole = true) => [
+    ...all.flatMap(({ id, name, collection, elsewhere = false }): Discrepancy[] => {
+      const role = roleIn(person.grants, collection);
+      const found = given.find((one) => one.id === id);
+      if (!found && elsewhere) return [];
+      const now = needsRole ? (found?.role ?? null) : null;
+      const gets = !found ? "nothing" : (now ?? "listed");
+      const owed = role === null ? "nothing" : needsRole ? role : "listed";
+      if (owed === gets) return [];
+      const isMore = found && (role === null || (now !== null && !allows(role, now)));
+      return [finding(isMore ? "exposed" : "withheld", `${what} ${name}`, owed, gets)];
+    }),
+    ...given
+      .filter((one) => !all.some(({ id }) => id === one.id))
+      .map(({ name, role }) => finding("exposed", `${what} ${name}`, "nothing", role ?? "listed")),
+  ];
+  const { models, trash, collections, documents = [], documentTrash = [] } = stored;
+  const { sets = [], setTrash = [] } = stored;
+  const homeOf = (model: number | null) =>
+    models.find(({ id }) => id === model)?.collection ?? null;
+  return [
+    ...compared("Model", models, person.models),
+    ...compared(
+      "deleted Model",
+      trash.map((one) => ({ ...one, collection: one.collection ?? null })),
+      person.trash,
+      false,
+    ),
+    ...compared(
+      "collection",
+      collections.map(({ id, path }) => ({ id, name: path, collection: path })),
+      person.collections,
+    ),
+    ...compared(
+      "document",
+      documents.map(({ id, name, model, collection }) =>
+        model === null
+          ? { id, name, collection }
+          : { id, name, collection: homeOf(model), elsewhere: true },
+      ),
+      person.documents,
+    ),
+    ...compared("deleted document", documentTrash, person.documentTrash, false),
+    ...compared("multipart set", sets, person.sets),
+    ...compared("deleted multipart set", setTrash, person.setTrash, false),
+    ...sets
+      .filter(
+        ({ id, collection }) => person.closedSets.includes(id) && roleIn(person.grants, collection),
+      )
+      .map(({ name }) =>
+        finding("withheld", `multipart set ${name}`, "what is listed opens", "closed"),
+      ),
+    ...person.reached.map((what) => finding("exposed", what, "nothing", "an answer")),
+  ];
+}
 
 /**
  * Whatever the public API gives to a person that they may not see, and whatever it keeps from
  * them. What they may do follows from their grants and from where things are, as an administrator
- * reads both.
+ * reads both. Somebody who may see a multipart set may also open it, by the same right.
  */
-export function compareAccess(stored: Stored): Discrepancy[] {
-  return (stored.people ?? []).flatMap((person) => {
-    const compared = (what: string, all: Listed[], given: Partial<Given>[], needsRole = true) =>
-      all.flatMap(({ id, name, collection }): Discrepancy[] => {
-        const role = roleIn(person.grants, collection);
-        const found = given.find((one) => one.id === id);
-        const now = needsRole ? (found?.role ?? null) : null;
-        const gets = !found ? "nothing" : (now ?? "listed");
-        const owed = role === null ? "nothing" : needsRole ? role : "listed";
-        if (owed === gets) return [];
-        const isMore = found && (role === null || (now !== null && !allows(role, now)));
-        const kind = isMore ? "exposed" : "withheld";
-        return [
-          { kind, subject: `${what} ${name} to ${person.name}`, expected: owed, found: gets },
-        ];
-      });
-    return [
-      ...compared("Model", stored.models, person.models),
-      ...compared(
-        "deleted Model",
-        stored.trash.map((one) => ({ ...one, collection: one.collection ?? null })),
-        person.trash,
-        false,
-      ),
-      ...compared(
-        "collection",
-        stored.collections.map(({ id, path }) => ({ id, name: path, collection: path })),
-        person.collections,
-      ),
-      ...compared(
-        "document",
-        (stored.documents ?? []).filter(({ model }) => model === null),
-        person.documents,
-      ),
-      ...(person.sets ? compared("multipart set", stored.sets ?? [], person.sets) : []),
-      ...person.reached.map((what) => ({
-        kind: "exposed" as const,
-        subject: `${what} to ${person.name}`,
-        expected: "nothing",
-        found: "an answer",
-      })),
-    ];
-  });
-}
+export const compareAccess = (stored: Stored): Discrepancy[] =>
+  (stored.people ?? []).flatMap((person) => accessOf(stored, person));
 
 const UPLOAD = "POST /server/files/upload";
 const START = /^POST \/printer\/print\/start\?(?:.*&)?filename=([^&]+)/;
@@ -1239,57 +1161,6 @@ const aboutIn = ({ collections }: Stored): About[] =>
       : [{ collection: path, description, tags, cover }],
   );
 
-const lostTo = (documents: Doc[], held: { id: number }[]) =>
-  documents.filter(({ id }) => !held.some((one) => one.id === id));
-
-function buriedAs(
-  known: Doc[],
-  { id, name }: { id: number; name: string },
-): Omit<Filed, "collection"> {
-  const before = known.find((one) => one.id === id) ?? known.find((one) => one.name === name);
-  return before ? { ...before, id, name } : { id, name, holds: "unknown", content: "" };
-}
-
-function papersIn(before: Model | undefined, id: number, stored: Stored): Papers | undefined {
-  const { documents, documentTrash = [] } = stored;
-  if (!documents) return undefined;
-  const { kept: held = [], trashed = [] } = before?.papers ?? {};
-  const known = [...trashed, ...lostTo(held, documents)];
-  return {
-    kept: documents
-      .filter(({ model }) => model === id)
-      .map(({ id: own, name, holds, content }) => ({ id: own, name, holds, content })),
-    trashed: documentTrash
-      .filter(({ model }) => model === id)
-      .map((entry) => buriedAs(known, entry)),
-  };
-}
-
-function filedIn(world: World, { documents, documentTrash = [], collections }: Stored) {
-  if (!documents) return {};
-  const trashed = world.trashedDocuments ?? [];
-  const known = [...trashed, ...lostTo(world.documents ?? [], documents)];
-  const isLive = (at: string | null) => collections.some(({ path }) => path === at);
-  return {
-    documents: documents
-      .filter(({ model }) => model === null)
-      .map(({ id, name, holds, content, collection }) => ({
-        id,
-        name,
-        holds,
-        content,
-        collection,
-      })),
-    trashedDocuments: documentTrash
-      .filter(({ model }) => model === null)
-      .map((entry) => {
-        const before = trashed.find(({ id }) => id === entry.id)?.collection ?? null;
-        const isAway = entry.collection === null && before !== null && !isLive(before);
-        return { ...buriedAs(known, entry), collection: isAway ? before : entry.collection };
-      }),
-  };
-}
-
 type Starred = { collection: string | null; fans?: string[] };
 const fansIn = (before: Starred | undefined, now: Starred, { people }: Stored) =>
   people?.flatMap(({ name, grants }) => {
@@ -1300,17 +1171,24 @@ const fansIn = (before: Starred | undefined, now: Starred, { people }: Stored) =
 function setsIn(world: World, stored: Stored) {
   const { sets, setTrash = [] } = stored;
   if (!sets) return {};
+  const isLive = (at: string | null) => stored.collections.some(({ path }) => path === at);
   const [kept, trashed] = [world.sets ?? [], world.trashedSets ?? []];
-  const known = [...trashed, ...kept.filter((one) => !twinOf(one, sets, kept))];
+  const known = [...kept, ...trashed];
+  const live = pairUp(known, sets);
+  const dead = pairUp([...trashed, ...kept], setTrash);
   return {
-    sets: sets.map(({ role: _role, ...set }) => {
-      const before = twinOf(set, kept, sets) ?? twinOf(set, trashed, sets);
+    sets: sets.map((entry) => {
+      const { role: _role, ...set } = entry;
+      const before = live.pairs.find(({ found }) => found === entry)?.expected;
       return { ...set, fans: fansIn(before, set, stored) };
     }),
-    trashedSets: setTrash.map(({ id, name, collection }): MultipartSet => {
-      const unread = { description: "", tags: [], collection, favorite: false };
-      const before = twinOf({ id, name }, known, setTrash);
-      return { cover: null, parts: [], ...unread, ...before, id, name };
+    trashedSets: setTrash.map((entry): MultipartSet => {
+      const { id, name, collection } = entry;
+      const before = dead.pairs.find(({ found }) => found === entry)?.expected;
+      const unread = { description: "", tags: [], favorite: false, cover: null, parts: [] };
+      const isAway = collection === null && !isLive(before?.collection ?? null);
+      const place = isAway ? (before?.collection ?? null) : collection;
+      return { ...unread, ...before, id, name, collection: place };
     }),
   };
 }

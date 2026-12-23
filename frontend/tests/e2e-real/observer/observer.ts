@@ -1,6 +1,7 @@
 import { setTimeout as pause } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
-import { ErrorAnswered, MAINTENANCE, ReadFailed, Unreachable, type Work } from "./api.ts";
+import { MAINTENANCE, type Work } from "./api.ts";
+import { ErrorAnswered, ReadFailed, Unreachable } from "./session.ts";
 import type { Evidence, Unended } from "./browser.ts";
 import { storedFor } from "./people.ts";
 import {

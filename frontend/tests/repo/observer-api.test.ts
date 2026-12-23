@@ -5,7 +5,8 @@
 import { createHash } from "node:crypto";
 import { createServer, type Server } from "node:http";
 import { afterEach, describe, expect, it } from "vitest";
-import { connect, ErrorAnswered, ReadFailed, Unreachable } from "../e2e-real/observer/api";
+import { connect } from "../e2e-real/observer/api";
+import { ErrorAnswered, ReadFailed, Unreachable } from "../e2e-real/observer/session";
 
 const admin = { username: "admin", password: "synthetic-password" };
 const servers: Server[] = [];
@@ -265,13 +266,135 @@ describe("connect", () => {
         expect(person?.reached).toEqual(reached);
       },
     );
-    it("reads on when a multipart set is listed to somebody who may not open it", async () => {
-      const lamp = { id: 7, name: "lamp", effective_role: null, starred: false };
+    it("notes a multipart set that is listed to somebody who may not open it", async () => {
+      const lamp = { id: 7, name: "lamp", effective_role: "view", starred: false };
       const { person } = await read((path) => {
         if (path.startsWith("/api/v1/multipart-models?")) return JSON.stringify([lamp]);
-        return path === "/api/v1/multipart-models/7" ? 403 : undefined;
+        return /models\/[17]$|model_id/.test(path) ? 403 : undefined;
       });
-      expect(person?.sets).toEqual([{ id: 7, name: "lamp", role: null, starred: false }]);
+      expect(person).toMatchObject({ sets: [{ id: 7, name: "lamp" }], closedSets: [7] });
+    });
+    it("reads their Trash of documents, sets and Models", async () => {
+      const entry = JSON.stringify([{ id: 9, name: "old" }]);
+      const { person } = await read((path) => {
+        if (path.includes("/trash")) return entry;
+        return /models\/1$|model_id/.test(path) ? 404 : undefined;
+      });
+      const old = [{ id: 9, name: "old" }];
+      expect(person).toMatchObject({ trash: old, documentTrash: old, setTrash: old });
+    });
+    it.each([500, 410, 429])("never takes an answer %i for a closed door", async (status) => {
+      const failing = read((path) => {
+        if (path === "/api/v1/models/1") return status;
+        return path.includes("model_id=") ? 404 : undefined;
+      });
+      await expect(failing).rejects.toBeInstanceOf(status === 429 ? Unreachable : ErrorAnswered);
+    });
+    it("raises when a permission has a role that nobody knows", async () => {
+      const place = { id: 2, name: "tools", path: "tools", tags: [], parent_id: null };
+      const { url } = await service({
+        replies: (path) => {
+          if (path === "/api/v1/collections") return JSON.stringify([place]);
+          return path.endsWith("/permissions")
+            ? JSON.stringify([{ username: "robin", role: "owner", include_descendants: true }])
+            : undefined;
+        },
+      });
+      const api = await connect(url, admin, { people: [robin] });
+      await expect(api.stored()).rejects.toThrow(new ReadFailed("owner is no role"));
+    });
+    it("raises when a Model is listed with a role that nobody knows", async () => {
+      const listed = JSON.stringify([{ id: 1, name: "anvil", effective_role: "owner" }]);
+      const reading = read((path) => (path.startsWith("/api/v1/models?") ? listed : undefined));
+      await expect(reading).rejects.toThrow(new ReadFailed("owner is no role"));
+    });
+
+    describe("asks for what is hidden from them:", () => {
+      const tools = {
+        id: 2,
+        name: "tools",
+        path: "tools",
+        tags: [],
+        parent_id: null,
+        has_custom_cover: true,
+      };
+      const anvil = {
+        ...hidden,
+        has_custom_cover: true,
+        files: [
+          { id: 11, original_filename: "a.stl", file_type: "stl", tags: [] },
+          { id: 12, original_filename: "b.stl", file_type: "stl", tags: [] },
+        ],
+      };
+      const paper = { collection_id: null, model_id: null, filename: null };
+      const lamp = {
+        id: 7,
+        name: "lamp",
+        collection_id: null,
+        tags: [],
+        parts: [],
+        cover_image_uploaded: true,
+      };
+      const whole = (path: string): string | undefined => {
+        const lists: [string, object[]][] = [
+          ["models/trash", [{ id: 3, name: "wedge", collection: null }]],
+          ["multipart-models/trash", [{ id: 8, name: "old lamp", collection: null }]],
+          ["documents/trash", [{ ...paper, id: 6, name: "note", kind: "markdown" }]],
+          ["documents?model_id=1", [{ ...paper, id: 4, name: "manual", kind: "pdf", model_id: 1 }]],
+          ["documents?limit", [{ ...paper, id: 5, name: "sheet", kind: "pdf" }]],
+          ["models?", [anvil]],
+          ["multipart-models?", [lamp]],
+          ["collections/2/permissions", []],
+        ];
+        const at = path.replace("/api/v1/", "");
+        if (at === "collections") return JSON.stringify([tools]);
+        if (at === "models/1") return JSON.stringify(anvil);
+        if (at === "multipart-models/7") return JSON.stringify(lamp);
+        if (at === "collections/2/cover") return `{"kind":"image","filename":"a.png"}`;
+        const [, list] = lists.find(([start]) => at.startsWith(start)) ?? [];
+        return list ? JSON.stringify(list) : undefined;
+      };
+      const isList = /(?:\?limit=.*|\/trash.*|\/collections|\/saved-views)$/;
+      it.each([
+        { path: "models/1/cover/content", what: "cover of anvil" },
+        { path: "files/11/download", what: "file 1 of anvil" },
+        { path: "files/12/download", what: "file 2 of anvil" },
+        { path: "documents/4", what: "document manual of anvil" },
+        { path: "documents/4/file", what: "file of document manual of anvil" },
+        { path: "documents/5/file", what: "file of document sheet" },
+        { path: "collections/2/images/a.png", what: "cover of collection tools" },
+        { path: "multipart-models/7/cover/content", what: "cover of multipart set lamp" },
+        { path: "models/3", what: "deleted Model wedge" },
+        { path: "documents/6", what: "deleted document note" },
+        { path: "multipart-models/8", what: "deleted multipart set old lamp" },
+      ])("$what", async ({ path: door, what }) => {
+        const { url } = await service({
+          replies: (path, token) => {
+            if (token !== robin.token) return whole(path);
+            if (isList.test(path)) return "[]";
+            return path === `/api/v1/${door}` ? "{}" : 404;
+          },
+        });
+        const { people } = await (await connect(url, admin, { people: [robin] })).stored();
+        expect(people?.[0].reached).toEqual([what]);
+      });
+    });
+    it.each([
+      {
+        name: "anvil",
+        what: "gives the name of a hidden Model",
+        reached: ["Model anvil in multipart set lamp"],
+      },
+      { name: null, what: "only has a part that is called like one", reached: [] },
+    ])("tells whether a multipart set $what", async ({ name, reached }) => {
+      const parts = [{ name: "anvil", quantity: 1, models: [{ id: 1, name }] }];
+      const lamp = { id: 7, name: "lamp", effective_role: "view", starred: false, parts };
+      const { person } = await read((path) => {
+        if (path.startsWith("/api/v1/multipart-models?")) return JSON.stringify([lamp]);
+        if (path === "/api/v1/multipart-models/7") return JSON.stringify(lamp);
+        return /models\/1$|model_id/.test(path) ? 404 : undefined;
+      });
+      expect(person?.reached).toEqual(reached);
     });
   });
   it("waits for the work of its user, never for maintenance", async () => {

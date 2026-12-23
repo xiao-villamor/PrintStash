@@ -1,7 +1,8 @@
 import type { BrowserContext, Page } from "@playwright/test";
 import { setTimeout as pause } from "node:timers/promises";
 import type { Installation } from "../harness/installation.ts";
-import { connect, type Member } from "./api.ts";
+import { connect } from "./api.ts";
+import type { Member } from "./session.ts";
 import { watchBrowser } from "./browser.ts";
 import type { Shown } from "./judge.ts";
 import { createObserver, Unread, type Limits, type Views } from "./observer.ts";

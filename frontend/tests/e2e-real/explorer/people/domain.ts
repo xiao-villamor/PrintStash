@@ -1,4 +1,4 @@
-import { allows, personIn, roleIn } from "../../observer/people.ts";
+import { allows, personIn, roleIn, ROLES } from "../../observer/people.ts";
 import type { Person, Role, World } from "../../observer/world.ts";
 import type { Call, StartState } from "../act.ts";
 import type { DomainOf, Situation } from "../domains.ts";
@@ -6,7 +6,6 @@ import { isTop } from "../library/steps.ts";
 import { peopleActs, personId } from "./acts.ts";
 import type { PeopleStep, PeopleSteps } from "./steps.ts";
 
-const ROLES: Role[] = ["view", "edit", "admin"];
 const FIRST_GRANTS = [
   { person: "robin", collection: "tools", role: "edit" },
   { person: "robin", collection: "spares", role: "view" },

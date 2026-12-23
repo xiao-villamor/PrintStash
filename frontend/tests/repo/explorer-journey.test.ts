@@ -66,6 +66,10 @@ const withRobin = (): ReturnType<Cast["observer"]["state"]> => {
     collections: [],
     trashedCollections: [],
     documents: [],
+    documentTrash: [],
+    sets: [],
+    setTrash: [],
+    closedSets: [],
     reached: [],
   };
   return {

@@ -1,5 +1,5 @@
 import type { Installation } from "../harness/installation.ts";
-import { fromComputer, type Member } from "../observer/api.ts";
+import { fromComputer, type Member } from "../observer/session.ts";
 import type { Stored } from "../observer/judge.ts";
 import { allows, personIn, roleIn } from "../observer/people.ts";
 import type { World } from "../observer/world.ts";

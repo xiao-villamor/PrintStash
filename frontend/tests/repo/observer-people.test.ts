@@ -56,9 +56,23 @@ const ROBIN: StoredPerson = {
   collections: [{ id: 2, name: "Small", role: "edit" }],
   trashedCollections: [],
   documents: [{ id: 6, name: "guide", role: "edit" }],
+  documentTrash: [{ id: 9, name: "note" }],
+  setTrash: [{ id: 11, name: "old lamp" }],
+  sets: [{ id: 10, name: "lamp", role: "edit", starred: false }],
+  closedSets: [],
   views: ["mine"],
   reached: [],
 };
+const lampIn = (id: number, name: string, collection: string | null) => ({
+  id,
+  name,
+  collection,
+  description: "",
+  tags: [],
+  favorite: false,
+  cover: null,
+  parts: [],
+});
 
 const installation = (person: Partial<StoredPerson> = {}): Stored => ({
   models: [model(1, "anvil", "Parts"), model(2, "bolt", "Parts/Small"), model(3, "clamp", null)],
@@ -76,8 +90,18 @@ const installation = (person: Partial<StoredPerson> = {}): Stored => ({
     { id: 6, name: "guide", holds: "text", content: "One", collection: "Parts/Small", model: null },
     { id: 7, name: "draft", holds: "text", content: "Two", collection: null, model: null },
     { id: 8, name: "manual", holds: "text", content: "Three", collection: null, model: 2 },
+    { id: 16, name: "plan", holds: "text", content: "Four", collection: null, model: 1 },
   ],
-  documentTrash: [],
+  documentTrash: [
+    { id: 9, name: "note", collection: "Parts/Small", model: null },
+    { id: 12, name: "secret", collection: "Parts", model: null },
+    { id: 13, name: "sheet", collection: "Parts", model: 1 },
+  ],
+  sets: [lampIn(10, "lamp", "Parts/Small"), lampIn(14, "vice", "Parts")],
+  setTrash: [
+    { id: 11, name: "old lamp", collection: "Parts/Small" },
+    { id: 15, name: "old vice", collection: "Parts" },
+  ],
   people: [{ ...ROBIN, ...person }],
 });
 const known = (stored = installation()): World => adopt(EVERYTHING, stored);
@@ -186,6 +210,60 @@ describe("access through the public API", () => {
       found: ["exposed", "document draft to robin"],
     },
     {
+      what: "a Model that is not in the Library",
+      person: { models: [...ROBIN.models, { id: 99, name: "ghost", role: "view" }] },
+      found: ["exposed", "Model ghost to robin"],
+    },
+    {
+      what: "a deleted Model among the live ones",
+      person: { models: [...ROBIN.models, { id: 4, name: "hook", role: "edit" }] },
+      found: ["exposed", "Model hook to robin"],
+    },
+    {
+      what: "a deleted multipart set among the live ones",
+      person: {
+        sets: [...(ROBIN.sets ?? []), { id: 11, name: "old lamp", role: "edit", starred: false }],
+      },
+      found: ["exposed", "multipart set old lamp to robin"],
+    },
+    {
+      what: "a multipart set of another collection",
+      person: {
+        sets: [...(ROBIN.sets ?? []), { id: 14, name: "vice", role: "view", starred: false }],
+      },
+      found: ["exposed", "multipart set vice to robin"],
+    },
+    {
+      what: "a multipart set that is listed and does not open",
+      person: { closedSets: [10] },
+      found: ["withheld", "multipart set lamp to robin"],
+    },
+    {
+      what: "a document of a hidden Model",
+      person: { documents: [...ROBIN.documents, { id: 16, name: "plan", role: "view" }] },
+      found: ["exposed", "document plan to robin"],
+    },
+    {
+      what: "a deleted document of another collection",
+      person: { documentTrash: [...ROBIN.documentTrash, { id: 12, name: "secret" }] },
+      found: ["exposed", "deleted document secret to robin"],
+    },
+    {
+      what: "a deleted document of a hidden Model",
+      person: { documentTrash: [...ROBIN.documentTrash, { id: 13, name: "sheet" }] },
+      found: ["exposed", "deleted document sheet to robin"],
+    },
+    {
+      what: "a deleted document that is missing",
+      person: { documentTrash: [] },
+      found: ["withheld", "deleted document note to robin"],
+    },
+    {
+      what: "a deleted multipart set of another collection",
+      person: { setTrash: [...ROBIN.setTrash, { id: 15, name: "old vice" }] },
+      found: ["exposed", "deleted multipart set old vice to robin"],
+    },
+    {
       what: "a hidden thing that answers to its address",
       person: { reached: ["Model anvil"] },
       found: ["exposed", "Model anvil to robin"],
@@ -194,6 +272,11 @@ describe("access through the public API", () => {
     const discrepancies = compareAccess(installation(person));
     expect(discrepancies.map(({ kind, subject }) => [kind, subject])).toEqual([found]);
   });
+});
+
+it("says nothing of a document that is listed to somebody who may see its Model", () => {
+  const documents = [...ROBIN.documents, { id: 8, name: "manual", role: "edit" as const }];
+  expect(compareAccess(installation({ documents }))).toEqual([]);
 });
 
 describe("rights", () => {

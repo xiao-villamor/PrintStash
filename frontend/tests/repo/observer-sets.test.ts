@@ -56,7 +56,10 @@ const ROBIN: StoredPerson = {
   collections: [{ id: 1, name: "Parts", role: "view" }],
   trashedCollections: [],
   documents: [],
+  documentTrash: [],
   sets: [{ id: 7, name: "lamp", role: "view", starred: false }],
+  setTrash: [],
+  closedSets: [],
   views: [],
   reached: [],
 };
@@ -223,6 +226,30 @@ describe("the store", () => {
       world: after({ do: "trash-set", set: "lamp" }),
       changes: { sets: [shelf] },
       found: ["missing: multipart set lamp"],
+    },
+    {
+      what: "loses one in Trash whose name another has",
+      world: known(installation({ setTrash: [{ id: 9, name: "lamp", collection: "Parts" }] })),
+      changes: {},
+      found: ["missing: multipart set lamp"],
+    },
+    {
+      what: "has one in the Library and in Trash",
+      world: known(),
+      changes: { setTrash: [{ id: 7, name: "lamp", collection: "Parts" }] },
+      found: ["unexpected: multipart set lamp"],
+    },
+    {
+      what: "forgets where one in Trash was",
+      world: after({ do: "trash-set", set: "lamp" }),
+      changes: { sets: [shelf], setTrash: [{ id: 7, name: "lamp", collection: null }] },
+      found: ["field-changed: collection of deleted multipart set lamp"],
+    },
+    {
+      what: "puts another in its place",
+      world: known(),
+      changes: { sets: [lamp({ id: 9 }), shelf] },
+      found: ["missing: multipart set lamp", "unexpected: multipart set lamp"],
     },
     {
       what: "keeps one that was deleted for good",

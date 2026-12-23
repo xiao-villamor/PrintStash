@@ -1,5 +1,6 @@
 import { printerCommands } from "../harness/installation.ts";
-import { reach, sha256 } from "./api.ts";
+import { sha256 } from "./api.ts";
+import { reach } from "./session.ts";
 import type { Printed } from "./judge.ts";
 
 /**

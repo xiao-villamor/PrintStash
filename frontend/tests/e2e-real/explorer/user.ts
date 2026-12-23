@@ -1,7 +1,7 @@
 import type { BrowserContext, Page, Route } from "@playwright/test";
 import { setTimeout as pause } from "node:timers/promises";
 import type { Installation } from "../harness/installation.ts";
-import type { Member } from "../observer/api.ts";
+import type { Member } from "../observer/session.ts";
 import type { Press, Seat, Trouble } from "./act.ts";
 import { button, overlay } from "./controls.ts";
 import { actOf, DOMAINS, type Bare, type Step } from "./domains.ts";

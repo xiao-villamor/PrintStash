@@ -4,7 +4,7 @@
  */
 import { afterEach, describe, expect, it } from "vitest";
 import type { Unended } from "../e2e-real/observer/browser";
-import { ErrorAnswered, ReadFailed, Unreachable } from "../e2e-real/observer/api";
+import { ErrorAnswered, ReadFailed, Unreachable } from "../e2e-real/observer/session";
 import {
   adopt,
   compareStored,
@@ -186,6 +186,10 @@ const kim: StoredPerson = {
   collections: [],
   trashedCollections: [],
   documents: [],
+  documentTrash: [],
+  sets: [],
+  setTrash: [],
+  closedSets: [],
   views: [],
   reached: [],
 };
