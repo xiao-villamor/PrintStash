@@ -3491,6 +3491,24 @@ describe("PrinterDetailPage state lifetimes", () => {
     expect(commands(app)).toEqual([]);
   });
 
+  it("sends no emergency stop once the user may not control the printer", async () => {
+    const user = userEvent.setup();
+    const app = renderPrinter();
+    await pushSnapshot(READY);
+    await user.click(screen.getByRole("button", { name: "Emergency stop" }));
+    const dialog = await screen.findByRole("dialog", { name: "Emergency stop printer?" });
+    await act(async () =>
+      queryClient.setQueryData(["printers", 4], (printer: PrinterRead | undefined) =>
+        printer ? { ...printer, access: printerAccess({ can_control: false }) } : printer,
+      ),
+    );
+
+    await user.click(within(dialog).getByRole("button", { name: "Emergency stop" }));
+
+    await waitFor(() => expect(dialog).not.toBeInTheDocument());
+    expect(commands(app)).toEqual([]);
+  });
+
   it("disables print controls once the printer has gone offline", async () => {
     renderPrinter({ printer: aPrinter({ id: 4, name: "Voron" }) });
     await pushSnapshot(PRINTING);
@@ -3648,8 +3666,15 @@ describe("PrinterDetailPage state lifetimes", () => {
     it("opens the status tab for a cameras bookmark without an enabled camera", async () => {
       renderPrinter({
         at: "/?tab=cameras",
-        routes: { "GET /api/v1/printers/4/cameras": json(cameras({ cameras: [] })) },
+        routes: {
+          "GET /api/v1/printers/4/cameras": json(
+            cameras({
+              cameras: cameras().cameras.map((camera) => ({ ...camera, enabled: false })),
+            }),
+          ),
+        },
       });
+      await waitFor(() => expect(queryClient.isFetching()).toBe(0));
       expect(await screen.findByRole("tab", { name: "Status" })).toHaveAttribute(
         "aria-selected",
         "true",
@@ -3661,10 +3686,11 @@ describe("PrinterDetailPage state lifetimes", () => {
       renderPrinter({
         routes: { ...withoutPrinter, "GET /api/v1/printers/4/cameras": json(cameras()) },
       });
-      expect(await screen.findByRole("heading", { name: "Voron" })).toBeVisible();
       await waitFor(() =>
         expect(screen.queryByRole("tab", { name: "Status" })).not.toBeInTheDocument(),
       );
+      expect(screen.getByRole("heading", { name: "Voron" })).toBeVisible();
+      expect(screen.getByText("Bed camera")).toBeVisible();
       expect(screen.queryByRole("tab", { name: "Camera settings" })).not.toBeInTheDocument();
     });
 
