@@ -39,7 +39,8 @@ rows "Backup" and "Trash".
 | `facts` → `restored file` | `expected` and `found` are equal |
 
 `problems` has some requests with status 401, all `recovered`: the page asked for them
-between the end of its session and the sign-in.
+between the end of its session and the sign-in. The restored `backups.create` Job is
+`cancelled`, because the archive was made while it ran.
 
 ## Not healthy
 
@@ -50,9 +51,6 @@ between the end of its session and the sign-in.
 | The Model is back but its file is missing or different | [restore_blobs.py](../../../../backend/app/modules/backups/backup/restore_blobs.py) |
 | `later-…` is still there | [snapshot.py](../../../../backend/app/modules/backups/backup/snapshot.py): the database was not replaced |
 | Nobody can sign in afterwards | [restored_access.py](../../../../backend/app/modules/identity/restored_access.py) |
-
-A move to a second installation is another promise, with
-[its own tests](../../../../frontend/tests/e2e-real/installations/restore.spec.ts).
 
 ## Prove
 

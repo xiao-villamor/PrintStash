@@ -61,6 +61,7 @@ from app.db.url import normalize_database_url
 from app.modules.identity.auth import invalidate_user_sessions
 from app.modules.printing import (
     fleet,
+    fleet_summary,
     print_spools,
     reservation_review,
     spoolman,
@@ -162,7 +163,7 @@ class TestCreateBatch:
             operator,
         )
 
-        summary = FleetSummary(**fleet.fleet_summary(db_session))
+        summary = FleetSummary(**fleet_summary.fleet_summary(db_session))
 
         # The spread is only visible to the operator through this view, so a
         # batch that queued correctly and reported nothing is still broken.

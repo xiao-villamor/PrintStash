@@ -97,6 +97,7 @@
 - **Preview G-code** no longer shows an old toolpath when you switch Revisions and quickly return. A change to processing settings also cancels pending work before the viewer reloads.
 - Restoring a backup no longer starts prints that may already have finished. Queued jobs come back on hold until an operator chooses **Release**, and an upload the backup caught halfway asks for its outcome. [The restored print queue](docs/disaster-recovery.md#the-restored-print-queue-is-held)
 - If PrintStash stops during a restore, or the disk fills up, you can now repeat the restore of the same backup once it runs again or has room. If a full disk stopped it before its first file, another backup works too. Previously the installation could stay in restore maintenance and refuse every retry. A recovery record with damaged contents still needs manual attention. [Restore from a backup](docs/disaster-recovery.md#restore-from-a-backup)
+- **Installations from source.** With an older SQLite, such as 3.45 or 3.46, a new installation no longer risks a **Home** page that reads every failed print. The order in which the database indexes were created decided it, and that order is now always the same. The Docker images were not affected.
 - PrintStash now removes the temporary copy of the library that an interrupted restore left in the backup folder when it starts again.
 - Retrying an interrupted restore now removes the partial file the first attempt left in the library folder.
 - The audit log now records a restore as complete when only its recovery record was left to remove.

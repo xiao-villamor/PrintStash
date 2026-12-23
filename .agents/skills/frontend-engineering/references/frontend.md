@@ -114,10 +114,8 @@ check both configurations against the installed Oxlint.
 - [ ] Semantic tokens only: `bg-primary` + `text-primary-foreground` pairs,
       `ring-ring`, named radius/type/z scales. No `[var(--…)]`, no
       `text-white` on primary, no `rounded-[6px]`, no `z-[60]`.
-- [ ] Motion: use the named curves in `DESIGN.md` (`ease-out`, `ease-in-out`, `ease-settle`) + `duration-press|fast|slow`.
-      The zero-counts are load-bearing: no `transition-all`, no `ease-in`, no
-      raw durations/cubic-beziers, nothing over 300ms, route navigation never
-      animates. `duration-200` is a finding — it's `duration-fast`.
+- [ ] Motion follows [DESIGN.md](../../../../DESIGN.md) and AGENTS.md hard rule 6.
+      `duration-200` is a finding — it's `duration-fast`.
 - [ ] New value needed? Add it as a token in `globals.css` +
       `tailwind.config.cjs`, never as a one-off.
 - [ ] Check light and dark themes with the semantic tokens in `DESIGN.md`;
@@ -181,18 +179,9 @@ When implementing a supplied prototype or correcting a visual mismatch:
 
 ## Validate
 
-```bash
-cd frontend
-pnpm lint          # oxlint (+ vendored anti-slop plugin) — report the exact count from the run
-pnpm format:check  # oxfmt — formatting is a CI gate; `pnpm format` writes
-pnpm typecheck     # tsc --noEmit, root + both workspace packages
-pnpm exec vitest run <affected-test-paths>  # logic in the changed component or flow
-```
-
-Choose affected files and browser specs with [running tests](../../run-tests/references/running-tests.md).
-
-Writing or changing tests (vitest or Playwright): [test design](../../create-tests/references/testing.md)
-and its [frontend](../../create-tests/references/tests/frontend.md) / [Playwright](../../create-tests/references/tests/playwright.md) references.
+Run the [frontend lanes](../../run-tests/SKILL.md#run-the-selected-lanes) on the
+affected files. For new or changed tests, use
+[create-tests](../../create-tests/SKILL.md).
 
 The frontend lints with **oxlint**, formats with **oxfmt**, and typechecks with the
 **TypeScript 7 native compiler**. There is no ESLint and no prettier — do not
@@ -208,9 +197,3 @@ comment must state the specific checked invariant for that one site.
 
 To see edits live: `:3000` is the prebuilt Docker image (no HMR) — run
 `pnpm dev` on a spare port instead.
-
-## Design history
-
-The motion/token system was built through `docs/plans/001–007` (motion
-foundation → state-transition polish). Consult those only when questioning why
-a rule exists; `DESIGN.md` is the current binding summary.

@@ -40,8 +40,8 @@ one pass cannot cover a large or complex contract in full.
 The extent of a change is everyone who relies on what changed, including
 code outside the diff that shares its assumption, row, event, or file.
 Name the one fact its safety depends on, such as "the row count says
-whether the write was saved". Prove that fact by running the real code as
-an affected caller would. A fact you have only read is unproven.
+whether the write was saved", and prove it by running the real code as an
+affected caller would.
 
 ## 3. Verify the findings
 

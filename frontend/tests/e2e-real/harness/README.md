@@ -58,7 +58,7 @@ starts them again at the same addresses. Without `services` both act on all thre
 `emulator` to switch the printer off. `restart(home)` stops and resumes the backend.
 A resumed backend is a new process that first runs `python -m app.db.migrate`, as every start
 of the container does. If that fails it does not serve, and the error shows why. `start` and
-`reset` do not repeat it, because their database is a copy of one that step has just made. A
+`reset` do not repeat it, because their database is a copy of a migrated one. A
 restart requested through the API only replaces the server, without a migration.
 `printerCommands(home)` reads what the printer received, even while the backend is stopped.
 
@@ -112,9 +112,7 @@ Close browser contexts before a reset. Their cookies and open pages belong to th
 previous run, and the server rejects that session. Read `diagnose` first too, because a reset empties the logs.
 
 The migrated database and web bundle are built once per content of their sources under
-`../.harness/`, read-only. A cancelled build can leave its directory there, and the next
-build removes it. A new migration head is a new template. Delete the directory
-to reclaim space while no installation runs.
+`../.harness/`, read-only. Delete the directory to reclaim space while no installation runs.
 
 `pnpm test:e2e:harness` tests the harness itself. A pull request runs it when it changes
 what the harness is made of. One test signs in through Chromium. Add `--grep-invert "browser session"` to run without a browser.

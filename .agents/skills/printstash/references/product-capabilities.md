@@ -48,3 +48,31 @@ An assistant can compose these tools to find a design, compare known-good revisi
 | Install and control access | Local-first SQLite and filesystem deployment, optional PostgreSQL and remote storage, full/lite images, first-run setup, storage checks, sample collection, password or configured OIDC sign-in, API keys, roles, collection and printer permissions, session revocation and audit records. | [Deployment](../../../../docs/deployment.md) · [Setup](../../../../backend/app/api/v1/setup.py) · [Auth](../../../../backend/app/api/v1/auth.py) · [Admin](../../../../backend/app/api/v1/admin.py) · [Vault config](../../../../backend/app/api/v1/config.py) |
 | Manage storage and recovery | Configure and probe storage connections, inspect capacity, logical usage, failure domains and cleanup opportunities, migrate managed storage through preflight and cutover, manage artifact cache, create and replicate backups, adopt, verify and restore archives. Quick/full audits support schedules, findings and scoped repairs. Database and destination capabilities govern recovery. | [Storage](../../../../backend/app/api/v1/storage.py) · [Connections](../../../../backend/app/api/v1/storage_connections.py) · [Migration](../../../../backend/app/api/v1/vault_migration.py) · [Artifact cache](../../../../backend/app/api/v1/artifact_cache.py) · [Backup](../../../../backend/app/api/v1/backup.py) · [Audits](../../../../backend/app/api/v1/maintenance.py) |
 | Operate compute and background work | Inspect health and release availability, adjust mesh worker budgets and work lanes, inspect queued activity and preview generation, retry or cancel eligible jobs and subscribe to events. Configure inference endpoints, manage model downloads and validation, estimate, activate, cancel or retry index generations. | [Health](../../../../backend/app/api/v1/health.py) · [System](../../../../backend/app/api/v1/system.py) · [Mesh workers](../../../../backend/app/api/v1/mesh_workers.py) · [Work lanes](../../../../backend/app/api/v1/work.py) · [Jobs and events](../../../../backend/app/api/v1/jobs.py) · [Inference](../../../../backend/app/api/v1/inference.py) · [Models](../../../../backend/app/api/v1/inference_models.py) |
+
+## Verify a proposed product gap
+
+For roadmap research or competitor comparisons, start with the inventory above.
+Describe the operator's task
+and the exact step the proposal would add. Check the latest published tag and
+upstream main separately when their commits differ. Issue counts, open PRs and
+omissions from an overview are leads. Trace each shortlisted task from its
+user-facing entry point to the owning operation and a test of the outcome.
+
+- For assistant control, follow the registered [workspace
+  tools](../../../../backend/app/bootstrap/mcp.py) and [printer
+  tools](../../../../backend/app/bootstrap/mcp_printers.py) to their routes. Check
+  tool composition, grants and provider limits against the [MCP protocol
+  tests](../../../../backend/tests/e2e/test_remote_mcp.py).
+- For manufacturing, distinguish defining a [multipart
+  model](../../../../docs/multipart-builds.md) from running a [physical
+  build](../../../../backend/app/api/v1/multipart_builds.py). For Statistics,
+  inspect the tool's returned fields and the [analytics
+  routes](../../../../backend/app/api/v1/analytics.py) for the requested decision.
+- For a performance proposal, identify the operator's workload, cold or cached
+  state, time to first useful result and time to completion. Record a bounded
+  observation as partial when the run stops early.
+
+Report what the operator can already accomplish, through which interface, and
+the smallest remaining step. Cite the checked revision and evidence. Mark an
+unverified capability as unknown. Keep measurements and exploratory rankings
+in the private work record.

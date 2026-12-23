@@ -34,13 +34,6 @@ selection across a refresh. Leave product decisions about when a draft
 resets to human review.
 
 Automate a recurring mechanical error only when the check can isolate it
-and recommend a fix that passes the same check. Run the Vitest command in
+and recommend a fix that passes the same check.
 [Checking derived state](../../frontend-engineering/references/frontend.md#checking-derived-state)
-to compare the [Oxlint fixtures](../../../../frontend/tests/repo/no-effect-derived-state.test.ts).
-Check the diagnostic ID. In `compilerSkipped`, only
-[`anti-slop(no-effect-derived-state)`](../../../../frontend/tools/oxlint/anti-slop/rules/no-effect-derived-state.ts)
-rejects the direct copy. The `renderTotal` fixture passes by calculating
-the count during render. For `guardedCopy`, the local rule warns in
-`pnpm lint:effects` and React's `react(set-state-in-effect)` rejects the
-effect in `pnpm lint`. The [PR gate](../../../../.github/workflows/ci.yml)
-requires both the frontend lint job and the Vitest shards.
+is an example, with its fixtures and commands.

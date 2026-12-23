@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections import Counter, defaultdict
+from collections import Counter
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from time import monotonic
@@ -38,18 +38,10 @@ from app.modules.analytics.print_facts import (
 )
 from app.modules.analytics.reads import projected_dashboard_prints
 from app.schemas.models import (
-    CollectionStatRead,
-    FilamentStatRead,
     LibraryCountsRead,
-    ModelStatRead,
-    PrintDataCoverageRead,
-    PrinterFailuresRead,
-    PrinterFilamentStatRead,
-    PrinterStatRead,
     PrintOutcomesRead,
     PrintStatisticsRead,
     StorageUsageRead,
-    TimeBucketRead,
     VaultStatsRead,
 )
 from app.schemas.print_history_statistics import (
@@ -62,6 +54,7 @@ from app.schemas.print_history_statistics import (
     PrintHistoryTotals,
 )
 
+from . import print_panels
 from .access import accessible_live_model_ids_stmt
 
 # ---------------------------------------------------------------------------
@@ -234,288 +227,36 @@ def print_statistics(session: Session, window: StatsWindow) -> PrintStatisticsRe
     that print's historical cost.
     """
     start_at, end_at = window.start_at, window.end_at
-    rows = projected_dashboard_prints(session, start_at, end_at)
-    if rows is None:
-        rows = _transactional_print_rows(session, start_at, end_at)
-
-    terminal_counts: Counter[PrintJobState] = Counter()
-    printer_outcomes: defaultdict[
-        tuple[int | None, str | None], Counter[PrintJobState]
-    ] = defaultdict(Counter)
-    recorded_time = slicer_time = recorded_filament = slicer_filament = known_cost = 0
-
-    total_cost = 0.0
-    has_cost = False
-    total_filament_g = 0.0
-    has_filament = False
-    total_duration_s = 0
-    grams_samples = 0
-    grams_sum = 0.0
-
-    bucket_monthly = start_at is None or end_at - start_at > timedelta(days=90)
-
-    collection_acc: dict[Optional[int], dict] = {}
-    filament_acc: dict[tuple, dict] = {}
-    printer_filament_acc: dict[tuple, dict] = {}
-    model_acc: dict[int, dict] = {}
-    printer_acc: dict[Optional[int], dict] = {}
-    time_acc: dict[str, dict] = {}
-
-    for (
-        state,
-        cost,
-        grams,
-        measured_grams,
-        duration,
-        occurred_at,
-        cid,
-        model_id,
-        model_name,
-        cname,
-        cpath,
-        printer_id,
-        registered_printer_name,
-        printer_name,
-        mtype,
-        mbrand,
-        estimated_time_s,
-    ) in rows:
-        terminal_counts[state] += 1
-        printer_outcomes[printer_id, printer_name][state] += 1
-        if state is not PrintJobState.COMPLETED:
-            continue
-        if duration is not None:
-            recorded_time += 1
-        elif estimated_time_s is not None:
-            slicer_time += 1
-            duration = estimated_time_s
-        if measured_grams is not None:
-            recorded_filament += 1
-        elif grams is not None:
-            slicer_filament += 1
-        if cost is not None:
-            known_cost += 1
-            total_cost += cost
-            has_cost = True
-        if grams is not None:
-            total_filament_g += grams
-            has_filament = True
-            grams_sum += grams
-            grams_samples += 1
-        if duration is not None:
-            total_duration_s += duration
-
-        # Top collections (Uncategorized bucket when the model has no collection).
-        c = collection_acc.setdefault(
-            cid,
-            {
-                "name": cname if cid is not None else "Uncategorized",
-                "path": cpath if cid is not None else None,
-                "print_count": 0,
-                "total_cost": 0.0,
-                "has_cost": False,
-            },
-        )
-        c["print_count"] += 1
-        if cost is not None:
-            c["total_cost"] += cost
-            c["has_cost"] = True
-
-        if model_name is not None:
-            model_stat = model_acc.setdefault(
-                model_id,
-                {"name": model_name, "print_count": 0, "total_g": 0.0, "has_g": False},
-            )
-            model_stat["print_count"] += 1
-            if grams is not None:
-                model_stat["total_g"] += grams
-                model_stat["has_g"] = True
-
-        printer_stat = printer_acc.setdefault(
-            printer_id,
-            {
-                "name": registered_printer_name or "Unassigned / manual",
-                "print_count": 0,
-                "print_time_s": 0,
-            },
-        )
-        printer_stat["print_count"] += 1
-        if duration is not None:
-            printer_stat["print_time_s"] += duration
-
-        # Top filaments grouped by (material_type, material_brand).
-        f = filament_acc.setdefault(
-            (mtype, mbrand),
-            {
-                "material_type": mtype,
-                "material_brand": mbrand,
-                "print_count": 0,
-                "total_g": 0.0,
-                "has_g": False,
-                "total_cost": 0.0,
-                "has_cost": False,
-            },
-        )
-        f["print_count"] += 1
-        if grams is not None:
-            f["total_g"] += grams
-            f["has_g"] = True
-        if cost is not None:
-            f["total_cost"] += cost
-            f["has_cost"] = True
-
-        if grams is not None:
-            usage = printer_filament_acc.setdefault(
-                (printer_id, printer_name, mtype, mbrand),
-                {
-                    "total_g": 0.0,
-                    "print_count": 0,
-                },
-            )
-            usage["total_g"] += grams
-            usage["print_count"] += 1
-
-        # Cost-over-time buckets keyed by day (≤90d) or month (longer/all).
-        when = ensure_utc(occurred_at)
-        key = when.strftime("%Y-%m") if bucket_monthly else when.strftime("%Y-%m-%d")
-        b = time_acc.setdefault(
-            key,
-            {
-                "cost": 0.0,
-                "has_cost": False,
-                "filament_g": 0.0,
-                "has_g": False,
-                "print_count": 0,
-            },
-        )
-        b["print_count"] += 1
-        if cost is not None:
-            b["cost"] += cost
-            b["has_cost"] = True
-        if grams is not None:
-            b["filament_g"] += grams
-            b["has_g"] = True
-
-    top_collections = [
-        CollectionStatRead(
-            collection_id=cid,
-            name=v["name"],
-            path=v["path"],
-            print_count=v["print_count"],
-            total_cost=round(v["total_cost"], 4) if v["has_cost"] else None,
-        )
-        for cid, v in sorted(
-            collection_acc.items(), key=lambda kv: kv[1]["print_count"], reverse=True
-        )
-    ][:10]
-
-    top_filaments = [
-        FilamentStatRead(
-            material_type=v["material_type"],
-            material_brand=v["material_brand"],
-            print_count=v["print_count"],
-            total_g=round(v["total_g"], 2) if v["has_g"] else None,
-            total_cost=round(v["total_cost"], 4) if v["has_cost"] else None,
-        )
-        for v in sorted(
-            filament_acc.values(), key=lambda x: x["print_count"], reverse=True
-        )
-    ][:10]
-
-    top_models = [
-        ModelStatRead(
-            model_id=model_id,
-            name=v["name"],
-            print_count=v["print_count"],
-            total_g=round(v["total_g"], 2) if v["has_g"] else None,
-        )
-        for model_id, v in sorted(
-            model_acc.items(), key=lambda kv: kv[1]["print_count"], reverse=True
-        )
-    ][:10]
-
-    top_printers = [
-        PrinterStatRead(
-            printer_id=printer_id,
-            name=v["name"],
-            print_count=v["print_count"],
-            print_time_s=v["print_time_s"],
-        )
-        for printer_id, v in sorted(
-            printer_acc.items(), key=lambda kv: kv[1]["print_time_s"], reverse=True
-        )
-    ][:10]
-
-    cost_over_time = [
-        TimeBucketRead(
-            bucket=key,
-            cost=round(v["cost"], 4) if v["has_cost"] else None,
-            filament_g=round(v["filament_g"], 2) if v["has_g"] else None,
-            print_count=v["print_count"],
-        )
-        for key, v in sorted(time_acc.items())
-    ]
-
-    printer_failures = sorted(
-        (
-            PrinterFailuresRead(
-                printer_id=printer_id,
-                name=name,
-                failed=counts[PrintJobState.FAILED],
-                completed=counts[PrintJobState.COMPLETED],
-            )
-            for (printer_id, name), counts in printer_outcomes.items()
-            if counts[PrintJobState.FAILED]
-        ),
-        key=lambda item: (
-            -item.failed,
-            item.printer_id if item.printer_id is not None else 0,
-            item.name is None,
-            item.name,
-        ),
-    )[:10]
-
+    terminal = projected_dashboard_prints(session, start_at, end_at)
+    if terminal is None:
+        terminal = _transactional_print_rows(session, start_at, end_at)
+    outcomes = Counter(item.state for item in terminal)
+    completed = [item for item in terminal if item.state is PrintJobState.COMPLETED]
+    totals = print_panels.tally_prints(completed)
     return PrintStatisticsRead(
         period=window.period,
         start_at=start_at,
         end_at=end_at,
-        total_prints=terminal_counts[PrintJobState.COMPLETED],
-        total_cost=round(total_cost, 4) if has_cost else None,
-        total_filament_g=round(total_filament_g, 2) if has_filament else None,
-        avg_filament_g=(round(grams_sum / grams_samples, 2) if grams_samples else None),
-        total_print_time_s=total_duration_s,
-        top_collections=top_collections,
-        top_filaments=top_filaments,
-        top_models=top_models,
-        top_printers=top_printers,
-        cost_over_time=cost_over_time,
+        total_prints=totals.print_count,
+        total_cost=totals.cost,
+        total_filament_g=totals.filament_g,
+        avg_filament_g=totals.avg_filament_g,
+        total_print_time_s=totals.print_time_s,
+        top_collections=print_panels.top_collections(completed),
+        top_filaments=print_panels.top_filaments(completed),
+        top_models=print_panels.top_models(completed),
+        top_printers=print_panels.top_printers(completed),
+        cost_over_time=print_panels.cost_over_time(
+            completed,
+            monthly=start_at is None or end_at - start_at > timedelta(days=90),
+        ),
         outcomes=PrintOutcomesRead(
-            failed=terminal_counts[PrintJobState.FAILED],
-            cancelled=terminal_counts[PrintJobState.CANCELLED],
+            failed=outcomes[PrintJobState.FAILED],
+            cancelled=outcomes[PrintJobState.CANCELLED],
         ),
-        printer_failures=printer_failures,
-        printer_filaments=[
-            PrinterFilamentStatRead(
-                printer_id=printer_id,
-                printer_name=printer_name,
-                material_type=material,
-                material_brand=brand,
-                print_count=usage["print_count"],
-                total_g=round(usage["total_g"], 2),
-            )
-            for (printer_id, printer_name, material, brand), usage in sorted(
-                printer_filament_acc.items(),
-                key=lambda pair: pair[1]["total_g"],
-                reverse=True,
-            )[:10]
-        ],
-        data_coverage=PrintDataCoverageRead(
-            recorded_time=recorded_time,
-            slicer_time=slicer_time,
-            recorded_filament=recorded_filament,
-            slicer_filament=slicer_filament,
-            known_cost=known_cost,
-        ),
+        printer_failures=print_panels.printer_failures(terminal),
+        printer_filaments=print_panels.printer_filaments(completed),
+        data_coverage=print_panels.data_coverage(completed),
     )
 
 

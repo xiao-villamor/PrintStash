@@ -17,17 +17,9 @@ chore/dependency-refresh
 
 Use the conventional type that matches the change (`feat`, `fix`, `perf`,
 `refactor`, `docs`, `test`, `chore`, or `ci`), followed by an issue number when
-one exists and a short kebab-case slug. Never prefix a branch with `codex/`.
-Merge every branch through its own PR;
-do not aggregate unrelated work on a version-number branch.
-
-**One session, one branch.** Pick the branch at the start of a session and put
-every change there. Do not create a second branch, a fallback name, or a new
-branch that carries earlier changes forward unless the user explicitly asks
-or a named plan explicitly calls for a separate branch. A restarted or
-replacement agent (including a delegate) continues on the same branch, after
-checking what the previous agent already committed or pushed. If the intended
-branch name is already taken, stop and ask instead of choosing another.
+one exists and a short kebab-case slug. Merge every branch through its own PR.
+AGENTS.md hard rules 3 and 4 hold the
+rules for one branch per session and one PR per task.
 
 A release is assembled from completed PRs already merged to `main`. If branch
 protection requires a PR for the final version/changelog edits, use a
@@ -42,7 +34,7 @@ examples from history:
 
 ```
 fix(printers): dedupe print-job history import case-insensitively
-feat(auth): rate-limit login and refresh (P3-02)
+feat(auth): rate-limit login and refresh
 perf(rbac): resolve accessible collections in one query
 test(storage): SeaweedFS integration fixture; fix S3 bucket auto-create
 refactor(ui): migrate connect/config cards to shadcn semantic tokens
@@ -51,16 +43,11 @@ chore(release): bump to 0.8.5
 ci: pin QEMU binfmt image to fix arm64 build hangs
 ```
 
-Backlog IDs from `reports/05-master-triage-backlog.md` (e.g. `(P3-02)`) go in
-parentheses at the end when the commit closes one.
-
-Commit as the repo's configured identity (`git config user.email`) — never an
-address from session context; GitHub attributes by verified email.
+The author is the repository's configured identity (AGENTS.md hard rule 0).
 
 ## Pull requests
 
-- Group all changes for one requested task or audit in a single PR unless the user explicitly asks to split them; organize the description so the whole result is reviewable
-  (`CONTRIBUTING.md`).
+- Organize the description so the whole result is reviewable.
 - Fill `.github/PULL_REQUEST_TEMPLATE.md`: Summary bullets, the three Testing
   checkboxes (check them truthfully), and Notes for any schema, API, storage,
   or printer-provider behavior change.
