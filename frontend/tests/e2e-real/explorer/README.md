@@ -120,20 +120,29 @@ how a browser performs it, what it asks of the product and how it ends. [act.ts]
 what a domain and an act are. [library](library/domain.ts) is the Library, the page of a Model
 and Trash. [browsing.ts](browsing.ts) has the acts about the browser itself, such as another tab.
 To add a domain, write it in a folder of its own and name its steps, its pages and itself in
-[domains.ts](domains.ts). No file of another domain changes.
+[domains.ts](domains.ts), and take what it covers out of [elsewhere.ts](elsewhere.ts). It fills its
+own part of each start state, so no file of another domain changes for that.
+
+A new start state is for all of them, because a journey about one part needs things of another,
+such as a Model to print. It is named in `StartState` ([act.ts](act.ts)), `STARTS`
+([colleague.ts](colleague.ts)) and `ROUND` ([command.ts](command.ts)), and each domain says what it
+holds then, as [library/stock.ts](library/stock.ts) does. The types ask for that.
 
 ### What a user can do, and what is tried
 
 [library/inventory.ts](library/inventory.ts) names every function of `src/lib/api` that changes
-the Library, and says which acts do it or why none does. `tests/repo/explorer-inventory.test.ts`
-reads the web application and fails when it gains a function that sends a change and is not in the
-table, when the function of an entry has gone, or when an act that changes the Library is in no
-entry. Whoever adds such a function therefore decides whether the explorer does it. The table also lists what is not one
+the Library, and says which acts do it or why none does. [elsewhere.ts](elsewhere.ts) names those
+of the other parts, and what sends a change from outside `src/lib/api`.
+`tests/repo/explorer-inventory.test.ts` reads all of `src` by its syntax ([writes.ts](writes.ts)).
+It fails when something sends a change and is not named, when what is named has gone, or when an
+act that changes the Library is in no entry. Whoever adds such a function therefore decides whether
+the explorer does it. The table also lists what is not one
 call, such as acting on several things at once or taking something back.
 
 An act on several things is one intent with a part for each, and all of them must be saved. After a
 lost answer any of the parts may have been. Undo is offered for a few seconds only, so the acts
-`undo-move`, `undo-tag` and `undo-delete` do something and take it back in one step.
+`undo-move`, `undo-tag` and `undo-delete` do something and take it back in one step. The product
+takes back a tag or a deletion Model by Model, so each of them is a part.
 
 [offers.ts](offers.ts) puts the offers of all domains together. [user.ts](user.ts) is the person
 at the browser, who puts away what the last step left open and meets the trouble around a step:
@@ -214,9 +223,9 @@ Paths, addresses, credentials and emails are replaced before the journey is repe
 confirmed is what is kept.
 
 Exploring goes on after an open case. It recognises one by the failure that the case was kept
-for, with the [rule above](#reduce-a-failure), and only if what went wrong around the steps of the
-shortest journey, such as a lost answer, went wrong here too. What the case was kept with is only accepted
-beside that failure. The page is then loaded again. If the case is still there, the journey ends
+for, with the [rule above](#reduce-a-failure), and only if what led to it in the shortest journey happened here
+too, in the same order: the changes before its last step, and what went wrong around any of them,
+such as a lost answer. What the case was kept with is only accepted beside that failure. The page is then loaded again. If the case is still there, the journey ends
 and the next one begins. A replay, a reduction and `--corpus` do not go on after open cases.
 
 `--corpus` repeats all of them without the generator or its seed. It exits with 0 if every case

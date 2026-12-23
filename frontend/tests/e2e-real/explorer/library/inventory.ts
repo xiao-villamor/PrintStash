@@ -19,7 +19,7 @@ const DOCUMENTS = left("the observer does not hold documents yet");
 const ACCESS = left("needs a user with fewer rights than the administrator");
 const HISTORY = left("the observer does not hold the print history of a Model yet");
 const BUCKET = left("only an installation with S3 storage asks for it");
-const SIMILAR = left("the harness has no search model, without which nothing is similar");
+const SIMILAR = left("the observer does not hold which Models are similar yet");
 const PROVENANCE = left("only a Model that was imported from a site has one");
 const UNUSED: Entry = { unused: "no screen calls it" };
 
@@ -27,8 +27,8 @@ const UNUSED: Entry = { unused: "no screen calls it" };
  * Every function of `src/lib/api` that sends a change of the Library, by its module.
  *
  * `tests/repo/explorer-inventory.test.ts` fails when the web application gains one that is not
- * here, so whoever adds it decides whether the explorer does it. A module of another part of the
- * product is in `ELSEWHERE`.
+ * here, so whoever adds it decides whether the explorer does it. What changes another part of the
+ * product is in [elsewhere.ts](../elsewhere.ts).
  */
 export const WRITES = {
   "artifact-uploads": {
@@ -53,7 +53,7 @@ export const WRITES = {
   models: {
     starModel: by("favorite"),
     unstarModel: by("favorite"),
-    updateModel: by("rename", "describe", "move", "link-source", "edit-details"),
+    updateModel: by("rename", "describe", "move", "link-source", "edit-details", "undo-tag"),
     deleteModel: by("delete"),
     batchMoveModels: by("move-several", "undo-move"),
     batchTagModels: by("tag", "untag", "tag-several", "undo-tag"),
@@ -138,53 +138,11 @@ export const WRITES = {
   },
 } satisfies Record<string, Record<string, Entry>>;
 
-/** The modules of `src/lib/api` that change another part of the product, and which one. */
-export const ELSEWHERE = {
-  analytics: "statistics",
-  "artifact-cache": "settings",
-  "attempt-receipts": "costs",
-  auth: "accounts",
-  backup: "backups",
-  config: "settings",
-  "cost-lots": "costs",
-  dashboards: "statistics",
-  "energy-alerts": "energy",
-  "energy-tariffs": "energy",
-  energy: "energy",
-  "expense-catalog": "costs",
-  filaments: "materials",
-  fleet: "printers",
-  gc: "storage",
-  home: "home page",
-  inbox: "pending imports",
-  insights: "statistics",
-  jobs: "background work",
-  libraries: "library sources",
-  maintenance: "storage",
-  "mesh-workers": "settings",
-  "multipart-builds": "builds",
-  notifications: "settings",
-  "printer-cameras": "printers",
-  "printer-config-files": "printers",
-  "printer-profiles": "profiles",
-  printers: "printers",
-  "production-costing": "costs",
-  "provider-connections": "pending imports",
-  search: "search settings",
-  shipments: "materials",
-  "spool-reservations": "materials",
-  spoolman: "materials",
-  "storage-connections": "storage",
-  "storage-inventory": "storage",
-  system: "settings",
-  "vault-migration": "storage",
-  work: "background work",
-} satisfies Record<string, string>;
-
 /** What a user can do in the Library that is not one call, and that journeys are made of. */
 export const HABITS = {
   "act on several Models at once": by("move-several", "tag-several", "delete-several"),
   "act on Models and folders at once": by("move-several", "delete-several"),
+  "rename several folders at once": left("each is renamed by the call that renames one alone"),
   "act on several things in Trash at once": by("restore-several", "purge-several"),
   "take back what was just done": by("undo-move", "undo-tag", "undo-delete"),
   "take back a deletion later": by("restore", "restore-several", "restore-collection"),
@@ -200,5 +158,7 @@ export const HABITS = {
   "change who uses the browser": left("the observer reads as the administrator only"),
   "drag things to a folder": left("the dialog to move sends the same calls"),
   "open a saved view": left("the observer does not know the filters of a view"),
+  "update the filters of a saved view": left("the observer does not know the filters of a view"),
+  "duplicate a saved view": left("the observer does not know the filters of a view"),
   "undo with the keyboard": left("it runs the same command as the button"),
 } satisfies Record<string, Entry>;

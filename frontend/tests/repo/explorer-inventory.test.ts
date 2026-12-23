@@ -6,109 +6,59 @@
  * reports of finding nothing say more than was tried.
  */
 import { readFileSync, readdirSync } from "node:fs";
-import { basename, join, relative, resolve } from "node:path";
-import { parseSync } from "oxc-parser";
+import { join, relative, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { ACTS } from "../e2e-real/explorer/domains";
-import { ELSEWHERE, HABITS, WRITES, type Entry } from "../e2e-real/explorer/library/inventory";
+import { APART, ELSEWHERE, type Elsewhere } from "../e2e-real/explorer/elsewhere";
+import { HABITS, WRITES, type Entry } from "../e2e-real/explorer/library/inventory";
+import { writesOf, type Sources } from "../e2e-real/explorer/writes";
 
 const ROOT = resolve(import.meta.dirname, "../../src");
-const API = join(ROOT, "lib/api");
-const SENDS = /\bsend(?:Json|Action|Form\w*)\b|\bmethod\b(?!: "GET")/;
-const SENDERS = ["request.ts", "index.ts"];
-const APART = ["components/printer-console.tsx", "features/printers/inspection.ts"];
+const API = "lib/api/";
 
-type Piece = { name: string; exported: boolean; text: string };
-
-function piecesOf(source: string): Piece[] {
-  const { program, errors } = parseSync("api.ts", source);
-  if (errors.length) throw new Error(errors[0]?.message);
-  return program.body.flatMap((node): Piece[] => {
-    const exported = node.type === "ExportNamedDeclaration";
-    const declared = exported ? node.declaration : node;
-    if (declared?.type === "FunctionDeclaration" && declared.id)
-      return [
-        { name: declared.id.name, exported, text: source.slice(declared.start, declared.end) },
-      ];
-    if (declared?.type !== "VariableDeclaration") return [];
-    return declared.declarations.flatMap(({ id, start, end }) =>
-      id.type === "Identifier" ? [{ name: id.name, exported, text: source.slice(start, end) }] : [],
-    );
-  });
-}
-
-function writesIn(source: string): string[] {
-  const pieces = piecesOf(source);
-  let sending = pieces.filter(({ text }) => SENDS.test(text));
-  for (let before = -1; before < sending.length;) {
-    before = sending.length;
-    const names = sending.map(({ name }) => name);
-    sending = pieces.filter(
-      (piece) =>
-        sending.includes(piece) ||
-        names.some((name) => new RegExp(String.raw`\b${name}\b`).test(piece.text)),
-    );
-  }
-  return sending.filter(({ exported }) => exported).map(({ name }) => name);
-}
-
-const modules = new Map(
-  readdirSync(API)
-    .filter((file) => file.endsWith(".ts") && !SENDERS.includes(file))
-    .map((file): [string, string[]] => [
-      basename(file, ".ts"),
-      writesIn(readFileSync(join(API, file), "utf8")),
-    ])
-    .filter(([, writes]) => writes.length),
+const sources: Sources = new Map(
+  readdirSync(ROOT, { recursive: true, withFileTypes: true })
+    .filter((file) => file.isFile() && /(?<!\.d)\.tsx?$/.test(file.name))
+    .map((file) => join(file.parentPath, file.name))
+    .filter((path) => !/__tests__|\/test-support\//.test(path))
+    .map((path) => [relative(ROOT, path), readFileSync(path, "utf8")]),
 );
 
-type Table = { [Module in string]: Record<string, Entry> };
-
-const unnamed = (found: Map<string, string[]>, named: Table, elsewhere: Record<string, string>) =>
-  [...found].flatMap(([module, writes]) =>
-    module in elsewhere
-      ? []
-      : writes
-          .filter((write) => !(write in (named[module] ?? {})))
-          .map((write) => `${module}.${write}`),
+const entries: [string, Entry][] = Object.entries(WRITES).flatMap(([module, writes]) =>
+  Object.entries(writes).map(([write, entry]): [string, Entry] => [`${module}: ${write}`, entry]),
+);
+const elsewhere = (table: Record<string, Elsewhere>): string[] =>
+  Object.entries(table).flatMap(([module, { writes }]) =>
+    writes.map((write) => `${module}: ${write}`),
   );
-
-const entries = (table: Table): [string, Entry][] =>
-  Object.entries(table).flatMap(([module, writes]) =>
-    Object.entries(writes).map(([write, entry]): [string, Entry] => [`${module}.${write}`, entry]),
-  );
-
-const screens = readdirSync(ROOT, { recursive: true, withFileTypes: true })
-  .filter((file) => file.isFile() && /\.tsx?$/.test(file.name))
-  .map((file) => join(file.parentPath, file.name))
-  .filter((path) => !path.startsWith(`${API}/`) && !/__tests__|\/test-support\//.test(path))
-  .map((path) => ({ path: relative(ROOT, path), source: readFileSync(path, "utf8") }));
+const listed = (found: Map<string, string[]>): string[] =>
+  [...found].flatMap(([module, writes]) => writes.map((write) => `${module}: ${write}`));
+const named = [...entries.map(([name]) => name), ...elsewhere(ELSEWHERE), ...elsewhere(APART)];
 
 describe("the inventory of the Library", () => {
+  const { api, apart } = writesOf(sources);
+  const found = [...listed(api), ...listed(apart)];
+
   it("names every write of the web application", () => {
-    expect(unnamed(modules, WRITES, ELSEWHERE)).toEqual([]);
+    expect(found.filter((write) => !named.includes(write))).toEqual([]);
   });
-  it("names nothing that is gone", () => {
-    const gone = entries(WRITES).filter(([name]) => {
-      const [module, write] = name.split(".");
-      return !modules.get(module)?.includes(write);
-    });
-    expect(gone.map(([name]) => name)).toEqual([]);
-    expect(Object.keys(ELSEWHERE).filter((module) => !modules.has(module))).toEqual([]);
+  it("names nothing that is gone or listed twice", () => {
+    expect(named.toSorted()).toEqual(found.toSorted());
   });
   it("calls a write unused only if no screen names it", () => {
-    const used = entries(WRITES).filter(
+    const screens = [...sources].filter(([path]) => !path.startsWith(API));
+    const used = entries.filter(
       ([name, entry]) =>
         "unused" in entry &&
-        screens.some(({ source }) =>
-          new RegExp(String.raw`\b${name.split(".")[1]}\b`).test(source),
+        screens.some(([, source]) =>
+          new RegExp(String.raw`\b${name.split(": ")[1]}\b`).test(source),
         ),
     );
     expect(used.map(([name]) => name)).toEqual([]);
   });
   it("gives every act that changes the Library something to cover", () => {
     const covered = new Set(
-      [...entries(WRITES).map(([, entry]) => entry), ...Object.values(HABITS)].flatMap((entry) =>
+      [...entries.map(([, entry]) => entry), ...Object.values(HABITS)].flatMap((entry) =>
         "acts" in entry ? entry.acts : [],
       ),
     );
@@ -118,36 +68,124 @@ describe("the inventory of the Library", () => {
       .filter((name) => ![...covered].some((act) => act === name));
     expect(idle).toEqual([]);
   });
-  it("looks where the web application sends its changes", () => {
-    const apart = screens
-      .filter(({ source }) => /\bsend(?:Json|Action|Form\w*)\b/.test(source))
-      .map(({ path }) => path);
-    expect(apart.toSorted()).toEqual(APART);
-  });
+});
 
-  it.each([
+describe("writesOf", () => {
+  const REQUEST = 'import { requestApi, sendAction, sendJson } from "@/lib/api/request";\n';
+  const LOANS = "lib/api/loans.ts";
+  const written = (files: Record<string, string>) => {
+    const { api, apart } = writesOf(new Map(Object.entries(files)));
+    return [...listed(api), ...listed(apart)];
+  };
+
+  it.each<{ form: string; files: Record<string, string>; writes: string[] }>([
     {
-      name: "a function",
-      source: 'export async function lend() { return sendJson("/x", "PUT"); }',
+      form: "a function",
+      files: {
+        [LOANS]: `${REQUEST}export async function lend() { return sendJson("/x", "PUT"); }`,
+      },
+      writes: ["loans: lend"],
     },
-    { name: "a constant", source: 'export const lend = () => sendAction("/x", "DELETE");' },
     {
-      name: "a request",
-      source: 'export const lend = () => requestApi("/x", { method: "POST" });',
+      form: "a constant",
+      files: { [LOANS]: `${REQUEST}export const lend = () => sendAction("/x", "DELETE");` },
+      writes: ["loans: lend"],
     },
-    { name: "a method given", source: "export const lend = (method: string) => go({ method });" },
     {
-      name: "a helper",
-      source: 'const put = () => sendJson("/x", "PUT"); export function lend() { return put(); }',
+      form: "a request with a method",
+      files: {
+        [LOANS]: `${REQUEST}export const lend = () => requestApi("/x", { method: "POST" });`,
+      },
+      writes: ["loans: lend"],
     },
-  ])("misses $name that is not named", ({ source }) => {
-    const found = new Map([["models", writesIn(source)]]);
-    expect(unnamed(found, { models: {} }, ELSEWHERE)).toEqual(["models.lend"]);
+    {
+      form: "a sender under another name",
+      files: {
+        [LOANS]:
+          'import { sendJson as put } from "./request";\nexport const lend = () => put("/x", "PUT");',
+      },
+      writes: ["loans: lend"],
+    },
+    {
+      form: "a helper of its module",
+      files: {
+        [LOANS]: `${REQUEST}const put = () => sendJson("/x", "PUT");\nexport const lend = () => put();`,
+      },
+      writes: ["loans: lend"],
+    },
+    {
+      form: "a helper of another file",
+      files: {
+        "lib/send.ts": 'export const put = () => fetch("/x", { method: "PUT" });',
+        [LOANS]: 'import { put } from "@/lib/send";\nexport const lend = () => put();',
+      },
+      writes: ["loans: lend", "lib/send.ts: put"],
+    },
+    {
+      form: "a class",
+      files: {
+        [LOANS]: `${REQUEST}export class Loans { lend() { return sendJson("/x", "PUT"); } }`,
+      },
+      writes: ["loans: Loans"],
+    },
+    {
+      form: "a list of exports",
+      files: {
+        [LOANS]: `${REQUEST}function lend() { return sendJson("/x", "PUT"); }\nexport { lend };`,
+      },
+      writes: ["loans: lend"],
+    },
+    {
+      form: "a method that its caller gives",
+      files: {
+        [LOANS]: `${REQUEST}export const lend = (method: string) => requestApi("/x", { method });`,
+      },
+      writes: ["loans: lend"],
+    },
+    {
+      form: "options that its caller gives",
+      files: {
+        [LOANS]: `${REQUEST}export const lend = (init: RequestInit) => requestApi("/x", init);`,
+      },
+      writes: ["loans: lend"],
+    },
+    {
+      form: "options that its caller gives beside its own",
+      files: {
+        [LOANS]: `${REQUEST}export const lend = (init: RequestInit) => requestApi("/x", { ...init });`,
+      },
+      writes: ["loans: lend"],
+    },
+    {
+      form: "a folder that its module offers again",
+      files: {
+        [LOANS]: 'export { lend } from "./loans/put";',
+        "lib/api/loans/put.ts": `import { sendJson } from "../request";\nexport const lend = () => sendJson("/x", "PUT");`,
+      },
+      writes: ["loans/put: lend"],
+    },
+    {
+      form: "a component that fetches",
+      files: {
+        "components/loan.tsx": 'export const Loan = () => fetch("/x", { method: "POST" });',
+      },
+      writes: ["components/loan.tsx: Loan"],
+    },
+    {
+      form: "a component that sends a request",
+      files: {
+        "components/loan.tsx": `${REQUEST}export function Loan() { return <button onClick={() => requestApi("/x", { method: "DELETE" })} />; }`,
+      },
+      writes: ["components/loan.tsx: Loan"],
+    },
+  ])("finds $form", ({ files, writes }) => {
+    expect(written(files)).toEqual(writes);
   });
-  it("misses a new module", () => {
-    expect(unnamed(new Map([["loans", ["lend"]]]), WRITES, ELSEWHERE)).toEqual(["loans.lend"]);
-  });
-  it("leaves out what only reads", () => {
-    expect(writesIn('export const list = () => getJson("/x", { method: "GET" });')).toEqual([]);
+  it.each<{ form: string; source: string }>([
+    { form: "a method that changes nothing", source: 'requestApi("/x", { method: "GET" })' },
+    { form: "no method", source: 'requestApi("/x", { signal })' },
+    { form: "no options", source: 'fetch("/x")' },
+  ])("leaves out a request with $form", ({ source }) => {
+    expect(written({ [LOANS]: `${REQUEST}export const list = () => ${source};` })).toEqual([]);
   });
 });
