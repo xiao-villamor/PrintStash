@@ -44,12 +44,16 @@ def index_mounted_file(
 
     ``read_path`` reopens the pinned bytes. ``blob_hash`` is the digest the
     scan already computed for them while looking for a move, so they are read
-    once.
+    once. The root is read again, because it may be corrected during a scan and
+    what was listed under the old one is then not in the library.
     """
     source_path = Path(entry.path)
     library_id = library.id
     if library_id is None:
         raise ValueError("external library is not stored")
+    root = Path(library.root_path).expanduser().resolve(strict=False)
+    if root not in source_path.parents:
+        raise ExternalRootBindingError("mismatch", "path_outside_library_root")
     digest = blob_hash if blob_hash is not None else sha256_file(read_path)
 
     def home() -> Collection | None:

@@ -22,8 +22,6 @@ Where a rule lives:
 - ``schedule`` and ``jobs``: when a scan is owed, and the Job that runs it.
 """
 
-from app.modules.storage.filesystem import detect_fs_kind
-
 from .jobs import ScanSource, definitions
 from .mounted_scan import scan_library
 from .purge import purge_library_index
@@ -40,7 +38,6 @@ from .schedule import (
 __all__ = [
     "ScanSource",
     "definitions",
-    "detect_fs_kind",
     "is_due",
     "libraries_due_for_scan",
     "next_scheduled_scan",
