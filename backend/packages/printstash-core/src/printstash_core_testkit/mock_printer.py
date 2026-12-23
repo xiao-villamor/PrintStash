@@ -27,8 +27,10 @@ order, and HTTP queries keep telling the truth.
 ``--controls`` adds what somebody at the machine can do, under ``/emulator/``: move
 the clock of a print, end it, or use the printer's own screen. It also lists what the
 printer received, with the bytes of each file at that moment, refuses a start while it
-prints and keeps cancelled and failed runs in the history, as Moonraker does. ``--benches`` serves more printers of the
-same kind from this process, the second one under ``/bench-2`` and so on.
+prints and a change of the file that it prints, keeps cancelled and failed runs in the
+history, and leaves the first tenth of a print out of ``print_duration``, as Moonraker does
+until the first filament flows. ``--benches`` serves more printers of the same kind from this
+process, the second one under ``/bench-2`` and so on.
 """
 
 from __future__ import annotations
@@ -52,6 +54,7 @@ from .printer_faults import ReportFault, ReportFeed, StartReply
 # How often the WebSocket pushes a status update. Real Moonraker is faster; this
 # is snappy enough for tests while keeping log noise down.
 PUSH_INTERVAL_S = 0.5
+FLOWING = 0.9
 
 
 class MockState:
@@ -177,11 +180,23 @@ class MockState:
         """Klipper answers "SD busy" while it prints, but not while it is paused."""
         return self.controls and self.status()["print_stats"]["state"] == "printing"
 
+    def refuses_change(self, filename: str) -> bool:
+        """Moonraker keeps the file that is on the table, paused or not."""
+        self.status()
+        return self.controls and self.sim.is_active() and self.sim.filename == filename
+
+    def _printed(self) -> float:
+        """The seconds of the print in which filament flowed, with controls a part of all."""
+        return self.sim.elapsed() * (FLOWING if self.controls else 1.0)
+
     def _record_unfinished(self, status: str) -> None:
         if self.controls:
             self._record_history(status)
 
     def start(self, filename: str) -> None:
+        self.status()
+        if self.sim.is_active():
+            self._record_unfinished("cancelled")
         self.sim.start(filename)
         self._job_started_at = time.time()
         self._job_spool_ids = []
@@ -284,7 +299,6 @@ class MockState:
     def _record_history(self, status: str = "completed") -> None:
         self._job_id += 1
         ended = time.time()
-        printed = self.sim.elapsed()
         self.history.insert(
             0,
             {
@@ -292,8 +306,8 @@ class MockState:
                 "filename": self.sim.filename,
                 "status": status,
                 "filament_used": self.sim.filament_used(),
-                "print_duration": printed,
-                "total_duration": printed,
+                "print_duration": self._printed(),
+                "total_duration": self.sim.elapsed(),
                 "start_time": self._job_started_at
                 if self._job_started_at is not None
                 else ended - self.sim.total_seconds,
@@ -358,7 +372,7 @@ class MockState:
             "print_stats": {
                 "state": self.sim.state,
                 "filename": self.sim.filename,
-                "print_duration": round(elapsed, 2),
+                "print_duration": round(self._printed(), 2),
                 "total_duration": round(elapsed, 2),
                 "filament_used": filament_used,
                 "message": "",
@@ -523,6 +537,12 @@ def create_app(
     def not_found() -> JSONResponse:
         return JSONResponse({"error": {"code": 404}}, status_code=404)
 
+    def in_use() -> JSONResponse:
+        message = "File is loaded, the change is not permitted"
+        return JSONResponse(
+            {"error": {"code": 403, "message": message}}, status_code=403
+        )
+
     if controls:
         _add_controls(app, state)
 
@@ -633,6 +653,9 @@ def create_app(
 
     @app.delete("/server/files/gcodes/{remote:path}")
     async def delete_file(remote: str) -> JSONResponse:
+        if state.refuses_change(remote):
+            state.receive("refused delete", remote)
+            return in_use()
         state.receive("delete", remote)
         state.file_contents.pop(remote, None)
         state.files = [f for f in state.files if f["path"] != remote]
@@ -667,6 +690,9 @@ def create_app(
             )
         if isinstance(upload_file, UploadFile):
             name = upload_file.filename or "upload.gcode"
+            if state.refuses_change(name):
+                state.receive("refused upload", name)
+                return in_use()
             content = await upload_file.read()
             size = len(content)
             state.file_contents[name] = content
@@ -818,6 +844,14 @@ def create_app(
                 try:
                     reports = feed.deliver((state.status(objects), time.time()))
                     job = state.active_history_job()
+                    for report in reports:
+                        await ws.send_json(
+                            {
+                                "jsonrpc": "2.0",
+                                "method": "notify_status_update",
+                                "params": list(report),
+                            }
+                        )
                     if job is not None and job["job_id"] != announced:
                         announced = job["job_id"]
                         await ws.send_json(
@@ -825,14 +859,6 @@ def create_app(
                                 "jsonrpc": "2.0",
                                 "method": "notify_history_changed",
                                 "params": [{"action": "added", "job": job}],
-                            }
-                        )
-                    for report in reports:
-                        await ws.send_json(
-                            {
-                                "jsonrpc": "2.0",
-                                "method": "notify_status_update",
-                                "params": list(report),
                             }
                         )
                 except Exception:

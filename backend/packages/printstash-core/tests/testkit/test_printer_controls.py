@@ -39,13 +39,14 @@ def _received(printer: TestClient) -> list[tuple[str, str]]:
 
 def _history(printer: TestClient) -> list[tuple[str, float]]:
     jobs = printer.get("/server/history/list").json()["result"]["jobs"]
-    return [(job["status"], round(job["print_duration"])) for job in jobs]
+    return [(job["status"], round(job["total_duration"])) for job in jobs]
 
 
 class TestReceipts:
     def test_names_the_bytes_that_a_start_printed(self, printer: TestClient) -> None:
         _upload(printer)
         _start(printer)
+        printer.post("/emulator/finish")
         _upload(printer, b"G1\n")
 
         assert _received(printer) == [
@@ -78,6 +79,34 @@ class TestReceipts:
             "start",
             "refused start",
         ]
+
+    @pytest.mark.parametrize("paused", [False, True])
+    def test_keeps_the_file_that_it_prints(
+        self, printer: TestClient, paused: bool
+    ) -> None:
+        _upload(printer)
+        _start(printer)
+        if paused:
+            printer.post("/emulator/pause")
+        sent = printer.post(
+            "/server/files/upload", files={"file": ("part.gcode", b"G1\n")}
+        )
+        deleted = printer.delete("/server/files/gcodes/part.gcode")
+
+        assert (sent.status_code, deleted.status_code) == (403, 403)
+        assert _received(printer)[2:] == [
+            ("refused upload", SHA256),
+            ("refused delete", SHA256),
+        ]
+
+    def test_takes_another_file_while_it_prints(self, printer: TestClient) -> None:
+        _upload(printer)
+        _start(printer)
+        sent = printer.post(
+            "/server/files/upload", files={"file": ("other.gcode", BYTES)}
+        )
+
+        assert sent.status_code == 200
 
 
 class TestMachine:
@@ -115,11 +144,50 @@ class TestMachine:
         printer.post("/emulator/pause")
 
         assert _start(printer) == 200
+        assert [status for status, _ in _history(printer)] == ["cancelled"]
+
+    def test_tells_the_time_of_printing_from_the_whole(
+        self, printer: TestClient
+    ) -> None:
+        _upload(printer)
+        _start(printer)
+        printer.post("/emulator/finish")
+        [run] = printer.get("/server/history/list").json()["result"]["jobs"]
+        status = printer.get("/printer/objects/query").json()["result"]["status"]
+
+        assert (run["print_duration"], run["total_duration"]) == (540, 600)
+        assert status["print_stats"]["print_duration"] == 540
 
     def test_has_no_controls_unless_asked(self) -> None:
         app, _ = create_app()
 
         assert TestClient(app).get("/emulator/seen").status_code == 404
+
+
+class TestReports:
+    def test_say_that_it_prints_before_the_history_does(self) -> None:
+        app, _ = create_app(
+            print_seconds=600, controls=True, announce_history_start=True
+        )
+        printer = TestClient(app)
+        _upload(printer)
+        with printer.websocket_connect("/websocket") as line:
+            line.send_json(
+                {
+                    "id": 1,
+                    "method": "printer.objects.subscribe",
+                    "params": {"objects": {"print_stats": ["state"]}},
+                }
+            )
+            line.receive_json()
+            _start(printer)
+            told = [line.receive_json() for _ in range(2)]
+
+        assert [one["method"] for one in told] == [
+            "notify_status_update",
+            "notify_history_changed",
+        ]
+        assert told[0]["params"][0]["print_stats"]["state"] == "printing"
 
 
 class TestHeaters:
