@@ -1,0 +1,377 @@
+import type { Artifact } from "./world.ts";
+
+export type PrintState = "queued" | "printing" | "paused" | "completed" | "failed" | "cancelled";
+/** Whether an operator must release the printer after a print. */
+export type Gate = "none" | "pending" | "held" | "released";
+export type Priority = "rush" | "normal" | "low";
+
+/**
+ * A print that PrintStash knows. `outside` is one that somebody started at the printer itself.
+ *
+ * `due` is when a queued print must have started at the latest, once nothing is in its way.
+ * `known` is the state that PrintStash saw last, while the printer went on out of its reach.
+ * `anywhere` says that its place in the queue is not decided, and `canRetry` that the product
+ * offers to print it again. It is `counted` once what its result changes elsewhere was seen.
+ */
+export type Print = {
+  id: number | null;
+  file: Artifact;
+  printer: string;
+  state: PrintState;
+  known: PrintState | null;
+  priority: Priority;
+  gate: Gate;
+  outside: boolean;
+  due: number | null;
+  anywhere: boolean;
+  canRetry: boolean;
+  counted: boolean;
+};
+
+/** What a printer was told, and the bytes of the file at that moment. */
+export type Receipt = { command: string; sha256: string };
+
+export type Line = "up" | "slow" | "down";
+
+/**
+ * A printer. `does` is what it does in truth, whatever PrintStash can see of it. `asks` says
+ * that it waits for an operator after each print, and `drained` that it takes nothing from the
+ * queue. `behind` is until when PrintStash may not have noticed a change of the `line`.
+ */
+export type Machine = {
+  name: string;
+  does: "ready" | "printing" | "paused" | "error";
+  asks: boolean;
+  drained: boolean;
+  line: Line;
+  behind: number | null;
+  received: Receipt[];
+};
+
+/** The printers, and their prints. Those that wait are in the order of the queue. */
+export type Workshop = { machines: Machine[]; prints: Print[] };
+
+/** A print by what the user sees of it: the first in the list with that file and printer. */
+export type PrintRef = { file: string; printer: string };
+
+/** What somebody does at the screen of a printer. */
+export type Happening = "finish" | "fail" | "pause" | "resume" | "cancel" | "start" | "clear";
+
+/** What the user asked of the printers, or what happened to one. */
+export type WorkshopIntent =
+  | { do: "queue-print"; file: Artifact; printer: string; copies: number; priority: Priority }
+  | { do: "send-print"; file: Artifact; printer: string; start: boolean }
+  | { do: "start-file"; file: Artifact; printer: string }
+  | { do: "delete-file"; file: Artifact; printer: string }
+  | { do: "control-print"; printer: string; control: "pause" | "resume" | "cancel" }
+  | { do: "remove-print"; print: PrintRef }
+  | { do: "move-print"; print: PrintRef; up: boolean }
+  | { do: "edit-print"; print: PrintRef; set: { printer?: string; priority?: Priority } }
+  | { do: "retry-print"; print: PrintRef }
+  | { do: "decide-print"; print: PrintRef; decision: "release" | "hold" }
+  | { do: "drain-printer"; printer: string; on: boolean }
+  | { do: "happen"; printer: string; what: Happening; file: Artifact | null }
+  | { do: "connect"; printer: string; line: Line }
+  | { do: "await-printer"; printer: string };
+
+const NAMES = new Set<string>([
+  "queue-print",
+  "send-print",
+  "start-file",
+  "delete-file",
+  "control-print",
+  "remove-print",
+  "move-print",
+  "edit-print",
+  "retry-print",
+  "decide-print",
+  "drain-printer",
+  "happen",
+  "connect",
+  "await-printer",
+] satisfies WorkshopIntent["do"][]);
+
+const SHORT = 12;
+
+/** The start of a digest, which is all that the name of a file on a printer holds of it. */
+export const short = (sha256: string) => sha256.slice(0, SHORT);
+export const alike = (a: string, b: string) => short(a) === short(b);
+
+export const isAboutPrinting = (intent: { do: string }): intent is WorkshopIntent =>
+  NAMES.has(intent.do);
+
+/** How long PrintStash may take to start what waits, and to find a printer again. */
+export const TURN_MS = 50_000;
+
+/** What the workshop does not allow, because the print or the printer is not like that. */
+export class NotLikeThat extends Error {}
+
+const RANK = { rush: 0, normal: 1, low: 2 } satisfies Record<Priority, number>;
+export const ENDED: ReadonlySet<PrintState> = new Set(["completed", "failed", "cancelled"]);
+const ACTIVE: ReadonlySet<PrintState> = new Set(["printing", "paused"]);
+
+export function machineOf({ machines }: Workshop, printer: string): Machine {
+  const found = machines.find(({ name }) => name === printer);
+  if (!found) throw new NotLikeThat(`No printer ${printer}`);
+  return found;
+}
+
+/** What waits, in the order in which it is printed. */
+export const queueOf = ({ prints }: Workshop): Print[] =>
+  prints
+    .filter(({ state }) => state === "queued")
+    .toSorted((a, b) => RANK[a.priority] - RANK[b.priority]);
+
+/** The print that a printer is busy with, as far as it was not started elsewhere. */
+export const runningOn = ({ prints }: Workshop, printer: string): Print | undefined =>
+  prints.find((print) => print.printer === printer && ACTIVE.has(print.state));
+
+/** Whether a printer would take the next print of the queue now. */
+export function isFree(workshop: Workshop, { name, does, drained, line, behind }: Machine) {
+  const waits = workshop.prints.some(({ printer, gate }) => printer === name && gate === "pending");
+  return does === "ready" && !drained && line !== "down" && behind === null && !waits;
+}
+
+/** The queued print whose turn it is at a printer. */
+export function nextOn(workshop: Workshop, printer: string): Print | undefined {
+  if (!isFree(workshop, machineOf(workshop, printer))) return undefined;
+  return queueOf(workshop).find((print) => print.printer === printer);
+}
+
+const replace = <T>(list: T[], old: T, ...by: T[]): T[] =>
+  list.flatMap((one) => (one === old ? by : [one]));
+
+const withMachine = (workshop: Workshop, printer: string, change: Partial<Machine>): Workshop => {
+  const machine = machineOf(workshop, printer);
+  return { ...workshop, machines: replace(workshop.machines, machine, { ...machine, ...change }) };
+};
+
+export const withPrint = (workshop: Workshop, print: Print, change: Partial<Print>): Workshop => ({
+  ...workshop,
+  prints: replace(workshop.prints, print, { ...print, ...change }),
+});
+
+const told = (workshop: Workshop, printer: string, ...receipts: Receipt[]): Workshop =>
+  withMachine(workshop, printer, {
+    received: [...machineOf(workshop, printer).received, ...receipts],
+  });
+
+const printOf = (file: Artifact, printer: string, more: Partial<Print> = {}): Print => ({
+  id: null,
+  file,
+  printer,
+  state: "queued",
+  known: null,
+  priority: "normal",
+  gate: "none",
+  outside: false,
+  due: null,
+  anywhere: false,
+  canRetry: false,
+  counted: false,
+  ...more,
+});
+
+const added = (workshop: Workshop, ...prints: Print[]): Workshop => ({
+  ...workshop,
+  prints: [...workshop.prints, ...prints],
+});
+
+const upload = ({ sha256 }: Artifact): Receipt => ({ command: "upload", sha256 });
+const start = ({ sha256 }: Artifact): Receipt => ({ command: "start", sha256 });
+
+/** A queued print is sent to its printer and begins. */
+export const started = (workshop: Workshop, print: Print): Workshop =>
+  withMachine(
+    told(
+      withPrint(workshop, print, { state: "printing", due: null, anywhere: false }),
+      print.printer,
+      upload(print.file),
+      start(print.file),
+    ),
+    print.printer,
+    { does: "printing" },
+  );
+
+function found({ prints }: Workshop, { file, printer }: PrintRef, state: PrintState): Print {
+  const one = prints.find(
+    (print) =>
+      print.file.name === file &&
+      print.printer === printer &&
+      print.state === state &&
+      (state !== "failed" || print.canRetry),
+  );
+  if (!one) throw new NotLikeThat(`No ${state} print of ${file} on ${printer}`);
+  return one;
+}
+
+const reachable = (workshop: Workshop, printer: string) =>
+  machineOf(workshop, printer).line !== "down";
+
+/**
+ * A file is sent to a printer now. One that prints, or is paused in a print, must not start
+ * another. It refuses that itself or is not asked, and the failed attempt may be in the history.
+ */
+function sent(workshop: Workshop, { name, sha256 }: Artifact, printer: string, begin: boolean) {
+  const file = { name, sha256 };
+  const failed = printOf(file, printer, { state: "failed" });
+  if (!reachable(workshop, printer)) return [added(workshop, failed), workshop];
+  const uploaded = told(workshop, printer, upload(file));
+  if (!begin)
+    return [added(uploaded, printOf(file, printer, { state: "completed", counted: true }))];
+  if (["printing", "paused"].includes(machineOf(workshop, printer).does)) {
+    const refused = { command: "refused start", sha256 };
+    return [workshop, added(told(uploaded, printer, refused), failed), added(uploaded, failed)];
+  }
+  const running = printOf(file, printer, { state: "printing" });
+  return [
+    withMachine(added(told(uploaded, printer, start(file)), running), printer, {
+      does: "printing",
+    }),
+  ];
+}
+
+const ENDS = { finish: "completed", fail: "failed", cancel: "cancelled" } as const;
+
+function ended(workshop: Workshop, printer: string, state: PrintState): Workshop {
+  const machine = machineOf(workshop, printer);
+  const print = runningOn(workshop, printer);
+  const after = withMachine(workshop, printer, { does: state === "failed" ? "error" : "ready" });
+  if (!print) return after;
+  const gate = machine.asks && !print.outside ? "pending" : "none";
+  const known = machine.line === "down" ? (print.known ?? print.state) : null;
+  return withPrint(after, print, { state, gate, known });
+}
+
+function turned(workshop: Workshop, printer: string, state: "printing" | "paused"): Workshop {
+  const { does, line } = machineOf(workshop, printer);
+  if (does !== (state === "paused" ? "printing" : "paused"))
+    throw new NotLikeThat(`${printer} is ${does}`);
+  const after = withMachine(workshop, printer, { does: state });
+  const print = runningOn(workshop, printer);
+  if (!print) return after;
+  const known = line === "down" ? (print.known ?? print.state) : null;
+  return withPrint(after, print, { state, known });
+}
+
+function happened(
+  workshop: Workshop,
+  { printer, what, file }: Extract<WorkshopIntent, { do: "happen" }>,
+): Workshop {
+  const { does } = machineOf(workshop, printer);
+  if (what === "pause") return turned(workshop, printer, "paused");
+  if (what === "resume") return turned(workshop, printer, "printing");
+  if (what === "clear") return withMachine(workshop, printer, { does: "ready" });
+  if (what !== "start") {
+    if (does !== "printing" && does !== "paused") throw new NotLikeThat(`${printer} is ${does}`);
+    return ended(workshop, printer, ENDS[what]);
+  }
+  if (!file) throw new NotLikeThat("Nothing to start");
+  const running = printOf(file, printer, { state: "printing", outside: true });
+  return withMachine(added(workshop, running), printer, { does: "printing" });
+}
+
+function controlled(
+  workshop: Workshop,
+  { printer, control }: Extract<WorkshopIntent, { do: "control-print" }>,
+): Workshop {
+  const ordered = told(workshop, printer, { command: control, sha256: "" });
+  if (control === "cancel") return ended(ordered, printer, "cancelled");
+  return turned(ordered, printer, control === "pause" ? "paused" : "printing");
+}
+
+function moved(workshop: Workshop, print: Print, up: boolean): Workshop {
+  const lane = queueOf(workshop).filter(({ priority }) => priority === print.priority);
+  const other = lane[lane.indexOf(print) + (up ? -1 : 1)];
+  if (!other) throw new NotLikeThat("Nothing to change places with");
+  const prints = workshop.prints.map((one) =>
+    one === print ? other : one === other ? print : one,
+  );
+  return { ...workshop, prints };
+}
+
+function decided(
+  workshop: Workshop,
+  { print: { file, printer }, decision }: Extract<WorkshopIntent, { do: "decide-print" }>,
+): Workshop {
+  const print = workshop.prints.find(
+    (one) => one.gate === "pending" && one.file.name === file && one.printer === printer,
+  );
+  if (!print) throw new NotLikeThat(`Nothing to release on ${printer}`);
+  const gate = decision === "release" ? "released" : "held";
+  const after = withPrint(workshop, print, { gate });
+  return decision === "release" ? after : withMachine(after, printer, { drained: true });
+}
+
+/**
+ * Every workshop that an intent can leave, if the product carries it out in full.
+ *
+ * What waits is not started here, because the queue has its own time: see `caughtUp`.
+ */
+export function worked(workshop: Workshop, intent: WorkshopIntent, now: number): Workshop[] {
+  switch (intent.do) {
+    case "queue-print": {
+      const { file, printer, copies, priority } = intent;
+      machineOf(workshop, printer);
+      return [
+        added(
+          workshop,
+          ...Array.from({ length: copies }, () => printOf(file, printer, { priority })),
+        ),
+      ];
+    }
+    case "send-print":
+      return sent(workshop, intent.file, intent.printer, intent.start);
+    case "start-file": {
+      const { file, printer } = intent;
+      const running = printOf(file, printer, { state: "printing" });
+      return [
+        withMachine(added(told(workshop, printer, start(file)), running), printer, {
+          does: "printing",
+        }),
+      ];
+    }
+    case "delete-file":
+      return [told(workshop, intent.printer, { command: "delete", sha256: intent.file.sha256 })];
+    case "control-print":
+      return [controlled(workshop, intent)];
+    case "remove-print": {
+      const print = found(workshop, intent.print, "queued");
+      return [{ ...workshop, prints: replace(workshop.prints, print) }];
+    }
+    case "move-print":
+      return [moved(workshop, found(workshop, intent.print, "queued"), intent.up)];
+    case "edit-print": {
+      const print = found(workshop, intent.print, "queued");
+      const { priority } = intent.set;
+      if (priority === undefined || priority === print.priority)
+        return [withPrint(workshop, print, { ...intent.set, due: null })];
+      const last = { ...print, ...intent.set, due: null };
+      return [added({ ...workshop, prints: replace(workshop.prints, print) }, last)];
+    }
+    case "retry-print": {
+      const print = found(workshop, intent.print, "failed");
+      return [
+        withPrint(workshop, print, { state: "queued", gate: "none", known: null, anywhere: true }),
+      ];
+    }
+    case "decide-print":
+      return [decided(workshop, intent)];
+    case "drain-printer":
+      return [withMachine(workshop, intent.printer, { drained: intent.on })];
+    case "happen":
+      return [happened(workshop, intent)];
+    case "connect": {
+      const { line, behind } = machineOf(workshop, intent.printer);
+      const isOther = (line === "down") !== (intent.line === "down");
+      const until = isOther ? now + TURN_MS : behind;
+      return [withMachine(workshop, intent.printer, { line: intent.line, behind: until })];
+    }
+    case "await-printer": {
+      const next = nextOn(workshop, intent.printer);
+      const waited = next ? withPrint(workshop, next, { due: now }) : workshop;
+      const { behind } = machineOf(workshop, intent.printer);
+      return [withMachine(waited, intent.printer, { behind: behind === null ? null : now })];
+    }
+  }
+}

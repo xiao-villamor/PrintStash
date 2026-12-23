@@ -1,0 +1,437 @@
+import type { Discrepancy } from "./judge.ts";
+import {
+  alike,
+  ENDED,
+  machineOf,
+  nextOn,
+  queueOf,
+  short,
+  started,
+  TURN_MS,
+  withPrint,
+  type Gate,
+  type Machine,
+  type Print,
+  type PrintState,
+  type Priority,
+  type Receipt,
+  type Workshop,
+} from "./workshop.ts";
+import type { Artifact, Mark, Model } from "./world.ts";
+
+/** A print in the public API. `run` is what the printer calls it, once it said so. */
+export type StoredPrint = {
+  id: number;
+  file: Artifact;
+  printer: string;
+  state: PrintState;
+  gate: Gate;
+  priority: Priority;
+  outside: boolean;
+  canRetry: boolean;
+  seconds: number | null;
+  run: string | null;
+};
+
+/** A run in the history of the printer itself. */
+export type Run = { id: string; seconds: number | null };
+
+/**
+ * A printer in the public API, and what is seen at the machine itself: what it `does`, the
+ * bytes that it prints, what it was told since the installation began, and its own history.
+ */
+export type StoredMachine = {
+  id: number;
+  name: string;
+  status: string;
+  drained: boolean;
+  asks: boolean;
+  does: Machine["does"];
+  prints: string | null;
+  received: Receipt[];
+  runs: Run[];
+};
+
+/** Printers and prints as an outsider sees them. Those that wait are in the order of the queue. */
+export type StoredWorkshop = { machines: StoredMachine[]; prints: StoredPrint[] };
+
+function without<T>(from: T[], taken: T[], same: (a: T, b: T) => boolean): T[] {
+  const left = [...taken];
+  return from.filter((one) => {
+    const at = left.findIndex((other) => same(one, other));
+    if (at >= 0) left.splice(at, 1);
+    return at < 0;
+  });
+}
+
+type Pair = { print: Print; found: StoredPrint };
+
+function pairPrints(prints: Print[], stored: StoredPrint[]) {
+  const pairs: Pair[] = [];
+  let lost = prints;
+  let extra = stored;
+  const match = (same: (print: Print, found: StoredPrint) => boolean) => {
+    for (const print of lost) {
+      const found = extra.find((one) => same(print, one));
+      if (!found) continue;
+      pairs.push({ print, found });
+      lost = lost.filter((one) => one !== print);
+      extra = extra.filter((one) => one !== found);
+    }
+  };
+  const isNew = ({ id }: Print) => id === null;
+  const sameFile = (print: Print, found: StoredPrint) =>
+    alike(print.file.sha256, found.file.sha256) && print.printer === found.printer;
+  match(({ id }, found) => id === found.id);
+  match((print, found) => isNew(print) && sameFile(print, found) && print.state === found.state);
+  match((print, found) => isNew(print) && sameFile(print, found));
+  return { pairs, lost, extra };
+}
+
+const isAlike = (a: Print, b: Print) =>
+  a.state === b.state &&
+  a.printer === b.printer &&
+  a.priority === b.priority &&
+  alike(a.file.sha256, b.file.sha256);
+
+/**
+ * The workshop with every print begun that the product has begun and was allowed to.
+ *
+ * A print that waits may start at any time once its printer is free, so whether it has is read
+ * from what is stored. One whose file was deleted meanwhile must fail and not be printed.
+ */
+export function caughtUp(workshop: Workshop, stored: StoredWorkshop, models: Model[]): Workshop {
+  let after = workshop;
+  const isHeld = ({ file }: Print) =>
+    models.some(({ files }) => files.some(({ sha256 }) => alike(sha256, file.sha256)));
+  for (const { name } of workshop.machines) {
+    for (let next = nextOn(after, name); next; next = nextOn(after, name)) {
+      const print = next;
+      const { pairs } = pairPrints(after.prints, stored.prints);
+      if (!pairs.some((one) => isAlike(one.print, print) && one.found.state !== "queued")) break;
+      after = isHeld(print)
+        ? started(after, print)
+        : withPrint(after, print, { state: "failed", due: null });
+    }
+  }
+  return after;
+}
+
+const WORDS = {
+  ready: "ready",
+  printing: "printing",
+  paused: "paused",
+  error: "error",
+} satisfies Record<Machine["does"], string>;
+
+const differs = (subject: string, expected: string, found: string): Discrepancy[] =>
+  expected === found ? [] : [{ kind: "field-changed", subject, expected, found }];
+
+const nameOf = ({ file, printer }: Pick<Print, "file" | "printer">) =>
+  `print of ${file.name} on ${printer}`;
+
+/** The states that PrintStash may show of a print, given what it can know. */
+function visible({ state, known }: Print, { line, behind }: Machine, now: number): PrintState[] {
+  if (known === null) return [state];
+  if (line === "down") return [known];
+  return behind !== null && now < behind ? [known, state] : [state];
+}
+
+function printsOf(workshop: Workshop, stored: StoredWorkshop, now: number): Discrepancy[] {
+  const { pairs, lost, extra } = pairPrints(workshop.prints, stored.prints);
+  const changed = pairs.flatMap(({ print, found }) => {
+    const states = visible(print, machineOf(workshop, print.printer), now);
+    const gate = ENDED.has(found.state) ? print.gate : "none";
+    return [
+      ...differs(`printer of ${nameOf(print)}`, print.printer, found.printer),
+      ...(states.includes(found.state)
+        ? differs(`release of ${nameOf(print)}`, gate, found.gate)
+        : differs(`state of ${nameOf(print)}`, states.join(" or "), found.state)),
+      ...differs(`priority of ${nameOf(print)}`, print.priority, found.priority),
+    ];
+  });
+  const amount = (list: Pick<Print, "file">[], file: Artifact) =>
+    `${list.filter((one) => alike(one.file.sha256, file.sha256)).length} of this file`;
+  return [
+    ...changed,
+    ...lost.map((print) => ({
+      kind: "missing" as const,
+      subject: nameOf(print),
+      expected: print.state,
+      found: "nowhere",
+    })),
+    ...extra.map((print) => ({
+      kind: workshop.prints.some(({ file }) => alike(file.sha256, print.file.sha256))
+        ? ("duplicated" as const)
+        : ("unexpected" as const),
+      subject: nameOf(print),
+      expected: amount(workshop.prints, print.file),
+      found: amount(stored.prints, print.file),
+    })),
+  ];
+}
+
+function orderOf(workshop: Workshop, stored: StoredWorkshop): Discrepancy[] {
+  const { pairs } = pairPrints(workshop.prints, stored.prints);
+  const placeOf = (print: Print) => pairs.find((pair) => pair.print === print)?.found;
+  return workshop.machines.flatMap(({ name }) => {
+    const waiting = queueOf(workshop).flatMap((print) => {
+      const found = placeOf(print);
+      if (print.printer !== name || print.anywhere || found?.state !== "queued") return [];
+      return [{ file: print.file.name, at: stored.prints.indexOf(found) }];
+    });
+    const say = (prints: typeof waiting) => prints.map(({ file }) => file).join(" > ");
+    const sorted = waiting.toSorted((a, b) => a.at - b.at);
+    return differs(`queue of ${name}`, say(waiting), say(sorted));
+  });
+}
+
+function overdue(workshop: Workshop, now: number): Discrepancy[] {
+  return workshop.machines.flatMap(({ name }) => {
+    const next = nextOn(workshop, name);
+    if (!next || next.due === null || now <= next.due) return [];
+    return [
+      {
+        kind: "command-missing" as const,
+        subject: `start on ${name}`,
+        expected: `${next.file.name}, whose turn it is`,
+        found: "it still waits",
+      },
+    ];
+  });
+}
+
+function receivedBy(
+  { name, received }: Machine,
+  found: StoredMachine,
+  filed: (sha256: string) => string,
+): Discrepancy[] {
+  const same = (a: Receipt, b: Receipt) => a.command === b.command && a.sha256 === b.sha256;
+  const absent = without(received, found.received, same);
+  const surplus = without(found.received, received, same);
+  const swapped = absent.flatMap((receipt) => {
+    const at = surplus.findIndex(({ command }) => command === receipt.command);
+    if (at < 0 || !receipt.sha256) return [];
+    const [other] = surplus.splice(at, 1);
+    return [{ receipt, other }];
+  });
+  const subject = (command: string) => `${command} on ${name}`;
+  return [
+    ...swapped.map(({ receipt, other }) => ({
+      kind: "command-wrong-file" as const,
+      subject: subject(receipt.command),
+      expected: filed(receipt.sha256),
+      found: filed(other.sha256),
+    })),
+    ...absent
+      .filter((receipt) => !swapped.some((one) => one.receipt === receipt))
+      .map(({ command, sha256 }) => ({
+        kind: "command-missing" as const,
+        subject: subject(command),
+        expected: filed(sha256),
+        found: "nothing",
+      })),
+    ...surplus.map(({ command, sha256 }) => ({
+      kind: "command-extra" as const,
+      subject: subject(command),
+      expected: "nothing",
+      found: filed(sha256),
+    })),
+  ];
+}
+
+function machinesOf(workshop: Workshop, stored: StoredWorkshop, now: number): Discrepancy[] {
+  const names = new Map(
+    [...workshop.prints, ...stored.prints].map(({ file }) => [short(file.sha256), file.name]),
+  );
+  const filed = (sha256: string) => names.get(short(sha256)) ?? (short(sha256) || "sent");
+  const surplus = stored.machines.filter(
+    ({ name }) => !workshop.machines.some((machine) => machine.name === name),
+  );
+  return [
+    ...surplus.map(({ name }) => ({
+      kind: "unexpected" as const,
+      subject: `printer ${name}`,
+      expected: "no such printer",
+      found: "registered",
+    })),
+    ...workshop.machines.flatMap((machine): Discrepancy[] => {
+      const { name, does, line, behind, drained } = machine;
+      const found = stored.machines.find((one) => one.name === name);
+      if (!found)
+        return [
+          {
+            kind: "missing",
+            subject: `printer ${name}`,
+            expected: "registered",
+            found: "nowhere",
+          },
+        ];
+      const running = workshop.prints.find(
+        ({ printer, state }) => printer === name && (state === "printing" || state === "paused"),
+      );
+      const isSettled = behind === null || now > behind;
+      return [
+        ...differs(`what ${name} does`, does, found.does),
+        ...(running && found.prints !== null
+          ? differs(`what ${name} prints`, filed(running.file.sha256), filed(found.prints))
+          : []),
+        ...(isSettled
+          ? differs(`status of ${name}`, line === "down" ? "offline" : WORDS[does], found.status)
+          : []),
+        ...differs(`drain of ${name}`, String(drained), String(found.drained)),
+        ...receivedBy(machine, found, filed),
+      ];
+    }),
+  ];
+}
+
+/** How long a print took in the history, against what the printer counted. */
+function figuresOf({ machines, prints }: StoredWorkshop): Discrepancy[] {
+  return prints.flatMap((print) => {
+    const runs = machines.find(({ name }) => name === print.printer)?.runs ?? [];
+    const run = runs.find(({ id }) => id === print.run);
+    if (!run || !ENDED.has(print.state)) return [];
+    if (run.seconds === null)
+      return differs(`end of ${nameOf(print)}`, "it is still going on", print.state);
+    if (print.seconds === null)
+      return print.state === "completed"
+        ? differs(`duration of ${nameOf(print)}`, `${run.seconds} s`, "unknown")
+        : [];
+    if (Math.abs(print.seconds - run.seconds) <= 2) return [];
+    return differs(`duration of ${nameOf(print)}`, `${run.seconds} s`, `${print.seconds} s`);
+  });
+}
+
+/** Everything that the printers, or what PrintStash says of them, have wrong about a workshop. */
+export function compareWorkshop(
+  workshop: Workshop | undefined,
+  stored: StoredWorkshop | undefined,
+  models: Model[],
+  now = Date.now(),
+): Discrepancy[] {
+  if (!workshop || !stored) return [];
+  const expected = caughtUp(workshop, stored, models);
+  return [
+    ...machinesOf(expected, stored, now),
+    ...printsOf(expected, stored, now),
+    ...orderOf(expected, stored),
+    ...overdue(expected, now),
+    ...figuresOf(stored),
+  ];
+}
+
+/** The workshop as it is now, with what only the history of the user and the printers tells. */
+export function adoptWorkshop(
+  before: Workshop | undefined,
+  stored: StoredWorkshop | undefined,
+  models: Model[],
+  now = Date.now(),
+): Workshop | undefined {
+  if (!stored) return undefined;
+  const expected = before && caughtUp(before, stored, models);
+  const { pairs } = pairPrints(expected?.prints ?? [], stored.prints);
+  const machines = stored.machines.map((found): Machine => {
+    const own = expected?.machines.find(({ name }) => name === found.name);
+    const line = own?.line ?? "up";
+    const isSeen = found.status === (line === "down" ? "offline" : WORDS[found.does]);
+    const isLate = pairs.some(
+      ({ print, found: { state } }) =>
+        print.printer === found.name && line !== "down" && state !== print.state,
+    );
+    return {
+      name: found.name,
+      does: found.does,
+      asks: found.asks,
+      drained: found.drained,
+      line,
+      behind: isSeen && !isLate ? null : (own?.behind ?? null),
+      received: found.received,
+    };
+  });
+  const prints = stored.prints.map((found): Print => {
+    const own = pairs.find((pair) => pair.found === found)?.print;
+    const isBehind = own !== undefined && own.known !== null && own.known === found.state;
+    return {
+      id: found.id,
+      file: own?.file ?? found.file,
+      printer: found.printer,
+      state: isBehind ? own.state : found.state,
+      known: isBehind ? own.known : null,
+      priority: found.priority,
+      gate: isBehind ? own.gate : found.gate,
+      outside: found.outside,
+      due: own?.due ?? null,
+      anywhere: false,
+      canRetry: found.canRetry,
+      counted: ENDED.has(found.state),
+    };
+  });
+  const adopted = { machines, prints };
+  const turns = machines.flatMap(({ name }) => nextOn(adopted, name) ?? []);
+  return {
+    machines,
+    prints: prints.map((print) => ({
+      ...print,
+      due: turns.includes(print) ? (print.due ?? now + TURN_MS) : null,
+    })),
+  };
+}
+
+/**
+ * The Models as they are once each print that ended well has said so of its file. What somebody
+ * decided about a file stays.
+ */
+export function withResults(
+  models: Model[],
+  workshop: Workshop | undefined,
+  stored: StoredWorkshop | undefined,
+): Model[] {
+  if (!workshop || !stored) return models;
+  const good = pairPrints(workshop.prints, stored.prints)
+    .pairs.filter(({ print, found }) => !print.counted && found.state === "completed")
+    .map(({ print }) => print.file.sha256);
+  const mark = (one: Mark): Mark =>
+    good.some((sha256) => alike(sha256, one.sha256)) && ["", "needs_test"].includes(one.status)
+      ? { ...one, status: "known_good" }
+      : one;
+  return models.map((model) =>
+    model.kept ? { ...model, kept: { ...model.kept, marks: model.kept.marks.map(mark) } } : model,
+  );
+}
+
+/** What the pages about printers must show. Each entry is a fact and all of its values. */
+export function owedByWorkshop(
+  address: string,
+  { machines, prints }: StoredWorkshop,
+): [string, string[]][] {
+  const { pathname } = new URL(address, "http://page");
+  const id = /^\/printers\/(\d+)$/.exec(pathname)?.[1];
+  const machine = machines.find((one) => String(one.id) === id);
+  const isActive = ({ state }: StoredPrint) => state === "printing" || state === "paused";
+  const row = ({ file, printer, state }: StoredPrint) => `${file.name} on ${printer}: ${state}`;
+  const queued = prints.filter(({ state }) => state === "queued");
+  const active = prints.filter(isActive);
+  const own = prints.filter(({ printer }) => printer === machine?.name);
+  return [
+    ["queued prints", queued.map(row)],
+    ["order of the queue", queued.length ? [queued.map(({ file }) => file.name).join(" > ")] : []],
+    ["active prints", active.map(row)],
+    ["recent prints", prints.filter(({ state }) => ENDED.has(state)).map(row)],
+    ["number of queued prints", [String(queued.length)]],
+    ["number of active prints", [String(active.length)]],
+    ["printers", machines.map(({ name, status }) => `${name}: ${status}`)],
+    ...(machine
+      ? ([
+          ["status of the printer", [machine.status]],
+          [
+            "current print",
+            machine.status === "offline"
+              ? []
+              : own.filter(isActive).map(({ file, state }) => `${file.name}: ${state}`),
+          ],
+          ["runs of the printer", own.map(({ file, state }) => `${file.name}: ${state}`)],
+        ] satisfies [string, string[]][])
+      : []),
+  ];
+}
