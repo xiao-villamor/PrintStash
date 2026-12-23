@@ -25,6 +25,7 @@ from app.db.models import (
     FileType,
     Model,
     Printer,
+    PrinterDispatchLease,
     PrinterProvider,
     PrinterRole,
     PrintJob,
@@ -49,6 +50,7 @@ from app.modules.printing.dispatch_readiness import (
     UnreadableAnswer,
     proves_no_start,
     require_ready_to_send,
+    require_ready_to_start,
 )
 from app.modules.printing.printer_files import build_traceable_remote_filename
 from app.modules.printing.printer_jobs import (
@@ -61,6 +63,7 @@ from app.modules.printing.printer_provider import (
     PrinterProviderClient,
     ProviderError,
 )
+from app.modules.printing.unattributed import forget_unused_unattributed_artifact
 from app.modules.storage.storage_backend.contracts import StorageBackend
 from app.schemas.feed_assignments import FeedAssignmentRead
 from app.schemas.printers import (
@@ -76,6 +79,8 @@ async def answer_before_start(
     attempt: dispatch_leases.DispatchAttempt,
     printer_id: int,
     question: Awaitable[LastRun | None],
+    *,
+    introduced_placeholder: bool = False,
 ) -> LastRun | None:
     """Settle a direct send or start whose printer cannot take the print.
 
@@ -90,10 +95,37 @@ async def answer_before_start(
         raise OperationError(exc.code, kind=ErrorKind.UPSTREAM) from exc
     except ProviderError as exc:
         dispatch_leases.withdraw(session, attempt, printer_id)
-        kind = (
-            ErrorKind.CONFLICT if isinstance(exc, StartRefused) else ErrorKind.UPSTREAM
-        )
-        raise OperationError(exc.code, kind=kind) from exc
+        if introduced_placeholder:
+            forget_unused_unattributed_artifact(session)
+        raise _no_start(exc) from exc
+
+
+async def ask_before_recording(
+    session: Session, printer_id: int, provider: PrinterProviderClient
+) -> None:
+    """Find out about a printer that refuses the start before anything is written.
+
+    The lease needs a job, and a job that is recorded and withdrawn moves the
+    Library's revision for every open page. So this answer only saves that
+    write: ``answer_before_start`` asks again under the lease, and that decides.
+    A printer another start already holds is not asked at all.
+    """
+    if session.get(PrinterDispatchLease, printer_id) is not None:
+        raise OperationError(StartRefusal.NOT_READY.value, kind=ErrorKind.CONFLICT)
+    session.commit()
+    try:
+        await require_ready_to_start(provider)
+    except UnreadableAnswer:
+        return
+    except ProviderError as exc:
+        raise _no_start(exc) from exc
+
+
+def _no_start(exc: ProviderError) -> OperationError:
+    refused = isinstance(exc, StartRefused)
+    return OperationError(
+        exc.code, kind=ErrorKind.CONFLICT if refused else ErrorKind.UPSTREAM
+    )
 
 
 def require_live_gcode(session: Session, file_id: int) -> File:

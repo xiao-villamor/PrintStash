@@ -147,6 +147,12 @@ def _post(client, headers, printer_id, file_id, route):
     )
 
 
+def _leased():
+    """A start also asks before it records anything; no attempt exists yet."""
+    with get_session_factory().scoped_session() as session:
+        return session.exec(select(PrinterDispatchLease)).first() is not None
+
+
 def _simulate(
     monkeypatch, client, auth_headers, revision, submit, route, boundary, actions
 ):
@@ -199,6 +205,8 @@ def _simulate(
                 raise ProviderError("upload failed", code="printer_offline")
 
     async def status(_provider):
+        if not _leased():
+            return {"result": {"status": {"print_stats": {"state": "ready"}}}}
         await receive("status")
         state = (
             "printing" if completed == [Action.BUSY] and len(commands) == 1 else "ready"
@@ -322,8 +330,9 @@ class TestDispatchSequences:
         commands = []
 
         async def status(_provider):
-            commands.append("status")
-            if grant is not None:
+            if _leased():
+                commands.append("status")
+            if grant is not None and _leased():
                 with get_session_factory().scoped_session() as control:
                     control.delete(control.get_one(*grant_key))
                     control.commit()

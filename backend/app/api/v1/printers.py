@@ -85,6 +85,7 @@ from app.modules.printing import (
     printer_edits,
     production_attempts,
     production_costing,
+    unattributed,
 )
 from app.modules.printing.dispatch_readiness import require_ready_to_start
 from app.modules.printing.printer_files import (
@@ -104,7 +105,6 @@ from app.modules.printing.printer_provider import (
     get_provider_client,
     provider_diagnostic_summary,
 )
-from app.modules.printing.unattributed import ensure_unattributed_artifact
 from app.modules.storage.storage_backend.runtime import get_backend
 from app.modules.work import nudge
 from app.schemas.editing import EditPrecondition
@@ -1047,23 +1047,29 @@ async def start_printer_file(
     ):
         raise HTTPException(status_code=409, detail="artifact_format_not_supported")
 
-    if file_row is not None:
-        assert file_row.id is not None
-        file_id = file_row.id
-        model_id = file_row.model_id
-        source = "vault"
-    else:
-        file_id, model_id = ensure_unattributed_artifact(session)
-        source = "external"
-
+    known_id = file_row.id if file_row is not None else None
     selected_index = (
         stored_remote.plate_index
-        if stored_remote is not None and stored_remote.file_id == file_id
+        if stored_remote is not None
+        and known_id is not None
+        and stored_remote.file_id == known_id
         else None
     )
     feed_assignments.validate(
-        session, p, file_id, selected_index, payload.feed_assignment
+        session, p, known_id, selected_index, payload.feed_assignment
     )
+    introduces_placeholder = known_id is None and not unattributed.exists(session)
+    await dispatch.ask_before_recording(session, printer_id, provider)
+
+    if known_id is not None:
+        file_row = get_or_404(session, File, known_id, "file_not_found")
+        file_id = known_id
+        model_id = file_row.model_id
+        source = "vault"
+    else:
+        file_id, model_id = unattributed.ensure_unattributed_artifact(session)
+        source = "external"
+
     job = PrintJob(
         printer_id=printer_id,
         file_id=file_id,
@@ -1092,7 +1098,11 @@ async def start_printer_file(
     session.commit()
 
     last_run = await dispatch.answer_before_start(
-        session, attempt, printer_id, require_ready_to_start(provider)
+        session,
+        attempt,
+        printer_id,
+        require_ready_to_start(provider),
+        introduced_placeholder=introduces_placeholder,
     )
 
     try:

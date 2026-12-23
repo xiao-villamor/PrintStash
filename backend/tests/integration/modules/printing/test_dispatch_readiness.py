@@ -8,15 +8,27 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 from printstash_core.printers import LastRun
+from sqlalchemy import delete
 from sqlmodel import select
 
-from app.db.models import PrinterDispatchLease, PrinterProvider, PrintJob, PrintJobState
+from app.db.models import (
+    AnalyticsChange,
+    File,
+    LibraryRevision,
+    Model,
+    PrinterDispatchLease,
+    PrinterProvider,
+    PrintJob,
+    PrintJobState,
+)
 from app.modules.printing.printer_jobs import dispatch_next, drain_dispatch_queue
 from app.modules.printing.printer_provider import (
     PROVIDERS,
     ProviderError,
     get_provider_client,
 )
+from app.modules.printing.unattributed import ensure_unattributed_artifact
+from tests.factories import build_print_job
 
 
 def _status(state):
@@ -138,6 +150,11 @@ def _calls(commands):
     return [method for method, _, _ in commands.method_calls]
 
 
+def _before_recording(route, provider=PrinterProvider.BAMBU_LAN):
+    """A start of a file on the printer also asks before it writes anything."""
+    return [_question(provider)] if route == "start" else []
+
+
 def _assert_queue_failure(session, code):
     job = session.exec(select(PrintJob)).one()
     assert job.state == PrintJobState.FAILED
@@ -161,7 +178,11 @@ class TestDispatchReadiness:
         response = deliver(route)
 
         assert response.is_success, response.text
-        assert _calls(commands) == ["query_status", *expected]
+        assert _calls(commands) == [
+            *_before_recording(route),
+            "query_status",
+            *expected,
+        ]
         assert db_session.exec(select(PrintJob.state)).one() == PrintJobState.STARTED
         assert db_session.exec(select(PrinterDispatchLease)).all() == []
 
@@ -175,7 +196,11 @@ class TestDispatchReadiness:
 
         deliver(route)
 
-        assert _calls(commands) == ["query_status", *expected]
+        assert _calls(commands) == [
+            *_before_recording(route),
+            "query_status",
+            *expected,
+        ]
         before = db_session.exec(select(PrintJob.last_run_before_start)).one()
         assert (before["state"], before["filename"]) == ("complete", "earlier.gcode")
 
@@ -185,12 +210,13 @@ class TestDispatchReadiness:
         self, commands, deliver, db_session, provider, route, expected
     ):
         question = _question(provider)
-        _answer(commands, provider, *["standby"] * len(expected))
+        first = _before_recording(route, provider)
+        _answer(commands, provider, *["standby"] * len(first + expected))
 
         response = deliver(route, provider)
 
         assert response.is_success, response.text
-        assert _calls(commands) == [
+        assert _calls(commands) == first + [
             call for command in expected for call in (question, command)
         ]
         assert db_session.exec(select(PrintJob.state)).one() == PrintJobState.STARTED
@@ -262,7 +288,10 @@ class TestDispatchReadiness:
             502,
             "provider_error",
         )
-        assert _calls(commands) == [_question(provider)]
+        assert _calls(commands) == [
+            *_before_recording(route, provider),
+            _question(provider),
+        ]
         job = db_session.exec(select(PrintJob)).one()
         assert (job.state, job.error) == (PrintJobState.FAILED, "provider_error")
         assert job.start_requested_at is None
@@ -443,3 +472,181 @@ class TestDispatchReadiness:
         started = db_session.exec(select(PrintJob)).one()
         assert (started.state, started.blocked_reason) == (PrintJobState.STARTED, None)
         assert db_session.exec(select(PrinterDispatchLease)).all() == []
+
+
+_VAULT = (AnalyticsChange, File, LibraryRevision, Model, PrintJob, PrinterDispatchLease)
+
+
+class TestStartOfAFileOnlyThePrinterHas:
+    """Such a job stands on an internal placeholder Model and file."""
+
+    @pytest.fixture(autouse=True)
+    def without_placeholder(self, db_session):
+        """Begin as an installation that never recorded such a print."""
+        db_session.exec(delete(File))
+        db_session.exec(delete(Model))
+        db_session.commit()
+
+    @pytest.fixture
+    def start(self, client, auth_headers, make_printer):
+        printer = make_printer(provider=PrinterProvider.MOONRAKER)
+
+        def submit():
+            return client.post(
+                f"/api/v1/printers/{printer.id}/start",
+                headers=auth_headers,
+                json={"remote_filename": "only-on-the-printer.gcode"},
+            )
+
+        return submit
+
+    @pytest.fixture
+    def vault(self, db_session):
+        """Every row the placeholder or its job could leave behind."""
+
+        def read():
+            db_session.expire_all()
+            return [
+                [row.model_dump() for row in db_session.exec(select(table)).all()]
+                for table in _VAULT
+            ]
+
+        return read
+
+    @pytest.mark.parametrize("state", _BUSY)
+    def test_a_refusal_leaves_the_vault_as_it_was(self, start, vault, commands, state):
+        _answer(commands, PrinterProvider.MOONRAKER, state)
+        before = vault()
+
+        response = start()
+
+        assert (response.status_code, response.json()["detail"]) == (
+            409,
+            "printer_busy",
+        )
+        assert vault() == before
+
+    @pytest.mark.parametrize("failure", _NO_ANSWER)
+    def test_no_answer_leaves_the_vault_as_it_was(
+        self, start, vault, commands, failure
+    ):
+        commands.last_run.side_effect = failure
+        before = vault()
+
+        response = start()
+
+        assert response.json()["detail"] == "printer_did_not_answer"
+        assert vault() == before
+
+    def test_a_refusal_of_a_library_file_leaves_the_vault_as_it_was(
+        self, client, auth_headers, make_printer, stored, vault, commands
+    ):
+        artifact = stored("known.gcode", b"G28\n")
+        printer = make_printer(provider=PrinterProvider.MOONRAKER)
+        _answer(commands, PrinterProvider.MOONRAKER, "paused")
+        before = vault()
+
+        response = client.post(
+            f"/api/v1/printers/{printer.id}/start",
+            headers=auth_headers,
+            json={"remote_filename": "known.gcode", "file_id": artifact.id},
+        )
+
+        assert response.json()["detail"] == "printer_busy"
+        assert vault() == before
+
+    def test_a_transport_error_leaves_the_vault_as_it_was(
+        self, client, auth_headers, make_printer, vault, commands
+    ):
+        printer = make_printer(provider=PrinterProvider.BAMBU_LAN)
+        commands.query_status.side_effect = ProviderError(
+            "unreachable", code="printer_unreachable"
+        )
+        before = vault()
+
+        response = client.post(
+            f"/api/v1/printers/{printer.id}/start",
+            headers=auth_headers,
+            json={"remote_filename": "only-on-the-printer.gcode"},
+        )
+
+        assert (response.status_code, response.json()["detail"]) == (
+            502,
+            "printer_unreachable",
+        )
+        assert vault() == before
+
+    def test_the_deciding_answer_is_given_under_the_lease(
+        self, start, commands, db_session
+    ):
+        held = []
+
+        async def last_run():
+            held.append(len(db_session.exec(select(PrinterDispatchLease)).all()))
+            return LastRun("standby", None)
+
+        commands.last_run.side_effect = last_run
+
+        assert start().status_code == 200
+        assert held[-1] == 1
+
+    def test_a_print_begun_between_the_answers_leaves_no_placeholder(
+        self, start, commands, db_session
+    ):
+        _answer(commands, PrinterProvider.MOONRAKER, "standby", "printing")
+
+        assert start().json()["detail"] == "printer_busy"
+
+        for table in (Model, File, PrintJob, PrinterDispatchLease):
+            assert db_session.exec(select(table)).all() == []
+        commands.start.assert_not_called()
+
+    def test_a_refusal_keeps_the_placeholder_another_job_uses(
+        self, start, commands, db_session, make_printer
+    ):
+        other = make_printer(provider=PrinterProvider.MOONRAKER)
+        answers = iter(["standby", "printing"])
+
+        async def last_run():
+            state = next(answers)
+            if state == "printing":
+                file_id, model_id = ensure_unattributed_artifact(db_session)
+                build_print_job(
+                    db_session,
+                    db_session.get_one(File, file_id),
+                    printer=other,
+                    source="external",
+                )
+            return LastRun(state, None)
+
+        commands.last_run.side_effect = last_run
+
+        assert start().json()["detail"] == "printer_busy"
+
+        (job,) = db_session.exec(select(PrintJob)).all()
+        assert job.printer_id == other.id
+        assert db_session.get(File, job.file_id) is not None
+        assert db_session.get(Model, job.model_id) is not None
+
+    def test_a_refusal_keeps_a_placeholder_that_was_already_there(
+        self, start, commands, db_session
+    ):
+        placeholder = ensure_unattributed_artifact(db_session)
+        db_session.commit()
+        _answer(commands, PrinterProvider.MOONRAKER, "paused")
+
+        assert start().json()["detail"] == "printer_busy"
+
+        (file,) = db_session.exec(select(File)).all()
+        assert (file.id, file.model_id) == placeholder
+        assert db_session.exec(select(PrintJob)).all() == []
+
+    def test_an_unreadable_answer_keeps_its_failed_job(
+        self, start, commands, db_session
+    ):
+        commands.last_run.side_effect = AttributeError("not an object")
+
+        assert start().status_code == 502
+
+        (job,) = db_session.exec(select(PrintJob)).all()
+        assert (job.state, job.error) == (PrintJobState.FAILED, "provider_error")
