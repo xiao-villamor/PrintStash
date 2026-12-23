@@ -15,7 +15,7 @@ export type CommandOutcomes = Partial<Record<keyof CommandReceipts, CommandOutco
 export function displayCommandReceipts(outcomes: CommandOutcomes): CommandReceipts {
   const receipts: CommandReceipts = {};
   for (const key of Object.keys(outcomes)) {
-    // SAFETY: the keys are printer command panels or the emergency stop.
+    // SAFETY: the keys are printer command panels.
     const panel = key as keyof CommandReceipts;
     const outcome = outcomes[panel];
     if (!outcome) continue;

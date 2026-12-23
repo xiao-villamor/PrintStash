@@ -1,6 +1,7 @@
 import type { PrinterAxis, PrinterTuning } from "@/types/printers";
 import { editHeaders, requireEditingReceipt } from "./editing";
 import type { EditingBase } from "@/types/editing";
+import { ApiError } from "@/lib/errors";
 import { withSessionRequest } from "@/lib/session-transport";
 import {
   getJson,
@@ -188,8 +189,20 @@ export function tunePrinter(id: number, control: PrinterTuning, percent: number)
   return sendJson(`/api/v1/printers/${id}/tune`, "POST", { control, percent });
 }
 
-export function emergencyStopPrinter(id: number): Promise<void> {
-  return sendAction(`/api/v1/printers/${id}/emergency_stop`, "POST");
+const EMERGENCY_STOP_ANSWER_MS = 10_000;
+
+/** Fails when no answer arrives in time: somebody is waiting to know if the printer stopped. */
+export async function emergencyStopPrinter(id: number): Promise<void> {
+  const deadline = new AbortController();
+  const timer = setTimeout(
+    () => deadline.abort(new ApiError(0, "emergency_stop_unanswered", "")),
+    EMERGENCY_STOP_ANSWER_MS,
+  );
+  try {
+    await sendAction(`/api/v1/printers/${id}/emergency_stop`, "POST", deadline.signal);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 export function getPrinterStatus(id: number): Promise<PrinterStatusResponse> {

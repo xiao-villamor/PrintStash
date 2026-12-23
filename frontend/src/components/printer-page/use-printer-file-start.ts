@@ -8,22 +8,23 @@ import { uiText } from "@/lib/locale";
 import { gcodePlatesOptions } from "@/lib/queries/file-plates";
 import { toast } from "@/lib/toast";
 import type { UseRequireAuthReturn } from "@/lib/use-require-auth";
-import type { PrinterFileRead, PrinterRead, PrinterSnapshot } from "@/types";
+import type { PrinterFileRead, PrinterRead } from "@/types";
 import type { FeedSelection } from "@/types/printers";
 import type { PrinterConnection } from "./use-printer-connection";
+import { unknownStateReason, type PrinterTelemetry } from "./use-printer-telemetry";
 
 /** Start a file that is already on the printer, asking for its feeds when it has plates. */
 export function usePrinterFileStart({
   printerId,
   printer,
-  snapshot,
+  telemetry,
   auth,
   connection: { beginRequest, clearError },
   onStarted,
 }: {
   printerId: number;
   printer: PrinterRead | null;
-  snapshot: PrinterSnapshot;
+  telemetry: PrinterTelemetry;
   auth: UseRequireAuthReturn;
   connection: PrinterConnection;
   onStarted: () => void;
@@ -81,7 +82,9 @@ export function usePrinterFileStart({
 
   return {
     start,
-    blockReason: printer && startBlockedBy(printer, snapshot),
+    blockReason:
+      printer &&
+      (unknownStateReason(telemetry.state) ?? startBlockedBy(printer, telemetry.snapshot)),
     startingId,
     target,
     plates,

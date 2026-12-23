@@ -407,6 +407,7 @@ const ERROR_MESSAGES = {
   // General
   duplicate_slug: "An item with that name already exists.",
   network_unreachable: "Couldn't reach the server. Check that PrintStash is running and try again.",
+  emergency_stop_unanswered: "No answer arrived in time.",
   browser_error: "Something went wrong in this browser tab. Reload the page and try again.",
   unknown: "This request could not be completed. Try again.",
   insight_changed: "This insight changed. Reload the evidence before confirming.",

@@ -14,22 +14,18 @@ import type { PrinterCommands } from "./use-printer-commands";
 import { connectionLabel, type PrinterTelemetry } from "./use-printer-telemetry";
 import type { PrinterTab } from "./use-printer-tabs";
 
-function EmergencyStop({
-  commands: { emergency, receipts },
-  connected,
-}: {
-  commands: PrinterCommands;
-  connected: boolean;
-}) {
+function EmergencyStop({ emergency }: { emergency: PrinterCommands["emergency"] }) {
   return (
     <div className="flex flex-wrap items-center gap-2">
-      <CommandReceipt receipt={receipts.emergency} pending={emergency.sending} />
-      <Button
-        size="sm"
-        variant="danger"
-        disabled={!connected || emergency.sending}
-        onClick={emergency.ask}
-      >
+      <CommandReceipt
+        receipt={
+          emergency.sent
+            ? { kind: "success", message: uiText("Emergency stop command sent") }
+            : undefined
+        }
+        pending={false}
+      />
+      <Button size="sm" variant="danger" disabled={emergency.sending} onClick={emergency.ask}>
         <OctagonAlert className="size-3.5" aria-hidden="true" />
         {uiText("Emergency stop")}
       </Button>
@@ -86,7 +82,7 @@ export function PrinterHeading({
             hasOwnActions(tab, printer) ? null : (
               <>
                 {tab === "status" && availability.moonraker && printer.access.can_control && (
-                  <EmergencyStop commands={commands} connected={availability.connected} />
+                  <EmergencyStop emergency={commands.emergency} />
                 )}
                 <Button
                   variant="outline"

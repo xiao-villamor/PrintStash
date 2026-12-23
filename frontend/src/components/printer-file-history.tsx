@@ -305,6 +305,7 @@ interface PrinterFilesProps {
   activeFilename?: string | null;
   authBlockReason?: string | null;
   startBlockReason?: string | null;
+  deletionBlockReason?: string | null;
   startingId: number | null;
   deletingId: number | null;
   syncing: boolean;
@@ -333,6 +334,7 @@ function SelectedFileActions({
   active,
   authBlockReason,
   startBlockReason,
+  deletionBlockReason,
   startingId,
   deletingId,
   onStart,
@@ -342,6 +344,7 @@ function SelectedFileActions({
   | "printer"
   | "authBlockReason"
   | "startBlockReason"
+  | "deletionBlockReason"
   | "startingId"
   | "deletingId"
   | "onStart"
@@ -384,12 +387,13 @@ function SelectedFileActions({
               !printer.access.can_admin ||
               printer.provider !== "moonraker" ||
               selectionBusy ||
-              active
+              active ||
+              deletionBlockReason != null
             }
             title={
               active
                 ? uiText("Cannot delete active print file")
-                : (authBlockReason ?? uiText("Delete this printer file"))
+                : (authBlockReason ?? deletionBlockReason ?? uiText("Delete this printer file"))
             }
           >
             {uiText("Delete")}
@@ -411,6 +415,7 @@ export function PrinterFiles({
   activeFilename,
   authBlockReason,
   startBlockReason,
+  deletionBlockReason,
   startingId,
   deletingId,
   syncing,
@@ -684,6 +689,7 @@ export function PrinterFiles({
                     active={activeSelection}
                     authBlockReason={authBlockReason}
                     startBlockReason={startBlockReason}
+                    deletionBlockReason={deletionBlockReason}
                     startingId={startingId}
                     deletingId={deletingId}
                     onStart={onStart}

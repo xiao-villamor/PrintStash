@@ -23,7 +23,7 @@ import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { clearLogin, storeLogin, retirePrivateSessionScope } from "@/lib/auth-store";
+import { clearLogin, isLoggedIn, retirePrivateSessionScope, storeLogin } from "@/lib/auth-store";
 import { PrinterDetailPage } from "@/components/printer-detail";
 import {
   aPrinter,
@@ -1422,6 +1422,153 @@ describe("PrinterDetailPage", () => {
       await waitFor(() => expect(dialog).not.toBeInTheDocument());
       expect(screen.getByText("Measuring bed…")).toBeVisible();
       await act(async () => measurement.resolve(json({ detail: "bed_measurement_unknown" }, 502)));
+    });
+
+    const ENDPOINT = "/api/v1/printers/4/emergency_stop";
+    const NOT_CONFIRMED = "Emergency stop not confirmed. The printer may still be running.";
+
+    function stops(app: ReturnType<typeof renderPrinter>) {
+      return app.requestsWithMethod("POST").filter((call) => call.url === ENDPOINT);
+    }
+
+    async function ask(user: ReturnType<typeof userEvent.setup>) {
+      await user.click(screen.getByRole("button", { name: "Emergency stop" }));
+      return screen.findByRole("dialog", { name: "Emergency stop printer?" });
+    }
+
+    async function confirm(user: ReturnType<typeof userEvent.setup>) {
+      const dialog = await ask(user);
+      await user.click(within(dialog).getByRole("button", { name: "Emergency stop" }));
+      return dialog;
+    }
+
+    async function dropConnection() {
+      await waitFor(() => expect(FakeSocket.latest?.onclose).not.toBeNull());
+      act(() => FakeSocket.latest?.onclose?.());
+    }
+
+    it("sends a stop confirmed after the live connection is lost", async () => {
+      const user = userEvent.setup();
+      const app = renderPrinter({ routes: { [`POST ${ENDPOINT}`]: json({ ok: true }) } });
+      await pushSnapshot(READY);
+      const dialog = await ask(user);
+      await dropConnection();
+
+      await user.click(within(dialog).getByRole("button", { name: "Emergency stop" }));
+
+      expect(await screen.findByText("Emergency stop command sent")).toBeVisible();
+      expect(stops(app)).toHaveLength(1);
+    });
+
+    it("sends a stop before the printer has reported anything", async () => {
+      const user = userEvent.setup();
+      const app = renderPrinter({ routes: { [`POST ${ENDPOINT}`]: json({ ok: true }) } });
+
+      await confirm(user);
+
+      expect(await screen.findByText("Emergency stop command sent")).toBeVisible();
+      expect(stops(app)).toHaveLength(1);
+    });
+
+    it("says that the stop is on its way", async () => {
+      const user = userEvent.setup();
+      const answer = Promise.withResolvers<Response>();
+      renderPrinter({ routes: { [`POST ${ENDPOINT}`]: () => answer.promise } });
+
+      const dialog = await confirm(user);
+
+      expect(await within(dialog).findByRole("status")).toHaveTextContent("Sending command…");
+      await act(async () => answer.resolve(json({ ok: true })));
+    });
+
+    it.each([
+      ["the printer does not answer", () => json({ detail: "provider_error" }, 502)],
+      ["the server cannot be reached", () => Promise.reject(new TypeError("Failed to fetch"))],
+      ["the session has expired", () => json({ detail: "not_authenticated" }, 401)],
+    ])("keeps the failed stop on screen when %s", async (_case, answer) => {
+      const user = userEvent.setup();
+      renderPrinter({ routes: { [`POST ${ENDPOINT}`]: answer } });
+      await pushSnapshot(READY);
+
+      const dialog = await confirm(user);
+      expect(await within(dialog).findByRole("alert")).toHaveTextContent(NOT_CONFIRMED);
+      await pushSnapshot(PRINTING);
+
+      expect(within(dialog).getByRole("alert")).toHaveTextContent(NOT_CONFIRMED);
+    });
+
+    it("never repeats a failed stop by itself", async () => {
+      const user = userEvent.setup();
+      const app = renderPrinter({
+        routes: { [`POST ${ENDPOINT}`]: json({ detail: "provider_error" }, 502) },
+      });
+      const dialog = await confirm(user);
+      await within(dialog).findByRole("alert");
+
+      await dropConnection();
+      await user.click(within(dialog).getAllByRole("button", { name: "Close" })[0]!);
+
+      await waitFor(() => expect(dialog).not.toBeInTheDocument());
+      expect(screen.queryByText(NOT_CONFIRMED)).not.toBeInTheDocument();
+      expect(stops(app)).toHaveLength(1);
+    });
+
+    it("sends the stop again when the operator retries", async () => {
+      const user = userEvent.setup();
+      const app = renderPrinter({
+        routes: { [`POST ${ENDPOINT}`]: json({ detail: "provider_error" }, 502) },
+      });
+      const dialog = await confirm(user);
+      await within(dialog).findByRole("alert");
+      app.route({ [`POST ${ENDPOINT}`]: json({ ok: true }) });
+
+      await user.click(within(dialog).getByRole("button", { name: "Retry" }));
+
+      expect(await screen.findByText("Emergency stop command sent")).toBeVisible();
+      await waitFor(() => expect(dialog).not.toBeInTheDocument());
+      expect(stops(app)).toHaveLength(2);
+    });
+
+    it("signs the operator out only after an expired session's failure is closed", async () => {
+      const user = userEvent.setup();
+      renderPrinter({ routes: { [`POST ${ENDPOINT}`]: json({ detail: "x" }, 401) } });
+      const dialog = await confirm(user);
+      await within(dialog).findByRole("alert");
+      expect(isLoggedIn()).toBe(true);
+
+      await user.click(within(dialog).getAllByRole("button", { name: "Close" })[0]!);
+
+      expect(isLoggedIn()).toBe(false);
+    });
+
+    it("keeps the failed stop on screen when the printer is taken away meanwhile", async () => {
+      const user = userEvent.setup();
+      const answer = Promise.withResolvers<Response>();
+      const app = renderPrinter({ routes: { [`POST ${ENDPOINT}`]: () => answer.promise } });
+      const dialog = await confirm(user);
+      app.route({ "GET /api/v1/printers/4": json({ detail: "forbidden" }, 403) });
+      await act(async () => queryClient.invalidateQueries({ queryKey: ["printers", 4] }));
+      await waitFor(() =>
+        expect(screen.queryByRole("heading", { name: "Voron" })).not.toBeInTheDocument(),
+      );
+
+      await act(async () => answer.resolve(json({ detail: "forbidden" }, 403)));
+
+      expect(await within(dialog).findByText(NOT_CONFIRMED)).toBeVisible();
+    });
+
+    it("reports a failed stop to an operator who left the page", async () => {
+      const user = userEvent.setup();
+      const answer = Promise.withResolvers<Response>();
+      const app = renderPrinter({ routes: { [`POST ${ENDPOINT}`]: () => answer.promise } });
+      await confirm(user);
+      await waitFor(() => expect(stops(app)).toHaveLength(1));
+
+      app.rerender(<p>Another page</p>);
+      await act(async () => answer.resolve(json({ detail: "provider_error" }, 502)));
+
+      expect(await screen.findByText(NOT_CONFIRMED)).toBeVisible();
+      expect(screen.getByRole("button", { name: "Close" })).toBeVisible();
     });
 
     it("halts the printer once confirmed", async () => {
@@ -2907,6 +3054,76 @@ describe("printer page connection lifetimes", () => {
     page.unmount();
   });
 
+  function frame(message: { type: string; data?: PrinterSnapshot }) {
+    act(() => FakeSocket.latest?.onmessage?.({ data: JSON.stringify(message) }));
+  }
+
+  it("takes a silent connection for a lost one", async () => {
+    const page = renderPrinter();
+    await settle();
+    frame({ type: "snapshot", data: PRINTING });
+    frame({ type: "alive" });
+    await act(async () => vi.advanceTimersByTimeAsync(14_000));
+    expect(screen.getByRole("button", { name: "Pause" })).toBeEnabled();
+
+    await act(async () => vi.advanceTimersByTimeAsync(1_000));
+
+    expect(screen.queryByRole("button", { name: "Pause" })).not.toBeInTheDocument();
+    expect(screen.getAllByText(/Reconnecting…/)).not.toHaveLength(0);
+    await act(async () => vi.advanceTimersByTimeAsync(3_000));
+    expect(FakeSocket.instances).toHaveLength(2);
+    page.unmount();
+  });
+
+  it("keeps a quiet printer live while the server says it is there", async () => {
+    const page = renderPrinter();
+    await settle();
+    frame({ type: "snapshot", data: PRINTING });
+    for (let beat = 0; beat < 12; beat += 1) {
+      frame({ type: "alive" });
+      await act(async () => vi.advanceTimersByTimeAsync(5_000));
+    }
+
+    expect(screen.getByRole("button", { name: "Pause" })).toBeEnabled();
+    expect(FakeSocket.instances).toHaveLength(1);
+    page.unmount();
+  });
+
+  it("drops the last state when the browser goes offline", async () => {
+    const page = renderPrinter();
+    await settle();
+    frame({ type: "snapshot", data: PRINTING });
+
+    act(() => void window.dispatchEvent(new Event("offline")));
+
+    expect(screen.queryByRole("button", { name: "Pause" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Emergency stop" })).toBeEnabled();
+    act(() => void window.dispatchEvent(new Event("online")));
+    page.unmount();
+  });
+
+  it("gives up waiting for an emergency stop that nobody answers", async () => {
+    const page = renderPrinter({
+      routes: {
+        "POST /api/v1/printers/4/emergency_stop": (_url, init) =>
+          new Promise((_resolve, reject) => {
+            init?.signal?.addEventListener("abort", () => reject(init.signal?.reason));
+          }),
+      },
+    });
+    await settle();
+    fireEvent.click(screen.getByRole("button", { name: "Emergency stop" }));
+    const dialog = screen.getByRole("dialog", { name: "Emergency stop printer?" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Emergency stop" }));
+
+    await act(async () => vi.advanceTimersByTimeAsync(9_000));
+    expect(within(dialog).queryByRole("alert")).not.toBeInTheDocument();
+    await act(async () => vi.advanceTimersByTimeAsync(1_000));
+
+    expect(within(dialog).getByRole("alert")).toHaveTextContent("No answer arrived in time.");
+    page.unmount();
+  });
+
   it("stops printer callbacks on logout", async () => {
     const page = renderPrinter();
     await settle();
@@ -3557,9 +3774,11 @@ describe("PrinterDetailPage state lifetimes", () => {
     expect(app.requestsWithMethod("DELETE")).toHaveLength(0);
   });
 
-  it("sends no emergency stop once the printer has gone offline", async () => {
+  it("sends a confirmed emergency stop once the printer has gone offline", async () => {
     const user = userEvent.setup();
-    const app = renderPrinter();
+    const app = renderPrinter({
+      routes: { "POST /api/v1/printers/4/emergency_stop": json({ ok: true }) },
+    });
     await pushSnapshot(READY);
     await user.click(screen.getByRole("button", { name: "Emergency stop" }));
     const dialog = await screen.findByRole("dialog", { name: "Emergency stop printer?" });
@@ -3567,13 +3786,17 @@ describe("PrinterDetailPage state lifetimes", () => {
 
     await user.click(within(dialog).getByRole("button", { name: "Emergency stop" }));
 
-    await waitFor(() => expect(dialog).not.toBeInTheDocument());
-    expect(commands(app)).toEqual([]);
+    expect(await screen.findByText("Emergency stop command sent")).toBeVisible();
+    expect(commands(app)).toEqual(["/api/v1/printers/4/emergency_stop"]);
   });
 
-  it("sends no emergency stop once the user may not control the printer", async () => {
+  it("shows the server's refusal of a stop by a user who lost control", async () => {
     const user = userEvent.setup();
-    const app = renderPrinter();
+    const app = renderPrinter({
+      routes: {
+        "POST /api/v1/printers/4/emergency_stop": json({ detail: "printer_forbidden" }, 403),
+      },
+    });
     await pushSnapshot(READY);
     await user.click(screen.getByRole("button", { name: "Emergency stop" }));
     const dialog = await screen.findByRole("dialog", { name: "Emergency stop printer?" });
@@ -3585,8 +3808,10 @@ describe("PrinterDetailPage state lifetimes", () => {
 
     await user.click(within(dialog).getByRole("button", { name: "Emergency stop" }));
 
-    await waitFor(() => expect(dialog).not.toBeInTheDocument());
-    expect(commands(app)).toEqual([]);
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(
+      "Emergency stop not confirmed.",
+    );
+    expect(commands(app)).toEqual(["/api/v1/printers/4/emergency_stop"]);
   });
 
   it("disables print controls once the printer has gone offline", async () => {
@@ -3597,7 +3822,104 @@ describe("PrinterDetailPage state lifetimes", () => {
     await goOffline();
 
     expect(screen.queryByRole("button", { name: "Pause" })).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Emergency stop" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Emergency stop" })).toBeEnabled();
+  });
+
+  describe("once the live connection is lost", () => {
+    const FILE_ROUTES = { "GET /api/v1/printers/4/files": json([aPrinterFile()]) };
+    const LOSSES = [
+      ["drops", "Waiting for live printer status.", () => FakeSocket.latest?.onclose?.()],
+      [
+        "reports the printer offline",
+        "Printer is offline. Check its address and connection before sending commands.",
+        () => FakeSocket.latest?.onmessage?.({ data: JSON.stringify({ type: "offline" }) }),
+      ],
+    ] as const;
+
+    it.each(LOSSES)("offers no start when it %s", async (_case, reason, lose) => {
+      const user = userEvent.setup();
+      renderPrinter({ routes: FILE_ROUTES });
+      await pushSnapshot(READY);
+      await user.click(screen.getByRole("tab", { name: "Files" }));
+      const start = await screen.findByRole("button", { name: "Start" });
+      expect(start).toBeEnabled();
+
+      act(() => lose());
+
+      expect(start).toBeDisabled();
+      expect(start).toHaveAccessibleDescription(reason);
+    });
+
+    it.each(LOSSES)("offers no file deletion when it %s", async (_case, _reason, lose) => {
+      const user = userEvent.setup();
+      renderPrinter({ routes: FILE_ROUTES });
+      await pushSnapshot(READY);
+      await user.click(screen.getByRole("tab", { name: "Files" }));
+      const remove = await screen.findByRole("button", { name: "Delete" });
+      expect(remove).toBeEnabled();
+
+      act(() => lose());
+
+      expect(remove).toBeDisabled();
+    });
+
+    it("holds an open file deletion", async () => {
+      const user = userEvent.setup();
+      renderPrinter({ routes: FILE_ROUTES });
+      await pushSnapshot(READY);
+      await user.click(screen.getByRole("tab", { name: "Files" }));
+      await user.click(await screen.findByRole("button", { name: "Delete" }));
+      const dialog = await screen.findByRole("dialog", { name: "Delete printer file?" });
+
+      act(() => FakeSocket.latest?.onclose?.());
+
+      expect(within(dialog).getByRole("button", { name: "Delete" })).toBeDisabled();
+      expect(within(dialog).getByText("Waiting for live printer status.")).toBeVisible();
+    });
+
+    it("holds an open print cancellation", async () => {
+      const user = userEvent.setup();
+      renderPrinter();
+      await pushSnapshot(PRINTING);
+      await user.click(screen.getByRole("button", { name: "Cancel" }));
+      const dialog = await screen.findByRole("dialog", { name: "Cancel this print?" });
+
+      act(() => FakeSocket.latest?.onclose?.());
+
+      expect(within(dialog).getByRole("button", { name: "Cancel print" })).toBeDisabled();
+      expect(within(dialog).getByText("Waiting for live printer status.")).toBeVisible();
+    });
+
+    it("offers the file controls again on the next report", async () => {
+      const user = userEvent.setup();
+      renderPrinter({ routes: FILE_ROUTES });
+      await pushSnapshot(READY);
+      await user.click(screen.getByRole("tab", { name: "Files" }));
+      const start = await screen.findByRole("button", { name: "Start" });
+      act(() => FakeSocket.latest?.onmessage?.({ data: JSON.stringify({ type: "offline" }) }));
+      expect(start).toBeDisabled();
+
+      await pushSnapshot(READY);
+
+      expect(start).toBeEnabled();
+    });
+
+    it("forgets the last state while access to the printer is withdrawn", async () => {
+      const app = renderPrinter();
+      await pushSnapshot(PRINTING);
+      app.route({ "GET /api/v1/printers/4": json({ detail: "forbidden" }, 403) });
+      await act(async () => queryClient.invalidateQueries({ queryKey: ["printers", 4] }));
+      const retry = await screen.findByRole("button", { name: "Retry" });
+      app.route({
+        "GET /api/v1/printers/4": json(aPrinter({ id: 4, name: "Voron" })),
+        "POST /api/v1/printers/4/ws-ticket": json({ detail: "forbidden" }, 403),
+      });
+
+      await userEvent.click(retry);
+
+      expect(await screen.findByText(/WS error/)).toBeVisible();
+      expect(screen.queryByRole("button", { name: "Pause" })).not.toBeInTheDocument();
+    });
   });
 
   it("keeps a settings draft through live frames", async () => {

@@ -6598,6 +6598,8 @@
   "{value1} preheat command sent": "Comando de precalentamiento para {value1} enviado",
   "Cooldown command sent": "Comando de enfriamiento enviado",
   "Emergency stop command sent": "Comando de parada de emergencia enviado",
+  "Emergency stop not confirmed. The printer may still be running.": "La parada de emergencia no está confirmada. La impresora puede seguir en marcha.",
+  "No answer arrived in time.": "No llegó ninguna respuesta a tiempo.",
   "Target command sent for {value1} °C": "Comando de temperatura objetivo de {value1} °C enviado",
   "Home {value1} command sent": "Comando de referenciado de {value1} enviado",
   "Home all command sent": "Comando de referenciado de todos los ejes enviado",

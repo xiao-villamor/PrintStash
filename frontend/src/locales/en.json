@@ -6598,6 +6598,8 @@
   "{value1} preheat command sent": "{value1} preheat command sent",
   "Cooldown command sent": "Cooldown command sent",
   "Emergency stop command sent": "Emergency stop command sent",
+  "Emergency stop not confirmed. The printer may still be running.": "Emergency stop not confirmed. The printer may still be running.",
+  "No answer arrived in time.": "No answer arrived in time.",
   "Target command sent for {value1} °C": "Target command sent for {value1} °C",
   "Home {value1} command sent": "Home {value1} command sent",
   "Home all command sent": "Home all command sent",

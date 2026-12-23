@@ -6538,6 +6538,8 @@
   "{value1} preheat command sent": "{value1}の予熱コマンドを送信しました",
   "Cooldown command sent": "冷却コマンドを送信しました",
   "Emergency stop command sent": "緊急停止コマンドを送信しました",
+  "Emergency stop not confirmed. The printer may still be running.": "緊急停止を確認できませんでした。プリンターはまだ動作している可能性があります。",
+  "No answer arrived in time.": "時間内に応答がありませんでした。",
   "Target command sent for {value1} °C": "目標温度{value1} °Cのコマンドを送信しました",
   "Home {value1} command sent": "{value1}をホームするコマンドを送信しました",
   "Home all command sent": "全軸をホームするコマンドを送信しました",
