@@ -22,7 +22,7 @@ from typing import Iterator
 
 import pytest
 from sqlalchemy import event
-from sqlmodel import Session, SQLModel, create_engine, select
+from sqlmodel import Session, create_engine, select
 
 import app.modules.backups.backup.restore as backup_restore
 import app.modules.backups.backup.targets as backup_targets
@@ -42,6 +42,7 @@ from app.modules.backups.backup.contracts import BackupMeta
 from app.modules.identity.auth import create_access_token, hash_password
 from app.modules.storage.storage_backend.runtime import get_backend
 from app.modules.storage.storage_ownership import replace_owned_bytes
+from tests._vault_database import create_vault_database
 from tests.factories import store_owned_bytes as _store_owned_bytes
 from tests.integration._backup_damage import undeclared_database
 
@@ -93,9 +94,9 @@ def build_backup_env(
         }
     )
 
+    create_vault_database(db_file)
     engine = create_engine(db_url, connect_args={"check_same_thread": False})
     event.listen(engine, "connect", _set_sqlite_pragmas)
-    SQLModel.metadata.create_all(engine)
     override_session_factory(SQLiteSessionFactory(engine))
 
     # The composition root binds storage after applying the overlay; this is the
