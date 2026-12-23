@@ -458,6 +458,11 @@ def _add_controls(app: FastAPI, state: MockState) -> None:
         state.cancel()
         return seen()
 
+    @app.post("/emulator/clear")
+    async def clear() -> dict[str, Any]:
+        state.sim.reset_file()
+        return seen()
+
     @app.post("/emulator/start")
     async def start(filename: str) -> dict[str, Any]:
         state.start(filename)

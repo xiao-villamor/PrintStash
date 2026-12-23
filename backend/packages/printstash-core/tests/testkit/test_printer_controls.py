@@ -99,6 +99,16 @@ class TestMachine:
 
         assert _history(printer) == [(status, seconds)]
 
+    def test_clears_a_failed_print_from_its_screen(self, printer: TestClient) -> None:
+        _upload(printer)
+        _start(printer)
+        failed = printer.post("/emulator/fail").json()["state"]
+
+        assert (failed, printer.post("/emulator/clear").json()["state"]) == (
+            "error",
+            "standby",
+        )
+
     def test_starts_another_file_while_paused(self, printer: TestClient) -> None:
         _upload(printer)
         _start(printer)
