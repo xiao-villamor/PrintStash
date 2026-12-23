@@ -13,7 +13,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass
 from itertools import batched
 from pathlib import Path
-from typing import Any
+from uuid import UUID
 
 from sqlalchemy import (
     ColumnElement,
@@ -55,6 +55,8 @@ from app.modules.administration import withheld_secrets as withheld
 from app.modules.backups.backup.contracts import LostCredential, LostCredentialKind
 from app.modules.backups.backup.restore_access import known_actor
 
+type _RowKey = int | str | UUID
+
 _ACTION = "restore.credentials_lost"
 _BATCH = 500
 _SETTLED_MIGRATION = ("active", "cleaned", "discarded", "complete")
@@ -92,7 +94,7 @@ class _Named:
     """What a person has to enter again for a row, if ``where`` holds for it."""
 
     kind: LostCredentialKind
-    name: SQLColumnExpression[Any] | None = None
+    name: SQLColumnExpression[str | None] | None = None
     where: ColumnElement[bool] | None = None
     once_per_name: bool = False
 
@@ -418,7 +420,7 @@ def _forget(session: Session, rule: _Rule) -> tuple[bool, list[LostCredential]]:
     return any(keys for _, keys in found), named
 
 
-def _primary_key(model: type[SQLModel]) -> ColumnElement[Any]:
+def _primary_key(model: type[SQLModel]) -> ColumnElement[_RowKey]:
     return inspect(model).primary_key[0]
 
 
@@ -427,7 +429,7 @@ def _unreadable(
     model: type[SQLModel],
     columns: tuple[str, ...],
     only: ColumnElement[bool] | None,
-) -> list[Any]:
+) -> list[_RowKey]:
     """The rows with a value among ``columns`` this server has no key for."""
     stored = [type_coerce(col(getattr(model, column)), Text) for column in columns]
     query = select(_primary_key(model), *stored).where(
@@ -442,14 +444,14 @@ def _unreadable(
     ]
 
 
-def _name(session: Session, rule: _Rule, keys: set[Any]) -> list[LostCredential]:
+def _name(session: Session, rule: _Rule, keys: set[_RowKey]) -> list[LostCredential]:
     """What to enter again for these rows, read before anything about them changes."""
     named = rule.named
     if named is None:
         return []
     key = _primary_key(rule.model)
     names: list[str | None] = []
-    for batch in batched(sorted(keys), _BATCH, strict=False):
+    for batch in batched(sorted(keys, key=str), _BATCH, strict=False):
         query = select(null() if named.name is None else named.name).select_from(
             rule.model
         )
@@ -463,7 +465,10 @@ def _name(session: Session, rule: _Rule, keys: set[Any]) -> list[LostCredential]
 
 
 def _lose(
-    session: Session, model: type[SQLModel], loss: _Clear | _Drop, keys: Sequence[Any]
+    session: Session,
+    model: type[SQLModel],
+    loss: _Clear | _Drop,
+    keys: Sequence[_RowKey],
 ) -> None:
     key = _primary_key(model)
     for batch in batched(keys, _BATCH, strict=False):

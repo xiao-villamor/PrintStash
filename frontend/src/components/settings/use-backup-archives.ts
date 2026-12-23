@@ -141,6 +141,63 @@ function useBackupAdoption(backupCommand: ReturnType<typeof useBackupCommand>) {
   };
 }
 
+function useBackupRestore(backupCommand: ReturnType<typeof useBackupCommand>) {
+  const accountCurrent = useAccountGuard();
+  const [restoreTarget, setRestoreTarget] = useState<BackupMeta | null>(null);
+  const [restoringBackup, setRestoringBackup] = useState(false);
+  const [restoredWithLoss, setRestoredWithLoss] = useState<RestoredWithLoss | null>(null);
+  useEffect(() => onAuthChange(() => setRestoreTarget(null)), []);
+  useEffect(() => restoredWithLoss?.endSession, [restoredWithLoss]);
+
+  function continueAfterLoss() {
+    restoredWithLoss?.endSession();
+    setRestoredWithLoss(null);
+    window.location.reload();
+  }
+
+  async function confirmRestoreBackup() {
+    if (!restoreTarget) return;
+    const session = getSessionVersion();
+    const endSession = holdSessionExpiry();
+    setRestoringBackup(true);
+    try {
+      const receipt = await backupCommand.run({ kind: "restore", session, target: restoreTarget });
+      if (!accountCurrent(session)) {
+        endSession();
+        return;
+      }
+      if (receipt.kind !== "restored") throw new Error("Expected a restored backup receipt");
+      toast.success(
+        uiText("settings.backupRestoredFiles", { count: receipt.result.restored_files }),
+      );
+      setRestoreTarget(null);
+      const lost = receipt.result.lost_credentials;
+      if (lost.length > 0) {
+        setRestoredWithLoss({ lost, endSession });
+        return;
+      }
+      window.setTimeout(() => {
+        endSession();
+        if (accountCurrent(session)) window.location.reload();
+      }, 800);
+    } catch (error) {
+      if (accountCurrent(session)) toast.error(error);
+      endSession();
+    } finally {
+      if (accountCurrent(session)) setRestoringBackup(false);
+    }
+  }
+
+  return {
+    target: restoreTarget,
+    ask: setRestoreTarget,
+    busy: restoringBackup,
+    confirm: confirmRestoreBackup,
+    lost: restoredWithLoss?.lost ?? [],
+    acknowledge: continueAfterLoss,
+  };
+}
+
 /** Creating, uploading, downloading, restoring and deleting backups, and which is under way. */
 export function useBackupArchives(shown: boolean, catalog: BackupCatalog) {
   const { t } = useI18n();
@@ -148,19 +205,16 @@ export function useBackupArchives(shown: boolean, catalog: BackupCatalog) {
   const backupCommand = useBackupCommand();
   const unowned = useUnownedBackups(shown);
   const adoption = useBackupAdoption(backupCommand);
+  const restore = useBackupRestore(backupCommand);
   const [backingUp, setBackingUp] = useState(false);
-  const [restoreTarget, setRestoreTarget] = useState<BackupMeta | null>(null);
   const [deleteBackupTarget, setDeleteBackupTarget] = useState<BackupMeta | null>(null);
   const [uploadingBackup, setUploadingBackup] = useState(false);
-  const [restoringBackup, setRestoringBackup] = useState(false);
   const [deletingBackup, setDeletingBackup] = useState<string | null>(null);
-  const [restoredWithLoss, setRestoredWithLoss] = useState<RestoredWithLoss | null>(null);
 
   const [downloadingBackup, setDownloadingBackup] = useState<string | null>(null);
   useEffect(
     () =>
       onAuthChange(() => {
-        setRestoreTarget(null);
         setDeleteBackupTarget(null);
       }),
     [],
@@ -200,47 +254,6 @@ export function useBackupArchives(shown: boolean, catalog: BackupCatalog) {
       if (accountCurrent(session)) toast.error(error);
     } finally {
       if (accountCurrent(session)) setUploadingBackup(false);
-    }
-  }
-
-  useEffect(() => restoredWithLoss?.endSession, [restoredWithLoss]);
-
-  function continueAfterLoss() {
-    restoredWithLoss?.endSession();
-    setRestoredWithLoss(null);
-    window.location.reload();
-  }
-
-  async function confirmRestoreBackup() {
-    if (!restoreTarget) return;
-    const session = getSessionVersion();
-    const endSession = holdSessionExpiry();
-    setRestoringBackup(true);
-    try {
-      const receipt = await backupCommand.run({ kind: "restore", session, target: restoreTarget });
-      if (!accountCurrent(session)) {
-        endSession();
-        return;
-      }
-      if (receipt.kind !== "restored") throw new Error("Expected a restored backup receipt");
-      toast.success(
-        uiText("settings.backupRestoredFiles", { count: receipt.result.restored_files }),
-      );
-      setRestoreTarget(null);
-      const lost = receipt.result.lost_credentials;
-      if (lost.length > 0) {
-        setRestoredWithLoss({ lost, endSession });
-        return;
-      }
-      window.setTimeout(() => {
-        endSession();
-        if (accountCurrent(session)) window.location.reload();
-      }, 800);
-    } catch (error) {
-      if (accountCurrent(session)) toast.error(error);
-      endSession();
-    } finally {
-      if (accountCurrent(session)) setRestoringBackup(false);
     }
   }
 
@@ -284,14 +297,7 @@ export function useBackupArchives(shown: boolean, catalog: BackupCatalog) {
     upload: handleBackupUpload,
     downloading: downloadingBackup,
     download: handleDownloadBackup,
-    restore: {
-      target: restoreTarget,
-      ask: setRestoreTarget,
-      busy: restoringBackup,
-      confirm: confirmRestoreBackup,
-      lost: restoredWithLoss?.lost ?? [],
-      acknowledge: continueAfterLoss,
-    },
+    restore,
     deletion: {
       target: deleteBackupTarget,
       ask: setDeleteBackupTarget,

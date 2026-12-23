@@ -570,7 +570,7 @@ def _provider_in_use() -> StorageProviderConfig | None:
     )
 
 
-def _storage_without_credentials(config: SystemConfig) -> dict[str, Any]:
+def _storage_without_credentials(config: SystemConfig) -> dict[str, object]:
     if config.storage_provider:
         return _json_object(
             config.storage_provider_config_json, code=_STORED_PROVIDER_INVALID
