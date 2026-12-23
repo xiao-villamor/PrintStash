@@ -63,7 +63,8 @@ export type Limits = {
  * What one check asks for apart from the usual. `outdated` says that somebody else changed what
  * is stored: the open page may not know it, so only a page loaded again must be right. Without
  * `reload` no page is loaded again, for a check after a step that changed nothing. `isLasting` says
- * that no patience helps against what was found, so that the verdict need not wait for it.
+ * that no patience helps against what was found, so that the verdict need not wait for it. More
+ * patience than usual also gives the installation more time to settle, or it would run out first.
  */
 export type Special = Partial<Limits> & {
   outdated?: boolean;
@@ -353,7 +354,9 @@ export async function createObserver(views: Views, limits: Partial<Limits> = {})
     isLasting = () => false,
     ...special
   }: Special = {}): Promise<Verdict> => {
-    const { patienceMs, timeoutMs } = { ...usual, ...special };
+    const { patienceMs = usual.patienceMs } = special;
+    const longer = Math.max(patienceMs - usual.patienceMs, 0);
+    const { timeoutMs = usual.timeoutMs + longer } = special;
     const begun = performance.now();
     const activity = views.activity();
     const elapsed = () => performance.now() - begun;

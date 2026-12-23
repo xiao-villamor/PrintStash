@@ -997,6 +997,13 @@ describe("observer", () => {
       later(() => world.show(cards("Gear")));
       expect(await observer.check()).toMatchObject({ verdict: "agrees" });
     });
+    it("reports what is still wrong after more patience than it usually has time", async () => {
+      const world = installation();
+      const observer = await createObserver(world.views, LIMITS);
+      world.show(cards());
+      const verdict = await observer.check({ patienceMs: LIMITS.timeoutMs + 50 });
+      expect(verdict).toMatchObject({ verdict: "disagrees" });
+    });
     it("spends no patience on what never ends", async () => {
       const world = installation();
       const observer = await createObserver(world.views, { patienceMs: 60_000, timeoutMs: 90_000 });
