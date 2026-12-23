@@ -40,8 +40,14 @@ BACKEND_SUITES = {
         " tests/integration/api/v1/taxonomy tests/integration/modules/ingestion"
         " tests/integration/modules/derivatives"
     ),
-    "integration-migrations-a": "tests/integration/db/migrations/test_[a-lqr]*.py",
-    "integration-migrations-b": "tests/integration/db/migrations/test_[m-ps-z]*.py",
+    "integration-migrations-a": (
+        "tests/integration/db/migrations/test_[a-lqr]*.py"
+        " tests/integration/db/migrations/test_mi*.py"
+    ),
+    "integration-migrations-b": (
+        "tests/integration/db/migrations/test_m[!i]*.py"
+        " tests/integration/db/migrations/test_[n-ps-z]*.py"
+    ),
     "integration-platform": (
         "tests/integration/bootstrap tests/integration/core"
         " tests/integration/db/test_*.py tests/integration/db/models"
