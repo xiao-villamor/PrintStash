@@ -3,8 +3,9 @@ from __future__ import annotations
 import asyncio
 import secrets
 import time
+from collections import deque
 from contextlib import ExitStack
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from functools import partial
 from pathlib import Path
@@ -89,9 +90,17 @@ ProviderBuilder = Callable[[Printer], PrinterProviderClient]
 
 @dataclass
 class FleetSchedulerStatus:
+    """What this process remembers of its passes; a restart may lose all of it.
+
+    ``waiting`` holds the printers that refused in a pass without time for the
+    whole queue, the longest unasked first. The next pass asks them last. Lost,
+    it costs one more question to each of them.
+    """
+
     last_tick_at: datetime | None = None
     last_dispatch_at: datetime | None = None
     last_error: str | None = None
+    waiting: dict[int, str] = field(default_factory=dict)
 
 
 scheduler_status = FleetSchedulerStatus()
@@ -1053,15 +1062,20 @@ async def _claim_next(
 
 
 async def dispatch_next(
-    provider_builder: ProviderBuilder, *, deadline: float | None = None
+    provider_builder: ProviderBuilder,
+    *,
+    deadline: float | None = None,
+    refused: dict[int, str] | None = None,
 ) -> int | None:
     """Atomically claim and dispatch oldest eligible assigned fleet job.
 
     A printer that refuses the start is left alone: the job goes back to the
     queue with the reason, and the next job for another printer takes its turn.
+    ``refused`` names the printers to leave alone from the start, and gains the
+    ones that refuse now.
     """
     excluded: set[int] = set()
-    refused: dict[int, str] = {}
+    refused = {} if refused is None else refused
     while True:
         attempt, claim = await _claim_next(excluded, refused, deadline)
         if attempt is None:
@@ -1369,20 +1383,35 @@ async def _dispatch_claimed(
 async def drain_dispatch_queue(
     provider_builder: ProviderBuilder, *, budget_seconds: float
 ) -> int:
-    """Dispatch eligible queued fleet jobs until none is eligible or time runs out."""
+    """Dispatch eligible queued fleet jobs until none is eligible or time runs out.
+
+    A pass asks each printer once. Those that refused in an earlier pass without
+    time for the whole queue come after everyone else, the longest unasked
+    first, so silent printers cannot keep the others from their turn.
+    """
     deadline = time.monotonic() + budget_seconds
+    waiting = scheduler_status.waiting
+    asked_before = deque(waiting)
     dispatched = 0
     while time.monotonic() < deadline:
         scheduler_status.last_tick_at = utcnow()
         try:
-            job_id = await dispatch_next(provider_builder, deadline=deadline)
+            job_id = await dispatch_next(
+                provider_builder, deadline=deadline, refused=waiting
+            )
             scheduler_status.last_error = None
         except Exception as exc:  # noqa: BLE001 - one bad claim ends the slice
             logger.exception("fleet dispatch slice failed")
             scheduler_status.last_error = exc.__class__.__name__
             break
         if job_id is None:
-            break
+            if time.monotonic() >= deadline:
+                break
+            if not asked_before:
+                waiting.clear()
+                break
+            del waiting[asked_before.popleft()]
+            continue
         dispatched += 1
         scheduler_status.last_dispatch_at = utcnow()
     return dispatched

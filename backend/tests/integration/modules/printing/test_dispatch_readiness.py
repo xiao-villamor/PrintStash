@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from functools import partial
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
@@ -21,6 +22,7 @@ from app.db.models import (
     PrintJob,
     PrintJobState,
 )
+from app.modules.printing import printer_jobs
 from app.modules.printing.printer_jobs import dispatch_next, drain_dispatch_queue
 from app.modules.printing.printer_provider import (
     PROVIDERS,
@@ -472,6 +474,152 @@ class TestDispatchReadiness:
         started = db_session.exec(select(PrintJob)).one()
         assert (started.state, started.blocked_reason) == (PrintJobState.STARTED, None)
         assert db_session.exec(select(PrinterDispatchLease)).all() == []
+
+
+class _Farm:
+    """Printers that take five seconds not to answer, on a clock of their own.
+
+    A pass lasts thirty seconds, so it has time for six of them.
+    """
+
+    SILENCE_SECONDS = 5.0
+
+    def __init__(self, app, printers):
+        self._build = partial(
+            get_provider_client, registry=app.state.printer_provider_registry
+        )
+        self.printers = printers
+        self.silent = set(printers)
+        self.asked = []
+        self.started = []
+        self.now = 0.0
+
+    def _client(self, printer):
+        client = self._build(printer)
+        printer_id = printer.id
+
+        async def last_run():
+            if printer_id in self.silent:
+                self.asked.append(printer_id)
+                self.now += self.SILENCE_SECONDS
+                raise ProviderError("no answer", code="provider_timeout")
+            return LastRun("standby", None)
+
+        async def start(*_args, **_kwargs):
+            self.started.append(printer_id)
+            return {}
+
+        client.last_run = last_run
+        client.upload = AsyncMock(return_value={})
+        client.start = start
+        return client
+
+    def work_pass(self):
+        self.asked = []
+        return asyncio.run(drain_dispatch_queue(self._client, budget_seconds=30))
+
+
+@pytest.mark.usefixtures("threaded_hub_db")
+class TestSilentPrinters:
+    """A pass has time for six silent printers, and there are more of them."""
+
+    @pytest.fixture
+    def farm(self, app, make_printer, monkeypatch):
+        def build(count):
+            printers = [
+                make_printer(
+                    provider=PrinterProvider.MOONRAKER,
+                    name=f"Voron {number}",
+                    moonraker_url=f"http://voron-{number}",
+                ).id
+                for number in range(count)
+            ]
+            farm = _Farm(app, printers)
+            monkeypatch.setattr(
+                printer_jobs, "time", SimpleNamespace(monotonic=lambda: farm.now)
+            )
+            return farm
+
+        monkeypatch.setattr(
+            printer_jobs, "scheduler_status", printer_jobs.FleetSchedulerStatus()
+        )
+        return build
+
+    @pytest.fixture
+    def queue(self, client, auth_headers, stored, db_session):
+        artifact = stored("dispatch.gcode", b"G28\n")
+
+        def submit(printer_id):
+            """A job that already waited for its printer, as in a busy farm."""
+            response = client.post(
+                "/api/v1/fleet/queue",
+                headers=auth_headers,
+                json={
+                    "file_id": artifact.id,
+                    "strategy": "manual",
+                    "printer_id": printer_id,
+                },
+            )
+            assert response.status_code == 201, response.text
+            job = db_session.get(PrintJob, response.json()["id"])
+            job.blocked_reason = "printer_unavailable"
+            db_session.add(job)
+            db_session.commit()
+            return job.id
+
+        return submit
+
+    @pytest.mark.parametrize(("silent", "passes"), [(7, 2), (20, 4)])
+    def test_a_free_printer_starts_once_the_others_had_their_turn(
+        self, farm, queue, silent, passes
+    ):
+        farm = farm(silent + 1)
+        free = farm.printers[-1]
+        farm.silent.discard(free)
+        for printer_id in farm.printers:
+            queue(printer_id)
+
+        assert sum(farm.work_pass() for _ in range(passes)) == 1
+        assert farm.started == [free]
+
+    def test_every_printer_is_asked_before_one_is_asked_again(self, farm, queue):
+        farm = farm(8)
+        for printer_id in farm.printers:
+            queue(printer_id)
+        asked = []
+
+        for _ in range(4):
+            farm.work_pass()
+            asked += farm.asked
+
+        assert asked == farm.printers * 3
+
+    def test_the_first_job_of_a_printer_that_answers_again_starts_first(
+        self, farm, queue, db_session
+    ):
+        farm = farm(8)
+        jobs = {printer_id: queue(printer_id) for printer_id in farm.printers}
+        first = farm.printers[0]
+        later = queue(first)
+        farm.work_pass()
+        farm.silent.discard(first)
+
+        farm.work_pass()
+
+        db_session.expire_all()
+        assert farm.started == [first]
+        assert db_session.get(PrintJob, jobs[first]).state == PrintJobState.STARTED
+        assert db_session.get(PrintJob, later).state == PrintJobState.QUEUED
+
+    def test_a_pass_with_time_for_everyone_remembers_nobody(self, farm, queue):
+        farm = farm(2)
+        for printer_id in farm.printers:
+            queue(printer_id)
+
+        assert farm.work_pass() == 0
+
+        assert farm.asked == farm.printers
+        assert printer_jobs.scheduler_status.waiting == {}
 
 
 _VAULT = (AnalyticsChange, File, LibraryRevision, Model, PrintJob, PrinterDispatchLease)

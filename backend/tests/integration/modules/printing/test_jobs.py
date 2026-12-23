@@ -215,7 +215,7 @@ class TestDispatchJob:
         build_print_job(db_session, artifact)
         routed = [11]
 
-        async def dispatch_one(_builder, *, deadline=None) -> int | None:
+        async def dispatch_one(_builder, *, deadline=None, refused=None) -> int | None:
             if not routed:
                 return None
             job_id = routed.pop()
@@ -250,7 +250,9 @@ class TestDispatchJob:
         build_print_job(db_session, artifact)
         passes: list[float | None] = []
 
-        async def upload_then_refusal(_builder, *, deadline=None) -> int | None:
+        async def upload_then_refusal(
+            _builder, *, deadline=None, refused=None
+        ) -> int | None:
             passes.append(deadline)
             if len(passes) == 1:
                 await asyncio.sleep(max(0.0, deadline - time.monotonic()))
@@ -274,7 +276,9 @@ class TestDispatchJob:
         # stops the completion nudge from resubmitting the pass forever.
         build_print_job(db_session, artifact)
 
-        async def nothing_eligible(_builder, *, deadline=None) -> int | None:
+        async def nothing_eligible(
+            _builder, *, deadline=None, refused=None
+        ) -> int | None:
             return None
 
         monkeypatch.setattr(printer_jobs, "dispatch_next", nothing_eligible)
