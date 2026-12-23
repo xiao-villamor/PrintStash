@@ -94,4 +94,15 @@ test.describe("the explorer's user", () => {
     await user.page().evaluate("selection.hidden = false");
     await expect(user.act(rename("second"))).rejects.toThrow("intercepts pointer events");
   });
+
+  for (const { asked, status } of [
+    { asked: "/api/v1/printers/1/pause", status: 503 },
+    { asked: "/api/v1/printers/1/ws-ticket", status: 200 },
+    { asked: "/api/v1/fleet/compatibility", status: 200 },
+  ])
+    test(`a refusal answers ${asked} with ${status}`, async ({ user }) => {
+      await user.act({ ...rename("first"), trouble: "refused" });
+      const post = `fetch("${asked}", { method: "POST" }).then((answer) => answer.status)`;
+      expect(await user.page().evaluate(post)).toBe(status);
+    });
 });

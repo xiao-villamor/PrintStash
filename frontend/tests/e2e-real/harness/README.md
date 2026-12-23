@@ -62,6 +62,12 @@ of the container does. If that fails it does not serve, and the error shows why.
 restart requested through the API only replaces the server, without a migration.
 `printerCommands(home)` reads what the printer received, even while the backend is stopped.
 
+[bench.ts](bench.ts) is for a test that needs several printers, or one that goes wrong while the
+rest works. Start the installation with `printer: emulatorOf(home)`, give `openBench` the
+installation, and register each printer at `urlOf(name)`. `act` works the screen of a printer:
+it finishes, fails, pauses, resumes, cancels, starts or clears a print. `connect` makes its line
+`up`, `slow`, `mute` or `down`. Call `close` at the end.
+
 `start` refuses a directory that is in use, that another start has just taken, or that is
 inside another installation. A check of a service reads its port before the processes, so a
 server that begins to listen meanwhile is found late and never taken for a foreign one. `reset` refuses an installation whose `data`, `tmp` or logs

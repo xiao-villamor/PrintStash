@@ -5,7 +5,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Step } from "../e2e-real/explorer/domains";
-import { STARTS } from "../e2e-real/explorer/colleague";
 import { readCommand, untilAsked, Usage } from "../e2e-real/explorer/command";
 import { corpus } from "../e2e-real/explorer/corpus";
 import type { Replay } from "../e2e-real/explorer/report";
@@ -28,10 +27,26 @@ describe("the explorer's command", () => {
     return file;
   };
 
-  it("explores from every start until its budget is spent", async () => {
+  it.each([
+    { domain: "library", starts: ["lived-in", "stocked", "empty"] },
+    { domain: "printing", starts: ["workshop", "busy"] },
+    { domain: "all", starts: ["lived-in", "stocked", "workshop", "busy"] },
+  ])("explores the domain $domain from the starts that hold it", async ({ domain, starts }) => {
+    const { plan } = await explored("--domain", domain);
+    expect(plan.focus).toBe(domain);
+    expect(new Set(plan.starts)).toEqual(new Set(starts));
+  });
+  it("explores the domain that a start is of", async () => {
+    const { plan } = await explored("--domain", "printing", "--start", "busy");
+    expect(plan).toMatchObject({ focus: "printing", starts: ["busy"] });
+  });
+  it("knows no other domain", async () => {
+    await expect(read("--domain", "materials")).rejects.toThrow("Usage");
+  });
+  it("explores the Library until its budget is spent", async () => {
     const { plan, name, replayed } = await explored("--budget", "90s");
     expect(plan).toMatchObject({ seed: 1, budget: 90_000, most: Infinity, length: 8 });
-    expect(new Set(plan.starts)).toEqual(new Set(STARTS));
+    expect(plan.focus).toBe("library");
     expect(plan.homes.length).toBe(2);
     expect({ name, replayed }).toEqual({ name: "seeded", replayed: null });
   });

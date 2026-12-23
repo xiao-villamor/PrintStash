@@ -37,6 +37,8 @@ function computer() {
     close: async (): Promise<void> => undefined,
     clean: async (_home: string): Promise<void> => undefined,
     begin: async (_journey: number, _notes: Notes): Promise<void> => undefined,
+    finish: async (_journey: number): Promise<void> => undefined,
+    owed: (_steps: Step[], _journey: number): Step[] => [],
     take: async (_step: Step, _journey: number): Promise<void> => undefined,
   };
   const machine: Machine<Scene> = {
@@ -85,12 +87,15 @@ function computer() {
               lost: null,
             }),
             offers: () => [{ step: { act: "open-trash" }, weight: 1 }],
+            owed: () =>
+              does.owed(steps, journey).map((step) => ({ step, what: `what ${step.act} is for` })),
             take: async (step) => {
               steps.push(step);
               tally.actions += 1;
               tally.judgedPage += 1;
               await does.take(step, journey);
             },
+            finish: async () => does.finish(journey),
             end: async () => void used.delete(home),
           };
         },
@@ -108,6 +113,7 @@ describe("a run", () => {
   let cancelled = new AbortController();
   let scene = computer();
   const plan = (changes: Partial<Plan> = {}): Plan => ({
+    focus: "all",
     shows: 0,
     generator: seeded,
     seed: 1,
@@ -167,6 +173,13 @@ describe("a run", () => {
     ]);
   });
 
+  it("looks at everything once more when a journey ends", async () => {
+    scene.does.finish = async (journey) => {
+      if (journey === 2) throw new Found([finding]);
+    };
+    const { discoveries } = await explore(plan({ shows: 1 }), scene.machine);
+    expect(discoveries).toMatchObject([{ sequence: [trash, trash], startState: "empty" }]);
+  });
   it("names the start in which something was found before the first step", async () => {
     scene.does.begin = async (journey) => {
       if (journey === 2) throw new Found([finding]);
@@ -197,6 +210,49 @@ describe("a run", () => {
     const { verdict, message } = summarize(await explore(plan(), scene.machine));
     expect(verdict).toBe("inconclusive");
     expect(message).toContain("The browser hangs");
+  });
+
+  describe("with something that the product still owes", () => {
+    const wait: Step = { act: "await-printer", printer: "Voron" };
+    const owing = () => {
+      scene.does.owed = (steps) => (steps.some(({ act }) => act === wait.act) ? [] : [wait]);
+    };
+    it("waits for it at the end of each journey", async () => {
+      owing();
+      const run = await explore(plan(), scene.machine);
+      for (const { steps: done } of scene.played) expect(done).toEqual([trash, trash, wait]);
+      expect(run.unjudged).toEqual([]);
+    });
+    it("finds what never comes, with the steps that lead to it", async () => {
+      owing();
+      scene.does.take = async ({ act }) => {
+        if (act === wait.act) throw new Found([finding]);
+      };
+      const { discoveries } = await explore(plan({ length: 1 }), scene.machine);
+      expect(discoveries).toMatchObject([{ sequence: [trash, wait] }]);
+    });
+    it("does not wait for ever for what stays away", async () => {
+      scene.does.owed = () => [wait];
+      const run = await explore(plan({ most: 1 }), scene.machine);
+      expect(run.unjudged).toEqual([{ journey: 1, what: "what await-printer is for" }]);
+    });
+    it("says what nobody waited for when the time was over", async () => {
+      owing();
+      scene.does.take = async () => new Promise((done) => void setTimeout(done, 60));
+      const run = await explore(plan({ budget: 50, length: 1 }), scene.machine);
+      const summary = summarize(run);
+      expect(steps()).toEqual([1]);
+      expect(summary.unjudged).toEqual([{ journey: 1, what: "what await-printer is for" }]);
+      expect(summary.message).toContain("not judged: what await-printer is for in journey 1");
+    });
+    it("says what was left when an open case ended the journey", async () => {
+      owing();
+      scene.does.take = async () => {
+        throw new Recognised("missing-1");
+      };
+      const { unjudged } = await explore(plan({ most: 1 }), scene.machine);
+      expect(unjudged).toHaveLength(1);
+    });
   });
 
   describe("with open cases", () => {

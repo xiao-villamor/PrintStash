@@ -1,6 +1,6 @@
 import type { Stored } from "../observer/judge.ts";
 import type { Intent, Outcome } from "../observer/world.ts";
-import type { Renamed, Trouble } from "./act.ts";
+import { always, type Renamed, type Trouble } from "./act.ts";
 import { browsing } from "./browsing.ts";
 import {
   ACTS,
@@ -52,11 +52,19 @@ export const LOOKS: ReadonlySet<string> = new Set(
   Object.entries(ACTS).flatMap(([name, { does }]) => (does === "look" ? [name] : [])),
 );
 
-type Risks = { canDouble?: false; canRefuse?: false; overtaking?: object };
+type Risks = {
+  isApart?: true;
+  isRefused?: unknown;
+  canDouble?: false;
+  canRefuse?: false;
+  overtaking?: object;
+};
 
-const troublesOf = ({ canDouble, canRefuse, overtaking }: Risks) =>
+const troublesOf = ({ isApart, isRefused, canDouble, canRefuse, overtaking }: Risks) =>
   TROUBLE.filter(
     ([trouble]) =>
+      !isApart &&
+      !(isRefused === always && trouble !== "slow") &&
       !(trouble === "double" && canDouble === false) &&
       !(trouble === "refused" && canRefuse === false) &&
       (trouble !== "overtaken" || overtaking !== undefined),
@@ -110,11 +118,12 @@ const namesIn = (step: Step): string[] => {
   const renamed = renamedBy(step) && "to" in step ? [step.to ?? ""] : [];
   if ("models" in step)
     return [...step.models, ...("collections" in step ? step.collections : []), ...renamed];
+  if ("printer" in step) return [step.printer];
   if ("model" in step) return [step.model, ...renamed];
   return "collection" in step ? [step.collection, ...renamed] : [];
 };
 
-/** Whether two steps are about the same Model or collection. */
+/** Whether two steps are about the same Model, collection or printer. */
 export const sharesTarget = (one: Step, other: Step): boolean =>
   namesIn(one).some((name) => namesIn(other).includes(name));
 

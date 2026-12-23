@@ -1,3 +1,13 @@
+import {
+  isAboutPrinting,
+  isInVain,
+  mayBeInVain,
+  NotLikeThat,
+  worked,
+  type Workshop,
+  type WorkshopIntent,
+} from "./workshop.ts";
+
 export type Artifact = { name: string; sha256: string };
 
 export type Details = {
@@ -8,8 +18,12 @@ export type Details = {
   favorite: boolean;
 };
 
-/** What the user noted on a file. `recommended` is null when the product has to choose. */
+/**
+ * What the user noted on a file. `recommended` is null when the product has to choose. `file` is
+ * the id of the file, once it is known: the same bytes may be stored more than once.
+ */
 export type Mark = {
+  file?: number;
   sha256: string;
   label: string;
   status: string;
@@ -39,8 +53,9 @@ export type Order = { sha256: string; start: boolean };
 /**
  * What the user has reason to believe exists. Collections are paths of names, `Parts/Gears`, and
  * `about` says what is known of some of them. `views` are the names of what the user saved.
- * `printed` are the files that a printer was told to print. Once a print has ended well, the
- * product may call a file good that nobody has judged yet.
+ * `printed` are the files that a printer was told to print, until such a print has ended well, and
+ * `finished` the prints whose good end is known. The `workshop` is there only in an installation
+ * that has printers of the bench, and holds its own prints.
  */
 export type World = {
   models: Model[];
@@ -52,6 +67,8 @@ export type World = {
   about?: About[];
   views?: string[];
   printed?: string[];
+  finished?: number[];
+  workshop?: Workshop;
 };
 
 /**
@@ -85,10 +102,21 @@ export type Intent =
   | { do: "delete"; models: string[] }
   | { do: "restore"; models: string[] }
   | { do: "purge"; models: string[] }
-  | { do: "print"; order: Order };
+  | { do: "print"; order: Order }
+  | WorkshopIntent;
 
 /** The user could not have done this, because what it needs does not exist. */
 export class Impossible extends Error {}
+
+function printed(world: World, intent: WorkshopIntent): World[] {
+  if (!world.workshop) throw new Impossible("There are no printers");
+  try {
+    return worked(world.workshop, intent, Date.now()).map((workshop) => ({ ...world, workshop }));
+  } catch (error) {
+    if (error instanceof NotLikeThat) throw new Impossible(error.message);
+    throw error;
+  }
+}
 
 const within = (path: string, collection: string) =>
   path === collection || path.startsWith(`${collection}/`);
@@ -315,6 +343,7 @@ function withoutTag(world: World, tag: string): World {
  * is known by its mesh alone, so G-code that only such Models hold may also begin a new one.
  */
 export function results(world: World, intent: Intent): World[] {
+  if (isAboutPrinting(intent)) return printed(world, intent);
   const after = apply(world, intent);
   if (intent.do !== "add-model") return [after];
   const known = new Set(
@@ -351,6 +380,7 @@ export function results(world: World, intent: Intent): World[] {
 
 /** The world after an intent is carried out in full. */
 export function apply(world: World, intent: Intent): World {
+  if (isAboutPrinting(intent)) return printed(world, intent)[0];
   switch (intent.do) {
     case "look":
       return world;
@@ -485,7 +515,7 @@ export type Outcome = "done" | "doubtful" | "refused" | "lost";
 /** One recorded action. Keep it to record a retry of the same action. */
 export type Action = { readonly intent: Intent };
 
-/** A world the user could be in, and the lost actions that took effect in it. */
+/** A world the user could be in, and the uncertain actions that took effect in it. */
 export type Candidate = { world: World; landed: ReadonlySet<Action> };
 
 function ifPossible(world: World, part: Intent): World[] {
@@ -509,7 +539,8 @@ function halfDone(world: World, { parts }: Extract<Intent, { do: "all" }>): Worl
  * Every world that can follow an action.
  *
  * A lost response leaves two: the action took effect, or it did not. Repeating an action
- * that had taken effect must not do it twice.
+ * that had taken effect must not do it twice. A printer may be asked for something in vain, and
+ * then the action has not landed: PrintStash must tell its user so.
  */
 export function advance(candidates: Candidate[], action: Action, outcome: Outcome): Candidate[] {
   const next = candidates.flatMap((candidate) => {
@@ -517,8 +548,17 @@ export function advance(candidates: Candidate[], action: Action, outcome: Outcom
     let after: Candidate[] = [];
     try {
       const open = outcome === "lost" || outcome === "doubtful";
-      const landed = open ? new Set([...candidate.landed, action]) : candidate.landed;
-      after = results(candidate.world, action.intent).map((world) => ({ world, landed }));
+      const isUncertain = open || mayBeInVain(action.intent);
+      const landed = isUncertain ? new Set([...candidate.landed, action]) : candidate.landed;
+      const { workshop } = candidate.world;
+      const isAskedInVain = (world: World) =>
+        workshop !== undefined &&
+        world.workshop !== undefined &&
+        isInVain(action.intent, workshop, world.workshop);
+      after = results(candidate.world, action.intent).map((world) => ({
+        world,
+        landed: isAskedInVain(world) ? candidate.landed : landed,
+      }));
       if (open && action.intent.do === "all")
         after.push(
           ...halfDone(candidate.world, action.intent).map((world) => ({ ...candidate, world })),

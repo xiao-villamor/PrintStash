@@ -41,10 +41,15 @@ const STOCK = {
       { act: "delete-collection", collection: "attic" },
     ],
   },
+} satisfies Record<string, Stock>;
+const HELD = {
+  ...STOCK,
+  workshop: STOCK.stocked,
+  busy: STOCK.stocked,
 } satisfies Record<StartState, Stock>;
 
 /** What the colleague deletes before a journey begins. */
-export const deletedIn = (start: StartState): LibraryStep[] => STOCK[start].deleted;
+export const deletedIn = (start: StartState): LibraryStep[] => HELD[start].deleted;
 
 const bytes = (file: string) => {
   const form = new FormData();
@@ -75,7 +80,7 @@ async function upload(call: Call, { model: name, collection, files }: Model): Pr
 
 /** Fill an empty Library. */
 export async function stock(call: Call, start: StartState): Promise<void> {
-  const { collections, models } = STOCK[start];
+  const { collections, models } = HELD[start];
   const made = new Map<string, number>();
   for (const path of collections) {
     const parent = made.get(parentOf(path));

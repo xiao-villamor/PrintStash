@@ -23,6 +23,14 @@ Every fault is off unless asked for. ``--start-reply`` decides what one start co
 does and answers, repeated for the following ones, and later starts answer normally.
 ``--report-fault`` delivers the WebSocket's status reports late, repeated or out of
 order, and HTTP queries keep telling the truth.
+
+``--controls`` adds what somebody at the machine can do, under ``/emulator/``: move
+the clock of a print, end it, or use the printer's own screen. It also lists what the
+printer received, with the bytes of each file at that moment, refuses a start while it
+prints and a change of the file that it prints, keeps cancelled and failed runs in the
+history, and leaves the first tenth of a print out of ``print_duration``, as Moonraker does
+until the first filament flows. ``--benches`` serves more printers of the same kind from this
+process, the second one under ``/bench-2`` and so on.
 """
 
 from __future__ import annotations
@@ -46,6 +54,7 @@ from .printer_faults import ReportFault, ReportFeed, StartReply
 # How often the WebSocket pushes a status update. Real Moonraker is faster; this
 # is snappy enough for tests while keeping log noise down.
 PUSH_INTERVAL_S = 0.5
+FLOWING = 0.9
 
 
 class MockState:
@@ -66,10 +75,17 @@ class MockState:
         late_start_s: float = 0.0,
         report_faults: Collection[ReportFault] = (),
         spool_grams: Sequence[float] = (1000.0,),
+        controls: bool = False,
     ) -> None:
+        self._skipped = 0.0
         self.sim = PrintSim(
-            total_mm=total_mm, total_seconds=total_seconds, print_seconds=print_seconds
+            total_mm=total_mm,
+            total_seconds=total_seconds,
+            print_seconds=print_seconds,
+            monotonic=lambda: time.monotonic() + self._skipped,
         )
+        self.controls = controls
+        self.received: list[dict[str, str]] = []
         self.api_key = api_key
         self.native_spoolman = native_spoolman
         self.moonraker_instance_id = moonraker_instance_id
@@ -141,7 +157,46 @@ class MockState:
 
     # -- simulation ---------------------------------------------------------
 
+    def advance(self, print_seconds: float) -> None:
+        """Move the clock of the print, in seconds of the print itself."""
+        self._skipped += print_seconds / self.sim.speed
+        self.status()
+
+    def fail(self) -> None:
+        self.sim.fail()
+        self._record_unfinished("error")
+
+    def receive(self, command: str, filename: str = "") -> None:
+        content = self.file_contents.get(filename, b"")
+        self.received.append(
+            {
+                "command": command,
+                "file": filename,
+                "sha256": sha256(content).hexdigest() if filename else "",
+            }
+        )
+
+    def refuses_start(self) -> bool:
+        """Klipper answers "SD busy" while it prints, but not while it is paused."""
+        return self.controls and self.status()["print_stats"]["state"] == "printing"
+
+    def refuses_change(self, filename: str) -> bool:
+        """Moonraker keeps the file that is on the table, paused or not."""
+        self.status()
+        return self.controls and self.sim.is_active() and self.sim.filename == filename
+
+    def _printed(self) -> float:
+        """The seconds of the print in which filament flowed, with controls a part of all."""
+        return self.sim.elapsed() * (FLOWING if self.controls else 1.0)
+
+    def _record_unfinished(self, status: str) -> None:
+        if self.controls:
+            self._record_history(status)
+
     def start(self, filename: str) -> None:
+        self.status()
+        if self.sim.is_active():
+            self._record_unfinished("cancelled")
         self.sim.start(filename)
         self._job_started_at = time.time()
         self._job_spool_ids = []
@@ -164,7 +219,10 @@ class MockState:
         self.sim.resume()
 
     def cancel(self) -> None:
+        active = self.sim.is_active()
         self.sim.cancel()
+        if active:
+            self._record_unfinished("cancelled")
 
     def emergency_stop(self) -> None:
         self.sim.emergency_stop()
@@ -238,7 +296,7 @@ class MockState:
                 raise ValueError("Move out of range")
         self.position[index] = new_position
 
-    def _record_history(self) -> None:
+    def _record_history(self, status: str = "completed") -> None:
         self._job_id += 1
         ended = time.time()
         self.history.insert(
@@ -246,10 +304,10 @@ class MockState:
             {
                 "job_id": f"{self._job_id:06X}",
                 "filename": self.sim.filename,
-                "status": "completed",
-                "filament_used": self.sim.total_mm,
-                "print_duration": self.sim.total_seconds,
-                "total_duration": self.sim.total_seconds,
+                "status": status,
+                "filament_used": self.sim.filament_used(),
+                "print_duration": self._printed(),
+                "total_duration": self.sim.elapsed(),
                 "start_time": self._job_started_at
                 if self._job_started_at is not None
                 else ended - self.sim.total_seconds,
@@ -314,7 +372,7 @@ class MockState:
             "print_stats": {
                 "state": self.sim.state,
                 "filename": self.sim.filename,
-                "print_duration": round(elapsed, 2),
+                "print_duration": round(self._printed(), 2),
                 "total_duration": round(elapsed, 2),
                 "filament_used": filament_used,
                 "message": "",
@@ -365,6 +423,66 @@ class MockState:
         }
 
 
+def _add_controls(app: FastAPI, state: MockState) -> None:
+    """What somebody at the machine does and sees, apart from Moonraker's own API."""
+
+    def seen() -> dict[str, Any]:
+        stats = state.status()["print_stats"]
+        return {
+            "received": state.received,
+            "files": {
+                name: sha256(content).hexdigest()
+                for name, content in state.file_contents.items()
+            },
+            "state": stats["state"],
+            "filename": stats["filename"],
+        }
+
+    @app.get("/emulator/seen")
+    async def look() -> dict[str, Any]:
+        return seen()
+
+    @app.post("/emulator/advance")
+    async def advance(seconds: float) -> dict[str, Any]:
+        state.advance(seconds)
+        return seen()
+
+    @app.post("/emulator/finish")
+    async def finish() -> dict[str, Any]:
+        state.advance(state.sim.total_seconds)
+        return seen()
+
+    @app.post("/emulator/fail")
+    async def fail() -> dict[str, Any]:
+        state.fail()
+        return seen()
+
+    @app.post("/emulator/pause")
+    async def pause() -> dict[str, Any]:
+        state.pause()
+        return seen()
+
+    @app.post("/emulator/resume")
+    async def resume() -> dict[str, Any]:
+        state.resume()
+        return seen()
+
+    @app.post("/emulator/cancel")
+    async def cancel() -> dict[str, Any]:
+        state.cancel()
+        return seen()
+
+    @app.post("/emulator/clear")
+    async def clear() -> dict[str, Any]:
+        state.sim.reset_file()
+        return seen()
+
+    @app.post("/emulator/start")
+    async def start(filename: str) -> dict[str, Any]:
+        state.start(filename)
+        return seen()
+
+
 def create_app(
     *,
     total_mm: float = 1200.0,
@@ -379,6 +497,7 @@ def create_app(
     late_start_s: float = 0.0,
     report_faults: Collection[ReportFault] = (),
     spool_grams: Sequence[float] = (1000.0,),
+    controls: bool = False,
 ) -> tuple[FastAPI, MockState]:
     """Build the mock app and return it with its mutable state (for assertions)."""
     state = MockState(
@@ -394,6 +513,7 @@ def create_app(
         late_start_s=late_start_s,
         report_faults=report_faults,
         spool_grams=spool_grams,
+        controls=controls,
     )
     app = FastAPI()
 
@@ -416,6 +536,15 @@ def create_app(
 
     def not_found() -> JSONResponse:
         return JSONResponse({"error": {"code": 404}}, status_code=404)
+
+    def in_use() -> JSONResponse:
+        message = "File is loaded, the change is not permitted"
+        return JSONResponse(
+            {"error": {"code": 403, "message": message}}, status_code=403
+        )
+
+    if controls:
+        _add_controls(app, state)
 
     # -- Moonraker HTTP -----------------------------------------------------
 
@@ -451,6 +580,10 @@ def create_app(
     @app.get("/server/config")
     async def server_config() -> JSONResponse:
         return ok({"config": {}})
+
+    @app.get("/printer/objects/list")
+    async def objects_list() -> JSONResponse:
+        return ok({"objects": sorted(state.status())})
 
     @app.get("/printer/objects/query")
     async def query(request: Request) -> JSONResponse:
@@ -520,6 +653,10 @@ def create_app(
 
     @app.delete("/server/files/gcodes/{remote:path}")
     async def delete_file(remote: str) -> JSONResponse:
+        if state.refuses_change(remote):
+            state.receive("refused delete", remote)
+            return in_use()
+        state.receive("delete", remote)
         state.file_contents.pop(remote, None)
         state.files = [f for f in state.files if f["path"] != remote]
         return ok({"item": {"path": remote, "root": "gcodes"}, "action": "delete_file"})
@@ -553,21 +690,33 @@ def create_app(
             )
         if isinstance(upload_file, UploadFile):
             name = upload_file.filename or "upload.gcode"
+            if state.refuses_change(name):
+                state.receive("refused upload", name)
+                return in_use()
             content = await upload_file.read()
             size = len(content)
             state.file_contents[name] = content
         else:
             name = "upload.gcode"
             size = 0
+        state.receive("upload", name)
         state.files = [f for f in state.files if f["path"] != name]
         state.files.append({"path": name, "size": size, "modified": time.time()})
-        started = str(form.get("print", "")).lower() in ("true", "1", "yes")
+        asked = str(form.get("print", "")).lower() in ("true", "1", "yes")
+        started = asked and not state.refuses_start()
         if started:
+            state.receive("start", name)
             state.start(name)
         return ok({"item": {"path": name, "root": "gcodes"}, "print_started": started})
 
     @app.post("/printer/print/start")
     async def print_start(filename: str = "") -> Response:
+        if state.refuses_start():
+            state.receive("refused start", filename)
+            return JSONResponse(
+                {"error": {"code": 400, "message": "SD busy"}}, status_code=400
+            )
+        state.receive("start", filename)
         reply = state.start_replies.pop(0) if state.start_replies else StartReply.OK
         if reply is StartReply.LOST_BEFORE_START:
             return lost()
@@ -580,26 +729,31 @@ def create_app(
 
     @app.post("/printer/print/pause")
     async def print_pause() -> JSONResponse:
+        state.receive("pause")
         state.pause()
         return ok("ok")
 
     @app.post("/printer/print/resume")
     async def print_resume() -> JSONResponse:
+        state.receive("resume")
         state.resume()
         return ok("ok")
 
     @app.post("/printer/print/cancel")
     async def print_cancel() -> JSONResponse:
+        state.receive("cancel")
         state.cancel()
         return ok("ok")
 
     @app.post("/printer/emergency_stop")
     async def emergency_stop() -> JSONResponse:
+        state.receive("emergency_stop")
         state.emergency_stop()
         return ok("ok")
 
     @app.post("/printer/gcode/script")
     async def gcode_script(script: str) -> JSONResponse:
+        state.receive(f"script {script}")
         try:
             state.run_gcode(script)
         except ValueError as exc:
@@ -639,6 +793,25 @@ def create_app(
             }
         )
 
+    @app.get("/server/gcode_store")
+    async def gcode_store() -> JSONResponse:
+        """The lines of the console, which this printer does not keep."""
+        return ok({"gcode_store": []})
+
+    @app.get("/server/temperature_store")
+    async def temperature_store() -> JSONResponse:
+        """The heater samples kept so far. This printer keeps only its last one."""
+        heaters = state.status({"extruder": None, "heater_bed": None})
+        return ok(
+            {
+                name: {
+                    "temperatures": [heater["temperature"]],
+                    "targets": [heater["target"]],
+                }
+                for name, heater in heaters.items()
+            }
+        )
+
     @app.get("/server/history/list")
     async def history_list(
         limit: int = 50, order: str = "desc", since: float | None = None
@@ -671,6 +844,14 @@ def create_app(
                 try:
                     reports = feed.deliver((state.status(objects), time.time()))
                     job = state.active_history_job()
+                    for report in reports:
+                        await ws.send_json(
+                            {
+                                "jsonrpc": "2.0",
+                                "method": "notify_status_update",
+                                "params": list(report),
+                            }
+                        )
                     if job is not None and job["job_id"] != announced:
                         announced = job["job_id"]
                         await ws.send_json(
@@ -678,14 +859,6 @@ def create_app(
                                 "jsonrpc": "2.0",
                                 "method": "notify_history_changed",
                                 "params": [{"action": "added", "job": job}],
-                            }
-                        )
-                    for report in reports:
-                        await ws.send_json(
-                            {
-                                "jsonrpc": "2.0",
-                                "method": "notify_status_update",
-                                "params": list(report),
                             }
                         )
                 except Exception:
@@ -850,6 +1023,17 @@ def main() -> None:
         help="Filament left on the next spool. Repeat for more; one full spool if absent.",
     )
     parser.add_argument(
+        "--controls",
+        action="store_true",
+        help="Serve what somebody at the machine does and sees under /emulator/.",
+    )
+    parser.add_argument(
+        "--benches",
+        type=int,
+        default=1,
+        help="How many printers to serve. The second one is under /bench-2.",
+    )
+    parser.add_argument(
         "--log-requests",
         action="store_true",
         help="Print every request received, so a caller can prove what never arrived.",
@@ -858,20 +1042,30 @@ def main() -> None:
 
     import uvicorn
 
-    app, _ = create_app(
-        total_mm=args.total_mm,
-        total_seconds=args.total_seconds,
-        print_seconds=args.print_seconds,
-        api_key=args.api_key,
-        native_spoolman=not args.no_native_spoolman,
-        moonraker_instance_id=args.moonraker_instance_id,
-        announce_history_start=args.announce_history_start,
-        uncertain_spoolman_use=args.uncertain_spoolman_use,
-        start_replies=args.start_reply,
-        late_start_s=args.late_start_seconds,
-        report_faults=args.report_fault,
-        spool_grams=args.spool_grams or (1000.0,),
-    )
+    def bench(number: int) -> FastAPI:
+        instance = args.moonraker_instance_id
+        if instance is not None and number > 1:
+            instance = sha256(f"{instance} {number}".encode()).hexdigest()[:32]
+        printer, _ = create_app(
+            total_mm=args.total_mm,
+            total_seconds=args.total_seconds,
+            print_seconds=args.print_seconds,
+            api_key=args.api_key,
+            native_spoolman=not args.no_native_spoolman,
+            moonraker_instance_id=instance,
+            announce_history_start=args.announce_history_start,
+            uncertain_spoolman_use=args.uncertain_spoolman_use,
+            start_replies=args.start_reply,
+            late_start_s=args.late_start_seconds,
+            report_faults=args.report_fault,
+            spool_grams=args.spool_grams or (1000.0,),
+            controls=args.controls,
+        )
+        return printer
+
+    app = bench(1)
+    for number in range(2, args.benches + 1):
+        app.mount(f"/bench-{number}", bench(number))
     uvicorn.run(
         app,
         host=args.host,

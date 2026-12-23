@@ -1,4 +1,5 @@
 import type { Fact, Shown } from "./judge.ts";
+import { workshopReaderOf } from "./workshop-facts.ts";
 
 /** A node of the page's accessibility tree, as Playwright writes it. */
 export type Node = { role: string; name: string; states: string; text: string; children: Node[] };
@@ -83,7 +84,7 @@ const COUNT = /^([\d,]+) models?$/;
 const REVISION =
   /^Rev \d+ ((?:.* )?(?:Unmarked|Known good|Needs test|Failed|Archived)(?: Recommended)?) /;
 
-type Reading = { facts: Fact[]; absent: string[] };
+type Reading = { facts: Fact[]; absent: string[]; away?: boolean };
 
 function collectionFacts({ children }: Node): Fact[] {
   const isPart = (role: string, name: string) => (node: Node) =>
@@ -211,7 +212,9 @@ const BLANK: Node = { role: "main", name: "", states: "", text: "", children: []
 function readerOf(pathname: string, query: URLSearchParams) {
   if (pathname === "/") return readLibrary;
   if (/^\/models\/\d+$/.test(pathname)) return readModel;
-  return pathname === "/settings" && query.get("section") === "trash" ? readTrash : null;
+  if (pathname === "/settings" && query.get("section") === "trash") return readTrash;
+  const read = workshopReaderOf(pathname, query);
+  return read && ((main: Node) => read(main, find, wording));
 }
 
 /** What the page at an address tells the user, as far as the observer can read it. */
@@ -223,10 +226,11 @@ export function factsOf(address: string, snapshot: string): Shown {
   const covered =
     !main && ["dialog", "alertdialog", "menu"].some((role) => find(page, role).length);
   const reader = readerOf(pathname, searchParams);
-  const { facts, absent }: Reading =
+  const { facts, absent, away }: Reading =
     reader && !covered ? reader(main ?? BLANK) : { facts: [], absent: [] };
   const deep = find(page, "button", /^Include subfolders$/).some(({ states }) =>
     states.includes("[pressed]"),
   );
-  return { address, alerts, deep, absent, facts: [...treeFacts(page), ...(main ? facts : [])] };
+  const told = [...treeFacts(page), ...(main ? facts : [])];
+  return { address, alerts, deep, absent, away, facts: told };
 }

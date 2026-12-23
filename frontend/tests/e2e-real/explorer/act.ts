@@ -1,4 +1,5 @@
 import type { Locator, Page } from "@playwright/test";
+import type { Bench } from "../harness/bench.ts";
 import type { Stored } from "../observer/judge.ts";
 import type { Intent, World } from "../observer/world.ts";
 
@@ -16,17 +17,28 @@ export type StepOf<Steps, Name extends keyof Steps = keyof Steps> = {
   [One in Name]: { act: One } & Steps[One];
 }[Name];
 
-/** What the Library holds when a journey begins. */
-export type StartState = "empty" | "stocked" | "lived-in";
+/**
+ * What the installation holds when a journey begins. Only a `workshop` has printers, and those of
+ * a `busy` one have prints.
+ */
+export type StartState = "empty" | "stocked" | "lived-in" | "workshop" | "busy";
 
 /**
  * The last thing that a user does in a step, after everything was filled in. What goes wrong
- * around the step begins just before it. `after` waits until the page says that it is done.
+ * around the step begins just before it. `after` waits until the page says that it is done. It
+ * `isWithheld` if the page does not offer it and says why, so that nothing may come of it.
  */
-export type Press = { press: () => Promise<void>; after?: () => Promise<void> };
+export type Press = {
+  press: () => Promise<void>;
+  after?: () => Promise<void>;
+  isWithheld?: true;
+};
 
-/** How a change is made: whether the button is pressed `twice`, and `again` after a lost answer. */
-export type Manner = { twice: boolean; again: boolean };
+/**
+ * How a change is made: whether the button is pressed `twice`, and `again` after a lost answer.
+ * `bench` are the printers themselves, for what happens there.
+ */
+export type Manner = { twice: boolean; again: boolean; bench: Bench | null };
 
 /** The browser of the user, for steps that are about its tabs and its session. */
 export type Seat = {
@@ -76,6 +88,9 @@ export type Look<Step, Place> = Common<Step, Place> & {
   leadsTo?(step: Step): Place;
 };
 
+/** For an act that the product should refuse whatever the step holds. */
+export const always = () => true;
+
 /**
  * An act that asks the product to change something.
  *
@@ -84,6 +99,8 @@ export type Look<Step, Place> = Common<Step, Place> & {
  *   refuse it because of what the step itself asks for.
  * - `changes` are the pages that show something else afterwards. `leaves` is the page that is open
  *   then, if it is not the one where the step was done.
+ * - `isApart` is for what happens away from the page, so that nothing goes wrong around it.
+ * - `withinMs` is how long the product may take in its own time until it is right.
  * - `isPersonal` is for what each user has of their own, so that the user sees nothing of what
  *   the colleague does.
  * - `canDouble` is false if pressing twice asks for something else than pressing once. `canRefuse`
@@ -103,6 +120,8 @@ export type Change<Step, Place, Bare> = Common<Step, Place> & {
   changes(step: Step, world: World): Place[];
   leaves?(step: Step): Place | null;
   isPersonal?: true;
+  isApart?: true;
+  withinMs?: number;
   canDouble?: false;
   canRefuse?: false;
   repeat?(page: Page): Promise<Press | null>;
@@ -121,6 +140,9 @@ export type Acts<Steps, Place, Bare> = {
   [Name in keyof Steps]: Act<StepOf<Steps, Name>, Place, Bare>;
 };
 
+/** Something that the product still has to do in its own time, and the step that waits for it. */
+export type Owed<Step> = { step: Step; what: string };
+
 /** Plain data that is compared as text. */
 export type State = (string | number | boolean | null | undefined | State)[];
 
@@ -130,6 +152,7 @@ export type State = (string | number | boolean | null | undefined | State)[];
  *
  * - The offers are in a stable order, because a seed picks by position. `doors` are the steps that
  *   are possible on every page, and `theirs` is what a colleague could do now.
+ * - `owes` is what the product must still do when a journey ends.
  * - `placeAt` is the page at an address, and `wayTo` the steps that lead to a page from any other.
  *   Both give null for a page of another domain.
  * - `stateOf` tells one state from another, leaving names and identities out.
@@ -144,11 +167,13 @@ export type Domain<Steps, Place, Bare, Situation> = {
   looks(situation: Situation): StepOf<Steps>[];
   changes(situation: Situation): StepOf<Steps>[];
   theirs(situation: Situation): StepOf<Steps>[];
+  owes(situation: Situation): Owed<StepOf<Steps>>[];
   placeAt(address: URL, stored: Stored): Place | null;
   wayTo(place: Place, before: Before): StepOf<Steps>[] | null;
   stateOf(situation: Situation): State;
   drafts(page: Page): Locator[];
   putAway(page: Page): Promise<void>;
-  stock(call: Call, start: StartState): Promise<void>;
+  stock(call: Call, start: StartState, bench: Bench | null): Promise<void>;
   before(start: StartState): StepOf<Steps>[];
+  given(start: StartState): Intent[];
 };

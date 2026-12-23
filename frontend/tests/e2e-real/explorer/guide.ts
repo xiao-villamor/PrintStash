@@ -1,5 +1,5 @@
 import type { StartState } from "./act.ts";
-import { actOf, type Place, type Situation, type Step } from "./domains.ts";
+import { actOf, isWithin, type Focus, type Place, type Situation, type Step } from "./domains.ts";
 import {
   destinationOf,
   doneBy,
@@ -29,9 +29,10 @@ function changedBy(step: Step, { world }: Pick<Situation, "world">): Place[] {
  * `weigh` changes the weights of the offers of a journey. A trial counts little once it was
  * made from the same start, and an act counts more until its first time. A step that only leads
  * somewhere counts for what is left to try there, and for whether something has changed that
- * page since the user last saw it. `begin` is told of every journey and `took` of every step.
+ * page since the user last saw it. Only what is within the `focus` can be tried there. `begin`
+ * is told of every journey and `took` of every step.
  */
-export function createGuide() {
+export function createGuide(focus: Focus = "all") {
   const tried = new Map<string, number>();
   const acts = new Set<Step["act"]>();
   let waiting = new Set<string>();
@@ -61,7 +62,11 @@ export function createGuide() {
           (weightOf(step) * newness(start, step)) / (alike.get(trialOf(step)) ?? [0]).length;
         const place = destinationOf(step);
         if (!place) return { step, weight: own };
-        const there = worthOf(start, offersFor({ ...situation, place }));
+        const offered = offersFor({ ...situation, place });
+        const there = worthOf(
+          start,
+          offered.filter((one) => isWithin(focus, one.step)),
+        );
         const changed = waiting.has(nameOf(place)) ? CHANGED * Math.max(here, there) : 0;
         return { step, weight: own + (ROAD * there + changed) / Math.sqrt(roads) };
       });
