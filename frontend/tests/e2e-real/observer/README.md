@@ -127,7 +127,8 @@ Anything between them is `half-applied`. The open page cannot know which, so for
 it may show the whole state from before. The page loaded again must show what is stored.
 
 An action on several things, `{ do: "all", parts }`, may stop between them. Any of its parts may
-then have taken effect, each in full.
+then have taken effect, each in full, but a part that needs an earlier one only after it: a
+Model returns from Trash only once it is there.
 
 ## After a print
 
