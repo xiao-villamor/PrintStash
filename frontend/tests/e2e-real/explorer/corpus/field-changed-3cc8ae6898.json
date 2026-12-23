@@ -85,10 +85,10 @@
       "found": "clamp.gcode"
     },
     {
-      "kind": "field-changed",
-      "subject": "state of print of clamp.gcode on Voron",
-      "expected": "failed",
-      "found": "printing"
+      "kind": "duplicated",
+      "subject": "print of clamp.gcode on Voron",
+      "expected": "1 of this file",
+      "found": "2 of this file"
     }
   ]
 }
