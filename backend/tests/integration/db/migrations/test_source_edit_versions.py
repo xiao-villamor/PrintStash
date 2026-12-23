@@ -57,7 +57,7 @@ def legacy_source_url(request, tmp_path):
                 original_filename="linked.stl",
                 file_type="STL",
                 version=1,
-                external=True,
+                is_external=True,
                 external_library_id=1,
             )
     finally:
