@@ -23,5 +23,13 @@
         "trouble": "slow"
       }
     ]
+  },
+  {
+    "id": "printer-page-keeps-its-status",
+    "reason": "The badge beside the name of a printer on its own page is read once. When the printer starts, pauses, finishes or is cancelled, the card below it changes and the badge does not, until the page is loaded again.",
+    "kind": "page-disagrees",
+    "subject": "^status of the printer at /printers/\\d+",
+    "found": "ready|printing|paused|error|offline",
+    "after": null
   }
 ]
