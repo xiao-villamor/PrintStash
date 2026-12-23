@@ -19,6 +19,12 @@ export type PrintingSteps = {
     copies: number;
     priority: Priority;
   };
+  "record-print": {
+    model: string;
+    file: Artifact;
+    printer: string;
+    as: "completed" | "failed";
+  };
   "send-file": { model: string; file: Artifact; printer: string };
   "send-print": { model: string; file: Artifact; printer: string };
   "start-file": { file: Artifact; printer: string };
@@ -32,6 +38,7 @@ export type PrintingSteps = {
   "prioritize-print": OfPrint & { priority: Priority };
   "retry-print": OfPrint;
   "resolve-print": OfPrint & { as: "cancelled" | "failed" };
+  "confirm-print": OfPrint;
   "release-printer": OfPrint;
   "hold-printer": OfPrint;
   "drain-printer": OfPrinter;
@@ -46,6 +53,7 @@ export type PrintingSteps = {
   "printer-goes-offline": OfPrinter;
   "printer-returns": OfPrinter;
   "printer-gets-slow": OfPrinter;
+  "printer-goes-mute": OfPrinter;
   "await-printer": OfPrinter;
 };
 

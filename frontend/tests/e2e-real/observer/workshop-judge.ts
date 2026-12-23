@@ -19,10 +19,14 @@ import {
 } from "./workshop.ts";
 import type { Artifact, Mark, Model } from "./world.ts";
 
-/** A print in the public API. `run` is what the printer calls it, once it said so. */
+/**
+ * A print in the public API. `run` is what the printer calls it, once it said so. `fileId` tells
+ * the file of a print that somebody only wrote down, which no printer has a name for.
+ */
 export type StoredPrint = {
   id: number;
   file: Artifact;
+  fileId: number;
   printer: string;
   state: PrintState;
   gate: Gate;
@@ -105,7 +109,7 @@ export function caughtUp(workshop: Workshop, stored: StoredWorkshop, models: Mod
   const isHeld = ({ file }: Print) =>
     models.some(({ files }) => files.some(({ sha256 }) => alike(sha256, file.sha256)));
   for (const { name } of workshop.machines) {
-    for (let next = nextOn(after, name); next; next = nextOn(after, name)) {
+    for (let next = nextOn(after, name, true); next; next = nextOn(after, name, true)) {
       const print = next;
       const { pairs } = pairPrints(after.prints, stored.prints);
       if (!pairs.some((one) => isAlike(one.print, print) && one.found.state !== "queued")) break;
@@ -287,8 +291,11 @@ function machinesOf(workshop: Workshop, stored: StoredWorkshop, now: number): Di
 }
 
 /** How long a print took in the history, against what the printer counted. */
-function figuresOf({ machines, prints }: StoredWorkshop): Discrepancy[] {
-  return prints.flatMap((print) => {
+function figuresOf(workshop: Workshop, { machines, prints }: StoredWorkshop): Discrepancy[] {
+  const said = pairPrints(workshop.prints, prints).pairs.flatMap(({ print, found }) =>
+    print.said ? [found] : [],
+  );
+  return without(prints, said, Object.is).flatMap((print) => {
     const runs = machines.find(({ name }) => name === print.printer)?.runs ?? [];
     const run = runs.find(({ id }) => id === print.run);
     if (!run || !ENDED.has(print.state)) return [];
@@ -317,9 +324,12 @@ export function compareWorkshop(
     ...printsOf(expected, stored, now),
     ...orderOf(expected, stored),
     ...overdue(expected, now),
-    ...figuresOf(stored),
+    ...figuresOf(expected, stored),
   ];
 }
+
+const startsIn = ({ received }: Pick<Machine, "received">) =>
+  received.filter(({ command }) => /\bstart$/.test(command)).length;
 
 /** The workshop as it is now, with what only the history of the user and the printers tells. */
 export function adoptWorkshop(
@@ -333,7 +343,8 @@ export function adoptWorkshop(
   const { pairs } = pairPrints(expected?.prints ?? [], stored.prints);
   const machines = stored.machines.map((found): Machine => {
     const own = expected?.machines.find(({ name }) => name === found.name);
-    const line = own?.line ?? "up";
+    const isHeard = own?.line !== "mute" || startsIn(found) === startsIn(own);
+    const line = own && isHeard ? own.line : "up";
     const isSeen = found.status === (line === "down" ? "offline" : WORDS[found.does]);
     const isLate = pairs.some(
       ({ print, found: { state } }) =>
@@ -365,6 +376,7 @@ export function adoptWorkshop(
       anywhere: false,
       canRetry: found.canRetry,
       counted: ENDED.has(found.state),
+      said: own?.said ?? false,
     };
   });
   const adopted = { machines, prints };
@@ -409,7 +421,9 @@ export function owedByWorkshop(
   const id = /^\/printers\/(\d+)$/.exec(pathname)?.[1];
   const machine = machines.find((one) => String(one.id) === id);
   const isActive = ({ state }: StoredPrint) => state === "printing" || state === "paused";
-  const row = ({ file, printer, state }: StoredPrint) => `${file.name} on ${printer}: ${state}`;
+  const word = (state: PrintState) => (state === "unknown" ? "failed" : state);
+  const row = ({ file, printer, state }: StoredPrint) =>
+    `${file.name} on ${printer}: ${word(state)}`;
   const queued = prints.filter(({ state }) => state === "queued");
   const active = prints.filter(isActive);
   const own = prints.filter(({ printer }) => printer === machine?.name);
@@ -417,7 +431,10 @@ export function owedByWorkshop(
     ["queued prints", queued.map(row)],
     ["order of the queue", queued.length ? [queued.map(({ file }) => file.name).join(" > ")] : []],
     ["active prints", active.map(row)],
-    ["recent prints", prints.filter(({ state }) => ENDED.has(state)).map(row)],
+    [
+      "recent prints",
+      prints.filter(({ state }) => ENDED.has(state) || state === "unknown").map(row),
+    ],
     ["number of queued prints", [String(queued.length)]],
     ["number of active prints", [String(active.length)]],
     ["printers", machines.map(({ name, status }) => `${name}: ${status}`)],
@@ -430,7 +447,7 @@ export function owedByWorkshop(
               ? []
               : own.filter(isActive).map(({ file, state }) => `${file.name}: ${state}`),
           ],
-          ["runs of the printer", own.map(({ file, state }) => `${file.name}: ${state}`)],
+          ["runs of the printer", own.map(({ file, state }) => `${file.name}: ${word(state)}`)],
         ] satisfies [string, string[]][])
       : []),
   ];

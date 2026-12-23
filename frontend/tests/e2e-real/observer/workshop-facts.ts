@@ -91,8 +91,13 @@ function readPrinter(main: Node, find: Find, say: Say): Reading {
     const runs = find(history, "row").flatMap((row) => {
       const cells = find(row, "cell");
       if (cells.length < 2) return [];
-      const file = /^.* · (\S.*\.\w+)$/.exec(say(cells[0]))?.[1] ?? REMOTE.exec(say(cells[0]))?.[0];
-      const outcome = say(cells[1]).toLowerCase();
+      const run = say(cells[0]);
+      const [title] = find(cells[0], "heading");
+      const file =
+        /^.* · (\S.*\.\w+)$/.exec(run)?.[1] ??
+        REMOTE.exec(run)?.[0] ??
+        /^\S.*\.\w+$/.exec(title?.name ?? "")?.[0];
+      const [outcome] = say(cells[1]).toLowerCase().split(" ");
       const shown = ["uploading", "started"].includes(outcome) ? "printing" : outcome;
       return file ? [`${givenName(file)}: ${shown}`] : [];
     });

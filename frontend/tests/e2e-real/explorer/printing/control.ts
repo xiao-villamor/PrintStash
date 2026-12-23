@@ -1,4 +1,4 @@
-import { alike, machineOf, nextOn, type Workshop } from "../../observer/workshop.ts";
+import { alike, isCalm, machineOf, type Workshop } from "../../observer/workshop.ts";
 import type { Artifact } from "../../observer/world.ts";
 import type { Page } from "@playwright/test";
 import type { Press } from "../act.ts";
@@ -132,22 +132,18 @@ export const controlActs: ActsOf<Changes> = {
   },
 };
 
-/** Whether nothing is about to change at a printer, so that a step can count on it. */
-export function isCalm(workshop: Workshop, printer: string): boolean {
-  const { line, behind } = machineOf(workshop, printer);
-  return line !== "down" && behind === null && !nextOn(workshop, printer);
-}
-
 /** How the file of a Model can be sent to a printer now. */
 export function sendable(world: World, name: string): PrintingStep[] {
   const { workshop } = world;
   if (!workshop) return [];
   return queueable(world, name, 0)
     .filter(({ printer }) => isCalm(workshop, printer))
-    .flatMap(({ model, file, printer }) => [
-      { act: "send-file" as const, model, file, printer },
-      { act: "send-print" as const, model, file, printer },
-    ]);
+    .flatMap(({ model, file, printer }) => {
+      const { does, line } = machineOf(workshop, printer);
+      const upload = { act: "send-file" as const, model, file, printer };
+      if (line === "mute" && does !== "ready") return [upload];
+      return [upload, { act: "send-print" as const, model, file, printer }];
+    });
 }
 
 /** The files that a printer got from PrintStash and still holds. */

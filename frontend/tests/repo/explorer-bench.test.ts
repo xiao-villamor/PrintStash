@@ -57,6 +57,18 @@ describe("the bench", () => {
     await bench.connect(voron, "slow");
     expect(await reach(voron)).toContain("anvil");
   });
+  it("loses the answer to one start, and nothing else", async () => {
+    const start = () =>
+      fetch(`${bench.urlOf(prusa)}/printer/print/start?filename=a.gcode`, { method: "POST" }).then(
+        (answer) => answer.text(),
+        () => "no answer",
+      );
+    await bench.connect(prusa, "mute");
+    expect(await reach(prusa)).toContain("anvil");
+    expect(await start()).toBe("no answer");
+    expect(await start()).toContain("anvil");
+    expect(asked.filter((one) => one.startsWith("POST"))).toHaveLength(2);
+  });
   it("reaches the screen of a printer that is cut off", async () => {
     await bench.connect(prusa, "down");
     await bench.act(prusa, "pause");

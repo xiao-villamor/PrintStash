@@ -17,7 +17,6 @@ const MULTIPART = left("the observer does not hold multipart models yet");
 const COVERS = left("the observer does not read pictures");
 const DOCUMENTS = left("the observer does not hold documents yet");
 const ACCESS = left("needs a user with fewer rights than the administrator");
-const HISTORY = left("the observer does not hold the print history of a Model yet");
 const BUCKET = left("only an installation with S3 storage asks for it");
 const SIMILAR = left("the observer does not hold which Models are similar yet");
 const PROVENANCE = left("only a Model that was imported from a site has one");
@@ -68,9 +67,9 @@ export const WRITES = {
     restoreSourceFile: by("restore-file"),
     deleteFileRevision: by("trash-revision"),
     addGcodeRevision: by("add-revision"),
-    createManualPrintJob: HISTORY,
-    updatePrintFailureCategory: HISTORY,
-    importPrintJobsFromPrinter: HISTORY,
+    createManualPrintJob: by("record-print"),
+    updatePrintFailureCategory: left("the observer does not hold why a print failed yet"),
+    importPrintJobsFromPrinter: left("the history of these printers is read without it"),
     regenerateModelPreviews: COVERS,
     importLibraryArchive: left("it is done in the settings, with the archive of a whole Library"),
     inspectArchive: left("the explorer has no archives to upload"),

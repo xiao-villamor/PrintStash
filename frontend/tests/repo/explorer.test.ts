@@ -112,6 +112,7 @@ const print = (file: Artifact, on: string, changes: Partial<Print> = {}): Print 
   anywhere: false,
   canRetry: false,
   counted: true,
+  said: false,
   ...changes,
 });
 /** One printer in each state that decides what can be done with it. */
@@ -124,6 +125,7 @@ const workshop: Workshop = {
     printer("Delta", { line: "slow" }),
     printer("Core"),
     printer("Kobra"),
+    printer("Creality", { does: "printing" }),
   ],
   prints: [
     print(wedge, "Voron", { state: "printing" }),
@@ -133,6 +135,7 @@ const workshop: Workshop = {
     print(wedge, "Ender", { state: "failed", canRetry: true }),
     print(wedge, "Delta", { state: "completed", gate: "pending" }),
     print(bolt, "Core"),
+    print(wedge, "Creality", { state: "unknown" }),
   ],
 };
 const worldWithPrinters: World = { ...world, workshop };
@@ -199,6 +202,7 @@ describe("offers", () => {
       place: { page: "printer", printer: "Core", tab: "status" },
       printers: [],
     },
+    { act: "confirm-print", place: { page: "queue" }, printers: ["Creality"] },
     { act: "retry-print", place: { page: "queue" }, printers: ["Ender"] },
     { act: "release-printer", place: { page: "queue" }, printers: ["Delta"] },
     { act: "remove-print", place: { page: "queue" }, printers: ["Voron"] },

@@ -69,6 +69,7 @@ const machine = (name: string, changes: Partial<StoredMachine> = {}): StoredMach
 const print = (id: number, file: Artifact, changes: Partial<StoredPrint> = {}): StoredPrint => ({
   id,
   file,
+  fileId: id,
   printer: "Voron",
   state: "queued",
   gate: "none",
@@ -313,6 +314,86 @@ describe("a queue", () => {
     expect(found(known(freed), freed, NOW + TURN_MS + 1)).toEqual([
       "command-missing start on Voron",
     ]);
+  });
+});
+
+describe("a start whose answer is lost", () => {
+  const mute: WorkshopIntent = { do: "connect", printer: "Voron", line: "mute" };
+  const lost: StoredWorkshop = {
+    machines: [printing(clamp), machine("Prusa")],
+    prints: [print(2, clamp, { state: "unknown" }), print(3, anvil)],
+  };
+  const waiting = after(idle, mute, queue(clamp), queue(anvil));
+  const settled: StoredWorkshop = {
+    machines: [machine("Voron", { received: orders(clamp) }), machine("Prusa")],
+    prints: [print(2, clamp, { state: "completed" }), print(3, anvil)],
+  };
+
+  it("is accepted as unknown while the printer works", () => {
+    expect(found(waiting, lost)).toEqual([]);
+    expect(
+      found(after(idle, mute, send(clamp, true)), { ...lost, prints: [lost.prints[0]] }),
+    ).toEqual([]);
+  });
+  it("must not be told as a print that failed", () => {
+    const failed = { ...lost, prints: [print(2, clamp, { state: "failed" }), print(3, anvil)] };
+    expect(found(waiting, failed)).toEqual([
+      "field-changed state of print of clamp.gcode on Voron",
+    ]);
+  });
+  it("must not lead to a second start", () => {
+    const again = [...orders(clamp), ...orders(clamp)];
+    const stored = { ...lost, machines: [printing(clamp, { received: again }), machine("Prusa")] };
+    expect(found(waiting, stored)).toContain("command-extra start on Voron");
+    expect(found(known(lost), stored)).toContain("command-extra start on Voron");
+  });
+  it("must not let the next print begin", () => {
+    const received = [...orders(clamp), ...orders(anvil)];
+    const stored = {
+      machines: [printing(anvil, { received }), machine("Prusa")],
+      prints: [lost.prints[0], print(3, anvil, { state: "printing" })],
+    };
+    expect(found(known(lost), stored)).toContain("command-extra start on Voron");
+  });
+  it("is settled by the history of the printer in a while", () => {
+    const ended = after(lost, finish);
+    expect(found(ended, settled)).toEqual([]);
+    expect(found(ended, { ...settled, prints: lost.prints })).toEqual([]);
+    expect(found(ended, { ...settled, prints: lost.prints }, NOW + TURN_MS + 1)).toContain(
+      "field-changed state of print of clamp.gcode on Voron",
+    );
+  });
+  it("is settled by an operator at once", () => {
+    const told = after(lost, {
+      do: "confirm-print",
+      print: { file: "clamp.gcode", printer: "Voron" },
+    });
+    const stored = { ...lost, prints: settled.prints };
+    expect(found(told, stored)).toEqual([]);
+    expect(found(told, lost)).toEqual(["field-changed state of print of clamp.gcode on Voron"]);
+  });
+  it("loses one answer only", () => {
+    const [line] = adoptWorkshop(waiting, lost, models, NOW)?.machines ?? [];
+    expect(line).toMatchObject({ name: "Voron", line: "up" });
+    const [still] = adoptWorkshop(after(idle, mute), idle, models, NOW)?.machines ?? [];
+    expect(still).toMatchObject({ name: "Voron", line: "mute" });
+  });
+});
+
+describe("a print that somebody wrote down", () => {
+  const written = after(idle, {
+    do: "record-print",
+    file: anvil,
+    printer: "Voron",
+    state: "completed",
+  });
+  it("is in the history and nowhere else", () => {
+    const stored = { ...idle, prints: [print(1, anvil, { state: "completed" })] };
+    expect(found(written, stored)).toEqual([]);
+    expect(found(written, idle)).toEqual(["missing print of anvil.gcode on Voron"]);
+    expect(found(written, { ...stored, machines: [printing(anvil), machine("Prusa")] })).toContain(
+      "command-extra start on Voron",
+    );
   });
 });
 

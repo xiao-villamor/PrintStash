@@ -1,9 +1,14 @@
-import { type Happening, type Line, type Workshop } from "../../observer/workshop.ts";
+import {
+  isCalm,
+  TURN_MS,
+  type Happening,
+  type Line,
+  type Workshop,
+} from "../../observer/workshop.ts";
 import type { Artifact } from "../../observer/world.ts";
-import { TURN_MS } from "../../observer/workshop.ts";
 import type { Change, StepOf } from "../act.ts";
 import type { ActsOf, Bare, Place } from "../domains.ts";
-import { heldBy, isCalm } from "./control.ts";
+import { heldBy } from "./control.ts";
 import { pagesOf, type PrintingStep, type PrintingSteps } from "./steps.ts";
 
 type Events = Pick<
@@ -18,6 +23,7 @@ type Events = Pick<
   | "printer-goes-offline"
   | "printer-returns"
   | "printer-gets-slow"
+  | "printer-goes-mute"
   | "await-printer"
 >;
 type EventOf<Name extends keyof Events> = Change<StepOf<Events, Name>, Place, Bare>;
@@ -61,6 +67,7 @@ export const machineActs: ActsOf<Events> = {
   "printer-goes-offline": joins(4, "down"),
   "printer-returns": joins(12, "up"),
   "printer-gets-slow": joins(3, "slow"),
+  "printer-goes-mute": joins(8, "mute"),
   "printer-starts": {
     does: "change",
     isApart: true,
@@ -101,7 +108,12 @@ export function happenings(workshop: Workshop): PrintingStep[] {
       ...files.map((file) => ({ act: "printer-starts" as const, printer, file })),
       ...(isGone ? [{ act: "printer-returns" as const, printer }] : []),
       ...(!isGone ? [{ act: "printer-goes-offline" as const, printer }] : []),
-      ...(line === "up" && behind === null ? [{ act: "printer-gets-slow" as const, printer }] : []),
+      ...(line === "up" && behind === null
+        ? [
+            { act: "printer-gets-slow" as const, printer },
+            { act: "printer-goes-mute" as const, printer },
+          ]
+        : []),
       ...(line === "slow" ? [{ act: "printer-returns" as const, printer }] : []),
     ];
   });

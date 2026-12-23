@@ -14,6 +14,7 @@ type ApiPrinter = {
 type ApiPrint = {
   id: number;
   printer_id: number | null;
+  file_id: number;
   remote_filename: string;
   state: PrintState | "uploading" | "started";
   source: string;
@@ -22,6 +23,7 @@ type ApiPrint = {
   operator_gate_state: Exclude<Gate, "none"> | "not_required";
   actual_duration_s: number | null;
   provider_job_id: string | null;
+  error: string | null;
 };
 type Seen = {
   received: { command: string; sha256: string }[];
@@ -78,13 +80,14 @@ export async function readWorkshop(
   const prints = (await json<ApiPrint[]>("fleet/queue?history_limit=100")).map(
     (print): StoredPrint => {
       const gate = print.operator_gate_state;
-      const { state } = print;
+      const state = print.error === "dispatch_outcome_unknown" ? "unknown" : print.state;
       return {
         id: print.id,
         file: {
           name: givenName(print.remote_filename),
           sha256: REMOTE.exec(print.remote_filename)?.[2] ?? print.remote_filename,
         },
+        fileId: print.file_id,
         printer: nameOf(print.printer_id),
         state: state === "uploading" || state === "started" ? "printing" : state,
         gate: gate === "not_required" ? "none" : gate,
@@ -109,8 +112,14 @@ export function withDigests(
     ...models.flatMap(({ files }) => files.map(({ sha256 }) => sha256)),
     ...workshop.machines.flatMap(({ received }) => received.map(({ sha256 }) => sha256)),
   ];
+  const byId = new Map(
+    models.flatMap(({ fileIds, files }) => fileIds.map((id, at) => [id, files[at].sha256])),
+  );
   const prints = workshop.prints.map((print) => {
-    const sha256 = known.find((one) => one.startsWith(print.file.sha256)) ?? print.file.sha256;
+    const { sha256: said, name } = print.file;
+    const whole =
+      said === name ? byId.get(print.fileId) : known.find((one) => one.startsWith(said));
+    const sha256 = whole ?? said;
     return { ...print, file: { ...print.file, sha256 } };
   });
   return { ...workshop, prints };

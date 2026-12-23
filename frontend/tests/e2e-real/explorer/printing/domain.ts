@@ -2,7 +2,7 @@ import type { DomainOf, Situation } from "../domains.ts";
 import { changesOfPrinter, changesOfPrinters, controlActs, sendable } from "./control.ts";
 import { doors, looks, looksAt } from "./looks.ts";
 import { happenings, machineActs } from "./machine.ts";
-import { changesInQueue, queueable, queueActs, waitingIn } from "./queue.ts";
+import { changesInQueue, queueable, queueActs, recordable, waitingIn } from "./queue.ts";
 import { TABS, type PrintingStep, type PrintingSteps } from "./steps.ts";
 import { stock } from "./stock.ts";
 
@@ -11,7 +11,11 @@ function changes({ world, place, serial }: Situation): PrintingStep[] {
   if (!workshop) return [];
   const here = (): PrintingStep[] => {
     if (place.page === "model")
-      return [...queueable(world, place.model, serial), ...sendable(world, place.model)];
+      return [
+        ...queueable(world, place.model, serial),
+        ...recordable(world, place.model, serial),
+        ...sendable(world, place.model),
+      ];
     if (place.page === "queue") return changesInQueue(workshop);
     if (place.page === "printer") return changesOfPrinter(workshop, place.printer, place.tab);
     return place.page === "printers" || place.page === "maintenance"
@@ -25,7 +29,10 @@ function theirs({ world, serial }: Situation): PrintingStep[] {
   const { workshop } = world;
   if (!workshop) return [];
   return [
-    ...world.models.flatMap(({ name }) => queueable(world, name, serial)),
+    ...world.models.flatMap(({ name }) => [
+      ...queueable(world, name, serial),
+      ...recordable(world, name, serial),
+    ]),
     ...waitingIn(workshop).map(({ file, printer }) => ({
       act: "remove-print" as const,
       file: file.name,

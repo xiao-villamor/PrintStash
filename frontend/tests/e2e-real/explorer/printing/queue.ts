@@ -1,4 +1,5 @@
 import {
+  isCalm,
   nextOn,
   queueOf,
   runningOn,
@@ -10,6 +11,7 @@ import type { World } from "../../observer/world.ts";
 import { always } from "../act.ts";
 import { button, clicking } from "../controls.ts";
 import type { ActsOf } from "../domains.ts";
+import { openTab } from "../library/page.ts";
 import { onModel } from "../library/steps.ts";
 import {
   choosePrinter,
@@ -25,17 +27,20 @@ import { onPrinter, onQueue, pagesOf, type PrintingStep, type PrintingSteps } fr
 type Changes = Pick<
   PrintingSteps,
   | "queue-print"
+  | "record-print"
   | "remove-print"
   | "move-print"
   | "reroute-print"
   | "prioritize-print"
   | "retry-print"
   | "resolve-print"
+  | "confirm-print"
   | "release-printer"
   | "hold-printer"
 >;
 
 const refOf = ({ file, printer }: PrintRef): PrintRef => ({ file, printer });
+const OUTCOME = { completed: "Success", failed: "Failed" } as const;
 const LABEL = { rush: "Rush", normal: "Normal", low: "Low" } as const;
 
 /** The acts that fill the queue, change it, and let a printer go on with it. */
@@ -83,6 +88,32 @@ export const queueActs: ActsOf<Changes> = {
       const path = copies > 1 ? "fleet/batches" : "fleet/queue";
       const body = copies > 1 ? { ...asked, quantity: copies } : asked;
       await desk.call("POST", path, JSON.stringify(body));
+    },
+  },
+  "record-print": {
+    does: "change",
+    weight: 4,
+    where: ({ model }) => onModel(model),
+    asks: ({ file, printer, as }) => ({ do: "record-print", file, printer, state: as }),
+    fit: ({ model, printer }, wanted) =>
+      model === wanted.model && printer === wanted.printer ? wanted : null,
+    changes: ({ printer }) => [onQueue(), onPrinter(printer, "jobs")],
+    prepare: async (page, { printer, as }, { twice }) => {
+      await openTab(page, "Overview");
+      await button(page.getByRole("main"), "Record result").click();
+      const dialog = page.getByRole("dialog", { name: "Record result", exact: true });
+      await dialog.getByRole("radio", { name: OUTCOME[as], exact: true }).click();
+      await choosePrinter(page, dialog, printer);
+      return clicking(button(dialog, "Save record"), twice);
+    },
+    byColleague: async (desk, { model, file, printer, as }) => {
+      const held = desk.stored.models.find(({ name }) => name === model);
+      const asked = {
+        file_id: fileId(desk, file),
+        printer_id: printerId(desk, printer),
+        state: as,
+      };
+      await desk.call("POST", `models/${held?.id}/print-jobs`, JSON.stringify(asked));
     },
   },
   "remove-print": {
@@ -159,6 +190,18 @@ export const queueActs: ActsOf<Changes> = {
       return clicking(button(page.getByRole("dialog"), `Mark ${step.as}`), twice);
     },
   },
+  "confirm-print": {
+    does: "change",
+    weight: 8,
+    where: onQueue,
+    asks: (step) => ({ do: "confirm-print", print: refOf(step) }),
+    changes: ({ printer }) => pagesOf(printer),
+    prepare: async (page, step, { twice }) => {
+      const name = "Resolve print outcome";
+      await (await pressInRow(page, "Recent", step, name, false)).press();
+      return clicking(button(page.getByRole("dialog", { name }), "Printed"), twice);
+    },
+  },
   "release-printer": {
     does: "change",
     weight: 10,
@@ -216,6 +259,16 @@ export function queueable({ workshop, models }: World, name: string, serial: num
   }));
 }
 
+/** What can be written down about prints of a Model that PrintStash did not see. */
+export const recordable = (world: World, name: string, serial: number): PrintingStep[] =>
+  queueable(world, name, serial).map(({ model, file, printer }) => ({
+    act: "record-print",
+    model,
+    file,
+    printer,
+    as: serial % 2 ? "failed" : "completed",
+  }));
+
 /** What can be changed on the page of the queue. */
 export function changesInQueue(workshop: Workshop): PrintingStep[] {
   const waiting = waitingIn(workshop);
@@ -263,6 +316,9 @@ export function changesInQueue(workshop: Workshop): PrintingStep[] {
         { act: "resolve-print", ...refTo(running), as: "failed" },
       ];
     }),
+    ...workshop.prints
+      .filter(({ state, printer }) => state === "unknown" && isCalm(workshop, printer))
+      .map((print) => ({ act: "confirm-print" as const, ...refTo(print) })),
     ...ended.flatMap((print): PrintingStep[] => {
       if (print.gate === "pending")
         return [

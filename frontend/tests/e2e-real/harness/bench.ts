@@ -34,8 +34,11 @@ export const addressOf = (emulator: string, printer: string): string => {
  */
 export type AtMachine = "finish" | "fail" | "pause" | "resume" | "cancel" | "start" | "clear";
 
-/** How the network between PrintStash and a printer is. */
-export type Line = "up" | "slow" | "down";
+/**
+ * How the network between PrintStash and a printer is. One that is `mute` loses the answer to the
+ * next start, and is up again then: the printer begins, and nobody hears of it on that call.
+ */
+export type Line = "up" | "slow" | "mute" | "down";
 
 type Cable = { server: Server; port: number; sockets: Set<Socket>; line: Line };
 
@@ -61,11 +64,19 @@ async function layCable(target: URL): Promise<Cable> {
       else to.end();
     });
   };
+  const isStart = (chunk: Buffer) => /^POST \S*\/printer\/print\/start\b/.test(chunk.toString());
+  const loseAnswer = (chunk: Buffer, near: Socket, far: Socket) => {
+    if (cable.line !== "mute" || !isStart(chunk)) return;
+    cable.line = "up";
+    far.removeAllListeners("data");
+    far.once("data", () => near.destroy());
+  };
   cable.server.on("connection", (near) => {
     const far = connect(Number(target.port), target.hostname);
     for (const socket of [near, far]) sockets.add(socket.setNoDelay(true));
     carry(near, far);
     carry(far, near);
+    near.on("data", (chunk) => loseAnswer(chunk, near, far));
   });
   await listen(cable.server, 0);
   cable.server.unref();

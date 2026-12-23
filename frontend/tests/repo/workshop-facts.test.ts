@@ -11,6 +11,7 @@ import type { StoredPrint } from "../e2e-real/observer/workshop-judge";
 const print = (id: number, name: string, changes: Partial<StoredPrint> = {}): StoredPrint => ({
   id,
   file: artifact(name),
+  fileId: id,
   printer: "Voron",
   state: "queued",
   gate: "none",
@@ -92,7 +93,7 @@ ${rows
           - heading "a print" [level=3]:
             - button "a print"
           - paragraph: "Run #1 · ${file}"
-        - cell "${outcome}"
+        - cell "${outcome} no print start recorded"
         - cell "Not recorded"
 `,
   )
@@ -204,6 +205,15 @@ describe("the pages about printers", () => {
   it("read the copies of a print as the same file", () => {
     const copies = queue("Queued", row("clamp.gcode · copy 1", "Voron", "queued"));
     expect(shown(QUEUE, copies)).toContainEqual(["order of the queue", ["clamp.gcode"]]);
+  });
+  it("read a run that somebody wrote down by its title", () => {
+    const written = history(["wedge.gcode", "Completed"])
+      .replaceAll("a print", "wedge.gcode")
+      .replaceAll(" · wedge.gcode", "");
+    expect(shown("/printers/1?tab=jobs", page("ready", written))).toContainEqual([
+      "runs of the printer",
+      ["wedge.gcode: completed"],
+    ]);
   });
   it("say nothing of a list that a user has filtered", () => {
     const filter = `  - combobox "Printer":
