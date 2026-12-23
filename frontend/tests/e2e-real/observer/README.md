@@ -39,12 +39,12 @@ reported once. A page that stays wrong is reported at every check.
 
 ## Views
 
-| View    | Read from                                                                                                                                                                                                                         |
-| ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| API     | Models with their fields, source, Revisions and trashed files, collections with their description and tags, Trash, saved views, and every file downloaded and hashed again.                                                       |
-| Printer | The commands in the emulator's log and the bytes of the files it holds.                                                                                                                                                           |
-| Page    | The accessibility tree of the user's page: cards, folders, counts, sidebar, Trash rows, the fields and Revisions of a Model, and the tags and description of a collection. `alerts` and error toasts are recorded as they appear. |
-| Reload  | The same address in a second tab, which gets a copy of the session storage. The user's own tab is not disturbed.                                                                                                                  |
+| View    | Read from                                                                                                                                                                                                                                               |
+| ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| API     | Models with their fields, source, Revisions and trashed files, collections with their description and tags, Trash, saved views, and every file downloaded and hashed again.                                                                             |
+| Printer | The commands in the emulator's log and the bytes of the files it holds.                                                                                                                                                                                 |
+| Page    | The accessibility tree of the user's page: cards, folders, counts, sidebar, Trash rows, the fields and Revisions of a Model, and the tags and description of a collection. `alerts` and toasts about an error or a warning are recorded as they appear. |
+| Reload  | The same address in a second tab, which gets a copy of the session storage. The user's own tab is not disturbed.                                                                                                                                        |
 
 [observer.ts](observer.ts) and [judge.ts](judge.ts) decide, and take the views as an argument.
 [installation-views.ts](installation-views.ts) reads them from an installation of the

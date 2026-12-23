@@ -19,7 +19,7 @@ declare global {
 
 function reportNotices() {
   const selector =
-    '[role="alert"], [aria-live="assertive"], [aria-invalid="true"], [data-sonner-toast][data-type="error"]';
+    '[role="alert"], [aria-live="assertive"], [aria-invalid="true"], [data-sonner-toast]:is([data-type="error"], [data-type="warning"])';
   const told = new WeakMap<Element, string>();
   const report = window.reportNoticeToObserver;
   if (!report || window.observedDocument === document) return;

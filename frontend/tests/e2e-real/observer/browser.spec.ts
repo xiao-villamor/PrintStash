@@ -233,18 +233,27 @@ test.describe("browser evidence", () => {
     await expect.poll(() => watch.flying(page)).toBe(0);
   });
 
-  test("records an error toast that has already gone", async ({ page, watch }) => {
-    await page.evaluate(() => {
-      const toast = document.createElement("li");
-      toast.dataset.sonnerToast = "";
-      toast.dataset.type = "error";
-      toast.textContent = "Name already in use";
-      document.body.append(toast);
-      requestAnimationFrame(() => toast.remove());
+  for (const { type, notices } of [
+    { type: "error", notices: ["Name already in use"] },
+    { type: "warning", notices: ["Name already in use"] },
+    { type: "success", notices: [] },
+  ])
+    test(`records ${notices.length} notices of a ${type} toast that has already gone`, async ({
+      page,
+      watch,
+    }) => {
+      await page.evaluate((kind) => {
+        const toast = document.createElement("li");
+        toast.dataset.sonnerToast = "";
+        toast.dataset.type = kind;
+        toast.textContent = "Name already in use";
+        document.body.append(toast);
+        setTimeout(() => toast.remove(), 50);
+      }, type);
+      await expect(page.getByText("Name already in use")).toHaveCount(0);
+      await alert(page, "The last one");
+      await expect.poll(() => watch.evidence().notices).toEqual([...notices, "The last one"]);
     });
-    await expect(page.getByText("Name already in use")).toHaveCount(0);
-    await expect.poll(() => watch.evidence().notices).toEqual(["Name already in use"]);
-  });
 
   test("records a notice of a tab that the page opened", async ({ context, page, watch }) => {
     const opening = context.waitForEvent("page");
