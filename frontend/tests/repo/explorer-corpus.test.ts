@@ -292,7 +292,8 @@ describe("recogniserOf", () => {
     expect(recogniserOf(cases)(answered, one.minimal)).toEqual(answered.map(() => undefined));
   });
   it("asks for what went wrong around the steps of the case", () => {
-    const [one] = corpus().filter(({ id }) => id === "page-disagrees-bd065cf13d");
+    const [fixed] = corpus().filter(({ id }) => id === "page-disagrees-bd065cf13d");
+    const one: Case = { ...fixed, status: "open" };
     const having = (trouble?: Trouble) =>
       one.minimal.map((step) => (step.trouble ? { ...step, trouble } : step));
     const known = (steps: Step[]) => recogniserOf([one])(one.discrepancies, steps);
