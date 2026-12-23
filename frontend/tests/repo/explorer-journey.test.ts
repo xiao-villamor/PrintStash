@@ -18,7 +18,7 @@ import {
 } from "../e2e-real/explorer/journey";
 import { deletedIn } from "../e2e-real/explorer/colleague";
 import { Prevented } from "../e2e-real/explorer/controls";
-import { knownFindings, type Known } from "../e2e-real/explorer/known";
+import { type Known } from "../e2e-real/explorer/known";
 import type { Stored } from "../e2e-real/observer/judge";
 import type { Doer, Special, Verdict } from "../e2e-real/observer/observer";
 import type { Intent, Outcome } from "../e2e-real/observer/world";
@@ -522,13 +522,22 @@ describe("a journey", () => {
       ],
     };
     beforeEach(() => {
-      seen.known = knownFindings();
+      seen.known = [
+        {
+          id: "unmarked-at-the-start",
+          reason: "",
+          kind: "field-changed",
+          subject: "^status of file anvil\\.gcode of anvil$",
+          found: '""',
+          after: "start",
+        },
+      ];
       seen.verdicts = [unmarked];
     });
     it("goes on when it is met before the first step", async () => {
       const journey = await begin("busy");
       await journey.take(favorite);
-      expect(seen.tally.known).toEqual({ "print-settled-by-history-stays-unmarked": 1 });
+      expect(seen.tally.known).toEqual({ "unmarked-at-the-start": 1 });
     });
     it("reports the same after a step", async () => {
       const journey = await begin("empty");

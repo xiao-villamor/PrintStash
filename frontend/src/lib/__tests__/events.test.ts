@@ -295,6 +295,17 @@ describe("followModel", () => {
     expect(socket.sent()).toEqual([JSON.stringify({ subscribe: "model:3" })]);
   });
 
+  it("hears only its own Model change", async () => {
+    const heard = vi.fn<(notice: EventNotice) => void>();
+    follow(3, heard);
+    const socket = await connected();
+
+    socket.frame(JSON.stringify({ type: "model", model_id: 4 }));
+    socket.frame(JSON.stringify({ type: "model", model_id: 3 }));
+
+    expect(heard.mock.calls).toEqual([[{ type: "model", model_id: 3 }]]);
+  });
+
   it("hears only its own Model's derivatives", async () => {
     const heard = vi.fn<(notice: EventNotice) => void>();
     follow(3, heard);

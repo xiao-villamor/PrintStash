@@ -15,6 +15,7 @@ from datetime import UTC, datetime, timedelta
 from itertools import count
 from types import SimpleNamespace
 from typing import Any
+from unittest.mock import AsyncMock
 
 import pytest
 from fastapi.testclient import TestClient
@@ -25,13 +26,17 @@ from app.db.models import (
     FailureCategory,
     File,
     FileType,
+    OperatorGateState,
     Printer,
+    PrinterDispatchLease,
     PrinterProvider,
     PrintFailure,
     PrintJob,
     PrintJobState,
     ProductionAttempt,
+    SpoolConsumptionReceipt,
 )
+from app.db.models.attempt_receipts import AttemptSettlement
 from app.db.session import get_session_factory
 from app.modules.printing import (
     dispatch_leases,
@@ -352,6 +357,212 @@ class TestFinishedJob:
             ("vault", PrintJobState.COMPLETED),
             ("vault", PrintJobState.COMPLETED),
         ]
+
+
+@pytest.fixture
+def cancel(client: TestClient, auth_headers: dict[str, str], monkeypatch):
+    """Cancel the current print in PrintStash. The printer accepts the command."""
+    for provider in ("MoonrakerProvider", "OctoPrintProvider"):
+        monkeypatch.setattr(
+            f"app.modules.printing.printer_provider.{provider}.cancel",
+            AsyncMock(return_value={"ok": True}),
+        )
+
+    def _cancel(printer: Printer) -> None:
+        response = client.post(
+            f"/api/v1/printers/{printer.id}/cancel", headers=auth_headers
+        )
+        assert response.status_code == 200, response.text
+
+    return _cancel
+
+
+class TestCancelledHere:
+    """The job is closed before the printer says what the print had used."""
+
+    RUN = {"run_id": "00000A", "run_started_at": 1_700_000_000.0}
+    FINAL = {"total_duration": 90.0, "filament_used": 1000.0}
+
+    @pytest.fixture
+    def printer(self, make_printer: MakePrinter) -> Printer:
+        return make_printer(
+            moonraker_url="http://10.0.0.1:7125", operator_release_required=True
+        )
+
+    @pytest.fixture
+    def octoprint(self, make_printer: MakePrinter) -> Printer:
+        return make_printer(
+            provider=PrinterProvider.OCTOPRINT,
+            octoprint_url="http://10.0.0.2",
+            octoprint_api_key="key",
+        )
+
+    def _report(self, hub: PrinterHub, printer: Printer, state: str, **stats) -> None:
+        hub._sync_active_job_db(printer.id, state, FILE, 0.5, stats)
+
+    def test_the_final_report_records_what_the_print_used(
+        self, hub, printer, running, cancel, db_session
+    ) -> None:
+        job = running(printer, source="vault")
+        self._report(hub, printer, "printing", **self.RUN)
+        cancel(printer)
+
+        self._report(hub, printer, "cancelled", **self.RUN, **self.FINAL)
+
+        [recorded] = _recorded_on(printer)
+        assert (recorded.id, recorded.state) == (job.id, PrintJobState.CANCELLED)
+        assert (recorded.actual_duration_s, recorded.filament_used_mm) == (90, 1000.0)
+        assert recorded.filament_used_g == pytest.approx(2.98, abs=0.01)
+        attempt = db_session.exec(select(ProductionAttempt)).one()
+        assert (attempt.actual_duration_s, attempt.filament_used_mm) == (90, 1000.0)
+
+    def test_the_final_report_leaves_the_cancellation_as_it_was(
+        self, hub, printer, running, cancel, db_session
+    ) -> None:
+        running(printer, source="vault")
+        self._report(hub, printer, "printing", **self.RUN)
+        cancel(printer)
+        [before] = _recorded_on(printer)
+
+        self._report(hub, printer, "cancelled", **self.RUN, **self.FINAL)
+
+        [after] = _recorded_on(printer)
+        assert after.finished_at == before.finished_at
+        assert after.operator_gate_state is OperatorGateState.PENDING
+        assert db_session.get(PrinterDispatchLease, printer.id) is None
+
+    def test_a_repeated_final_report_changes_nothing(
+        self, hub, printer, running, cancel
+    ) -> None:
+        running(printer)
+        self._report(hub, printer, "printing", **self.RUN)
+        cancel(printer)
+        self._report(hub, printer, "cancelled", **self.RUN, **self.FINAL)
+        [before] = _recorded_on(printer)
+
+        self._report(hub, printer, "cancelled", **self.RUN, **self.FINAL)
+
+        [after] = _recorded_on(printer)
+        assert after.model_dump() == before.model_dump()
+
+    def test_the_final_report_draws_on_no_spool(
+        self, hub, printer, running, cancel, db_session
+    ) -> None:
+        running(printer, source="vault", spool_id=1)
+        self._report(hub, printer, "printing", **self.RUN)
+        cancel(printer)
+
+        for _ in range(2):
+            reconciled = hub._sync_active_job_db(
+                printer.id, "cancelled", FILE, 0.5, {**self.RUN, **self.FINAL}
+            )
+            assert reconciled is None
+
+        assert db_session.exec(select(SpoolConsumptionReceipt)).all() == []
+
+    def test_the_final_report_corrects_the_cost_of_the_print(
+        self, hub, printer, running, cancel
+    ) -> None:
+        running(
+            printer,
+            actual_duration_s=30,
+            filament_used_mm=100.0,
+            filament_used_g=0.3,
+            production_rates={
+                "currency": "USD",
+                "machine_per_hour": 40,
+                "material_per_kg": 1000,
+                "slicer_seconds": 7200,
+                "slicer_grams": 200,
+            },
+        )
+        self._report(hub, printer, "printing", **self.RUN)
+        cancel(printer)
+
+        self._report(hub, printer, "cancelled", **self.RUN, **self.FINAL)
+
+        [recorded] = _recorded_on(printer)
+        assert recorded.production_cost is not None
+        assert recorded.production_cost["machine"] == pytest.approx(1.0)
+        assert recorded.production_cost["material"] == pytest.approx(2.98, abs=0.01)
+
+    def test_the_final_report_reopens_a_settled_expense(
+        self, hub, printer, running, cancel, db_session
+    ) -> None:
+        running(printer)
+        self._report(hub, printer, "printing", **self.RUN)
+        cancel(printer)
+        settlement = db_session.exec(select(AttemptSettlement)).one()
+        settlement.due_at = None
+        db_session.commit()
+
+        self._report(hub, printer, "cancelled", **self.RUN, **self.FINAL)
+
+        db_session.refresh(settlement)
+        assert settlement.due_at is not None
+
+    def test_another_print_of_the_file_lends_it_nothing(
+        self, hub, printer, running, cancel
+    ) -> None:
+        job = running(printer)
+        self._report(hub, printer, "printing", **self.RUN)
+        cancel(printer)
+
+        self._report(
+            hub,
+            printer,
+            "cancelled",
+            run_id="00000B",
+            run_started_at=1_700_005_000.0,
+            **self.FINAL,
+        )
+
+        cancelled, other = _recorded_on(printer)
+        assert (cancelled.id, cancelled.filament_used_mm) == (job.id, None)
+        assert other.filament_used_mm == 1000.0
+
+    def test_a_job_cancelled_before_it_ran_takes_no_measurement(
+        self, hub, printer, running
+    ) -> None:
+        running(
+            printer,
+            source="vault",
+            state=PrintJobState.CANCELLED,
+            started_at=None,
+            finished_at=utcnow(),
+        )
+
+        self._report(hub, printer, "cancelled", **self.FINAL)
+
+        assert _recorded_on(printer)[0].filament_used_mm is None
+
+    def test_a_restarted_process_does_not_guess_without_an_identity(
+        self, hub, octoprint, running, cancel
+    ) -> None:
+        running(octoprint)
+        cancel(octoprint)
+
+        self._report(hub, octoprint, "cancelled", **self.FINAL)
+
+        [recorded] = _recorded_on(octoprint)
+        assert (recorded.actual_duration_s, recorded.filament_used_mm) == (None, None)
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("filename", [FILE, None], ids=["named", "unnamed"])
+    async def test_a_watched_print_needs_no_identity(
+        self, hub, octoprint, running, cancel, filename
+    ) -> None:
+        running(octoprint)
+        await hub._sync_active_job(octoprint.id, "printing", FILE, 0.5, {})
+        cancel(octoprint)
+
+        for stats in (self.FINAL, {"total_duration": 500.0, "filament_used": 9000.0}):
+            await hub._sync_active_job(
+                octoprint.id, "cancelled", filename, 0.5, stats, force_reconcile=True
+            )
+
+        [recorded] = _recorded_on(octoprint)
+        assert (recorded.actual_duration_s, recorded.filament_used_mm) == (90, 1000.0)
 
 
 class TestUnwatchedRun:
