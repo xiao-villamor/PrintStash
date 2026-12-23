@@ -1,5 +1,6 @@
 import type { BrowserContext, Page, Route } from "@playwright/test";
 import { setTimeout as pause } from "node:timers/promises";
+import type { Bench } from "../harness/bench.ts";
 import type { Installation } from "../harness/installation.ts";
 import type { Press, Seat, Trouble } from "./act.ts";
 import { button, overlay } from "./controls.ts";
@@ -23,7 +24,7 @@ async function pressAgain(page: Page, step: Bare): Promise<Press> {
   const open = await act.repeat?.(page);
   if (open) return open;
   await dismiss(page);
-  return act.prepare(page, step, { twice: false, again: true });
+  return act.prepare(page, step, { twice: false, again: true, bench: null });
 }
 
 async function dismiss(page: Page) {
@@ -54,6 +55,8 @@ async function putAway(page: Page) {
   for (const domain of DOMAINS) await domain.putAway(page);
 }
 
+const ASKS = /\/fleet\/compatibility$/;
+
 function trouble(kind: Exclude<Trouble, "double" | "overtaken">) {
   let left = kind === "refused" ? Infinity : 1;
   return async (route: Route) => {
@@ -64,7 +67,7 @@ function trouble(kind: Exclude<Trouble, "double" | "overtaken">) {
       await pause(SLOW_MS);
       return route.fallback();
     }
-    if (!CHANGES.has(request.method()) || left <= 0) return route.fallback();
+    if (!CHANGES.has(request.method()) || ASKS.test(pathname) || left <= 0) return route.fallback();
     left -= 1;
     if (kind === "refused")
       return route.fulfill({ status: 503, json: { detail: "The service is busy. Try later." } });
@@ -90,7 +93,11 @@ const visit = async (context: BrowserContext, open: () => Promise<void>): Promis
  * What a change that may have failed keeps on the page, such as a selection, is put away before
  * the next step. After one that was done it is the product's fault, and stays in the way.
  */
-export async function signInUser(context: BrowserContext, { admin }: Installation) {
+export async function signInUser(
+  context: BrowserContext,
+  { admin }: Installation,
+  bench: Bench | null = null,
+) {
   if (!admin) throw new Error("The user signs in as the administrator of the installation");
   context.setDefaultTimeout(CONTROL_MS);
   const tabs = [await context.newPage()];
@@ -175,7 +182,7 @@ export async function signInUser(context: BrowserContext, { admin }: Installatio
       const { press, after } =
         step.act === "repeat"
           ? await pressAgain(page, step.step)
-          : await act.prepare(page, doneBy(step), { twice, again: false });
+          : await act.prepare(page, doneBy(step), { twice, again: false, bench });
       if (handler && step.trouble !== "slow") await context.route(matches, handler);
       if (step.trouble === "overtaken") await overtake();
       await press();

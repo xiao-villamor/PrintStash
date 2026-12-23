@@ -1,4 +1,5 @@
 import type { Locator, Page } from "@playwright/test";
+import type { Bench } from "../harness/bench.ts";
 import type { Stored } from "../observer/judge.ts";
 import type { Intent, World } from "../observer/world.ts";
 
@@ -16,8 +17,11 @@ export type StepOf<Steps, Name extends keyof Steps = keyof Steps> = {
   [One in Name]: { act: One } & Steps[One];
 }[Name];
 
-/** What the Library holds when a journey begins. */
-export type StartState = "empty" | "stocked" | "lived-in";
+/**
+ * What the installation holds when a journey begins. Only a `workshop` has printers, and those of
+ * a `busy` one have prints.
+ */
+export type StartState = "empty" | "stocked" | "lived-in" | "workshop" | "busy";
 
 /**
  * The last thing that a user does in a step, after everything was filled in. What goes wrong
@@ -25,8 +29,11 @@ export type StartState = "empty" | "stocked" | "lived-in";
  */
 export type Press = { press: () => Promise<void>; after?: () => Promise<void> };
 
-/** How a change is made: whether the button is pressed `twice`, and `again` after a lost answer. */
-export type Manner = { twice: boolean; again: boolean };
+/**
+ * How a change is made: whether the button is pressed `twice`, and `again` after a lost answer.
+ * `bench` are the printers themselves, for what happens there.
+ */
+export type Manner = { twice: boolean; again: boolean; bench: Bench | null };
 
 /** The browser of the user, for steps that are about its tabs and its session. */
 export type Seat = {
@@ -76,6 +83,9 @@ export type Look<Step, Place> = Common<Step, Place> & {
   leadsTo?(step: Step): Place;
 };
 
+/** For an act that the product should refuse whatever the step holds. */
+export const always = () => true;
+
 /**
  * An act that asks the product to change something.
  *
@@ -84,6 +94,8 @@ export type Look<Step, Place> = Common<Step, Place> & {
  *   refuse it because of what the step itself asks for.
  * - `changes` are the pages that show something else afterwards. `leaves` is the page that is open
  *   then, if it is not the one where the step was done.
+ * - `isApart` is for what happens away from the page, so that nothing goes wrong around it.
+ * - `patienceMs` is how long the product may take until it is right, if that is not the usual.
  * - `isPersonal` is for what each user has of their own, so that the user sees nothing of what
  *   the colleague does.
  * - `canDouble` is false if pressing twice asks for something else than pressing once. `canRefuse`
@@ -103,6 +115,8 @@ export type Change<Step, Place, Bare> = Common<Step, Place> & {
   changes(step: Step, world: World): Place[];
   leaves?(step: Step): Place | null;
   isPersonal?: true;
+  isApart?: true;
+  patienceMs?: number;
   canDouble?: false;
   canRefuse?: false;
   repeat?(page: Page): Promise<Press | null>;
@@ -149,6 +163,6 @@ export type Domain<Steps, Place, Bare, Situation> = {
   stateOf(situation: Situation): State;
   drafts(page: Page): Locator[];
   putAway(page: Page): Promise<void>;
-  stock(call: Call, start: StartState): Promise<void>;
+  stock(call: Call, start: StartState, bench: Bench | null): Promise<void>;
   before(start: StartState): StepOf<Steps>[];
 };

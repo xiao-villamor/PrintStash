@@ -1,13 +1,14 @@
 import type { Browser } from "@playwright/test";
 import { isDeepStrictEqual } from "node:util";
 import { failuresAmong } from "./closing.ts";
+import type { Bench } from "../harness/bench.ts";
 import type { Installation } from "../harness/installation.ts";
 import { observeTabs } from "../observer/installation-views.ts";
 import type { Discrepancy } from "../observer/judge.ts";
 import type { Special } from "../observer/observer.ts";
 import type { StartState } from "./act.ts";
 import { deletedIn, overtakingOf, type Colleague } from "./colleague.ts";
-import type { Situation, Step } from "./domains.ts";
+import { actOf, type Situation, type Step } from "./domains.ts";
 import { covering, type Known } from "./known.ts";
 import {
   intentOf,
@@ -117,7 +118,12 @@ export const recentOf = (steps: Step[]): Step[] =>
   );
 
 /** An installation that is ready for a journey: the colleague has stocked it. */
-export type Scene = { installation: Installation; colleague: Colleague; start: StartState };
+export type Scene = {
+  installation: Installation;
+  bench: Bench;
+  colleague: Colleague;
+  start: StartState;
+};
 
 /** Who takes part in a journey. The observer is of the page that the user works in. */
 export type Cast = {
@@ -237,7 +243,11 @@ export async function follow(
 
   const judge = async (special: Special = {}, isAgain = false): Promise<"agrees" | "excused"> => {
     const patience = user.isBehind() ? { patienceMs: PATIENCE_BEHIND_MS } : {};
-    const verdict = await observer.check({ ...patience, ...special });
+    const asked: Special = { ...patience, ...special };
+    const lasting = known.filter(({ after }) => after === null);
+    if (lasting.length)
+      asked.isLasting = (found) => found.every((one) => covering(lasting, one, recent));
+    const verdict = await observer.check(asked);
     if (verdict.verdict === "inconclusive") {
       const reason = `${verdict.reason}: ${verdict.detail}`;
       if (verdict.unended === null) throw new Inconclusive(reason);
@@ -271,12 +281,15 @@ export async function follow(
   const specialOf = (step: Step): Special => {
     if (step.trouble === "overtaken") return { outdated: true };
     if (step.act === "colleague") return { reload: false };
-    if (!isLook(step)) return {};
+    const act = "step" in step ? null : actOf(step);
+    const isApart = act?.does === "change" && act.isApart;
+    if (!isLook(step) && !isApart) return {};
+    const patience = isApart && act.patienceMs ? { patienceMs: act.patienceMs } : {};
     const { page } = placeAt(user.address(), observer.state().stored);
     const look = `${step.act} ${page}`;
     const reload = !tally.looked.has(look);
     tally.looked.add(look);
-    return { reload };
+    return { reload, ...patience };
   };
 
   type Attempted = { blocked: string | null; excused: boolean; besides: string[] };
@@ -363,7 +376,7 @@ export async function follow(
 /** Begin a journey with a new user in a browser. */
 export async function beginJourney(
   browser: Browser,
-  { installation, colleague, start }: Scene,
+  { installation, bench, colleague, start }: Scene,
   notes: Notes,
 ) {
   const context = await browser.newContext({
@@ -373,7 +386,7 @@ export async function beginJourney(
   });
   const leave = () => context.close().catch(() => undefined);
   try {
-    const user = await signInUser(context, installation);
+    const user = await signInUser(context, installation, bench);
     const observer = await observeTabs(installation, user.page);
     const end = async () => {
       await observer.close().catch(() => undefined);

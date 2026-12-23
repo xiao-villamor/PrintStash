@@ -59,8 +59,8 @@ const favorite: Step = { act: "favorite", model: "anvil", on: true };
 
 const holding = (...held: typeof models): ReturnType<Cast["observer"]["state"]> => {
   const stored: Stored = { models: held, trash: [], collections: [], trashedCollections: [] };
-  const world = { ...stored, trash: [], purged: [], collections: [], orders: [] };
-  return { stored, world: { ...world, trashedCollections: [] } };
+  const nothing = { trash: [], purged: [], collections: [], orders: [], trashedCollections: [] };
+  return { stored, world: { ...nothing, models: held } };
 };
 
 function theatre() {
