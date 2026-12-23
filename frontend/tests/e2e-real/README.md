@@ -65,7 +65,8 @@ emulated printer in drain mode. The inventory records any unexpected write.
 `printing/` holds the journeys where the printer or a second page misleads
 PrintStash. Each one starts its own installation and emulator:
 `pnpm test:e2e:printing`. `uncertain-start.spec.ts` loses the reply to a start,
-before or after the printer began, and settles it as an operator.
+before or after the printer began. The printer's history settles it, or an operator
+does when the printer keeps none.
 `withdrawn-revision.spec.ts` withdraws or replaces a Revision that another page
 has selected. `queue-material.spec.ts` runs three plates with material short for
 one. `late-reports.spec.ts` delays, repeats and swaps status reports, and cuts the

@@ -640,6 +640,26 @@ class TestCreateBackup:
         # Two blobs captured under files/.
         assert sum(1 for n in names if n.startswith("files/") and n != "files/") == 2
 
+    def test_a_file_lost_after_the_census_fails_the_backup(
+        self, backup_env: BackupEnv, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _, key = seed_model_with_blob(
+            backup_env, name="Widget", content=b"solid widget\n"
+        )
+        census = backup_creation._find_blobs
+
+        def lose_it_after(session: Session | None = None):
+            found = census(session)
+            Path(key).unlink()
+            return found
+
+        monkeypatch.setattr(backup_creation, "_find_blobs", lose_it_after)
+
+        with pytest.raises(FileNotFoundError):
+            backup_creation.create_backup()
+
+        assert list(backup_env.backup_dir.glob("*.tar.gz")) == []
+
     def test_backs_up_a_model_whose_superseded_thumbnail_is_absent(
         self, backup_env: BackupEnv
     ) -> None:

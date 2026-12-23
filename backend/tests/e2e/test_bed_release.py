@@ -298,6 +298,28 @@ class TestBedRelease:
         assert bench.job(old).error is None
         assert await _dispatch() == following
 
+    async def test_a_later_print_on_another_printer_does_not_clear_the_bed(
+        self, bench, work_engine
+    ):
+        vanished = bench.vanished_print("Old plate", days_ago=90)
+        started = utcnow() - timedelta(days=1)
+        build_print_job(
+            bench.session,
+            a_gcode_artifact(bench.session, "Elsewhere"),
+            printer=build_printer(bench.session, name="Other printer"),
+            state=PrintJobState.COMPLETED,
+            source="vault",
+            started_at=started,
+            finished_at=started + timedelta(hours=1),
+            operator_gate_state=OperatorGateState.RELEASED,
+        )
+
+        history_sync.request_for(bench.printer_id)
+        work_engine.drain()
+        following = await bench.enqueue("Next plate")
+
+        await bench.assert_waits_for_release(vanished, following)
+
     async def test_a_later_job_that_never_printed_does_not_clear_the_bed(
         self, bench, work_engine
     ):

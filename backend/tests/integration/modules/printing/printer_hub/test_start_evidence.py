@@ -337,6 +337,25 @@ class TestEveryPrintIsCountedOnce:
             "00000C",
         ]
 
+    def test_a_reserved_spool_takes_no_print_of_another_day(
+        self, db_session: Session, artifact: File
+    ) -> None:
+        """Its own run was deleted from the printer before the next sync."""
+        machine = _machine(db_session)
+        job, requested = _dispatch(db_session, machine, artifact, verified_spool=True)
+        assert job.id is not None
+        dispatch_leases.confirm_start(db_session, job.id, requested)
+        db_session.commit()
+        _let_the_print_run(db_session, machine)
+        del machine.runs[TODAY]
+        machine.start("00000C", _now() + timedelta(days=2))
+
+        machine.import_history()
+
+        db_session.refresh(job)
+        assert job.provider_job_id is None
+        assert job.state is not PrintJobState.COMPLETED
+
     def test_a_clock_ahead_of_the_print_does_not_stop_the_sync(
         self, db_session: Session, artifact: File
     ) -> None:
