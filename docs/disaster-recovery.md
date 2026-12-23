@@ -317,8 +317,9 @@ the new installation is using. If the backup names a different endpoint, bucket,
 folder or account, the restore does not send those credentials there: the storage
 stays disconnected, nothing in it is changed or deleted, and the list includes
 **Storage for your files**. Enter its credentials in **Settings → Storage**, with
-the endpoint, bucket, folder and addressing it had, and restart to reach the files
-again. PrintStash refuses other values while the Library has files.
+the endpoint, region, bucket, folder and addressing it had, and restart to reach the
+files again. For storage from earlier releases, keep the provider type **Amazon S3 or
+compatible**. PrintStash refuses other values while the Library has files.
 
 **If you keep secrets in environment variables**, a restore does not send them to an
 address that only the backup names, whether or not this server has the key of the

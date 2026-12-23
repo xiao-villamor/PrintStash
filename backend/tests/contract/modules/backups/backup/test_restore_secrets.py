@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Generator
+from concurrent.futures import Future, ThreadPoolExecutor, wait
 from contextlib import suppress
 from dataclasses import dataclass
 from enum import StrEnum
@@ -21,7 +22,7 @@ from sqlmodel import select
 
 from app.core.config import _overlay, settings
 from app.db.models import SystemConfig
-from app.modules.administration import runtime_config
+from app.modules.administration import runtime_config, withheld_secrets
 from app.modules.backups.backup import creation, restore, targets
 from app.modules.identity import oidc
 from app.modules.storage.storage_backend.runtime import create_backend
@@ -519,3 +520,36 @@ class TestEnvironmentCredentials:
         assert [shown[f"has_{name}"] for name in ENVIRONMENT[service]] == [
             False for _ in ENVIRONMENT[service]
         ]
+
+
+class TestConfigurationReload:
+    def test_a_withheld_host_is_never_read_with_the_secrets_of_the_environment(
+        self, backup_env: BackupEnv, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        for name, value in ENVIRONMENT[Service.BACKUP].items():
+            monkeypatch.setattr(settings.frozen, name, value)
+        with backup_env.new_session() as session:
+            build_system_config(
+                session,
+                **_target(Service.BACKUP, "http://archive.invalid"),
+                **dict.fromkeys(ENVIRONMENT[Service.BACKUP], withheld_secrets.WITHHELD),
+            )
+        reads: list[Future[targets.S3Configuration]] = []
+        overlay = withheld_secrets.overlay
+
+        with ThreadPoolExecutor() as readers, backup_env.new_session() as session:
+
+            def read_before_the_host_is_blanked(
+                service: withheld_secrets.Service, config: SystemConfig
+            ) -> dict[str, object]:
+                reads.append(readers.submit(targets.s3_configuration))
+                wait(reads, timeout=0.2)
+                return overlay(service, config)
+
+            monkeypatch.setattr(
+                withheld_secrets, "overlay", read_before_the_host_is_blanked
+            )
+            runtime_config.apply_overlay(session)
+
+        assert len(reads) == len(withheld_secrets.SERVICES)
+        assert {read.result()[1] for read in reads} == {""}

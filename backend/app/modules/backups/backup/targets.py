@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
-from app.core.config import _overlay, settings
+from app.core.config import overlay_snapshot, settings
 from app.core.logging import get_logger
 from app.db.models import (
     OwnedStorageObject,
@@ -153,12 +153,8 @@ _backup_s3_last_signature: str | None = None
 
 
 def _backup_s3_config() -> S3Configuration:
-    # Runtime configuration is applied to ``_overlay`` in one ``dict.update``
-    # operation.  Snapshot that mapping once, rather than resolving five
-    # attributes independently: a concurrent admin update must yield either
-    # the old complete target or the new complete target, never a bucket from
-    # one credential set combined with a secret from another.
-    snapshot = dict(_overlay)
+    """Read the five values from one snapshot, so none comes from another target."""
+    snapshot = overlay_snapshot()
     frozen = settings._frozen  # type: ignore[attr-defined]
 
     def value(name: str, default: str) -> str:
