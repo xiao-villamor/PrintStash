@@ -21,7 +21,6 @@ function addition(models: string[], collection: string | null, serial: number): 
   return models.length ? [{ act: "new-set", set, collection, description, models }] : [];
 }
 
-/** A new set of one to three Models, beginning with each of them. */
 function additions(world: World, collection: string | null, serial: number): SetStep[] {
   const models = usable(world).map(({ name }) => name);
   return models.flatMap((_name, first) => {

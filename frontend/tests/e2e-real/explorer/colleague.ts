@@ -19,7 +19,6 @@ export const deletedIn = (start: StartState): Bare[] =>
 const SIGNED_OUT = 401;
 const COMPUTER = 100;
 
-/** A session of the public API, which begins again if its user ended every session of theirs. */
 async function signedIn(api: string, username: string, password: string) {
   let token = "";
   const ask: Call = async (method, path, body = null, more = {}) => {
@@ -52,7 +51,6 @@ async function signedIn(api: string, username: string, password: string) {
   return { token, call };
 }
 
-/** What a step needs of somebody who is not an administrator. */
 const needsOf = (step: Bare, world: World) =>
   DOMAINS.flatMap((domain) => domain.needs(step, world));
 

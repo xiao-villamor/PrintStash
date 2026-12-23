@@ -11,7 +11,6 @@ export type PeopleSteps = {
   overstep: Overstep;
 };
 
-/** What somebody tries without the right to do it, and the thing that they try it on. */
 type Overstep = { person: string } & (
   | { model: string; tries: "rename" | "delete" }
   | { document: string; collection: string | null; tries: "rename" | "delete" }

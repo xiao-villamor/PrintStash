@@ -105,7 +105,6 @@ export const newTally = (): Tally => ({
 const PATIENCE_BEHIND_MS = 15_000;
 const LOADS = new Set<Step["act"]>(["reload", "sign-in-again", "come-in", "open-tab"]);
 
-/** Whether a colleague came between the start of a step and its end. */
 const isOvertaken = ({ trouble }: Step) => trouble === "overtaken" || trouble === "barred";
 
 /** The steps since the page was last loaded, which is also done after what a colleague did. */

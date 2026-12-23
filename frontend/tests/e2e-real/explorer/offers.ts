@@ -71,7 +71,6 @@ const troublesOf = ({ canDouble, canRefuse, overtaking }: Risks) =>
       (trouble !== "overtaken" || overtaking !== undefined),
   );
 
-/** Whether an act can lose the right to it at the last moment, with nothing changed before. */
 const canBeBarred = ({ canRefuse, isPersonal, isTheirsAlone, isAdministrators }: Risks) =>
   canRefuse !== false && !isPersonal && !isTheirsAlone && !isAdministrators;
 

@@ -13,7 +13,7 @@ export type Entry =
 const by = (...acts: (keyof Steps)[]): Entry => ({ acts });
 const left = (reason: string): Entry => ({ left: reason });
 
-const COVERS = left("the observer does not read pictures");
+const PREVIEWS = left("it draws pictures again and changes nothing that the observer reads");
 const HISTORY = left("the observer does not hold the print history of a Model yet");
 const BUCKET = left("only an installation with S3 storage asks for it");
 const SIMILAR = left("the observer does not hold which Models are similar yet");
@@ -46,7 +46,7 @@ export const WRITES = {
     deleteDocument: by("trash-document"),
     uploadDocumentImage: by("add-image"),
   },
-  "model-covers": { saveModelCover: COVERS },
+  "model-covers": { saveModelCover: by("cover-model", "uncover-model") },
   models: {
     starModel: by("favorite"),
     unstarModel: by("favorite"),
@@ -67,7 +67,7 @@ export const WRITES = {
     createManualPrintJob: HISTORY,
     updatePrintFailureCategory: HISTORY,
     importPrintJobsFromPrinter: HISTORY,
-    regenerateModelPreviews: COVERS,
+    regenerateModelPreviews: PREVIEWS,
     importLibraryArchive: left("it is done in the settings, with the archive of a whole Library"),
     inspectArchive: left("the explorer has no archives to upload"),
     selectArchiveEntries: left("the explorer has no archives to upload"),
@@ -132,9 +132,9 @@ export const WRITES = {
     purgeCollection: by("purge-collection"),
     replaceCollectionTags: by("tag-collection"),
     setCollectionReadme: by("describe-collection"),
-    setCollectionCover: COVERS,
-    uploadCollectionImage: COVERS,
-    regenerateCollectionThumbnails: COVERS,
+    setCollectionCover: by("cover-collection", "uncover-collection"),
+    uploadCollectionImage: by("cover-collection"),
+    regenerateCollectionThumbnails: PREVIEWS,
     createTag: left("only the forms to upload and to edit call it, for a tag nobody has"),
     deleteTag: by("delete-tag"),
     updateCollectionPermission: by("grant"),

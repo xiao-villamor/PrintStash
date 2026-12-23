@@ -36,7 +36,6 @@ function rights({ whole, serial }: Situation): PeopleStep[] {
 
 const TRIES = ["rename", "delete"] as const;
 
-/** The documents and multipart sets that a person may not change, and whose name is their own. */
 function beyond({ documents = [], sets = [] }: World, { name: person, grants }: Person) {
   const mayNot = ({ collection }: { collection: string | null }) =>
     !allows(roleIn(grants, collection), "edit");

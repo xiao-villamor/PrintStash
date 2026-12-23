@@ -47,7 +47,6 @@ const withImage = (shelf: Shelf, { name: document, content }: Doc, serial: numbe
 const deletions = (shelf: Shelf, documents: Doc[]): DocumentStep[] =>
   alone(documents).map(({ name: document }) => ({ act: "trash-document", ...shelf, document }));
 
-/** The shelf that an open page lists, of a Model or of a collection with all that is in it. */
 function openShelves(world: World, place: Situation["place"]) {
   const shelves = shelvesIn(world);
   if (place.page === "model")

@@ -54,7 +54,6 @@ const model = (id: number, name: string) => ({
   gcodes: 0,
 });
 const models = [model(1, "anvil"), model(2, "clamp")];
-/** What is stored while robin is at the browser, who may edit what is in tools. */
 const withRobin = (): ReturnType<Cast["observer"]["state"]> => {
   const { stored, world } = holding(...models);
   const grants = [{ collection: "tools", role: "edit" as const, deep: true }];

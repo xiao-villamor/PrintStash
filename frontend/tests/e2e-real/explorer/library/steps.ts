@@ -48,6 +48,10 @@ export type LibrarySteps = {
   "tag-file": { model: string; file: Artifact; tag: string };
   "label-revisions": { model: string; files: Artifact[]; label: string };
   "delete-tag": { model: string; tag: string };
+  "cover-model": { model: string; image: Artifact };
+  "uncover-model": { model: string };
+  "cover-collection": { collection: string; image: Artifact };
+  "uncover-collection": { collection: string };
   "save-view": { view: string };
   "rename-view": { view: string; to: string };
   "delete-view": { view: string };

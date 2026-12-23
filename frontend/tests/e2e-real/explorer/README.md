@@ -270,8 +270,9 @@ once more there. Remove an entry when its defect is fixed.
 
 - Print, or use anything outside the Library, its documents and multipart sets, Trash and the
   rights of people.
-- What the [table](#what-a-user-can-do-and-what-is-tried) calls `left`, such as the covers of Models
-  and collections, archives, share links and the print history.
+- What the [table](#what-a-user-can-do-and-what-is-tried) calls `left`, such as archives, share
+  links and the print history.
+- Choose Models as the cover of a collection, or a picture of the source as the cover of a Model.
 - Build a multipart set from a selection in the Library, attach a guide to one, or rename a part.
 - Take documents out of Trash in the browser, because no page lists them.
 - Upload bytes that a Model holds which the person may not see. What the product should say then

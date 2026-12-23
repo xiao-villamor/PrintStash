@@ -43,6 +43,8 @@ export function needsOf(step: LibraryStep, world: World): Need[] {
       return administer(world, [step.collection]);
     case "describe-collection":
     case "tag-collection":
+    case "cover-collection":
+    case "uncover-collection":
       return edit(step.collection);
     case "upload":
       return step.files.some(({ sha256 }) => isStored(world, sha256))

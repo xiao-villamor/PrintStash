@@ -64,6 +64,7 @@ const written = (name: string): Doc => ({ id: 5, name, holds: "text", content: `
 const anvil: Model = {
   ...model("anvil"),
   tags: ["spare"],
+  cover: "picture",
   files: ["anvil.gcode", "slice.gcode", "anvil.stl"].map(artifact),
   kept: {
     source: "",
@@ -90,7 +91,12 @@ const world: World = {
   collections: ["attic", "tools", "tools/small"],
   trashedCollections: [{ collection: "old", paths: ["old"] }],
   orders: [],
-  about: [{ collection: "tools", description: "", tags: ["petg"] }],
+  about: ["tools", "tools/small"].map((collection) => ({
+    collection,
+    description: "",
+    tags: ["petg"],
+    cover: "picture",
+  })),
   views: ["view 1"],
   people: [
     {
@@ -133,20 +139,17 @@ const PLACES: { name: string; place: Place }[] = [
   { name: "the rights of people", place: { page: "access" } },
   { name: "another page", place: { page: "elsewhere" } },
 ];
-/** The same installation with somebody at the browser who may do only what is granted here. */
 function asPerson(place: Place, changes: Partial<Person> = {}, stored = world): Situation {
   const [robin, ...others] = stored.people ?? [];
   const whole = { ...stored, person: "robin", people: [{ ...robin, ...changes }, ...others] };
   return at(place, { whole, world: worldFor(whole) });
 }
-/** An installation where all that robin may change is in one collection. */
 const inTools: World = {
   ...world,
   models: world.models.map((one) => ({ ...one, collection: "tools" })),
   trash: world.trash.map((one) => ({ ...one, contents: model(one.name, "tools") })),
   documents: world.documents?.map((one) => ({ ...one, collection: "tools" })),
 };
-/** The same without the multipart sets, which keep their collection from being deleted. */
 const withoutSets: World = { ...inTools, sets: [], trashedSets: [] };
 const TOOLS: Place = { page: "library", collection: "tools", filtered: false };
 const stepsAt = (situation: Situation) => offersFor(situation).map(({ step }) => step);

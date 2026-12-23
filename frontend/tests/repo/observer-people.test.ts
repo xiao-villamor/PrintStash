@@ -60,7 +60,6 @@ const ROBIN: StoredPerson = {
   reached: [],
 };
 
-/** An installation that gives robin what they may see: all that is in Parts/Small. */
 const installation = (person: Partial<StoredPerson> = {}): Stored => ({
   models: [model(1, "anvil", "Parts"), model(2, "bolt", "Parts/Small"), model(3, "clamp", null)],
   trash: [

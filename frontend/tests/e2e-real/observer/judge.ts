@@ -70,6 +70,7 @@ export type StoredCollection = {
   address: string;
   description?: string;
   tags?: string[];
+  cover?: string | null;
   role?: Role;
 };
 
@@ -213,6 +214,8 @@ function filesOf(expected: Model, found: StoredModel): Discrepancy[] {
   ];
 }
 
+const pictureOf = (cover: string | null = null) => (cover === null ? "automatic" : short(cover));
+
 function detailsOf(expected: Model, found: StoredModel): Discrepancy[] {
   const read = (model: Model) => ({
     name: quote(model.name),
@@ -220,10 +223,12 @@ function detailsOf(expected: Model, found: StoredModel): Discrepancy[] {
     tags: say(model.tags),
     collection: quote(model.collection),
     favorite: String(model.favorite),
+    cover: found.cover === undefined ? "" : pictureOf(model.cover),
   });
   const before = read(expected);
   const now = read(found);
-  const fields = ["name", "description", "tags", "collection", "favorite"] as const;
+  if (expected.cover === "new" && found.cover) before.cover = now.cover;
+  const fields = ["name", "description", "tags", "collection", "favorite", "cover"] as const;
   return fields
     .filter((field) => before[field] !== now[field])
     .map((field) => ({
@@ -455,7 +460,7 @@ function collectionsOf(world: World, stored: Stored): Discrepancy[] {
 }
 
 function aboutOf({ about = [] }: World, { collections }: Stored): Discrepancy[] {
-  return about.flatMap(({ collection, description, tags }) => {
+  return about.flatMap(({ collection, description, tags, cover }) => {
     const found = collections.find(({ path }) => path === collection);
     if (found?.description === undefined || found.tags === undefined) return [];
     return [
@@ -465,6 +470,9 @@ function aboutOf({ about = [] }: World, { collections }: Stored): Discrepancy[] 
         quote(found.description),
       ),
       ...differs(`tags of collection ${collection}`, say(tags), say(found.tags)),
+      ...(found.cover === undefined
+        ? []
+        : differs(`cover of collection ${collection}`, pictureOf(cover), pictureOf(found.cover))),
     ];
   });
 }
@@ -874,7 +882,6 @@ function owedOfDocuments(url: URL, { collections, models, documents }: Stored): 
   return owed;
 }
 
-/** A part of a set as its page has it: the Models that this reader may see, then the others. */
 function partAs({ name, quantity, choices }: Part, models: StoredModel[]): string {
   const known = choices.flatMap((id) => models.find((model) => model.id === id)?.name ?? []);
   const others = choices.slice(known.length).map(() => "unavailable");
@@ -1210,6 +1217,7 @@ const modelOf = ({
   tags,
   collection,
   favorite,
+  cover,
   files,
   kept,
 }: StoredModel): Model => ({
@@ -1219,15 +1227,16 @@ const modelOf = ({
   tags,
   collection,
   favorite,
+  cover,
   files,
   kept,
 });
 
 const aboutIn = ({ collections }: Stored): About[] =>
-  collections.flatMap(({ path, description, tags }) =>
+  collections.flatMap(({ path, description, tags, cover }) =>
     description === undefined || tags === undefined
       ? []
-      : [{ collection: path, description, tags }],
+      : [{ collection: path, description, tags, cover }],
   );
 
 const lostTo = (documents: Doc[], held: { id: number }[]) =>

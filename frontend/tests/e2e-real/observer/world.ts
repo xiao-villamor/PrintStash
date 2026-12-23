@@ -9,12 +9,17 @@ import {
 
 export type Artifact = { name: string; sha256: string };
 
+/**
+ * What a user changes in a Model. `cover` is the picture that somebody chose: the SHA-256 of what
+ * the product keeps of it, null without one, and `new` until the observer has read that.
+ */
 export type Details = {
   name: string;
   description: string;
   tags: string[];
   collection: string | null;
   favorite: boolean;
+  cover?: string | null;
 };
 
 /** What the user noted on a file. `recommended` is null when the product has to choose. */
@@ -57,8 +62,13 @@ export type Model = Details & {
   papers?: Papers;
 };
 
-/** The description and tags of a collection. */
-export type About = { collection: string; description: string; tags: string[] };
+/** The description and tags of a collection, and the picture that somebody gave it. */
+export type About = {
+  collection: string;
+  description: string;
+  tags: string[];
+  cover?: string | null;
+};
 
 /** A Model in Trash. `contents` is null when it was there before the observer looked. */
 export type Trashed = { id: number | null; name: string; contents: Model | null };

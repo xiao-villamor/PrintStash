@@ -2,6 +2,7 @@ import type { World } from "../../observer/world.ts";
 import type { Before } from "../act.ts";
 import type { DomainOf, Situation } from "../domains.ts";
 import { changesInLibrary, collectionActs } from "./collections.ts";
+import { coverActs, coversOfCollections, coversOfModel } from "./covers.ts";
 import { holdsSets } from "../sets/holds.ts";
 import { doors, looks, looksAt } from "./looks.ts";
 import { changesOfModel, modelActs } from "./models.ts";
@@ -14,10 +15,6 @@ import { deletedIn, stock } from "./stock.ts";
 import { changesInTrash, known, trashActs } from "./trash.ts";
 import { changesOfViews, viewActs } from "./views.ts";
 
-/**
- * Whether the product takes a step in a world with multipart sets. It keeps every collection that
- * one of them is in, even if that set is in Trash.
- */
 const leavesSets =
   (whole: World) =>
   (step: LibraryStep): boolean => {
@@ -37,11 +34,13 @@ function changes(situation: Situation): LibraryStep[] {
       ...changesInLibrary(world, place.collection, serial),
       ...changesOfSeveral(world, place.collection, serial),
       ...changesOfViews(situation),
+      ...coversOfCollections(world, place.collection, serial),
     ].filter(leavesSets(situation.whole));
   if (place.page === "model")
     return [
       ...changesOfModel(world, place.model, serial),
       ...changesOfFiles(world, place.model, serial),
+      ...coversOfModel(world, place.model, serial),
     ];
   if (place.page !== "trash") return [];
   return [
@@ -109,6 +108,7 @@ export const library: DomainOf<LibrarySteps> = {
   acts: {
     ...looks,
     ...collectionActs,
+    ...coverActs,
     ...modelActs,
     ...revisionActs,
     ...severalActs,

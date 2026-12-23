@@ -15,7 +15,6 @@ const IMAGE_MS = 10_000;
 const POLL_MS = 50;
 const CONTRACT = { "X-PrintStash-Edit-Contract": "conditional-v1" };
 
-/** Where the documents of a shelf are listed. */
 const listOf = (shelf: Shelf): Place =>
   "model" in shelf ? onModel(shelf.model) : { page: "documents", collection: shelf.collection };
 const onDocument = ({ document }: { document: string }): DocumentPlace => ({
@@ -27,7 +26,6 @@ const onDocument = ({ document }: { document: string }): DocumentPlace => ({
 export const shelfOf = (step: Shelf): Shelf =>
   "model" in step ? { model: step.model } : { collection: step.collection };
 
-/** What a file becomes as a document. The text of one that can be written in is kept as text. */
 function writtenFrom(document: string, { name, sha256 }: { name: string; sha256: string }) {
   if (name.endsWith(".txt"))
     return { name: document, holds: "text" as const, content: contentOf(name).toString() };
@@ -46,7 +44,6 @@ async function choosing(page: Page, shelf: Shelf, choice: "file" | "text") {
 const nameField = (page: Page) => page.getByRole("textbox", { name: "Document name" });
 const textField = (page: Page) => page.getByRole("textbox", { name: "Markdown source" });
 
-/** Opens the editor on what is stored. Whoever has an edit that was not saved gives it up. */
 async function editing(page: Page) {
   const isOpen = await nameField(page).isVisible();
   if (isOpen && !(await nameField(page).isEditable())) await page.reload();

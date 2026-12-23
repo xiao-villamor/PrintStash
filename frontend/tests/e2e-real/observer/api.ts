@@ -72,6 +72,7 @@ type ApiCollection = {
   parent_id: number | null;
   tags: string[];
   has_readme: boolean;
+  has_custom_cover: boolean;
 };
 type ApiModel = {
   id: number;
@@ -80,6 +81,7 @@ type ApiModel = {
   tags: string[];
   collection_id: number | null;
   starred: boolean;
+  has_custom_cover: boolean;
   source_url: string | null;
   files: {
     id: number;
@@ -312,6 +314,7 @@ export async function connect(
     ];
     const told = await Promise.all(
       sums.map(async ({ id, name: set }) => {
+        if (!(await session.isOpen(`multipart-models/${id}`))) return [];
         const { parts } = await session.json<ApiSet>(`multipart-models/${id}`);
         const members = parts.flatMap((part) => part.models);
         return hidden
@@ -359,6 +362,17 @@ export async function connect(
     return grants;
   };
 
+  const bytesOf = async (path: string) =>
+    sha256(new Uint8Array(await (await read(path)).arrayBuffer()));
+
+  const coverOf = async (id: number): Promise<string | null> => {
+    const cover = await json<
+      { kind: "automatic" } | { kind: "image"; filename: string } | { kind: "models" }
+    >(`collections/${id}/cover`);
+    if (cover.kind !== "image") return cover.kind === "automatic" ? null : cover.kind;
+    return bytesOf(`collections/${id}/images/${cover.filename}`);
+  };
+
   const modelOf = async (id: number, pathOf: (id: number) => string): Promise<StoredModel> => {
     const model = await json<ApiModel>(`models/${id}`);
     const collection = model.collection_id === null ? null : pathOf(model.collection_id);
@@ -390,6 +404,7 @@ export async function connect(
       tags: model.tags,
       collection,
       favorite: model.starred,
+      cover: model.has_custom_cover ? await bytesOf(`models/${id}/cover/content`) : null,
       files,
       kept,
       fileIds: model.files.map((file) => file.id),
@@ -416,11 +431,12 @@ export async function connect(
       return found.parent_id === null ? found.name : `${pathOf(found.parent_id)}/${found.name}`;
     };
     const described = await Promise.all(
-      collections.map(async ({ id, path, tags, has_readme: has }) => ({
+      collections.map(async ({ id, path, tags, has_readme: has, has_custom_cover: covered }) => ({
         id,
         path: pathOf(id),
         address: path,
         tags,
+        cover: covered ? await coverOf(id) : null,
         description: has
           ? ((await json<{ readme: string | null }>(`collections/${id}/readme`)).readme ?? "")
           : "",

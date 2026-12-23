@@ -40,12 +40,12 @@ reported once. A page that stays wrong is reported at every check.
 
 ## Views
 
-| View    | Read from                                                                                                                                                                                                                                                                                                                                                   |
-| ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| API     | Models with their fields, source, Revisions and trashed files, collections with their description and tags, Trash, saved views, documents with their text or bytes, multipart sets with their parts and cover, and every file downloaded and hashed again. All of it as the administrator, and what each other person is given with a session of their own. |
-| Printer | The commands in the emulator's log and the bytes of the files it holds.                                                                                                                                                                                                                                                                                     |
-| Page    | The accessibility tree of the user's page: cards, folders, counts, sidebar, Trash rows, the fields and Revisions of a Model, the tags and description of a collection, documents, multipart sets, and whether the page lets its reader edit. `alerts` and toasts about an error or a warning are recorded as they appear.                                   |
-| Reload  | The same address in a second tab, which gets a copy of the session storage. The user's own tab is not disturbed.                                                                                                                                                                                                                                            |
+| View    | Read from                                                                                                                                                                                                                                                                                                                                                                 |
+| ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| API     | Models with their fields, cover, source, Revisions and trashed files, collections with their description, tags and cover, Trash, saved views, documents with their text or bytes, multipart sets with their parts and cover, and every file downloaded and hashed again. All of it as the administrator, and what each other person is given with a session of their own. |
+| Printer | The commands in the emulator's log and the bytes of the files it holds.                                                                                                                                                                                                                                                                                                   |
+| Page    | The accessibility tree of the user's page: cards, folders, counts, sidebar, Trash rows, the fields and Revisions of a Model, the tags and description of a collection, documents, multipart sets, and whether the page lets its reader edit. `alerts` and toasts about an error or a warning are recorded as they appear.                                                 |
+| Reload  | The same address in a second tab, which gets a copy of the session storage. The user's own tab is not disturbed.                                                                                                                                                                                                                                                          |
 
 [observer.ts](observer.ts) and [judge.ts](judge.ts) decide, and take the views as an argument.
 [installation-views.ts](installation-views.ts) reads them from an installation of the
@@ -163,12 +163,13 @@ may add nothing.
   search text does not change the sidebar, which must then be whole.
 - Models beyond those a long page has drawn, except by their count.
 - Where one tag of a Model ends on its page: the words of its tags are compared.
-- Print history, share links and the covers of Models and collections.
+- Print history and share links.
+- What the page shows of the covers of Models and collections. They are judged by what is stored.
 - What a multipart set held that was in Trash before the observer began.
 - What the page shows of the description and cover of a multipart set, and of a text with
   formatting. These are judged by what is stored.
-- Whether a cover is the picture that was uploaded, because the product makes another file of it.
-  Later changes of that file are seen.
+- Whether the cover of a Model or of a multipart set is the picture that was uploaded, because the
+  product makes another file of it. Later changes of that file are seen.
 - What the page shows of the notes and tags of a file, of trashed files and of saved views. These
   are judged by what is stored. Of the source, the page is only asked whether there is one, and
   the filters of a saved view are not judged at all.

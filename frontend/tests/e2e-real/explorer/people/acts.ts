@@ -79,7 +79,6 @@ function wantedBy(step: PeopleSteps["overstep"]): Intent {
 
 type Renaming = Exclude<PeopleSteps["overstep"], { tries: "delete" | "raise" }>;
 
-/** Where the public API has something that can be renamed, and how it does that. */
 function aimOf(desk: Desk, step: Renaming) {
   if ("model" in step)
     return { method: "PATCH", path: `models/${idOf(desk, "model", step.model)}` };

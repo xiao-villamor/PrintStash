@@ -171,6 +171,47 @@ describe("connect", () => {
       ]);
     });
   });
+  describe("with covers", () => {
+    const picture = "bytes of a picture";
+    const digest = createHash("sha256").update(picture).digest("hex");
+    const tools = {
+      id: 2,
+      path: "tools",
+      name: "tools",
+      tags: [],
+      has_readme: false,
+      parent_id: null,
+    };
+    it.each([
+      { chosen: { kind: "image", filename: "a.png" }, cover: digest },
+      { chosen: { kind: "models", model_ids: [1] }, cover: "models" },
+      { chosen: { kind: "automatic" }, cover: null },
+    ])("reads the $chosen.kind cover of a collection", async ({ chosen, cover }) => {
+      const { url } = await service({
+        replies: (path) => {
+          if (path === "/api/v1/collections")
+            return JSON.stringify([{ ...tools, has_custom_cover: true }]);
+          if (path.endsWith("/2/cover")) return JSON.stringify(chosen);
+          return path.endsWith("/2/images/a.png") ? picture : undefined;
+        },
+      });
+      const { collections } = await (await connect(url, admin)).stored();
+      expect(collections).toMatchObject([{ path: "tools", cover }]);
+    });
+    it("reads the bytes of the cover of a Model", async () => {
+      const gear = { id: 1, name: "gear", tags: [], collection_id: null, has_custom_cover: true };
+      const { url } = await service({
+        replies: (path) => {
+          if (path.startsWith("/api/v1/models?")) return JSON.stringify([gear]);
+          if (path === "/api/v1/models/1")
+            return JSON.stringify({ ...gear, files: [], trashed_source_files: [] });
+          return path.endsWith("/1/cover/content") ? picture : undefined;
+        },
+      });
+      const { models } = await (await connect(url, admin)).stored();
+      expect(models).toMatchObject([{ name: "gear", cover: digest }]);
+    });
+  });
   describe("with other people", () => {
     const robin = { username: "robin", password: "synthetic", token: "of-robin" };
     const hidden = {
@@ -224,6 +265,14 @@ describe("connect", () => {
         expect(person?.reached).toEqual(reached);
       },
     );
+    it("reads on when a multipart set is listed to somebody who may not open it", async () => {
+      const lamp = { id: 7, name: "lamp", effective_role: null, starred: false };
+      const { person } = await read((path) => {
+        if (path.startsWith("/api/v1/multipart-models?")) return JSON.stringify([lamp]);
+        return path === "/api/v1/multipart-models/7" ? 403 : undefined;
+      });
+      expect(person?.sets).toEqual([{ id: 7, name: "lamp", role: null, starred: false }]);
+    });
   });
   it("waits for the work of its user, never for maintenance", async () => {
     const jobs = [

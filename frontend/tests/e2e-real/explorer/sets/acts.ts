@@ -17,7 +17,6 @@ const onSet = ({ set }: { set: string }): SetPlace => ({ page: "set", set });
 const inTrash = () => ({ page: "trash" as const });
 const main = (page: Page) => page.getByRole("main");
 
-/** Opens the editor on what is stored. Whoever has an edit that was not saved gives it up. */
 async function editing(page: Page) {
   const open = button(main(page), "Edit multipart set").or(button(main(page), "Add a part"));
   const giveUp = button(main(page), "Cancel");
