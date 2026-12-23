@@ -8,10 +8,13 @@ import stat
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from printstash_core.inference import EmbeddingError, EmbeddingInput, EmbeddingSpace
 from printstash_core.inference.vectors import normalize
+
+if TYPE_CHECKING:
+    from tokenizers import CompiledTokenizer, Padding, Truncation
 
 from app.modules.inference.manifest import (
     LocalModelManifest,
@@ -99,9 +102,9 @@ class OnnxCpuProvider:
         verify_assets(directory, manifest)
         self.manifest = manifest
         self.space = manifest.space()
-        self.tokenizer: Any = None
-        self._padding: Any = None
-        self._truncation: Any = None
+        self.tokenizer: CompiledTokenizer | None = None
+        self._padding: Padding | None = None
+        self._truncation: Truncation | None = None
         self.dynamic_text_length = False
         self.truncations: list[bool] = []
         options = ort.SessionOptions()
