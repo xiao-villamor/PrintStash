@@ -5,7 +5,9 @@ import {
 } from "@/components/settings/backup-format";
 import { formatBytes } from "@/components/settings/settings-format";
 import type { BackupArchives } from "@/components/settings/use-backup-archives";
+import { Button } from "@/components/ui/button";
 import { ConfirmModal } from "@/components/ui/confirm-modal";
+import { Modal } from "@/components/ui/modal";
 import { useAuth } from "@/lib/auth-context";
 import { useI18n } from "@/lib/i18n";
 import { uiText } from "@/lib/locale";
@@ -79,6 +81,31 @@ function AdoptionDialogs({ adoption }: { adoption: BackupArchives["adoption"] })
   );
 }
 
+function LostCredentialsDialog({ restore }: { restore: BackupArchives["restore"] }) {
+  const { t } = useI18n();
+  return (
+    <Modal
+      open={restore.lost.length > 0}
+      onClose={restore.acknowledge}
+      title={t("settings.backupLostTitle")}
+      description={t("settings.backupLostDescription")}
+      className="settings-dialog sm:max-w-md"
+      footer={<Button onClick={restore.acknowledge}>{t("settings.backupLostContinue")}</Button>}
+    >
+      <ul className="grid gap-2 text-sm">
+        {restore.lost.map(({ kind, name }, index) => {
+          const label = t(`settings.backupLost.${kind}`);
+          return (
+            <li key={index} className="wrap-anywhere">
+              {name === null ? label : t("settings.backupLostNamed", { kind: label, name })}
+            </li>
+          );
+        })}
+      </ul>
+    </Modal>
+  );
+}
+
 /** The confirmations of the Backups section; an open one stays while the section changes. */
 export function BackupDialogs({ archives }: { archives: BackupArchives }) {
   const { user } = useAuth();
@@ -116,6 +143,7 @@ export function BackupDialogs({ archives }: { archives: BackupArchives }) {
         }
         confirmLabel={t("settings.backupDeleteAction")}
       />
+      <LostCredentialsDialog restore={restore} />
       <AdoptionDialogs adoption={archives.adoption} />
     </>
   );

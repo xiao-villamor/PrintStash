@@ -1,4 +1,3 @@
-import { randomBytes } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { basename, join } from "node:path";
 import type { Browser, BrowserContext, TestInfo } from "@playwright/test";
@@ -19,11 +18,11 @@ import { createLibrary, downloadNewBackup, type Library } from "./library";
 export const SOURCE_ADMIN: Admin = { username: "source-owner", password: "source-password" };
 export const TARGET_ADMIN: Admin = { username: "target-owner", password: "target-password" };
 
-const secret = () => randomBytes(32).toString("hex");
-
 /**
- * Starts installations that share `vault`, and leaves nothing behind. A launch has its
- * own deadline and does not consume the journey's, as with Playwright's `webServer`.
+ * Starts installations that share `vault`, and leaves nothing behind. Each one generates
+ * its own keys, as an installation does by default, so none can read the secrets of another.
+ * A launch has its own deadline and does not consume the journey's, as with Playwright's
+ * `webServer`.
  */
 export class Site {
   readonly vault: string;
@@ -80,8 +79,7 @@ export class Site {
   ): Promise<Installation> {
     const home = join(this.#home, name);
     this.#installations.push(home);
-    const secrets = { VAULT_JWT_SECRET: secret(), VAULT_SECRETS_KEY: secret() };
-    return this.#launch(() => start(home, { admin, vault, printer, env: { ...secrets, ...env } }));
+    return this.#launch(() => start(home, { admin, vault, printer, env }));
   }
 
   async close(outcome: Outcome): Promise<void> {

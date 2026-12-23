@@ -88,9 +88,32 @@ export interface UnownedRemoteBackupCandidate extends BackupMeta {
   prefix: string;
 }
 
+/** What a restore can find encrypted with a key the server does not have. */
+export type LostCredentialKind =
+  | "storage"
+  | "sign_in_provider"
+  | "backup_storage"
+  | "spoolman"
+  | "printer"
+  | "camera"
+  | "energy_meter"
+  | "storage_connection"
+  | "storage_migration"
+  | "notification_channel"
+  | "model_site"
+  | "ai_endpoint"
+  | "import";
+
+/** A credential to enter again; `name` is null when there is only one of its kind. */
+export interface LostCredential {
+  kind: LostCredentialKind;
+  name: string | null;
+}
+
 export interface BackupRestoreResult {
   backup_id: string;
   restored_files: number;
+  lost_credentials: LostCredential[];
 }
 
 /** Queue a manual backup; a second request while one runs is 409 `backup_in_progress`. */

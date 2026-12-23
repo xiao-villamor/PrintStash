@@ -25,6 +25,7 @@ import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import type { LostCredential } from "@/lib/api/backup";
 import { readPreviewPreferences } from "@/lib/preview-preferences";
 import { SettingsPanel } from "@/components/settings-panel";
 import { aCollectionPermission, aPrinterPermission } from "@/test-support/permissions";
@@ -2453,6 +2454,14 @@ describe("SettingsPanel", () => {
       expect(await screen.findByText("v0.12.1")).toBeInTheDocument();
     });
 
+    it("says that a backup does not hold the encryption key", async () => {
+      renderSettings({ at: "/settings?section=backup", routes: backupRoutes("backup-key-notice") });
+
+      expect(
+        await screen.findByText(/A backup does not contain the encryption key/),
+      ).toHaveTextContent("/data/db/.printstash-secrets-key");
+    });
+
     it("takes a backup on demand", async () => {
       const user = userEvent.setup();
       renderSettings({ at: "/settings?section=backup", routes: backupRoutes("backup-on-demand") });
@@ -4366,7 +4375,10 @@ describe("SettingsPanel", () => {
         at: "/settings?section=backup",
         routes: {
           "GET /api/v1/backups/sources": json([BACKUP_META]),
-          "POST /api/v1/backups/2026-01-01T000000Z/restore": json({ restored_files: 42 }),
+          "POST /api/v1/backups/2026-01-01T000000Z/restore": json({
+            restored_files: 42,
+            lost_credentials: [],
+          }),
         },
       });
       await user.click(await screen.findByRole("button", { name: /Restore/ }));
@@ -4405,7 +4417,7 @@ describe("SettingsPanel", () => {
       }
 
       it("shows the outcome before it ends the session", async () => {
-        await restoreWhileSignedOut(json({ restored_files: 42 }));
+        await restoreWhileSignedOut(json({ restored_files: 42, lost_credentials: [] }));
 
         expect(await screen.findByText("Backup restored — 42 files")).toBeVisible();
         await waitFor(() => expect(isLoggedIn()).toBe(false), { timeout: 2_000 });
@@ -4418,12 +4430,66 @@ describe("SettingsPanel", () => {
       });
     });
 
+    describe("when the server lacks the key of the backup", () => {
+      async function restoreWithoutKey(lost: LostCredential[]) {
+        const user = userEvent.setup();
+        storeLogin("", { id: 1, username: "admin", email: null, is_superuser: true });
+        renderSettings({
+          at: "/settings?section=backup",
+          routes: {
+            "GET /api/v1/backups/sources": json([BACKUP_META]),
+            "POST /api/v1/backups/2026-01-01T000000Z/restore": json({
+              restored_files: 42,
+              lost_credentials: lost,
+            }),
+          },
+        });
+        await user.click(await screen.findByRole("button", { name: /Restore/ }));
+        await user.click(
+          within(await screen.findByRole("dialog")).getByRole("button", { name: "Restore" }),
+        );
+        const dialog = await screen.findByRole("dialog", {
+          name: "Backup restored. Enter these again",
+        });
+        return { user, dialog };
+      }
+
+      it("names each credential to enter again", async () => {
+        const { dialog } = await restoreWithoutKey([
+          { kind: "spoolman", name: null },
+          { kind: "printer", name: "Voron" },
+          { kind: "printer", name: "Voron" },
+        ]);
+
+        expect(
+          within(dialog)
+            .getAllByRole("listitem")
+            .map((item) => item.textContent),
+        ).toEqual(["Spoolman API key", "Printer: Voron", "Printer: Voron"]);
+      });
+
+      it("keeps the list on screen until it is dismissed", async () => {
+        const { user, dialog } = await restoreWithoutKey([{ kind: "printer", name: "Voron" }]);
+        act(() => emitUnauthorized());
+        expect(dialog).toBeVisible();
+        expect(isLoggedIn()).toBe(true);
+
+        await user.click(within(dialog).getByRole("button", { name: "Continue" }));
+
+        await waitFor(() => expect(isLoggedIn()).toBe(false));
+        await waitFor(() => expect(dialog).not.toBeInTheDocument());
+      });
+    });
+
     it("uses the singular file count after restoring a backup", async () => {
       renderSettings({
         at: "/settings?section=backup",
         routes: {
           "GET /api/v1/backups/sources": json([BACKUP_META]),
-          "POST /api/v1/backups/2026-01-01T000000Z/restore": json({ restored_files: 1 }),
+          "POST /api/v1/backups/2026-01-01T000000Z/restore": json({
+            restored_files: 1,
+            lost_credentials: [],
+          }),
         },
       });
       await userEvent.click(await screen.findByRole("button", { name: /Restore/ }));

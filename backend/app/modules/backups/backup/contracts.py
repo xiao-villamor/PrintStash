@@ -49,6 +49,33 @@ class BackupDeleteUnsupportedError(BackupOwnershipError):
         super().__init__("backup_exact_delete_unsupported")
 
 
+class LostCredentialKind(StrEnum):
+    STORAGE = "storage"
+    SIGN_IN_PROVIDER = "sign_in_provider"
+    BACKUP_STORAGE = "backup_storage"
+    SPOOLMAN = "spoolman"
+    PRINTER = "printer"
+    CAMERA = "camera"
+    ENERGY_METER = "energy_meter"
+    STORAGE_CONNECTION = "storage_connection"
+    STORAGE_MIGRATION = "storage_migration"
+    NOTIFICATION_CHANNEL = "notification_channel"
+    MODEL_SITE = "model_site"
+    AI_ENDPOINT = "ai_endpoint"
+    IMPORT = "import"
+
+
+@dataclass(frozen=True)
+class LostCredential:
+    """Something a person typed that a restore could not read, to be entered again.
+
+    ``name`` is what its screen calls it, or ``None`` when there is only one of it.
+    """
+
+    kind: LostCredentialKind
+    name: str | None
+
+
 @dataclass(frozen=True)
 class DatabaseBackupCapability:
     database_backend: str

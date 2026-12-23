@@ -70,6 +70,7 @@ function ManualBackupCard({ archives }: { archives: BackupArchives }) {
       }
     >
       <p className="settings-footnote pr-5">{t("settings.backupUploadDescription")}</p>
+      <p className="settings-footnote pr-5">{t("settings.backupKeyNotice")}</p>
     </SettingsCard>
   );
 }

@@ -134,6 +134,7 @@ screenshots/gif-frames/
 !/docs/adr/0005-backup-manifests.md
 !/docs/adr/0006-live-connection-access.md
 !/docs/adr/0007-restored-access.md
+!/docs/adr/0008-restored-secrets.md
 !/docs/agents/
 !/docs/agents/domain.md
 !/docs/agents/issue-tracker.md

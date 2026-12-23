@@ -32,6 +32,7 @@ from app.modules.storage.storage_providers import (
     StorageProviderConfig,
     merge_provider_secrets,
     parse_provider_config,
+    provider_transport,
     resolve_transport,
     sanitized_provider_config,
     split_provider_config,
@@ -521,14 +522,102 @@ def _stored_provider_json(
     return nonsecret, {str(k): str(v) for k, v in secrets_json.items() if v}
 
 
-def _stored_provider_config(config: SystemConfig) -> StorageProviderConfig | None:
+def _stored_provider_config(
+    config: SystemConfig, *, entered: StorageProviderConfig | None = None
+) -> StorageProviderConfig | None:
+    """The stored provider, or ``None`` when there is none or it cannot be used.
+
+    A restore without the key of its archive keeps the provider and loses its
+    secrets. Those of ``entered`` complete it, to tell the storage they are for.
+    """
     if not config.storage_provider or not config.storage_provider_config_json:
         return None
     try:
-        return merge_provider_secrets(*_stored_provider_json(config))
+        nonsecret, stored_secrets = _stored_provider_json(config)
+        if not stored_secrets and entered is not None:
+            _, stored_secrets = split_provider_config(entered)
+        return merge_provider_secrets(nonsecret, stored_secrets)
     except ValueError:
         logger.exception("stored provider configuration is invalid")
         return None
+
+
+def _provider_in_use() -> StorageProviderConfig | None:
+    """The remote storage this process uses, with its credentials."""
+    if settings.storage_provider_config:
+        return parse_provider_config(json.loads(str(settings.storage_provider_config)))
+    if settings.storage_backend != "s3":
+        return None
+    return parse_provider_config(
+        {
+            "provider": "s3",
+            "bucket": settings.s3_bucket,
+            "endpoint_url": settings.s3_endpoint_url,
+            "region": settings.s3_region,
+            "root": settings.s3_root,
+            "access_key": settings.s3_access_key,
+            "secret_key": settings.s3_secret_key,
+        }
+    )
+
+
+def needs_storage_credentials(config: SystemConfig) -> bool:
+    """Whether the Vault of this configuration is behind a sign-in."""
+    if config.storage_provider:
+        return provider_transport(config.storage_provider) != "local"
+    return config.storage_backend == "s3"
+
+
+def _storage_without_credentials(config: SystemConfig) -> dict[str, Any]:
+    if config.storage_provider:
+        return _json_object(
+            config.storage_provider_config_json, code=_STORED_PROVIDER_INVALID
+        )
+    return {
+        "provider": "s3",
+        "bucket": config.s3_bucket,
+        "endpoint_url": config.s3_endpoint_url,
+        "region": config.s3_region,
+        "root": config.s3_root or LEGACY_S3_ROOT,
+    }
+
+
+def storage_bucket(config: SystemConfig) -> str | None:
+    """The bucket of a configuration, or ``None`` for storage that has none."""
+    try:
+        bucket = _storage_without_credentials(config).get("bucket")
+    except ValueError:
+        return None
+    return str(bucket) if bucket else None
+
+
+def storage_credentials_in_use(config: SystemConfig) -> dict[str, str | None] | None:
+    """The columns that let ``config`` reach its storage with this process's sign-in.
+
+    ``None`` unless both name the same storage: a credential never goes to an
+    endpoint, bucket or account other than the one it was entered for.
+    """
+    try:
+        in_use = _provider_in_use()
+        if in_use is None:
+            return None
+        _, credentials = split_provider_config(in_use)
+        restored = merge_provider_secrets(
+            _storage_without_credentials(config), credentials
+        )
+        if storage_provider_signature(restored) != storage_provider_signature(in_use):
+            return None
+    except ValueError:
+        return None
+    columns: dict[str, str | None] = {}
+    if config.storage_provider:
+        columns["storage_provider_secret_json"] = json.dumps(
+            credentials, separators=(",", ":")
+        )
+    if resolve_transport(restored).kind.value == "s3":
+        columns["s3_access_key"] = credentials.get("access_key")
+        columns["s3_secret_key"] = credentials.get("secret_key")
+    return columns
 
 
 def _project_provider_overlay(config: StorageProviderConfig) -> None:
@@ -719,7 +808,7 @@ def storage_namespace_change_requires_migration(
             # A same-provider edit keeps the namespace only if it repeats the
             # stored one, which a damaged row cannot show.
             _stored_provider_json(config)
-        current = _stored_provider_config(config)
+        current = _stored_provider_config(config, entered=requested)
         changed_legacy = current is None or (
             storage_provider_signature(current) != storage_provider_signature(requested)
         )
@@ -760,6 +849,10 @@ def sanitized_storage_provider(
     return config.storage_provider, sanitized_provider_config(nonsecret, secrets_map)
 
 
+def generate_signing_secret() -> str:
+    return secrets.token_hex(32)
+
+
 def ensure_jwt_secret(session: Session, *, allow_create: bool = True) -> None:
     """Guarantee this install does not sign tokens with the published default.
 
@@ -781,7 +874,7 @@ def ensure_jwt_secret(session: Session, *, allow_create: bool = True) -> None:
         _overlay["jwt_secret"] = config.jwt_secret
         return
 
-    generated = secrets.token_hex(32)
+    generated = generate_signing_secret()
     config.jwt_secret = generated
     config.updated_at = utcnow()
     session.add(config)

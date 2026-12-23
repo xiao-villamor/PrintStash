@@ -262,14 +262,16 @@ def update_connection(
         )
         try:
             changed = connection_target_signature(
-                row.kind, old_configuration, old_secrets
+                row.kind, old_configuration, old_secrets or secrets
             ) != connection_target_signature(row.kind, configuration, secrets)
         except StorageConnectionConfigError, ValueError:
             # An invalid historical profile cannot prove that an edit retains its
             # target. It can still be repaired when no dependent data exists.
             changed = True
-        if connection_transport(row.kind).secrets_select_account and (
-            secrets != old_secrets
+        if (
+            connection_transport(row.kind).secrets_select_account
+            and old_secrets
+            and secrets != old_secrets
         ):
             # Refresh credentials can select another account. Until the
             # account identity is proven, an existing dependency prevents that

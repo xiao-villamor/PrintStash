@@ -12,6 +12,20 @@ A PrintStash backup archive contains:
 - thumbnails
 - a manifest with backup id, timestamp, and app version
 
+It does **not** contain the encryption key. Passwords and API keys you saved for
+printers, storage and other services are in the archive, encrypted, and only that
+key opens them. PrintStash creates it in `/data/db/.printstash-secrets-key`, unless
+you set `VAULT_SECRETS_KEY`. Keep a copy of the file or of the value away from
+the server, and apart from the archives: whoever holds both can read every saved
+credential. For example:
+
+```bash
+docker compose cp printstash:/data/db/.printstash-secrets-key ./printstash-secrets-key
+```
+
+If you lose the key, your files and library data still come back. See
+[Restoring Without The Encryption Key](#restoring-without-the-encryption-key).
+
 Backup archives are built once, then published to each selected destination.
 Legacy S3/R2 settings remain readable for upgrades but are no longer configured
 in the UI. Reusable remote connections can receive independent replicas on S3,
@@ -261,11 +275,49 @@ exactly as they were in the backup:
 - An administrator you demoted since is an administrator again.
 
 Saved credentials for other services, such as cloud storage, model sites, Home
-Assistant and notifications, also return as they were. If you had replaced one,
-enter the new value in **Settings**.
+Assistant and notifications, also return as they were if the server has the
+encryption key of the backup. If you had replaced one, enter the new value in
+**Settings**.
 
 The audit log records how many credentials the restore ended and kept, under
 `restore.access_closed`. A restore that fails and rolls back signs nobody out.
+
+### Restoring Without The Encryption Key
+
+If you kept the key, put it in place before you restore: copy the file to
+`/data/db/.printstash-secrets-key` with its original content, or set
+`VAULT_SECRETS_KEY`, and restart. Every saved credential then comes back.
+
+Without it, or on a server that has a different key, the restore still brings
+back your files, Models, history, accounts and settings. PrintStash makes a new
+signing secret for itself and removes every credential it cannot read. When the
+restore ends, a dialog lists what to enter again. The same list is in the audit
+log, under `restore.credentials_lost`, and in `lost_credentials` in the answer of
+the restore API.
+
+| What | After the restore |
+| --- | --- |
+| Printers, Spoolman, single sign-on, S3 backup settings from earlier releases | The secret is empty. Enter it again. |
+| Remote storage connections | The connection stays, without its credentials. Enter them again. The endpoint, bucket and folder cannot change while something uses them. For Google Drive, use the same account: PrintStash cannot check it. |
+| Notification channels | Turned off, without an address. Enter it again and turn the channel on. |
+| Cameras with their own address | Removed. Add them again. Built-in chamber cameras stay. |
+| Energy meters | The connection and its history stay. Enter the address and the token again. |
+| Model site accounts, and assistants connected over MCP | Removed. Connect them again. |
+| AI services | The service and its index stay. Enter the key again if it used one. |
+| Imports that needed a sign-in | Start the import again. |
+| A storage move that had not finished | Cancelled. Start it again. Files it had already copied stay at the destination. |
+
+**If your files are in S3 or other remote storage**, set up the new installation
+with that same storage before you restore. PrintStash then keeps the credentials
+the new installation is using. If the backup names a different endpoint, bucket,
+folder or account, PrintStash never sends your credentials there: the storage
+stays disconnected, nothing in it is changed or deleted, and the list includes
+**Storage for your files**. Enter its credentials in **Settings → Storage** and
+restart to reach the files again.
+
+This applies only to a restore. If the key goes missing in any other way,
+PrintStash does not start and asks for it, because the credentials can still be
+recovered by putting the key back.
 
 ### The Restored Print Queue Is Held
 

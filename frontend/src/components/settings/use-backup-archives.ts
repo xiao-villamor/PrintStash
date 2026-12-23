@@ -4,6 +4,7 @@ import { useAccountGuard } from "@/components/settings/use-account-guard";
 import type { BackupCatalog } from "@/components/settings/use-backup-catalog";
 import type {
   BackupMeta,
+  LostCredential,
   UnownedBackupCandidate,
   UnownedRemoteBackupCandidate,
   UnownedS3BackupCandidate,
@@ -22,6 +23,11 @@ import {
 import { useBackupCommand } from "@/lib/queries/settings-backup-commands";
 import { getSessionVersion } from "@/lib/session-transport";
 import { toast } from "@/lib/toast";
+
+interface RestoredWithLoss {
+  lost: LostCredential[];
+  endSession: () => void;
+}
 
 export type BackupArchives = ReturnType<typeof useBackupArchives>;
 
@@ -148,6 +154,7 @@ export function useBackupArchives(shown: boolean, catalog: BackupCatalog) {
   const [uploadingBackup, setUploadingBackup] = useState(false);
   const [restoringBackup, setRestoringBackup] = useState(false);
   const [deletingBackup, setDeletingBackup] = useState<string | null>(null);
+  const [restoredWithLoss, setRestoredWithLoss] = useState<RestoredWithLoss | null>(null);
 
   const [downloadingBackup, setDownloadingBackup] = useState<string | null>(null);
   useEffect(
@@ -196,6 +203,14 @@ export function useBackupArchives(shown: boolean, catalog: BackupCatalog) {
     }
   }
 
+  useEffect(() => restoredWithLoss?.endSession, [restoredWithLoss]);
+
+  function continueAfterLoss() {
+    restoredWithLoss?.endSession();
+    setRestoredWithLoss(null);
+    window.location.reload();
+  }
+
   async function confirmRestoreBackup() {
     if (!restoreTarget) return;
     const session = getSessionVersion();
@@ -212,6 +227,11 @@ export function useBackupArchives(shown: boolean, catalog: BackupCatalog) {
         uiText("settings.backupRestoredFiles", { count: receipt.result.restored_files }),
       );
       setRestoreTarget(null);
+      const lost = receipt.result.lost_credentials;
+      if (lost.length > 0) {
+        setRestoredWithLoss({ lost, endSession });
+        return;
+      }
       window.setTimeout(() => {
         endSession();
         if (accountCurrent(session)) window.location.reload();
@@ -269,6 +289,8 @@ export function useBackupArchives(shown: boolean, catalog: BackupCatalog) {
       ask: setRestoreTarget,
       busy: restoringBackup,
       confirm: confirmRestoreBackup,
+      lost: restoredWithLoss?.lost ?? [],
+      acknowledge: continueAfterLoss,
     },
     deletion: {
       target: deleteBackupTarget,
