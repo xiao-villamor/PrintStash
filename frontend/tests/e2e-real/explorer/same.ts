@@ -269,10 +269,11 @@ function partsOf(text: string, steps: Step[]): string {
  * what the user would notice. Identities, amounts and times are left out, and a number that says
  * which error it was is not.
  *
- * `journey` is what was done up to the discrepancy, by the user and by their colleague. A name or text is replaced by its part in the
- * journey: named by the last step, an old name, changed before, or none of these. So another
- * Model may stand in for the first, but not one with another part. A step that could not be done
- * must also be about a thing that came from the same place, and find it or miss it alike.
+ * `journey` is what was done up to the discrepancy, by the user and by their colleague. A name or
+ * text is replaced by its part in the journey: named by the last step, an old name, changed
+ * before, or none of these. So another Model may stand in for the first, but not one with another
+ * part. A step that could not be done must also be about a thing that came from the same place,
+ * and find it or miss it alike.
  */
 export function failureOf(finding: Finding, journey: Step[]): string {
   const steps = journey.flatMap(withOvertaking);

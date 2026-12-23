@@ -10,7 +10,6 @@ import { TIMES, type Failure } from "./reduce.ts";
 import { failuresOf } from "./same.ts";
 import type { Attempt } from "./scenes.ts";
 
-/** Where the confirmed cases are kept. */
 const CORPUS = join(import.meta.dirname, "corpus");
 
 export const STATUSES = ["open", "fixed"] as const;

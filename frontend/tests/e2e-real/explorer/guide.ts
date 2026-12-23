@@ -26,7 +26,6 @@ const nameOf = (place: Place): string =>
       : [place.page, place.page === "model" && place.model],
   );
 
-/** The pages that must look different after a step, in the Library as it was before it. */
 function changedBy(step: Step, { world }: Pick<Situation, "world">): Place[] {
   const library = (collection: string | null): Place => ({
     page: "library",
