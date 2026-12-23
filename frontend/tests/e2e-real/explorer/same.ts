@@ -16,12 +16,15 @@ export const LISTS: ReadonlySet<string> = new Set([
   "deleted collections",
   "tags",
   "collection tags",
+  "documents",
+  "attachments",
+  "deleted multipart sets",
 ]);
 const FOLDER_COUNTS = "folder counts";
 const COUNTS = new Set(["total", "revisions"]);
 const BLANK = new Set(["", "none", "nothing"]);
 const PART = /^(\S+) (.*?): (.*) → (.*)$/;
-const THING = /^(Model|collection|file) (?!sent to)(?:(.*?\.\w+) of )?(.*)$/;
+const THING = /^(Model|collection|file|document|multipart set) (?!sent to)(?:(.*?\.\w+) of )?(.*)$/;
 const AMOUNT =
   /(?<!\d|\b(?:HTTP(?:\/[\d.]+)?|status(?: of)?|(?<!G-)code|exit(?:ed)?(?: with)?|signal|errno)["':=\s]*-?|\banswered |\berrors?(?: #?|\/)|\((?=[45]\d\d\)))\d+/gi;
 const UNTOUCHED = "nothing that was changed";
@@ -94,9 +97,11 @@ function pageAt(address: string): string {
   return plain ? "the Library" : "the filtered Library";
 }
 
-/** The Model or collection that a step is about, if it is about one. */
+/** The document, multipart set, Model or collection that a step is about, if it is about one. */
 export function thingOf(step: Step): string[] {
   const done = doneBy(step);
+  if ("document" in done) return [done.document];
+  if ("set" in done) return [done.set];
   if ("models" in done) return [...done.models, ...("collections" in done ? done.collections : [])];
   if ("model" in done) return [done.model];
   return "collection" in done && done.collection !== null ? [done.collection] : [];
@@ -217,7 +222,8 @@ function topicOf({ kind, subject }: Finding, steps: Step[]): Topic {
   const [, shown, address] = /^(.*?) at (\/.*)$/.exec(subject) ?? [];
   if (shown)
     return { fact: shown, about: `${shown} at ${pageAt(address)}`, model: modelBefore(steps) };
-  const [, field, name] = /^(\w+) of (?!(?:file|collection) )(.*)$/.exec(subject) ?? [];
+  const [, field, name] =
+    /^(\w+) of (?!(?:file|collection) )(?:multipart set )?(.*)$/.exec(subject) ?? [];
   if (kind === "field-changed" && field)
     return {
       fact: field,

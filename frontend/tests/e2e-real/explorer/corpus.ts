@@ -60,6 +60,8 @@ const PRIORITY = {
   "command-missing": "high",
   "command-extra": "high",
   "command-wrong-file": "high",
+  exposed: "high",
+  withheld: "medium",
   "api-error": "medium",
   "refused-in-silence": "medium",
   "page-disagrees": "medium",

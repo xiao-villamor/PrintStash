@@ -28,6 +28,15 @@ import { generator as seeded } from "../e2e-real/explorer/seeded";
 
 type Scene = { home: string; start: StartState };
 
+const NOTHING = {
+  models: [],
+  trash: [],
+  purged: [],
+  collections: [],
+  trashedCollections: [],
+  orders: [],
+};
+
 function computer() {
   const running = new Set<string>();
   const used = new Set<string>();
@@ -69,14 +78,8 @@ function computer() {
             steps,
             start,
             situation: () => ({
-              world: {
-                models: [],
-                trash: [],
-                purged: [],
-                collections: [],
-                trashedCollections: [],
-                orders: [],
-              },
+              world: NOTHING,
+              whole: NOTHING,
               place: { page: "trash" },
               tabs: 1,
               back: false,

@@ -2,6 +2,7 @@
  * The observer reads the public API with a session of its own. Its user may end every session
  * of the account, and that must neither stop the observer nor be blamed on the product.
  */
+import { createHash } from "node:crypto";
 import { createServer, type Server } from "node:http";
 import { afterEach, describe, expect, it } from "vitest";
 import { connect, ErrorAnswered, ReadFailed, Unreachable } from "../e2e-real/observer/api";
@@ -23,6 +24,7 @@ type Rules = {
   outputs?: Entry[];
   hangs?: (path: string, times: number) => boolean;
   fails?: string;
+  replies?: (path: string, token: string) => string | number | undefined;
 };
 
 async function service({
@@ -32,6 +34,7 @@ async function service({
   outputs = [],
   hangs = () => false,
   fails = "",
+  replies = () => undefined,
 }: Rules) {
   const asked: string[] = [];
   let logins = 0;
@@ -51,6 +54,12 @@ async function service({
     if (hangs(pathname, asked.filter((one) => one === pathname).length)) return;
     if (pathname === fails) {
       answer(500, "{}");
+      return;
+    }
+    const reply = replies(request.url ?? "", token);
+    if (reply !== undefined) {
+      if (Number.isInteger(reply)) answer(Number(reply), "{}");
+      else answer(200, String(reply));
       return;
     }
     const one = models.find(({ id }) => pathname === `/api/v1/models/${id}`);
@@ -97,34 +106,124 @@ describe("connect", () => {
     const once = (path: string, times: number) => path === slow && times === 1;
     it("asks for that one again", async () => {
       const { url, asked } = await service({ hangs: once });
-      const api = await connect(url, admin, 200);
+      const api = await connect(url, admin, { patienceMs: 200 });
       expect(await api.stored()).toMatchObject({ models: [], trash: [] });
       expect(asked.toSorted()).toEqual([
         "/api/v1/collections",
         "/api/v1/collections/trash",
+        "/api/v1/documents",
+        "/api/v1/documents/trash",
         "/api/v1/models",
         slow,
         slow,
+        "/api/v1/multipart-models",
+        "/api/v1/multipart-models/trash",
         "/api/v1/saved-views",
       ]);
     });
     it("is unreachable if it is slow twice", async () => {
       const { url, asked } = await service({ hangs: (path) => path === slow });
-      const api = await connect(url, admin, 200);
+      const api = await connect(url, admin, { patienceMs: 200 });
       await expect(api.stored()).rejects.toBeInstanceOf(Unreachable);
       expect(asked.filter((path) => path === slow).length).toBe(2);
     });
     it("still blames the product for a failure that follows", async () => {
       const { url } = await service({ hangs: once, fails: slow });
-      const api = await connect(url, admin, 200);
+      const api = await connect(url, admin, { patienceMs: 200 });
       await expect(api.stored()).rejects.toThrow(new ErrorAnswered(slow, 500));
     });
     it("does not repeat a failure", async () => {
       const { url, asked } = await service({ fails: slow });
-      const api = await connect(url, admin, 200);
+      const api = await connect(url, admin, { patienceMs: 200 });
       await expect(api.stored()).rejects.toBeInstanceOf(ReadFailed);
       expect(asked.filter((path) => path === slow).length).toBe(1);
     });
+  });
+  describe("with documents", () => {
+    const paper = { id: 4, collection_id: null, model_id: null, filename: null };
+    const image = "bytes of an image";
+    const digest = createHash("sha256").update(image).digest("hex");
+    const pages = (sent: string) => (path: string) => {
+      const at = path.replace("/api/v1/documents", "");
+      if (at.startsWith("?limit"))
+        return JSON.stringify([
+          { ...paper, name: "guide", kind: "markdown" },
+          { ...paper, id: 5, name: "sheet", kind: "other" },
+        ]);
+      if (at === "/4")
+        return JSON.stringify({ body: `![x](/api/v1/documents/4/images/${digest}.png)` });
+      if (at === "/5/file") return "bytes of a file";
+      return at.startsWith("/4/images/") ? sent : undefined;
+    };
+    it.each([
+      { what: "names an image by its bytes", sent: image, content: `![x](image:${digest})` },
+      {
+        what: "tells that an image is another",
+        sent: "",
+        content: `![x](other bytes than ${digest})`,
+      },
+    ])("$what", async ({ sent, content }) => {
+      const { url } = await service({ replies: pages(sent) });
+      const { documents } = await (await connect(url, admin)).stored();
+      expect(documents).toMatchObject([
+        { name: "guide", holds: "text", content },
+        { name: "sheet", holds: "file" },
+      ]);
+    });
+  });
+  describe("with other people", () => {
+    const robin = { username: "robin", password: "synthetic", token: "of-robin" };
+    const hidden = {
+      id: 1,
+      name: "anvil",
+      tags: [],
+      collection_id: null,
+      trashed_source_files: [],
+    };
+    const asked = (theirs: (path: string) => string | number | undefined) =>
+      service({
+        replies: (path, token) => {
+          if (token === robin.token) return theirs(path);
+          if (path.startsWith("/api/v1/models?")) return JSON.stringify([hidden]);
+          if (path === "/api/v1/models/1") return JSON.stringify({ ...hidden, files: [] });
+          return undefined;
+        },
+      });
+    const read = async (theirs: (path: string) => string | number | undefined) => {
+      const { url, logins } = await asked(theirs);
+      const { people } = await (await connect(url, admin, { people: [robin] })).stored();
+      return { person: people?.[0], logins: logins() };
+    };
+
+    it("reads what each of them is given in the session they have", async () => {
+      const listed = JSON.stringify([
+        { id: 1, name: "anvil", effective_role: "view", starred: true },
+      ]);
+      const { person, logins } = await read((path) =>
+        path.startsWith("/api/v1/models?") ? listed : undefined,
+      );
+      expect(person).toMatchObject({
+        name: "robin",
+        models: [{ name: "anvil", role: "view" }],
+        favorites: [1],
+        reached: [],
+      });
+      expect(logins).toBe(1);
+    });
+    it.each([
+      { answer: 404, reached: [] },
+      { answer: 403, reached: [] },
+      { answer: "{}", reached: ["Model anvil"] },
+    ])(
+      "tries what is not listed to them, and $answer gives $reached",
+      async ({ answer, reached }) => {
+        const { person } = await read((path) => {
+          if (path === "/api/v1/models/1") return answer;
+          return path.includes("model_id=") ? 404 : undefined;
+        });
+        expect(person?.reached).toEqual(reached);
+      },
+    );
   });
   it("waits for the work of its user, never for maintenance", async () => {
     const jobs = [

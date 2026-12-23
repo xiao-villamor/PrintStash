@@ -118,7 +118,9 @@ generator nor its seed.
 Each part of the product is a domain that owns its acts: what a step holds, when it is offered,
 how a browser performs it, what it asks of the product and how it ends. [act.ts](act.ts) says
 what a domain and an act are. [library](library/domain.ts) is the Library, the page of a Model
-and Trash. [browsing.ts](browsing.ts) has the acts about the browser itself, such as another tab.
+and Trash. [documents](documents/domain.ts) are those of a collection or of a Model,
+[sets](sets/domain.ts) are the multipart sets, and [people](people/domain.ts) is who is at the
+browser and what each person may do. [browsing.ts](browsing.ts) has the acts about the browser itself, such as another tab.
 To add a domain, write it in a folder of its own and name its steps, its pages and itself in
 [domains.ts](domains.ts), and take what it covers out of [elsewhere.ts](elsewhere.ts). It fills its
 own part of each start state, so no file of another domain changes for that.
@@ -137,7 +139,8 @@ other parts, and what sends a change from outside `src/lib/api`.
 It fails when something sends a change and is not named, when what is named has gone, or when an act
 that changes the Library is in no entry. Whoever adds such a function therefore decides whether the
 explorer does it. The table also lists what is not one call, such as acting on several things at
-once or taking something back.
+once or taking something back, and what no page does but the public API allows, such as taking a
+document out of Trash.
 
 An act on several things is one intent with a part for each, and all of them must be saved. After a
 lost answer any of the parts may have been. Undo is offered for a few seconds only, so the acts
@@ -154,7 +157,8 @@ at the browser, who puts away what the last step left open and meets the trouble
 | `answer-lost`  | The server applies the change and the user never hears of it.             |
 | `request-lost` | The change never reaches the server.                                      |
 | `refused`      | The server answers with an error and changes nothing.                     |
-| `overtaken`    | A colleague changes the same Model between opening an edit and saving it. |
+| `overtaken`    | A colleague changes the same thing between opening an edit and saving it. |
+| `barred`       | A colleague takes away the right to save between those two.               |
 
 A change may be refused if somebody overtook it, or if the answer to an earlier change of the
 same Model or collection was lost. Then the user must be told. Nothing between the change and
@@ -162,7 +166,24 @@ its refusal is accepted, and every other change must be saved.
 
 [colleague.ts](colleague.ts) is a second user, an administrator who works through the public API.
 An open page need not know what they did. The page loaded again must, and the user goes on from
-there.
+there. Only a right that is withdrawn must stop at once, so then the page is not loaded again.
+
+### Who is at the browser
+
+The administrator begins. With `come-in` they log out and somebody else logs in, in the same tab:
+`robin`, who may edit `tools` and look at `spares` when a stocked journey begins, or `kim`, who may
+do nothing until somebody lets them. The administrator grants and withdraws rights in the settings,
+and the colleague does so while a page is open.
+
+Each act says which role it needs, and where ([rights.ts](library/rights.ts) for the Library). A
+person is offered only what they may do. What they may not do has no button, so `overstep` asks the
+public API for it as that person. It must be refused and change nothing.
+
+### What a multipart set prevents
+
+The product keeps a collection while a multipart set is in it, even if that set is in Trash. Such a
+collection is not offered for deletion. A part that is added gets a name of its own, because the
+one that the page proposes may be taken, and is refused then.
 
 ## Reduce a failure
 
@@ -247,11 +268,16 @@ once more there. Remove an entry when its defect is fixed.
 
 ## What it does not do
 
-- Print, or use anything outside the Library, a Model and Trash.
-- What the [table](#what-a-user-can-do-and-what-is-tried) calls `left`, such as documents,
-  multipart Models, covers, share links and the rights of other users.
+- Print, or use anything outside the Library, its documents and multipart sets, Trash and the
+  rights of people.
+- What the [table](#what-a-user-can-do-and-what-is-tried) calls `left`, such as the covers of Models
+  and collections, archives, share links and the print history.
+- Build a multipart set from a selection in the Library, attach a guide to one, or rename a part.
+- Take documents out of Trash in the browser, because no page lists them.
+- Upload bytes that a Model holds which the person may not see. What the product should say then
+  is open.
 - Open a saved view, or drag something to a folder.
 - Judge the page of a search or a filter beyond Models that do not exist.
 - End a session while two tabs are open.
-- Look at the pages of the colleague, or give them fewer rights than an administrator.
-- Expect an open page to follow what a colleague does.
+- Look at the pages of the colleague.
+- Expect an open page to follow what a colleague does, except for a right that is withdrawn.

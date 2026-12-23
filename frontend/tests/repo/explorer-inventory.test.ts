@@ -10,7 +10,7 @@ import { join, relative, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { ACTS } from "../e2e-real/explorer/domains";
 import { APART, ELSEWHERE, type Elsewhere } from "../e2e-real/explorer/elsewhere";
-import { HABITS, WRITES, type Entry } from "../e2e-real/explorer/library/inventory";
+import { BESIDES, HABITS, WRITES, type Entry } from "../e2e-real/explorer/library/inventory";
 import { writesOf, type Sources } from "../e2e-real/explorer/writes";
 
 const ROOT = resolve(import.meta.dirname, "../../src");
@@ -58,9 +58,11 @@ describe("the inventory of the Library", () => {
   });
   it("gives every act that changes the Library something to cover", () => {
     const covered = new Set(
-      [...entries.map(([, entry]) => entry), ...Object.values(HABITS)].flatMap((entry) =>
-        "acts" in entry ? entry.acts : [],
-      ),
+      [
+        ...entries.map(([, entry]) => entry),
+        ...Object.values(HABITS),
+        ...Object.values(BESIDES),
+      ].flatMap((entry) => ("acts" in entry ? entry.acts : [])),
     );
     const idle = Object.entries(ACTS)
       .filter(([, { does }]) => does === "change")

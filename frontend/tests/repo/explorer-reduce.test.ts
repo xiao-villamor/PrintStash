@@ -384,7 +384,7 @@ describe("reduce with the steps that are really possible", () => {
         tabs: 1,
       });
       const journey = {
-        offers: () => offersFor({ ...situation(), world, place }),
+        offers: () => offersFor({ ...situation(), world, whole: world, place }),
         take: async (step: Step) => {
           steps.push(step);
           taken.push(step);

@@ -14,6 +14,7 @@ const inTrash = () => ({ page: "trash" as const });
 export const trashActs: ActsOf<Changes> = {
   "restore-collection": {
     does: "change",
+    isAdministrators: true,
     weight: 6,
     where: inTrash,
     asks: ({ collection }) => ({ do: "restore-collection", collection }),
@@ -23,6 +24,7 @@ export const trashActs: ActsOf<Changes> = {
   },
   "purge-collection": {
     does: "change",
+    isAdministrators: true,
     weight: 2,
     where: inTrash,
     asks: ({ collection }) => ({ do: "purge-collection", collection }),
@@ -34,6 +36,7 @@ export const trashActs: ActsOf<Changes> = {
   },
   restore: {
     does: "change",
+    isAdministrators: true,
     weight: 6,
     where: inTrash,
     asks: ({ model }) => ({ do: "restore", models: [model] }),
@@ -45,6 +48,7 @@ export const trashActs: ActsOf<Changes> = {
   },
   purge: {
     does: "change",
+    isAdministrators: true,
     weight: 3,
     where: inTrash,
     asks: ({ model }) => ({ do: "purge", models: [model] }),

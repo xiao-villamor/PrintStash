@@ -17,6 +17,7 @@ import {
   type Recognise,
 } from "../e2e-real/explorer/journey";
 import { deletedIn } from "../e2e-real/explorer/colleague";
+import { Prevented } from "../e2e-real/explorer/user";
 import type { Known } from "../e2e-real/explorer/known";
 import type { Stored } from "../e2e-real/observer/judge";
 import type { Doer, Special, Verdict } from "../e2e-real/observer/observer";
@@ -53,6 +54,37 @@ const model = (id: number, name: string) => ({
   gcodes: 0,
 });
 const models = [model(1, "anvil"), model(2, "clamp")];
+/** What is stored while robin is at the browser, who may edit what is in tools. */
+const withRobin = (): ReturnType<Cast["observer"]["state"]> => {
+  const { stored, world } = holding(...models);
+  const grants = [{ collection: "tools", role: "edit" as const, deep: true }];
+  const inTools = models.map((one) => ({ ...one, collection: "tools" }));
+  const robin = { name: "robin", grants, views: [] };
+  const given = {
+    models: [],
+    favorites: [],
+    trash: [],
+    collections: [],
+    trashedCollections: [],
+    documents: [],
+    reached: [],
+  };
+  return {
+    stored: {
+      ...stored,
+      models: inTools,
+      collections: [{ id: 1, path: "tools", address: "tools" }],
+      people: [{ ...robin, ...given }],
+    },
+    world: {
+      ...world,
+      models: inTools,
+      collections: ["tools"],
+      people: [robin],
+      person: "robin",
+    },
+  };
+};
 const change: Step = { act: "describe", model: "anvil", text: "new" };
 const lost: Step = { ...change, trouble: "answer-lost" };
 const favorite: Step = { act: "favorite", model: "anvil", on: true };
@@ -79,6 +111,7 @@ function theatre() {
     outcomes: new Array<Outcome>(),
     doers: new Array<Doer>(),
     colleague: new Array<Bare>(),
+    isPrevented: false,
     state: holding(...models),
   };
   const cast: Cast = {
@@ -88,7 +121,8 @@ function theatre() {
           seen.blocks -= 1;
           throw new Error(seen.blocked);
         }
-        if (step.trouble === "overtaken") await overtake?.();
+        if (step.trouble === "overtaken" || step.trouble === "barred") await overtake?.();
+        if (seen.isPrevented) throw new Prevented("No such button");
         return seen.leave;
       },
       address: () => seen.address,
@@ -422,6 +456,42 @@ describe("a journey", () => {
       for (const step of steps) await journey.take(step);
       expect(seen.doers).toEqual(doers);
     });
+    it("does not load the page again when a right was withdrawn, which must stop at once", async () => {
+      seen.state = withRobin();
+      const journey = await begin();
+      await journey.take({
+        act: "colleague",
+        step: { act: "withdraw", person: "robin", collection: "tools" },
+      });
+      expect(seen.reloads).toBe(0);
+    });
+    it("expects nothing of what somebody tried without the right to it", async () => {
+      seen.state = withRobin();
+      const journey = await begin();
+      await journey.take({
+        act: "colleague",
+        step: { act: "overstep", person: "robin", collection: "tools", tries: "delete" },
+      });
+      expect(seen.outcomes).toEqual(["refused"]);
+    });
+    it.each([
+      { what: "is refused", isPrevented: false, outcomes: ["done", "refused"] },
+      { what: "cannot be saved any more", isPrevented: true, outcomes: ["done"] },
+    ])(
+      "goes on when a change $what after its right is taken away",
+      async ({ isPrevented, outcomes }) => {
+        seen.state = withRobin();
+        seen.isPrevented = isPrevented;
+        const journey = await begin();
+        await journey.take({ ...change, trouble: "barred" });
+        expect(seen.colleague).toEqual([
+          { act: "grant", person: "robin", collection: "tools", role: "view", deep: true },
+        ]);
+        expect(seen.outcomes).toEqual(outcomes);
+        expect(seen.checks).toEqual([{ outdated: true }]);
+        expect(seen.reloads).toBe(1);
+      },
+    );
     it("lets a change that they overtook be refused aloud", async () => {
       const journey = await begin();
       await journey.take({ ...change, trouble: "overtaken" });

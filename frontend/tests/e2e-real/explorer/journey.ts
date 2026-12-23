@@ -4,10 +4,11 @@ import { failuresAmong } from "./closing.ts";
 import type { Installation } from "../harness/installation.ts";
 import { observeTabs } from "../observer/installation-views.ts";
 import type { Discrepancy } from "../observer/judge.ts";
+import { withinReach, worldFor } from "../observer/people.ts";
 import type { Special } from "../observer/observer.ts";
 import type { StartState } from "./act.ts";
-import { deletedIn, overtakingOf, type Colleague } from "./colleague.ts";
-import type { Situation, Step } from "./domains.ts";
+import { barringOf, deletedIn, overtakingOf, type Colleague } from "./colleague.ts";
+import { actOf, type Situation, type Step } from "./domains.ts";
 import { covering, type Known } from "./known.ts";
 import {
   intentOf,
@@ -21,7 +22,7 @@ import {
   type Offer,
 } from "./offers.ts";
 import { fitted } from "./shorter.ts";
-import { signInUser, type User } from "./user.ts";
+import { Prevented, signInUser, type User } from "./user.ts";
 
 /**
  * What the observer reports, a step that the page did not let its user do, or a page that never
@@ -102,7 +103,10 @@ export const newTally = (): Tally => ({
 });
 
 const PATIENCE_BEHIND_MS = 15_000;
-const LOADS = new Set<Step["act"]>(["reload", "sign-in-again", "open-tab"]);
+const LOADS = new Set<Step["act"]>(["reload", "sign-in-again", "come-in", "open-tab"]);
+
+/** Whether a colleague came between the start of a step and its end. */
+const isOvertaken = ({ trouble }: Step) => trouble === "overtaken" || trouble === "barred";
 
 /** The steps since the page was last loaded, which is also done after what a colleague did. */
 export const recentOf = (steps: Step[]): Step[] =>
@@ -110,7 +114,7 @@ export const recentOf = (steps: Step[]): Step[] =>
     Math.max(
       steps.findLastIndex(
         ({ act }, at) =>
-          LOADS.has(act) || act === "colleague" || steps[at - 1]?.trouble === "overtaken",
+          LOADS.has(act) || act === "colleague" || (at > 0 && isOvertaken(steps[at - 1])),
       ),
       0,
     ),
@@ -163,10 +167,11 @@ export async function follow(
   let situation: Situation;
 
   const survey = async (): Promise<Situation> => {
-    const { world, stored } = observer.state();
+    const { world: whole, stored } = observer.state();
     return {
-      world,
-      place: placeAt(user.address(), stored),
+      world: worldFor(whole),
+      whole,
+      place: placeAt(user.address(), withinReach(stored, whole.person ?? null)),
       tabs: user.tabs(),
       ...(await user.history()),
       serial: steps.length + 1,
@@ -184,9 +189,9 @@ export async function follow(
     const intent = intentOf(step);
     const unsure =
       user.isBehind() ||
-      step.trouble === "overtaken" ||
+      isOvertaken(step) ||
       recent.slice(0, -1).some((one) => outcomeOf(one) === "lost" && sharesTarget(one, step));
-    const doubtful = unsure && outcome === "done" && intent.do !== "look";
+    const doubtful = unsure && outcome === "done" && !isLook(step);
     const action = observer.record(intent, doubtful ? "doubtful" : outcome);
     lost = outcome === "lost" ? { step, action } : null;
   };
@@ -195,20 +200,35 @@ export async function follow(
     const { world, stored } = observer.state();
     if (step.act === "colleague") {
       await colleague.act(step.step, stored);
-      observer.record(intentOf(step), "done", "colleague");
+      observer.record(intentOf(step), outcomeOf(step), "colleague");
       lost = null;
       user.fallBehind();
-      await refresh();
+      if (!isLive(step)) await refresh();
       return async () => undefined;
     }
-    const overtaking = overtakingOf(step, world);
-    const end = await user.act(step, async () => {
-      if (!overtaking) return;
-      await colleague.act(overtaking, stored);
-      observer.record(intentOf(overtaking), "done", "colleague");
-    });
+    const isBarred = step.trouble === "barred" && !("step" in step);
+    const overtaking = isBarred ? barringOf(step, world) : overtakingOf(step, world);
+    const end = await user
+      .act(step, async () => {
+        if (!overtaking) return;
+        await colleague.act(overtaking, stored);
+        observer.record(intentOf(overtaking), "done", "colleague");
+      })
+      .catch((error: Error) => {
+        if (error instanceof Prevented) return null;
+        throw error;
+      });
+    if (!end) {
+      lost = null;
+      return async () => undefined;
+    }
     record(step);
     return end;
+  };
+
+  const isLive = (step: Step) => {
+    const act = step.act === "colleague" ? actOf(step.step) : null;
+    return act?.does === "change" && act.isLive === true;
   };
 
   const refresh = async () => {
@@ -269,10 +289,11 @@ export async function follow(
   };
 
   const specialOf = (step: Step): Special => {
-    if (step.trouble === "overtaken") return { outdated: true };
+    if (isOvertaken(step)) return { outdated: true };
     if (step.act === "colleague") return { reload: false };
     if (!isLook(step)) return {};
-    const { page } = placeAt(user.address(), observer.state().stored);
+    const { world, stored } = observer.state();
+    const { page } = placeAt(user.address(), withinReach(stored, world.person ?? null));
     const look = `${step.act} ${page}`;
     const reload = !tally.looked.has(look);
     tally.looked.add(look);
@@ -301,7 +322,7 @@ export async function follow(
     }
     const besides = await failuresAmong([
       async () => end?.(),
-      async () => (step.trouble === "overtaken" ? refresh() : undefined),
+      async () => (isOvertaken(step) ? refresh() : undefined),
     ]);
     if (failure instanceof Found)
       throw new Found(failure.discrepancies, [...(blocked ? [blocked] : []), ...besides]);
@@ -373,8 +394,9 @@ export async function beginJourney(
   });
   const leave = () => context.close().catch(() => undefined);
   try {
-    const user = await signInUser(context, installation);
-    const observer = await observeTabs(installation, user.page);
+    const { people } = colleague;
+    const user = await signInUser(context, installation, people);
+    const observer = await observeTabs(installation, user.page, { people });
     const end = async () => {
       await observer.close().catch(() => undefined);
       await leave();

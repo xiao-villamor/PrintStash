@@ -21,9 +21,12 @@ function beforeOf(steps: Step[], at: number): Before {
   const visits = visitsIn(steps).slice(0, at + 1);
   return {
     listOpen: visits[at].listOpen,
-    homeOf: (model) =>
-      visits.findLast(({ step }) => step.act === "open-model" && step.model === model)?.listOpen ??
-      "",
+    homeOf: (name) =>
+      visits.findLast(
+        ({ step }) =>
+          (step.act === "open-model" && step.model === name) ||
+          (step.act === "open-set" && step.set === name),
+      )?.listOpen ?? "",
   };
 }
 

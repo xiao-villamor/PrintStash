@@ -5,6 +5,7 @@
 import { describe, expect, it } from "vitest";
 import { ACTS, type Bare } from "../e2e-real/explorer/domains";
 import { intentOf } from "../e2e-real/explorer/offers";
+import type { Composition } from "../e2e-real/observer/sets";
 import type { Intent } from "../e2e-real/observer/world";
 
 const cut = { name: "cut.gcode", sha256: "cut" };
@@ -30,6 +31,19 @@ const mark = (sha256: string, set: Extract<Intent, { do: "mark" }>["set"]): Inte
 const all = (...parts: Intent[]): Intent => ({ do: "all", parts });
 const inTurn = (what: "restore" | "purge"): Intent[] =>
   both.map((name) => ({ do: what, models: [name] }));
+
+const picture = { name: "a.png", sha256: "picture" };
+const written = (document: Extract<Intent, { do: "add-document" }>["document"]): Intent => ({
+  do: "add-document",
+  at: { collection: "tools" },
+  document,
+});
+const editSet = (to: Extract<Intent, { do: "edit-set" }>["to"]): Intent => ({
+  do: "edit-set",
+  set: "lamp",
+  to,
+});
+const composed = (change: Composition): Intent => ({ do: "compose-set", set: "lamp", change });
 
 const ASKED: { step: Bare; asks: Intent }[] = [
   {
@@ -173,6 +187,113 @@ const ASKED: { step: Bare; asks: Intent }[] = [
     asks: { do: "rename-view", view: "a", to: "b" },
   },
   { step: { act: "delete-view", view: "a" }, asks: { do: "delete-view", view: "a" } },
+  {
+    step: { act: "write-document", document: "guide", collection: "tools", text: "x" },
+    asks: written({ name: "guide", holds: "text", content: "x" }),
+  },
+  {
+    step: { act: "attach-file", document: "a.png", collection: "tools", file: picture },
+    asks: written({ name: "a.png", holds: "file", content: "picture" }),
+  },
+  {
+    step: { act: "edit-document", document: "guide", model: "anvil", text: "x" },
+    asks: {
+      do: "edit-document",
+      at: { model: "anvil" },
+      document: "guide",
+      set: { content: "x" },
+    },
+  },
+  {
+    step: { act: "rename-document", document: "guide", collection: null, to: "b" },
+    asks: {
+      do: "edit-document",
+      at: { collection: null },
+      document: "guide",
+      set: { name: "b" },
+    },
+  },
+  {
+    step: { act: "add-image", document: "guide", collection: null, text: "x", image: picture },
+    asks: {
+      do: "edit-document",
+      at: { collection: null },
+      document: "guide",
+      set: { content: "x\n![a.png](image:picture)\n" },
+    },
+  },
+  {
+    step: { act: "trash-document", document: "guide", collection: null },
+    asks: { do: "trash-document", at: { collection: null }, document: "guide" },
+  },
+  {
+    step: { act: "restore-document", document: "guide", collection: null },
+    asks: { do: "restore-document", at: { collection: null }, document: "guide" },
+  },
+  {
+    step: { act: "purge-document", document: "guide", collection: null },
+    asks: { do: "purge-document", at: { collection: null }, document: "guide" },
+  },
+  {
+    step: { act: "new-set", set: "lamp", collection: null, description: "x", models: both },
+    asks: { do: "add-set", set: "lamp", collection: null, description: "x", models: both },
+  },
+  { step: { act: "rename-set", set: "lamp", to: "b" }, asks: editSet({ name: "b" }) },
+  { step: { act: "describe-set", set: "lamp", text: "x" }, asks: editSet({ description: "x" }) },
+  {
+    step: { act: "move-set", set: "lamp", from: null, to: "tools" },
+    asks: editSet({ collection: "tools" }),
+  },
+  {
+    step: { act: "star-set", set: "lamp", collection: null, on: true },
+    asks: editSet({ favorite: true }),
+  },
+  { step: { act: "cover-set", set: "lamp", image: picture }, asks: editSet({ cover: "new" }) },
+  { step: { act: "uncover-set", set: "lamp" }, asks: editSet({ cover: null }) },
+  {
+    step: { act: "tag-set", set: "lamp", collection: null, tag: "petg" },
+    asks: { do: "tag-set", set: "lamp", tag: "petg" },
+  },
+  {
+    step: { act: "add-part", set: "lamp", model: "anvil", part: "base" },
+    asks: composed({ add: "anvil", to: null, name: "base" }),
+  },
+  {
+    step: { act: "add-variant", set: "lamp", model: "anvil", part: "base" },
+    asks: composed({ add: "anvil", to: "base" }),
+  },
+  { step: { act: "remove-part", set: "lamp", part: "base" }, asks: composed({ remove: "base" }) },
+  { step: { act: "raise-part", set: "lamp", part: "base" }, asks: composed({ raise: "base" }) },
+  {
+    step: { act: "count-part", set: "lamp", part: "base", quantity: 3 },
+    asks: composed({ count: "base", quantity: 3 }),
+  },
+  {
+    step: { act: "trash-set", set: "lamp", collection: null },
+    asks: { do: "trash-set", set: "lamp" },
+  },
+  { step: { act: "restore-set", set: "lamp" }, asks: { do: "restore-set", set: "lamp" } },
+  { step: { act: "purge-set", set: "lamp" }, asks: { do: "purge-set", set: "lamp" } },
+  {
+    step: { act: "grant", person: "robin", collection: "tools", role: "edit", deep: true },
+    asks: {
+      do: "grant",
+      person: "robin",
+      grant: { collection: "tools", role: "edit", deep: true },
+    },
+  },
+  {
+    step: { act: "grant-all", person: "robin", role: "view" },
+    asks: { do: "grant-all", person: "robin", role: "view" },
+  },
+  {
+    step: { act: "withdraw", person: "robin", collection: "tools" },
+    asks: { do: "withdraw", person: "robin", collection: "tools" },
+  },
+  {
+    step: { act: "overstep", person: "robin", model: "anvil", tries: "delete" },
+    asks: { do: "delete", models: ["anvil"] },
+  },
 ];
 
 describe("the acts of the Library", () => {

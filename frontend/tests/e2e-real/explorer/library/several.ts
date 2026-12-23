@@ -35,7 +35,8 @@ const OFFERED_MS = 10_000;
 
 const selection = (page: Page) => page.getByRole("main").locator("..");
 
-async function moving(page: Page, { models, collections }: Selected, to: string | null) {
+/** Everything up to the button that moves what is selected. */
+export async function moving(page: Page, { models, collections }: Selected, to: string | null) {
   await select(page, models, collections);
   await button(selection(page), "Move").click();
   const dialog = page.getByRole("dialog", { name: /^Move \d+ item/ });
@@ -252,6 +253,7 @@ export const severalActs: ActsOf<Changes> = {
   },
   "restore-several": {
     does: "change",
+    isAdministrators: true,
     weight: 5,
     where: () => ({ page: "trash" }),
     fit: (offer, { act, models: wanted }) => {
@@ -271,6 +273,7 @@ export const severalActs: ActsOf<Changes> = {
   },
   "purge-several": {
     does: "change",
+    isAdministrators: true,
     weight: 3,
     where: () => ({ page: "trash" }),
     fit: (offer, { act, models: wanted }) => {

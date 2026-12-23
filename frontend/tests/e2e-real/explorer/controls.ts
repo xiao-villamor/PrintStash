@@ -9,6 +9,13 @@ export const button = (from: Page | Locator, name: string | RegExp) =>
 export const link = (page: Page, name: string) =>
   page.getByRole("navigation", { name: "Navigation" }).getByRole("link", { name, exact: true });
 
+/** Open a section of the settings, which the menu of the user leads to. */
+export async function openSettings(page: Page, section: string) {
+  await button(page, /^My workspace/).click();
+  await page.getByRole("menuitem", { name: "Settings", exact: true }).click();
+  await button(page.getByRole("navigation", { name: "Settings sections" }), section).click();
+}
+
 /** Everything that lies over the page. */
 export const overlay = (page: Page) =>
   page.getByRole("dialog").or(page.getByRole("alertdialog")).or(page.getByRole("menu"));

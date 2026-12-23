@@ -1,6 +1,7 @@
 import type { BrowserContext, Page, Route } from "@playwright/test";
 import { setTimeout as pause } from "node:timers/promises";
 import type { Installation } from "../harness/installation.ts";
+import type { Member } from "../observer/api.ts";
 import type { Press, Seat, Trouble } from "./act.ts";
 import { button, overlay } from "./controls.ts";
 import { actOf, DOMAINS, type Bare, type Step } from "./domains.ts";
@@ -10,6 +11,8 @@ const CONTROL_MS = 15_000;
 const SLOW_MS = 700;
 const CLOSING_MS = 1_500;
 const CHANGES = new Set(["POST", "PUT", "PATCH", "DELETE"]);
+const BARRED_MS = 3_000;
+const TOO_MANY_MS = 5_000;
 const OWN_BUSINESS = /^\/api\/v1\/(?:auth|events)\//;
 
 const change = (step: Bare) => {
@@ -17,6 +20,9 @@ const change = (step: Bare) => {
   if (act.does === "look") throw new Error(`${step.act} is not a change`);
   return act;
 };
+
+/** The page took away what the user was about to press, because they lost the right to it. */
+export class Prevented extends Error {}
 
 async function pressAgain(page: Page, step: Bare): Promise<Press> {
   const act = change(step);
@@ -54,7 +60,11 @@ async function putAway(page: Page) {
   for (const domain of DOMAINS) await domain.putAway(page);
 }
 
-function trouble(kind: Exclude<Trouble, "double" | "overtaken">) {
+type ByRoute = Exclude<Trouble, "double" | "overtaken" | "barred">;
+const isByRoute = (kind: Trouble | undefined): kind is ByRoute =>
+  kind !== undefined && !["double", "overtaken", "barred"].includes(kind);
+
+function trouble(kind: ByRoute) {
   let left = kind === "refused" ? Infinity : 1;
   return async (route: Route) => {
     const request = route.request();
@@ -73,6 +83,17 @@ function trouble(kind: Exclude<Trouble, "double" | "overtaken">) {
   };
 }
 
+async function pressIfPossible(page: Page, press: () => Promise<void>) {
+  page.setDefaultTimeout(BARRED_MS);
+  try {
+    await press();
+  } catch (error) {
+    throw new Prevented("The page no longer lets its user do this", { cause: error });
+  } finally {
+    page.setDefaultTimeout(CONTROL_MS);
+  }
+}
+
 const visit = async (context: BrowserContext, open: () => Promise<void>): Promise<Page> => {
   const [opened] = await Promise.all([context.waitForEvent("page"), open()]);
   await opened.waitForLoadState();
@@ -83,14 +104,19 @@ const visit = async (context: BrowserContext, open: () => Promise<void>): Promis
  * A person at the browser, who works in one tab at a time and does one step after another.
  *
  * `act` does a step, and its trouble lasts until the function it returns is called. It calls
- * `overtake` between opening an edit and saving it, if that is the trouble. `isBehind` says
+ * `overtake` between opening an edit and saving it, if a colleague is the trouble, and throws
+ * `Prevented` if the page then no longer lets them save. `isBehind` says
  * whether another tab or user changed something since this one was last checked, which
- * `fallBehind` says of every tab.
+ * `fallBehind` says of every tab. The administrator works first, and `people` may take their place.
  *
  * What a change that may have failed keeps on the page, such as a selection, is put away before
  * the next step. After one that was done it is the product's fault, and stays in the way.
  */
-export async function signInUser(context: BrowserContext, { admin }: Installation) {
+export async function signInUser(
+  context: BrowserContext,
+  { admin }: Installation,
+  people: Member[] = [],
+) {
   if (!admin) throw new Error("The user signs in as the administrator of the installation");
   context.setDefaultTimeout(CONTROL_MS);
   const tabs = [await context.newPage()];
@@ -99,11 +125,23 @@ export async function signInUser(context: BrowserContext, { admin }: Installatio
   const unsure = new Set<Page>();
   const failed = new Set<Page>();
   const floors = new Map<Page, number>();
+  let current: { username: string; password: string } = admin;
   const signIn = async (page: Page) => {
-    await page.getByLabel("Username").fill(admin.username);
-    await page.getByLabel("Password", { exact: true }).fill(admin.password);
-    await button(page, "Sign in").click();
+    await page.getByLabel("Username").fill(current.username);
+    await page.getByLabel("Password", { exact: true }).fill(current.password);
+    for (;;) {
+      const [answer] = await Promise.all([
+        page.waitForResponse((one) => new URL(one.url()).pathname === "/api/v1/auth/login"),
+        button(page, "Sign in").click(),
+      ]);
+      if (answer.status() !== 429) break;
+      await pause(TOO_MANY_MS);
+    }
     await button(page, "Upload").first().waitFor();
+  };
+  const signOut = async (page: Page) => {
+    await button(page, /^My workspace/).click();
+    await page.getByRole("menuitem", { name: "Log out", exact: true }).click();
   };
   const visited = (page: Page) =>
     page.evaluate(() => ({
@@ -131,8 +169,16 @@ export async function signInUser(context: BrowserContext, { admin }: Installatio
     },
     signInAgain: async () => {
       const page = tabs[at];
-      await button(page, /^My workspace/).click();
-      await page.getByRole("menuitem", { name: "Log out", exact: true }).click();
+      await signOut(page);
+      await signIn(page);
+      await mark(page);
+    },
+    comeIn: async (person) => {
+      const page = tabs[at];
+      const next = person === null ? admin : people.find(({ username }) => username === person);
+      if (!next) throw new Error(`${person} has no account`);
+      await signOut(page);
+      current = next;
       await signIn(page);
       await mark(page);
     },
@@ -156,10 +202,8 @@ export async function signInUser(context: BrowserContext, { admin }: Installatio
     }
     noteOutcome(page, step);
     const matches = (url: URL) => url.pathname.startsWith("/api/v1/");
-    const handler =
-      step.trouble && step.trouble !== "double" && step.trouble !== "overtaken"
-        ? trouble(step.trouble)
-        : null;
+    const handler = isByRoute(step.trouble) ? trouble(step.trouble) : null;
+    const isOvertaken = step.trouble === "overtaken" || step.trouble === "barred";
     const end = async () => {
       if (handler) await context.unroute(matches, handler);
     };
@@ -177,10 +221,11 @@ export async function signInUser(context: BrowserContext, { admin }: Installatio
           ? await pressAgain(page, step.step)
           : await act.prepare(page, doneBy(step), { twice, again: false });
       if (handler && step.trouble !== "slow") await context.route(matches, handler);
-      if (step.trouble === "overtaken") await overtake();
-      await press();
+      if (isOvertaken) await overtake();
+      if (step.trouble === "barred") await pressIfPossible(page, press);
+      else await press();
       for (const tab of tabs) if (tab !== page) behind.add(tab);
-      if (after && step.trouble !== "overtaken" && (!handler || step.trouble === "slow")) {
+      if (after && !isOvertaken && (!handler || step.trouble === "slow")) {
         await after();
         await dismiss(page);
       }

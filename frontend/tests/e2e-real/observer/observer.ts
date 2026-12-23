@@ -2,8 +2,10 @@ import { setTimeout as pause } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
 import { ErrorAnswered, MAINTENANCE, ReadFailed, Unreachable, type Work } from "./api.ts";
 import type { Evidence, Unended } from "./browser.ts";
+import { storedFor } from "./people.ts";
 import {
   adopt,
+  compareAccess,
   comparePrinted,
   compareProblems,
   compareRefusals,
@@ -107,7 +109,11 @@ const describe = ({ kind, subject, expected, found }: Discrepancy) =>
  *
  * Record each action with its outcome, then ask for a verdict. Whoever chooses the actions
  * needs nothing else, and may record several before a check. Keep an action to `retry` it,
- * which must not take effect twice. Record what somebody else did as done by a `colleague`.
+ * which must not take effect twice. Record what somebody else did as done by a `colleague`: if it
+ * was refused, nobody at the page has to be told.
+ *
+ * Once somebody comes in at the browser, the pages are judged by what that person may see. What
+ * every person is given by the public API is judged each time, whoever is at the browser.
  * After a verdict against the product, the observer takes what is stored as its new starting
  * point, so a stored defect is reported once. An inconclusive check forgets nothing: the next
  * one judges it again. It is `unended` if the page alone kept it from settling: the installation
@@ -128,6 +134,8 @@ export async function createObserver(views: Views, limits: Partial<Limits> = {})
   const seen: Seen = new Map();
   let taken: string[] = [];
   let answered: ErrorAnswered[] = [];
+
+  const person = () => candidates[0]?.world.person ?? null;
 
   const compareWorlds = (stored: Stored, printed: Printed) => {
     const compared = candidates.map((candidate) => ({
@@ -183,7 +191,9 @@ export async function createObserver(views: Views, limits: Partial<Limits> = {})
   };
 
   const isStaleAfterLoss = (shown: Shown) =>
-    outcomes.at(-1) === "lost" && previous !== null && !compareShown(shown, previous).length;
+    outcomes.at(-1) === "lost" &&
+    previous !== null &&
+    !compareShown(shown, storedFor(previous, person())).length;
 
   const began: Look = {
     settled: false,
@@ -226,23 +236,25 @@ export async function createObserver(views: Views, limits: Partial<Limits> = {})
     const unsaved = doubted.filter(
       ({ action }) => !matching.some(({ landed }) => landed.has(action)),
     );
-    const gone = goneFrom(seen, stored);
+    const theirs = storedFor(stored, person());
+    const gone = goneFrom(seen, theirs);
     const troubled = outcomes.some((outcome) => outcome !== "done");
     const closes = !outdated && !troubled && latest !== null && DELETES.has(latest.do);
     const found = [
       ...discrepancies,
+      ...compareAccess(stored),
       ...failedWork(work),
       ...compareTold([...refused, ...unsaved], notices),
       ...compareRefusals(problems),
       ...compareProblems(problems, notices, shown, { gone, troubled, taken }),
       ...(closes ? compareStay(shown, gone) : []),
-      ...(untold ? [] : compareShown(shown, stored)),
+      ...(untold ? [] : compareShown(shown, theirs)),
     ];
     if (!found.length && reload) {
       if (ended.aborted) throw new Unread("the check has ended");
       const reloaded = await views.reloaded();
       found.push(...(untold ? [] : compareReload(shown, reloaded)));
-      found.push(...compareShown(reloaded, stored));
+      found.push(...compareShown(reloaded, theirs));
       const loading = views.waiting();
       if (loading !== null) return { settled: false, idle: true, detail: loading };
       ({ problems, notices } = views.evidence());
@@ -281,7 +293,7 @@ export async function createObserver(views: Views, limits: Partial<Limits> = {})
     const { stored, failed } = read;
     candidates = matching.map(({ world, landed }) => ({ world: adopt(world, stored), landed }));
     previous = stored;
-    for (const [resource, as] of seenIn(stored)) seen.set(resource, as);
+    for (const [resource, as] of seenIn(storedFor(stored, person()))) seen.set(resource, as);
     outcomes = [];
     latest = null;
     refused = [];
@@ -405,11 +417,12 @@ export async function createObserver(views: Views, limits: Partial<Limits> = {})
       if (by === "colleague") taken.push(collection);
     }
     candidates = advance(candidates, action, outcome);
+    if (action.intent.do === "come-in") seen.clear();
     outcomes.push(outcome);
     latest = action.intent;
     const now = views.evidence().notices.length;
     for (const told of [...refused, ...doubted]) told.to ??= now;
-    if (outcome === "refused") refused.push({ action, from: heard, to: null });
+    if (outcome === "refused" && by === "user") refused.push({ action, from: heard, to: null });
     if (outcome === "doubtful") doubted.push({ action, from: heard, to: null });
     heard = now;
     return action;

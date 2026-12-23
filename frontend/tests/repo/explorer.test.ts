@@ -6,11 +6,12 @@ import { describe, expect, it } from "vitest";
 import type { Place, Situation, Step } from "../e2e-real/explorer/domains";
 import { artifact, contentOf } from "../e2e-real/explorer/files";
 import type { Host } from "../e2e-real/explorer/generator";
-import { overtakingOf, STARTS } from "../e2e-real/explorer/colleague";
+import { barringOf, overtakingOf, STARTS } from "../e2e-real/explorer/colleague";
 import { createGuide } from "../e2e-real/explorer/guide";
 import { newTally, type Finding } from "../e2e-real/explorer/journey";
 import { covering, knownFindings, type Known } from "../e2e-real/explorer/known";
 import {
+  doneBy,
   intentOf,
   offersFor,
   outcomeOf,
@@ -27,12 +28,18 @@ import { EXIT, summarize, type Run } from "../e2e-real/explorer/report";
 import { generator } from "../e2e-real/explorer/seeded";
 import { fitted } from "../e2e-real/explorer/shorter";
 import type { Discrepancy } from "../e2e-real/observer/judge";
+import { worldFor } from "../e2e-real/observer/people";
+import type { MultipartSet } from "../e2e-real/observer/sets";
 import {
   advance,
   results,
   type Candidate,
+  type Doc,
+  type Grant,
   type Mark,
   type Model,
+  type Person,
+  type Role,
   type World,
 } from "../e2e-real/observer/world";
 
@@ -53,6 +60,7 @@ const marked = (name: string, recommended: boolean): Mark => ({
   tags: [],
   recommended,
 });
+const written = (name: string): Doc => ({ id: 5, name, holds: "text", content: `About ${name}` });
 const anvil: Model = {
   ...model("anvil"),
   tags: ["spare"],
@@ -62,20 +70,49 @@ const anvil: Model = {
     marks: [marked("anvil.gcode", true), marked("slice.gcode", false), marked("anvil.stl", false)],
     trashedFiles: [artifact("old.stl")],
   },
+  papers: { kept: [written("manual")], trashed: [written("old manual")] },
 };
+const kit = (name: string, details: Partial<MultipartSet> = {}): MultipartSet => ({
+  id: 6,
+  name,
+  description: "",
+  tags: [],
+  collection: "tools",
+  favorite: false,
+  cover: null,
+  parts: ["base", "arm"].map((part) => ({ name: part, quantity: 1, choices: [90] })),
+  ...details,
+});
 const world: World = {
   models: [anvil, model("bolt"), model("clamp", "tools")],
   trash: ["wedge", "hook"].map((name) => ({ id: 3, name, contents: model(name) })),
   purged: [],
-  collections: ["tools", "tools/small"],
+  collections: ["attic", "tools", "tools/small"],
   trashedCollections: [{ collection: "old", paths: ["old"] }],
   orders: [],
   about: [{ collection: "tools", description: "", tags: ["petg"] }],
   views: ["view 1"],
+  people: [
+    {
+      name: "robin",
+      grants: [{ collection: "tools", role: "admin", deep: true }],
+      views: ["mine"],
+    },
+    { name: "kim", grants: [], views: [] },
+  ],
+  person: null,
+  documents: [
+    { ...written("guide"), collection: "tools" },
+    { ...written("draft"), collection: null },
+  ],
+  trashedDocuments: [{ ...written("old guide"), collection: "tools" }],
+  sets: [kit("lamp", { cover: "picture" }), kit("shelf", { collection: null, parts: [] })],
+  trashedSets: [kit("old lamp")],
 };
 const root: Place = { page: "library", collection: null, filtered: false };
 const at = (place: Place, changes: Partial<Situation> = {}): Situation => ({
   world,
+  whole: changes.world ?? world,
   place,
   tabs: 1,
   back: false,
@@ -90,8 +127,28 @@ const PLACES: { name: string; place: Place }[] = [
   { name: "a filtered Library", place: { page: "library", collection: null, filtered: true } },
   { name: "a Model", place: { page: "model", model: "anvil" } },
   { name: "Trash", place: { page: "trash" } },
+  { name: "the documents", place: { page: "documents", collection: "tools" } },
+  { name: "a document", place: { page: "document", document: "guide" } },
+  { name: "a multipart set", place: { page: "set", set: "lamp" } },
+  { name: "the rights of people", place: { page: "access" } },
   { name: "another page", place: { page: "elsewhere" } },
 ];
+/** The same installation with somebody at the browser who may do only what is granted here. */
+function asPerson(place: Place, changes: Partial<Person> = {}, stored = world): Situation {
+  const [robin, ...others] = stored.people ?? [];
+  const whole = { ...stored, person: "robin", people: [{ ...robin, ...changes }, ...others] };
+  return at(place, { whole, world: worldFor(whole) });
+}
+/** An installation where all that robin may change is in one collection. */
+const inTools: World = {
+  ...world,
+  models: world.models.map((one) => ({ ...one, collection: "tools" })),
+  trash: world.trash.map((one) => ({ ...one, contents: model(one.name, "tools") })),
+  documents: world.documents?.map((one) => ({ ...one, collection: "tools" })),
+};
+/** The same without the multipart sets, which keep their collection from being deleted. */
+const withoutSets: World = { ...inTools, sets: [], trashedSets: [] };
+const TOOLS: Place = { page: "library", collection: "tools", filtered: false };
 const stepsAt = (situation: Situation) => offersFor(situation).map(({ step }) => step);
 const actsAt = (situation: Situation) => new Set(stepsAt(situation).map(({ act }) => act));
 
@@ -113,6 +170,7 @@ describe("offers", () => {
     const acts = PLACES.flatMap(({ place }) => [
       ...actsAt(at(place, { back: true, forward: true, lost })),
       ...actsAt(at(place, { tabs: 2 })),
+      ...stepsAt(at(place)).map((step) => doneBy(step).act),
     ]);
     expect(new Set(acts)).toEqual(new Set(Object.keys(WEIGHTS)));
   });
@@ -126,6 +184,83 @@ describe("offers", () => {
     { act: "repeat", place: root },
   ])("leave out $act where its user could not do it", ({ act, place }) => {
     expect(actsAt(at(place))).not.toContain(act);
+  });
+  it.each<{ role: Role; allowed: string[] }>([
+    { role: "view", allowed: ["favorite"] },
+    { role: "edit", allowed: ["favorite", "tag", "upload"] },
+    { role: "admin", allowed: ["favorite", "tag", "upload", "create-collection"] },
+  ])("are what somebody with the role $role may do", ({ role, allowed }) => {
+    const grants = [{ collection: "tools", role, deep: true }];
+    const inLibrary = asPerson(TOOLS, { grants });
+    const onModel = asPerson({ page: "model", model: "clamp" }, { grants });
+    const offered = new Set<string>([...actsAt(inLibrary), ...actsAt(onModel)]);
+    const all = ["favorite", "tag", "upload", "create-collection", "delete-tag", "open-trash"];
+    expect(all.filter((act) => offered.has(act)).toSorted()).toEqual(allowed.toSorted());
+  });
+  it("leave out what somebody at the browser may not see", () => {
+    const opens = (person: string, grants: Grant[]) =>
+      stepsAt(asPerson(root, { name: person, grants })).filter(
+        ({ act }) => act === "open-model" || act === "open-collection",
+      );
+    const grant: Grant = { collection: "tools", role: "view", deep: false };
+    expect(opens("robin", [grant])).toEqual([{ act: "open-collection", collection: "tools" }]);
+    expect(opens("robin", [])).toEqual([]);
+  });
+  it("let a colleague take away the right to a step only from somebody who has it", () => {
+    const barred = (situation: Situation) =>
+      stepsAt(situation).filter(({ trouble }) => trouble === "barred");
+    const onClamp: Place = { page: "model", model: "clamp" };
+    expect(barred(at(onClamp))).toEqual([]);
+    expect(barred(asPerson(onClamp, { grants: [] }))).toEqual([]);
+    const twice = ["tools", "tools"].map((collection) => ({
+      collection,
+      role: "edit" as const,
+      deep: true,
+    }));
+    expect(barred(asPerson(onClamp, { grants: twice }))).toEqual([]);
+    const step: Step = { act: "tag", model: "clamp", tags: [], tag: "petg" };
+    expect(barred(asPerson(onClamp)).map(({ act }) => act)).toContain(step.act);
+    expect(barringOf(step, asPerson(onClamp).whole)).toEqual({
+      act: "grant",
+      person: "robin",
+      collection: "tools",
+      role: "view",
+      deep: true,
+    });
+  });
+  it("let people try only what they have no right to", () => {
+    const tried = stepsAt(at(root)).flatMap((step) =>
+      step.act === "colleague" && step.step.act === "overstep" ? [step.step] : [],
+    );
+    expect(tried).toContainEqual(expect.objectContaining({ person: "kim", collection: "tools" }));
+    expect(tried).toContainEqual(expect.objectContaining({ person: "robin", model: "anvil" }));
+    const robins = tried.filter(({ person }) => person === "robin");
+    expect(robins).not.toContainEqual(expect.objectContaining({ model: "clamp" }));
+    expect(robins).not.toContainEqual(expect.objectContaining({ collection: "tools" }));
+    expect(robins).toContainEqual(expect.objectContaining({ document: "draft" }));
+    expect(robins).toContainEqual(expect.objectContaining({ set: "shelf", tries: "rename" }));
+    expect(robins).not.toContainEqual(expect.objectContaining({ document: "guide" }));
+    expect(robins).not.toContainEqual(expect.objectContaining({ set: "lamp" }));
+  });
+  it.each<{ what: string; kept: Partial<World>; isOffered: boolean }>([
+    { what: "holds a multipart set", kept: { trashedSets: [] }, isOffered: false },
+    { what: "holds one in Trash", kept: { sets: [] }, isOffered: false },
+    { what: "holds none", kept: { sets: [], trashedSets: [] }, isOffered: true },
+  ])("delete a collection that $what: $isOffered", ({ kept, isOffered }) => {
+    const deleted = stepsAt(at(root, { world: { ...world, ...kept } })).filter(
+      (step) => !step.trouble && "collection" in step && step.collection === "tools",
+    );
+    const acts = deleted.map(({ act }) => act);
+    expect(acts.includes("delete-collection")).toBe(isOffered);
+  });
+  it("put into a set only a Model that it does not hold", () => {
+    const [lamp] = world.sets ?? [];
+    const held = { ...lamp, parts: [{ name: "base", quantity: 1, choices: [1] }] };
+    const models = [model("bolt"), { ...model("clamp"), id: 2 }];
+    const added = stepsAt(
+      at({ page: "set", set: "lamp" }, { world: { ...world, models, sets: [held] } }),
+    ).flatMap((step) => (step.act === "add-part" && !step.trouble ? [step.model] : []));
+    expect(added).toEqual(["clamp"]);
   });
   it("list only the Models of the open collection", () => {
     const opened = stepsAt(at({ page: "library", collection: "tools", filtered: false }));
@@ -227,6 +362,9 @@ describe("the guide", () => {
     const offered = PLACES.flatMap(({ place }) => [
       ...stepsAt(at(place, { back: true, forward: true })),
       ...stepsAt(at(place, { tabs: 2 })),
+      ...[inTools, withoutSets].flatMap((stored) =>
+        stepsAt(asPerson(place.page === "library" ? TOOLS : place, {}, stored)),
+      ),
     ]).map(trialOf);
     expect([...new Set(offered)].filter((trial) => !TRIALS.includes(trial))).toEqual([]);
     expect(
@@ -285,6 +423,14 @@ describe("steps", () => {
     { step: { act: "delete", model: "anvil", trouble: "slow" }, outcome: "done" },
     { step: { act: "delete", model: "anvil", trouble: "refused" }, outcome: "refused" },
     { step: { act: "delete", model: "anvil", trouble: "answer-lost" }, outcome: "lost" },
+    { step: { act: "delete", model: "anvil", trouble: "barred" }, outcome: "refused" },
+    {
+      step: {
+        act: "colleague",
+        step: { act: "overstep", person: "kim", model: "anvil", tries: "delete" },
+      },
+      outcome: "refused",
+    },
     { step: { act: "delete", model: "anvil", trouble: "request-lost" }, outcome: "lost" },
     { step: { act: "create-collection", collection: "tools", taken: true }, outcome: "refused" },
   ])("end as $outcome for $step", ({ step, outcome }) => {

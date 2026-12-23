@@ -43,7 +43,7 @@ export async function select(page: Page, models: string[], collections: string[]
 }
 
 /** Open one of the tabs of a Model. */
-export const openTab = (page: Page, name: "Overview" | "Files" | "Print") =>
+export const openTab = (page: Page, name: "Overview" | "Files" | "Documentation" | "Print") =>
   page
     .getByRole("main")
     .getByRole("tab", { name: new RegExp(`^${name}(?: \\d+)?$`) })
@@ -67,7 +67,7 @@ export async function openRevision(page: Page, file: string): Promise<Locator> {
 }
 
 /** The row of something in Trash. */
-export const deleted = (page: Page, kind: "model" | "collection", name: string) =>
+export const deleted = (page: Page, kind: "model" | "collection" | "multipart set", name: string) =>
   page.getByRole("checkbox", { name: `Select deleted ${kind} ${name}`, exact: true }).locator("..");
 
 export const details = (page: Page) => page.getByRole("dialog", { name: "Edit Model details" });

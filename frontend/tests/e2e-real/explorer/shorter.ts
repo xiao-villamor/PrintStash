@@ -6,6 +6,8 @@ import { renamedBy, type Offer } from "./offers.ts";
 const NAMED = {
   model: new Set(["model", "models"]),
   collection: new Set(["collection", "collections", "from", "to"]),
+  document: new Set(["document"]),
+  "multipart set": new Set(["set"]),
 };
 const TABS = new Set<Step["act"]>(["open-tab", "switch-tab"]);
 

@@ -34,7 +34,8 @@ export const looks: ActsOf<Looks> = {
     leadsTo: () => inside(null),
     look: async (page) => {
       const root = button(tree(page).getByRole("tree"), "Library");
-      return (await root.isVisible()) ? root.click() : link(page, "Library").click();
+      if (!(await root.isVisible())) await link(page, "Library").click();
+      return root.click();
     },
   },
   "open-collection": {
@@ -121,8 +122,11 @@ export const looks: ActsOf<Looks> = {
   },
 };
 
-/** The pages that the navigation opens from anywhere. */
-export const doors = (): LibraryStep[] => [{ act: "open-library" }, { act: "open-trash" }];
+/** The pages that the navigation opens from anywhere. Only an administrator is led to Trash. */
+export const doors = ({ world }: Situation): LibraryStep[] => [
+  { act: "open-library" },
+  ...(world.person ? [] : [{ act: "open-trash" as const }]),
+];
 
 /** What the user can look at from the open page. */
 export function looksAt({ world, place, serial }: Situation): LibraryStep[] {

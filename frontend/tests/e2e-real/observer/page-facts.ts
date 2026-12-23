@@ -85,6 +85,18 @@ const REVISION =
 
 type Reading = { facts: Fact[]; absent: string[] };
 
+const fact = (name: string, values: string[]): Fact => ({ name, values, complete: true });
+
+function rightsInLibrary({ children }: Node): Fact[] {
+  const [create] = children.filter(
+    ({ role, name }) => role === "button" && name === "New collection",
+  );
+  if (!create) return [];
+  if (!create.states.includes("[disabled]")) return [fact("rights", ["admin"])];
+  const edits = children.some(({ name }) => name === "Add tag" || name === "New tag");
+  return [fact("rights", [edits ? "edit" : "view"])];
+}
+
 function collectionFacts({ children }: Node): Fact[] {
   const isPart = (role: string, name: string) => (node: Node) =>
     node.role === role && node.name === name;
@@ -123,6 +135,7 @@ function readLibrary(main: Node): Reading {
   );
   const facts = [
     ...collectionFacts(main),
+    ...rightsInLibrary(main),
     { name: "cards", values: cards, complete: String(cards.length) === count },
     ...(count === null ? [] : [{ name: "total", values: [count], complete: true }]),
     { name: "folders", values: folders, complete: listed },
@@ -133,6 +146,76 @@ function readLibrary(main: Node): Reading {
     ...(cards.length || count === "0" ? [] : ["cards"]),
   ];
   return { facts, absent };
+}
+
+const DOCUMENT = /^(.*) (?:markdown|pdf|other|\S+\.\w+) · /;
+const documentsIn = (list: Node) => matches(find(list, "link"), DOCUMENT);
+
+function readDocuments(main: Node): Reading {
+  const [list] = find(main, "region", /^Documents$/);
+  const facts = [...collectionFacts(main), ...rightsInLibrary(main)];
+  if (!list) return { facts, absent: ["documents"] };
+  const complete = !find(list, "button", /^Next$/).some(
+    ({ states }) => !states.includes("[disabled]"),
+  );
+  return {
+    facts: [...facts, { name: "documents", values: documentsIn(list), complete }],
+    absent: [],
+  };
+}
+
+function readDocument(main: Node): Reading {
+  const isEditing = find(main, "textbox", /^Document name$/).length > 0;
+  const [title] = find(main, "heading").filter(({ states }) => states.includes("[level=1]"));
+  if (isEditing || find(main, "alert").length) return { facts: [], absent: [] };
+  if (!title) return { facts: [], absent: ["document name"] };
+  const canEdit = find(main, "tab", /^Edit$/).length > 0;
+  const isText = find(main, "button", /^Export as PDF$/).length > 0;
+  const paragraphs = find(main, "paragraph")
+    .map(wording)
+    .filter((text) => text !== "This document is empty.");
+  return {
+    facts: [
+      fact("document name", [title.name]),
+      ...(isText ? [fact("rights", [canEdit ? "edit" : "view"])] : []),
+      ...(isText ? [fact("document text", paragraphs)] : []),
+    ],
+    absent: [],
+  };
+}
+
+const MEMBER = /^(.*) \d+ source files? · /;
+const HIDDEN = /Model unavailable/g;
+
+function partIn(part: Node): string {
+  const [quantity = "?"] = /(?<=× )\d+/.exec(wording(part)) ?? [];
+  const known = matches(find(part, "link"), MEMBER);
+  const others = [...wording(part).matchAll(HIDDEN)].map(() => "unavailable");
+  return `${quantity} ${part.name}: ${[...known, ...others].join(" or ")}`;
+}
+
+function readSet(main: Node): Reading {
+  if (find(main, "button", /^Save changes$/).length) return { facts: [], absent: [] };
+  const [title] = find(main, "heading").filter(({ states }) => states.includes("[level=1]"));
+  const [pieces] = find(main, "region", /^Pieces to print$/);
+  if (!title || !pieces) return { facts: [], absent: ["set name", "parts"] };
+  const canEdit = find(pieces, "button", /^(?:Edit multipart set|Add a part)$/).length > 0;
+  const told = (term: string, nothing: string) => {
+    const said = definition(main, term);
+    if (!said) return [];
+    const text = wording(said);
+    return [fact(`set ${term.toLowerCase()}`, text === nothing ? [] : text.split(" · "))];
+  };
+  return {
+    facts: [
+      fact("set name", [title.name]),
+      fact("rights", [canEdit ? "edit" : "view"]),
+      fact("parts", find(pieces, "region").map(partIn)),
+      ...told("Collection", "No collection"),
+      ...told("Tags", "—"),
+    ],
+    absent: [],
+  };
 }
 
 function readTrash(main: Node): Reading {
@@ -150,12 +233,16 @@ function readTrash(main: Node): Reading {
       values: matches(boxes, /^Select deleted collection (.*)$/),
       complete,
     },
+    {
+      name: "deleted multipart sets",
+      values: matches(boxes, /^Select deleted multipart set (.*)$/),
+      complete,
+    },
   ];
   return { facts, absent: [] };
 }
 
 function readModel(main: Node): Reading {
-  const fact = (name: string, values: string[]): Fact => ({ name, values, complete: true });
   const facts: Fact[] = [];
   const editing = find(main, "textbox", /^Model name$/).length > 0;
   const titles = find(main, "heading")
@@ -166,15 +253,19 @@ function readModel(main: Node): Reading {
   const [print] = find(main, "tab", /^Print(?: \d+)?$/);
   if (!editing && titles.length && (favorite || print)) facts.unshift(fact("name", titles));
   if (print) facts.push(fact("revisions", [print.name.split(" ")[1] ?? "0"]));
+  const canEdit = find(main, "button", /^Edit details$/).length > 0;
+  if (!editing && titles.length && (favorite || print))
+    facts.push(fact("rights", [canEdit ? "edit" : "view"]));
+  const told = (values: string[]) => (!canEdit && values.join(" ") === "None" ? [] : values);
   const description = definition(main, "Description");
   const collection = definition(main, "Collection");
   const tags = definition(main, "Tags");
   if (description) {
     const empty = find(description, "button", /^Add description$/).length > 0;
-    facts.push(fact("description", empty ? [] : [wording(description)]));
+    facts.push(fact("description", empty ? [] : told([wording(description)])));
   }
   if (collection) facts.push(fact("collection", matches(find(collection, "link"), /^(.*)$/)));
-  if (tags) facts.push(fact("tags", tagsOf(tags).flatMap(wordsIn)));
+  if (tags) facts.push(fact("tags", told(tagsOf(tags).flatMap(wordsIn))));
   const source = definition(main, "Source");
   if (source) facts.push(fact("source", find(source, "link").length ? ["linked"] : []));
   const [revisions] = find(main, "list", /^Revisions$/);
@@ -186,6 +277,8 @@ function readModel(main: Node): Reading {
       complete: !find(main, "button", MORE).length,
     });
   }
+  const [attachments] = find(main, "region", /^Attachments · \d+$/);
+  if (attachments) facts.push(fact("attachments", documentsIn(attachments)));
   const elsewhere = find(main, "tab").some(
     ({ name, states }) => name !== "Overview" && states.includes("[selected]"),
   );
@@ -209,7 +302,9 @@ const tagsOf = (tags: Node): string[] =>
 const BLANK: Node = { role: "main", name: "", states: "", text: "", children: [] };
 
 function readerOf(pathname: string, query: URLSearchParams) {
-  if (pathname === "/") return readLibrary;
+  if (pathname === "/") return query.get("v") === "docs" ? readDocuments : readLibrary;
+  if (/^\/documents\/\d+$/.test(pathname)) return readDocument;
+  if (/^\/multipart-models\/\d+$/.test(pathname)) return readSet;
   if (/^\/models\/\d+$/.test(pathname)) return readModel;
   return pathname === "/settings" && query.get("section") === "trash" ? readTrash : null;
 }
