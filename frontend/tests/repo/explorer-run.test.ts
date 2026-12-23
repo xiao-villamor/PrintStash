@@ -377,6 +377,16 @@ describe("a run", () => {
       const run = await explore(plan({ shows: 2 }), scene.machine);
       expect(run.discoveries[0].shown).toEqual({ times: 0, of: 2 });
     });
+    it("counts no failure that comes before the last step", async () => {
+      const taken = new Map<number, number>();
+      scene.does.take = async (_step, journey) => {
+        taken.set(journey, (taken.get(journey) ?? 0) + 1);
+        if (journey > 1 || taken.get(journey) === 2) throw new Found([finding]);
+      };
+      const run = await explore(plan({ shows: 2, most: 2 }), scene.machine);
+      expect(run.discoveries[0].sequence).toHaveLength(2);
+      expect(run.discoveries[0].shown).toEqual({ times: 0, of: 2 });
+    });
     it("does not count its actions", async () => {
       fails(1, 2, 3);
       const run = await explore(plan({ shows: 2 }), scene.machine);
