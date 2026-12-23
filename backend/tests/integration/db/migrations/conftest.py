@@ -132,3 +132,12 @@ def sqlite_at_revision(
         return f"sqlite:///{path}"
 
     return copy
+
+
+@pytest.fixture
+def sqlite_at_head(sqlite_at_revision: Callable[[str], str]) -> str:
+    """A private copy of an unseeded database that ran the whole chain.
+
+    For a test whose subject is what comes after: the chain is only its arrange step.
+    """
+    return sqlite_at_revision("head")

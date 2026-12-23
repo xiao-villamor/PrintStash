@@ -4,6 +4,7 @@ import errno
 import json
 import os
 import sqlite3
+from contextlib import closing
 from dataclasses import replace
 from pathlib import Path
 
@@ -13,6 +14,7 @@ from sqlalchemy import event
 from sqlmodel import Session, col, delete, select
 
 from app.bootstrap import work
+from app.db.migrate import OrphanSchemaError, schema_is_current
 from app.db.models import AuditLog, LibraryRevision, Model, RestoreMarker
 from app.modules.administration import audit
 from app.modules.analytics.telemetry_archive import ARTIFACT
@@ -42,6 +44,7 @@ from tests.factories import (
 from tests.integration._backup_harness import (
     BackupEnv,
     backup_admin_headers,
+    change_archived_database,
     read_model_names,
     seed_model_with_blob,
 )
@@ -521,6 +524,43 @@ class TestRestoredEditingIdentity:
 
         assert rejected.status_code == 412, rejected.text
         assert client.get(path, headers=headers).json()["name"] == "Restored history"
+
+
+class TestArchiveWithoutRevision:
+    """A vault built by an old startup carries no revision, and neither does its backup."""
+
+    @staticmethod
+    def _archive(env: BackupEnv, *statements: str) -> str:
+        backup = creation.create_backup()
+
+        def change(database: Path) -> None:
+            with closing(sqlite3.connect(database)) as connection, connection:
+                for statement in ("DROP TABLE alembic_version", *statements):
+                    connection.execute(statement)
+
+        change_archived_database(env, backup, change)
+        return backup.id
+
+    def test_restores_a_complete_schema(self, backup_env: BackupEnv) -> None:
+        _, key = seed_model_with_blob(backup_env, name="Bracket", content=b"solid")
+        backup_id = self._archive(backup_env)
+        Path(key).unlink()
+
+        restore.restore_backup(backup_id)
+
+        assert read_model_names(backup_env) == ["Bracket"]
+        assert Path(key).read_bytes() == b"solid"
+        assert schema_is_current(f"sqlite:///{backup_env.db_file}")
+
+    def test_refuses_an_incomplete_schema(self, backup_env: BackupEnv) -> None:
+        seed_model_with_blob(backup_env, name="Bracket", content=b"solid")
+        backup_id = self._archive(backup_env, "DROP INDEX ix_files_sha256")
+        seed_model_with_blob(backup_env, name="Later", content=b"later")
+
+        with pytest.raises(OrphanSchemaError, match="missing index ix_files_sha256"):
+            restore.restore_backup(backup_id)
+
+        assert read_model_names(backup_env) == ["Bracket", "Later"]
 
 
 class TestGalleryRestore:

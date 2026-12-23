@@ -175,6 +175,14 @@ for Discord/ntfy/webhook/Telegram targets, `flaky_webhook_url(key)`),
 `superuser_headers`. Drive `notifications.dispatch_due()`, hub methods, and
 scan functions directly — background loops are deliberately not started.
 
+A test that needs the vault as a file starts it with `create_vault_database(path)`
+from `tests/_vault_database.py`: a copy of a new installation, schema and revision
+included. `create_all` alone leaves no revision, so every restore then pays a full
+schema comparison no installation pays. A migration test takes its starting database
+from `command.upgrade(config, "<revision>")` or `sqlite_at_revision`, which copy a
+prefix the run shares. Reach an old revision through `head` only on PostgreSQL, or
+when the downgrade is what the test proves.
+
 ## Configuration in tests
 
 `Settings` reads `VAULT_*` once at import. Per-test configuration goes through

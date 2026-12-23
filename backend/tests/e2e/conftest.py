@@ -36,7 +36,7 @@ import httpx
 import pytest
 import pytest_asyncio
 from sqlalchemy import event
-from sqlmodel import Session, SQLModel, create_engine
+from sqlmodel import Session, create_engine
 
 import app.modules.storage.storage_backend.runtime as storage_runtime
 import app.runtime.maintenance as backup_maintenance
@@ -51,6 +51,7 @@ from app.modules.notifications import notification_renderers as renderers
 from app.modules.storage.storage_backend.local import LocalStorageBackend
 from app.modules.storage.storage_backend.runtime import bind_backend
 from tests._env import use_local_storage
+from tests._vault_database import create_vault_database
 from tests.fakes.provider_targets import build_provider_app
 from tests.fakes.recorder import Recorder
 from tests.fakes.server import RunningServer, start_server
@@ -91,13 +92,11 @@ def e2e_db(tmp_path: Path) -> Iterator[Session]:
     the test read/write the same database.
     """
     db_file = tmp_path / "e2e.sqlite"
+    create_vault_database(db_file)
     engine = create_engine(
         f"sqlite:///{db_file}", connect_args={"check_same_thread": False}
     )
-    # Configure the first connection before schema creation or concurrent reads.
-    # Switching DELETE journals to WAL after work starts can fail immediately.
     event.listen(engine, "connect", _set_sqlite_pragmas)
-    SQLModel.metadata.create_all(engine)
     override_session_factory(SQLiteSessionFactory(engine))
     _overlay["db_url"] = f"sqlite:///{db_file}"
     # Keep credential encryption stable when setup-driven tests apply the
