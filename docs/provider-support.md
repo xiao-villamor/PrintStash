@@ -424,12 +424,14 @@ alike.
   the start with `409 printer_busy`.
 - **Queued jobs** wait, and the queue shows why. The job stays queued and starts
   after the current print finishes or is cancelled. Jobs for other printers
-  continue.
+  continue, and printers that do not answer are asked again only after the others
+  had their turn.
 - **Sending without starting** still works on a busy Moonraker, OctoPrint,
   PrusaLink or Elegoo printer. Bambu accepts files only while it is idle.
 
 For a send that also starts, PrintStash asks before the upload and again right
-before the start command. Bambu repeats its check on the connection that carries
+before the start command. A start from **Files** is also asked twice, before
+PrintStash records the job and right before the command. Bambu repeats its check on the connection that carries
 the start. A state PrintStash does not recognize refuses the start with
 `409 printer_not_ready`.
 
@@ -456,8 +458,11 @@ has a print:
 
 A print begun at the printer in the instant between its answer and the start
 command cannot be detected, because these printers accept no conditional start.
-Klipper refuses the start if that print is running, which PrintStash reports as
-`409 printer_busy`. It does not refuse if the print is already paused.
+Klipper refuses the start if a print is running. When Moonraker then shows
+another file, PrintStash reports `409 printer_busy`. When it shows the same file,
+or none, the outcome is [uncertain](#uncertain-print-starts), because a macro can
+start the file and report the refusal of its own second start. Klipper does not
+refuse if the print is already paused.
 
 The G-code console is not covered. An administrator who types a start command
 there, such as `SDCARD_PRINT_FILE`, sends it to Klipper as written.

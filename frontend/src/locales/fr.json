@@ -4106,7 +4106,7 @@
   "Remote storage, capture, authentication, sharing, printer administration, and cleanup paths now fail closed around credentials, ownership, provider identity, and deletion authority": "Les parcours de stockage distant, de capture, d’authentification, de partage, d’administration des imprimantes et de nettoyage échouent désormais de manière sécurisée en cas de problème d’identifiants, de propriété, d’identité du fournisseur ou d’autorisation de suppression.",
   "API startup, shared domain packages, frontend tooling, and release gates now validate local-first SQLite, PostgreSQL, storage-provider contracts, browser workflows, and amd64 or arm64 full and lite images": "Le démarrage de l’API, les paquets métier partagés, les outils frontend et les contrôles de publication valident désormais SQLite local en priorité, PostgreSQL, les contrats des fournisseurs de stockage, les parcours du navigateur et les images complètes ou allégées amd64 et arm64.",
   "Sep 2026": "sept. 2026",
-  "printer_busy": "imprimante occupée",
+  "printer_busy": "Imprimante occupée",
   "path_not_allowed": "chemin non autorisé",
   "backup_blob_missing": "Un fichier nécessaire à la sauvegarde est manquant. Vérifiez le stockage et réessayez.",
   "export_too_large": "L’export est trop volumineux. Sélectionnez moins de modèles et réessayez.",
