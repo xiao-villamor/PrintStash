@@ -127,16 +127,6 @@ function theatre() {
   return { seen, begin };
 }
 
-it("is unsure of a lost answer until the page is loaded again", async () => {
-  const journey = await theatre().begin();
-  const isUnsure = [journey.situation().isUnsure];
-  for (const step of [lost, favorite, { act: "reload" } as const]) {
-    await journey.take(step);
-    isUnsure.push(journey.situation().isUnsure);
-  }
-  expect(isUnsure).toEqual([false, true, true, false]);
-});
-
 describe("a page that does not settle", () => {
   const unsettled = (unended: string | null): Verdict => ({
     verdict: "inconclusive",
@@ -244,6 +234,15 @@ describe("a journey", () => {
     });
   });
 
+  it("is unsure of a lost answer until the page is loaded again", async () => {
+    const journey = await theatre().begin();
+    const isUnsure = [journey.situation().isUnsure];
+    for (const step of [lost, favorite, { act: "reload" } as const]) {
+      await journey.take(step);
+      isUnsure.push(journey.situation().isUnsure);
+    }
+    expect(isUnsure).toEqual([false, true, true, false]);
+  });
   it("loads a page again after each change, but once for a kind of look", async () => {
     const journey = await begin();
     await journey.take({ act: "open-library" });
