@@ -22,7 +22,8 @@ Spoolman) the Spoolman base URL ``http://HOST:PORT/spoolman``.
 Every fault is off unless asked for. ``--start-reply`` decides what one start command
 does and answers, repeated for the following ones, and later starts answer normally.
 ``--report-fault`` delivers the WebSocket's status reports late, repeated or out of
-order, and HTTP queries keep telling the truth.
+order, and HTTP queries keep telling the truth. ``--no-history`` leaves out the
+optional history component, so nothing says how an earlier print ended.
 
 ``--controls`` adds what somebody at the machine can do, under ``/emulator/``: move
 the clock of a print, end it, or use the printer's own screen. It also lists what the
@@ -68,6 +69,7 @@ class MockState:
         print_seconds: float,
         api_key: Optional[str] = None,
         native_spoolman: bool = True,
+        keeps_history: bool = True,
         moonraker_instance_id: str | None = None,
         announce_history_start: bool = False,
         uncertain_spoolman_use: bool = False,
@@ -88,6 +90,7 @@ class MockState:
         self.received: list[dict[str, str]] = []
         self.api_key = api_key
         self.native_spoolman = native_spoolman
+        self.keeps_history = keeps_history
         self.moonraker_instance_id = moonraker_instance_id
         self.announce_history_start = announce_history_start
         self.uncertain_spoolman_use = uncertain_spoolman_use
@@ -328,7 +331,8 @@ class MockState:
 
     def active_history_job(self) -> dict[str, Any] | None:
         if (
-            not self.announce_history_start
+            not self.keeps_history
+            or not self.announce_history_start
             or self._job_started_at is None
             or not self.sim.is_active()
         ):
@@ -490,6 +494,7 @@ def create_app(
     print_seconds: float = 5.0,
     api_key: Optional[str] = None,
     native_spoolman: bool = True,
+    keeps_history: bool = True,
     moonraker_instance_id: str | None = None,
     announce_history_start: bool = False,
     uncertain_spoolman_use: bool = False,
@@ -506,6 +511,7 @@ def create_app(
         print_seconds=print_seconds,
         api_key=api_key,
         native_spoolman=native_spoolman,
+        keeps_history=keeps_history,
         moonraker_instance_id=moonraker_instance_id,
         announce_history_start=announce_history_start,
         uncertain_spoolman_use=uncertain_spoolman_use,
@@ -558,9 +564,11 @@ def create_app(
             {
                 "klippy_connected": True,
                 "klippy_state": "ready",
-                "components": ["database", "history", "spoolman"]
-                if state.native_spoolman
-                else ["database", "history"],
+                "components": [
+                    "database",
+                    *(["history"] if state.keeps_history else []),
+                    *(["spoolman"] if state.native_spoolman else []),
+                ],
                 "failed_components": [],
             }
         )
@@ -816,6 +824,8 @@ def create_app(
     async def history_list(
         limit: int = 50, order: str = "desc", since: float | None = None
     ) -> JSONResponse:
+        if not state.keeps_history:
+            return not_found()
         # Moonraker lists newest first unless asked otherwise, and ``since``
         # keeps only runs that started after it.
         active = state.active_history_job()
@@ -827,6 +837,8 @@ def create_app(
 
     @app.get("/server/history/totals")
     async def history_totals() -> JSONResponse:
+        if not state.keeps_history:
+            return not_found()
         return ok({"job_totals": {"total_jobs": len(state.history)}})
 
     # -- Moonraker WebSocket ------------------------------------------------
@@ -990,6 +1002,11 @@ def main() -> None:
     parser.add_argument("--print-seconds", type=float, default=5.0)
     parser.add_argument("--api-key", default=None)
     parser.add_argument("--no-native-spoolman", action="store_true")
+    parser.add_argument(
+        "--no-history",
+        action="store_true",
+        help="Serve no print history, as a Moonraker without that component does.",
+    )
     parser.add_argument("--moonraker-instance-id", default=None)
     parser.add_argument("--announce-history-start", action="store_true")
     parser.add_argument("--uncertain-spoolman-use", action="store_true")
@@ -1052,6 +1069,7 @@ def main() -> None:
             print_seconds=args.print_seconds,
             api_key=args.api_key,
             native_spoolman=not args.no_native_spoolman,
+            keeps_history=not args.no_history,
             moonraker_instance_id=instance,
             announce_history_start=args.announce_history_start,
             uncertain_spoolman_use=args.uncertain_spoolman_use,

@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { JobStatus, PrinterRead, PrintJobRead, SpoolmanStatus } from "@/types";
+import type { DerivativeRead, JobStatus, PrinterRead, PrintJobRead, SpoolmanStatus } from "@/types";
 import { printerCommands, type Admin, type Installation } from "../harness/installation";
 import type { Site } from "../installations/fixtures";
 import type { Locator, Response } from "@playwright/test";
@@ -86,7 +86,11 @@ export async function trackSpools({ installation, page, printer }: Workshop): Pr
   await read(page, `spoolman/printers/${printer.id}/ownership`);
 }
 
-/** Import a sliced plate of `grams` as the recommended Revision of a new Model. */
+/**
+ * Import a sliced plate of `grams` as the recommended Revision of a new Model, and wait
+ * until its G-code was read. A print that reserves a spool before that goes on hold,
+ * because nobody knows yet how much it needs.
+ */
 export async function importPlate(page: Page, name: string, grams = 6.8): Promise<Plate> {
   const bytes = Buffer.from(gcodeFor(name).replace("[g] = 6.8", `[g] = ${grams}`));
   const accepted = await page.request.post("/api/v1/ingest/orca", {
@@ -102,6 +106,9 @@ export async function importPlate(page: Page, name: string, grams = 6.8): Promis
     page,
     `jobs/${job_id}`,
   );
+  await expect
+    .poll(() => read<DerivativeRead[]>(page, `files/${file_id}/derivatives`))
+    .toContainEqual(expect.objectContaining({ kind: "metadata", state: "ready" }));
   return { name, modelId: model_id, fileId: file_id, bytes };
 }
 

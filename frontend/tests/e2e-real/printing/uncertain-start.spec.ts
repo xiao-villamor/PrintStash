@@ -1,4 +1,7 @@
-/** A start whose reply never arrives stays the operator's decision, never a second print. */
+/**
+ * A start whose reply never arrives is never a second print. The printer's own history
+ * settles it, and without one it stays the operator's decision.
+ */
 import type { PrintJobRead } from "@/types";
 import { expect, test } from "../installations/fixtures";
 import {
@@ -35,12 +38,53 @@ async function settleAsOperator(shop: Workshop, uncertain: PrintJobRead, outcome
 }
 
 test.describe("Uncertain start", () => {
-  test("a reply lost after the start leaves one print for the operator to settle", async ({
+  test("the printer's history settles a reply lost after the start as one print", async ({
     site,
   }) => {
     const shop = await openWorkshop(site, ["--print-seconds=6", "--start-reply=lost-after-start"], {
       operator_release_required: true,
     });
+    await trackSpools(shop);
+    const plate = await importPlate(shop.page, "settled-plate");
+    const next = await importPlate(shop.page, "next-plate");
+
+    const uncertain = await queuePlate(shop, plate, { spool: true });
+    await expect
+      .poll(async () => (await job(shop, uncertain.id)).error)
+      .toBe("dispatch_outcome_unknown");
+    const file = uncertain.remote_filename;
+    expect(await reservations(shop)).toEqual({ pending: { 1: 6.8 }, review: [] });
+
+    await expect
+      .poll(() => job(shop, uncertain.id), { timeout: 45_000 })
+      .toMatchObject({ state: "completed", error: null, operator_gate_state: "pending" });
+    await expect.poll(() => printerStatus(shop)).toBe("ready");
+    const following = await enqueueUntilConsidered(shop, next);
+    expect(commands(shop)).toEqual(sent(file));
+    expect(await printerBytes(shop, file)).toEqual(plate.bytes);
+    expect((await jobs(shop)).filter(({ state }) => state !== "queued")).toHaveLength(1);
+    expect(await spool(shop)).toEqual({ used_weight: 0, uses: 0 });
+    expect(await reservations(shop)).toMatchObject({ review: [uncertain.id] });
+
+    const row = await recentRow(shop, uncertain);
+    await expect(row).toContainText(/completed/i);
+    await expect(row.getByRole("button", { name: "Resolve print outcome" })).toHaveCount(0);
+    await row.getByRole("button", { name: "Release", exact: true }).click();
+    await expect
+      .poll(() => commands(shop), { timeout: 45_000 })
+      .toEqual(sent(file, following.remote_filename));
+    expect(await printerBytes(shop, following.remote_filename)).toEqual(next.bytes);
+    expect(await spool(shop)).toEqual({ used_weight: 0, uses: 0 });
+  });
+
+  test("a reply lost after the start leaves one print for the operator to settle", async ({
+    site,
+  }) => {
+    const shop = await openWorkshop(
+      site,
+      ["--print-seconds=6", "--start-reply=lost-after-start", "--no-history"],
+      { operator_release_required: true },
+    );
     const { page } = shop;
     await trackSpools(shop);
     const plate = await importPlate(page, "uncertain-plate");

@@ -163,6 +163,53 @@ class TestReportedState:
         assert asked["result"]["status"]["print_stats"]["state"] == "printing"
 
 
+class TestHistory:
+    @pytest.mark.parametrize("keeps", [True, False])
+    def test_names_the_last_run_only_when_the_printer_keeps_a_history(
+        self, keeps
+    ) -> None:
+        app, state = create_app(
+            print_seconds=600, announce_history_start=True, keeps_history=keeps
+        )
+        server = start_server(app)
+        client = MoonrakerClient(MoonrakerConfig(base_url=server.base_url))
+
+        async def ask():
+            try:
+                return await client.last_run()
+            finally:
+                await client.aclose()
+
+        try:
+            state.start(FILE)
+            state.sim.speed = float("inf")
+            state.status()
+            last = asyncio.run(ask())
+        finally:
+            server.stop()
+
+        assert (last.state, last.filename) == ("complete", FILE)
+        assert (last.run_id is not None, last.history_empty) == (keeps, False)
+
+    @pytest.mark.parametrize("keeps", [True, False])
+    def test_lists_the_component_with_its_answers(self, keeps) -> None:
+        app, state = create_app(
+            print_seconds=600, announce_history_start=True, keeps_history=keeps
+        )
+
+        with TestClient(app) as client:
+            state.start(FILE)
+            info = client.get("/server/info").json()["result"]
+            answers = {
+                client.get(f"/server/history/{path}").status_code
+                for path in ("list", "totals")
+            }
+
+        assert ("history" in info["components"]) is keeps
+        assert answers == {200 if keeps else 404}
+        assert (state.active_history_job() is not None) is keeps
+
+
 class TestCommandLine:
     def test_passes_the_requested_faults_to_the_emulator(self, monkeypatch) -> None:
         served = {}
@@ -180,6 +227,7 @@ class TestCommandLine:
             "--report-fault=repeated",
             "--spool-grams=100",
             "--spool-grams=250",
+            "--no-history",
         ]
         monkeypatch.setattr("sys.argv", ["mock_printer", *arguments])
 
@@ -189,6 +237,7 @@ class TestCommandLine:
         assert served["late_start_s"] == 2
         assert served["report_faults"] == [ReportFault.LATE, ReportFault.REPEATED]
         assert served["spool_grams"] == [100, 250]
+        assert served["keeps_history"] is False
 
 
 class TestInventory:
