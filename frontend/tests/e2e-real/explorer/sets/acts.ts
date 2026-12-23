@@ -282,7 +282,7 @@ export const setActs: ActsOf<SetSteps> = {
       await card(page, set).hover();
       await card(page, set).getByRole("button", { name }).click();
       const dialog = page.getByRole("dialog", { name: `Edit tags — ${set}` });
-      const search = dialog.getByLabel("Find or create tag").last();
+      const search = dialog.getByRole("textbox", { name: "Find or create tag" });
       await search.fill(tag);
       await search.press("Enter");
       return clicking(button(dialog, "Save tags"), twice);
