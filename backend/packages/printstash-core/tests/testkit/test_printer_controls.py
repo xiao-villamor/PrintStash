@@ -1,0 +1,112 @@
+"""Somebody at the emulated machine can act on it, and sees what it received.
+
+The explorer blames PrintStash for each command that nobody asked for. A receipt that is
+missing, or that names other bytes than the printer held, would hide a wrong print or
+invent one.
+"""
+
+from __future__ import annotations
+
+from hashlib import sha256
+
+import pytest
+from fastapi.testclient import TestClient
+
+from printstash_core_testkit.mock_printer import create_app
+
+BYTES = b"G28\n"
+SHA256 = sha256(BYTES).hexdigest()
+
+
+@pytest.fixture
+def printer() -> TestClient:
+    app, _ = create_app(total_seconds=600, print_seconds=600, controls=True)
+    return TestClient(app)
+
+
+def _upload(printer: TestClient, content: bytes = BYTES) -> None:
+    printer.post("/server/files/upload", files={"file": ("part.gcode", content)})
+
+
+def _start(printer: TestClient) -> int:
+    return printer.post("/printer/print/start?filename=part.gcode").status_code
+
+
+def _received(printer: TestClient) -> list[tuple[str, str]]:
+    received = printer.get("/emulator/seen").json()["received"]
+    return [(one["command"], one["sha256"]) for one in received]
+
+
+def _history(printer: TestClient) -> list[tuple[str, float]]:
+    jobs = printer.get("/server/history/list").json()["result"]["jobs"]
+    return [(job["status"], round(job["print_duration"])) for job in jobs]
+
+
+class TestReceipts:
+    def test_names_the_bytes_that_a_start_printed(self, printer: TestClient) -> None:
+        _upload(printer)
+        _start(printer)
+        _upload(printer, b"G1\n")
+
+        assert _received(printer) == [
+            ("upload", SHA256),
+            ("start", SHA256),
+            ("upload", sha256(b"G1\n").hexdigest()),
+        ]
+
+    @pytest.mark.parametrize("command", ["pause", "resume", "cancel"])
+    def test_lists_each_order(self, printer: TestClient, command: str) -> None:
+        printer.post(f"/printer/print/{command}")
+
+        assert _received(printer) == [(command, "")]
+
+    def test_leaves_out_what_is_done_at_the_machine(self, printer: TestClient) -> None:
+        printer.post("/emulator/start?filename=part.gcode")
+        printer.post("/emulator/cancel")
+
+        assert _received(printer) == []
+
+    def test_tells_a_refused_start_from_one_that_prints(
+        self, printer: TestClient
+    ) -> None:
+        _upload(printer)
+        answers = [_start(printer), _start(printer)]
+
+        assert answers == [200, 400]
+        assert [command for command, _ in _received(printer)] == [
+            "upload",
+            "start",
+            "refused start",
+        ]
+
+
+class TestMachine:
+    @pytest.mark.parametrize(
+        ("does", "status", "seconds"),
+        [
+            ("finish", "completed", 600),
+            ("fail", "error", 60),
+            ("cancel", "cancelled", 60),
+        ],
+    )
+    def test_ends_a_print_without_waiting(
+        self, printer: TestClient, does: str, status: str, seconds: int
+    ) -> None:
+        _upload(printer)
+        _start(printer)
+        printer.post("/emulator/advance?seconds=60")
+        printer.post(f"/emulator/{does}")
+
+        assert _history(printer) == [(status, seconds)]
+
+    def test_starts_another_file_while_paused(self, printer: TestClient) -> None:
+        _upload(printer)
+        _start(printer)
+        printer.post("/emulator/pause")
+
+        assert _start(printer) == 200
+
+    def test_has_no_controls_unless_asked(self) -> None:
+        app, _ = create_app()
+
+        assert TestClient(app).get("/emulator/seen").status_code == 404
