@@ -9,9 +9,8 @@ the runtime-specific how.
 | **Mock-API** | `frontend/tests/e2e/` | `playwright.config.ts` | `mock-api.ts` (node `http` server) | route smoke: every page renders with no console/page errors; PWA |
 | **Performance** | `frontend/tests/performance/` | `playwright.performance.config.ts` | `mock-api.ts` against a **production build** served by `vite preview` | records the timings a human compares between releases; asserts nothing that can fail on a slow machine |
 
-Branch coverage never goes here — it goes to vitest. A Playwright spec proves
-the marquee flow works end to end; the matrix's other rows live in the unit
-layer.
+A Playwright spec proves the marquee flow end to end and moves no coverage
+number. The matrix's other rows live in the unit layer.
 
 ## Viewport and visual review
 
@@ -79,6 +78,28 @@ layer.
 
 Run: `cd frontend && pnpm test:e2e:real` (needs `backend/.venv` or `uv`).
 
+### Run the real suite beside other work
+
+Outside CI the suite reuses any server that already answers on its ports, even one
+from another checkout. Give a run its own ports:
+
+```bash
+PLAYWRIGHT_REAL_PORT=3391 PLAYWRIGHT_REAL_API_PORT=8491 \
+PLAYWRIGHT_MOCK_PRINTER_PORT=7591 VAULT_BGCODE_EXECUTABLE=/bin/false \
+pnpm exec playwright test tests/e2e-real/thing.spec.ts --config=playwright.real.config.ts
+```
+
+- Check that the ports are free first, or set `CI=1`, which refuses reuse and
+  also turns on one retry.
+- `VAULT_BGCODE_EXECUTABLE` stops the launcher from building the binary G-code
+  converter with Docker. With `/bin/false`, flows that convert `.bgcode` are not
+  covered: report them as not run.
+- The launcher deletes `PLAYWRIGHT_REAL_DATA_DIR` before it starts. The default is
+  a directory of this checkout.
+- The emulator keeps its print history between specs of one launch, and the
+  history sync imports it. Assert on the jobs the spec started
+  (`source` is `vault`), not on a count.
+
 ## Mock-API suite
 
 - `startMockApi(apiPort)` in `beforeAll`, `resetMockApiState()` in
@@ -87,8 +108,8 @@ Run: `cd frontend && pnpm test:e2e:real` (needs `backend/.venv` or `uv`).
   user).
 - Adding a page or a new API read a page depends on → add the route to
   `mock-api.ts` with a realistic fixture (shape copied from a real response),
-  then add the route to `app-routes.spec.ts` so it's swept by
-  `collectPageProblems` (console errors + `pageerror`).
+  then sweep the page with `collectPageProblems` from `tests/e2e/_setup.ts`
+  (console errors + `pageerror`).
 - Feature flags the mock exposes (`setExternalLibrariesEnabled`) are the only
   branching this suite does; anything deeper belongs in vitest or the real
   suite.
@@ -141,24 +162,4 @@ the retry to pass is flaky — fix the wait, don't lean on the retry.
 
 The performance suite runs on `workflow_dispatch` only
 (`.github/workflows/tooling-experiments.yml`), which uploads its samples as an
-artifact. That is deliberate: it produces numbers a human compares between
-releases, so putting it on every PR would add several minutes of build time to
-produce a file nobody opens.
-
-## These specs move no coverage number
-
-`pnpm coverage` and `frontend/scripts/coverage-gate.mjs` measure the vitest run
-and nothing else. A Playwright spec — any of the three suites — is invisible to
-them: the browser executes the app in a separate process the v8 provider never
-instruments.
-
-Two consequences worth holding onto:
-
-- A page at 0% in the coverage report may be exercised by six specs here. Do not
-  read a low number as untested, and do not write a shallow vitest render test to
-  raise it — that adds a test for a number, which is the one reason never to add
-  a test.
-- Nothing cross-checks your matrix on a UI feature. For backend work an uncovered
-  line is a hint that a row is missing; here there is no such hint, so the
-  requirements-derived matrix is the entire safety net. Sweep the categories
-  deliberately.
+artifact for a human to compare between releases.
