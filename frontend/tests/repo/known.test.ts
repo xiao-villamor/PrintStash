@@ -150,7 +150,9 @@ describe("a name that the sidebar keeps", () => {
   });
 });
 
-it("every known finding that is not about a list names its text", () => {
-  const texts = knownFindings().filter(({ subject }) => !subject.startsWith("^tags at "));
-  expect(texts.filter(({ found }) => !found)).toEqual([]);
+describe("each known finding", () => {
+  it("names its text if it is not about a list", () => {
+    const texts = knownFindings().filter(({ subject }) => !subject.startsWith("^tags at "));
+    expect(texts.filter(({ found }) => !found)).toEqual([]);
+  });
 });

@@ -164,6 +164,23 @@ test.describe("browser evidence", () => {
       ]);
   });
 
+  test("names the collection whose children were asked for", async ({ context, page, watch }) => {
+    const children = "/api/v1/collections/children";
+    await context.route(`${ORIGIN}/api/v1/**`, (route) =>
+      route.fulfill({ status: 404, body: "{}" }),
+    );
+    await request(page, `${children}?limit=50&parent_id=3`);
+    await request(page, `${children}?limit=50`);
+    await request(page, "/api/v1/models?parent_id=3");
+    await expect
+      .poll(() => watch.evidence().problems)
+      .toMatchObject([
+        { lookup: "collections/3", address: `${children}?limit=[hidden]&parent_id=[hidden]` },
+        { lookup: null },
+        { lookup: null },
+      ]);
+  });
+
   test("ignores a request that the page cancelled", async ({ context, page, watch }) => {
     await context.route(`${ORIGIN}/slow`, () => undefined);
     await page.evaluate(() => {

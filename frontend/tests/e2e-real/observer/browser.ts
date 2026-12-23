@@ -6,6 +6,7 @@ const STREAMS = new Set(["eventsource", "websocket", "media", "ping"]);
 const MAX_TEXT = 400;
 const LIST = "/api/v1/models/browse";
 const LOOKUP = "/api/v1/collections/lookup";
+const CHILDREN = "/api/v1/collections/children";
 const ERROR_CODE = /^[a-z][a-z0-9_]*$/;
 
 declare global {
@@ -76,6 +77,8 @@ export async function watchBrowser(context: BrowserContext, secrets: readonly st
   };
   const keyOf = (request: Request) => `${request.method()} ${request.url()}`;
   const lookupOf = ({ pathname, searchParams }: URL) => {
+    const parent = searchParams.get("parent_id");
+    if (pathname === CHILDREN && parent !== null) return `collections/${parent}`;
     if (pathname !== LOOKUP) return null;
     const [id, path] = [searchParams.get("id"), searchParams.get("path")];
     const asked = id === null ? `?c=${path}` : `collections/${id}`;

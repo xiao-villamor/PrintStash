@@ -70,7 +70,7 @@ export type Printed = {
  * `recovered` says whether the same request succeeded later.
  *
  * `code` is the error code of an answer 409. `lookup` is the collection that a look-up asked
- * for, as `seenIn` names it. `reread` says whether the page has read the Library's list
+ * for, by its path or id or for its children, as `seenIn` names it. `reread` says whether the page has read the Library's list
  * again since the failure, or does not show the Library any more.
  */
 export type Problem =

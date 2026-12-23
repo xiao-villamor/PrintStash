@@ -101,7 +101,8 @@ error for it (`needless-error`), or if the page stays on the Model or collection
 deletion that succeeded (`page-disagrees`). While the user cannot know whether the deletion
 worked, or after they go back to that address, the page may say that it does not exist.
 
-The same holds for a look-up of a collection by its path or id, with two limits. The old address
+The same holds for a look-up of a collection by its path or id and for a read of its children,
+with two limits. The old address
 of a collection that was renamed is not deleted, so a 404 for it is reported. So is a look-up of
 a collection that a colleague deleted, because nobody told the user.
 
