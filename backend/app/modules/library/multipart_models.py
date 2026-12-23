@@ -735,6 +735,11 @@ def _apply_parts(
     *,
     quantities: list[int],
 ) -> None:
+    """Store the requested parts in the existing rows, by position.
+
+    Deleting a part row deletes its choices in the database. The rows left over
+    therefore go last, when the kept choices belong to the parts that hold them.
+    """
     requested_rows, existing_by_id = prepared
     existing_parts = session.exec(
         select(MultipartPart)
@@ -751,13 +756,10 @@ def _apply_parts(
         if choice_id not in used_choice_ids:
             session.delete(choice)
     session.flush()
-    for part in existing_parts[len(requested_rows) :]:
-        session.delete(part)
-    session.flush()
 
     # Move existing rows through a temporary namespace to avoid transient
     # unique(sort_order/name_key) collisions while reordering an edit.
-    for part in existing_parts[: len(requested_rows)]:
+    for part in existing_parts:
         part.sort_order = -(int(part.id or 1))
         part.name_key = f"__pending_part_{int(part.id or 1)}"
         session.add(part)
@@ -800,6 +802,10 @@ def _apply_parts(
                 choice_row.multipart_part_id = int(part_row.id)
             choice_row.sort_order = choice_order
             session.add(choice_row)
+    session.flush()
+    for surplus in existing_parts[len(requested_rows) :]:
+        session.delete(surplus)
+    session.flush()
 
 
 def append_composition_in_transaction(
