@@ -7,9 +7,9 @@ import { recentOf, type Finding, type Recognise } from "./journey.ts";
 import { covering, type Known } from "./known.ts";
 import type { Step } from "./domains.ts";
 import { artifact } from "./files.ts";
-import { doneBy, trialOf } from "./offers.ts";
+import { trialOf } from "./offers.ts";
 import { countedFor, TIMES, type Failure } from "./reduce.ts";
-import { failureOf, failuresOf } from "./same.ts";
+import { failureOf, failuresOf, hadNoEffect, isChange } from "./same.ts";
 import type { Attempt } from "./scenes.ts";
 
 const CORPUS = join(import.meta.dirname, "corpus");
@@ -184,26 +184,34 @@ export function knownBesides(
  * Recognise the open cases of a corpus among what was found, by the rule of `same.ts`.
  *
  * Only the failure that a case was kept for tells it. The others that it was kept with are its
- * consequences, and are recognised beside that failure and never alone. What went wrong around
- * the steps of a case was needed to show it, so without that the failure is another one.
+ * consequences, and are recognised beside that failure and never alone. The changes before the
+ * last step of a case were needed to show it, and so was what went wrong around any of its steps.
+ * Without them, in the same order, the failure is another one.
  */
 export function recogniserOf(cases: Case[]): Recognise {
-  const troublesOf = (steps: Step[]) =>
-    steps.flatMap((step) => (step.trouble ? [`${doneBy(step).act} ${step.trouble}`] : []));
+  const actionOf = (step: Step) => trialOf({ ...step, trouble: undefined });
+  const causesOf = (steps: Step[]) =>
+    steps.filter((step, at) => step.trouble || (isChange(step) && at < steps.length - 1));
+  const isLike = (cause: Step, step: Step) =>
+    actionOf(cause) === actionOf(step) &&
+    (cause.trouble ? step.trouble === cause.trouble : !hadNoEffect(step));
+  const happened = (causes: Step[], steps: Step[]) => {
+    let left = causes;
+    for (const step of steps) if (left.length && isLike(left[0], step)) left = left.slice(1);
+    return !left.length;
+  };
   const open = cases
     .filter(({ status }) => status === "open")
     .map(({ id, failure, discrepancies, minimal }) => ({
       id,
       failure,
-      troubles: troublesOf(minimal),
+      causes: causesOf(minimal),
       failures: new Set(failuresOf(discrepancies, minimal).map(publishable)).add(failure),
     }));
   return (findings, steps) => {
     const failures = publishableFindings(findings).map((one) => publishable(failureOf(one, steps)));
-    const troubles = troublesOf(steps);
     const met = open.filter(
-      (one) =>
-        failures.includes(one.failure) && one.troubles.every((each) => troubles.includes(each)),
+      ({ failure, causes }) => failures.includes(failure) && happened(causes, steps),
     );
     return failures.map(
       (failure) =>

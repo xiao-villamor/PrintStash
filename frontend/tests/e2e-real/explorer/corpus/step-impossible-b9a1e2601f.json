@@ -1,5 +1,5 @@
 {
-  "id": "step-impossible-f9c0541edc",
+  "id": "step-impossible-b9a1e2601f",
   "status": "open",
   "class": "product",
   "priority": "medium",
@@ -47,8 +47,7 @@
     {
       "act": "describe-collection",
       "collection": "spares",
-      "text": "Shelf of step 3",
-      "trouble": "answer-lost"
+      "text": "Shelf of step 3"
     }
   ],
   "discrepancies": [

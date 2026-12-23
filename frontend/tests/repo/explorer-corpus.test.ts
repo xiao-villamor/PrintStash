@@ -305,6 +305,20 @@ describe("recogniserOf", () => {
       [undefined],
     ]);
   });
+  it.each(["describe-collection", "delete-several"])(
+    "asks for the step that kept its user from the next one, %s",
+    (act) => {
+      const [one] = corpus().filter(
+        ({ failure }) => failure.startsWith("step-impossible") && failure.includes(` ${act} `),
+      );
+      const [open, cause, last] = one.minimal;
+      const known = (...steps: Step[]) => recogniserOf([one])(one.discrepancies, steps);
+      expect(known(open, cause, reload, last)).toEqual([one.id]);
+      expect(known(open, cause, { ...last, trouble: "answer-lost" })).toEqual([one.id]);
+      expect(known(open, last)).toEqual([undefined]);
+      expect(known(open, { ...cause, trouble: "refused" }, last)).toEqual([undefined]);
+    },
+  );
   it("tells a look-up of what a colleague deleted from any other", () => {
     const cases = corpus().filter(({ id }) => id.startsWith("request-unhandled"));
     const [one] = cases;
