@@ -72,7 +72,7 @@ full = [
     "sqlite-vec==0.1.9",
     "onnx>=1.22,<2",
     "onnxruntime>=1.32,<2",
-    "tokenizers>=0.23,<0.24",
+    "tokenizers>=0.23,<1.1",
     "asyncssh>=2.21,<3",
     "cascadio>=0.1.1,<0.2",
     "cadquery-ocp-novtk==8.0.1.1.0",
@@ -123,14 +123,14 @@ ai = [
     "sqlite-vec==0.1.9",
     "onnx>=1.22,<2",
     "onnxruntime>=1.32,<2",
-    "tokenizers>=0.23,<0.24",
+    "tokenizers>=0.23,<1.1",
 ]
 gpu-render = [
     "wgpu>=0.33,<0.34",
 ]
 gpu = [
     "onnx>=1.22,<2",
-    "tokenizers>=0.23,<0.24",
+    "tokenizers>=0.23,<1.1",
     "wgpu>=0.33,<0.34",
     "onnxruntime>=1.32,<2",
     "onnxruntime-ep-webgpu>=0.6,<0.7",
