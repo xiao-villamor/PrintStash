@@ -23,6 +23,20 @@ import type { PrinterConnection } from "./use-printer-connection";
 
 type CommandKey = keyof CommandOutcomes;
 
+function canStop(printer: PrinterRead | null) {
+  return Boolean(printer?.access.can_control && printer.capabilities.can_send_gcode);
+}
+
+async function setBothHeaters(
+  printerId: number,
+  hotend: number,
+  bed: number,
+  request: ReturnType<PrinterConnection["beginRequest"]>,
+) {
+  await setPrinterTemperature(printerId, "extruder", hotend);
+  if (request.isCurrent()) await setPrinterTemperature(printerId, "bed", bed);
+}
+
 /**
  * Commands to this printer: one at a time, each confirmed or refused where it was given.
  * The emergency stop deliberately bypasses that lock. It passes a command that is still
@@ -90,15 +104,8 @@ export function usePrinterCommands({
   }
 
   function heatBoth(hotend: number, bed: number, success: CommandSuccess) {
-    void run(
-      "thermal-presets",
-      async () => {
-        const request = beginRequest();
-        await setPrinterTemperature(printerId, "extruder", hotend);
-        if (request.isCurrent()) await setPrinterTemperature(printerId, "bed", bed);
-      },
-      success,
-    );
+    const command = () => setBothHeaters(printerId, hotend, bed, beginRequest());
+    void run("thermal-presets", command, success);
   }
 
   async function confirmCancel() {
@@ -108,12 +115,7 @@ export function usePrinterCommands({
 
   async function confirmStop() {
     if (stopPending.current) return;
-    if (
-      !auth.isAuthenticated ||
-      !live ||
-      !printer?.access.can_control ||
-      !printer.capabilities.can_send_gcode
-    ) {
+    if (!auth.isAuthenticated || !live || !canStop(printer)) {
       setConfirmingStop(false);
       return;
     }
