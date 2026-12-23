@@ -14,7 +14,7 @@ row "Access", and [Authentication and permissions](../../../../APP-MAP.md#8-auth
 | --- | --- |
 | Browser | [`useCollectionAccessCommand`](../../../../frontend/src/lib/queries/settings-access.ts) |
 | Route | [`upsert_collection_permission`, `delete_collection_permission`](../../../../backend/app/api/v1/taxonomy.py), [`create_user`](../../../../backend/app/api/v1/admin.py) |
-| Decision | [`accessible_collection_ids_stmt`, `apply_model_access`, `require_model_collection_role`](../../../../backend/app/modules/identity/rbac.py) |
+| Decision | [`accessible_collection_ids_stmt`, `apply_model_access`](../../../../backend/app/modules/identity/rbac.py) for lists, [`detail`](../../../../backend/app/modules/library/model_views/detail.py) for one Model |
 
 ## Healthy
 
@@ -35,8 +35,8 @@ Compare what the API returned to the second user, in `facts`, with their screens
 | --- | --- |
 | The grant or its withdrawal has no effect: two consecutive lists are equal | `upsert_collection_permission` or `delete_collection_permission`, and the `/permissions/` request in `problems` |
 | The list shows too much otherwise | `accessible_collection_ids_stmt` and `apply_model_access` |
-| The list is right but the direct read answers 200 | `require_model_collection_role`, and the route that does not call it |
-| The API is right and the page is not | [`useLibraryBrowse`](../../../../frontend/src/features/library/browse.ts): the page shows what it read before |
+| The list is right but the direct read answers 200 | `detail`, which must check the role |
+| The API is right and the page is not | [`page_items`](../../../../backend/app/modules/library/model_views/browse.py): it answers the page, not `facts`. Then [`useLibraryBrowse`](../../../../frontend/src/features/library/browse.ts). |
 
 A leak is a security defect. Report it privately, as [SECURITY.md](../../../../SECURITY.md) says.
 
