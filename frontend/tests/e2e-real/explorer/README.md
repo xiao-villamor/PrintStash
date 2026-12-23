@@ -173,7 +173,8 @@ Paths, addresses, credentials and emails are replaced before the journey is repe
 confirmed is what is kept.
 
 Exploring goes on after an open case. It recognises one by the failure that the case was kept
-for, with the [rule above](#reduce-a-failure). What the case was kept with is only accepted
+for, with the [rule above](#reduce-a-failure), and only if what went wrong around the steps of the
+shortest journey, such as a lost answer, went wrong here too. What the case was kept with is only accepted
 beside that failure. The page is then loaded again. If the case is still there, the journey ends
 and the next one begins. A replay, a reduction and `--corpus` do not go on after open cases.
 

@@ -555,10 +555,12 @@ const isOutdatedRead = ({ method, address, reason, code }: Problem & { kind: "re
   reason === "status 409" &&
   code === "browse_refresh_required";
 
-/** Far more than one action can need: the page reads the list again after each refusal. */
 const ENDLESS_REFUSALS = 10;
 
-/** Thumbnails that go on being refused, although the page reads the list again each time. */
+/**
+ * Thumbnails that go on being refused, although the page reads the list again each time. The
+ * limit is far more than one action can need.
+ */
 export function compareRefusals(problems: Problem[]): Discrepancy[] {
   const outdated = problems.filter(
     (problem) => problem.kind === "request" && isOutdatedRead(problem),

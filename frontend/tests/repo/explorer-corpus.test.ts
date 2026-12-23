@@ -25,7 +25,7 @@ import {
 } from "../e2e-real/explorer/corpus";
 import type { Finding } from "../e2e-real/explorer/journey";
 import type { Known } from "../e2e-real/explorer/known";
-import { artifact, WEIGHTS, type Step } from "../e2e-real/explorer/offers";
+import { artifact, WEIGHTS, type Step, type Trouble } from "../e2e-real/explorer/offers";
 import type { Failure, Reduction } from "../e2e-real/explorer/reduce";
 import { failuresOf } from "../e2e-real/explorer/same";
 import type { Attempt } from "../e2e-real/explorer/scenes";
@@ -290,6 +290,17 @@ describe("recogniserOf", () => {
     const [one] = cases;
     const answered = one.discrepancies.map((each) => ({ ...each, found: "status 500" }));
     expect(recogniserOf(cases)(answered, one.minimal)).toEqual(answered.map(() => undefined));
+  });
+  it("asks for what went wrong around the steps of the case", () => {
+    const [one] = corpus().filter(({ id }) => id === "page-disagrees-bd065cf13d");
+    const having = (trouble?: Trouble) =>
+      one.minimal.map((step) => (step.trouble ? { ...step, trouble } : step));
+    const known = (steps: Step[]) => recogniserOf([one])(one.discrepancies, steps);
+    expect([known(one.minimal), known(having()), known(having("slow"))]).toEqual([
+      [one.id],
+      [undefined],
+      [undefined],
+    ]);
   });
   it("tells a look-up of what a colleague deleted from any other", () => {
     const cases = corpus().filter(({ id }) => id.startsWith("request-unhandled"));

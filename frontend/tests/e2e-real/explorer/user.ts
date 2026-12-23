@@ -65,8 +65,7 @@ async function pickCollection(page: Page, held: (string | null)[], to: string | 
     .click();
 }
 
-/** `again` says that the step was tried before, and that it may have taken effect. */
-async function prepare(page: Page, step: Step, twice: boolean, again = false): Promise<Press> {
+async function prepare(page: Page, step: Step, twice: boolean, mayBeDone = false): Promise<Press> {
   switch (step.act) {
     case "create-collection":
       await button(page.getByRole("main"), "New collection").first().click();
@@ -109,7 +108,7 @@ async function prepare(page: Page, step: Step, twice: boolean, again = false): P
       return clicking(button(details(page), "Save changes"), twice);
     case "move":
       await button(page, "Edit details").click();
-      await pickCollection(page, again ? [step.from, step.to] : [step.from], step.to);
+      await pickCollection(page, mayBeDone ? [step.from, step.to] : [step.from], step.to);
       return clicking(button(details(page), "Save changes"), twice);
     case "tag": {
       await button(

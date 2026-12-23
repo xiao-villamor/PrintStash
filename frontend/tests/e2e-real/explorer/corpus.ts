@@ -5,7 +5,7 @@ import { redact } from "../observer/redact.ts";
 import type { StartState } from "./colleague.ts";
 import { recentOf, type Finding, type Recognise } from "./journey.ts";
 import { covering, type Known } from "./known.ts";
-import { artifact, trialOf, type Step } from "./offers.ts";
+import { artifact, doneBy, trialOf, type Step } from "./offers.ts";
 import { countedFor, TIMES, type Failure } from "./reduce.ts";
 import { failureOf, failuresOf } from "./same.ts";
 import type { Attempt } from "./scenes.ts";
@@ -179,19 +179,27 @@ export function knownBesides(
  * Recognise the open cases of a corpus among what was found, by the rule of `same.ts`.
  *
  * Only the failure that a case was kept for tells it. The others that it was kept with are its
- * consequences, and are recognised beside that failure and never alone.
+ * consequences, and are recognised beside that failure and never alone. What went wrong around
+ * the steps of a case was needed to show it, so without that the failure is another one.
  */
 export function recogniserOf(cases: Case[]): Recognise {
+  const troublesOf = (steps: Step[]) =>
+    steps.flatMap((step) => (step.trouble ? [`${doneBy(step).act} ${step.trouble}`] : []));
   const open = cases
     .filter(({ status }) => status === "open")
     .map(({ id, failure, discrepancies, minimal }) => ({
       id,
       failure,
+      troubles: troublesOf(minimal),
       failures: new Set(failuresOf(discrepancies, minimal).map(publishable)).add(failure),
     }));
   return (findings, steps) => {
     const failures = publishableFindings(findings).map((one) => publishable(failureOf(one, steps)));
-    const met = open.filter(({ failure }) => failures.includes(failure));
+    const troubles = troublesOf(steps);
+    const met = open.filter(
+      (one) =>
+        failures.includes(one.failure) && one.troubles.every((each) => troubles.includes(each)),
+    );
     return failures.map(
       (failure) =>
         (met.find((one) => one.failure === failure) ?? met.find((one) => one.failures.has(failure)))
