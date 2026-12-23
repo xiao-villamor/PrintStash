@@ -18,7 +18,8 @@ export type Step = (Bare | { act: "repeat" | "colleague"; step: Bare }) & { trou
 
 /**
  * What a step depends on. `serial` grows with every step, so that new names are new. `lost` is
- * the last step, if its answer was lost and the user can do it again.
+ * the last step, if its answer was lost and the user can do it again. `isUnsure` says that an
+ * answer was lost since the page was loaded, so the page may not know what is stored.
  */
 export type Situation = {
   world: World;
@@ -28,6 +29,7 @@ export type Situation = {
   forward: boolean;
   serial: number;
   lost: Step | null;
+  isUnsure: boolean;
 };
 
 /** The acts of some steps, as a domain writes them. */

@@ -40,7 +40,9 @@ async function dismiss(page: Page) {
     const before = await open.count();
     if (!before) return;
     const discard = button(page, /^Discard/);
+    const cancel = button(open, "Cancel").last();
     if (await discard.isVisible()) await discard.click();
+    else if (tries > 0 && (await cancel.isVisible())) await cancel.click();
     else if (before === 1) await pressEscape();
     else await page.keyboard.press("Escape");
     const deadline = performance.now() + CLOSING_MS;

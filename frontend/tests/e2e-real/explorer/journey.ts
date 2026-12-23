@@ -161,6 +161,7 @@ export async function follow(
       ...(await user.history()),
       serial: steps.length + 1,
       lost: lost?.step ?? null,
+      isUnsure: recent.some((step) => outcomeOf(step) === "lost"),
     };
   };
 

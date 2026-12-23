@@ -87,6 +87,13 @@ const SEQUENCES: { what: string; start: StartState; steps: Step[] }[] = [
       { act: "tag-collection", collection: "tools", tags: [], tag: "petg", on: true },
       { act: "tag-collection", collection: "tools", tags: ["petg"], tag: "petg", on: false },
       { act: "describe-collection", collection: "tools", text: "Shelf A" },
+      {
+        act: "describe-collection",
+        collection: "tools",
+        text: "Shelf B",
+        trouble: "request-lost",
+      },
+      { act: "tag-collection", collection: "tools", tags: [], tag: "petg", on: true },
     ],
   },
   {

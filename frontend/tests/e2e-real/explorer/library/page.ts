@@ -34,11 +34,11 @@ export async function select(page: Page, models: string[], collections: string[]
   await stopSelecting(page);
   for (const model of models) {
     await card(page, model).hover();
-    await main.getByRole("checkbox", { name: `Select ${model}`, exact: true }).click();
+    await main.getByRole("checkbox", { name: `Select ${model}`, exact: true }).check();
   }
   for (const name of collections.map(leaf)) {
     await button(main, new RegExp(`^${escaped(name)} \\d+ models?$`)).hover();
-    await main.getByRole("checkbox", { name: `Select folder ${name}`, exact: true }).click();
+    await main.getByRole("checkbox", { name: `Select folder ${name}`, exact: true }).check();
   }
 }
 

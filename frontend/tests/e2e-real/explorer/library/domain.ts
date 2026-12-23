@@ -12,12 +12,13 @@ import { deletedIn, stock } from "./stock.ts";
 import { changesInTrash, known, trashActs } from "./trash.ts";
 import { changesOfViews, viewActs } from "./views.ts";
 
-function changes({ world, place, serial }: Situation): LibraryStep[] {
+function changes(situation: Situation): LibraryStep[] {
+  const { world, place, serial } = situation;
   if (place.page === "library" && !place.filtered)
     return [
       ...changesInLibrary(world, place.collection, serial),
       ...changesOfSeveral(world, place.collection, serial),
-      ...changesOfViews(world, serial),
+      ...changesOfViews(situation),
     ];
   if (place.page === "model")
     return [

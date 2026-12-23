@@ -1,7 +1,6 @@
 import type { Page } from "@playwright/test";
-import type { World } from "../../observer/world.ts";
 import { button, clicking, entering } from "../controls.ts";
-import type { ActsOf } from "../domains.ts";
+import type { ActsOf, Situation } from "../domains.ts";
 import type { LibraryStep, LibrarySteps } from "./steps.ts";
 
 type Changes = Pick<LibrarySteps, "save-view" | "rename-view" | "delete-view">;
@@ -61,12 +60,16 @@ export const viewActs: ActsOf<Changes> = {
   },
 };
 
-/** What can be done to the saved views. */
-export function changesOfViews({ views = [] }: World, serial: number): LibraryStep[] {
+/**
+ * What can be done to the saved views. No event tells a page of a new one, so what another tab
+ * saved, or an answer that was lost, is not there until the page is loaded again.
+ */
+export function changesOfViews({ world, serial, tabs, isUnsure }: Situation): LibraryStep[] {
+  const { views = [] } = world;
   const [view] = views;
   return [
     ...(views.length < MOST ? [{ act: "save-view" as const, view: `view ${serial}` }] : []),
-    ...(view === undefined
+    ...(view === undefined || isUnsure || tabs > 1
       ? []
       : [
           { act: "rename-view" as const, view, to: `view ${serial}` },

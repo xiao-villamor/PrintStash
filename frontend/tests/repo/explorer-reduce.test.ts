@@ -376,7 +376,14 @@ describe("reduce with the steps that are really possible", () => {
       let world: World = { ...nothing, models: [model], collections: ["tools"] };
       let place: Place = { page: "library", collection: null, filtered: false };
       let found: Finding | null = null;
-      const situation = () => ({ back: false, forward: false, serial: 9, lost: null, tabs: 1 });
+      const situation = () => ({
+        back: false,
+        forward: false,
+        serial: 9,
+        lost: null,
+        isUnsure: false,
+        tabs: 1,
+      });
       const journey = {
         offers: () => offersFor({ ...situation(), world, place }),
         take: async (step: Step) => {
