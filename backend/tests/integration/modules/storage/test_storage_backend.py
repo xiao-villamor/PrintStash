@@ -53,6 +53,7 @@ class _S3Settings:
     storage_identity: str = "a" * 64
     s3_lifecycle_expiration_days: int = 0
     s3_lifecycle_transition_days: int = 0
+    storage_provider_error: str = ""
 
 
 def _enroll_local_roots(configured: _LocalSettings) -> None:
