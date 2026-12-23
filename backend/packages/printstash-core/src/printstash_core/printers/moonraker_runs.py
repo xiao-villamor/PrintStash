@@ -188,29 +188,56 @@ class _AnnouncedRun:
     started_at: float | None
     in_progress: bool
 
+    def is_run(self, other: _AnnouncedRun | None) -> bool:
+        return other is not None and (self.run_id, self.started_at) == (
+            other.run_id,
+            other.started_at,
+        )
+
 
 class RunTracker:
     """Report the run ID only while status and history agree on the run.
 
     Feed it every status delta and history announcement; ``changed()`` returns
     the ``print_stats`` fields to send when the reported run changes.
+
+    Status and history arrive separately, so history can announce a print while
+    the status still shows the one before it. A printer runs one job at a time:
+    a run announced under a finished print, or under a print that already has
+    its run, is the next one and waits until the status shows another print.
     """
 
     def __init__(self) -> None:
         self._state: str | None = None
         self._filename: str | None = None
         self._run: _AnnouncedRun | None = None
+        self._next: _AnnouncedRun | None = None
+        self._print_has_run = False
+        self._elapsed = 0.0
         self._reported: tuple[str | None, float | None] = (None, None)
 
     def observe_status(self, status: Mapping[str, Any]) -> None:
         print_stats = status.get("print_stats")
         if not isinstance(print_stats, Mapping):
             return
+        shown = (self._filename, self._state in _ACTIVE_PRINT_STATES)
+        elapsed = _number(print_stats.get("total_duration"))
+        restarted = elapsed is not None and elapsed < self._elapsed
+        self._elapsed = self._elapsed if elapsed is None else elapsed
         if "state" in print_stats:
             self._state = str(print_stats.get("state") or "").lower() or None
         if "filename" in print_stats:
             filename = print_stats.get("filename")
             self._filename = filename if isinstance(filename, str) else None
+        if self._state in _ACTIVE_PRINT_STATES and (
+            restarted or shown != (self._filename, True)
+        ):
+            self._begin_print()
+
+    def _begin_print(self) -> None:
+        self._print_has_run = self._next is not None
+        if self._next is not None:
+            self._run, self._next = self._next, None
 
     @property
     def has_file(self) -> bool:
@@ -228,12 +255,22 @@ class RunTracker:
         filename = job.get("filename")
         if job_id in (None, "") or not isinstance(filename, str):
             return
-        self._run = _AnnouncedRun(
+        run = _AnnouncedRun(
             run_id=str(job_id),
             filename=filename,
             started_at=_number(job.get("start_time")),
             in_progress=job.get("status") == IN_PROGRESS,
         )
+        if run.is_run(self._run):
+            self._run = run
+        elif not run.in_progress:
+            self._run = run
+            if run.is_run(self._next):
+                self._next = None
+        elif self._state in _ACTIVE_PRINT_STATES and not self._print_has_run:
+            self._run, self._print_has_run = run, True
+        else:
+            self._next = run
 
     def _current(self) -> tuple[str | None, float | None]:
         run = self._run

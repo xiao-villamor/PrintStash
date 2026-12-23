@@ -880,6 +880,16 @@ recorded as an unattributed attempt, like a print started outside PrintStash.
 The first read of a printer starts when it was added to PrintStash, so older
 history does not appear in Statistics at once.
 
+A print sent from the Library that history reports as completed marks its
+Revision as known good, as a live report does, if **Auto-mark known good on
+successful print** is on and nobody gave the Revision a failed or archived
+verdict.
+
+A print cancelled in PrintStash ends at once, and its duration and filament are
+added when the printer reports how it ended. The report must carry the identity
+of that print or come on the connection that watched it. Otherwise only a later
+history entry can add them.
+
 A run PrintStash already recorded on that printer is not added again. This
 includes a dispatch, live tracking, an earlier import, or a manual log. The
 history completes the recorded attempt instead: it adds the measured duration,

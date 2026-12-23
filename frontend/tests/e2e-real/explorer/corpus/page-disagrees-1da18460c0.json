@@ -1,9 +1,9 @@
 {
   "id": "page-disagrees-1da18460c0",
-  "status": "open",
+  "status": "fixed",
   "class": "product",
   "priority": "medium",
-  "note": "A print that ends well marks its Revision as known good, but the page of the Model that is open goes on saying \"Unmarked\" until it is loaded again. mark_known_good_if_eligible saves the status and tells no page of it.",
+  "note": "A print that ends well marks its Revision as known good, but the page of the Model that is open goes on saying \"Unmarked\" until it is loaded again. mark_known_good_if_eligible saves the status and tells no page of it. Fixed: the mark sends a notice on the channel of the Model, and an open page reads the Model again.",
   "failure": "page-disagrees | revision states at /models/# | Known good → Unmarked",
   "commit": "b37c3db0c8de24f52631abef71aadcd28904f176",
   "changed": false,

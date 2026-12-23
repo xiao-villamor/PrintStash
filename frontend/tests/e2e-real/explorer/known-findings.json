@@ -31,21 +31,5 @@
     "subject": "^status of the printer at /printers/\\d+",
     "found": "ready|printing|paused|error|offline",
     "after": null
-  },
-  {
-    "id": "print-settled-by-history-stays-unmarked",
-    "reason": "A print whose end PrintStash learns from the history of its printer, and not from the printer itself, never marks its file as known good. The start with prints ends one, and now and then the history is read first.",
-    "kind": "field-changed",
-    "subject": "^status of file anvil\\.gcode of anvil$",
-    "found": "\"\"",
-    "after": "start"
-  },
-  {
-    "id": "print-cancelled-here-keeps-no-filament",
-    "reason": "A print that is cancelled in PrintStash is closed before its printer says how it ended, so what the printer reports of the filament it took is not read.",
-    "kind": "field-changed",
-    "subject": "^filament of cancelled print of ",
-    "found": "unknown",
-    "after": null
   }
 ]

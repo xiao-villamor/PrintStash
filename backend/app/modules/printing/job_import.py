@@ -43,7 +43,10 @@ from app.db.models import (
     PrintJob,
     PrintJobState,
 )
-from app.db.models.production_attempts import ProductionAttempt
+from app.db.models.production_attempts import (
+    ProductionAttempt,
+    ProductionAttemptSource,
+)
 from app.db.models.types import PROVIDER_JOB_DISAPPEARED
 from app.db.scopes import live
 from app.db.session import get_session_factory
@@ -770,9 +773,17 @@ def import_runs(
         recorded_job = pairs.get(run.index)
         report = _reported_spools(reported)
         if isinstance(recorded_job, ProductionAttempt):
+            was_completed = recorded_job.state is PrintJobState.COMPLETED
             updated = production_attempts.reconcile_history(
                 recorded_job, reported, run.state, report
             )
+            if (
+                recorded_job.source is ProductionAttemptSource.VAULT
+                and recorded_job.state is PrintJobState.COMPLETED
+                and not was_completed
+                and recorded_job.file_id is not None
+            ):
+                newly_completed_file_ids.add(recorded_job.file_id)
             if updated and recorded_job.id is not None:
                 changed_attempts.add(recorded_job.id)
             results[run.index] = RunImport(
@@ -793,7 +804,14 @@ def import_runs(
                 and recorded_job.error
                 not in (dispatch_leases.OUTCOME_UNKNOWN, _DISAPPEARED)
             )
+            was_completed = recorded_job.state is PrintJobState.COMPLETED
             updated = _complete_recorded(session, recorded_job, run, printer)
+            if (
+                recorded_job.source == "vault"
+                and recorded_job.state is PrintJobState.COMPLETED
+                and not was_completed
+            ):
+                newly_completed_file_ids.add(recorded_job.file_id)
             attach = (
                 recorded_job.model_id == sentinel_model_id
                 and run.file_id is not None
@@ -900,15 +918,7 @@ def import_runs(
     session.commit()
 
     if newly_completed_file_ids and auto_mark_known_good_enabled(session):
-        begin_write(session, immediate=True)
-        promoted = session.exec(
-            select(File)
-            .where(col(File.id).in_(newly_completed_file_ids))
-            .with_for_update()
-        ).all()
-        for file in promoted:
-            print_results.promote_if_eligible(file)
-        session.commit()
+        print_results.mark_known_good(session, newly_completed_file_ids)
 
     if any(result.imported or result.updated for result in results.values()):
         nudge_projection()

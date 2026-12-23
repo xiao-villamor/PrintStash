@@ -718,6 +718,29 @@ def repeats_finished_run(job: PrintJob, report: RunReport) -> bool:
     )
 
 
+def ends_cancelled_run(job: PrintJob, report: RunReport, *, watched: bool) -> bool:
+    """Whether a report says how the run of a job that was cancelled ended.
+
+    PrintStash closes a job when it sends the cancel, so what the print used
+    arrives later. Only the job's own run may supply it: one that carries the
+    same identity, or, from a printer that gives none, the run this connection
+    was watching. A filename alone could be another print of the same file.
+    """
+    if (
+        job.state is not PrintJobState.CANCELLED
+        or job.started_at is None
+        or report.active
+        or report.run.contradicts(job)
+    ):
+        return False
+    return (
+        watched
+        or report.run.names(job)
+        or (report.run.started_at is not None and job.provider_started_at is not None)
+        or _bambu_identity_matches(report.identity, bambu_identity(job))
+    )
+
+
 def repeats_run_outside_history(attempt: ProductionAttempt, report: RunReport) -> bool:
     """Whether an outcome only repeats a finished run whose job left the history.
 

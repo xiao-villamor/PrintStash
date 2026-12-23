@@ -13,7 +13,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 
-from sqlalchemy import update
+from sqlalchemy import or_, update
 from sqlmodel import Session, col, select
 
 from app.core.logging import get_logger
@@ -45,6 +45,7 @@ from app.modules.printing import (
     run_matching,
     spool_consumption,
 )
+from app.modules.printing.expenses import jobs as settlement_jobs
 from app.modules.printing.jobs import wake_dispatch_after_commit
 from app.modules.printing.printer_reports import (
     BAMBU_ID_FIELDS,
@@ -239,6 +240,12 @@ def _reconcile_report(
     if job is not None and job.finished_at is not None:
         if run_matching.repeats_finished_run(job, report):
             _name_finished_run(session, job, report)
+            if run_matching.ends_cancelled_run(
+                job,
+                report,
+                watched=memory.watched_job_id(report.printer_id) == job.id,
+            ):
+                _measure_cancelled_run(session, job, print_stats)
             return None
         job = None
         memory.active_jobs.pop(report.printer_id, None)
@@ -378,6 +385,29 @@ def _name_finished_run(session: Session, job: PrintJob, report: RunReport) -> No
     session.commit()
 
 
+def _measure_cancelled_run(
+    session: Session, job: PrintJob, print_stats: dict[str, object]
+) -> None:
+    """Keep what a print cancelled in PrintStash used, once its printer says so.
+
+    The cancel already ended the job, freed the printer and held the bed. A
+    cancelled print draws on no spool, so only the measurements and the cost
+    that depends on them change.
+    """
+    if not _capture_job_measurements(
+        session, job, print_stats, preserve_started_measurements=True
+    ):
+        return
+    production_costing.finish_job_cost(job)
+    job.updated_at = utcnow()
+    session.add(job)
+    attempt = production_attempts.record(session, job)
+    if attempt is not None:
+        settlement_jobs.request(session, attempt)
+    session.commit()
+    nudge_projection()
+
+
 def _watched_terminal_job(
     session: Session,
     memory: RunMemory,
@@ -385,7 +415,7 @@ def _watched_terminal_job(
     ms_state: str,
     print_stats: dict[str, object],
 ) -> PrintJob | None:
-    """The watched job an outcome without a filename or an identity closes."""
+    """The watched job an outcome without a filename or an identity is about."""
     if ms_state not in ("complete", "cancelled"):
         return None
     job_id = memory.watched_job_id(printer_id)
@@ -395,8 +425,11 @@ def _watched_terminal_job(
         select(PrintJob).where(
             PrintJob.id == job_id,
             PrintJob.printer_id == printer_id,
-            col(PrintJob.state).in_(OBSERVED_ACTIVE_JOB_STATES),
-            col(PrintJob.finished_at).is_(None),
+            or_(
+                col(PrintJob.state).in_(OBSERVED_ACTIVE_JOB_STATES)
+                & col(PrintJob.finished_at).is_(None),
+                col(PrintJob.state) == PrintJobState.CANCELLED,
+            ),
             col(PrintJob.dedupe_absorbed_at).is_(None),
             live(PrintJob),
         )

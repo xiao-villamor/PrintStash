@@ -19,6 +19,7 @@ import asyncio
 from datetime import UTC, datetime
 
 import pytest
+from printstash_core.printers.moonraker_runs import RunTracker
 from sqlmodel import Session, col, select
 
 from app.core.time import utcnow
@@ -320,6 +321,59 @@ class TestRunStart:
         ]
         db_session.refresh(pending)
         assert pending.state is PrintJobState.UPLOADING
+
+
+class TestAnnouncedRun:
+    """Moonraker can announce a print before its status leaves the last one."""
+
+    def test_a_reprint_at_the_printer_keeps_its_own_measurements(
+        self, db_session: Session, hub: PrinterHub
+    ) -> None:
+        printer = build_printer(db_session, provider=PrinterProvider.MOONRAKER)
+        tracker = RunTracker()
+        shown: dict[str, object] = {"filename": FILE}
+
+        def report(**changes: object) -> None:
+            tracker.observe_status({"print_stats": {**shown, **changes}})
+            shown.update(changes, **(tracker.changed() or {}))
+            _tick(hub, printer, str(shown.pop("state")), **shown)
+            shown["state"] = changes.get("state")
+
+        def announce(run_id: str, start: float, status: str) -> None:
+            tracker.observe_history_job(
+                {
+                    "job_id": run_id,
+                    "filename": FILE,
+                    "start_time": start,
+                    "status": status,
+                }
+            )
+            run = tracker.changed()
+            if run is not None:
+                shown.update(run)
+                state = shown.pop("state")
+                _tick(hub, printer, str(state), **shown)
+                shown["state"] = state
+
+        report(state="printing", total_duration=1.0)
+        announce("00001", START, "in_progress")
+        report(state="complete", total_duration=100.0, filament_used=1000.0)
+        announce("00001", START, "completed")
+
+        announce("00002", START + 130, "in_progress")
+        assert len(_recorded_attempts(printer)) == 1
+        report(state="printing", total_duration=1.0, filament_used=0.0)
+        assert _recorded_attempts(printer)[-1].state is PrintJobState.PRINTING
+        report(state="cancelled", total_duration=50.0, filament_used=400.0)
+        announce("00002", START + 130, "cancelled")
+
+        assert [
+            (job.provider_job_id, job.state, job.actual_duration_s)
+            for job in _recorded_attempts(printer)
+        ] == [
+            ("00001", PrintJobState.COMPLETED, 100),
+            ("00002", PrintJobState.CANCELLED, 50),
+        ]
 
 
 def _sync_request(printer: Printer) -> PrinterHistorySync | None:
