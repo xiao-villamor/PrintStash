@@ -277,7 +277,7 @@ describe("Chrome Web Store ZIP against a published PrintStash server", () => {
   async function persistedReview() {
     try {
       await browser.waitUntil(
-        async () => (await browser.$("#status-title-text").getText()) === "Sent to Pending Imports",
+        async () => (await browser.$("#receipt-outcome").getText()) === "Sent to Pending Imports",
         { timeout: 10_000 },
       );
     } catch (error) {

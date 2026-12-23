@@ -144,6 +144,9 @@ describe("loaded extension", () => {
           .borderBottomWidth,
         panelBorder: getComputedStyle(document.querySelector("#connection-panel") as HTMLElement)
           .borderTopWidth,
+        dividerBelowHiddenRow: getComputedStyle(
+          document.querySelector("#file-summary[hidden] + #image-summary") as HTMLElement,
+        ).borderTopWidth,
         hasDisclosure: Boolean(document.querySelector("details, summary")),
       };
       frame.remove();
@@ -158,6 +161,7 @@ describe("loaded extension", () => {
       titleLines: "2",
       headerDivider: "1px",
       panelBorder: "0px",
+      dividerBelowHiddenRow: "0px",
       hasDisclosure: false,
     });
   });
@@ -241,6 +245,25 @@ describe("loaded extension", () => {
     const visible = { scrolls: true, fixed: true, statusVisible: true };
     for (const [surface, { geometry, ...visibility }] of Object.entries(layout)) {
       assert.deepEqual(visibility, visible, `${surface}: ${JSON.stringify(geometry)}`);
+    }
+  });
+
+  it("shows the whole focus ring around Import", async () => {
+    const room = await browser.execute(() => {
+      const capture = document.querySelector<HTMLElement>("#capture")!;
+      const wasHidden = capture.hidden;
+      capture.hidden = false;
+      const view = document.querySelector<HTMLElement>("#view-capture")!.getBoundingClientRect();
+      const button = capture.getBoundingClientRect();
+      capture.hidden = wasHidden;
+      return {
+        left: button.left - view.left,
+        right: view.right - button.right,
+        bottom: view.bottom - button.bottom,
+      };
+    });
+    for (const [side, pixels] of Object.entries(room)) {
+      assert.ok(pixels >= 4, `${side}: the ring needs 4px and has ${pixels}`);
     }
   });
 

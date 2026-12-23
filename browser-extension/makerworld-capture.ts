@@ -548,7 +548,7 @@ export async function readBoundedMakerWorldResponse(
       totalBefore + expectedSize > MAKERWORLD_MAX_TOTAL_SIZE_BYTES)
   ) {
     throw makerWorldFileFailure(
-      "MakerWorld package is too large. Download it normally, then attach it in Pending Imports.",
+      "MakerWorld package is too large. Download it normally, then attach it here.",
     );
   }
   const contentLengthHeader = response.headers.get("Content-Length");
@@ -562,7 +562,7 @@ export async function readBoundedMakerWorldResponse(
       (expectedSize !== undefined && expectedSize !== contentLength)
     ) {
       throw makerWorldFileFailure(
-        "MakerWorld package size changed. Download it normally, then attach it in Pending Imports.",
+        "MakerWorld package size changed. Download it normally, then attach it here.",
       );
     }
   }
@@ -591,7 +591,7 @@ export async function readBoundedMakerWorldResponse(
       ) {
         await reader.cancel();
         throw makerWorldFileFailure(
-          "MakerWorld package is too large. Download it normally, then attach it in Pending Imports.",
+          "MakerWorld package is too large. Download it normally, then attach it here.",
         );
       }
       const copy = new ArrayBuffer(next.value.byteLength);
@@ -605,7 +605,7 @@ export async function readBoundedMakerWorldResponse(
   }
   if (expectedSize !== undefined && total !== expectedSize) {
     throw makerWorldFileFailure(
-      "MakerWorld package size changed. Download it normally, then attach it in Pending Imports.",
+      "MakerWorld package size changed. Download it normally, then attach it here.",
     );
   }
   return new Blob(chunks, {
@@ -639,7 +639,7 @@ export async function downloadMakerWorldCandidate({
 }): Promise<BrowserCaptureFile> {
   if (!safeMakerWorldDownloadUrl(link)) {
     throw makerWorldFileFailure(
-      "MakerWorld returned an unsafe download link. Download the package normally, then attach it in Pending Imports.",
+      "MakerWorld returned an unsafe download link. Download the package normally, then attach it here.",
     );
   }
   await ensureOriginPermission(`${new URL(link).origin}/*`);
@@ -664,12 +664,12 @@ export async function downloadMakerWorldCandidate({
     if (response.status === 401 || response.status === 403)
       throw makerWorldFailure("capture_download_failed", "auth_required");
     throw makerWorldFileFailure(
-      "MakerWorld could not provide the selected package. Download it normally, then attach it in Pending Imports.",
+      "MakerWorld could not provide the selected package. Download it normally, then attach it here.",
     );
   }
   if (response.url && !safeMakerWorldDownloadUrl(response.url)) {
     throw makerWorldFileFailure(
-      "MakerWorld redirected the selected package to an unsafe host. Attach it manually in Pending Imports.",
+      "MakerWorld redirected the selected package to an unsafe host. Download it normally, then attach it here.",
     );
   }
   const file = await readBoundedMakerWorldResponse(
@@ -1044,13 +1044,14 @@ export function makerWorldFailureMessage(code: MakerWorldFailureCode | undefined
       return "Sign in to MakerWorld and check for files again, or attach a downloaded file here.";
     case "challenge":
       return "MakerWorld did not authorize the automatic download. Download the selected 3MF from MakerWorld, then attach it below.";
-    case "contract_changed":
     case "response_too_large":
     case "response_too_deep":
     case "too_many_files":
-      return "MakerWorld changed its package response. Download the package normally, then attach it in Pending Imports.";
+      return "This model's listing is too large for PrintStash to read. Download the 3MF from MakerWorld, then attach it here.";
+    case "contract_changed":
+      return "MakerWorld changed its package response. Download the package normally, then attach it here.";
     default:
-      return "MakerWorld package capture is unavailable. Download the package normally, then attach it in Pending Imports.";
+      return "MakerWorld package capture is unavailable. Download the package normally, then attach it here.";
   }
 }
 

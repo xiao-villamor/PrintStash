@@ -402,7 +402,7 @@ class TestExistingSet:
 
 
 class TestGroupingFailure:
-    def test_keeps_the_models_and_a_retry_makes_the_set(
+    def test_a_retry_groups_the_models_a_failure_kept(
         self, library: Library, monkeypatch: pytest.MonkeyPatch, sets
     ) -> None:
         create = grouping.multipart_models.create_composition_in_transaction

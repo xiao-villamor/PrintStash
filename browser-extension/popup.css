@@ -92,6 +92,8 @@ html[data-detached] body.popup {
   grid-template-columns: minmax(0, 1fr);
   gap: var(--space-12);
   min-height: 0;
+  margin: calc(-1 * var(--space-4));
+  padding: var(--space-4);
   overflow-y: auto;
 }
 
@@ -782,8 +784,8 @@ button:disabled,
 .popup-view {
   flex: 1;
   min-height: 0;
-  margin-inline: calc(-1 * var(--space-4));
-  padding-inline: var(--space-4);
+  margin: calc(-1 * var(--space-4));
+  padding: var(--space-4);
   overflow-y: auto;
   scrollbar-width: thin;
   scrollbar-color: var(--border) transparent;
@@ -1543,7 +1545,7 @@ label.file-picker-button:active {
   padding: 0 var(--space-12);
 }
 
-.summary-row + .summary-row {
+.summary-row:not([hidden]) ~ .summary-row {
   border-top: 1px solid var(--border);
 }
 

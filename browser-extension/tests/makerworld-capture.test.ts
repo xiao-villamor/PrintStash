@@ -525,6 +525,15 @@ describe("MakerWorld MAIN-world seams", () => {
     expect(makerWorldFailureMessage("challenge")).toContain("attach it below");
   });
 
+  it.each(["response_too_large", "response_too_deep", "too_many_files"] as const)(
+    "blames the size of the listing for %s",
+    (code) => {
+      expect(makerWorldFailureMessage(code)).toBe(
+        "This model's listing is too large for PrintStash to read. Download the 3MF from MakerWorld, then attach it here.",
+      );
+    },
+  );
+
   it("accepts the current root-level url response shape", async () => {
     vi.stubGlobal(
       "fetch",

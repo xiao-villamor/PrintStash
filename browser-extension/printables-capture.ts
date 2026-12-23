@@ -134,7 +134,7 @@ export interface PrintablesResolvedLink {
 function printablesFileFailure(problem: string): CaptureFailure {
   return new CaptureFailure(
     "capture_download_failed",
-    `${problem} Choose a downloaded Printables file to attach it in Pending Imports.`,
+    `${problem} Download the file from Printables, then attach it here.`,
     "attach_file",
     { provider: "Printables", providerCode: "invalid_file_data" },
   );
@@ -1133,15 +1133,15 @@ export function printablesFailureMessage(code: PrintablesFailureCode | undefined
     case "auth_required":
       return "Use Download on the Printables Files tab, then choose the file here. Or sign in to Printables and check again.";
     case "challenge":
-      return "Printables requires a browser check. Choose a downloaded Printables file to attach it in Pending Imports.";
+      return "Printables requires a browser check. Download the file from Printables, then attach it here.";
     case "response_too_large":
     case "response_too_deep":
     case "too_many_files":
       return "This model has too many files to import one by one. Download the ZIP from Printables and attach it here.";
     case "contract_changed":
-      return "Printables changed its file response. Choose a downloaded Printables file to attach it in Pending Imports.";
+      return "Printables changed its file response. Download the file from Printables, then attach it here.";
     default:
-      return "Printables file capture is unavailable. Choose a downloaded Printables file to attach it in Pending Imports.";
+      return "Printables file capture is unavailable. Download the file from Printables, then attach it here.";
   }
 }
 
@@ -1186,7 +1186,7 @@ export async function downloadPrintablesCandidate(
   if (!response.ok) {
     throw new CaptureFailure(
       "capture_download_failed",
-      "Printables could not provide the selected file. Attach it manually in Pending Imports.",
+      "Printables could not provide the selected file. Download it from Printables, then attach it here.",
       "attach_file",
       { provider: "Printables", providerCode: "request_failed" },
     );

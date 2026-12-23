@@ -3613,7 +3613,7 @@ describe("popup browser adapters", () => {
     for (let attempt = 0; attempt < 4; attempt += 1) await settle();
 
     expect(element("#manual-file-panel").hidden).toBe(false);
-    expect(element("#status").textContent).toContain("Choose a downloaded Printables file");
+    expect(element("#status").textContent).toContain("Download the file from Printables, then attach it here.");
     expect(fetchImpl.mock.calls.some(([url]) => url.endsWith("/api/v1/inbox"))).toBe(false);
 
     const input = requiredElement("#manual-file", HTMLInputElement);
@@ -3687,7 +3687,7 @@ describe("popup browser adapters", () => {
     for (let attempt = 0; attempt < 4; attempt += 1) await settle();
 
     expect(element("#manual-file-panel").hidden).toBe(false);
-    expect(element("#status").textContent).toContain("Choose a downloaded Printables file");
+    expect(element("#status").textContent).toContain("Download the file from Printables, then attach it here.");
     expect(fetchImpl.mock.calls.some(([url]) => url.endsWith("/api/v1/inbox"))).toBe(false);
   });
 
@@ -5701,7 +5701,7 @@ describe("popup browser adapters", () => {
     button("#capture").click();
     for (let attempt = 0; attempt < 4; attempt += 1) await settle();
 
-    expect(element("#status").textContent).toContain("attach it in Pending Imports");
+    expect(element("#status").textContent).toContain("attach it here");
     expect(fetchImpl).toHaveBeenCalledTimes(4);
     expect(element("#candidate-panel").hidden).toBe(true);
   });
