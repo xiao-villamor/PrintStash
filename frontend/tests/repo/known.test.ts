@@ -11,6 +11,16 @@ const coveredBy = (discrepancy: Discrepancy, recent: Step[]) =>
   covering(knownFindings(), discrepancy, recent)?.id;
 
 describe("a refused tag that stays on the page", () => {
+  const known: Known = {
+    id: "refused-tag",
+    reason: "",
+    kind: "page-disagrees",
+    subject: "^tags at /models/",
+    after: [
+      { act: "tag", trouble: "refused" },
+      { act: "tag", trouble: "request-lost" },
+    ],
+  };
   const refused: Step = {
     act: "tag",
     model: "anvil",
@@ -34,7 +44,7 @@ describe("a refused tag that stays on the page", () => {
       step: { ...refused, tags: [], trouble: "request-lost" },
     },
   ])("is known $name", ({ discrepancy, step }) => {
-    expect(coveredBy(discrepancy, [step])).toBe("refused-tag-stays");
+    expect(covering([known], discrepancy, [step])).toBe(known);
   });
   it.each<{ but: string; discrepancy: Discrepancy; recent: Step[] }>([
     {
@@ -74,7 +84,7 @@ describe("a refused tag that stays on the page", () => {
       recent: [{ ...refused, trouble: "slow" }],
     },
   ])("does not explain $but", ({ discrepancy, recent }) => {
-    expect(coveredBy(discrepancy, recent)).toBeUndefined();
+    expect(covering([known], discrepancy, recent)).toBeUndefined();
   });
 });
 

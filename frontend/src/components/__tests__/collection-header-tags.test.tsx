@@ -195,6 +195,37 @@ describe("CollectionHeaderTags", () => {
       next.remove();
     }
   });
+  it("keeps an empty field open until the press that left it ends", async () => {
+    mount();
+    await userEvent.click(screen.getByRole("button", { name: "Add tag" }));
+    const user = userEvent.setup();
+    await user.pointer({ target: document.body, keys: "[MouseLeft>]" });
+    expect(screen.getByRole("textbox")).not.toHaveFocus();
+    expect(screen.getByRole("status")).toBeVisible();
+    await user.pointer("[/MouseLeft]");
+    await waitFor(() => expect(screen.queryByRole("textbox")).toBeNull());
+  });
+  it("keeps the field that was pressed again before it closed", async () => {
+    mount();
+    await userEvent.click(screen.getByRole("button", { name: "Add tag" }));
+    const input = screen.getByRole("textbox");
+    const user = userEvent.setup();
+    await user.pointer({ target: document.body, keys: "[MouseLeft>]" });
+    act(() => input.focus());
+    await user.pointer("[/MouseLeft]");
+    await new Promise((resolve) => setTimeout(resolve));
+    expect(input).toBeVisible();
+  });
+  it("offers the review of a refused removal to the first press", async () => {
+    const save = mount(["functional", "outdoor"]);
+    save.mockRejectedValueOnce(new ApiError(412, "edit_conflict", ""));
+    await userEvent.click(screen.getByRole("button", { name: "Add tag" }));
+    await userEvent.keyboard("{Backspace}");
+    await userEvent.click(await screen.findByRole("button", { name: "Review latest version" }));
+    expect(await screen.findByRole("region", { name: "Latest saved version" })).toHaveTextContent(
+      "steel",
+    );
+  });
   it("removes the last tag with Backspace on an empty field", async () => {
     const save = mount(["functional", "outdoor"]);
     await userEvent.click(screen.getByRole("button", { name: "Add tag" }));
