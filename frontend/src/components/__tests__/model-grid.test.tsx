@@ -371,6 +371,12 @@ async function openFilters() {
   expect(await screen.findByRole("searchbox", { name: "Search filters or values…" })).toBeVisible();
 }
 
+async function pageHeading(name: string) {
+  const heading = await screen.findByText(name, { selector: "h1" });
+  expect(screen.getByRole("heading", { name, level: 1 })).toBe(heading);
+  return heading;
+}
+
 async function waitForLibraryActions() {
   expect(
     within(await screen.findByRole("main"))
@@ -542,7 +548,7 @@ describe("ModelBrowser", () => {
     it("keeps the Library title when Favorites filters the results", async () => {
       renderVault({ at: "/?favorites=true" });
 
-      expect(await screen.findByRole("heading", { name: "Library", level: 1 })).toBeVisible();
+      expect(await pageHeading("Library")).toBeVisible();
     });
     it("offers a way back from an empty favorites view", async () => {
       const user = userEvent.setup();
@@ -551,7 +557,7 @@ describe("ModelBrowser", () => {
       expect(await screen.findByText("No favorites yet")).toBeVisible();
       await user.click(screen.getByRole("button", { name: "Back to library" }));
 
-      expect(await screen.findByRole("heading", { name: "Library", level: 1 })).toBeVisible();
+      expect(await pageHeading("Library")).toBeVisible();
     });
     it("keeps Favorites in quick access", async () => {
       const user = userEvent.setup();
@@ -1083,7 +1089,7 @@ describe("ModelBrowser", () => {
       const main = await screen.findByRole("main");
       await user.click(await within(main).findByRole("button", { name: /Parts/ }));
 
-      expect(await screen.findByRole("heading", { name: "Parts" })).toBeVisible();
+      expect(await pageHeading("Parts")).toBeVisible();
     });
 
     it("does not add history when the current collection breadcrumb is clicked", async () => {
@@ -1091,7 +1097,7 @@ describe("ModelBrowser", () => {
 
       const main = await screen.findByRole("main");
       fireEvent.click(await within(main).findByRole("button", { name: /Parts/ }));
-      expect(await screen.findByRole("heading", { name: "Parts" })).toBeVisible();
+      expect(await pageHeading("Parts")).toBeVisible();
 
       const breadcrumb = within(main).getByRole("navigation");
       fireEvent.click(within(breadcrumb).getByText("Parts"));
@@ -1273,7 +1279,7 @@ describe("ModelBrowser", () => {
       });
       const before = (await screen.findByText("Shared bracket")).closest("[data-library-key]");
       await user.click(await folderCard("parts/brackets"));
-      expect(await screen.findByRole("heading", { name: "Brackets", level: 1 })).toBeVisible();
+      expect(await pageHeading("Brackets")).toBeVisible();
       await waitFor(() => expect(screen.queryByText("Shelf rig")).not.toBeInTheDocument());
       expect(screen.getByText("Shared bracket").closest("[data-library-key]")).toBe(before);
     });
@@ -1425,7 +1431,7 @@ describe("ModelBrowser", () => {
     it("warms a folder when the pointer rests on its card", async () => {
       const user = userEvent.setup();
       const { requests } = renderVault({ at: "/?c=parts", collections: PARTS_TREE });
-      await screen.findByRole("heading", { name: "Parts" });
+      await pageHeading("Parts");
 
       await user.hover(await folderCard("parts/brackets"));
 
@@ -1437,7 +1443,7 @@ describe("ModelBrowser", () => {
 
     it("leaves a folder alone that scrolls under a still pointer", async () => {
       const { requests } = renderVault({ at: "/?c=parts", collections: PARTS_TREE });
-      await screen.findByRole("heading", { name: "Parts" });
+      await pageHeading("Parts");
 
       // A scroll stopping under the cursor enters the card without moving it.
       fireEvent.pointerEnter(await folderCard("parts/brackets"));
@@ -1466,7 +1472,7 @@ describe("ModelBrowser", () => {
         collections: PARTS_TREE,
         routes: autoScopeBrowse,
       });
-      await screen.findByRole("heading", { name: "Parts" });
+      await pageHeading("Parts");
       await user.hover(await folderCard("parts/brackets"));
       await waitFor(() =>
         expect(requestsFor(requests, "/api/v1/models/browse", "parts/brackets")).toHaveLength(1),
@@ -1474,7 +1480,7 @@ describe("ModelBrowser", () => {
 
       await user.click(await folderCard("parts/brackets"));
 
-      await screen.findByRole("heading", { name: "Brackets" });
+      await pageHeading("Brackets");
       const reads = requestsFor(requests, "/api/v1/models/browse", "parts/brackets");
       expect(reads).toHaveLength(1);
       expect(requestsFor(requests, "/api/v1/multipart-models", "parts/brackets")).toHaveLength(0);
@@ -1482,7 +1488,7 @@ describe("ModelBrowser", () => {
 
     it("warms a folder focused from the keyboard", async () => {
       const { requests } = renderVault({ at: "/?c=parts", collections: PARTS_TREE });
-      await screen.findByRole("heading", { name: "Parts" });
+      await pageHeading("Parts");
 
       fireEvent.focus(await folderCard("parts/brackets"));
 
@@ -1519,7 +1525,7 @@ describe("ModelBrowser", () => {
         ],
         routes: { "GET /api/v1/collections/2/readme": json({ readme: "Shelf brackets." }) },
       });
-      await screen.findByRole("heading", { name: "Parts" });
+      await pageHeading("Parts");
 
       await user.hover(await folderCard("parts/brackets"));
 
@@ -1542,7 +1548,7 @@ describe("ModelBrowser", () => {
           aCollection({ id: 3, name: "Shelf", path: "parts/brackets/shelf", parent_id: 2 }),
         ],
       });
-      await screen.findByRole("heading", { name: "Brackets", level: 1 });
+      await pageHeading("Brackets");
       const outliner = screen.getByPlaceholderText("Filter outliner...").closest("aside")!;
       await within(outliner).findByTitle("Parts/Brackets");
       const restores = () => requests().filter((call) => call.url.includes("/outliner/restore"));
@@ -1553,7 +1559,7 @@ describe("ModelBrowser", () => {
 
       await user.click(await folderCard("parts/brackets/shelf"));
 
-      expect(await screen.findByRole("heading", { name: "Shelf", level: 1 })).toBeVisible();
+      expect(await pageHeading("Shelf")).toBeVisible();
       expect(await within(outliner).findByTitle("Parts/Brackets/Shelf")).toBeInTheDocument();
       expect(restores()).toHaveLength(1);
       // Only the newly opened level is read; the levels on screen stay put.
@@ -1571,7 +1577,7 @@ describe("ModelBrowser", () => {
         collections: PARTS_TREE,
         routes: autoScopeBrowse,
       });
-      await screen.findByRole("heading", { name: "Parts" });
+      await pageHeading("Parts");
       await waitFor(() => {
         const reads = requestsFor(requests, "/api/v1/models/browse", "parts");
         expect(reads).toHaveLength(1);
@@ -1591,7 +1597,7 @@ describe("ModelBrowser", () => {
       window.localStorage.setItem("ps-vault-library-view", "components");
       const user = userEvent.setup();
       const { requests } = renderVault({ at: "/?c=parts", collections: PARTS_TREE });
-      await screen.findByRole("heading", { name: "Parts" });
+      await pageHeading("Parts");
 
       await user.hover(await folderCard("parts/brackets"));
 
@@ -1616,7 +1622,7 @@ describe("ModelBrowser", () => {
       // In select mode a click toggles the folder instead of opening it.
       const user = userEvent.setup();
       const { requests } = renderVault({ at: "/?c=parts", collections: PARTS_TREE });
-      await screen.findByRole("heading", { name: "Parts" });
+      await pageHeading("Parts");
       await waitForLibraryActions();
       await user.keyboard("s");
 
@@ -1629,7 +1635,7 @@ describe("ModelBrowser", () => {
     it("does not ask for the readme of a folder the list says has none", async () => {
       const user = userEvent.setup();
       const { requests } = renderVault({ at: "/?c=parts", collections: PARTS_TREE });
-      await screen.findByRole("heading", { name: "Parts" });
+      await pageHeading("Parts");
 
       await user.click(await folderCard("parts/brackets"));
 
@@ -1821,12 +1827,12 @@ describe("ModelBrowser", () => {
     it("follows the document tab through browser history", async () => {
       const user = userEvent.setup();
       renderVault({ historyProbe: true });
-      await screen.findByRole("heading", { name: "Library", level: 1 });
+      await pageHeading("Library");
 
       await user.click(screen.getByRole("button", { name: "Open documents location" }));
       expect(await screen.findByRole("heading", { name: "Documents" })).toBeVisible();
       await user.click(screen.getByRole("button", { name: "History back" }));
-      expect(await screen.findByRole("heading", { name: "Library", level: 1 })).toBeVisible();
+      expect(await pageHeading("Library")).toBeVisible();
       expect(screen.queryByRole("heading", { name: "Documents" })).not.toBeInTheDocument();
       await user.click(screen.getByRole("button", { name: "History forward" }));
 
@@ -1960,7 +1966,7 @@ describe("ModelBrowser", () => {
     it("keeps the normal workspace chrome for multipart-only bookmarks", async () => {
       renderVault({ at: "/?v=multipart", multipartModels: [aMultipartSet()] });
 
-      expect(await screen.findByRole("heading", { name: "Library", level: 1 })).toBeInTheDocument();
+      expect(await pageHeading("Library")).toBeInTheDocument();
       expect(screen.getAllByRole("button", { name: "Multipart sets only" })[0]).toHaveAttribute(
         "aria-pressed",
         "true",
@@ -2004,7 +2010,7 @@ describe("ModelBrowser", () => {
       await user.click(checkbox);
       expect(checkbox).toBeChecked();
       expect(screen.getAllByText("1 selected").length).toBeGreaterThan(0);
-      expect(screen.getByRole("button", { name: "Delete" })).toBeVisible();
+      expect(await screen.findByRole("button", { name: "Delete" })).toBeVisible();
       expect(screen.queryByRole("button", { name: "Move" })).not.toBeInTheDocument();
       await user.keyboard("{Escape}");
       expect(checkbox).not.toBeChecked();
@@ -2093,7 +2099,7 @@ describe("ModelBrowser", () => {
         routes: { "DELETE /api/v1/multipart-models/40": json(null, 204) },
       });
       await user.click(await screen.findByRole("checkbox", { name: "Select Dragon figure" }));
-      await user.click(screen.getByRole("button", { name: "Delete" }));
+      await user.click(await screen.findByRole("button", { name: "Delete" }));
       const dialog = await screen.findByRole("dialog");
       expect(dialog).toHaveTextContent("models, files, revisions and guides stay");
       await user.click(within(dialog).getByRole("button", { name: "Delete" }));
@@ -2119,7 +2125,7 @@ describe("ModelBrowser", () => {
       });
       await user.click(await screen.findByRole("checkbox", { name: "Select Dragon figure" }));
       await user.click(screen.getByRole("button", { name: /Select all on screen/ }));
-      await user.click(screen.getByRole("button", { name: "Delete" }));
+      await user.click(await screen.findByRole("button", { name: "Delete" }));
       await user.click(
         within(await screen.findByRole("dialog")).getByRole("button", {
           name: "Delete",
@@ -2136,7 +2142,7 @@ describe("ModelBrowser", () => {
       const user = userEvent.setup();
       const app = renderVault({ multipartModels: [aMultipartSet()] });
       await user.click(await screen.findByRole("checkbox", { name: "Select Dragon figure" }));
-      await user.click(screen.getByRole("button", { name: "Delete" }));
+      await user.click(await screen.findByRole("button", { name: "Delete" }));
       await user.click(
         within(await screen.findByRole("dialog")).getByRole("button", { name: "Cancel" }),
       );
@@ -2557,7 +2563,7 @@ describe("ModelBrowser", () => {
       });
       await selectBoth(user);
 
-      await user.click(screen.getByRole("button", { name: "Move" }));
+      await user.click(await screen.findByRole("button", { name: "Move" }));
       const dialog = await screen.findByRole("dialog");
       await user.click(await within(dialog).findByRole("option", { name: "None (root)" }));
       await user.click(within(dialog).getByRole("button", { name: "Move here" }));
@@ -2580,7 +2586,7 @@ describe("ModelBrowser", () => {
       });
       await selectBoth(user);
 
-      await user.click(screen.getByRole("button", { name: "Delete" }));
+      await user.click(await screen.findByRole("button", { name: "Delete" }));
       const dialog = await screen.findByRole("dialog");
       await user.click(within(dialog).getByRole("button", { name: /Delete|Move to trash/ }));
 
@@ -2778,7 +2784,7 @@ describe("ModelBrowser", () => {
 
         await user.click(within(latest).getByRole("button", { name: /Save my draft/ }));
 
-        expect(await screen.findByRole("heading", { name: "Mine", level: 1 })).toBeVisible();
+        expect(await pageHeading("Mine")).toBeVisible();
         expect(versions).toEqual([
           expect.stringMatching(new RegExp(`-v${drafted}"$`)),
           expect.stringMatching(/-v5"$/),
@@ -2792,7 +2798,7 @@ describe("ModelBrowser", () => {
 
         await user.click(await screen.findByRole("button", { name: "Use latest version" }));
 
-        expect(await screen.findByRole("heading", { name: "Theirs", level: 1 })).toBeVisible();
+        expect(await pageHeading("Theirs")).toBeVisible();
         expect(screen.queryByRole("textbox", { name: "Collection name" })).toBeNull();
         expect(versions).toHaveLength(1);
       });
@@ -2842,7 +2848,7 @@ describe("ModelBrowser", () => {
       await user.clear(name);
       await user.type(name, "  Spare parts  {Enter}");
 
-      expect(await screen.findByRole("heading", { name: "Spare parts", level: 1 })).toBeVisible();
+      expect(await pageHeading("Spare parts")).toBeVisible();
       expect(screen.getByTestId("vault-location")).toHaveTextContent(
         "/?c=spare-parts&sort=name-asc",
       );
@@ -2911,7 +2917,7 @@ describe("ModelBrowser", () => {
       );
       await user.clear(screen.getByRole("textbox", { name: "Collection name" }));
       await user.type(screen.getByRole("textbox", { name: "Collection name" }), "Spares{Enter}");
-      await screen.findByRole("heading", { name: "Spares", level: 1 });
+      await pageHeading("Spares");
       await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 
       await user.click(screen.getByRole("button", { name: "Recent" }));
@@ -2919,7 +2925,7 @@ describe("ModelBrowser", () => {
         await screen.findByRole("menuitem", { name: "Spares/Brackets" }, { timeout: 5000 }),
       );
 
-      expect(await screen.findByRole("heading", { name: "Brackets", level: 1 })).toBeVisible();
+      expect(await pageHeading("Brackets")).toBeVisible();
       expect(
         JSON.parse(window.localStorage.getItem("ps-recent-folders-identified.1") ?? "[]"),
       ).toContainEqual([2, "spares/brackets", "Spares/Brackets"]);
@@ -3134,7 +3140,7 @@ describe("ModelBrowser", () => {
       await user.clear(screen.getByRole("textbox", { name: "Collection name" }));
       await user.type(screen.getByRole("textbox", { name: "Collection name" }), "Spares");
       await user.click(document.body);
-      expect(await screen.findByRole("heading", { name: "Spares", level: 1 })).toBeVisible();
+      expect(await pageHeading("Spares")).toBeVisible();
       expect(app.requestsWithMethod("PATCH")).toHaveLength(1);
     });
 
@@ -3222,7 +3228,7 @@ describe("ModelBrowser", () => {
     it("offers no rename for the library root", async () => {
       const user = userEvent.setup();
       renderVault();
-      await user.dblClick(await screen.findByRole("heading", { name: "Library", level: 1 }));
+      await user.dblClick(await pageHeading("Library"));
 
       expect(screen.queryByRole("button", { name: "Rename Library" })).toBeNull();
       expect(screen.queryByRole("dialog")).toBeNull();
@@ -3463,7 +3469,7 @@ describe("ModelBrowser", () => {
       });
       await selectOneModel(user);
 
-      await user.click(screen.getByRole("button", { name: "Delete" }));
+      await user.click(await screen.findByRole("button", { name: "Delete" }));
       const dialog = await screen.findByRole("dialog");
       await user.click(within(dialog).getByRole("button", { name: /Delete|Move to trash/ }));
 
@@ -3480,7 +3486,7 @@ describe("ModelBrowser", () => {
       });
       await selectOneModel(user);
 
-      await user.click(screen.getByRole("button", { name: "Delete" }));
+      await user.click(await screen.findByRole("button", { name: "Delete" }));
       const dialog = await screen.findByRole("dialog");
       await user.click(within(dialog).getByRole("button", { name: /Delete|Move to trash/ }));
 
@@ -4465,7 +4471,7 @@ describe("ModelBrowser", () => {
         ]),
         "GET /api/v1/models/browse": modelPage("Current model"),
       });
-      expect(await screen.findByRole("heading", { name: "Current child" })).toBeVisible();
+      expect(await pageHeading("Current child")).toBeVisible();
       expect(
         within(screen.getByRole("main")).getByRole("button", { name: "Current parent" }),
       ).toBeVisible();
@@ -4634,7 +4640,7 @@ describe("ModelBrowser", () => {
       expect(mainHas("Original model")).toBeVisible();
       app.route(collectionTreeRoutes([aCollection({ name: "Current folder" })]));
       await user.click(screen.getByRole("button", { name: "Retry" }));
-      expect(await screen.findByRole("heading", { name: "Current folder" })).toBeVisible();
+      expect(await pageHeading("Current folder")).toBeVisible();
       expect(mainHas("Current model")).toBeVisible();
     });
 
@@ -5649,9 +5655,7 @@ describe("ModelBrowser", () => {
         },
       });
 
-      expect(
-        await screen.findByRole("heading", { name: "Collection unavailable", level: 1 }),
-      ).toBeVisible();
+      expect(await pageHeading("Collection unavailable")).toBeVisible();
       await waitFor(() => expect(app.client.isFetching()).toBe(0));
       expect(screen.getByTestId("vault-location")).toHaveTextContent(nested);
       expect(onReplace).not.toHaveBeenCalled();
@@ -5702,7 +5706,7 @@ describe("ModelBrowser", () => {
     it("adds one history entry when the same destination is requested twice", async () => {
       const user = userEvent.setup();
       renderVault({ at: nested, collections, models, historyProbe: true });
-      await screen.findByRole("heading", { name: "Brackets", level: 1 });
+      await pageHeading("Brackets");
 
       for (const _ of [1, 2])
         await user.click(screen.getByRole("button", { name: "Open multipart location" }));
@@ -5722,7 +5726,7 @@ describe("ModelBrowser", () => {
         collections: [renamed, aCollectionNode({ id: 10, name: "Reused old path", path: "old" })],
         models: [aModelListItem({ name: "Kept Model", collection: "current", collection_id: 9 })],
       });
-      expect(await screen.findByRole("heading", { name: "Current", level: 1 })).toBeVisible();
+      expect(await pageHeading("Current")).toBeVisible();
       expect(screen.getByTestId("vault-location")).toHaveTextContent("c=current");
       expect(screen.getByTestId("vault-location")).toHaveTextContent("cid=9");
       expect(screen.queryByRole("heading", { name: "Reused old path", level: 1 })).toBeNull();
@@ -5752,7 +5756,7 @@ describe("ModelBrowser", () => {
         ).toBe(true),
       );
       lookup.resolve();
-      expect(await screen.findByRole("heading", { name: "Parts", level: 1 })).toBeVisible();
+      expect(await pageHeading("Parts")).toBeVisible();
     });
 
     it("waits for the lookup before reading the children of a folder named only by path", async () => {
@@ -5772,7 +5776,7 @@ describe("ModelBrowser", () => {
       );
       expect(app.requests().some(({ url }) => url.includes("/collections/children?"))).toBe(false);
       lookup.resolve();
-      expect(await screen.findByRole("heading", { name: "Parts", level: 1 })).toBeVisible();
+      expect(await pageHeading("Parts")).toBeVisible();
     });
 
     it.each([
@@ -5790,9 +5794,7 @@ describe("ModelBrowser", () => {
             "GET /api/v1/collections/lookup": json({ detail: "collection_not_found" }, status),
           },
         });
-        expect(
-          await screen.findByRole("heading", { name: "Collection unavailable", level: 1 }),
-        ).toBeVisible();
+        expect(await pageHeading("Collection unavailable")).toBeVisible();
         expect(screen.queryByRole("heading", { name: "Library", level: 1 })).toBeNull();
         expect(screen.queryByText("0 items shown")).toBeNull();
         expect(screen.getByRole("button", { name: "Back to library" })).toBeVisible();
@@ -5810,7 +5812,7 @@ describe("ModelBrowser", () => {
       });
       await user.click(await screen.findByRole("button", { name: "Recent" }));
       await user.click(await screen.findByRole("menuitem", { name: "Current" }, { timeout: 5000 }));
-      expect(await screen.findByRole("heading", { name: "Current", level: 1 })).toBeVisible();
+      expect(await pageHeading("Current")).toBeVisible();
       expect(screen.getByTestId("vault-location")).toHaveTextContent("cid=9");
       expect(
         JSON.parse(localStorage.getItem("ps-recent-folders-identified.1") ?? "[]"),
@@ -5829,12 +5831,12 @@ describe("ModelBrowser", () => {
         historyProbe: true,
         collections: [aCollectionNode({ id: 10, name: "Replacement", path: "parts" })],
       });
-      await screen.findByRole("heading", { name: "Collection unavailable", level: 1 });
+      await pageHeading("Collection unavailable");
       await user.click(screen.getByRole("button", { name: "Recent" }));
       await user.click(
         await screen.findByRole("menuitem", { name: "Replacement" }, { timeout: 5000 }),
       );
-      expect(await screen.findByRole("heading", { name: "Replacement", level: 1 })).toBeVisible();
+      expect(await pageHeading("Replacement")).toBeVisible();
       expect(screen.getByTestId("vault-location")).toHaveTextContent("cid=10");
     });
 
@@ -5860,14 +5862,12 @@ describe("ModelBrowser", () => {
     it("replaces a failed destination without retaining the departing library results", async () => {
       const user = userEvent.setup();
       renderVault({ historyProbe: true, models: [aModelListItem({ name: "Root Model" })] });
-      await screen.findByRole("heading", { name: "Library", level: 1 });
+      await pageHeading("Library");
       await user.click(screen.getByRole("button", { name: "Open missing collection" }));
-      expect(
-        await screen.findByRole("heading", { name: "Collection unavailable", level: 1 }),
-      ).toBeVisible();
+      expect(await pageHeading("Collection unavailable")).toBeVisible();
       expect(screen.queryByText("Root Model")).toBeNull();
       await user.click(screen.getByRole("button", { name: "Back to library" }));
-      expect(await screen.findByRole("heading", { name: "Library", level: 1 })).toBeVisible();
+      expect(await pageHeading("Library")).toBeVisible();
     });
   });
 
@@ -5898,7 +5898,7 @@ describe("ModelBrowser", () => {
 
       await user.click(await treeItem("Tools"));
 
-      expect(await screen.findByRole("heading", { name: "Tools", level: 1 })).toBeVisible();
+      expect(await pageHeading("Tools")).toBeVisible();
       expect(screen.getAllByText("1 selected").length).toBeGreaterThan(0);
     });
 
@@ -5912,7 +5912,7 @@ describe("ModelBrowser", () => {
 
       await user.click(await treeItem("Tools"));
 
-      expect(await screen.findByRole("heading", { name: "Tools", level: 1 })).toBeVisible();
+      expect(await pageHeading("Tools")).toBeVisible();
       expect(findField()).toHaveValue("Ben");
     });
 
@@ -5989,7 +5989,7 @@ describe("ModelBrowser", () => {
       await user.click(
         await within(screen.getByRole("complementary")).findByRole("treeitem", { name: "Tools" }),
       );
-      expect(await screen.findByRole("heading", { name: "Tools", level: 1 })).toBeVisible();
+      expect(await pageHeading("Tools")).toBeVisible();
     }
 
     it("stops deleting sets once another folder opens", async () => {
@@ -6150,7 +6150,7 @@ describe("ModelBrowser", () => {
         }),
       );
 
-      expect(await screen.findByRole("heading", { name: "Tools", level: 1 })).toBeVisible();
+      expect(await pageHeading("Tools")).toBeVisible();
       expect(screen.queryByRole("dialog", { name: "Batch needs review" })).toBeNull();
     });
 
