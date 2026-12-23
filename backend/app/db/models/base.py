@@ -1,5 +1,10 @@
-"""Shared SQLModel metadata with stable constraint naming for both databases."""
+"""Shared SQLModel metadata: stable constraint names and one index order."""
 
+from collections.abc import Iterable
+
+from sqlalchemy import Connection, MetaData, Table, event
+from sqlalchemy.engine.mock import MockConnection
+from sqlalchemy.util import OrderedSet
 from sqlmodel import SQLModel
 
 # Deterministic constraint names, applied to every constraint declared below that does
@@ -26,3 +31,23 @@ SQLModel.metadata.naming_convention = {
     "fk": "fk_%(table_name)s_%(column_0_name)s_%(referred_table_name)s",
     "pk": "pk_%(table_name)s",
 }
+
+
+@event.listens_for(SQLModel.metadata, "before_create")
+def _create_indexes_by_name(
+    _metadata: MetaData,
+    _connection: Connection | MockConnection,
+    *,
+    tables: Iterable[Table],
+    **_options: object,
+) -> None:
+    """Give every ``create_all`` the same index order in every process.
+
+    ``Table.indexes`` is a plain set of objects hashed by address. SQLite settles
+    a tie between equally rated indexes by creation order, so that order would
+    decide the plan of an installation for good.
+    """
+    for table in tables:
+        table.indexes = OrderedSet(
+            sorted(table.indexes, key=lambda index: str(index.name))
+        )
