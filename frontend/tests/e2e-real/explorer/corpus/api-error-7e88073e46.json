@@ -1,9 +1,9 @@
 {
   "id": "api-error-7e88073e46",
-  "status": "open",
+  "status": "fixed",
   "class": "product",
   "priority": "medium",
-  "note": "A Model restored from Trash keeps the id of the collection that was deleted meanwhile. The journey was written by hand and reduced from 8 steps, one of them of the colleague. The changes to this commit were only in the explorer and the observer.",
+  "note": "A Model restored from Trash kept the id of the collection that was deleted meanwhile. Fixed in #983: it goes to the root of the Library. The journey was written by hand and reduced from 8 steps, one of them of the colleague. The changes to this commit were only in the explorer and the observer.",
   "failure": "api-error | public API | an answer → collection # is used and not listed",
   "commit": "4f8428e0fa6829e592aaeda55224ccd702b44706",
   "changed": true,
