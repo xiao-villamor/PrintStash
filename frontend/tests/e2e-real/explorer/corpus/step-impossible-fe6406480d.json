@@ -1,0 +1,48 @@
+{
+  "id": "step-impossible-fe6406480d",
+  "status": "open",
+  "class": "product",
+  "priority": "medium",
+  "note": "A view whose saving lost its answer is stored, but it is not in the list of saved views until the page is loaded again, so it cannot be renamed. The page does not read the list again after an answer that it did not get (saved-views.ts).",
+  "failure": "step-impossible | rename-view at the Library | nothing in particular, locator.click: Timeout #ms exceeded. getByRole('dialog', { name: 'Saved views', exact: true }).getByRole('button', { name: 'Rename <the view of the last step>', exact: true }), it is not there",
+  "commit": "fc137b99774ebc66947de65a6af783577a30af83",
+  "changed": true,
+  "seed": 0,
+  "generator": {
+    "name": "seeded",
+    "version": "1"
+  },
+  "startState": "lived-in",
+  "sequence": [
+    {
+      "act": "save-view",
+      "view": "view 2",
+      "trouble": "answer-lost"
+    },
+    {
+      "act": "rename-view",
+      "view": "view 2",
+      "to": "view 3"
+    }
+  ],
+  "minimal": [
+    {
+      "act": "save-view",
+      "view": "view 2",
+      "trouble": "answer-lost"
+    },
+    {
+      "act": "rename-view",
+      "view": "view 2",
+      "to": "view 3"
+    }
+  ],
+  "discrepancies": [
+    {
+      "kind": "step-impossible",
+      "subject": "rename-view at /?type=[hidden]&sort=[hidden]",
+      "expected": "the step can be done",
+      "found": "locator.click: Timeout 15000ms exceeded. Call log: - waiting for getByRole('dialog', { name: 'Saved views', exact: true }).getByRole('button', { name: 'Rename view 2', exact: true }) "
+    }
+  ]
+}

@@ -1,6 +1,7 @@
 import { setTimeout as pause } from "node:timers/promises";
+import { isDeepStrictEqual } from "node:util";
 import { ErrorAnswered, MAINTENANCE, ReadFailed, Unreachable, type Work } from "./api.ts";
-import type { Evidence } from "./browser.ts";
+import type { Evidence, Unended } from "./browser.ts";
 import {
   adopt,
   comparePrinted,
@@ -30,7 +31,8 @@ export type Judged = { printed: Printed; problems: Problem[] };
  *
  * `reloaded` reads the same address in a page loaded from nothing. `waiting` names what a page
  * still waits for, `derived` names the outputs of stored files that are not made yet, and
- * `activity` changes whenever a page begins a request. `endCheck` ends the
+ * `activity` counts the requests that pages began. `unended` names what the open page never
+ * finished since such a count: a request without an answer, or one that it makes endlessly. `endCheck` ends the
  * visit of `reloaded` and forgets what a verdict was given on. `lost` says that the browser is
  * gone, so nothing more can be read from it.
  */
@@ -44,6 +46,7 @@ export type Views = {
   derived(stored: Stored): Promise<string[]>;
   waiting(): string | null;
   activity(): number;
+  unended(since: number): Unended | null;
   endCheck(judged: Judged | null): Promise<void>;
   lost(): boolean;
 };
@@ -65,6 +68,7 @@ export type Special = Partial<Limits> & { outdated?: boolean; reload?: boolean }
 type Asked = Required<Pick<Special, "outdated" | "reload">>;
 const LIMITS: Limits = { patienceMs: 5_000, timeoutMs: 60_000 };
 const POLL_MS = { page: 20, work: 100 };
+const ANSWERS = 10;
 const DELETES = new Set<Intent["do"]>(["delete", "purge", "delete-collection"]);
 
 /** Who did an action. What a colleague deleted, the user has no reason to know. */
@@ -82,7 +86,7 @@ export type Verdict = Took &
   (
     | { verdict: "agrees"; judged: string[] }
     | { verdict: "disagrees"; discrepancies: Discrepancy[] }
-    | { verdict: "inconclusive"; reason: Inconclusive; detail: string }
+    | { verdict: "inconclusive"; reason: Inconclusive; detail: string; unended: string | null }
   );
 
 type Look =
@@ -106,7 +110,9 @@ const describe = ({ kind, subject, expected, found }: Discrepancy) =>
  * which must not take effect twice. Record what somebody else did as done by a `colleague`.
  * After a verdict against the product, the observer takes what is stored as its new starting
  * point, so a stored defect is reported once. An inconclusive check forgets nothing: the next
- * one judges it again. `state` is what the observer holds true since the last verdict, for
+ * one judges it again. It is `unended` if the page alone kept it from settling: the installation
+ * had nothing to do and answered request after request, while one and the same request of the page
+ * was not answered, or the page never stopped making them. `state` is what the observer holds true since the last verdict, for
  * whoever chooses the next action.
  */
 export async function createObserver(views: Views, limits: Partial<Limits> = {}) {
@@ -285,9 +291,31 @@ export async function createObserver(views: Views, limits: Partial<Limits> = {})
     await views.endCheck(read);
   };
 
-  const giveUp = async (reason: Inconclusive, detail: string, took: Took): Promise<Verdict> => {
+  const giveUp = async (
+    reason: Inconclusive,
+    detail: string,
+    took: Took,
+    unended: string | null = null,
+  ): Promise<Verdict> => {
     await views.endCheck(null).catch(() => undefined);
-    return { verdict: "inconclusive", reason, detail, ...took };
+    return { verdict: "inconclusive", reason, detail, unended, ...took };
+  };
+
+  const isAtRest = async (): Promise<boolean> => {
+    try {
+      for (let answers = 0; answers < ANSWERS; answers += 1)
+        if ((await views.work()).open.length) return false;
+      return !(await views.derived(await views.stored())).length;
+    } catch (error) {
+      if (error instanceof Unreachable || error instanceof ReadFailed) return false;
+      throw error;
+    }
+  };
+
+  const unendedSince = async (activity: number): Promise<string | null> => {
+    const before = views.unended(activity);
+    if (before === null || !(await isAtRest())) return null;
+    return isDeepStrictEqual(views.unended(activity), before) ? before.found : null;
   };
 
   const lookWithin = async (
@@ -320,6 +348,7 @@ export async function createObserver(views: Views, limits: Partial<Limits> = {})
   }: Special = {}): Promise<Verdict> => {
     const { patienceMs, timeoutMs } = { ...usual, ...special };
     const begun = performance.now();
+    const activity = views.activity();
     const elapsed = () => performance.now() - begun;
     let disagreed = 0;
     let workMs = 0;
@@ -358,7 +387,10 @@ export async function createObserver(views: Views, limits: Partial<Limits> = {})
       before = now;
       if (now >= timeoutMs) {
         const discrepancies = compareRefusals(views.evidence().problems);
-        if (!discrepancies.length) return giveUp("unsettled", detail, { ms: now, workMs });
+        if (!discrepancies.length) {
+          const unended = !view.settled && view.idle ? await unendedSince(activity) : null;
+          return giveUp("unsettled", detail, { ms: now, workMs }, unended);
+        }
         await views.endCheck(null).catch(() => undefined);
         return { verdict: "disagrees", discrepancies, ms: now, workMs };
       }

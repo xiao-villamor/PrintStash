@@ -3,7 +3,8 @@ import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { parseSeed } from "../../../scripts/library-journey.ts";
-import { STARTS, type StartState } from "./colleague.ts";
+import type { StartState } from "./act.ts";
+import { STARTS } from "./colleague.ts";
 import { failureIn } from "./confirm.ts";
 import { corpus, type Origin } from "./corpus.ts";
 import type { Generator } from "./generator.ts";
@@ -124,6 +125,7 @@ export async function readCommand(args: string[], tools: string): Promise<Comman
     most,
     length: count(values.length, 8),
     starts,
+    shows: replayed ? 0 : 2,
     homes: most === 1 ? ["one"] : ["one", "two"],
     tools,
     cases: replayed ? [] : corpus(),

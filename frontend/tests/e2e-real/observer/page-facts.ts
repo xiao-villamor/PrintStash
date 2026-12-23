@@ -80,7 +80,31 @@ function treeFacts(page: Node): Fact[] {
 
 const COUNT = /^([\d,]+) models?$/;
 
+const REVISION =
+  /^Rev \d+ ((?:.* )?(?:Unmarked|Known good|Needs test|Failed|Archived)(?: Recommended)?) /;
+
 type Reading = { facts: Fact[]; absent: string[] };
+
+function collectionFacts({ children }: Node): Fact[] {
+  const isPart = (role: string, name: string) => (node: Node) =>
+    node.role === role && node.name === name;
+  const drawn = children.findIndex(
+    (node) => isPart("button", "Add tag")(node) || isPart("textbox", "New tag")(node),
+  );
+  if (drawn < 0) return [];
+  const tags = matches(children.slice(0, drawn), /^Remove tag (.*)$/);
+  const after = children.slice(drawn + 1);
+  const end = after.findIndex(isPart("button", "Edit"));
+  const told = after.slice(0, Math.max(end, 0));
+  const isPlain = told.length > 0 && told.every(({ role }) => role === "paragraph");
+  const isEmpty = after.length > 0 && isPart("button", "Add a description")(after[0]);
+  return [
+    { name: "collection tags", values: tags, complete: true },
+    ...(isPlain || isEmpty
+      ? [{ name: "collection description", values: told.map(wording), complete: true }]
+      : []),
+  ];
+}
 
 function readLibrary(main: Node): Reading {
   const cards = matches(
@@ -98,6 +122,7 @@ function readLibrary(main: Node): Reading {
     }),
   );
   const facts = [
+    ...collectionFacts(main),
     { name: "cards", values: cards, complete: String(cards.length) === count },
     ...(count === null ? [] : [{ name: "total", values: [count], complete: true }]),
     { name: "folders", values: folders, complete: listed },
@@ -150,6 +175,17 @@ function readModel(main: Node): Reading {
   }
   if (collection) facts.push(fact("collection", matches(find(collection, "link"), /^(.*)$/)));
   if (tags) facts.push(fact("tags", tagsOf(tags).flatMap(wordsIn)));
+  const source = definition(main, "Source");
+  if (source) facts.push(fact("source", find(source, "link").length ? ["linked"] : []));
+  const [revisions] = find(main, "list", /^Revisions$/);
+  if (revisions) {
+    const states = matches(find(revisions, "button"), REVISION);
+    facts.push({
+      name: "revision states",
+      values: states,
+      complete: !find(main, "button", MORE).length,
+    });
+  }
   const elsewhere = find(main, "tab").some(
     ({ name, states }) => name !== "Overview" && states.includes("[selected]"),
   );

@@ -1,81 +1,36 @@
-import { parentOf } from "./names.ts";
-import type { Bare, Step } from "./offers.ts";
+import type { Before } from "./act.ts";
+import { actOf, DOMAINS, type Bare, type Place, type Step } from "./domains.ts";
+import { destinationOf, doneBy } from "./offers.ts";
 import { isChange, thingOf, wordsOf } from "./same.ts";
 
 const MOST_THINGS = 3;
 
-type Spot =
-  | { page: "library" }
-  | { page: "trash" }
-  | { page: "collection"; name: string }
-  | { page: "model"; name: string };
-const library: Spot = { page: "library" };
+type Visit = { step: Step; listOpen: string };
 
-const inside = (collection: string): Spot =>
-  collection ? { page: "collection", name: collection } : library;
-
-function spotOf(step: Step, before: Step[]): Spot | null {
-  switch (step.act) {
-    case "restore":
-    case "purge":
-    case "restore-collection":
-    case "purge-collection":
-      return { page: "trash" };
-    case "delete-collection":
-      return inside(listOpenAfter(before));
-    case "open-model":
-      return inside(homeOf(step.model, [...before, step]));
-    case "create-collection":
-      return inside(parentOf(step.collection));
-    case "rename-collection":
-      return inside(step.collection);
-    case "upload":
-      return inside(step.collection ?? "");
-    case "rename":
-    case "describe":
-    case "tag":
-    case "favorite":
-    case "move":
-    case "delete":
-    case "abandon-edit":
-      return { page: "model", name: step.model };
-    default:
-      return null;
-  }
+function visitsIn(steps: Step[]): Visit[] {
+  let listOpen = "";
+  return steps.map((step) => {
+    const visit = { step, listOpen };
+    const place = destinationOf(step);
+    if (place?.page === "library") listOpen = place.collection ?? "";
+    return visit;
+  });
 }
 
-function listOpenAfter(steps: Step[]): string {
-  const list = steps.findLast(({ act }) => act === "open-library" || act === "open-collection");
-  return list?.act === "open-collection" ? list.collection : "";
+function beforeOf(steps: Step[], at: number): Before {
+  const visits = visitsIn(steps).slice(0, at + 1);
+  return {
+    listOpen: visits[at].listOpen,
+    homeOf: (model) =>
+      visits.findLast(({ step }) => step.act === "open-model" && step.model === model)?.listOpen ??
+      "",
+  };
 }
 
-function homeOf(model: string, before: Step[]): string {
-  const opened = before.findLastIndex((step) => step.act === "open-model" && step.model === model);
-  return listOpenAfter(before.slice(0, Math.max(opened, 0)));
-}
+const wayTo = (place: Place, before: Before): Bare[] =>
+  DOMAINS.flatMap((domain) => domain.wayTo(place, before) ?? []);
 
-function wayTo(spot: Spot, before: Step[]): Bare[] {
-  if (spot.page === "trash") return [{ act: "open-trash" }];
-  if (spot.page === "library") return [{ act: "open-library" }];
-  if (spot.page === "model")
-    return [
-      ...wayTo(inside(homeOf(spot.name, before)), before),
-      { act: "open-model", model: spot.name },
-    ];
-  const names = spot.name.split("/");
-  return [
-    { act: "open-library" },
-    ...names.map((_name, at) => ({
-      act: "open-collection" as const,
-      collection: names.slice(0, at + 1).join("/"),
-    })),
-  ];
-}
-
-function spotAfter(step: Step, spot: Spot | null): Spot | null {
-  if (step.act === "rename") return { page: "model", name: step.to };
-  return step.act === "delete" || step.act === "rename-collection" ? null : spot;
-}
+const pageOf = (place: Place | null) => JSON.stringify(place);
 
 /**
  * Journeys that do only what was done to one thing and then the last step, by the shortest way.
@@ -100,15 +55,18 @@ export function direct(steps: Step[]): Step[][] {
     const chosen = steps
       .map((step, at) => ({ step, at }))
       .filter(({ step, at }) => at === before.length || names(step, group));
-    let spot: Spot | null = library;
+    let open: Place | null = { page: "library", collection: null, filtered: false };
     return chosen.flatMap(({ step, at }): Step[] => {
-      const done = steps.slice(0, at);
-      const needed = spotOf(step, done);
-      const there = !needed || JSON.stringify(needed) === JSON.stringify(spot);
-      const way = there ? [] : wayTo(needed, done);
-      const begun = spot?.page === "library" && way[0]?.act === "open-library";
-      spot = spotAfter(step, needed ?? spot);
-      return [...way.slice(begun ? 1 : 0), step];
+      const done = doneBy(step);
+      const act = actOf(done);
+      const before = beforeOf(steps, at);
+      const needed = "step" in step ? null : (act.where?.(done, before) ?? null);
+      const there = !needed || pageOf(needed) === pageOf(open);
+      const way = there ? [] : wayTo(needed, before);
+      const isAtDoor = open !== null && pageOf(open) === pageOf(way[0] && destinationOf(way[0]));
+      const left = act.does === "change" && !("step" in step) ? act.leaves?.(done) : undefined;
+      open = left === undefined ? (needed ?? open) : left;
+      return [...way.slice(isAtDoor ? 1 : 0), step];
     });
   });
 }

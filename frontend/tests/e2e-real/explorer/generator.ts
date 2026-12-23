@@ -1,5 +1,6 @@
 import type { Journey } from "./journey.ts";
-import type { Offer, Step } from "./offers.ts";
+import type { Step } from "./domains.ts";
+import type { Offer } from "./offers.ts";
 
 /**
  * What a generator gets. It chooses among the offers of a journey and knows nothing else, so

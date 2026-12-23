@@ -3,8 +3,8 @@
  * hears of. Each entry must cover what was observed, and nothing beside it.
  */
 import { describe, expect, it } from "vitest";
+import type { Step } from "../e2e-real/explorer/domains";
 import { covering, knownFindings, type Known } from "../e2e-real/explorer/known";
-import type { Step } from "../e2e-real/explorer/offers";
 import type { Discrepancy } from "../e2e-real/observer/judge";
 
 const coveredBy = (discrepancy: Discrepancy, recent: Step[]) =>
@@ -101,6 +101,10 @@ describe("the page of a deleted collection", () => {
 
   it.each(["tools", "tools/small"])("is known for %s", (deleted) => {
     expect(coveredBy(page(told, deleted), [remove])).toBe("deleted-collection-stays-open");
+  });
+  it("is known without a button to try again", () => {
+    const found = told.replace(" Retry", "");
+    expect(coveredBy(page(found), [remove])).toBe("deleted-collection-stays-open");
   });
   it.each([
     { but: "a page that says nothing", discrepancy: page("still open") },

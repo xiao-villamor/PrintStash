@@ -3,8 +3,8 @@
  * strict and it cannot shorten anything. Too loose and it gives back another defect.
  */
 import { describe, expect, it } from "vitest";
+import type { Bare, Step } from "../e2e-real/explorer/domains";
 import type { Finding } from "../e2e-real/explorer/journey";
-import type { Bare, Step } from "../e2e-real/explorer/offers";
 import { failureOf, failuresOf } from "../e2e-real/explorer/same";
 
 type Seen = { finding: Finding; steps: Step[] };
@@ -35,6 +35,12 @@ const withFile: Step = {
   model: "a",
   collection: null,
   files: [{ name: "a.gcode", sha256: "" }],
+};
+const bothDeleted: Step = {
+  act: "delete-several",
+  models: ["a"],
+  collections: ["t"],
+  from: null,
 };
 const noted = "description at /models/1";
 const missing = (model: string, found: string, step: Step) =>
@@ -180,6 +186,30 @@ describe("failureOf", () => {
       other: page("collection at /models/1", "t", "v", moved("v", "t")),
     },
     {
+      name: "several other Models",
+      one: missing("a", "nowhere", { act: "restore-several", models: ["a", "b"] }),
+      other: missing("d", "nowhere", { act: "restore-several", models: ["c", "d"] }),
+    },
+    {
+      name: "a field of another file",
+      one: field("status of file a.gcode of a", '"known_good"', '""', withFile),
+      other: field("status of file b 2.gcode of b 2", '"known_good"', '""', {
+        ...withFile,
+        model: "b 2",
+        files: [{ name: "b 2.gcode", sha256: "" }],
+      }),
+    },
+    {
+      name: "a field of another collection",
+      one: field("description of collection t", '"x"', '""', create("t")),
+      other: field("description of collection small box", '"x"', '""', create("small box")),
+    },
+    {
+      name: "a page that never settles at another Model",
+      one: seen("page-never-settles", "page at /models/1", "ends", "GET /api/v1/models/1 waits"),
+      other: seen("page-never-settles", "page at /models/9", "ends", "GET /api/v1/models/9 waits"),
+    },
+    {
       name: "a Model that a colleague changed instead of the user",
       one: page("cards at /", "a, b", "b", byColleague(note("a", "x")), reload),
       other: page("cards at /", "a, b", "b", note("a", "x"), reload),
@@ -223,6 +253,36 @@ describe("failureOf", () => {
       name: "another field",
       one: field("description of a", '"new"', '""', note("a", "new")),
       other: field("name of a", '"new"', '""', note("a", "new")),
+    },
+    {
+      name: "a file of a Model that nobody touched",
+      one: field("status of file a.gcode of a", '"known_good"', '""', withFile),
+      other: field("status of file z.gcode of z", '"known_good"', '""', withFile),
+    },
+    {
+      name: "a collection that nobody touched",
+      one: field("description of collection t", '"x"', '""', create("t")),
+      other: field("description of collection u", '"x"', '""', create("t")),
+    },
+    {
+      name: "a selected collection instead of a selected Model",
+      one: page("tree at /", "a, t", "t", bothDeleted),
+      other: page("tree at /", "a, t", "a", bothDeleted),
+    },
+    {
+      name: "another field of a file",
+      one: field("status of file a.gcode of a", '"known_good"', '""', withFile),
+      other: field("notes of file a.gcode of a", '"known_good"', '""', withFile),
+    },
+    {
+      name: "a field of a collection instead of a Model",
+      one: field("tags of collection a", '"x"', '""', create("a")),
+      other: field("tags of a", '"x"', '""', add("a")),
+    },
+    {
+      name: "a page that waits for something else",
+      one: seen("page-never-settles", "page at /models/1", "ends", "GET /api/v1/models/1 waits"),
+      other: seen("page-never-settles", "page at /models/1", "ends", "GET /api/v1/tags waits"),
     },
     {
       name: "a value damaged by another action",

@@ -1,11 +1,17 @@
-import { STARTS, type StartState } from "./colleague.ts";
+import type { StartState } from "./act.ts";
+import { STARTS } from "./colleague.ts";
 import type { Finding, Tally } from "./journey.ts";
 import type { Attempt } from "./scenes.ts";
-import { LOOKS, TRIALS, WEIGHTS, type Step } from "./offers.ts";
+import type { Step } from "./domains.ts";
+import { LOOKS, TRIALS, WEIGHTS } from "./offers.ts";
+
+/** How often a finding was met again, `of` as many times as its journey was done again. */
+export type Shown = { times: number; of: number };
 
 /**
  * A journey that ended in something new, and when it did. It has no steps if that was met while
- * its start was prepared. `besides` says what else went wrong at its end.
+ * its start was prepared. `besides` says what else went wrong at its end, and `shown` how often
+ * it was met again before the run ended.
  */
 export type Discovery = {
   sequence: Step[];
@@ -13,6 +19,7 @@ export type Discovery = {
   discrepancies: Finding[];
   besides: string[];
   ms: number;
+  shown?: Shown;
 };
 
 /** The first attempt at a journey that had no verdict and was played again, and how that ended. */
@@ -89,7 +96,8 @@ function claimOf(run: Run, verdict: Verdict): string {
   if (verdict === "discrepancy") {
     const found = shortestOf(run);
     const isEarly = found && !found.sequence.length;
-    return `found after ${tally.actions} actions${isEarly ? `, while the start ${found.startState} was prepared` : ""}`;
+    const again = found?.shown?.of ? `, shown again ${found.shown.times}/${found.shown.of}` : "";
+    return `found after ${tally.actions} actions${isEarly ? `, while the start ${found.startState} was prepared` : ""}${again}`;
   }
   if (verdict === "nothing found") return `nothing found in ${tally.actions} actions`;
   const why = [
@@ -132,6 +140,7 @@ export function summarize(run: Run) {
     observed: discrepancies.map(({ kind, found }) => `${kind}: ${found}`),
     discrepancies,
     besides: shortest?.besides ?? [],
+    shown: shortest?.shown ?? null,
     msToDiscrepancy: first?.ms ?? null,
     firstLength: first?.sequence.length ?? null,
     ms: Math.round(ms),

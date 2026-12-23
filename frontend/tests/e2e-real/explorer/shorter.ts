@@ -1,8 +1,12 @@
 import { isDeepStrictEqual } from "node:util";
 import type { Journey } from "./journey.ts";
-import { parentOf } from "./names.ts";
-import { doneBy, type Bare, type Offer, type Step } from "./offers.ts";
+import { actOf, type Bare, type Step } from "./domains.ts";
+import { renamedBy, type Offer } from "./offers.ts";
 
+const NAMED = {
+  model: new Set(["model", "models"]),
+  collection: new Set(["collection", "collections", "from", "to"]),
+};
 const TABS = new Set<Step["act"]>(["open-tab", "switch-tab"]);
 
 function adapted(offer: Step, wanted: Step): Step | null {
@@ -19,30 +23,9 @@ function adapted(offer: Step, wanted: Step): Step | null {
 }
 
 function adaptedBare(offer: Bare, wanted: Bare): Bare | null {
-  if (offer.act === "upload" && wanted.act === "upload")
-    return { ...wanted, collection: offer.collection };
-  if (offer.act === "create-collection" && wanted.act === "create-collection") {
-    if (offer.taken !== wanted.taken) return null;
-    if (offer.taken) return { ...wanted, collection: offer.collection };
-    return parentOf(offer.collection) === parentOf(wanted.collection) ? wanted : null;
-  }
-  if (offer.act === "tag" && wanted.act === "tag") {
-    const possible = offer.model === wanted.model && !offer.tags.includes(wanted.tag);
-    return possible ? { ...wanted, tags: offer.tags } : null;
-  }
-  if (offer.act === "move" && wanted.act === "move") {
-    const possible = offer.model === wanted.model && offer.to === wanted.to;
-    return possible ? { ...wanted, from: offer.from } : null;
-  }
-  if (
-    (offer.act === "rename" && wanted.act === "rename") ||
-    (offer.act === "describe" && wanted.act === "describe")
-  )
-    return offer.model === wanted.model ? wanted : null;
-  if (offer.act === "rename-collection" && wanted.act === "rename-collection")
-    return offer.collection === wanted.collection ? wanted : null;
-  if (wanted.act === "search" || wanted.act === "find")
-    return wanted.act === offer.act ? wanted : null;
+  if (offer.act !== wanted.act) return null;
+  const { fit } = actOf(wanted);
+  if (fit) return fit(offer, wanted);
   return isDeepStrictEqual(offer, wanted) ? wanted : null;
 }
 
@@ -76,9 +59,13 @@ export async function walk(
 }
 
 function called(steps: Step[], keys: Set<string>, name: (text: string) => string): Step[] {
-  return JSON.parse(JSON.stringify(steps), (key, value) =>
-    keys.has(key) && String(value) === value ? name(value) : value,
-  );
+  let list = "";
+  const renamed = JSON.stringify(steps, (key, value) => {
+    const isEntry = /^\d+$/.test(key);
+    if (!isEntry) list = key;
+    return keys.has(isEntry ? list : key) && String(value) === value ? name(value) : value;
+  });
+  return JSON.parse(renamed);
 }
 
 /**
@@ -88,20 +75,15 @@ function called(steps: Step[], keys: Set<string>, name: (text: string) => string
  */
 export function without(steps: Step[], from: number, to = from + 1): Step[] {
   let after = steps.slice(to);
-  for (const removed of steps.slice(from, to).toReversed().map(doneBy)) {
-    if (removed.act === "rename")
-      after = called(after, new Set(["model"]), (text) =>
-        text === removed.to ? removed.model : text,
-      );
-    if (removed.act === "rename-collection") {
-      const parent = parentOf(removed.collection);
-      const target = parent ? `${parent}/${removed.to}` : removed.to;
-      after = called(after, new Set(["collection", "from", "to"]), (text) =>
-        text === target || text.startsWith(`${target}/`)
-          ? removed.collection + text.slice(target.length)
-          : text,
-      );
-    }
+  for (const removed of steps.slice(from, to).toReversed()) {
+    const renamed = renamedBy(removed);
+    if (!renamed) continue;
+    const { what, from: old, to: now } = renamed;
+    after = called(after, NAMED[what], (text) => {
+      if (text === now) return old;
+      const isInside = what === "collection" && text.startsWith(`${now}/`);
+      return isInside ? old + text.slice(now.length) : text;
+    });
   }
   return [...steps.slice(0, from), ...after];
 }
@@ -112,9 +94,11 @@ export function simplified(steps: Step[]): Step[][] {
   const eased = steps.flatMap((step, at): Step[][] => {
     const { trouble, ...bare } = step;
     const easier: Step[] = trouble ? [bare] : [];
-    if (step.act === "upload" && step.files.length > 1)
-      for (const file of step.files)
-        easier.push({ ...step, files: step.files.filter((other) => other !== file) });
+    if (!("step" in step)) {
+      const act = actOf(step);
+      const less = act.does === "change" ? (act.simpler?.(step) ?? []) : [];
+      easier.push(...less.map((one) => (trouble ? { ...one, trouble } : one)));
+    }
     return easier.map((one) => steps.with(at, one));
   });
   return [...(oneTab.length < steps.length ? [oneTab] : []), ...eased];
