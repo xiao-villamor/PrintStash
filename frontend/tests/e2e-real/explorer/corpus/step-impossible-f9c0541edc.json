@@ -1,0 +1,62 @@
+{
+  "id": "step-impossible-f9c0541edc",
+  "status": "open",
+  "class": "product",
+  "priority": "medium",
+  "note": "When a tag was added to a collection, the empty field for the next one closes at the first press elsewhere and takes its hint away. The list moves by 41 px between press and release, so that click does nothing (collection-header-tags.tsx, onBlur). Here it was the click on Add a description.",
+  "failure": "step-impossible | describe-collection at the Library | spares, locator.fill: Timeout #ms exceeded. getByRole('dialog', { name: 'Description' }).getByRole('textbox'), it is not there",
+  "commit": "75d7c931ad40c109669d70f75ad428304166de34",
+  "changed": true,
+  "seed": 11,
+  "generator": {
+    "name": "seeded",
+    "version": "1"
+  },
+  "startState": "stocked",
+  "sequence": [
+    {
+      "act": "open-collection",
+      "collection": "spares"
+    },
+    {
+      "act": "tag-collection",
+      "collection": "spares",
+      "tags": [],
+      "tag": "petg",
+      "on": true
+    },
+    {
+      "act": "describe-collection",
+      "collection": "spares",
+      "text": "Shelf of step 3",
+      "trouble": "answer-lost"
+    }
+  ],
+  "minimal": [
+    {
+      "act": "open-collection",
+      "collection": "spares"
+    },
+    {
+      "act": "tag-collection",
+      "collection": "spares",
+      "tags": [],
+      "tag": "petg",
+      "on": true
+    },
+    {
+      "act": "describe-collection",
+      "collection": "spares",
+      "text": "Shelf of step 3",
+      "trouble": "answer-lost"
+    }
+  ],
+  "discrepancies": [
+    {
+      "kind": "step-impossible",
+      "subject": "describe-collection at /?type=[hidden]&sort=[hidden]&c=[hidden]&cid=[hidden]",
+      "expected": "the step can be done",
+      "found": "locator.fill: Timeout 15000ms exceeded. Call log: - waiting for getByRole('dialog', { name: 'Description' }).getByRole('textbox') "
+    }
+  ]
+}
