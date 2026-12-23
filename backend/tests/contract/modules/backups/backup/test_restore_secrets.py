@@ -1,4 +1,4 @@
-"""Where credentials go after a restore that could not read the ones in its archive.
+"""Where credentials go after a restore whose archive does not bring them all.
 
 The archive names hosts. The environment, and Amazon's default lookup, hold secrets
 that belong to other hosts. A local host stands for the one an archive names and records
@@ -10,14 +10,17 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Generator
 from contextlib import suppress
+from dataclasses import dataclass
 from enum import StrEnum
 
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import text
+from sqlmodel import select
 
 from app.core.config import _overlay, settings
+from app.db.models import SystemConfig
 from app.modules.administration import runtime_config
 from app.modules.backups.backup import creation, restore, targets
 from app.modules.identity import oidc
@@ -28,12 +31,19 @@ from tests.integration._backup_harness import BackupEnv, backup_admin_headers
 from tests.integration._lost_key import lose_the_installation
 
 
-def _restore_elsewhere(env: BackupEnv, monkeypatch: pytest.MonkeyPatch) -> list[str]:
-    """Restore on a new installation, and say which kinds of credential it lost."""
-    backup = creation.create_backup()
-    lose_the_installation(env, monkeypatch)
-    result = restore.restore_backup(backup.id)
+def _restore(backup_id: str) -> list[str]:
+    """Restore, and say which kinds of credential have to be entered again."""
+    result = restore.restore_backup(backup_id)
     return [entry["kind"] for entry in result["lost_credentials"]]
+
+
+def _restore_elsewhere(
+    env: BackupEnv, monkeypatch: pytest.MonkeyPatch, *, key_kept: bool = False
+) -> list[str]:
+    """Restore the current server on a new installation."""
+    backup = creation.create_backup()
+    lose_the_installation(env, monkeypatch, key_kept=key_kept)
+    return _restore(backup.id)
 
 
 class Service(StrEnum):
@@ -55,7 +65,43 @@ SENT = {
     Service.STORAGE: "Credential=env-access/",
     Service.BACKUP: "Credential=env-access/",
 }
+OWN = {
+    Service.SIGN_IN: "client_secret={}",
+    Service.STORAGE: "Credential={}/",
+    Service.BACKUP: "Credential={}/",
+}
 SERVICES = pytest.mark.parametrize("service", list(Service))
+
+
+@dataclass(frozen=True)
+class Archive:
+    """What an archive that names a host holds, and whether its key is here."""
+
+    secret: bool
+    signing_secret: bool = True
+    key_kept: bool = False
+
+    def fill(self, env: BackupEnv, service: Service, url: str) -> None:
+        stored: dict[str, object] = {}
+        if self.secret:
+            stored |= dict.fromkeys(ENVIRONMENT[service], "archived")
+        if self.signing_secret:
+            stored["jwt_secret"] = "signing"
+        with env.new_session() as session:
+            build_system_config(session, **_target(service, url), **stored)
+
+
+INCOMPLETE = pytest.mark.parametrize(
+    "archive",
+    [
+        pytest.param(Archive(secret=True), id="lost"),
+        pytest.param(Archive(secret=False), id="never_stored"),
+        pytest.param(
+            Archive(secret=False, signing_secret=False), id="nothing_encrypted"
+        ),
+        pytest.param(Archive(secret=False, key_kept=True), id="right_key"),
+    ],
+)
 
 
 def _target(service: Service, url: str) -> dict[str, object]:
@@ -82,6 +128,15 @@ def _target(service: Service, url: str) -> dict[str, object]:
                 "backup_s3_endpoint_url": url,
                 "backup_s3_region": "eu-west-1",
             }
+
+
+def _address(service: Service, url: str) -> dict[str, object]:
+    """The part of a target that an administrator can also set in the environment."""
+    return {
+        name: value
+        for name, value in _target(service, url).items()
+        if name not in {"storage_backend", "s3_root"}
+    }
 
 
 def _set_environment(
@@ -121,52 +176,72 @@ def host(monkeypatch: pytest.MonkeyPatch) -> Generator[RecordingHost]:
 
 
 class TestEnvironmentCredentials:
-    """A secret from the environment only goes where this server already sent it."""
+    """A secret from the environment only goes where this server already sent it.
+
+    Every archive names a host, and none brings all that the host asks for.
+    """
 
     @SERVICES
-    @pytest.mark.parametrize("stored", [True, False], ids=["lost", "never_stored"])
+    @INCOMPLETE
     def test_never_reach_a_host_only_the_archive_names(
         self,
         backup_env: BackupEnv,
         monkeypatch: pytest.MonkeyPatch,
         host: RecordingHost,
         service: Service,
-        stored: bool,
+        archive: Archive,
     ) -> None:
-        secrets = dict.fromkeys(ENVIRONMENT[service], "archived") if stored else {}
-        with backup_env.new_session() as session:
-            build_system_config(
-                session, jwt_secret="signing", **_target(service, host.url), **secrets
-            )
+        archive.fill(backup_env, service, host.url)
         _set_environment(monkeypatch, ENVIRONMENT[service])
 
-        lost = _restore_elsewhere(backup_env, monkeypatch)
+        lost = _restore_elsewhere(backup_env, monkeypatch, key_kept=archive.key_kept)
         _use(backup_env, service)
 
         assert host.requests == []
         assert lost == [service]
 
     @pytest.mark.parametrize("service", [Service.STORAGE, Service.BACKUP])
-    @pytest.mark.parametrize("stored", [True, False], ids=["lost", "never_stored"])
+    @INCOMPLETE
     def test_never_become_the_default_ones_of_amazon(
         self,
         backup_env: BackupEnv,
         monkeypatch: pytest.MonkeyPatch,
         host: RecordingHost,
         service: Service,
-        stored: bool,
+        archive: Archive,
     ) -> None:
-        secrets = dict.fromkeys(ENVIRONMENT[service], "archived") if stored else {}
-        with backup_env.new_session() as session:
-            build_system_config(
-                session, jwt_secret="signing", **_target(service, host.url), **secrets
-            )
+        archive.fill(backup_env, service, host.url)
 
-        lost = _restore_elsewhere(backup_env, monkeypatch)
+        lost = _restore_elsewhere(backup_env, monkeypatch, key_kept=archive.key_kept)
         _use(backup_env, service)
 
         assert host.requests == []
         assert lost == [service]
+
+    @pytest.mark.parametrize("service", [Service.STORAGE, Service.BACKUP])
+    @pytest.mark.parametrize(
+        "restored_before", [False, True], ids=["first_restore", "restored_again"]
+    )
+    def test_of_an_amazon_role_reach_the_host_the_environment_names(
+        self,
+        backup_env: BackupEnv,
+        monkeypatch: pytest.MonkeyPatch,
+        host: RecordingHost,
+        service: Service,
+        restored_before: bool,
+    ) -> None:
+        Archive(secret=False).fill(backup_env, service, host.url)
+        backup = creation.create_backup()
+        lose_the_installation(backup_env, monkeypatch)
+        if restored_before:
+            assert _restore(backup.id) == [service]
+        _set_environment(monkeypatch, _address(service, host.url))
+
+        lost = _restore(backup.id)
+        _use(backup_env, service)
+
+        assert host.received("Credential=ambient-access/")
+        assert lost == []
 
     @pytest.mark.parametrize("service", [Service.STORAGE, Service.BACKUP])
     def test_never_complete_half_of_an_archived_pair(
@@ -193,6 +268,24 @@ class TestEnvironmentCredentials:
         assert host.requests == []
         assert lost == [service]
 
+    @pytest.mark.parametrize("service", [Service.STORAGE, Service.BACKUP])
+    def test_never_reach_an_endpoint_archived_without_its_bucket(
+        self,
+        backup_env: BackupEnv,
+        monkeypatch: pytest.MonkeyPatch,
+        host: RecordingHost,
+        service: Service,
+    ) -> None:
+        Archive(secret=False).fill(backup_env, service, host.url)
+        bucket = f"{'backup_' * (service is Service.BACKUP)}s3_bucket"
+        self._save(backup_env, {bucket: None})
+        assert _restore_elsewhere(backup_env, monkeypatch) == []
+
+        _set_environment(monkeypatch, {bucket: "vault"} | ENVIRONMENT[service])
+        _use(backup_env, service)
+
+        assert host.requests == []
+
     @SERVICES
     def test_do_not_trust_a_host_because_it_was_restored_before(
         self,
@@ -213,6 +306,117 @@ class TestEnvironmentCredentials:
         _use(backup_env, service)
 
         assert host.requests == []
+
+    @SERVICES
+    def test_do_not_join_a_pair_an_earlier_archive_brought(
+        self,
+        backup_env: BackupEnv,
+        monkeypatch: pytest.MonkeyPatch,
+        host: RecordingHost,
+        service: Service,
+    ) -> None:
+        Archive(secret=False).fill(backup_env, service, host.url)
+        without_secret = creation.create_backup()
+        self._save(backup_env, dict.fromkeys(ENVIRONMENT[service], "archived"))
+        complete = creation.create_backup()
+        lose_the_installation(backup_env, monkeypatch, key_kept=True)
+        _set_environment(monkeypatch, ENVIRONMENT[service])
+        assert _restore(complete.id) == []
+
+        lost = _restore(without_secret.id)
+        _use(backup_env, service)
+
+        assert not host.received(SENT[service])
+        assert host.received(OWN[service].format("archived"))
+        assert lost == []
+
+    @SERVICES
+    @pytest.mark.parametrize("stored", [True, False], ids=["lost", "never_stored"])
+    def test_do_not_replace_the_one_this_server_saved_for_the_host(
+        self,
+        backup_env: BackupEnv,
+        monkeypatch: pytest.MonkeyPatch,
+        host: RecordingHost,
+        service: Service,
+        stored: bool,
+    ) -> None:
+        Archive(secret=stored).fill(backup_env, service, host.url)
+        backup = creation.create_backup()
+        if stored:
+            self._save(backup_env, dict.fromkeys(["jwt_secret", *ENVIRONMENT[service]]))
+            monkeypatch.setitem(_overlay, "secrets_key", "another-key")
+        self._save(backup_env, dict.fromkeys(ENVIRONMENT[service], "saved-here"))
+        _set_environment(monkeypatch, ENVIRONMENT[service])
+
+        lost = _restore(backup.id)
+        _use(backup_env, service)
+
+        assert not host.received(SENT[service])
+        assert host.received(OWN[service].format("saved-here"))
+        assert lost == []
+
+    @SERVICES
+    def test_do_not_replace_an_unreadable_one_this_server_saved(
+        self,
+        backup_env: BackupEnv,
+        monkeypatch: pytest.MonkeyPatch,
+        host: RecordingHost,
+        service: Service,
+    ) -> None:
+        Archive(secret=True).fill(backup_env, service, host.url)
+        backup = creation.create_backup()
+        monkeypatch.setitem(_overlay, "secrets_key", "another-key")
+        _set_environment(monkeypatch, ENVIRONMENT[service])
+
+        lost = _restore(backup.id)
+        _use(backup_env, service)
+
+        assert host.requests == []
+        assert lost == [service]
+
+    @SERVICES
+    @pytest.mark.parametrize("key_kept", [True, False], ids=["same_key", "another_key"])
+    def test_stay_withheld_in_a_backup_taken_after_the_restore(
+        self,
+        backup_env: BackupEnv,
+        monkeypatch: pytest.MonkeyPatch,
+        host: RecordingHost,
+        service: Service,
+        key_kept: bool,
+    ) -> None:
+        Archive(secret=True).fill(backup_env, service, host.url)
+        _set_environment(monkeypatch, ENVIRONMENT[service])
+        assert _restore_elsewhere(backup_env, monkeypatch) == [service]
+
+        lost = _restore_elsewhere(backup_env, monkeypatch, key_kept=key_kept)
+        _use(backup_env, service)
+
+        assert host.requests == []
+        assert lost == [service]
+
+    def test_leave_a_sign_in_that_never_had_a_secret_connected(
+        self,
+        backup_env: BackupEnv,
+        monkeypatch: pytest.MonkeyPatch,
+        host: RecordingHost,
+    ) -> None:
+        Archive(secret=False).fill(backup_env, Service.SIGN_IN, host.url)
+
+        lost = _restore_elsewhere(backup_env, monkeypatch)
+        _use(backup_env, Service.SIGN_IN)
+
+        assert host.received("code_verifier=v")
+        assert not host.received("client_secret")
+        assert lost == []
+
+    @staticmethod
+    def _save(env: BackupEnv, values: dict[str, str | None]) -> None:
+        with env.new_session() as session:
+            config = session.exec(select(SystemConfig)).one()
+            for name, value in values.items():
+                setattr(config, name, value)
+            session.add(config)
+            session.commit()
 
     @SERVICES
     @pytest.mark.parametrize("key_kept", [True, False], ids=["same_key", "another_key"])
@@ -254,12 +458,9 @@ class TestEnvironmentCredentials:
             build_system_config(session, **_target(service, host.url), **secrets)
         assert _restore_elsewhere(backup_env, monkeypatch) == [service]
 
-        named = {
-            name: value
-            for name, value in _target(service, host.url).items()
-            if name not in {"storage_backend", "s3_root"}
-        }
-        _set_environment(monkeypatch, named | ENVIRONMENT[service])
+        _set_environment(
+            monkeypatch, _address(service, host.url) | ENVIRONMENT[service]
+        )
         _use(backup_env, service)
 
         assert host.received(SENT[service])

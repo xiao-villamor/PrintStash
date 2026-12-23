@@ -1,9 +1,9 @@
 """Keep the environment's secrets away from hosts that only a restored backup names.
 
 An empty setting falls back to the environment, so a restored host could receive a
-secret that belongs to another one. After a restore that lost credentials, a secret
-column holds ``WITHHELD`` instead of nothing: the environment is not asked for it, and
-the service has no host, so no client is built. The reasoning is in
+secret that belongs to another one. A restore that brings a host without its secret
+leaves ``WITHHELD`` in the column instead of nothing: the environment is not asked for
+it, and the service has no host, so no client is built. The reasoning is in
 docs/adr/0008-restored-secrets.md.
 
 Entering a secret replaces the mark. Clearing the setting removes it, which is how an
@@ -41,16 +41,19 @@ SERVICES = (SIGN_IN, VAULT_S3, BACKUP_S3)
 Target = tuple[str, ...]
 
 
-def environment_target(service: Service) -> Target | None:
-    """Where the environment alone puts the service."""
-    return _target(service, None)
+def target_of(service: Service, config: SystemConfig | None) -> Target | None:
+    """The bucket and endpoint, or the issuer. ``None`` if the first is not set.
 
-
-def configured_target(service: Service, config: SystemConfig | None) -> Target | None:
-    """Where a server puts the service, unless a restore put it there unconfirmed."""
-    if config is not None and _marked(service, config):
-        return None
-    return _target(service, config)
+    Without a configuration, where the environment alone puts the service.
+    """
+    values = tuple(
+        str(
+            (config is not None and getattr(config, name))
+            or getattr(settings.frozen, name)
+        ).rstrip("/")
+        for name in service.target
+    )
+    return values if values[0] else None
 
 
 def environment_holds(service: Service) -> bool:
@@ -59,9 +62,9 @@ def environment_holds(service: Service) -> bool:
 
 def applies(service: Service, config: SystemConfig) -> bool:
     """Whether the service must stay disconnected until its secret is entered."""
-    return _marked(service, config) and not (
+    return is_marked(service, config) and not (
         environment_holds(service)
-        and _target(service, config) == environment_target(service)
+        and target_of(service, config) == target_of(service, None)
     )
 
 
@@ -96,19 +99,8 @@ def vault_is_s3(config: SystemConfig) -> bool:
     return (config.storage_backend or settings.frozen.storage_backend) == "s3"
 
 
-def _marked(service: Service, config: SystemConfig) -> bool:
+def is_marked(service: Service, config: SystemConfig) -> bool:
+    """Whether a restore put the service at its host and nobody confirmed it."""
     if service is VAULT_S3 and config.storage_provider:
         return False
     return any(getattr(config, name) == WITHHELD for name in service.secrets)
-
-
-def _target(service: Service, config: SystemConfig | None) -> Target | None:
-    """The bucket and endpoint, or the issuer. ``None`` if the first is not set."""
-    values = tuple(
-        str(
-            (config is not None and getattr(config, name))
-            or getattr(settings.frozen, name)
-        ).rstrip("/")
-        for name in service.target
-    )
-    return values if values[0] else None

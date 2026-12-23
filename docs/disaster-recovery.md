@@ -292,17 +292,17 @@ original content to `db/.printstash-secrets-key` in the data folder, or set
 Without it, or on a server that has a different key, the restore still brings
 back your Models, history, accounts, settings and the files the archive holds.
 PrintStash makes a new signing secret for itself and removes every credential it
-cannot read. When the restore ends, a dialog lists what to enter again. The same list is in the audit
-log, under `restore.credentials_lost`, and in `lost_credentials` in the answer of
-the restore API.
+cannot read. When the restore ends, a dialog lists what to enter again. The same
+list is in the audit log, under `restore.credentials_lost`, and in
+`lost_credentials` in the answer of the restore API.
 
 | What | After the restore |
 | --- | --- |
 | Printers, Spoolman | The secret is empty. Enter it again. |
 | Single sign-on | If it is in the list, off until you enter the client secret again. |
-| S3 backup settings from earlier releases | If they are in the list, not used until their credentials are set again. You can add the bucket as a remote storage connection instead. |
+| S3 backup settings from earlier releases | If they are in the list, not used until their credentials are set again, which only the API does. You can add the bucket as a remote storage connection instead. |
 | Remote storage connections | The connection stays, without its credentials. Enter them again. The endpoint, bucket and folder cannot change while something uses them. Google Drive accepts the credentials of any account, and PrintStash cannot check which one it was: use the same one. |
-| SFTP connections that sign in with a mounted key file | Not listed. Mount the same file. If the key has a passphrase, enter it again. |
+| SFTP storage and connections that sign in with a mounted key file | Not listed. Mount the same file. If the key has a passphrase, enter it again. |
 | Notification channels | Turned off, without an address. Enter it again and turn the channel on. |
 | Cameras with their own address | Removed. Add them again. Built-in chamber cameras stay. |
 | Energy meters | The connection and its history stay. Enter the address and the token again. |
@@ -316,27 +316,43 @@ with that same storage before you restore. PrintStash then keeps the credentials
 the new installation is using. If the backup names a different endpoint, bucket,
 folder or account, the restore does not send those credentials there: the storage
 stays disconnected, nothing in it is changed or deleted, and the list includes
-**Storage for your files**. Enter its credentials in **Settings → Storage** and
-restart to reach the files again.
+**Storage for your files**. Enter its credentials in **Settings → Storage**, with
+the endpoint, bucket, folder and addressing it had, and restart to reach the files
+again. PrintStash refuses other values while the Library has files.
 
-**If you keep secrets in environment variables**, a restore that could not read
-every credential does not send them to an address that only the backup names. This
-covers `VAULT_OIDC_CLIENT_SECRET`, `VAULT_S3_*` and `VAULT_BACKUP_S3_*`. They are
-used again for the address this server had before the restore, or the one its own
-environment sets. Otherwise the service stays disconnected and is in the list,
-even if its secret was never saved in PrintStash. To connect it, check the address
-and enter the secret in PrintStash, or set the address in the environment too:
+**If you keep secrets in environment variables**, a restore does not send them to an
+address that only the backup names, whether or not this server has the key of the
+backup. This covers `VAULT_OIDC_CLIENT_SECRET`, `VAULT_S3_*` and `VAULT_BACKUP_S3_*`.
+When the backup names an address and does not bring a usable secret for it:
 
-| Service | Variables that name its address |
-| --- | --- |
-| Single sign-on | `VAULT_OIDC_ISSUER_URL` |
-| S3 storage from earlier releases | `VAULT_S3_BUCKET`, `VAULT_S3_ENDPOINT_URL` |
-| S3 backups from earlier releases | `VAULT_BACKUP_S3_BUCKET`, `VAULT_BACKUP_S3_ENDPOINT_URL` |
+- If this server already used that address, it goes on with what it used there: the
+  secret saved in PrintStash, or the one in the environment if none was saved. A
+  server that restores its own backup asks for nothing.
+- If the environment names that address, its secret is used.
+- Otherwise the service stays disconnected and is in the list, even if its secret
+  was never saved in PrintStash. Expect this once when you move to a new server with
+  the address in Settings and the secret in the environment.
 
-A disconnected S3 service does not try the default Amazon credentials of the
-machine either.
+To connect a listed service, check the address and enter the secret in PrintStash. Or
+set both the address and the secret in the environment, and restart:
 
-This applies only to a restore. If the key goes missing in any other way,
+| Service | Address | Secret |
+| --- | --- | --- |
+| Single sign-on | `VAULT_OIDC_ISSUER_URL` | `VAULT_OIDC_CLIENT_SECRET` |
+| S3 storage from earlier releases | `VAULT_S3_BUCKET`, `VAULT_S3_ENDPOINT_URL` | `VAULT_S3_ACCESS_KEY`, `VAULT_S3_SECRET_KEY` |
+| S3 backups from earlier releases | `VAULT_BACKUP_S3_BUCKET`, `VAULT_BACKUP_S3_ENDPOINT_URL` | `VAULT_BACKUP_S3_ACCESS_KEY`, `VAULT_BACKUP_S3_SECRET_KEY` |
+
+The address alone does not connect a listed service. A disconnected S3 service does
+not try the default Amazon credentials of the machine, such as an Amazon role. If
+your server signs in to S3 with a role and the backup holds no keys, set the address
+in the environment before you restore. If you already restored, set it, restart and
+restore the same backup again.
+
+Single sign-on that works without a client secret stays connected if the environment
+has no secret for it either. Check its issuer before you add
+`VAULT_OIDC_CLIENT_SECRET` to a restored server.
+
+All of this applies only to a restore. If the key goes missing in any other way,
 PrintStash does not start and asks for it, because the credentials can still be
 recovered by putting the key back.
 

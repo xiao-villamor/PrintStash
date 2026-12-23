@@ -274,6 +274,31 @@ class TestLostKey:
 
         assert lose_the_key().lost == lost
 
+    def test_does_not_name_backup_storage_without_a_bucket(
+        self, backup_env: BackupEnv, lose_the_key: Lose
+    ) -> None:
+        with backup_env.new_session() as session:
+            build_system_config(
+                session,
+                backup_s3_access_key="leftover",
+                backup_s3_secret_key="leftover",
+            )
+
+        assert lose_the_key().lost == []
+
+    def test_names_storage_that_an_earlier_restore_left_without_credentials(
+        self,
+        backup_env: BackupEnv,
+        lose_the_key: Lose,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        _configured_s3(backup_env)
+        backup = creation.create_backup()
+        lose_the_installation(backup_env, monkeypatch)
+        restore.restore_backup(backup.id)
+
+        assert lose_the_key().lost == [{"kind": "storage", "name": "vault"}]
+
     def test_restores_an_older_archive(
         self, backup_env: BackupEnv, monkeypatch: pytest.MonkeyPatch
     ) -> None:

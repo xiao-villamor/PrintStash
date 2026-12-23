@@ -83,8 +83,10 @@ CONFIGURED = [
 ] + ["storage_backend"]
 
 
-def lose_the_installation(env: BackupEnv, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Continue as a new installation: another key, and nothing configured yet."""
+def lose_the_installation(
+    env: BackupEnv, monkeypatch: pytest.MonkeyPatch, *, key_kept: bool = False
+) -> None:
+    """Continue as a new installation: nothing configured, and usually another key."""
     with env.new_session() as session:
         connection = session.connection()
         connection.execute(text("PRAGMA defer_foreign_keys = ON"))
@@ -94,4 +96,6 @@ def lose_the_installation(env: BackupEnv, monkeypatch: pytest.MonkeyPatch) -> No
         forgotten = ", ".join(f"{column} = NULL" for column in CONFIGURED)
         connection.execute(text(f"UPDATE system_config SET {forgotten}"))
         session.commit()
+    if key_kept:
+        return
     monkeypatch.setitem(_overlay, "secrets_key", Fernet.generate_key().decode())

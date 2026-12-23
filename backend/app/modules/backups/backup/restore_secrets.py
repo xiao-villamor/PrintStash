@@ -265,17 +265,15 @@ def _rules() -> tuple[_Rule, ...]:
 def forget_unreadable_secrets(database_path: Path) -> None:
     """Leave the snapshot without a value this server cannot read, and audit which."""
     actor_id, ip = audit.current_audit_context()
-    live_config = _live_hosts()
+    live = _live_services()
     engine = create_engine(
         URL.create("sqlite", database=str(database_path)), hide_parameters=True
     )
     try:
         with Session(engine) as session:
-            hosted = _forget_hosted(session)
-            forgotten = [_forget(session, rule) for rule in _rules()]
-            unreadable = bool(hosted) or any(found for found, _ in forgotten)
-            lost = _settle_hosted(session, hosted, live_config, unreadable=unreadable)
-            lost += [credential for _, named in forgotten for credential in named]
+            unreadable = _forget_hosted(session)
+            entered = [lost for rule in _rules() for lost in _forget(session, rule)]
+            lost = _settle_hosted(session, unreadable, live) + entered
             audit.record(
                 session,
                 action=_ACTION,
@@ -309,23 +307,56 @@ def reported_losses() -> list[LostCredential]:
     ]
 
 
-def _live_hosts() -> SystemConfig:
-    """Where this server puts each service, read without asking for a readable secret.
+@dataclass(frozen=True)
+class _InUse:
+    """Where this server had a service, and the secrets it had saved for it there."""
 
-    A live value nobody can read must not stop the restore that replaces it.
+    target: withheld.Target
+    secrets: Mapping[str, str | None]
+
+
+def _live_services() -> Mapping[withheld.Service, _InUse]:
+    """The services an administrator of this server connected.
+
+    A host that an earlier restore left unconfirmed is not one. Neither is one whose
+    secret nobody can read, and that must not stop the restore that replaces it.
     """
-    names = sorted({"storage_provider"}.union(*(service.fields for service in _HOSTED)))
+    names = sorted(
+        {"storage_provider", "storage_backend"}.union(
+            *(service.fields for service in _HOSTED)
+        )
+    )
     with get_session_factory().scoped_session() as session:
         row = session.execute(
             select(
                 *(type_coerce(col(getattr(SystemConfig, name)), Text) for name in names)
             )
         ).first()
+    if row is None:
+        return {}
+    stored: dict[str, str | None] = dict(zip(names, row, strict=True))
     config = SystemConfig()
-    for name, value in zip(names, row or (), strict=row is not None):
+    for name, value in stored.items():
         readable = secrets.is_readable(value)
         setattr(config, name, secrets.decrypt_secret(value) if readable else value)
-    return config
+    live = {}
+    for service in _HOSTED:
+        target = withheld.target_of(service, config)
+        if (
+            target is None
+            or withheld.is_marked(service, config)
+            or not all(secrets.is_readable(stored[name]) for name in service.secrets)
+            or (service is withheld.VAULT_S3 and not _is_untyped_s3(config))
+        ):
+            continue
+        live[service] = _InUse(
+            target, {name: getattr(config, name) for name in service.secrets}
+        )
+    return live
+
+
+def _is_untyped_s3(config: SystemConfig) -> bool:
+    return not config.storage_provider and withheld.vault_is_s3(config)
 
 
 def _forget_hosted(session: Session) -> frozenset[tuple[str, ...]]:
@@ -340,63 +371,86 @@ def _forget_hosted(session: Session) -> frozenset[tuple[str, ...]]:
 
 def _settle_hosted(
     session: Session,
-    lost: frozenset[tuple[str, ...]],
-    live_config: SystemConfig,
-    *,
-    unreadable: bool,
+    unreadable: frozenset[tuple[str, ...]],
+    live: Mapping[withheld.Service, _InUse],
 ) -> list[LostCredential]:
     """Decide what each service may sign in with, and name those left without.
 
     Reads the whole configuration, so the rest of it has to be readable by now.
     """
     config = session.exec(select(SystemConfig)).first()
-    if config is None or not unreadable:
+    if config is None:
         return []
     named = []
     if config.storage_provider:
-        if (
-            _TYPED_STORAGE in lost
-            and not _adopt_storage_in_use(session, config)
-            and runtime_config.lacks_storage_credentials(config)
-        ):
+        if _typed_storage_is_lost(session, config, unreadable):
             named.append(withheld.VAULT_S3)
-    elif _withholds(withheld.VAULT_S3, config, live_config, lost) and not (
-        withheld.VAULT_S3.secrets in lost and _adopt_storage_in_use(session, config)
-    ):
-        _withhold(session, withheld.VAULT_S3)
+    elif _withholds(session, withheld.VAULT_S3, config, unreadable, live):
         if withheld.vault_is_s3(config):
             named.append(withheld.VAULT_S3)
     for service in (withheld.SIGN_IN, withheld.BACKUP_S3):
-        if _withholds(service, config, live_config, lost):
-            _withhold(session, service)
+        if _withholds(session, service, config, unreadable, live):
             named.append(service)
     return [_HOSTED[service](config) for service in named]
 
 
+def _typed_storage_is_lost(
+    session: Session, config: SystemConfig, unreadable: frozenset[tuple[str, ...]]
+) -> bool:
+    """Whether the Vault stays without credentials, lost now or in an earlier restore."""
+    if config.storage_provider_secret_json not in (None, "", "{}"):
+        return False
+    lacking = runtime_config.lacks_storage_credentials(config)
+    if not lacking and _TYPED_STORAGE not in unreadable:
+        return False
+    return not _adopt_storage_in_use(session, config) and lacking
+
+
 def _withholds(
+    session: Session,
     service: withheld.Service,
     config: SystemConfig,
-    live_config: SystemConfig,
-    lost: frozenset[tuple[str, ...]],
+    unreadable: frozenset[tuple[str, ...]],
+    live: Mapping[withheld.Service, _InUse],
 ) -> bool:
-    """Whether the environment's secret must not go where this archive puts a service."""
-    target = withheld.configured_target(service, config)
-    trusted = target is not None and target in (
-        withheld.environment_target(service),
-        withheld.configured_target(service, live_config),
-    )
-    if service.secrets in lost:
-        return not (trusted and withheld.environment_holds(service))
-    complete = all(getattr(config, name) for name in service.secrets)
-    if target is None or trusted or complete:
+    """Settle a service the archive brings without its own secrets.
+
+    At the host where this server had it, it keeps what this server used. At the host
+    the environment names, it uses the environment. Anywhere else, and where the secret
+    it had cannot be replaced, it is withheld. Storage without a bucket is not in use,
+    but a lost sign-in secret counts even if the issuer was in another environment.
+    """
+    archived = [getattr(config, name) for name in service.secrets]
+    if all(archived):
         return False
-    return service is not withheld.SIGN_IN or withheld.environment_holds(service)
-
-
-def _withhold(session: Session, service: withheld.Service) -> None:
-    session.execute(
-        update(SystemConfig).values(dict.fromkeys(service.secrets, withheld.WITHHELD))
+    had_secret = service.secrets in unreadable or any(
+        value is not None for value in archived
     )
+    target = withheld.target_of(service, config)
+    from_environment = withheld.environment_holds(service)
+    names_host = any(getattr(config, name) for name in service.target)
+    configured = target is not None or service is withheld.SIGN_IN
+    in_use = live.get(service)
+    if in_use is not None and in_use.target == target:
+        if any(in_use.secrets.values()) or from_environment or not had_secret:
+            _keep(session, in_use.secrets)
+            return False
+    elif target == withheld.target_of(service, None) and (
+        target is not None or not names_host
+    ):
+        if not configured or from_environment or not had_secret:
+            _keep(session, dict.fromkeys(service.secrets))
+            return False
+    elif service is withheld.SIGN_IN and not from_environment and not had_secret:
+        return False
+    if service is withheld.VAULT_S3 and _adopt_storage_in_use(session, config):
+        return False
+    _keep(session, dict.fromkeys(service.secrets, withheld.WITHHELD))
+    return configured
+
+
+def _keep(session: Session, columns: Mapping[str, str | None]) -> None:
+    session.execute(update(SystemConfig).values(dict(columns)))
 
 
 def _adopt_storage_in_use(session: Session, config: SystemConfig) -> bool:
@@ -404,12 +458,11 @@ def _adopt_storage_in_use(session: Session, config: SystemConfig) -> bool:
     in_use = runtime_config.storage_credentials_in_use(config)
     if in_use is None:
         return False
-    session.execute(update(SystemConfig).values(in_use))
+    _keep(session, in_use)
     return True
 
 
-def _forget(session: Session, rule: _Rule) -> tuple[bool, list[LostCredential]]:
-    """Whether the archive held something unreadable, and what to enter again."""
+def _forget(session: Session, rule: _Rule) -> list[LostCredential]:
     found = [
         (loss, _unreadable(session, rule.model, loss.columns, rule.only))
         for loss in rule.losses
@@ -417,7 +470,7 @@ def _forget(session: Session, rule: _Rule) -> tuple[bool, list[LostCredential]]:
     named = _name(session, rule, {key for _, keys in found for key in keys})
     for loss, keys in found:
         _lose(session, rule.model, loss, keys)
-    return any(keys for _, keys in found), named
+    return named
 
 
 def _primary_key(model: type[SQLModel]) -> ColumnElement[_RowKey]:

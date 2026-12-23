@@ -73,7 +73,7 @@
 - **API description.** The published OpenAPI document now states the real answers of permanently deleting an item as an administrator (204) and of the single sign-on redirects (302).
 - Rotating a phone while the library is still scrolling keeps the focused card on screen.
 - A swipe over a 3D preview scrolls the page while the model is still loading. Previously the preview captured the swipe until it finished.
-- **Backups.** Restoring on a server that does not have the encryption key of the backup no longer leaves a server that cannot start. Files and library data come back, and PrintStash lists the credentials to enter again. Secrets from environment variables are not sent to an address that only the backup names. Settings now says how to keep the key.
+- **Backups.** Restoring on a server that does not have the encryption key of the backup no longer leaves a server that cannot start. Library data and the files in the backup come back, and PrintStash lists the credentials to enter again. With or without the key, a restore no longer sends secrets from environment variables to an address that only the backup names: the service stays disconnected and is in the list. Settings now says how to keep the key.
 - Destructive confirmation buttons are high-contrast again in both themes, including on hover.
 - Backup verification, upload, adoption and restore now refuse the same damaged archives. A wrong checksum, a cut-off end or extra data after the archive used to pass, and some damage stopped a Vault audit before it reached the remaining backups.
 - Uploading a damaged backup, or one from an installation that keeps its files somewhere else, now explains why it was refused instead of showing an error code.

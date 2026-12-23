@@ -4485,6 +4485,9 @@ describe("SettingsPanel", () => {
         const { dialog } = await restoreWithoutKey([{ kind: lost, name: "vault" }]);
 
         expect(dialog).toHaveTextContent(says);
+        expect(dialog).toHaveTextContent(
+          "The backup did not bring credentials this server can use for the items below.",
+        );
       });
 
       it("keeps the list on screen until it is dismissed", async () => {
