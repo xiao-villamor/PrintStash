@@ -344,7 +344,8 @@ function filamentOf(print: StoredPrint, { mm }: Run): Discrepancy[] {
   const taken = mm * GRAMS_PER_MM;
   if (Math.abs((print.grams ?? 0) - taken) <= NEAR_G) return [];
   const found = print.grams === null ? "unknown" : `${print.grams.toFixed(2)} g`;
-  return differs(`filament of ${nameOf(print)}`, `${taken.toFixed(2)} g`, found);
+  const which = print.state === "cancelled" ? "cancelled " : "";
+  return differs(`filament of ${which}${nameOf(print)}`, `${taken.toFixed(2)} g`, found);
 }
 
 function durationOf(print: StoredPrint, run: Run): Discrepancy[] {

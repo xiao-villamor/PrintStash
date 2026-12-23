@@ -169,4 +169,16 @@ describe("each known finding", () => {
     const texts = knownFindings().filter(({ subject }) => !subject.startsWith("^tags at "));
     expect(texts.filter(({ found }) => !found)).toEqual([]);
   });
+  it("covers the filament of a cancelled print only while it is unknown", () => {
+    const shown = {
+      kind: "field-changed" as const,
+      subject: "filament of cancelled print of wedge.gcode on Voron",
+      expected: "0.03 g",
+      found: "unknown",
+    };
+    const completed = { ...shown, subject: "filament of print of wedge.gcode on Voron" };
+    expect(
+      [shown, { ...shown, found: "0.09 g" }, completed].map((one) => coveredBy(one, [])),
+    ).toEqual(["print-cancelled-here-keeps-no-filament", undefined, undefined]);
+  });
 });

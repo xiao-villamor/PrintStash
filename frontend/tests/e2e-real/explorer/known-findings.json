@@ -39,5 +39,13 @@
     "subject": "^status of file anvil\\.gcode of anvil$",
     "found": "\"\"",
     "after": "start"
+  },
+  {
+    "id": "print-cancelled-here-keeps-no-filament",
+    "reason": "A print that is cancelled in PrintStash is closed before its printer says how it ended, so what the printer reports of the filament it took is not read.",
+    "kind": "field-changed",
+    "subject": "^filament of cancelled print of ",
+    "found": "unknown",
+    "after": null
   }
 ]
