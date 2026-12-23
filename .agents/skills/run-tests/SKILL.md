@@ -20,7 +20,9 @@ when the user explicitly requests it, or for release verification.
 
 ```bash
 # from backend/
+uv sync --locked --extra dev  # once in a clean checkout
 ./scripts/test.sh fast <affected test paths> -q
+./scripts/test.sh fast 'tests/<path>.py::TestClass::test_name' -q  # one test
 uv run ruff check app/ tests/
 uv run ruff format --check app/core app/db app/schemas packages/printstash-core/src
 uv run python scripts/check_pyright.py
@@ -30,7 +32,9 @@ uv run python scripts/check_ty.py --required
 ./scripts/test.sh all <affected test paths> -q
 
 # from frontend/
+pnpm install --frozen-lockfile  # once in a clean checkout
 pnpm exec vitest run <affected test paths>
+pnpm exec vitest run <test file> -t '<test name>'  # one test
 pnpm lint && pnpm format:check && pnpm typecheck
 pnpm exec playwright test tests/e2e/thing.spec.ts
 pnpm exec playwright test tests/e2e-real/thing.spec.ts --config=playwright.real.config.ts
