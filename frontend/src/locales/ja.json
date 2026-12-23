@@ -8537,6 +8537,7 @@
   "trash.collectionPurgeHelp": "コレクション、そのサブフォルダー、それぞれの README 画像を完全に削除します。ここに入っていた削除済みのモデルとドキュメントはゴミ箱に残り、復元するとライブラリの最上位に戻ります。この操作は取り消せません。",
   "trash.purgeSelectedHelp": "選択した項目を完全に削除します。モデルはファイルを、コレクションはサブフォルダーと README 画像を失います。この操作は取り消せません。",
   "A collection in the Trash still holds that name in this folder. Restore or permanently delete it in Settings → Trash, or choose another name or destination.": "ゴミ箱にあるコレクションが、このフォルダーでその名前をまだ使用しています。設定 → ゴミ箱で復元するか完全に削除するか、別の名前または移動先を選んでください。",
+  "Only an administrator can use the Library root. If the item's folder is in the Trash, restore the folder first. Otherwise, choose a folder you can edit.": "ライブラリのルートを使えるのは管理者だけです。項目のフォルダーがゴミ箱にある場合は、先にフォルダーを復元してください。それ以外の場合は、編集できるフォルダーを選択してください。",
   "This collection still has subfolders. Move or delete them first.": "このコレクションにはまだサブフォルダーがあります。先に移動または削除してください。",
   "This collection still contains models or multipart sets. Move or delete them first.": "このコレクションにはまだモデルまたはマルチパートセットがあります。先に移動または削除してください。",
   "This collection still contains documents. Move or delete them first.": "このコレクションにはまだドキュメントがあります。先に移動または削除してください。",

@@ -8537,6 +8537,7 @@
   "trash.collectionPurgeHelp": "这会永久删除该集合、其子文件夹及其说明图片。曾归档在其中的已删除模型和文档会留在回收站，恢复后位于库的顶层。此操作无法撤销。",
   "trash.purgeSelectedHelp": "所选项目将被永久删除。模型会失去其文件，集合会失去其子文件夹和说明图片。此操作无法撤销。",
   "A collection in the Trash still holds that name in this folder. Restore or permanently delete it in Settings → Trash, or choose another name or destination.": "回收站中的某个集合仍占用此文件夹中的该名称。请在“设置 → 回收站”中恢复或永久删除它，或选择其他名称或位置。",
+  "Only an administrator can use the Library root. If the item's folder is in the Trash, restore the folder first. Otherwise, choose a folder you can edit.": "只有管理员可以使用模型库根目录。如果该项目的文件夹在回收站中，请先恢复文件夹。否则，请选择您可以编辑的文件夹。",
   "This collection still has subfolders. Move or delete them first.": "此集合仍有子文件夹。请先移动或删除它们。",
   "This collection still contains models or multipart sets. Move or delete them first.": "此集合仍包含模型或多部件套装。请先移动或删除它们。",
   "This collection still contains documents. Move or delete them first.": "此集合仍包含文档。请先移动或删除它们。",

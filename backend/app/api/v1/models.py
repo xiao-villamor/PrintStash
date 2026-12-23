@@ -113,6 +113,7 @@ from app.modules.library.edit_preconditions import (
 )
 from app.modules.library.edit_preconditions import claim as claim_edit
 from app.modules.library.model_views import browse as models_browse
+from app.modules.library.restore_destination import restore_destination
 from app.modules.library.trash import (
     PurgeConflictError,
     SourceFileLifecycleError,
@@ -2115,7 +2116,7 @@ def restore_model(
     rbac.require_model_collection_role(
         session,
         current_user,
-        m.collection_id,
+        restore_destination(session, m),
         CollectionRole.EDIT,
     )
     trash_restore_model(session, m)
