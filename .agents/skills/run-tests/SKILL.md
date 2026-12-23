@@ -40,6 +40,8 @@ pnpm exec playwright test tests/e2e-real/thing.spec.ts --config=playwright.real.
 - CI also refuses a new `Any` or type-ignore comment in `backend/app`. See the
   [type checks](../../../CONTRIBUTING.md#required-ty-check). Pyright alone exits 0
   on a configuration error, so run the script.
+- An unresolved `opendal` import in the type check means the environment lacks an
+  optional extra: `uv sync --locked --extra dev --extra full`.
 - The format check covers the scope CI reads. Format only the other files you
   changed.
 - After committing, run the
