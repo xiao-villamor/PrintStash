@@ -131,6 +131,7 @@
     "app/modules/printing/filament_sync.py",
     "app/modules/printing/fleet.py",
     "app/modules/printing/fleet_overview.py",
+    "app/modules/printing/fleet_summary.py",
     "app/modules/printing/history_sync.py",
     "app/modules/printing/job_import.py",
     "app/modules/printing/jobs.py",

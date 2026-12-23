@@ -113,7 +113,7 @@ Each row starts with the visible action. For Library, Prepare print and the view
 
 | Access and action | UI and related client | Router | Logic | Records |
 |---|---|---|---|---|
-| Printers → add, edit and monitor machines | `components/printers-list.tsx` `components/printer-settings/` `features/printers/settings-edit.ts` `features/printers/queries.ts` | `printers.py` `fleet.py` | `printing/printer_edits.py` `printing/fleet_overview.py` | `printing.py` |
+| Printers → add, edit and monitor machines | `components/printers-list.tsx` `components/printer-settings/` `features/printers/settings-edit.ts` `features/printers/queries.ts` | `printers.py` `fleet.py` | `printing/printer_edits.py` `printing/fleet_overview.py` `printing/fleet_summary.py` | `printing.py` |
 | Model → send a revision, select feeds and optionally start | `components/model-detail/send-to-buttons.tsx` `components/project-feed-picker.tsx` | `printers.py` | `printing/dispatch.py` `printing/printer_provider.py` `printing/feed_assignments.py` | `printing.py` `library.py` |
 | Queue → compose batches, prioritize, route, retry or resolve jobs | `components/queue-composer.tsx` `components/fleet-panels.tsx` `components/fleet-routing-canvas.tsx` | `fleet.py` | `printing/fleet.py` `printing/queue_page.py` `printing/dispatch.py` `printing/dispatch_leases.py` | `printing.py` |
 | Queue → preview reservations and resolve shortages | `components/fleet-reservation-plan.tsx` `components/fleet-reservation-review.tsx` `features/printers/spool-reservations.ts` | `spool_reservations.py` `fleet.py` | `printing/spool_reservations/allocation.py` `printing/reservation_review.py` | `spool_reservations.py` |

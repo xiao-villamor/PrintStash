@@ -27,7 +27,7 @@ from app.db.models import (
     PrinterStatus,
     PrintJobState,
 )
-from app.modules.printing import fleet
+from app.modules.printing import fleet_summary
 from tests.factories import (
     a_gcode_artifact,
     build_material_slot,
@@ -44,6 +44,16 @@ from tests.fakes.sqlite_work import sqlite_work
 
 NOW = datetime(2026, 3, 1, 12)
 TICK = timedelta(microseconds=1)
+
+
+@pytest.fixture
+def printer(db_session: Session) -> Printer:
+    return build_printer(db_session, name="Fleet printer", status=PrinterStatus.READY)
+
+
+@pytest.fixture
+def artifact(db_session: Session) -> File:
+    return a_gcode_artifact(db_session, "Queue cube")
 
 
 def _row(summary: dict[str, object], printer: Printer) -> dict[str, object]:
@@ -71,14 +81,16 @@ def _reported_row(
         "virtual_sdcard": {"progress": progress},
     }
     return _row(
-        fleet.fleet_summary(session, {printer.id}, snapshots={printer.id: snapshot}),
+        fleet_summary.fleet_summary(
+            session, {printer.id}, snapshots={printer.id: snapshot}
+        ),
         printer,
     )
 
 
 class TestFleetSummaryScope:
     def test_answers_an_empty_fleet_with_zeros(self, db_session: Session) -> None:
-        assert fleet.fleet_summary(db_session) == {
+        assert fleet_summary.fleet_summary(db_session) == {
             "total_printers": 0,
             "queued_jobs": 0,
             "active_jobs": 0,
@@ -93,7 +105,7 @@ class TestFleetSummaryScope:
     ) -> None:
         removed = build_printer(db_session, trashed=True, drain_mode=True)
 
-        summary = fleet.fleet_summary(db_session, {printer.id, removed.id})
+        summary = fleet_summary.fleet_summary(db_session, {printer.id, removed.id})
 
         assert (summary["total_printers"], summary["draining_printers"]) == (1, 0)
 
@@ -105,7 +117,7 @@ class TestFleetSummaryScope:
                 db_session, artifact, printer=printer, state=state, deleted_at=utcnow()
             )
 
-        summary = fleet.fleet_summary(db_session, {printer.id})
+        summary = fleet_summary.fleet_summary(db_session, {printer.id})
 
         assert (summary["queued_jobs"], summary["active_jobs"]) == (0, 0)
         assert _row(summary, printer)["next_job_id"] is None
@@ -126,7 +138,7 @@ class TestFleetSummaryScope:
     ) -> None:
         build_print_job(db_session, artifact)
 
-        summary = fleet.fleet_summary(
+        summary = fleet_summary.fleet_summary(
             db_session, set(), include_unassigned_queue=include_unassigned
         )
 
@@ -150,12 +162,12 @@ class TestFleetSummaryScope:
         ends_in: timedelta,
         under_maintenance: bool,
     ) -> None:
-        monkeypatch.setattr(fleet, "utcnow", lambda: NOW)
+        monkeypatch.setattr(fleet_summary, "utcnow", lambda: NOW)
         build_printer_maintenance_window(
             db_session, printer, starts_at=NOW + starts_in, ends_at=NOW + ends_in
         )
 
-        summary = fleet.fleet_summary(db_session, {printer.id})
+        summary = fleet_summary.fleet_summary(db_session, {printer.id})
 
         assert summary["maintenance_printers"] == int(under_maintenance)
         assert _row(summary, printer)["maintenance"] is under_maintenance
@@ -171,7 +183,7 @@ class TestFleetSummaryScope:
             deleted_at=utcnow(),
         )
 
-        summary = fleet.fleet_summary(db_session, {printer.id})
+        summary = fleet_summary.fleet_summary(db_session, {printer.id})
 
         assert summary["maintenance_printers"] == 0
 
@@ -189,7 +201,7 @@ class TestFleetSummaryAttention:
             color_hex="#FF0000",
         )
 
-        row = _row(fleet.fleet_summary(db_session, {printer.id}), printer)
+        row = _row(fleet_summary.fleet_summary(db_session, {printer.id}), printer)
 
         assert row["loaded_slots"] == []
         assert row["loaded_material_slots"] == []
@@ -208,7 +220,7 @@ class TestFleetSummaryAttention:
             db_session, artifact, printer=printer, state=PrintJobState.COMPLETED
         )
 
-        summary = fleet.fleet_summary(db_session, {printer.id})
+        summary = fleet_summary.fleet_summary(db_session, {printer.id})
 
         assert summary["attention_jobs"] == 1
 
@@ -221,7 +233,7 @@ class TestFleetSummaryAttention:
         )
         build_print_job(db_session, artifact, state=PrintJobState.FAILED)
 
-        scoped = fleet.fleet_summary(
+        scoped = fleet_summary.fleet_summary(
             db_session, {printer.id}, include_unassigned_queue=True
         )
 
@@ -235,7 +247,7 @@ class TestFleetSummaryAttention:
         )
         build_print_job(db_session, artifact, printer=printer)
 
-        summary = fleet.fleet_summary(db_session, set())
+        summary = fleet_summary.fleet_summary(db_session, set())
 
         assert (
             summary["printers"],
@@ -254,7 +266,9 @@ class TestFleetSummaryAttention:
             deleted_at=utcnow(),
         )
 
-        assert fleet.fleet_summary(db_session, {printer.id})["attention_jobs"] == 0
+        assert (
+            fleet_summary.fleet_summary(db_session, {printer.id})["attention_jobs"] == 0
+        )
 
     def test_counts_blocked_queued_work_with_failed_prints(
         self, db_session: Session, printer: Printer, artifact: File
@@ -267,7 +281,7 @@ class TestFleetSummaryAttention:
         )
         build_print_job(db_session, artifact, printer=printer)
 
-        summary = fleet.fleet_summary(db_session, {printer.id})
+        summary = fleet_summary.fleet_summary(db_session, {printer.id})
 
         assert (summary["queued_jobs"], summary["attention_jobs"]) == (2, 2)
 
@@ -282,7 +296,7 @@ class TestFleetSummaryAttention:
             operator_gate_state=OperatorGateState.PENDING,
         )
 
-        summary = fleet.fleet_summary(db_session, {printer.id})
+        summary = fleet_summary.fleet_summary(db_session, {printer.id})
 
         assert summary["attention_jobs"] == 1
         assert _row(summary, printer)["pending_operator_release"] is True
@@ -300,7 +314,7 @@ class TestFleetSummaryPrinterRow:
             operator_gate_state=OperatorGateState.PENDING,
         )
 
-        summary = fleet.fleet_summary(db_session, {printer.id})
+        summary = fleet_summary.fleet_summary(db_session, {printer.id})
 
         assert _row(summary, printer)["pending_operator_release"] is True
         assert summary["active_jobs"] == 0
@@ -321,7 +335,7 @@ class TestFleetSummaryPrinterRow:
             progress=0.3,
         )
 
-        row = _row(fleet.fleet_summary(db_session, {printer.id}), printer)
+        row = _row(fleet_summary.fleet_summary(db_session, {printer.id}), printer)
 
         assert (row["current_job_id"], row["current_job_name"], row["progress"]) == (
             running.id,
@@ -354,7 +368,7 @@ class TestFleetSummaryPrinterRow:
             queue_position=1,
         )
 
-        row = _row(fleet.fleet_summary(db_session, {printer.id}), printer)
+        row = _row(fleet_summary.fleet_summary(db_session, {printer.id}), printer)
 
         assert (row["next_job_id"], row["next_priority"]) == (rush.id, JobPriority.RUSH)
 
@@ -384,7 +398,7 @@ class TestFleetSummaryPrinterRow:
         build_print_job(db_session, artifact, printer=printer, **later)
         first = build_print_job(db_session, artifact, printer=printer, **earlier)
 
-        row = _row(fleet.fleet_summary(db_session, {printer.id}), printer)
+        row = _row(fleet_summary.fleet_summary(db_session, {printer.id}), printer)
 
         assert row["next_job_id"] == first.id
 
@@ -493,7 +507,7 @@ class TestFleetSummaryPrinterRow:
             source=MaterialSource.BAMBU_AMS,
         )
 
-        row = _row(fleet.fleet_summary(db_session, {printer.id}), printer)
+        row = _row(fleet_summary.fleet_summary(db_session, {printer.id}), printer)
 
         assert row["nozzle_diameter_mm"] == nozzle
 
@@ -505,7 +519,7 @@ class TestFleetSummaryPrinterRow:
         build_printer_tool(db_session, other, nozzle_diameter_mm=0.8)
         build_material_slot(db_session, printer, slot_key="left", material_type=None)
 
-        summary = fleet.fleet_summary(db_session, {printer.id, other.id})
+        summary = fleet_summary.fleet_summary(db_session, {printer.id, other.id})
 
         assert [
             (row["loaded_slots"], row["nozzle_diameter_mm"])
@@ -515,13 +529,21 @@ class TestFleetSummaryPrinterRow:
 
 @pytest.mark.usefixtures("no_planner_statistics")
 class TestFleetSummaryWork:
-    # PrintStash never gathers statistics, but an operator may ANALYZE a vault.
+    """PrintStash never gathers statistics, but an operator may ANALYZE a vault."""
+
     @pytest.mark.parametrize(
         "analyzed", [False, True], ids=["without-statistics", "after-analyze"]
     )
     def test_work_stays_flat_as_print_history_grows(
         self, db_session: Session, analyzed: bool
     ) -> None:
+        """One added print in 20 fails and needs attention; the rest is history.
+
+        Reading a history row costs SQLite about 85 instructions; counting a
+        failure from its covering index costs a few. The budget is one per added
+        row. The history builder gives each Model one G-code Artifact, so each
+        batch takes fresh Models of its own.
+        """
         printers = [
             build_printer(db_session, name=f"Farm {index}", status=PrinterStatus.READY)
             for index in range(4)
@@ -533,8 +555,6 @@ class TestFleetSummaryWork:
             db_session, artifact, printer=printers[0], state=PrintJobState.PRINTING
         )
         build_print_job(db_session, artifact, printer=printers[1])
-        # The history builder gives each Model one G-code Artifact, so each
-        # history batch takes fresh Models of its own.
         seeded_after = db_session.exec(select(func.max(Model.id))).one() or 0
         build_library_at_scale(db_session, collections=1, models=40)
         model_ids = list(
@@ -559,16 +579,13 @@ class TestFleetSummaryWork:
                 db_session.commit()
             db_session.expire_all()
             with sqlite_work(db_session) as work:
-                summary = fleet.fleet_summary(db_session, ids)  # type: ignore[arg-type]
+                summary = fleet_summary.fleet_summary(db_session, ids)  # type: ignore[arg-type]
             return summary, work.instructions
 
         added = 2000
         small, small_work = summary_work(20, model_ids[:20])
         large, large_work = summary_work(added, model_ids[20:])
 
-        # 1 in 20 history rows fails; failures need attention, the rest is history.
         assert (small["attention_jobs"], large["attention_jobs"]) == (1, 101)
         assert small["printers"] == large["printers"]
-        # Reading a history row costs SQLite about 85 instructions; counting a
-        # failure from its covering index costs a few. Budget one per added row.
         assert large_work - small_work <= added
