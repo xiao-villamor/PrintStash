@@ -1143,7 +1143,7 @@
   "Sessions expire periodically — if imports start failing with a login error, disconnect and connect again.": "セッションは定期的に期限切れになります。ログインエラーでインポートに失敗し始めたら、接続を解除して再接続してください。",
   "Choose whether printer cards include a visual. Plain cards remain more compact and information-dense.": "プリンターカードに画像を表示するか選択します。画像なしのカードは、よりコンパクトで情報量を保てます。",
   "Adds a brand-neutral printer visual above each card.": "各カードの上部に、ブランドに依存しないプリンター画像を表示します。",
-  "Automatically promote a revision to known-good after its first successful print. A manual failed/archived verdict is never overridden.": "リビジョンが初めてプリントに成功したとき、自動的に良好と確認済みにします。手動で設定した失敗またはアーカイブの判定は上書きしません。",
+  "Automatically promote a revision to known-good after its first successful print sent from PrintStash. A manual failed/archived verdict is never overridden.": "PrintStashから送信したプリントが初めて成功したとき、リビジョンを自動的に良好と確認済みにします。手動で設定した失敗またはアーカイブの判定は上書きしません。",
   "Currency used to display cost figures in statistics and filament pricing.": "統計とフィラメント価格の費用表示に使う通貨です。",
   "Select a sample value to change the metric shown on your model cards.": "モデルカードに表示する指標を、サンプル値から選択します。",
   "Choose which metadata fields appear on model detail pages.": "モデル詳細ページに表示するメタデータ項目を選択します。",

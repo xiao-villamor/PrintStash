@@ -1152,7 +1152,7 @@
   "Sessions expire periodically — if imports start failing with a login error, disconnect and connect again.": "Sitzungen laufen regelmäßig ab. Wenn beim Import Anmeldefehler auftreten, trenne die Verbindung und stelle sie erneut her.",
   "Choose whether printer cards include a visual. Plain cards remain more compact and information-dense.": "Lege fest, ob Druckerkarten ein Bild enthalten. Schlichte Karten bleiben kompakter und informationsreicher.",
   "Adds a brand-neutral printer visual above each card.": "Fügt über jeder Karte eine markenneutrale Druckergrafik hinzu.",
-  "Automatically promote a revision to known-good after its first successful print. A manual failed/archived verdict is never overridden.": "Eine Revision nach dem ersten erfolgreichen Druck automatisch als bewährt markieren. Die manuell vergebenen Teststatus „fehlgeschlagen“ und „archiviert“ bleiben erhalten.",
+  "Automatically promote a revision to known-good after its first successful print sent from PrintStash. A manual failed/archived verdict is never overridden.": "Eine Revision nach dem ersten erfolgreichen, aus PrintStash gesendeten Druck automatisch als bewährt markieren. Die manuell vergebenen Teststatus „fehlgeschlagen“ und „archiviert“ bleiben erhalten.",
   "Currency used to display cost figures in statistics and filament pricing.": "Währung für Kostenangaben in Statistiken und Filamentpreisen.",
   "Select a sample value to change the metric shown on your model cards.": "Wähle einen Beispielwert, um die Kennzahl auf deinen Modellkarten zu ändern.",
   "Choose which metadata fields appear on model detail pages.": "Lege fest, welche Metadaten auf den Modelldetailseiten erscheinen.",
