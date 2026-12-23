@@ -122,7 +122,6 @@ export interface PrinterCapabilities {
   can_measure_consumption: boolean;
   can_report_material_state?: boolean;
   can_import_history: boolean;
-  support_level: "stable" | "beta" | string;
   support_notes: string[];
   unsupported_actions: string[];
   accepted_print_formats: PrintArtifactFormat[];
@@ -140,7 +139,6 @@ export interface PrinterDiagnosticCheck {
 export interface PrinterDiagnostics {
   printer_id: number;
   provider: PrinterProvider;
-  support_level: "stable" | "beta" | string;
   capabilities: {
     can_upload: boolean;
     can_start: boolean;

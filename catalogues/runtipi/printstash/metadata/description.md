@@ -10,8 +10,8 @@ one searchable place on your own server.
   settings, and mark revisions as known good or failed.
 - **Existing folders stay where they are:** index a NAS folder in place and keep
   it in sync.
-- **Printers:** send prints and follow jobs on Klipper/Moonraker, with beta support
-  for OctoPrint, PrusaLink, Bambu Lab (LAN) and Elegoo.
+- **Printers:** send prints and follow jobs on Klipper/Moonraker,
+  OctoPrint, PrusaLink, Bambu Lab (LAN) and Elegoo printers.
 
 ## First start
 

@@ -109,6 +109,20 @@ class TestSetupOptions:
     def test_offers_a_setup_path_for_every_provider(self) -> None:
         assert {option.provider_id for option in SETUP_OPTIONS} == set(ProviderId)
 
+    def test_labels_and_notes_carry_no_maturity_label(self) -> None:
+        # Limits are stated one by one; a blanket label hides which ones apply.
+        texts = [
+            text
+            for option in SETUP_OPTIONS
+            for text in (option.label, option.description)
+        ] + [
+            note
+            for definition in PROVIDER_DEFINITIONS.values()
+            for note in definition.capabilities.support_notes
+        ]
+
+        assert [text for text in texts if "beta" in text.lower()] == []
+
 
 class TestCatalogDocument:
     def test_declares_a_schema_version(self) -> None:

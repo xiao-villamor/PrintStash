@@ -24,8 +24,8 @@ your own storage, with no subscription or required external account.
 - **Private multi-user access:** accounts, per-collection view/edit/admin roles,
   API keys, audit logs, expiring read-only share links, and a recoverable trash
   workflow.
-- **Printer-aware workflows:** stable Moonraker/Klipper support plus beta
-  OctoPrint, PrusaLink, Bambu LAN, and supported Elegoo integrations. Available
+- **Printer-aware workflows:** works with Moonraker/Klipper, OctoPrint,
+  PrusaLink, Bambu LAN, and supported Elegoo printers. Available
   actions depend on each provider and can include live status, printer-file
   inventory, upload, start, controls, and job history.
 - **Operations and cost:** measured Moonraker print duration and filament use,

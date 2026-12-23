@@ -29613,11 +29613,6 @@
             "title": "Can Upload",
             "type": "boolean"
           },
-          "support_level": {
-            "default": "stable",
-            "title": "Support Level",
-            "type": "string"
-          },
           "support_notes": {
             "items": {
               "type": "string"
@@ -73354,7 +73349,7 @@
     },
     "/api/v1/printers/{printer_id}/diagnostics": {
       "get": {
-        "description": "Returns provider support level, configured capabilities, and live configuration/connectivity checks without exposing stored secrets. Bambu LAN is reported as beta/status-control-only until upload/send support is implemented.",
+        "description": "Returns the provider's capabilities, unsupported actions and notes, and live configuration/connectivity checks without exposing stored secrets.",
         "operationId": "printer_diagnostics_api_v1_printers__printer_id__diagnostics_get",
         "parameters": [
           {

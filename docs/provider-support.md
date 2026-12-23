@@ -619,8 +619,6 @@ is available under **Reported configuration**. Saving never restarts firmware.
 
 ## Bambu LAN
 
-Support level: beta.
-
 Current behavior:
 
 - local MQTT status, including nozzle and bed readings and targets and
@@ -653,7 +651,8 @@ Safety rules:
   Check the printer, then report **Printed** or **Did not print**.
 - **Upload from library** transfers the file. Choose **Start** in Files or select
   **Start print immediately** in the send dialog to run it.
-- Upload and start remain beta until validated against more firmware versions.
+- Upload and start have no entry in the [Hardware Validation Log](#hardware-validation-log) yet. Supervise the first
+  print on a new printer or firmware.
 
 ### Assign feeds to a sliced plate
 
@@ -715,12 +714,10 @@ FTPS endpoint uses a device-local self-signed certificate, so the stored SHA-256
 proves the captured bytes stay unchanged after ingestion, not the authenticity
 of their transport.
 
-The API exposes this through provider capabilities and diagnostics. The UI labels
-Bambu LAN as beta and disables unsupported actions.
+The API exposes this through provider capabilities and diagnostics. The UI
+disables unsupported actions.
 
 ## PrusaLink
-
-Support level: beta.
 
 PrintStash connects directly to PrusaLink on the local network; it does not
 send printer credentials or jobs through Prusa Connect cloud. Supported:
@@ -748,8 +745,6 @@ Physical-printer coverage is still expanding, so supervise first prints after
 adding or updating a PrusaLink device.
 
 ## OctoPrint
-
-Support level: beta.
 
 PrintStash connects to an OctoPrint/OctoPi instance on the local network
 using an `X-Api-Key`. Supported:
@@ -780,8 +775,6 @@ Other Elegoo families are not implied by this Neptune preset; native Centauri
 support is documented separately below.
 
 ## Elegoo Centauri Carbon
-
-Support level: beta.
 
 - Original Centauri Carbon: local SDCP v3 over WebSocket port 3030; no
   authentication. Saving the mainboard ID is needed for reliable command paths:
@@ -854,7 +847,7 @@ validation" note in `docs/known-limitations.md` — don't leave it silently
 implied as done.
 
 The issue #69 MQTT fixes and issue #70 external-artifact capture still need a
-real Bambu firmware validation entry before either can be described as stable.
+real Bambu firmware validation entry.
 
 ## Diagnostics
 
@@ -864,7 +857,7 @@ Use:
 curl http://localhost:8000/api/v1/printers/<printer-id>/diagnostics
 ```
 
-The response reports provider support level, capabilities, unsupported actions,
+The response reports provider capabilities, unsupported actions,
 configuration checks, and live-status connectivity checks without returning stored
 secrets.
 

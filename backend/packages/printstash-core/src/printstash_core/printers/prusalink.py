@@ -47,12 +47,10 @@ PRUSALINK_CAPABILITIES = ProviderCapabilities(
         }
     ),
     refuses_start_over_print=True,
-    support_level="beta",
     accepted_print_formats=frozenset(
         {PrintArtifactFormat.GCODE_TEXT, PrintArtifactFormat.BGCODE_BINARY}
     ),
     support_notes=(
-        "PrusaLink local FDM support is beta pending broader hardware validation.",
         "Raw G-code controls and measured filament consumption are unavailable.",
     ),
 )

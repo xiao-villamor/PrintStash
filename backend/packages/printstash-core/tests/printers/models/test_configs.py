@@ -184,15 +184,14 @@ class TestProviderCapabilities:
     def test_accepts_a_plain_iterable_of_support_notes(self) -> None:
         capabilities = ProviderCapabilities(
             supported=frozenset(),
-            support_notes=["beta"],  # type: ignore[arg-type]
+            support_notes=["supervise first prints"],  # type: ignore[arg-type]
         )
 
-        assert capabilities.support_notes == ("beta",)
+        assert capabilities.support_notes == ("supervise first prints",)
 
-    def test_defaults_to_stable_with_no_notes(self) -> None:
+    def test_defaults_to_no_support_notes(self) -> None:
         capabilities = ProviderCapabilities(supported=frozenset())
 
-        assert capabilities.support_level == "stable"
         assert capabilities.support_notes == ()
 
     def test_defaults_to_allowing_a_send_while_busy(self) -> None:
@@ -274,14 +273,12 @@ class TestProviderCapabilities:
     def test_serializes_for_the_api_with_json_ready_collections(self) -> None:
         capabilities = ProviderCapabilities(
             supported=frozenset({Capability.START}),
-            support_level="beta",
             support_notes=("supervise first prints",),
         )
 
         payload = capabilities.as_api_dict()
 
         # Lists, not tuples or frozensets: this goes straight into a response.
-        assert payload["support_level"] == "beta"
         assert payload["support_notes"] == ["supervise first prints"]
         assert isinstance(payload["unsupported_actions"], list)
         assert payload["can_start"] is True

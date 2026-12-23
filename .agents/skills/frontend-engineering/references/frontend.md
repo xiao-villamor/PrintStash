@@ -121,7 +121,7 @@ check both configurations against the installed Oxlint.
 - [ ] Check light and dark themes with the semantic tokens in `DESIGN.md`;
       keep action and foreground tokens paired.
 - [ ] Provider/feature gating: disable unsupported actions from the API's
-      capability flags; label beta providers as beta. Don't present roadmap
+      capability flags; label beta storage providers as beta. Don't present roadmap
       features as available.
 
 ## Prototype fidelity
