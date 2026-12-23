@@ -3,7 +3,7 @@
  * one must raise nothing. Each kind of discrepancy is fed through the public interface.
  */
 import { afterEach, describe, expect, it } from "vitest";
-import { ReadFailed, Unreachable } from "../e2e-real/observer/api";
+import { ErrorAnswered, ReadFailed, Unreachable } from "../e2e-real/observer/api";
 import {
   KINDS,
   type Fact,
@@ -14,7 +14,7 @@ import {
   type StoredModel,
 } from "../e2e-real/observer/judge";
 import { createObserver, Unread, type Observer, type Views } from "../e2e-real/observer/observer";
-import type { Details, Intent } from "../e2e-real/observer/world";
+import type { Details, Intent, Outcome } from "../e2e-real/observer/world";
 
 const LIMITS = { patienceMs: 60, timeoutMs: 400 };
 const UPLOAD = "POST /server/files/upload";
@@ -33,6 +33,7 @@ const gear = (changes: Partial<StoredModel> = {}): StoredModel => ({
   id: 1,
   files: [file("gear")],
   gcodes: 1,
+  fileIds: [10],
   ...changes,
 });
 const cards = (...values: string[]): Fact => ({ name: "cards", values, complete: true });
@@ -51,6 +52,7 @@ function installation() {
   const problems: Problem[] = [];
   const notices: string[] = [];
   const open: string[] = [];
+  const unmade: string[] = [];
   const failed: { id: string; kind: string; error: string }[] = [];
   const printer = {
     commands: ["seen"].slice(1),
@@ -84,6 +86,7 @@ function installation() {
       }),
     evidence: () => ({ problems: [...problems], notices: [...notices] }),
     work: async () => ({ open: [...open], failed: [...failed] }),
+    derived: async () => [...unmade],
     waiting: () => waits.page,
     activity: () => 0,
     endCheck: async (judged) => {
@@ -100,6 +103,7 @@ function installation() {
     problems,
     notices,
     open,
+    unmade,
     failed,
     printer,
     page,
@@ -131,13 +135,26 @@ const describeGear: Intent = {
 };
 const order = (start: boolean): Intent => ({ do: "print", order: { sha256: "gear", start } });
 const nothing = () => undefined;
-const failedRead: Problem = {
+const failedRead: Extract<Problem, { kind: "request" }> = {
   kind: "request",
   method: "GET",
   address: "/api/v1/models",
   reason: "status 500",
+  code: null,
+  lookup: null,
   notices: 0,
   recovered: false,
+  reread: false,
+};
+const deadRead: typeof failedRead = {
+  ...failedRead,
+  address: "/api/v1/models/1/print-jobs",
+  reason: "status 404",
+};
+const withoutGear = ({ stored, show }: World) => {
+  stored.models = [];
+  stored.trash = [{ id: 1, name: "Gear" }];
+  show(cards());
 };
 const received = (world: World, sha256: string, ...commands: string[]) => {
   world.printer.files.push({ path: `${sha256}.gcode`, sha256, fresh: true });
@@ -229,7 +246,7 @@ const SCENES = {
   "api-error": {
     right: nothing,
     wrong: ({ failure }) => {
-      failure.read = new ReadFailed("/api/v1/models answered 500");
+      failure.read = new ErrorAnswered("/api/v1/models", 500);
     },
   },
   "page-disagrees": {
@@ -252,6 +269,18 @@ const SCENES = {
     },
     wrong: ({ reload }) => {
       reload.facts = [];
+    },
+  },
+  "needless-error": {
+    act: (observer) => observer.record({ do: "delete", models: ["Gear"] }, "done"),
+    right: (world) => {
+      withoutGear(world);
+      world.problems.push(deadRead);
+    },
+    wrong: (world) => {
+      withoutGear(world);
+      world.problems.push(deadRead);
+      world.notices.push("Could not load the Model");
     },
   },
   "command-missing": {
@@ -381,6 +410,75 @@ describe("observer", () => {
     });
   });
 
+  describe("a change from a page that may be out of date", () => {
+    const changed = async (write: (world: World) => void) => {
+      const world = installation();
+      const observer = await createObserver(world.views, LIMITS);
+      observer.record(describeGear, "doubtful");
+      write(world);
+      return kindsOf(await observer.check());
+    };
+    it("may be saved", async () => {
+      const saved = gear({ description: "Two", tags: ["x"] });
+      expect(await changed(({ stored }) => (stored.models = [saved]))).toEqual([]);
+    });
+    it("may be refused if its user is told", async () => {
+      expect(await changed(({ notices }) => notices.push("Somebody changed it"))).toEqual([]);
+    });
+    it("may not be dropped in silence", async () => {
+      expect(await changed(nothing)).toEqual(["refused-in-silence"]);
+    });
+    it("may not be saved by half", async () => {
+      const half = gear({ description: "Two" });
+      expect(
+        await changed(({ stored, notices }) => {
+          stored.models = [half];
+          notices.push("Somebody changed it");
+        }),
+      ).toContain("half-applied");
+    });
+  });
+
+  describe("a change by somebody else", () => {
+    const seen = async (outdated: boolean, reloaded: Fact) => {
+      const world = installation();
+      const observer = await createObserver(world.views, LIMITS);
+      observer.record(add, "done");
+      world.stored.models.push(bracket());
+      world.reload.facts = [reloaded];
+      return kindsOf(await observer.check({ outdated }));
+    };
+    it("may be unknown to the open page", async () => {
+      expect(await seen(true, cards("Gear", "Bracket"))).toEqual([]);
+      expect(await seen(false, cards("Gear", "Bracket"))).toEqual(["page-disagrees"]);
+    });
+    it("is not looked for on a page that nobody loads again", async () => {
+      const world = installation();
+      const observer = await createObserver(world.views, LIMITS);
+      world.reload.facts = [cards("Other")];
+      expect(kindsOf(await observer.check({ reload: false }))).toEqual([]);
+      expect(kindsOf(await observer.check())).toContain("reload-disagrees");
+    });
+    it("must be on a page loaded again", async () => {
+      expect(await seen(true, cards("Gear"))).toEqual(["page-disagrees"]);
+    });
+  });
+
+  describe("work that failed beside a refused or lost action", () => {
+    it.each<{ outcome: Outcome; kind: string; kinds: Kind[] }>([
+      { outcome: "refused", kind: "storage.inventory", kinds: ["work-failed"] },
+      { outcome: "lost", kind: "storage.inventory", kinds: ["work-failed"] },
+      { outcome: "lost", kind: "derivatives.preview", kinds: [] },
+    ])("$kind gives $kinds after $outcome", async ({ outcome, kind, kinds }) => {
+      const world = installation();
+      const observer = await createObserver(world.views, LIMITS);
+      observer.record(describeGear, outcome);
+      world.notices.push("Could not save");
+      world.failed.push({ id: "a", kind, error: "crashed" });
+      expect(kindsOf(await observer.check())).toEqual(kinds);
+    });
+  });
+
   describe("prints", () => {
     it("notices other bytes although the printer already held the right file", async () => {
       const world = installation();
@@ -431,6 +529,402 @@ describe("observer", () => {
     expect(await observer.check()).toMatchObject({ verdict: "agrees" });
   });
 
+  describe("thumbnails read while access changed", () => {
+    const outdated: typeof failedRead = {
+      ...failedRead,
+      address: "/api/v1/models/browse/thumbnails?model_id=[hidden]",
+      reason: "status 409",
+      code: "browse_refresh_required",
+      reread: true,
+    };
+    const judged = async (problem: Problem) => {
+      const world = installation();
+      const observer = await createObserver(world.views, LIMITS);
+      world.problems.push(problem);
+      return kindsOf(await observer.check());
+    };
+    it("may be refused if the page reads the list again", async () => {
+      expect(await judged(outdated)).toEqual([]);
+    });
+    it.each<{ but: string; problem: Problem }>([
+      { but: "a page that did not recover", problem: { ...outdated, reread: false } },
+      { but: "another code", problem: { ...outdated, code: "edit_conflict" } },
+      { but: "an answer without a code", problem: { ...outdated, code: null } },
+      { but: "another status", problem: { ...outdated, reason: "status 500" } },
+      { but: "a change", problem: { ...outdated, method: "POST" } },
+      { but: "the list itself", problem: { ...outdated, address: "/api/v1/models/browse" } },
+      {
+        but: "another read below it",
+        problem: { ...outdated, address: "/api/v1/models/browse/thumbnails/1" },
+      },
+    ])("does not excuse $but", async ({ problem }) => {
+      expect(await judged(problem)).toEqual(["request-unhandled"]);
+    });
+    const refusals = (count: number) => Array.from({ length: count }, () => outdated);
+    it.each([
+      { count: 10, kinds: [] },
+      { count: 11, kinds: ["request-unhandled"] },
+    ])("may be refused $count times: $kinds", async ({ count, kinds }) => {
+      const world = installation();
+      const observer = await createObserver(world.views, LIMITS);
+      world.problems.push(...refusals(count));
+      expect(kindsOf(await observer.check())).toEqual(kinds);
+    });
+    it("are a finding if the page never settles because of them", async () => {
+      const world = installation();
+      const observer = await createObserver(world.views, LIMITS);
+      world.problems.push(...refusals(11));
+      world.waits.page = "2 requests of the page";
+      expect(kindsOf(await observer.check())).toEqual(["request-unhandled"]);
+    });
+  });
+
+  describe("a sidebar with a filter", () => {
+    const shown = async (address: string, name: string, ...values: string[]) => {
+      const world = installation();
+      world.stored.collections = ["Parts", "Parts/Small", "Spares"].map((path, at) => ({
+        id: at + 1,
+        path,
+        address: path.toLowerCase(),
+      }));
+      world.stored.models = [
+        gear({ collection: "Parts/Small", favorite: true }),
+        gear({ id: 2, name: "Loose", favorite: true, files: [file("loose")] }),
+        gear({ id: 3, name: "Plain", files: [file("plain")] }),
+      ];
+      world.page.address = address;
+      world.show({ name, values, complete: true });
+      const verdict = await (await createObserver(world.views, LIMITS)).check();
+      return verdict.verdict === "disagrees"
+        ? verdict.discrepancies.map(({ expected, found }) => ({ expected, found }))
+        : [];
+    };
+    it.each([
+      { address: "/?favorites=true&v=models", name: "folder tree", values: ["Parts"] },
+      { address: "/?favorites=true&v=models", name: "tree", values: ["Parts", "Loose"] },
+      { address: "/?type=all&tag=petg", name: "folder tree", values: ["Spares"] },
+      { address: "/?type=all&tag=petg", name: "folder tree", values: [] },
+      { address: "/?favorites=true&tag=petg", name: "tree", values: [] },
+      { address: "/?q=gear", name: "folder tree", values: ["Parts", "Spares"] },
+    ])("may show $values in the $name at $address", async ({ address, name, values }) => {
+      expect(await shown(address, name, ...values)).toEqual([]);
+    });
+    it.each([
+      {
+        but: "a collection that does not exist",
+        address: "/?tag=petg",
+        name: "folder tree",
+        values: ["Ghosts"],
+        expected: "Parts, Spares",
+      },
+      {
+        but: "a missing branch with a favorite",
+        address: "/?favorites=true&v=models",
+        name: "folder tree",
+        values: ["Spares"],
+        expected: "Parts",
+      },
+      {
+        but: "a branch without a favorite",
+        address: "/?favorites=true&v=models",
+        name: "folder tree",
+        values: ["Parts", "Spares"],
+        expected: "Parts",
+      },
+      {
+        but: "a missing favorite outside collections",
+        address: "/?favorites=true&v=models",
+        name: "tree",
+        values: ["Parts"],
+        expected: "Loose, Parts",
+      },
+      {
+        but: "a missing collection beside a search text",
+        address: "/?q=gear",
+        name: "folder tree",
+        values: ["Parts"],
+        expected: "Parts, Spares",
+      },
+      {
+        but: "a missing collection on the page of a Model",
+        address: "/models/1?favorites=true",
+        name: "folder tree",
+        values: ["Parts"],
+        expected: "Parts, Spares",
+      },
+    ])("does not excuse $but", async ({ address, name, values, expected }) => {
+      expect(await shown(address, name, ...values)).toEqual([
+        { expected, found: values.join(", ") },
+      ]);
+    });
+  });
+
+  describe("an answer that is an error", () => {
+    const failsOnce = (world: World, view: "stored" | "work", error: Error, also = nothing) => {
+      const read = world.views[view];
+      let left = 1;
+      const answer = async () => {
+        if (left > 0) {
+          left -= 1;
+          also();
+          throw error;
+        }
+        return read();
+      };
+      Object.assign(world.views, { [view]: answer });
+    };
+    const broken = new ErrorAnswered("/api/v1/models", 500);
+
+    it.each(["stored", "work"] as const)(
+      "is reported if only one read of %s has it",
+      async (view) => {
+        const world = installation();
+        const observer = await createObserver(world.views, LIMITS);
+        failsOnce(world, view, broken);
+        expect(await observer.check()).toMatchObject({
+          verdict: "disagrees",
+          discrepancies: [{ kind: "api-error", found: "/api/v1/models answered 500" }],
+        });
+        expect(await observer.check()).toMatchObject({ verdict: "agrees" });
+      },
+    );
+    it("is reported by the first check if it came before the first action", async () => {
+      const world = installation();
+      failsOnce(world, "stored", broken);
+      const observer = await createObserver(world.views, LIMITS);
+      expect(kindsOf(await observer.check())).toEqual(["api-error"]);
+    });
+    it("is reported although the page could not be read at that moment", async () => {
+      const world = installation();
+      const observer = await createObserver(world.views, LIMITS);
+      const { shown } = world.views;
+      failsOnce(world, "stored", broken);
+      world.views.shown = async () => {
+        world.views.shown = shown;
+        throw new Unread("Execution context was destroyed");
+      };
+      expect(kindsOf(await observer.check())).toEqual(["api-error"]);
+    });
+    it("is reported although a service is gone afterwards", async () => {
+      const world = installation();
+      const observer = await createObserver(world.views, LIMITS);
+      failsOnce(world, "stored", broken);
+      world.failure.read = new Unreachable("models did not answer");
+      expect(kindsOf(await observer.check())).toEqual(["api-error"]);
+      expect(await observer.check()).toMatchObject({ reason: "unreachable" });
+    });
+    it("forgets nothing that the check should have judged", async () => {
+      const world = installation();
+      const observer = await createObserver(world.views, LIMITS);
+      observer.record(add, "done");
+      failsOnce(world, "stored", broken);
+      expect(kindsOf(await observer.check())).toEqual(["api-error"]);
+      expect(kindsOf(await observer.check())).toEqual(["missing"]);
+    });
+    it.each([
+      { status: 404, moving: true, kinds: [] },
+      { status: 404, moving: false, kinds: ["api-error"] },
+      { status: 500, moving: true, kinds: ["api-error"] },
+    ])("$status is reported as $kinds, page moving: $moving", async ({ status, moving, kinds }) => {
+      const world = installation();
+      const observer = await createObserver(world.views, LIMITS);
+      let activity = 0;
+      world.views.activity = () => activity;
+      failsOnce(world, "stored", new ErrorAnswered("/api/v1/models/1", status), () => {
+        if (moving) activity += 1;
+      });
+      expect(kindsOf(await observer.check())).toEqual(kinds);
+    });
+    it("is not what an overloaded service gives", async () => {
+      const world = installation();
+      const observer = await createObserver(world.views, LIMITS);
+      failsOnce(world, "stored", new Unreachable("/api/v1/models did not answer"));
+      expect(await observer.check()).toMatchObject({
+        verdict: "inconclusive",
+        reason: "unreachable",
+      });
+    });
+    it("is not a list that was read while it changed", async () => {
+      const world = installation();
+      const observer = await createObserver(world.views, LIMITS);
+      failsOnce(world, "stored", new ReadFailed("collection 9 is used and not listed"));
+      expect(await observer.check()).toMatchObject({ verdict: "agrees" });
+    });
+  });
+
+  describe("a look-up of a collection", () => {
+    const lookedUp = (lookup: string): typeof failedRead => ({
+      ...deadRead,
+      address: "/api/v1/collections/lookup?path=[hidden]",
+      lookup,
+    });
+    const LOOKUPS = ["?c=parts", "collections/1"];
+    const remove: Intent = { do: "delete-collection", collection: "Parts" };
+    const deleted = async (by: "user" | "colleague") => {
+      const world = installation();
+      const observer = await createObserver(world.views, LIMITS);
+      observer.record(remove, "done", by);
+      Object.assign(world.stored, { collections: [], trashedCollections: ["Parts"] });
+      return { world, observer };
+    };
+    it.each(LOOKUPS)("may be answered 404 for %s once the user deleted it", async (lookup) => {
+      const { world, observer } = await deleted("user");
+      world.problems.push(lookedUp(lookup));
+      expect(await observer.check()).toMatchObject({ verdict: "agrees" });
+      world.problems.push(lookedUp(lookup));
+      expect(await observer.check()).toMatchObject({ verdict: "agrees" });
+    });
+    it("may not show an error for it", async () => {
+      const { world, observer } = await deleted("user");
+      world.problems.push(lookedUp("?c=parts"));
+      world.notices.push("Could not load the collection");
+      expect(kindsOf(await observer.check())).toEqual(["needless-error"]);
+    });
+    it.each(LOOKUPS)("does not excuse %s if a colleague deleted it", async (lookup) => {
+      const { world, observer } = await deleted("colleague");
+      world.problems.push(lookedUp(lookup));
+      expect(await observer.check()).toMatchObject({
+        discrepancies: [{ expected: "a notice, as somebody else deleted it" }],
+      });
+    });
+    it.each<{ but: string; problem: Problem }>([
+      { but: "another collection", problem: lookedUp("?c=part") },
+      { but: "another id", problem: lookedUp("collections/11") },
+      { but: "another answer", problem: { ...lookedUp("?c=parts"), reason: "status 500" } },
+    ])("does not excuse $but", async ({ problem }) => {
+      const { world, observer } = await deleted("user");
+      world.problems.push(problem);
+      expect(kindsOf(await observer.check())).toEqual(["request-unhandled"]);
+    });
+    it("does not excuse one that still exists", async () => {
+      const world = installation();
+      const observer = await createObserver(world.views, LIMITS);
+      world.problems.push(lookedUp("?c=parts"));
+      expect(kindsOf(await observer.check())).toEqual(["request-unhandled"]);
+    });
+    it("does not excuse the old address of one that was renamed", async () => {
+      const world = installation();
+      const observer = await createObserver(world.views, LIMITS);
+      observer.record({ do: "rename-collection", collection: "Parts", to: "Spares" }, "done");
+      world.stored.collections = [{ id: 1, path: "Spares", address: "spares" }];
+      world.problems.push(lookedUp("?c=parts"));
+      expect(await observer.check()).toMatchObject({
+        discrepancies: [{ expected: "a notice or a successful retry" }],
+      });
+    });
+  });
+
+  describe("a read of something the user deleted", () => {
+    const remove: Intent = { do: "delete", models: ["Gear"] };
+    const removed = async (outcome: Outcome = "done") => {
+      const world = installation();
+      const observer = await createObserver(world.views, LIMITS);
+      observer.record(remove, outcome);
+      withoutGear(world);
+      return { world, observer };
+    };
+    it.each(["/api/v1/models/1", "/api/v1/models/1/print-jobs?limit=5", "/api/v1/files/10/raw"])(
+      "may be answered 404 at %s",
+      async (address) => {
+        const { world, observer } = await removed();
+        world.problems.push({ ...deadRead, address });
+        expect(await observer.check()).toMatchObject({ verdict: "agrees" });
+        world.problems.push({ ...deadRead, address });
+        expect(await observer.check()).toMatchObject({ verdict: "agrees" });
+      },
+    );
+    it("may be answered 404 for a collection with its Models", async () => {
+      const world = installation();
+      world.stored.models = [gear({ collection: "Parts" })];
+      const observer = await createObserver(world.views, LIMITS);
+      observer.record({ do: "delete-collection", collection: "Parts" }, "done");
+      withoutGear(world);
+      world.stored.collections = [];
+      world.stored.trashedCollections = ["Parts"];
+      world.problems.push(deadRead, { ...deadRead, address: "/api/v1/collections/1" });
+      expect(await observer.check()).toMatchObject({ verdict: "agrees" });
+    });
+    it.each<{ but: string; problem: Problem }>([
+      { but: "another answer", problem: { ...deadRead, reason: "status 500" } },
+      { but: "a change", problem: { ...deadRead, method: "PATCH" } },
+      { but: "another Model", problem: { ...deadRead, address: "/api/v1/models/11" } },
+      { but: "a list", problem: { ...deadRead, address: "/api/v1/models" } },
+    ])("does not excuse $but", async ({ problem }) => {
+      const { world, observer } = await removed();
+      world.problems.push(problem);
+      expect(kindsOf(await observer.check())).toEqual(["request-unhandled"]);
+    });
+    it("does not excuse a Model that is still stored", async () => {
+      const world = installation();
+      const observer = await createObserver(world.views, LIMITS);
+      world.problems.push(deadRead);
+      expect(kindsOf(await observer.check())).toEqual(["request-unhandled"]);
+    });
+    it("does not excuse a Model that came back", async () => {
+      const { world, observer } = await removed();
+      await observer.check();
+      observer.record({ do: "restore", models: ["Gear"] }, "done");
+      Object.assign(world.stored, { models: [gear()], trash: [] });
+      world.show(cards("Gear"));
+      world.problems.push(deadRead);
+      expect(kindsOf(await observer.check())).toEqual(["request-unhandled"]);
+    });
+    it("may come with the notice of a refused action", async () => {
+      const { world, observer } = await removed();
+      await observer.check();
+      const collection = "Parts";
+      observer.record({ do: "create-collection", collection }, "refused");
+      world.problems.push({ ...deadRead, notices: world.notices.length });
+      world.notices.push("That name is taken");
+      expect(await observer.check()).toMatchObject({ verdict: "agrees" });
+    });
+  });
+
+  describe("a page of a deleted Model", () => {
+    const stay = async (outcome: Outcome) => {
+      const world = installation();
+      const observer = await createObserver(world.views, LIMITS);
+      observer.record({ do: "delete", models: ["Gear"] }, outcome);
+      withoutGear(world);
+      Object.assign(world.page, { address: "/models/1", facts: [], alerts: ["Model not found"] });
+      world.problems.push(deadRead);
+      return observer;
+    };
+    it("must not stay open once the user deleted it", async () => {
+      const verdict = await (await stay("done")).check();
+      expect(verdict).toMatchObject({
+        discrepancies: [{ kind: "page-disagrees", subject: "page at /models/1" }],
+      });
+    });
+    it("must not stay open for a collection either", async () => {
+      const world = installation();
+      const observer = await createObserver(world.views, LIMITS);
+      observer.record({ do: "delete-collection", collection: "Parts" }, "done");
+      Object.assign(world.stored, { collections: [], trashedCollections: ["Parts"] });
+      const alerts = ["This collection may have been deleted"];
+      Object.assign(world.page, { address: "/?type=all&c=parts&cid=1", facts: [], alerts });
+      const verdict = await observer.check();
+      expect(verdict).toMatchObject({
+        discrepancies: [
+          {
+            kind: "page-disagrees",
+            expected: "another page, as Parts is deleted",
+            found: alerts[0],
+          },
+        ],
+      });
+      expect(await observer.check()).toMatchObject({ verdict: "agrees" });
+    });
+    it("may stay open while the user does not know whether it worked", async () => {
+      expect(await (await stay("lost")).check()).toMatchObject({ verdict: "agrees" });
+    });
+    it("may be opened again by going back", async () => {
+      const observer = await stay("done");
+      observer.record({ do: "look" }, "done");
+      expect(await observer.check()).toMatchObject({ verdict: "agrees" });
+    });
+  });
+
   describe("settling", () => {
     it("waits for work before it blames the product", async () => {
       const world = installation();
@@ -443,6 +937,45 @@ describe("observer", () => {
         world.show(cards("Gear", "Bracket"));
       });
       expect(await observer.check()).toMatchObject({ verdict: "agrees" });
+    });
+    it("waits for a derived output before it blames the product", async () => {
+      const world = installation();
+      const observer = await createObserver(world.views, LIMITS);
+      observer.record(add, "done");
+      world.unmade.push("derived thumbnail");
+      later(() => {
+        world.unmade.length = 0;
+        world.stored.models.push(bracket());
+        world.show(cards("Gear", "Bracket"));
+      });
+      expect(await observer.check()).toMatchObject({ verdict: "agrees" });
+    });
+    it("asks the installation nothing while the page is busy", async () => {
+      const world = installation();
+      const observer = await createObserver(world.views, LIMITS);
+      const { work } = world.views;
+      let asked = 0;
+      world.views.work = () => {
+        asked += 1;
+        return work();
+      };
+      world.waits.page = "1 requests of the page";
+      expect(await observer.check()).toMatchObject({ verdict: "inconclusive" });
+      expect(asked).toBe(0);
+    });
+    it("reads nothing more once the page began a request", async () => {
+      const world = installation();
+      const observer = await createObserver(world.views, LIMITS);
+      const { stored } = world.views;
+      let begun = 0;
+      let read = 0;
+      world.views.activity = () => (begun += begun < 6 ? 1 : 0);
+      world.views.stored = () => {
+        read += 1;
+        return stored();
+      };
+      expect(await observer.check()).toMatchObject({ verdict: "agrees" });
+      expect(read).toBe(1);
     });
     it("lets a settled page catch up within the patience", async () => {
       const world = installation();
@@ -497,6 +1030,13 @@ describe("observer", () => {
       spoil(world);
       expect(await observer.check()).toMatchObject({ verdict: "inconclusive", reason });
     });
+    it("says that the browser is gone although its page still waits", async () => {
+      const world = installation();
+      const observer = await createObserver(world.views, LIMITS);
+      world.waits.page = "1 requests of the page";
+      world.failure.lost = true;
+      expect(await observer.check()).toMatchObject({ reason: "browser-lost" });
+    });
     it("gives no verdict when time ends before the patience does", async () => {
       const world = installation();
       const observer = await createObserver(world.views, { patienceMs: 5_000, timeoutMs: 100 });
@@ -546,6 +1086,29 @@ describe("observer", () => {
     const observer = await createObserver(world.views, LIMITS);
     world.reload.absent = ["total"];
     expect(kindsOf(await observer.check())).toEqual(["page-incomplete"]);
+  });
+  it("waits longer when one check asks for it", async () => {
+    const world = installation();
+    const observer = await createObserver(world.views, LIMITS);
+    world.show();
+    later(() => world.show(cards("Gear")));
+    expect(await observer.check({ patienceMs: 5_000, timeoutMs: 5_000 })).toMatchObject({
+      verdict: "agrees",
+    });
+  });
+  it("says what it holds true after a verdict", async () => {
+    const world = installation();
+    const observer = await createObserver(world.views, LIMITS);
+    observer.record(add, "done");
+    world.stored.models.push(bracket());
+    world.show(cards("Gear", "Bracket"));
+    await observer.check();
+    const { world: held, stored } = observer.state();
+    expect(held.models.map(({ id, name }) => [id, name])).toEqual([
+      [1, "Gear"],
+      [2, "Bracket"],
+    ]);
+    expect(stored.models).toHaveLength(2);
   });
   it("names the page facts it judged", async () => {
     const world = installation();

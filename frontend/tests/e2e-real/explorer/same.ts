@@ -1,0 +1,291 @@
+import { KINDS, leaf } from "../observer/judge.ts";
+import { overtakingOf } from "./colleague.ts";
+import type { Finding } from "./journey.ts";
+import { escaped, parentOf } from "./names.ts";
+import { doneBy, intentOf, outcomeOf, type Step } from "./offers.ts";
+
+const PLAIN = new Set(["type", "sort", "c", "cid"]);
+/** The facts of a page that are lists, which the observer writes as text. */
+export const LISTS: ReadonlySet<string> = new Set([
+  "tree",
+  "folder tree",
+  "cards",
+  "folders",
+  "deleted Models",
+  "deleted collections",
+  "tags",
+]);
+const FOLDER_COUNTS = "folder counts";
+const COUNTS = new Set(["total", "revisions"]);
+const BLANK = new Set(["", "none", "nothing"]);
+const PART = /^(\S+) (.*?): (.*) → (.*)$/;
+const THING = /^(Model|collection|file) (?!sent to)(?:(.*?\.\w+) of )?(.*)$/;
+const AMOUNT =
+  /(?<!\d|\b(?:HTTP(?:\/[\d.]+)?|status(?: of)?|(?<!G-)code|exit(?:ed)?(?: with)?|signal|errno)["':=\s]*-?|\banswered |\berrors?(?: #?|\/)|\((?=[45]\d\d\)))\d+/gi;
+const UNTOUCHED = "nothing that was changed";
+
+/** Whether a step changed nothing, because it was refused or never reached the server. */
+export const hadNoEffect = (step: Step) =>
+  step.trouble === "request-lost" || outcomeOf(step) === "refused";
+
+/** Whether a step asks the product to change something. */
+export const isChange = (step: Step) => intentOf(step).do !== "look";
+
+const blank = (text: string) =>
+  text
+    .replaceAll(/\S*\binstallation-\w+/g, "installation-…")
+    .replaceAll(/\b(?=[a-f]*\d)[\da-f]{12,}\b/g, "#")
+    .replaceAll(AMOUNT, "#")
+    .replaceAll(/\s+/g, " ")
+    .trim();
+
+type Word = { word: string; slot: string };
+
+function namesOf(steps: Step[]): Word[] {
+  const names: Word[] = [];
+  JSON.stringify(steps, (key, value) => {
+    if (String(value) !== value || key === "act" || key === "trouble" || key === "sha256")
+      return value;
+    const slot = /^\d+$/.test(key) ? "tags" : key;
+    names.push({ word: value, slot }, { word: leaf(value), slot });
+    return value;
+  });
+  return names.filter(({ word }) => word);
+}
+
+/** The names and texts of some steps, the longest first. */
+export const wordsOf = (steps: Step[]): string[] =>
+  [...new Set(namesOf(steps).map(({ word }) => word))].toSorted(
+    (a, b) => b.length - a.length || (a < b ? -1 : 1),
+  );
+
+function oldNames(steps: Step[]): Set<string> {
+  const old = new Set<string>();
+  for (const step of steps) {
+    const done = doneBy(step);
+    if (hadNoEffect(step) || !("to" in done) || done.act === "move") continue;
+    const [name] = thingOf(done);
+    old.add(name).add(leaf(name));
+  }
+  return old;
+}
+
+function roleOf(name: string, steps: Step[]): string {
+  const own = namesOf(steps.slice(-1)).find(({ word }) => word === name);
+  if (own) return `the ${own.slot} of the last step`;
+  if (oldNames(steps).has(name)) return "an old name";
+  return wordsOf(steps.filter(isChange)).includes(name) ? "something changed before" : UNTOUCHED;
+}
+
+function withRoles(text: string, steps: Step[]): string {
+  const known = wordsOf(steps).filter((word) => roleOf(word, steps) !== UNTOUCHED);
+  if (!known.length) return blank(text);
+  const whole = String.raw`(?<![\p{L}\p{N}])(?:${known.map(escaped).join("|")})(?![\p{L}\p{N}])`;
+  return blank(text.replaceAll(new RegExp(whole, "gu"), (word) => `<${roleOf(word, steps)}>`));
+}
+
+function pageAt(address: string): string {
+  const { pathname, searchParams } = new URL(address, "http://page");
+  if (pathname !== "/") return blank(pathname);
+  const plain = [...searchParams.keys()].every((key) => PLAIN.has(key));
+  return plain ? "the Library" : "the filtered Library";
+}
+
+/** The Model or collection that a step is about, if it is about one. */
+export function thingOf(step: Step): string[] {
+  const done = doneBy(step);
+  if ("model" in done) return [done.model];
+  return "collection" in done && done.collection !== null ? [done.collection] : [];
+}
+
+type Origin = { name: string; made: boolean };
+
+function originOf(thing: string, before: Step[]): Origin {
+  let name = thing;
+  for (const step of before.toReversed()) {
+    if (hadNoEffect(step)) continue;
+    const done = doneBy(step);
+    if (done.act === "rename" && done.to === name) name = done.model;
+    if (done.act === "rename-collection") {
+      const target = [parentOf(done.collection), done.to].filter(Boolean).join("/");
+      if (name === target || name.startsWith(`${target}/`))
+        name = done.collection + name.slice(target.length);
+    }
+    const made = done.act === "upload" || done.act === "create-collection";
+    if (made && thingOf(done).includes(name)) return { name, made };
+  }
+  return { name, made: false };
+}
+
+function modelBefore(steps: Step[]): Origin | null {
+  const at = steps.findLastIndex((step) => "model" in doneBy(step));
+  return at < 0 ? null : originOf(thingOf(steps[at])[0], steps.slice(0, at));
+}
+
+function historyOf(field: "description" | "collection", model: Origin, steps: Step[]): string[] {
+  const values = field === "description" ? [""] : [];
+  steps.forEach((step, at) => {
+    const done = doneBy(step);
+    if (hadNoEffect(step) || (done.act !== "describe" && done.act !== "move")) return;
+    if (originOf(done.model, steps.slice(0, at)).name !== model.name) return;
+    if (field === "description" && done.act === "describe") values.push(done.text);
+    if (field === "collection" && done.act === "move") values.push(done.from ?? "", done.to ?? "");
+  });
+  return values;
+}
+
+function valueRole(text: string, history: string[], steps: Step[]): string {
+  const value = BLANK.has(text) ? "" : text.replace(/^"(.*)"$/, "$1").replaceAll(" / ", "/");
+  const own = history.toReversed().findIndex((one) => one === value);
+  if (own === 0) return "its value";
+  if (own === 1 || (own > 1 && value)) return "an earlier value of its own";
+  return value ? roleOf(value, steps) : "nothing";
+}
+
+/** The entries of a list. A name with a comma is only read as one if it is among the `words`. */
+export function entriesOf(text: string, words: string[]): string[] {
+  const entries: string[] = [];
+  for (let left = BLANK.has(text) ? "" : text; left;) {
+    const known = words.find((word) => left === word || left.startsWith(`${word}, `));
+    const entry = known ?? left.split(", ", 1)[0];
+    entries.push(entry);
+    left = left.slice(entry.length + 2);
+  }
+  return entries;
+}
+
+function listDifference({ expected, found }: Finding, steps: Step[]): string {
+  const words = wordsOf(steps);
+  const [owed, shown] = [entriesOf(expected, words), entriesOf(found, words)];
+  const more = (list: string[], other: string[]) =>
+    list.filter((entry) => {
+      const amount = (all: string[]) => all.filter((one) => one === entry).length;
+      return amount(list) > amount(other);
+    });
+  const say = (verb: string, entries: string[]) => {
+    const roles = [...new Set(entries.map((entry) => roleOf(entry, steps)))].toSorted();
+    return roles.length ? [`${verb} ${roles.join(" + ")}`] : [];
+  };
+  const surplus = more(shown, owed);
+  return [
+    ...say("lacks", more(owed, shown)),
+    ...say(
+      "shows",
+      surplus.filter((entry) => !owed.includes(entry)),
+    ),
+    ...say(
+      "repeats",
+      surplus.filter((entry) => owed.includes(entry)),
+    ),
+  ].join(", ");
+}
+
+function countDifference({ expected, found }: Finding, steps: Step[]): string {
+  const countsIn = (text: string) =>
+    new Map(
+      entriesOf(text, []).map((entry): [string, number] => {
+        const at = entry.lastIndexOf(" ");
+        return [entry.slice(0, at), Number(entry.slice(at + 1))];
+      }),
+    );
+  const [owed, shown] = [countsIn(expected), countsIn(found)];
+  const wrong = [...new Set([...owed.keys(), ...shown.keys()])].flatMap((name) => {
+    const [right, now] = [owed.get(name), shown.get(name)];
+    if (right === now) return [];
+    const how =
+      right === undefined
+        ? "shows"
+        : now === undefined
+          ? "lacks"
+          : now > right
+            ? "too many in"
+            : "too few in";
+    return [`${how} ${roleOf(name, steps)}`];
+  });
+  return [...new Set(wrong)].toSorted().join(", ");
+}
+
+type Topic = { fact: string; about: string; model: Origin | null };
+
+function topicOf({ kind, subject }: Finding, steps: Step[]): Topic {
+  const [, shown, address] = /^(.*?) at (\/.*)$/.exec(subject) ?? [];
+  if (shown)
+    return { fact: shown, about: `${shown} at ${pageAt(address)}`, model: modelBefore(steps) };
+  const [, field, name] = /^(\w+) of (.*)$/.exec(subject) ?? [];
+  if (kind === "field-changed" && field)
+    return {
+      fact: field,
+      about: `${field} of ${roleOf(name, steps)}`,
+      model: originOf(name, steps),
+    };
+  const [, thing, file, owner] = THING.exec(subject) ?? [];
+  if (!thing) return { fact: "", about: blank(subject), model: null };
+  const roles = [file, owner].filter(Boolean).map((one) => roleOf(one, steps));
+  return { fact: "", about: `${thing}: ${roles.join(" of ")}`, model: null };
+}
+
+function differenceOf({ fact, model }: Topic, finding: Finding, steps: Step[]): string {
+  const { expected, found } = finding;
+  if (LISTS.has(fact)) return listDifference(finding, steps);
+  if (fact === FOLDER_COUNTS) return countDifference(finding, steps);
+  if (COUNTS.has(fact) && Number(expected) !== Number(found) && Number(found) >= 0)
+    return Number(found) > Number(expected) ? "too many" : "too few";
+  if (fact !== "description" && fact !== "collection")
+    return `${withRoles(expected, steps)} → ${withRoles(found, steps)}`;
+  const history = model ? historyOf(fact, model, steps) : [];
+  return `${valueRole(expected, history, steps)} → ${valueRole(found, history, steps)}`;
+}
+
+function impossibility({ found }: Finding, steps: Step[]): string {
+  const [reason, log] = found.split("Call log:");
+  const [, waited = ""] = /waiting for (.*?)(?: - |$)/.exec(log ?? "") ?? [];
+  const there = log?.includes("locator resolved to") ? "it is there" : "it is not there";
+  const [thing] = steps.slice(-1).flatMap(thingOf);
+  const { name, made } = originOf(thing ?? "nothing in particular", steps);
+  const origin = made ? "one made in the journey" : name;
+  return `${origin}, ${withRoles(`${reason} ${waited}`, steps)}${log ? `, ${there}` : ""}`;
+}
+
+const isKind = (text: string) => KINDS.find((kind) => kind === text);
+
+function withOvertaking(step: Step): Step[] {
+  const change = overtakingOf(step, { models: [] });
+  return change ? [{ act: "colleague", step: change }, step] : [step];
+}
+
+function partsOf(text: string, steps: Step[]): string {
+  const parts = text.split("; ").map((part) => {
+    const [, kind, subject, expected, found] = PART.exec(part) ?? [];
+    const known = isKind(kind ?? "");
+    return known
+      ? failureOf({ kind: known, subject, expected, found }, steps)
+      : withRoles(part, steps);
+  });
+  return [...new Set(parts)].toSorted().join("; ");
+}
+
+/**
+ * What makes two discrepancies the same failure: the rule of the observer, what it is about and
+ * what the user would notice. Identities, amounts and times are left out, and a number that says
+ * which error it was is not.
+ *
+ * `journey` is what was done up to the discrepancy, by the user and by their colleague. A name or
+ * text is replaced by its part in the journey: named by the last step, an old name, changed
+ * before, or none of these. So another Model may stand in for the first, but not one with another
+ * part. A step that could not be done must also be about a thing that came from the same place,
+ * and find it or miss it alike.
+ */
+export function failureOf(finding: Finding, journey: Step[]): string {
+  const steps = journey.flatMap(withOvertaking);
+  const { kind, found } = finding;
+  const topic = topicOf(finding, steps);
+  const say = (how: string) => [kind, topic.about, how].join(" | ");
+  if (kind === "half-applied" || kind === "refused-but-changed") return say(partsOf(found, steps));
+  if (kind === "step-impossible") return say(impossibility(finding, steps));
+  return say(differenceOf(topic, finding, steps));
+}
+
+/** The failures of a journey that ended in some discrepancies, in the order they were found. */
+export const failuresOf = (findings: Finding[], steps: Step[]): string[] => [
+  ...new Set(findings.map((finding) => failureOf(finding, steps))),
+];

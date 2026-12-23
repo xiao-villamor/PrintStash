@@ -108,6 +108,7 @@ async function run(name: JourneyName, seed: number, minimal: boolean): Promise<E
         stdio: "ignore",
         env: {
           PATH: process.env.PATH,
+          LD_LIBRARY_PATH: process.env.LD_LIBRARY_PATH,
           HOME: work,
           TMPDIR: work,
           LANG: "C.UTF-8",

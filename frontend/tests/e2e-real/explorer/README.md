@@ -1,0 +1,203 @@
+# Explorer
+
+Lets a generator use the Library as a person would, in a real browser and a real
+installation, while the [observer](../observer/README.md) judges every step.
+
+```bash
+node scripts/explore.ts --generator seeded --seed 7 --budget 10m --out DIR
+node scripts/explore.ts --replay DIR/result.json --out OTHER_DIR
+node scripts/explore.ts --reduce DIR/result.json --budget 10m --out OTHER_DIR
+node scripts/explore.ts --corpus --out OTHER_DIR
+```
+
+The first explores. `--replay` does the steps of a result once and says whether the stored
+discrepancy was found again, was not found, or another one was. It is found again only if
+exactly the same steps end in the same failure. If a [known finding](#known-findings) excuses
+it, it was still found again, and the message names that finding. If a step is not possible any
+more, there is no verdict. [`--reduce`](#reduce-a-failure) gives back the shortest journey, and may also be
+written as `--replay DIR/result.json --shorten`. [`--corpus`](#corpus) repeats every case that
+was kept.
+
+The journey offers the steps that are possible now, with a weight for each, and the generator
+only picks one. All generators therefore share the actions, the observer and a reset of the
+installation before each journey. `--journeys` and `--length` (8 steps) limit a run. The budget
+begins once the first installation is up. While the user works in one installation, another is
+made ready.
+
+Journeys begin in turn from each of these, and twice as often from `lived-in`, or from one of
+them with `--start`:
+
+| Start      | What the Library holds                                                                    |
+| ---------- | ----------------------------------------------------------------------------------------- |
+| `lived-in` | A nested collection, a Model with two files, a description and tags, and things in Trash. |
+| `stocked`  | Three Models and two collections.                                                         |
+| `empty`    | Nothing.                                                                                  |
+
+| Exit code | Meaning                                                                                                             |
+| --------- | ------------------------------------------------------------------------------------------------------------------- |
+| 0         | Nothing new found in N actions. It is not a proof that nothing is wrong.                                            |
+| 1         | A discrepancy that is not written down, or a stored one that a replay found again.                                  |
+| 2         | No verdict: a journey had none twice, somebody stopped the run, no page was judged or something could not be ended. |
+
+`result.json` holds the commit, whether the checkout had changes, the seed, the generator's
+version, the start state, the shortest sequence with what was expected and observed, the time
+to the first discrepancy and the speed. `checks` says how many checks judged a fact on the
+page and how many judged none. `trialsUsed` says how many combinations of start, act and trouble
+were tried, and `looks` how many actions changed nothing.
+
+The message and `result.json` also say what does not change the exit code:
+
+- `known` and `cases` count the known findings and the open cases that were met, and `excused`
+  holds the steps and the discrepancies of each time.
+- `repeated` holds the first attempt at each journey that had no verdict and was played again,
+  with the reason and how the second attempt ended.
+- `besides` is what else went wrong in the step that found something, such as a page that could
+  not be loaded again.
+
+`unclosed` is what the run could not end or remove. A discrepancy may come before the first step,
+while the start is prepared. Its `sequence` is then empty. It can be replayed and reduced like any
+other, but a replay that does not meet it is no verdict, because no step was there to provoke it.
+
+## Stopping a run
+
+SIGINT, SIGTERM and SIGHUP, which a closed terminal sends, end a run with exit code 2. It ends
+its processes and removes its installations first, and further signals do not cut that short.
+SIGKILL leaves everything. Each command names what killed runs left in its `--out` directory or
+still running anywhere, and removes nothing. It names an installation only if the process that
+made it is over. To remove one, from `frontend/`:
+
+```bash
+pnpm harness clean DIR/installation-XXXXXX/one   # each directory in it: one, two, new-N
+rm -r DIR/installation-XXXXXX
+```
+
+A killed Chromium ends by itself and leaves `playwright*` directories in `TMPDIR`.
+
+## What it tries first
+
+[guide.ts](guide.ts) changes the weights of the offers during a run, for every generator. What
+was tried already from the same start counts little. A step that only opens a page counts for
+what is left to try there, and for whether a step has changed that page since the user saw it.
+
+## Generators
+
+| Name         | Chooses by                                                         | Shortens a failure | Honours `--seed` |
+| ------------ | ------------------------------------------------------------------ | ------------------ | ---------------- |
+| `seeded`     | A weighted draw among the offers.                                  | With `--reduce`    | Yes              |
+| `fast-check` | Model-based commands, one for each act.                            | Yes                | Yes              |
+| `bombadil`   | The weighted tree of offers, through Bombadil's `external` driver. | With `--reduce`    | No               |
+
+The last two are candidates and not dependencies of the repository. Their adapters and
+binaries are read from `EXPLORER_TOOLS`, which defaults to the ignored
+`reports/explorer-tools`. A replay repeats the concrete steps, so it needs neither the
+generator nor its seed.
+
+## Steps
+
+[offers.ts](offers.ts) holds the acts, their weights and when each is possible.
+[user.ts](user.ts) performs them. A step may carry a trouble:
+
+| Trouble        | What happens                                                              |
+| -------------- | ------------------------------------------------------------------------- |
+| `slow`         | The answer comes late.                                                    |
+| `double`       | The button is pressed twice.                                              |
+| `answer-lost`  | The server applies the change and the user never hears of it.             |
+| `request-lost` | The change never reaches the server.                                      |
+| `refused`      | The server answers with an error and changes nothing.                     |
+| `overtaken`    | A colleague changes the same Model between opening an edit and saving it. |
+
+A change may be refused if somebody overtook it, or if the answer to an earlier change of the
+same Model or collection was lost. Then the user must be told. Nothing between the change and
+its refusal is accepted, and every other change must be saved.
+
+[colleague.ts](colleague.ts) is a second user, an administrator who works through the public API.
+An open page need not know what they did. The page loaded again must, and the user goes on from
+there.
+
+## Reduce a failure
+
+`--reduce` gives back the shortest journey that still ends in the same failure, confirms it and
+keeps it in the [corpus](corpus). It needs nothing else from a person. The budget begins once
+the installation is up. [reduce.ts](reduce.ts) decides what to try:
+
+1. It repeats the original three times. If one of them does not fail, it says `unstable k/3` and
+   does not reduce. A failure before the first step says nothing about the steps, so that attempt
+   is made again.
+2. It tries to do only what was done to one thing, by the shortest way ([direct.ts](direct.ts)).
+   Then it leaves out groups of steps, single steps, troubles, files, the second tab and pairs
+   of steps, until a whole round finds nothing. Each attempt begins after a reset.
+3. It repeats the result three times, each in an installation that never existed before. Each
+   time the same steps must end in the same failure. If they do not, it goes back to the last
+   longer journey and reduces that one again.
+
+A step that lost what it needs is left out, not forced. Steps of the colleague are kept or left
+out like those of the user. A thing whose rename was removed keeps its old name in the steps
+that follow ([shorter.ts](shorter.ts)). Each removal is tried once, so the result is the
+shortest that was found and not a proof that no other is shorter.
+
+Two discrepancies are the same failure if the rule of the observer, what it is about and what
+the user would notice are the same ([same.ts](same.ts)). Identities and amounts do not count,
+but the status of an answer, an exit code, a signal and the number of an error do. A name is compared by its part
+in the journey: named by the last step, an old name, changed before, or none of these. A step
+that could not be done (`step-impossible`) must also be about a thing that came from the same
+place, with its control missing in both or there in both. The observer writes lists as text, so
+a name with a comma is only read as one if a step has it. Keep such names out of the start state.
+
+A journey that fails in another way is not accepted. It is saved as `other-N.json`, which can be
+replayed or reduced too. A journey ends at the first failure, so one of those may also be why the
+original is called unstable.
+
+| Exit code | Meaning                                                                                                |
+| --------- | ------------------------------------------------------------------------------------------------------ |
+| 0         | Reduced, shown 3 of 3 times in new installations and kept.                                             |
+| 1         | Unstable, and nothing was kept. Or a case that is marked as fixed is back.                             |
+| 2         | No verdict: the original could not be judged or repeated in time, or a new installation did not start. |
+
+`reduction.json` holds the attempts, the time and the result. When the time runs out before
+everything was tried, the result is confirmed and kept all the same, and the message says so.
+Confirming is never cut short, so a journey that could not be shortened may exceed the budget.
+
+## Corpus
+
+Each file of [corpus](corpus) is one confirmed case: where it was found, the journey that found
+it, the shortest one, what it ended in, and its class and priority. Both are guessed from the
+rule that was broken, so correct them by hand if they are wrong. Run `pnpm format` before you
+commit a new case.
+
+- An `open` case must go on failing in the same way, and in no other. It is only said to be gone
+  when it did not fail in three attempts.
+- A `fixed` case must not fail at all, and is tried once. Change the status in the pull request
+  that fixes the defect, and leave the file as a regression.
+
+Paths, addresses, credentials and emails are replaced before the journey is repeated, so what was
+confirmed is what is kept.
+
+Exploring goes on after an open case. It recognises one by the failure that the case was kept
+for, with the [rule above](#reduce-a-failure), and only if what went wrong around the steps of the
+shortest journey, such as a lost answer, went wrong here too. What the case was kept with is only accepted
+beside that failure. The page is then loaded again. If the case is still there, the journey ends
+and the next one begins. A replay, a reduction and `--corpus` do not go on after open cases.
+
+`--corpus` repeats all of them without the generator or its seed. It exits with 0 if every case
+is as its status says, 1 if one is not, and 2 if one could not be judged, for example because a
+step is no longer possible. If a known finding would hide an open case, it is not applied to it.
+CI checks the rules of the reducer and the shape of the files. Repeating the cases needs a
+browser and is done by hand.
+
+## Known findings
+
+[known-findings.json](known-findings.json) lists defects of the product that are written down
+already. An entry covers a discrepancy only if the kind, the subject and a recent step match
+and the difference is in that step's own words. In a list nothing else may differ, and a step
+that never took effect may only explain what the list shows too much, not what it lacks. Outside
+lists, `found` is a pattern for the whole observed text, not for a part of it. The journey
+then loads the page again and judges it again. If the step itself was impossible, it is tried
+once more there. Remove an entry when its defect is fixed.
+
+## What it does not do
+
+- Print, add a Revision or use anything outside the Library, a Model and Trash.
+- Judge the page of a search or a filter beyond Models that do not exist.
+- End a session while two tabs are open.
+- Look at the pages of the colleague, or give them fewer rights than an administrator.
+- Expect an open page to follow what a colleague does.

@@ -99,7 +99,10 @@ READERS = {
             "frontend/tests/repo/*.ts*",
         ),
         {
-            "frontend/playwright.*": "Vitest reads these files and runs none of their tests."
+            "frontend/playwright.*": "Vitest reads these files and runs none of their tests.",
+            f"{E2E}harness/installation.ts": (
+                "The tests of the explorer give it a stand-in and start no installation."
+            ),
         },
     ),
     "browser-smoke": Job(

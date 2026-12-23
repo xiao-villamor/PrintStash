@@ -40,9 +40,10 @@ const alert = (page: Page, text: string) =>
     document.body.append(element);
   }, text);
 const screen = { address: "/", facts: [], absent: [], alerts: [], deep: false };
+const calm = { gone: new Map<string, string>(), troubled: false };
 const kinds = (watch: Watch) => {
   const { problems, notices } = watch.evidence();
-  return compareProblems(problems, notices, screen).map(({ kind }) => kind);
+  return compareProblems(problems, notices, screen, calm).map(({ kind }) => kind);
 };
 
 test.describe("browser evidence", () => {
@@ -84,6 +85,102 @@ test.describe("browser evidence", () => {
     await expect.poll(() => kinds(watch)).toEqual([]);
   });
 
+  test.describe("thumbnails read while access changed", () => {
+    const list = "/api/v1/models/browse";
+    const thumbnails = `${list}/thumbnails?model_id=1`;
+    test.beforeEach(async ({ context, watch }) => {
+      expect(watch.evidence().problems).toEqual([]);
+      await context.route(`${ORIGIN}${list}**`, (route) => route.fulfill({ body: "{}" }));
+      await context.route(`${ORIGIN}${thumbnails}`, (route) =>
+        route.fulfill({ status: 409, json: { detail: "browse_refresh_required" } }),
+      );
+    });
+
+    test("are accepted once the page reads the list again", async ({ page, watch }) => {
+      await request(page, list);
+      await request(page, thumbnails);
+      await expect.poll(() => kinds(watch)).toEqual(["request-unhandled"]);
+      await request(page, `${list}?sort=date-desc`);
+      await expect.poll(() => kinds(watch)).toEqual([]);
+    });
+    test("are not accepted because another tab reads it", async ({ context, page, watch }) => {
+      await request(page, thumbnails);
+      const other = await context.newPage();
+      await other.goto(ORIGIN);
+      await request(other, list);
+      await expect.poll(() => watch.flying(other)).toBe(0);
+      expect(kinds(watch)).toEqual(["request-unhandled"]);
+    });
+    test("are not accepted because an earlier read of it ends", async ({
+      context,
+      page,
+      watch,
+    }) => {
+      const answer = Promise.withResolvers<void>();
+      await context.route(`${ORIGIN}${list}?early`, async (route) => {
+        await answer.promise;
+        await route.fulfill({ body: "{}" });
+      });
+      await page.evaluate((url) => void fetch(url), `${list}?early`);
+      await request(page, thumbnails);
+      await expect.poll(() => kinds(watch)).toEqual(["request-unhandled"]);
+      answer.resolve();
+      await expect.poll(() => watch.flying(page)).toBe(0);
+      expect(kinds(watch)).toEqual(["request-unhandled"]);
+    });
+    test("ask nothing of a page that has left the Library", async ({ page, watch }) => {
+      await request(page, thumbnails);
+      await expect.poll(() => kinds(watch)).toEqual(["request-unhandled"]);
+      await page.evaluate(() => history.pushState(null, "", "/models/1"));
+      await expect.poll(() => kinds(watch)).toEqual([]);
+    });
+    test("are not accepted for another reason", async ({ context, page, watch }) => {
+      await context.route(`${ORIGIN}${thumbnails}`, (route) =>
+        route.fulfill({ status: 409, json: { detail: "Somebody else changed 3 of these" } }),
+      );
+      await request(page, thumbnails);
+      await request(page, list);
+      await expect.poll(() => watch.evidence().problems).toMatchObject([{ code: null }]);
+      expect(kinds(watch)).toEqual(["request-unhandled"]);
+    });
+  });
+
+  test("names the collection that a look-up asked for", async ({ context, page, watch }) => {
+    const lookup = "/api/v1/collections/lookup";
+    await context.route(`${ORIGIN}${lookup}**`, (route) =>
+      route.fulfill({ status: 404, body: "{}" }),
+    );
+    await request(page, `${lookup}?path=tools%2Fsmall`);
+    await request(page, `${lookup}?id=3`);
+    await request(page, "/404?id=3");
+    await request(page, `${lookup}?path=${encodeURIComponent(SECRET)}`);
+    await expect
+      .poll(() => watch.evidence().problems)
+      .toMatchObject([
+        { lookup: "?c=tools/small", address: `${lookup}?path=[hidden]` },
+        { lookup: "collections/3" },
+        { lookup: null },
+        { lookup: null, address: `${lookup}?path=[hidden]` },
+      ]);
+  });
+
+  test("names the collection whose children were asked for", async ({ context, page, watch }) => {
+    const children = "/api/v1/collections/children";
+    await context.route(`${ORIGIN}/api/v1/**`, (route) =>
+      route.fulfill({ status: 404, body: "{}" }),
+    );
+    await request(page, `${children}?limit=50&parent_id=3`);
+    await request(page, `${children}?limit=50`);
+    await request(page, "/api/v1/models?parent_id=3");
+    await expect
+      .poll(() => watch.evidence().problems)
+      .toMatchObject([
+        { lookup: "collections/3", address: `${children}?limit=[hidden]&parent_id=[hidden]` },
+        { lookup: null },
+        { lookup: null },
+      ]);
+  });
+
   test("ignores a request that the page cancelled", async ({ context, page, watch }) => {
     await context.route(`${ORIGIN}/slow`, () => undefined);
     await page.evaluate(() => {
@@ -121,6 +218,15 @@ test.describe("browser evidence", () => {
     });
     await expect(page.getByText("Name already in use")).toHaveCount(0);
     await expect.poll(() => watch.evidence().notices).toEqual(["Name already in use"]);
+  });
+
+  test("records a notice of a tab that the page opened", async ({ context, page, watch }) => {
+    const opening = context.waitForEvent("page");
+    await page.evaluate(() => void window.open(location.href));
+    const tab = await opening;
+    await tab.waitForLoadState();
+    await alert(tab, "That name is taken");
+    await expect.poll(() => watch.evidence().notices).toEqual(["That name is taken"]);
   });
 
   test("keeps no credential", async ({ context, page, watch }) => {

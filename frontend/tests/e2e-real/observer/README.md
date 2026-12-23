@@ -12,9 +12,11 @@ const verdict = await observer.check();
 ```
 
 - `record(intent, outcome)` says what the user asked for and how it ended for them:
-  `done`, `refused` or `lost` (the response never arrived). An [intent](world.ts) is plain
+  `done`, `refused`, `lost` (the response never arrived) or `doubtful` (the page may have been
+  out of date, so the product may refuse the action if it says so). An [intent](world.ts) is plain
   data, so a journey can be stored and replayed. Use `look` for anything that must change
   nothing: opening a page, going back, reloading, cancelling a dialog.
+  Pass `"colleague"` as a third argument for what somebody else did.
 - `retry(action, outcome)` says that the user repeated an action. It must not take effect twice.
 - `check()` waits for the installation to settle and gives one of three verdicts.
 
@@ -47,26 +49,42 @@ reported once. A page that stays wrong is reported at every check.
 
 Uncaught errors, console errors and failed requests come from the browser. A failed request
 is handled if a notice appeared after it began or if the same request later succeeded.
-[redact.ts](redact.ts) removes credentials, cookies and tokens from everything kept. Headers,
-cookies and bodies are never read.
+[redact.ts](redact.ts) removes credentials, cookies and tokens from everything kept. Headers
+and cookies are never read, and of all bodies only the error code of an answer 409.
+
+One refusal is part of the product's contract. The read of thumbnails is answered 409
+`browse_refresh_required` when what the user may see changed meanwhile. It is accepted once the
+same page has read the Library's list again, or has left the Library. Any other 409 is judged
+like every failed request, and so is this one if the page does nothing about it. More than ten
+of them in one check are a finding, even if the page never settles.
 
 ## When the installation has settled
 
 There is no fixed wait. All of these must hold before and after the views are read, and no
 page may begin a request in between:
 
-1. No Job is queued, running or interrupted, system Jobs included.
+1. No Job is queued, running or interrupted, system Jobs included. Maintenance that only a
+   schedule starts, such as retention, is not waited for: after a start it takes many seconds,
+   and what it breaks is still seen by the next check. If it fails, that is reported, even
+   beside a refused or lost action.
 2. No derived output of a file is pending, queued or running. A finished upload has some of
    these for a moment before a Job exists for them, so an empty list of Jobs is not enough.
 3. No page waits for a request.
 
 If settled views disagree, they are read again until they have disagreed for `patienceMs`
 (5 s) while settled, because a page draws after its answer arrives. Only then is the product
-blamed. If that point is not reached within `timeoutMs` (60 s), the check is inconclusive.
+blamed. If that point is not reached within `timeoutMs` (60 s), the check is inconclusive. A
+read of the API that takes more than 15 s is asked for once more within the same check. If that
+is too slow as well, the check is inconclusive.
+
+An answer that is an error is reported at once as `api-error`, even if the next read would
+succeed, because no patience makes it right. What the check had to judge is judged by the next
+one. Only a 404 is read again, and only if a page began a request meanwhile, which may have
+deleted what was asked for.
 
 A page learns of its own user's actions at once, and of anybody else's from a periodic
-refresh, seen 5 to 12 s later. If a generator acts through another session, pass a
-`patienceMs` above that, or the open page is reported as `page-disagrees`.
+refresh, seen 5 to 12 s later in the Library. An open Model was not seen to follow within 15 s. If somebody else acted, pass `outdated`: then only the page loaded again
+must show what is stored.
 
 ## A page that is not drawn
 
@@ -75,6 +93,20 @@ of the Library or the name of a Model. A page that still lacks one when the pati
 `page-incomplete`, whether it is blank, a skeleton or half drawn. A page with an alert has
 told its user, and a Model that is not stored owes nothing. The page loaded again follows the
 same rule.
+
+## A read of something the user deleted
+
+A page may ask once more for a Model, file or collection that its user has deleted, and be
+answered 404. That is no discrepancy while the page is right. It is one if the user sees an
+error for it (`needless-error`), or if the page stays on the Model or collection after a
+deletion that succeeded (`page-disagrees`). While the user cannot know whether the deletion
+worked, or after they go back to that address, the page may say that it does not exist.
+
+The same holds for a look-up of a collection by its path or id and for a read of its children,
+with two limits. The old address of a collection that was renamed is not deleted, so a 404 for
+it is reported. So is a look-up of a collection that a colleague deleted, because nobody told
+the user. These are two failures: what was expected tells them apart, so an open case of one
+never excuses the other.
 
 ## After a lost response
 
@@ -85,7 +117,10 @@ it may show the whole state from before. The page loaded again must show what is
 ## The same file twice
 
 Stored bytes never make a second Model. If the user uploads the same file again on purpose,
-the Model that holds it may keep one copy or gain another. A `retry` may add nothing.
+the Model that holds it may keep one copy or gain another. If that Model is in no collection,
+it is put in the one asked for; otherwise it stays where it is. A Model with a mesh is known
+by its mesh, so G-code that only such Models hold may also begin a Model of its own. A `retry`
+may add nothing.
 
 ## What it cannot see
 
@@ -93,8 +128,11 @@ the Model that holds it may keep one copy or gain another. A `retry` may add not
 - Anything but text and state in the accessibility tree: layout, colours, thumbnails, the 3D
   view, focus and motion.
 - The content of a page it has no reader for, such as Search or Statistics. `judged` then has
-  no `page` entry. With filters, a page is only checked for Models that do not exist.
+  no `page` entry. With filters, a page is only checked for Models and collections that do not
+  exist, and its sidebar for the branches that hold a favorite if that is the only filter. A
+  search text does not change the sidebar, which must then be whole.
 - Models beyond those a long page has drawn, except by their count.
+- Where one tag of a Model ends on its page: the words of its tags are compared.
 - Multipart Models, documents, Revision labels and recommendations, print history and
   deleted single files. The model does not hold them, and a page listing multipart Models
   would be reported as wrong.

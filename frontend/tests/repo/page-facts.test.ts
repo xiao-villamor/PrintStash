@@ -17,6 +17,7 @@ const model = (id: number, name: string, changes: Partial<StoredModel> = {}): St
   favorite: false,
   files: [{ name: `${name}.gcode`, sha256: name }],
   gcodes: 1,
+  fileIds: [],
   ...changes,
 });
 const stored: Stored = {
@@ -57,11 +58,13 @@ const ROOT = `${TREE}- main:
   - heading "Library" [level=1]
   - region "Library":
     - checkbox "Select folder Parts"
+    - button "Parts 1 model"
   - radio "All 1" [checked]
 ${card("bracket")}`;
 const PARTS = `${TREE}- main:
   - heading "Parts" [level=1]
   - checkbox "Select folder Small"
+  - button "Small 0 models"
   - radio "All 1" [checked]
   - article:
     - 'checkbox "Select gear: \\"big\\""'
@@ -109,6 +112,8 @@ describe("page facts", () => {
     { fact: "cards", at: "/", from: "Select bracket", to: "Select bolt" },
     { fact: "total", at: "/", from: "All 1", to: "All 2" },
     { fact: "folders", at: "/", from: "Select folder Parts", to: "Select folder Old" },
+    { fact: "folder counts", at: "/", from: "Parts 1 model", to: "Parts 2 models" },
+    { fact: "folder counts", at: COLLECTION, from: "Small 0 models", to: "Small 1 model" },
     { fact: "tree", at: "/", from: 'treeitem "bracket"', to: 'treeitem "bolt"' },
     { fact: "name", at: "/models/2", from: 'gear: \\"big\\"" [', to: 'gear" [' },
     { fact: "description", at: "/models/2", from: "Print: two", to: "Print: one" },
@@ -130,6 +135,28 @@ describe("page facts", () => {
       .replace("from favorites", () => (fact === "favorite" ? "to favorites" : "from favorites"));
     expect(wrong).not.toBe(snapshot);
     expect(subjects(at, wrong)).toContain(fact);
+  });
+  it.each([
+    { shown: "Parts / Small", wrong: [] },
+    { shown: "Small", wrong: ["collection"] },
+    { shown: "Old / Small", wrong: ["collection"] },
+  ])(
+    "finds $wrong wrong when a Model in Parts/Small is said to be in $shown",
+    ({ shown, wrong }) => {
+      const [outside, inside] = stored.models;
+      const models = [outside, { ...inside, collection: "Parts/Small" }];
+      const page = factsOf("/models/2", DETAIL.replace('link "Parts"', `link "${shown}"`));
+      const found = compareShown(page, { ...stored, models }).map(({ subject }) => subject);
+      expect(found).toEqual(wrong.map((name) => `${name} at /models/2`));
+    },
+  );
+  it("reads the count of a folder with thousands of Models", () => {
+    const { facts } = factsOf("/", ROOT.replace("Parts 1 model", "Parts 1,234 models"));
+    expect(facts).toContainEqual({
+      name: "folder counts",
+      values: ["Parts 1234"],
+      complete: true,
+    });
   });
   it("notices an absent card although the count is right for the store", () => {
     expect(subjects("/", ROOT.replace(card("bracket"), ""))).toEqual(["page"]);
@@ -205,6 +232,16 @@ describe("page facts", () => {
     it("do not include a Model that no longer exists", () => {
       expect(kinds("/models/3", `${TREE}- main`)).toEqual([]);
     });
+    it.each([
+      { model: "a deleted Model", address: "/models/3", reported: [] },
+      { model: "a stored Model", address: "/models/2", reported: ["page-incomplete"] },
+    ])("are $reported when $model is said not to exist", ({ address, reported }) => {
+      const missing = `${TREE}- main:\n  - heading "Model not found" [level=1]\n`;
+      expect(kinds(address, missing)).toEqual(reported);
+    });
+    it("do not hide a deleted Model that is still drawn", () => {
+      expect(subjects("/models/3", DETAIL)).toContain("name");
+    });
     it("do not include the collection of a Model outside collections", () => {
       const outside = DETAIL.replace(/ {4}- term: Collection\n.*\n.*\n.*\n/, "")
         .replaceAll('gear: \\"big\\"', "bracket")
@@ -241,6 +278,16 @@ describe("page facts", () => {
   it("does not take a title being edited for a missing name", () => {
     const editing = DETAIL.replace(/ {2}- 'heading.*\n/, '  - textbox "Model name": gear\n');
     expect(subjects("/models/2", editing)).toEqual([]);
+  });
+  it.each([
+    { shown: "petg spare", wrong: [] },
+    { shown: "spare petg", wrong: [] },
+    { shown: "petg", wrong: ["tags"] },
+    { shown: "petg spare old", wrong: ["tags"] },
+  ])("reads the tags of a Model from one line, $shown", ({ shown, wrong }) => {
+    const line = DETAIL.replace("- text: petg\n      - text: spare", `- text: ${shown}`);
+    expect(line).not.toBe(DETAIL);
+    expect(subjects("/models/2", line)).toEqual(wrong);
   });
   it("reports the alerts of a page", () => {
     const { alerts } = factsOf("/", `${ROOT}  - alert:\n    - text: Could not load\n`);

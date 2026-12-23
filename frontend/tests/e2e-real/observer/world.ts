@@ -62,6 +62,8 @@ function known(list: string[], collection: string): string {
   return collection;
 }
 
+const isMesh = ({ name }: Artifact) => /\.(?:stl|3mf|obj|step|stp)$/i.test(name);
+
 function toTrash(world: World, removed: Model[]): World {
   return {
     ...world,
@@ -90,9 +92,20 @@ function addModel(world: World, details: Details, files: Artifact[]): World {
   if (details.collection !== null) known(world.collections, details.collection);
   const holds = (model: Model | null) =>
     files.some(({ sha256 }) => model?.files.some((file) => file.sha256 === sha256));
-  if (world.models.some(holds)) return world;
+  const filed = (found: World): World => {
+    const holders = found.models.filter(holds);
+    const alone = holders.filter((model) => !model.files.some(isMesh));
+    const matched = files.some(isMesh) || !alone.length ? holders : alone;
+    const models = found.models.map((model) =>
+      matched.includes(model)
+        ? { ...model, collection: model.collection ?? details.collection }
+        : model,
+    );
+    return { ...found, models };
+  };
+  if (world.models.some(holds)) return filed(world);
   const returned = world.trash.filter(({ contents }) => holds(contents));
-  if (returned.length) return fromTrash(world, returned);
+  if (returned.length) return filed(fromTrash(world, returned));
   return { ...world, models: [...world.models, { ...details, id: null, files }] };
 }
 
@@ -142,7 +155,9 @@ function deleteCollection(world: World, collection: string): World {
  * Every world that carrying out an intent in full can leave.
  *
  * Bytes that are already stored never make a second Model. Uploading them again on
- * purpose may or may not add one more file to the Model that holds them.
+ * purpose may or may not add one more file to the Model that holds them, and puts a Model
+ * without a collection in the one that was asked for. A Model with a mesh
+ * is known by its mesh alone, so G-code that only such Models hold may also begin a new one.
  */
 export function results(world: World, intent: Intent): World[] {
   const after = apply(world, intent);
@@ -155,11 +170,28 @@ export function results(world: World, intent: Intent): World[] {
   );
   const again = intent.files.filter(({ sha256 }) => known.has(sha256));
   if (!again.length) return [after];
-  const models = after.models.map((model) => {
-    const copies = again.filter(({ sha256 }) => model.files.some((file) => file.sha256 === sha256));
-    return copies.length ? { ...model, files: [...model.files, ...copies] } : model;
-  });
-  return [after, { ...after, models }];
+  const copied = after.models.reduce(
+    (worlds, holder) => {
+      const copies = again.filter(({ sha256 }) =>
+        holder.files.some((file) => file.sha256 === sha256),
+      );
+      if (!copies.length) return worlds;
+      const more = { ...holder, files: [...holder.files, ...copies] };
+      const add = (one: World) => ({
+        ...one,
+        models: one.models.map((model) => (model === holder ? more : model)),
+      });
+      return [...worlds, ...worlds.map(add)];
+    },
+    [after],
+  );
+  const holders = [
+    ...world.models,
+    ...world.trash.flatMap(({ contents }) => contents ?? []),
+  ].filter(({ files }) => files.some(({ sha256 }) => again.some((file) => file.sha256 === sha256)));
+  if (intent.files.some(isMesh) || !holders.every(({ files }) => files.some(isMesh))) return copied;
+  const own = { ...intent.details, id: null, files: intent.files };
+  return [...copied, { ...world, models: [...world.models, own] }];
 }
 
 /** The world after an intent is carried out in full. */
@@ -228,7 +260,11 @@ export function apply(world: World, intent: Intent): World {
   }
 }
 
-export type Outcome = "done" | "refused" | "lost";
+/**
+ * How an action ended for the user. `doubtful` is one that looked done on a page that may have
+ * been out of date: the product may refuse it, but then it must say so.
+ */
+export type Outcome = "done" | "doubtful" | "refused" | "lost";
 
 /** One recorded action. Keep it to record a retry of the same action. */
 export type Action = { readonly intent: Intent };
@@ -247,13 +283,15 @@ export function advance(candidates: Candidate[], action: Action, outcome: Outcom
     if (candidate.landed.has(action)) return [candidate];
     let after: Candidate[] = [];
     try {
-      const landed = outcome === "lost" ? new Set([...candidate.landed, action]) : candidate.landed;
+      const open = outcome === "lost" || outcome === "doubtful";
+      const landed = open ? new Set([...candidate.landed, action]) : candidate.landed;
       after = results(candidate.world, action.intent).map((world) => ({ world, landed }));
     } catch (error) {
       if (!(error instanceof Impossible)) throw error;
       if (outcome === "done" && candidates.length === 1) throw error;
     }
-    return { done: after, refused: [candidate], lost: [candidate, ...after] }[outcome];
+    const either = [candidate, ...after];
+    return { done: after, doubtful: either, refused: [candidate], lost: either }[outcome];
   });
   if (!next.length) throw new Impossible(`Nothing the user did allows: ${action.intent.do}`);
   return next;

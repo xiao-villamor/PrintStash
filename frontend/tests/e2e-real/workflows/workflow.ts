@@ -107,9 +107,10 @@ export class Workflow {
     await Promise.all(this.#visits.map(({ page }) => settled(page)));
     const browser = this.#visits.map(({ user, watch }) => {
       const { problems, notices } = watch.evidence();
-      const unhandled = compareProblems(problems, notices, NOTHING).filter(
-        ({ subject }) => !this.#expected.some(({ problem }) => problem.test(subject)),
-      );
+      const unhandled = compareProblems(problems, notices, NOTHING, {
+        gone: new Map(),
+        troubled: false,
+      }).filter(({ subject }) => !this.#expected.some(({ problem }) => problem.test(subject)));
       return { user, unhandled, problems, notices };
     });
     const { home, api, origin } = this.installation;

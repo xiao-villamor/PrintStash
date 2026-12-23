@@ -6,7 +6,8 @@ import { DESKTOP_CHROMIUM } from "./tests/playwright-desktop";
  * because a trace keeps cookies.
  */
 export default defineConfig({
-  testDir: "./tests/e2e-real/observer",
+  testDir: "./tests/e2e-real",
+  testMatch: ["observer/*.spec.ts", "explorer/*.spec.ts"],
   globalTimeout: 900_000,
   timeout: 300_000,
   expect: { timeout: 15_000 },
