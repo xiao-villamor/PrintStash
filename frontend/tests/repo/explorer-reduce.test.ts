@@ -381,7 +381,6 @@ describe("reduce with the steps that are really possible", () => {
         forward: false,
         serial: 9,
         lost: null,
-        isUnsure: false,
         tabs: 1,
       });
       const journey = {

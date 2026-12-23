@@ -83,7 +83,6 @@ function computer() {
               forward: false,
               serial: 1,
               lost: null,
-              isUnsure: false,
             }),
             offers: () => [{ step: { act: "open-trash" }, weight: 1 }],
             take: async (step) => {

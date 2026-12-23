@@ -82,7 +82,6 @@ const at = (place: Place, changes: Partial<Situation> = {}): Situation => ({
   forward: false,
   serial: 7,
   lost: null,
-  isUnsure: false,
   ...changes,
 });
 const PLACES: { name: string; place: Place }[] = [
@@ -99,7 +98,6 @@ const actsAt = (situation: Situation) => new Set(stepsAt(situation).map(({ act }
 describe("offers", () => {
   it.each<{ page: string; changes: Partial<Situation>; acts: string[] }>([
     { page: "knows them", changes: {}, acts: ["save-view", "rename-view", "delete-view"] },
-    { page: "missed an answer", changes: { isUnsure: true }, acts: ["save-view"] },
     { page: "is one of two tabs", changes: { tabs: 2 }, acts: ["save-view"] },
   ])("are $acts of saved views when the page $page", ({ changes, acts }) => {
     const offered = [...actsAt(at(root, changes))].filter((act) => act.endsWith("-view"));

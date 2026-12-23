@@ -67,6 +67,7 @@ function theatre() {
   const seen = {
     blocks: 0,
     blocked: "No such button",
+    address: "http://page/models/1",
     reloads: 0,
     reload: async (): Promise<void> => undefined,
     leave: async (): Promise<void> => undefined,
@@ -90,7 +91,7 @@ function theatre() {
         if (step.trouble === "overtaken") await overtake?.();
         return seen.leave;
       },
-      address: () => "http://page/models/1",
+      address: () => seen.address,
       reload: async () => {
         seen.reloads += 1;
         await seen.reload();
@@ -243,14 +244,15 @@ describe("a journey", () => {
     });
   });
 
-  it("is unsure of a lost answer until the page is loaded again", async () => {
-    const journey = await theatre().begin();
-    const isUnsure = [journey.situation().isUnsure];
-    for (const step of [lost, favorite, { act: "reload" } as const]) {
-      await journey.take(step);
-      isUnsure.push(journey.situation().isUnsure);
-    }
-    expect(isUnsure).toEqual([false, true, true, false]);
+  it("offers what is stored after a lost answer, whether the page learned of it or not", async () => {
+    const saved: Step = { act: "save-view", view: "view 1", trouble: "answer-lost" };
+    seen.state = { ...seen.state, world: { ...seen.state.world, views: ["view 1"] } };
+    const journey = await begin();
+    seen.address = "http://page/";
+    await journey.take({ act: "open-library" });
+    await journey.take(saved);
+    const acts = journey.offers().map(({ step }) => step.act);
+    expect(acts).toEqual(expect.arrayContaining(["rename-view", "delete-view"]));
   });
   it("loads a page again after each change, but once for a kind of look", async () => {
     const journey = await begin();
