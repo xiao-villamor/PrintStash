@@ -281,7 +281,7 @@ describe("connect", () => {
       });
       expect(person).toMatchObject({ sets: [{ id: 7, name: "lamp" }], closedSets: [7] });
     });
-    it("reads their Trash of documents, sets and Models", async () => {
+    it("reads their Trash of every kind", async () => {
       const entry = JSON.stringify([{ id: 9, name: "old" }]);
       const { person } = await read((path) => {
         if (path.includes("/trash")) return entry;

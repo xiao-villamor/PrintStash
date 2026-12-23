@@ -59,6 +59,9 @@ The message and `result.json` also say what does not change the exit code:
   with the reason and how the second attempt ended.
 - `besides` is what else went wrong in the step that found something, such as a page that could
   not be loaded again.
+- `said` is what the pages told their user and were told in that journey, with the step: each
+  notice, each change that was asked for with its status, and each answer with an error. A
+  finding that does not repeat has no other witness.
 
 `unclosed` is what the run could not end or remove. A discrepancy may come before the first step,
 while the start is prepared. Its `sequence` is then empty. It can be replayed and reduced like any
@@ -164,6 +167,9 @@ A change may be refused if somebody overtook it, or if the answer to an earlier 
 same Model or collection was lost. Then the user must be told. Nothing between the change and
 its refusal is accepted, and every other change must be saved.
 
+When the right to save is withdrawn, the button may go away or be disabled. A button that is there,
+enabled and does not answer is reported like in any other step.
+
 [colleague.ts](colleague.ts) is a second user, an administrator who works through the public API.
 An open page need not know what they did. The page loaded again must, and the user goes on from
 there. Only a right that is withdrawn must stop at once, so then the page is not loaded again.
@@ -177,7 +183,9 @@ and the colleague does so while a page is open.
 
 Each act says which role it needs, and where ([rights.ts](library/rights.ts) for the Library). A
 person is offered only what they may do. What they may not do has no button, so `overstep` asks the
-public API for it as that person. It must be refused and change nothing.
+public API for it as that person: to rename, delete, make or move something where they may not, or to
+let somebody in. It must be answered 403 or 404 and change nothing. It is offered more often while
+such a person is at the browser.
 
 ### What a multipart set prevents
 
@@ -247,6 +255,7 @@ Exploring goes on after an open case. It recognises one by the failure that the 
 with the [rule above](#reduce-a-failure), and only if what led to it in the shortest journey
 happened here too, in the same order: the changes before its last step, and what went wrong around
 any of them, such as a lost answer. What the case was kept with is only accepted beside that
+failure. Amounts count here: one more part, copy or changed quantity than the case has is a new
 failure. The page is then loaded again. If the case is still there, the journey ends and the next
 one begins. A replay, a reduction and `--corpus` do not go on after open cases.
 

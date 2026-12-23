@@ -3,14 +3,16 @@ import type { Steps } from "../domains.ts";
 /**
  * What the explorer does about something that a user can do: the acts that do it, or why there
  * is none. `left` is not covered, `unused` is called by no screen, and `asks` changes nothing.
+ * `untried` names what may go wrong with a call that is made and that no journey provokes.
  */
 export type Entry =
-  | { acts: (keyof Steps)[] }
+  | { acts: (keyof Steps)[]; untried?: string }
   | { left: string }
   | { unused: string }
   | { asks: string };
 
 const by = (...acts: (keyof Steps)[]): Entry => ({ acts });
+const FIRST_ONLY = "its answer is never lost: a trouble meets only the first call of an act";
 const left = (reason: string): Entry => ({ left: reason });
 
 const PREVIEWS = left("it draws pictures again and changes nothing that the observer reads");
@@ -30,8 +32,8 @@ const UNUSED: Entry = { unused: "no screen calls it" };
 export const WRITES = {
   "artifact-uploads": {
     createArtifactUpload: by("upload"),
-    putArtifactUploadChunk: by("upload"),
-    finalizeArtifactUpload: by("upload"),
+    putArtifactUploadChunk: { acts: ["upload"], untried: FIRST_ONLY },
+    finalizeArtifactUpload: { acts: ["upload"], untried: FIRST_ONLY },
     signArtifactUploadPart: BUCKET,
     recordArtifactUploadPart: BUCKET,
     abortArtifactUpload: left("the files of the explorer are too small to cancel an upload"),
@@ -41,10 +43,16 @@ export const WRITES = {
   },
   documents: {
     createDocument: by("write-document"),
-    uploadDocument: by("attach-file"),
+    uploadDocument: {
+      acts: ["attach-file"],
+      untried: "nobody sends the file again after its answer was lost",
+    },
     updateDocument: by("edit-document", "rename-document"),
     deleteDocument: by("trash-document"),
-    uploadDocumentImage: by("add-image"),
+    uploadDocumentImage: {
+      acts: ["add-image"],
+      untried: "its answer is never lost: the picture is sent before a trouble begins",
+    },
   },
   "model-covers": { saveModelCover: by("cover-model", "uncover-model") },
   models: {
@@ -59,7 +67,10 @@ export const WRITES = {
     restoreModel: by("restore", "restore-several", "undo-delete"),
     purgeModel: by("purge", "purge-several"),
     updateFileRevision: by("judge-revision", "recommend-revision"),
-    replaceFileTags: by("tag-file"),
+    replaceFileTags: {
+      acts: ["tag-file"],
+      untried: "two people never change the tags of one file at once",
+    },
     trashSourceFile: by("trash-file"),
     restoreSourceFile: by("restore-file"),
     deleteFileRevision: by("trash-revision"),
@@ -133,7 +144,10 @@ export const WRITES = {
     purgeCollection: by("purge-collection"),
     replaceCollectionTags: by("tag-collection"),
     setCollectionReadme: by("describe-collection"),
-    setCollectionCover: by("cover-collection", "uncover-collection"),
+    setCollectionCover: {
+      acts: ["cover-collection", "uncover-collection"],
+      untried: "its answer is never lost after a picture was sent, which is the first call",
+    },
     uploadCollectionImage: by("cover-collection"),
     regenerateCollectionThumbnails: PREVIEWS,
     createTag: left("only the forms to upload and to edit call it, for a tag nobody has"),

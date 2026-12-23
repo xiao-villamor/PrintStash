@@ -309,11 +309,10 @@ describe("access through the public API", () => {
     const discrepancies = compareAccess(installation(person));
     expect(discrepancies.map(({ kind, subject }) => [kind, subject])).toEqual([found]);
   });
-});
-
-it("says nothing of a document that is listed to somebody who may see its Model", () => {
-  const documents = [...ROBIN.documents, { id: 8, name: "manual", role: "edit" as const }];
-  expect(compareAccess(installation({ documents }))).toEqual([]);
+  it("says nothing of a document that is listed to somebody who may see its Model", () => {
+    const documents = [...ROBIN.documents, { id: 8, name: "manual", role: "edit" as const }];
+    expect(compareAccess(installation({ documents }))).toEqual([]);
+  });
 });
 
 describe("rights", () => {
@@ -412,6 +411,17 @@ describe("rights", () => {
     const stored = installation({ grants: left, trashedCollections: listed });
     const found = compareStored(world, stored).map(({ subject }) => subject);
     expect(found.filter((subject) => subject.startsWith("deleted collections"))).toEqual(wrong);
+  });
+  it("show in Trash no collection that only somebody else administered", () => {
+    const robin = { ...ROBIN, grants: [] };
+    const kim = { ...robin, name: "kim" };
+    const administers = { ...kim, grants: [grant("Parts/Small", "admin")] };
+    const before = known({ ...installation(), people: [robin, administers] });
+    const world = apply(before, { do: "delete-collection", collection: "Parts/Small" });
+    const people = [robin, { ...kim, trashedCollections: ["Small"] }];
+    const found = compareStored(world, { ...installation(), people });
+    const subjects = found.map(({ subject }) => subject);
+    expect(subjects.filter((subject) => subject.startsWith("deleted collections"))).toEqual([]);
   });
   it("belong to somebody who exists", () => {
     const intent: Intent = { do: "withdraw", person: "nobody", collection: "Parts" };

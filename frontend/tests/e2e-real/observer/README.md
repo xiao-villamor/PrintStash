@@ -70,14 +70,27 @@ the best of several counts. [people.ts](people.ts) works that out from the grant
 
 `compareAccess` holds it against what the public API gives each person with their own session. More
 than they may see is `exposed` and less is `withheld`, for Models, collections, documents, multipart
-sets and Trash. The observer also asks as that person for everything that they were not listed: the
-Model, one of its files, its documents, the readme of a collection, a document and a multipart set.
-Any answer is `exposed`. So is the name of a hidden Model in a set that they may see.
+sets and the Trash of each. That includes something the administrator is not listed, and something in
+Trash that is given as live. The observer also asks as that person for everything that they were not
+listed, by its address: a Model, each of its files, its cover and documents, the readme and picture of
+a collection, a document and its file, a multipart set, and what is in Trash. Any answer is `exposed`.
+Only 403 and 404 refuse. Any other error is `api-error`, because it says nothing about the right.
+
+The name of a hidden Model in a set that they may see is `exposed` where the product names its
+members. The name of a part is text of the set, so it is none. The list of sets and a set by its address
+ask for the same right, so one that is listed and does not open is `withheld`. A role that the
+observer does not know is `api-error` too, because no expectation can be worked out from it.
 
 `record({ do: "come-in", person }, "done")` says who is at the browser from then on. Every page must
 then show what that person may see and nothing of whoever was there before. A collection inside one
 that they may not see stands at the top. The page also shows whether they may edit, which must match
 their role.
+
+## Which thing is which
+
+Documents, multipart sets and what is in Trash are told apart by their id. A name decides only about
+something that was just made, whose id nobody knows yet. So a document that is gone is reported even if
+another one has its name, and so is one that is in the Library and in Trash at once.
 
 ## When the installation has settled
 
@@ -185,4 +198,6 @@ may add nothing.
 `pnpm test:e2e:observer` runs a Library journey against a real installation and checks the
 browser evidence. The verdicts are tested without a browser in `tests/repo/observer.test.ts`,
 with one wrong and one right view for each kind of discrepancy, those about people in
-`observer-people.test.ts` and those about multipart sets in `observer-sets.test.ts`.
+`observer-people.test.ts`, those about documents in `observer-documents.test.ts` and those about
+multipart sets in `observer-sets.test.ts`. `observer-api.test.ts` covers what is asked for and which
+answers refuse.
