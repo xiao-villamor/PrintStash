@@ -1,9 +1,9 @@
 {
   "id": "step-impossible-6e95eec1a4",
-  "status": "open",
+  "status": "fixed",
   "class": "product",
   "priority": "medium",
-  "note": "When a tag was added to a collection, the empty field for the next one closes at the first press elsewhere and takes its hint away. The list moves by 41 px between press and release, so that click does nothing (collection-header-tags.tsx, onBlur). Here it was the first choice of several things to delete: whoever does not notice deletes only the others. Seed 13 met it after 6 steps, and this shorter journey was written by hand.",
+  "note": "When a tag was added to a collection, the empty field for the next one closes at the first press elsewhere and takes its hint away. The list moves by 41 px between press and release, so that click does nothing (collection-header-tags.tsx, onBlur). Here it was the first choice of several things to delete: whoever does not notice deletes only the others. Seed 13 met it after 6 steps, and this shorter journey was written by hand. Fixed: the hint stands in the same row, and the empty field closes only after the press has ended.",
   "failure": "step-impossible | delete-several at the Library | clamp, locator.check: Clicking the checkbox did not change its state getByRole('main').getByRole('checkbox', { name: 'Select <the models of the last step>', exact: true }), it is there",
   "commit": "af68776d0c2ed83ed7dd42e1a7b9efaed1ed8208",
   "changed": false,

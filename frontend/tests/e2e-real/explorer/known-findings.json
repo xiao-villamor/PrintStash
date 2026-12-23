@@ -1,21 +1,5 @@
 [
   {
-    "id": "refused-tag-stays",
-    "reason": "When a new tag of a Model is refused or never reaches the server, the Model page tells the user and still shows the tag until the page is loaded again.",
-    "kind": "page-disagrees",
-    "subject": "^tags at /models/",
-    "after": [
-      {
-        "act": "tag",
-        "trouble": "refused"
-      },
-      {
-        "act": "tag",
-        "trouble": "request-lost"
-      }
-    ]
-  },
-  {
     "id": "deleted-collection-stays-open",
     "reason": "When the user deletes the collection that is open, the Library stays on it and says that it may have moved, been deleted or become unavailable, instead of opening another page.",
     "found": "This collection may have moved, been deleted, or become unavailable to your account\\. Back to library(?: Retry)?",

@@ -401,6 +401,16 @@ describe("page facts", () => {
     expect(line).not.toBe(DETAIL);
     expect(subjects("/models/2", line)).toEqual(wrong);
   });
+  it.each([
+    { shown: "with the saved tags", kept: "$&", wrong: [] },
+    { shown: "without a saved tag", kept: "\n      - text: petg", wrong: ["tags"] },
+  ])("does not take what a page says of an unsaved tag for a tag, $shown", ({ kept, wrong }) => {
+    const told =
+      '\n      - alert:\n        - paragraph: These tags couldn’t be saved.\n        - paragraph: "Add tags: old"\n        - button "Retry"';
+    const page = DETAIL.replace(/\n {6}- text: petg\n {6}- text: spare/, `${kept}${told}`);
+    expect(page).toContain("Add tags: old");
+    expect(subjects("/models/2", page)).toEqual(wrong);
+  });
   it("reports the alerts of a page", () => {
     const { alerts } = factsOf("/", `${ROOT}  - alert:\n    - text: Could not load\n`);
     expect(alerts).toEqual(["Could not load"]);

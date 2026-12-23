@@ -1,9 +1,9 @@
 {
   "id": "page-disagrees-f6f1512ed1",
-  "status": "open",
+  "status": "fixed",
   "class": "product",
   "priority": "medium",
-  "note": "A tag is taken off a Model and the request never reaches the server. The page says that it was not saved and goes on without the tag until it is loaded again. The same cause as the known finding refused-tag-stays: ModelTagsField shows what the user wanted for as long as there is a problem.",
+  "note": "A tag is taken off a Model and the request never reaches the server. The page says that it was not saved and goes on without the tag until it is loaded again. The same cause as the known finding refused-tag-stays: ModelTagsField shows what the user wanted for as long as there is a problem. Fixed: the page lists only the saved tags and names the change that was not saved.",
   "failure": "page-disagrees | tags at /models/# | lacks the tag of the last step",
   "commit": "f30b616ec8afa4bc1c896ba305c2989b2cf25012",
   "changed": false,

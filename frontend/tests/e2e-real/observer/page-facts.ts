@@ -202,7 +202,7 @@ const wordsIn = (text: string) => text.split(/\s+/).filter(Boolean);
 
 const tagsOf = (tags: Node): string[] =>
   tags.children
-    .filter(({ role }) => role !== "button")
+    .filter(({ role }) => !["button", "alert"].includes(role))
     .flatMap((child) => (child.children.length ? tagsOf(child) : [wording(child)]))
     .filter(Boolean);
 

@@ -1,4 +1,4 @@
-import { useId, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 import { Tag, X } from "lucide-react";
 import { onAuthChange } from "@/lib/auth-store";
 import { getSessionVersion } from "@/lib/session-transport";
@@ -21,6 +21,46 @@ function sameTag(left: string, right: string) {
 function applyChange(tags: string[], { action, tag }: TagChange): string[] {
   if (action === "remove") return tags.filter((value) => value !== tag);
   return tags.some((value) => sameTag(value, tag)) ? tags : [...tags, tag];
+}
+
+function useLeaveAfterPress(watching: boolean, leave: () => void): () => void {
+  const pressed = useRef(false);
+  const left = useRef(false);
+  const latest = useRef(leave);
+  useEffect(() => {
+    latest.current = leave;
+  });
+  useEffect(() => {
+    if (!watching) return;
+    let ending: number | undefined;
+    const press = () => {
+      window.clearTimeout(ending);
+      pressed.current = true;
+    };
+    const release = () => {
+      window.clearTimeout(ending);
+      ending = window.setTimeout(() => {
+        pressed.current = false;
+        if (left.current) latest.current();
+        left.current = false;
+      });
+    };
+    const presses = ["pointerdown", "mousedown"] as const;
+    const releases = ["pointerup", "pointercancel", "mouseup"] as const;
+    for (const name of presses) window.addEventListener(name, press, true);
+    for (const name of releases) window.addEventListener(name, release, true);
+    return () => {
+      window.clearTimeout(ending);
+      pressed.current = false;
+      left.current = false;
+      for (const name of presses) window.removeEventListener(name, press, true);
+      for (const name of releases) window.removeEventListener(name, release, true);
+    };
+  }, [watching]);
+  return () => {
+    if (pressed.current) left.current = true;
+    else latest.current();
+  };
 }
 
 /** Collection tags use the existing captured collection command, with inline editing. */
@@ -52,6 +92,7 @@ export function CollectionHeaderTags({
   const composing = useRef(false);
   const hintId = useId();
   const opener = useRef<HTMLButtonElement>(null);
+  const field = useRef<HTMLInputElement>(null);
   const active = session === currentSession;
 
   function cancel(restoreFocus = true) {
@@ -62,6 +103,9 @@ export function CollectionHeaderTags({
     setRefused(null);
     if (restoreFocus) requestAnimationFrame(() => opener.current?.focus());
   }
+  const leave = useLeaveAfterPress(editing, () => {
+    if (!draft.trim() && !refused && document.activeElement !== field.current) cancel(false);
+  });
   async function save(change: TagChange, base: TaggedCollection = saved) {
     if (pending.current || !canEdit || session !== getSessionVersion()) return;
     pending.current = true;
@@ -139,6 +183,7 @@ export function CollectionHeaderTags({
             >
               <span aria-hidden>#</span>
               <Input
+                ref={field}
                 autoFocus
                 aria-label={uiText("New tag")}
                 aria-describedby={hintId}
@@ -172,9 +217,7 @@ export function CollectionHeaderTags({
                     cancel();
                   }
                 }}
-                onBlur={() => {
-                  if (!draft.trim()) cancel(false);
-                }}
+                onBlur={leave}
               />
             </form>
           ) : (
@@ -200,7 +243,7 @@ export function CollectionHeaderTags({
         <p
           id={hintId}
           role={error ? "alert" : "status"}
-          className={`collection-tag-hint basis-full ${error ? "text-destructive" : "text-muted-foreground"}`}
+          className={`collection-tag-hint ${error ? "text-destructive" : "text-muted-foreground"}`}
         >
           {error ??
             uiText("Enter to add · Esc to cancel · Backspace on empty removes the last tag")}

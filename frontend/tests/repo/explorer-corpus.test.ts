@@ -295,7 +295,8 @@ describe("recogniserOf", () => {
     expect(recogniserOf(cases)(answered, one.minimal)).toEqual(answered.map(() => undefined));
   });
   it("asks for what went wrong around the steps of the case", () => {
-    const [one] = corpus().filter(({ id }) => id === "page-disagrees-bd065cf13d");
+    const [fixed] = corpus().filter(({ id }) => id === "page-disagrees-bd065cf13d");
+    const one: Case = { ...fixed, status: "open" };
     const having = (trouble?: Trouble) =>
       one.minimal.map((step) => (step.trouble ? { ...step, trouble } : step));
     const known = (steps: Step[]) => recogniserOf([one])(one.discrepancies, steps);
@@ -308,9 +309,10 @@ describe("recogniserOf", () => {
   it.each(["describe-collection", "delete-several"])(
     "asks for the step that kept its user from the next one, %s",
     (act) => {
-      const [one] = corpus().filter(
+      const [fixed] = corpus().filter(
         ({ failure }) => failure.startsWith("step-impossible") && failure.includes(` ${act} `),
       );
+      const one: Case = { ...fixed, status: "open" };
       const [open, cause, last] = one.minimal;
       const known = (...steps: Step[]) => recogniserOf([one])(one.discrepancies, steps);
       expect(known(open, cause, reload, last)).toEqual([one.id]);
