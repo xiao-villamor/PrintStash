@@ -5,8 +5,7 @@ import type { Call, StartState } from "../act.ts";
 const DEADLINE_MS = 60_000;
 const POLL_MS = 100;
 
-/** The printer after whose prints an operator must release it. */
-const ASKS = "Prusa";
+const PRINTER_TO_RELEASE = "Prusa";
 
 type Listed = { id: number; name?: string; status?: string; state?: string };
 
@@ -34,7 +33,7 @@ export async function stock(call: Call, start: StartState, bench: Bench | null):
       name,
       provider: "moonraker",
       moonraker_url: bench.urlOf(name),
-      operator_release_required: name === ASKS,
+      operator_release_required: name === PRINTER_TO_RELEASE,
     };
     const answer = await call("POST", "printers", JSON.stringify(printer));
     ids.set(name, (await answer.json()).id);
@@ -52,11 +51,11 @@ export async function stock(call: Call, start: StartState, bench: Bench | null):
   const isIn = (id: number, state: string) => (found: Listed[]) =>
     found.some((print) => print.id === id && print.state === state);
   const first = await queue("Voron", "wedge");
-  const done = await queue(ASKS, "anvil");
+  const done = await queue(PRINTER_TO_RELEASE, "anvil");
   await until("fleet/queue", isIn(first, "printing"));
   await until("fleet/queue", isIn(done, "printing"));
   await queue("Voron", "clamp");
-  await queue(ASKS, "wedge");
-  await bench.act(ASKS, "finish");
+  await queue(PRINTER_TO_RELEASE, "wedge");
+  await bench.act(PRINTER_TO_RELEASE, "finish");
   await until("fleet/queue", isIn(done, "completed"));
 }

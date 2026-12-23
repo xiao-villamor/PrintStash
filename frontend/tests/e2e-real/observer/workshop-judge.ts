@@ -134,7 +134,6 @@ const differs = (subject: string, expected: string, found: string): Discrepancy[
 const nameOf = ({ file, printer }: Pick<Print, "file" | "printer">) =>
   `print of ${file.name} on ${printer}`;
 
-/** The states that PrintStash may show of a print, given what it can know. */
 function visible({ state, known }: Print, { line, behind }: Machine, now: number): PrintState[] {
   if (known === null) return [state];
   if (line === "down") return [known];
@@ -290,7 +289,6 @@ function machinesOf(workshop: Workshop, stored: StoredWorkshop, now: number): Di
   ];
 }
 
-/** How long a print took in the history, against what the printer counted. */
 function figuresOf(workshop: Workshop, { machines, prints }: StoredWorkshop): Discrepancy[] {
   const said = pairPrints(workshop.prints, prints).pairs.flatMap(({ print, found }) =>
     print.said ? [found] : [],

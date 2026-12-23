@@ -115,7 +115,6 @@ const print = (file: Artifact, on: string, changes: Partial<Print> = {}): Print 
   said: false,
   ...changes,
 });
-/** One printer in each state that decides what can be done with it. */
 const workshop: Workshop = {
   machines: [
     printer("Voron", { does: "printing" }),

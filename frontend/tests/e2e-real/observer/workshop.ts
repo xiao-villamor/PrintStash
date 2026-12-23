@@ -210,7 +210,6 @@ const added = (workshop: Workshop, ...prints: Print[]): Workshop => ({
 
 const upload = ({ sha256 }: Artifact): Receipt => ({ command: "upload", sha256 });
 
-/** A printer is told to print a file that it holds. */
 function begun(workshop: Workshop, print: Print): Workshop {
   const { line } = machineOf(workshop, print.printer);
   const state = line === "mute" ? "unknown" : "printing";
@@ -243,10 +242,6 @@ function found({ prints }: Workshop, { file, printer }: PrintRef, state: PrintSt
 const reachable = (workshop: Workshop, printer: string) =>
   machineOf(workshop, printer).line !== "down";
 
-/**
- * A printer is told to print a file now. One that prints, or is paused in a print, must not start
- * another. It refuses that itself or is not asked, and the failed attempt may be in the history.
- */
 function toldToPrint(workshop: Workshop, file: Artifact, printer: string): Workshop[] {
   const next = printOf(file, printer);
   if (!["printing", "paused"].includes(machineOf(workshop, printer).does))
@@ -256,7 +251,6 @@ function toldToPrint(workshop: Workshop, file: Artifact, printer: string): Works
   return [workshop, added(refused, failed), added(workshop, failed)];
 }
 
-/** A file is sent to a printer now, and may have to be printed at once. */
 function sent(workshop: Workshop, { name, sha256 }: Artifact, printer: string, begin: boolean) {
   const file = { name, sha256 };
   const failed = printOf(file, printer, { state: "failed" });

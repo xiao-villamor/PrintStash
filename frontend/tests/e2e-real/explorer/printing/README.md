@@ -45,6 +45,9 @@ may be unknown until it is back.
 
 The limit is 50 s because PrintStash looks at a queue that nothing woke every 30 s.
 
+A printer that prints, or is paused in a print, must not begin another one. Told to do so, it may
+refuse or not be asked, and the failed attempt may be in the history.
+
 A print that has ended well makes a Revision that nobody has judged `known_good`.
 
 ## What it does not do

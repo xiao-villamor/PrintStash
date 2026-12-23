@@ -93,17 +93,14 @@ const printing = (file: Artifact, changes: Partial<StoredMachine> = {}) =>
     ...changes,
   });
 
-/** The wedge prints on the Voron, with the clamp and then the anvil behind it. */
 const busy: StoredWorkshop = {
   machines: [printing(wedge), machine("Prusa")],
   prints: [print(1, wedge, { state: "printing" }), print(2, clamp), print(3, anvil)],
 };
-/** The same once the wedge is done. */
 const freed: StoredWorkshop = {
   machines: [machine("Voron", { received: orders(wedge) }), machine("Prusa")],
   prints: [print(1, wedge, { state: "completed" }), print(2, clamp), print(3, anvil)],
 };
-/** The same once the clamp has begun. */
 const next: StoredWorkshop = {
   machines: [printing(clamp, { received: [...orders(wedge), ...orders(clamp)] }), machine("Prusa")],
   prints: [
