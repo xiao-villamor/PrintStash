@@ -1,6 +1,6 @@
 import { alike, isCalm, machineOf, type Workshop } from "../../observer/workshop.ts";
 import type { Artifact } from "../../observer/world.ts";
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import type { Press } from "../act.ts";
 import { button, clicking } from "../controls.ts";
 import type { ActsOf } from "../domains.ts";
@@ -31,13 +31,11 @@ async function send(page: Page, printer: string, start: boolean, twice: boolean)
   return clicking(button(dialog, start ? "Send & start print" : "Send to printer"), twice);
 }
 
-async function onFile(page: Page, { name }: Artifact, does: "Start" | "Delete"): Promise<Press> {
+async function chosenFile(page: Page, { name }: Artifact): Promise<Locator> {
   const files = page.getByRole("region", { name: "Printer files", exact: true });
   const row = files.getByRole("row").filter({ hasText: name.replace(/\.gcode$/, "__vault-") });
   await row.getByRole("button").first().click();
-  const chosen = files.getByRole("complementary", { name: "Selected file" });
-  await button(chosen, does).click();
-  return clicking(button(page.getByRole("dialog"), does), false);
+  return files.getByRole("complementary", { name: "Selected file" });
 }
 
 async function route(page: Page, printer: string, name: string, twice: boolean): Promise<Press> {
@@ -73,7 +71,9 @@ export const controlActs: ActsOf<Changes> = {
     where: ({ printer }) => onPrinter(printer, "files"),
     asks: ({ file, printer }) => ({ do: "start-file", file, printer }),
     changes: ({ printer }) => pagesOf(printer),
-    prepare: async (page, { file }) => onFile(page, file, "Start"),
+    leaves: ({ printer }) => onPrinter(printer),
+    prepare: async (page, { file }, { twice }) =>
+      clicking(button(await chosenFile(page, file), "Start"), twice),
   },
   "delete-file": {
     does: "change",
@@ -81,7 +81,10 @@ export const controlActs: ActsOf<Changes> = {
     where: ({ printer }) => onPrinter(printer, "files"),
     asks: ({ file, printer }) => ({ do: "delete-file", file, printer }),
     changes: () => [],
-    prepare: async (page, { file }) => onFile(page, file, "Delete"),
+    prepare: async (page, { file }, { twice }) => {
+      await button(await chosenFile(page, file), "Delete").click();
+      return clicking(button(page.getByRole("dialog"), "Delete"), twice);
+    },
   },
   "pause-print": {
     does: "change",
@@ -161,7 +164,7 @@ export function heldBy({ machines, prints }: Workshop, printer: string): Artifac
 /** What can be changed on the page of a printer. */
 export function changesOfPrinter(workshop: Workshop, printer: string, tab: string): PrintingStep[] {
   if (!isCalm(workshop, printer)) return [];
-  const { does } = machineOf(workshop, printer);
+  const { does, line } = machineOf(workshop, printer);
   if (tab === "status") {
     if (does === "printing")
       return [
@@ -175,11 +178,12 @@ export function changesOfPrinter(workshop: Workshop, printer: string, tab: strin
         ]
       : [];
   }
-  if (tab !== "files" || does !== "ready") return [];
-  return heldBy(workshop, printer).flatMap((file) => [
-    { act: "start-file" as const, file, printer },
-    { act: "delete-file" as const, file, printer },
-  ]);
+  if (tab !== "files" || does === "error") return [];
+  return heldBy(workshop, printer).flatMap((file) => {
+    const begin = { act: "start-file" as const, file, printer };
+    if (does === "ready") return [begin, { act: "delete-file" as const, file, printer }];
+    return line === "mute" ? [] : [begin];
+  });
 }
 
 /** What can be changed on the page of all printers. */

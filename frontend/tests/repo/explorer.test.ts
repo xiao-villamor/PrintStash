@@ -214,7 +214,7 @@ describe("offers", () => {
       place: { page: "printer", printer: "Kobra", tab: "files" },
       printers: ["Kobra"],
     },
-    { act: "start-file", place: { page: "printer", printer: "Voron", tab: "files" }, printers: [] },
+    { act: "start-file", place: { page: "printer", printer: "Mini", tab: "files" }, printers: [] },
     { act: "resolve-print", place: { page: "queue" }, printers: ["Voron", "Prusa"] },
     { act: "await-printer", place: { page: "printers" }, printers: ["Core"] },
   ])("let $act only be done to $printers", ({ act, place, printers }) => {

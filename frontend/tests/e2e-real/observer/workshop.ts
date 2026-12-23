@@ -244,9 +244,19 @@ const reachable = (workshop: Workshop, printer: string) =>
   machineOf(workshop, printer).line !== "down";
 
 /**
- * A file is sent to a printer now. One that prints, or is paused in a print, must not start
+ * A printer is told to print a file now. One that prints, or is paused in a print, must not start
  * another. It refuses that itself or is not asked, and the failed attempt may be in the history.
  */
+function toldToPrint(workshop: Workshop, file: Artifact, printer: string): Workshop[] {
+  const next = printOf(file, printer);
+  if (!["printing", "paused"].includes(machineOf(workshop, printer).does))
+    return [begun(added(workshop, next), next)];
+  const failed = printOf(file, printer, { state: "failed" });
+  const refused = told(workshop, printer, { command: "refused start", sha256: file.sha256 });
+  return [workshop, added(refused, failed), added(workshop, failed)];
+}
+
+/** A file is sent to a printer now, and may have to be printed at once. */
 function sent(workshop: Workshop, { name, sha256 }: Artifact, printer: string, begin: boolean) {
   const file = { name, sha256 };
   const failed = printOf(file, printer, { state: "failed" });
@@ -254,12 +264,8 @@ function sent(workshop: Workshop, { name, sha256 }: Artifact, printer: string, b
   const uploaded = told(workshop, printer, upload(file));
   if (!begin)
     return [added(uploaded, printOf(file, printer, { state: "completed", counted: true }))];
-  if (["printing", "paused"].includes(machineOf(workshop, printer).does)) {
-    const refused = { command: "refused start", sha256 };
-    return [workshop, added(told(uploaded, printer, refused), failed), added(uploaded, failed)];
-  }
-  const next = printOf(file, printer);
-  return [begun(added(uploaded, next), next)];
+  const isBusy = ["printing", "paused"].includes(machineOf(workshop, printer).does);
+  return [...(isBusy ? [workshop] : []), ...toldToPrint(uploaded, file, printer)];
 }
 
 const ENDS = { finish: "completed", fail: "failed", cancel: "cancelled" } as const;
@@ -363,10 +369,8 @@ export function worked(workshop: Workshop, intent: WorkshopIntent, now: number):
     }
     case "send-print":
       return sent(workshop, intent.file, intent.printer, intent.start);
-    case "start-file": {
-      const next = printOf(intent.file, intent.printer);
-      return [begun(added(workshop, next), next)];
-    }
+    case "start-file":
+      return toldToPrint(workshop, intent.file, intent.printer);
     case "delete-file":
       return [told(workshop, intent.printer, { command: "delete", sha256: intent.file.sha256 })];
     case "control-print":

@@ -274,6 +274,34 @@ describe("a wrong print", () => {
   });
 });
 
+describe("a printer that is busy", () => {
+  const begin: WorkshopIntent = { do: "start-file", file: clamp, printer: "Voron" };
+  const refusal = { command: "refused start", sha256: clamp.sha256 };
+  const failed = print(4, clamp, { state: "failed" });
+  it.each([
+    { name: "asks nothing of it", received: orders(wedge), prints: busy.prints },
+    { name: "is told no", received: orders(wedge), prints: [...busy.prints, failed] },
+    {
+      name: "tells no itself",
+      received: [...orders(wedge), refusal],
+      prints: [...busy.prints, failed],
+    },
+  ])("may refuse another start, and PrintStash $name", ({ received, prints }) => {
+    const stored = { machines: [printing(wedge, { received }), machine("Prusa")], prints };
+    const ends = worked(known(busy), begin, NOW).map((workshop) => found(workshop, stored));
+    expect(ends).toContainEqual([]);
+  });
+  it("must not begin it", () => {
+    const received = [...orders(wedge), orders(clamp)[1]];
+    const stored = {
+      machines: [printing(clamp, { received }), machine("Prusa")],
+      prints: [...busy.prints, print(4, clamp, { state: "printing" })],
+    };
+    for (const workshop of worked(known(busy), begin, NOW))
+      expect(found(workshop, stored)).toContain("command-extra start on Voron");
+  });
+});
+
 describe("a queue", () => {
   it.each<{ name: string; workshop: Workshop; stored: StoredWorkshop; reported: string }>([
     {

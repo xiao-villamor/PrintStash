@@ -3,7 +3,7 @@
   "status": "open",
   "class": "product",
   "priority": "high",
-  "note": "A file that is sent with \"Start print immediately\" to a paused printer replaces the paused print, which is lost, and PrintStash goes on showing both. The queue and the page of the printer do not offer this. check_readiness lets every Moonraker printer through, because its capabilities do not ask for a ready printer before a send, and Klipper accepts a start while it is paused.",
+  "note": "A file that is sent with \"Start print immediately\" to a paused printer replaces the paused print, which is lost, and PrintStash goes on showing both. The queue does not do this. Start in the Files of the printer does, which is another case. check_readiness lets every Moonraker printer through, because its capabilities do not ask for a ready printer before a send, and Klipper accepts a start while it is paused.",
   "failure": "field-changed | what <the printer of the last step> does | paused → printing",
   "commit": "e24f76ea96733dfabe4cad0e71675b3b1ab04365",
   "changed": false,
