@@ -63,6 +63,7 @@ class Device:
     reads: list[str] = field(default_factory=list)
     after_upload: Callable[[], None] | None = None
     refuse_start: bool = False
+    macro_resumes: bool = False
     status_reply: Response | None = None
 
     @property
@@ -105,6 +106,8 @@ def _install(emulator: FastAPI, device: Device) -> None:
         if device.status_reply is not None and request.url.path in _STATUS_PATHS:
             return device.status_reply
         reply = await call_next(request)
+        if device.macro_resumes and request.url.path == "/printer/print/start":
+            reply = JSONResponse(SD_BUSY, status_code=400)
         if request.method == "GET":
             device.reads.append(request.url.path)
         else:
@@ -381,6 +384,30 @@ class TestKlipperRefusesTheStart:
         assert waiting.start_requested_at is None
         assert device.print == ("printing", CURRENT)
         assert _leases(e2e_db) == []
+
+
+@only_klipper
+@pytest.mark.asyncio
+class TestMacroThatStartsAndResumes:
+    """A user's SDCARD_PRINT_FILE starts our file, and its M24 is refused."""
+
+    async def test_a_queued_job_prints_once(
+        self, api, superuser_headers, e2e_db, device
+    ) -> None:
+        device.macro_resumes = True
+        job_id = await _enqueue(api, superuser_headers, device)
+
+        await dispatch_next(_client_for)
+        device.sim.cancel()
+        await dispatch_next(_client_for)
+
+        assert device.writes == ["upload", "start"]
+        job = _job(e2e_db, job_id)
+        assert (job.state, job.error) == (
+            PrintJobState.FAILED,
+            "dispatch_outcome_unknown",
+        )
+        assert _leases(e2e_db) != []
 
 
 @pytest.mark.asyncio

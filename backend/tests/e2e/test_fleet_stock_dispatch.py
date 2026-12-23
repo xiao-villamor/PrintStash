@@ -111,6 +111,7 @@ def stock_fleet(e2e_db):
         if path == "/printer/print/start":
             starts.append(1)
             if "sd_busy" in failures:
+                second_state.sim.start("begun-at-the-printer.gcode")
                 body = {"error": {"code": 400, "message": "SD busy"}}
                 return JSONResponse(body, status_code=400)
         if path == "/server/files/upload" and "upload" in failures:

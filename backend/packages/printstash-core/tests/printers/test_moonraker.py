@@ -911,17 +911,54 @@ class TestPrintActions:
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
-        ("message", "code"),
+        ("shown", "code"),
         [
-            pytest.param("SD busy", "printer_busy", id="already-printing"),
-            pytest.param("Unable to open file", None, id="another-refusal"),
+            pytest.param(
+                {"state": "printing", "filename": "other.gcode"},
+                "printer_busy",
+                id="another-file",
+            ),
+            pytest.param(
+                {"state": "printing", "filename": "cube.gcode"},
+                "dispatch_outcome_unknown",
+                id="our-file",
+            ),
+            pytest.param(
+                {"state": "printing", "filename": "/Cube.gcode"},
+                "dispatch_outcome_unknown",
+                id="our-file-spelled-otherwise",
+            ),
+            pytest.param(
+                {"state": "standby", "filename": "other.gcode"},
+                "dispatch_outcome_unknown",
+                id="nothing-prints",
+            ),
+            pytest.param(
+                {"state": "printing", "filename": ""},
+                "dispatch_outcome_unknown",
+                id="no-filename",
+            ),
+            pytest.param(
+                None, "dispatch_outcome_unknown", id="the-printer-does-not-say"
+            ),
         ],
     )
-    async def test_names_the_refusal_of_a_printer_already_printing(
-        self, message: str, code: str | None
+    async def test_sd_busy_proves_no_start_only_while_another_file_prints(
+        self, shown: dict[str, str] | None, code: str
     ) -> None:
-        body = {"error": {"code": 400, "message": message, "traceback": ""}}
-        client = _client(lambda _request: httpx.Response(400, json=body))
+        """A macro can start our file and have its own resume refused."""
+        busy = {"error": {"code": 400, "message": "SD busy", "traceback": ""}}
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            if request.url.path == "/printer/print/start":
+                return httpx.Response(400, json=busy)
+            if shown is None:
+                return httpx.Response(503)
+            return httpx.Response(
+                200, json={"result": {"status": {"print_stats": shown}}}
+            )
+
+        client = _client(handler)
         try:
             with pytest.raises(MoonrakerError) as failure:
                 await client.start_print("cube.gcode")
@@ -929,6 +966,18 @@ class TestPrintActions:
             await client.aclose()
 
         assert getattr(failure.value, "code", None) == code
+
+    @pytest.mark.asyncio
+    async def test_leaves_another_refusal_as_klipper_words_it(self) -> None:
+        body = {"error": {"code": 400, "message": "Unable to open file"}}
+        client = _client(lambda _request: httpx.Response(400, json=body))
+        try:
+            with pytest.raises(MoonrakerError, match="Unable to open file") as failure:
+                await client.start_print("cube.gcode")
+        finally:
+            await client.aclose()
+
+        assert getattr(failure.value, "code", None) is None
 
     @pytest.mark.asyncio
     async def test_sends_a_gcode_script_verbatim(self) -> None:

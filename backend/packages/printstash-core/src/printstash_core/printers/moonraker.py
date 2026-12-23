@@ -372,6 +372,37 @@ class MoonrakerClient:
                 print_stats.update(run)
         return status
 
+    async def _shown_print(self) -> tuple[str | None, str | None]:
+        """The state and file Klipper shows now, each None when it is missing."""
+        status = await self._query_objects({"print_stats": ["state", "filename"]})
+        result = status.get("result")
+        objects = result.get("status") if isinstance(result, Mapping) else None
+        stats = objects.get("print_stats") if isinstance(objects, Mapping) else None
+        shown = stats if isinstance(stats, Mapping) else {}
+        state, filename = shown.get("state"), shown.get("filename")
+        return (
+            state.lower() if isinstance(state, str) and state else None,
+            filename if isinstance(filename, str) and filename else None,
+        )
+
+    async def _prints_another_file(self, remote_filename: str) -> bool:
+        """Whether Klipper is certainly busy with a file that is not this one.
+
+        "SD busy" alone proves nothing: a user's macro around
+        ``SDCARD_PRINT_FILE`` can start this file and have its own ``M24``
+        refused. Klipper finds files whatever their case and leading slash.
+        """
+        try:
+            state, filename = await self._shown_print()
+        except MoonrakerError:
+            return False
+        if state not in _UNFINISHED_PRINT_STATES or filename is None:
+            return False
+        ours, shown = (
+            name.lstrip("/").casefold() for name in (remote_filename, filename)
+        )
+        return ours != shown
+
     async def last_run(self) -> LastRun:
         """The newest history job, whatever Klipper's own status still shows.
 
@@ -382,14 +413,7 @@ class MoonrakerClient:
         otherwise the history gets only what is left of the whole answer.
         """
         answer_by = asyncio.get_running_loop().time() + _LAST_RUN_TIMEOUT
-        status = await self._query_objects({"print_stats": ["state", "filename"]})
-        result = status.get("result")
-        objects = result.get("status") if isinstance(result, Mapping) else None
-        stats = objects.get("print_stats") if isinstance(objects, Mapping) else None
-        shown = stats if isinstance(stats, Mapping) else {}
-        state, filename = shown.get("state"), shown.get("filename")
-        state = state.lower() if isinstance(state, str) and state else None
-        filename = filename if isinstance(filename, str) and filename else None
+        state, filename = await self._shown_print()
         if state in _UNFINISHED_PRINT_STATES:
             return LastRun(state=state, filename=filename)
         now = asyncio.get_running_loop().time()
@@ -528,7 +552,9 @@ class MoonrakerClient:
                 if isinstance(error.__cause__, _PRE_SEND_ERRORS):
                     raise
                 if error.status_code == 400 and _SD_BUSY.search(str(error)):
-                    raise _AlreadyPrinting(str(error), status_code=400) from error
+                    if await self._prints_another_file(remote_filename):
+                        raise _AlreadyPrinting(str(error), status_code=400) from error
+                    raise _StartOutcomeUnknown() from error
                 if error.status_code is not None and error.status_code < 500:
                     raise
                 raise _StartOutcomeUnknown() from error
