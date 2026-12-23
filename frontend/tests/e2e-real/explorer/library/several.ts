@@ -195,7 +195,12 @@ export const severalActs: ActsOf<Changes> = {
       do: "all",
       parts: [
         { do: "tag", models, add: [tag], remove: [] },
-        { do: "tag", models, add: [], remove: [tag] },
+        ...models.map((name) => ({
+          do: "tag" as const,
+          models: [name],
+          add: [],
+          remove: [tag],
+        })),
       ],
     }),
     changes: () => [],
@@ -237,7 +242,7 @@ export const severalActs: ActsOf<Changes> = {
       do: "all",
       parts: [
         { do: "delete", models },
-        { do: "restore", models },
+        ...models.map((name) => ({ do: "restore" as const, models: [name] })),
       ],
     }),
     changes: () => [{ page: "trash" }],

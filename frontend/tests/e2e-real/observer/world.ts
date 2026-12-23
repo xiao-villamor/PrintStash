@@ -455,9 +455,18 @@ export type Action = { readonly intent: Intent };
 /** A world the user could be in, and the lost actions that took effect in it. */
 export type Candidate = { world: World; landed: ReadonlySet<Action> };
 
+function ifPossible(world: World, part: Intent): World[] {
+  try {
+    return [apply(world, part)];
+  } catch (error) {
+    if (error instanceof Impossible) return [];
+    throw error;
+  }
+}
+
 function halfDone(world: World, { parts }: Extract<Intent, { do: "all" }>): World[] {
   const some = parts.reduce<World[]>(
-    (worlds, part) => [...worlds, ...worlds.map((one) => apply(one, part))],
+    (worlds, part) => [...worlds, ...worlds.flatMap((one) => ifPossible(one, part))],
     [world],
   );
   return some.slice(1, -1);

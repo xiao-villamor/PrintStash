@@ -27,7 +27,14 @@ import { EXIT, summarize, type Run } from "../e2e-real/explorer/report";
 import { generator } from "../e2e-real/explorer/seeded";
 import { fitted } from "../e2e-real/explorer/shorter";
 import type { Discrepancy } from "../e2e-real/observer/judge";
-import { results, type Mark, type Model, type World } from "../e2e-real/observer/world";
+import {
+  advance,
+  results,
+  type Candidate,
+  type Mark,
+  type Model,
+  type World,
+} from "../e2e-real/observer/world";
 
 const model = (name: string, collection: string | null = null): Model => ({
   id: 1,
@@ -149,6 +156,38 @@ describe("offers", () => {
     const steps: Step[] = [{ act: "reload" }, { act: "back" }];
     const offers = steps.map((step) => ({ step, weight: 2 }));
     expect(pick(offers, fraction)).toBe(steps[index]);
+  });
+});
+
+describe("what the user takes back", () => {
+  const tools: World = {
+    ...world,
+    models: [model("clamp", "tools"), model("lid", "tools")],
+  };
+  const after = (step: Step): World[] => {
+    const known: Candidate[] = [{ world: tools, landed: new Set() }];
+    return advance(known, { intent: intentOf(step) }, "lost").map((one) => one.world);
+  };
+  const names = ({ models }: World) => models.map(({ name }) => name).toSorted();
+
+  it.each([
+    { left: "both in Trash", there: [] },
+    { left: "one in Trash", there: ["lid"] },
+    { left: "none in Trash", there: ["clamp", "lid"] },
+  ])("may leave $left when a deletion is undone without an answer", ({ there }) => {
+    const step: Step = { act: "undo-delete", models: ["clamp", "lid"], from: "tools" };
+    expect(after(step).map(names)).toContainEqual(there);
+  });
+  it.each([
+    { left: "on both", tagged: ["clamp", "lid"] },
+    { left: "on one", tagged: ["lid"] },
+    { left: "on none", tagged: [] },
+  ])("may leave a tag $left when it is undone without an answer", ({ tagged }) => {
+    const step: Step = { act: "undo-tag", models: ["clamp", "lid"], from: "tools", tag: "draft" };
+    const having = after(step).map(({ models }) =>
+      models.filter(({ tags }) => tags.includes("draft")).map(({ name }) => name),
+    );
+    expect(having).toContainEqual(tagged);
   });
 });
 
