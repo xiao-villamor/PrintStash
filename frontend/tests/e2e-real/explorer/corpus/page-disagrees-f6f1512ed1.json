@@ -1,0 +1,58 @@
+{
+  "id": "page-disagrees-f6f1512ed1",
+  "status": "open",
+  "class": "product",
+  "priority": "medium",
+  "note": "A tag is taken off a Model and the request never reaches the server. The page says that it was not saved and goes on without the tag until it is loaded again. The same cause as the known finding refused-tag-stays: ModelTagsField shows what the user wanted for as long as there is a problem.",
+  "failure": "page-disagrees | tags at /models/# | lacks the tag of the last step",
+  "commit": "f30b616ec8afa4bc1c896ba305c2989b2cf25012",
+  "changed": false,
+  "seed": 11,
+  "generator": {
+    "name": "seeded",
+    "version": "1"
+  },
+  "startState": "lived-in",
+  "sequence": [
+    {
+      "act": "open-model",
+      "model": "anvil"
+    },
+    {
+      "act": "tag-file",
+      "model": "anvil",
+      "file": {
+        "name": "anvil.gcode",
+        "sha256": "42d90377814d1828dc16fa77093c756d8a3fd8b54f4af520e297d534e2041513"
+      },
+      "tag": "draft",
+      "trouble": "slow"
+    },
+    {
+      "act": "untag",
+      "model": "anvil",
+      "tag": "petg",
+      "trouble": "request-lost"
+    }
+  ],
+  "minimal": [
+    {
+      "act": "open-model",
+      "model": "anvil"
+    },
+    {
+      "act": "untag",
+      "model": "anvil",
+      "tag": "petg",
+      "trouble": "request-lost"
+    }
+  ],
+  "discrepancies": [
+    {
+      "kind": "page-disagrees",
+      "subject": "tags at /models/4?return=[hidden]",
+      "expected": "petg, spare",
+      "found": "spare"
+    }
+  ]
+}
