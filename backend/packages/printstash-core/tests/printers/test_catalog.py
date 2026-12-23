@@ -110,7 +110,6 @@ class TestSetupOptions:
         assert {option.provider_id for option in SETUP_OPTIONS} == set(ProviderId)
 
     def test_labels_and_notes_carry_no_maturity_label(self) -> None:
-        # Limits are stated one by one; a blanket label hides which ones apply.
         texts = [
             text
             for option in SETUP_OPTIONS
