@@ -5,7 +5,6 @@ from __future__ import annotations
 import hashlib
 import os
 import stat
-import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -100,8 +99,10 @@ class OnnxCpuProvider:
         verify_assets(directory, manifest)
         self.manifest = manifest
         self.space = manifest.space()
-        self.tokenizer = None
-        self._tokenizer_lock = threading.Lock()
+        # Compiled tokenizers are immutable and thread-safe; limits go per call.
+        self.tokenizer: Any = None
+        self._padding: Any = None
+        self._truncation: Any = None
         self.dynamic_text_length = False
         self.truncations: list[bool] = []
         options = ort.SessionOptions()
@@ -147,7 +148,7 @@ class OnnxCpuProvider:
             self.text.disable_fallback()
             self.tokenizer = Tokenizer.from_str(
                 _verified_bytes(directory, manifest.text.tokenizer).decode("utf-8")
-            )
+            ).compile()
             self._limit_tokenizer()
             inputs = {
                 manifest.text.input_name: (
@@ -207,31 +208,26 @@ class OnnxCpuProvider:
 
     def _limit_tokenizer(self) -> None:
         """Truncate to the export's limit; pad to it unless the export is dynamic."""
+        from tokenizers import Padding, Truncation
+
         assert self.tokenizer is not None and self.manifest.text is not None
         text = self.manifest.text
-        self.tokenizer.enable_truncation(max_length=text.max_tokens)
-        self.tokenizer.enable_padding(
+        self._truncation = Truncation(max_length=text.max_tokens)
+        self._padding = Padding(
             length=None if self.dynamic_text_length else text.max_tokens,
             pad_id=text.pad_id,
             pad_token=text.pad_token,
         )
 
     def _token_counts(self, texts: list[str]) -> list[int]:
-        """Untruncated token counts from the one loaded tokenizer.
-
-        A second tokenizer would hold a multilingual vocabulary twice, so
-        counting lifts the limits on the shared one under the tokenizer lock.
-        """
+        """Untruncated token counts from the one loaded vocabulary."""
         assert self.tokenizer is not None
-        with self._tokenizer_lock:
-            self.tokenizer.no_truncation()
-            self.tokenizer.no_padding()
-            try:
-                return [
-                    len(encoded.ids) for encoded in self.tokenizer.encode_batch(texts)
-                ]
-            finally:
-                self._limit_tokenizer()
+        return [
+            len(encoded.ids)
+            for encoded in self.tokenizer.encode_batch(
+                texts, padding=None, truncation=None
+            )
+        ]
 
     @staticmethod
     def _verify_text_graph(payload: bytes, opset: int) -> None:
@@ -357,8 +353,9 @@ class OnnxCpuProvider:
                 + (item.text or "")
                 for item in items
             ]
-            with self._tokenizer_lock:
-                tokens = self.tokenizer.encode_batch(texts)
+            tokens = self.tokenizer.encode_batch(
+                texts, padding=self._padding, truncation=self._truncation
+            )
             self.truncations.extend(
                 count > contract.max_tokens for count in self._token_counts(texts)
             )

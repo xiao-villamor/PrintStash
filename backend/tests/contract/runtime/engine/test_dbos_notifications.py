@@ -197,6 +197,50 @@ class TestNotificationDispatch:
         assert runtime.started["extra"].wait(5), "capacity change was stale after wake"
         assert second.get_result(polling_interval_sec=0.01) == "extra"
 
+    def test_reregistering_the_queue_wakes_it_with_the_new_limit(self, runtime):
+        runtime.gates["held"] = threading.Event()
+        runtime.enqueue("held")
+        assert runtime.started["held"].wait(5)
+        waiting = runtime.enqueue("registered")
+        assert not runtime.started["registered"].wait(0.1)
+
+        DBOS.register_queue(
+            "notify-contract",
+            worker_concurrency=2,
+            polling_interval_sec=60,
+            on_conflict="always_update",
+        )
+
+        assert runtime.started["registered"].wait(5), "registration did not wake queue"
+        assert waiting.get_result(polling_interval_sec=0.01) == "registered"
+
+    def test_a_failed_poll_retries_before_the_recovery_scan(self, runtime, monkeypatch):
+        from dbos._dbos import _get_dbos_instance
+
+        from app.runtime.engine.dbos_notifications import signals
+
+        sys_db = _get_dbos_instance()._sys_db
+        poll = sys_db.poll_queue
+        failed = []
+
+        def fail_once(queue, **kwargs):
+            if not failed:
+                failed.append(queue.name)
+                raise RuntimeError("intentional poll failure")
+            return poll(queue, **kwargs)
+
+        monkeypatch.setattr(sys_db, "poll_queue", fail_once)
+        previous = signals.snapshot()["notify-contract"]["failed_passes"]
+
+        handle = runtime.enqueue("after-failure")
+
+        assert runtime.started["after-failure"].wait(5), (
+            "a failed poll waited for the recovery scan"
+        )
+        assert handle.get_result(polling_interval_sec=0.01) == "after-failure"
+        assert failed == ["notify-contract"]
+        assert signals.snapshot()["notify-contract"]["failed_passes"] == previous + 1
+
     def test_cancelled_queued_work_never_executes(self, runtime):
         gate = runtime.gates["held"] = threading.Event()
         runtime.enqueue("held")
