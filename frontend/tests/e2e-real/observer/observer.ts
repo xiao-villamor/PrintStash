@@ -62,11 +62,17 @@ export type Limits = {
 /**
  * What one check asks for apart from the usual. `outdated` says that somebody else changed what
  * is stored: the open page may not know it, so only a page loaded again must be right. Without
- * `reload` no page is loaded again, for a check after a step that changed nothing.
+ * `reload` no page is loaded again, for a check after a step that changed nothing. `isLasting` says
+ * that no patience helps against what was found, so that the verdict need not wait for it.
  */
-export type Special = Partial<Limits> & { outdated?: boolean; reload?: boolean };
+export type Special = Partial<Limits> & {
+  outdated?: boolean;
+  reload?: boolean;
+  isLasting?: (discrepancies: Discrepancy[]) => boolean;
+};
 type Asked = Required<Pick<Special, "outdated" | "reload">>;
 const LIMITS: Limits = { patienceMs: 5_000, timeoutMs: 60_000 };
+const LASTING_MS = 1_000;
 const POLL_MS = { page: 20, work: 100 };
 const ANSWERS = 10;
 const DELETES = new Set<Intent["do"]>(["delete", "purge", "delete-collection"]);
@@ -344,6 +350,7 @@ export async function createObserver(views: Views, limits: Partial<Limits> = {})
   const check = async ({
     outdated = false,
     reload = true,
+    isLasting = () => false,
     ...special
   }: Special = {}): Promise<Verdict> => {
     const { patienceMs, timeoutMs } = { ...usual, ...special };
@@ -369,7 +376,8 @@ export async function createObserver(views: Views, limits: Partial<Limits> = {})
         const { discrepancies, judged } = view;
         disagreed += now - (since ?? now);
         since = now;
-        if (!discrepancies.length || disagreed >= patienceMs) {
+        const enough = isLasting(discrepancies) ? LASTING_MS : patienceMs;
+        if (!discrepancies.length || disagreed >= enough) {
           await settle(view);
           const took = { ms: elapsed(), workMs };
           if (!discrepancies.length) return { verdict: "agrees", judged, ...took };

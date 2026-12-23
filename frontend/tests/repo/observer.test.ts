@@ -996,6 +996,17 @@ describe("observer", () => {
       later(() => world.show(cards("Gear")));
       expect(await observer.check()).toMatchObject({ verdict: "agrees" });
     });
+    it("spends no patience on what never ends", async () => {
+      const world = installation();
+      const observer = await createObserver(world.views, { patienceMs: 60_000, timeoutMs: 90_000 });
+      world.show(cards());
+      const isLasting = (found: { kind: string }[]) =>
+        found.every(({ kind }) => kind === "missing");
+      const other = observer.check({ timeoutMs: 1_200, isLasting });
+      expect(await other).toMatchObject({ verdict: "inconclusive" });
+      const verdict = await observer.check({ isLasting: () => true });
+      expect(verdict).toMatchObject({ verdict: "disagrees" });
+    });
     it("reads again a page that was navigating", async () => {
       const world = installation();
       const observer = await createObserver(world.views, LIMITS);
