@@ -1,7 +1,7 @@
 import type { DomainOf, Situation } from "../domains.ts";
 import { changesOfPrinter, changesOfPrinters, controlActs, sendable } from "./control.ts";
 import { doors, looks, looksAt } from "./looks.ts";
-import { happenings, machineActs } from "./machine.ts";
+import { happenings, machineActs, owedStarts } from "./machine.ts";
 import { changesInQueue, queueable, queueActs, recordable, waitingIn } from "./queue.ts";
 import { TABS, type PrintingStep, type PrintingSteps } from "./steps.ts";
 import { given, stock } from "./stock.ts";
@@ -64,6 +64,7 @@ export const printing: DomainOf<PrintingSteps> = {
   looks: looksAt,
   changes,
   theirs,
+  owes: ({ world: { workshop } }) => (workshop ? owedStarts(workshop) : []),
   placeAt: ({ pathname, searchParams }, { workshop }) => {
     const tab = searchParams.get("tab");
     if (pathname === "/printers") {

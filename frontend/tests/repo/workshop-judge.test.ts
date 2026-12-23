@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest";
 import { artifact } from "../e2e-real/explorer/files";
 import { given } from "../e2e-real/explorer/printing/stock";
 import {
+  advance,
   results,
   type Artifact,
   type Intent,
@@ -30,6 +31,14 @@ import {
 } from "../e2e-real/observer/workshop-judge";
 
 const NOW = 1_000_000;
+const library = {
+  models: [],
+  trash: [],
+  purged: [],
+  collections: [],
+  trashedCollections: [],
+  orders: [],
+};
 const wedge = artifact("wedge.gcode");
 const clamp = artifact("clamp.gcode");
 const anvil = artifact("anvil.gcode");
@@ -81,6 +90,8 @@ const print = (id: number, file: Artifact, changes: Partial<StoredPrint> = {}): 
   run: null,
   ...changes,
 });
+const wedgeRun = { id: "1", seconds: 60, whole: 60, mm: 400 };
+const wedgeDone = print(1, wedge, { state: "completed", run: "1", seconds: 60 });
 const orders = ({ sha256 }: Artifact) => [
   { command: "upload", sha256 },
   { command: "start", sha256 },
@@ -99,16 +110,15 @@ const busy: StoredWorkshop = {
   prints: [print(1, wedge, { state: "printing" }), print(2, clamp), print(3, anvil)],
 };
 const freed: StoredWorkshop = {
-  machines: [machine("Voron", { received: orders(wedge) }), machine("Prusa")],
-  prints: [print(1, wedge, { state: "completed" }), print(2, clamp), print(3, anvil)],
+  machines: [machine("Voron", { received: orders(wedge), runs: [wedgeRun] }), machine("Prusa")],
+  prints: [wedgeDone, print(2, clamp), print(3, anvil)],
 };
 const next: StoredWorkshop = {
-  machines: [printing(clamp, { received: [...orders(wedge), ...orders(clamp)] }), machine("Prusa")],
-  prints: [
-    print(1, wedge, { state: "completed" }),
-    print(2, clamp, { state: "printing" }),
-    print(3, anvil),
+  machines: [
+    printing(clamp, { received: [...orders(wedge), ...orders(clamp)], runs: [wedgeRun] }),
+    machine("Prusa"),
   ],
+  prints: [wedgeDone, print(2, clamp, { state: "printing" }), print(3, anvil)],
 };
 const idle: StoredWorkshop = { machines: [machine("Voron"), machine("Prusa")], prints: [] };
 
@@ -143,6 +153,20 @@ const connect = (line: "up" | "down"): WorkshopIntent => ({
   do: "connect",
   printer: "Voron",
   line,
+});
+
+describe("an installation that lost its printers", () => {
+  const missing = ["missing printer Voron", "missing printer Prusa"];
+  it.each([
+    { name: "holds an empty workshop", stored: { machines: [], prints: [] } },
+    { name: "holds none", stored: undefined },
+  ])("is reported when it $name", ({ stored }) => {
+    const kinds = compareWorkshop(known(idle), stored, models, NOW);
+    expect(kinds.map(({ kind, subject }) => `${kind} ${subject}`)).toEqual(missing);
+  });
+  it("is not expected to have any if it never had", () => {
+    expect(compareWorkshop(undefined, undefined, models, NOW)).toEqual([]);
+  });
 });
 
 describe("a healthy workshop", () => {
@@ -276,10 +300,19 @@ describe("a wrong print", () => {
 
 describe("the start of a journey", () => {
   const start = (prusa: Partial<StoredMachine>, prints: StoredPrint[]): StoredWorkshop => ({
-    machines: [printing(wedge), machine("Prusa", { received: orders(anvil), ...prusa })],
+    machines: [
+      printing(wedge),
+      machine("Prusa", { received: orders(anvil), runs: [wedgeRun], ...prusa }),
+    ],
     prints: [
       print(1, wedge, { state: "printing" }),
-      print(2, anvil, { printer: "Prusa", state: "completed", gate: "pending" }),
+      print(2, anvil, {
+        printer: "Prusa",
+        state: "completed",
+        gate: "pending",
+        run: "1",
+        seconds: 60,
+      }),
       print(3, clamp),
       ...prints,
     ],
@@ -315,8 +348,14 @@ describe("a printer that is busy", () => {
   const begin: WorkshopIntent = { do: "start-file", file: clamp, printer: "Voron" };
   const refusal = { command: "refused start", sha256: clamp.sha256 };
   const failed = print(4, clamp, { state: "failed" });
+  const asked = (stored: StoredWorkshop, intent: WorkshopIntent = begin) => {
+    const action = { intent };
+    const world: World = { ...library, workshop: known(busy) };
+    return advance([{ world, landed: new Set() }], action, "done")
+      .filter(({ world: { workshop } }) => workshop && !found(workshop, stored).length)
+      .map(({ landed }) => landed.has(action));
+  };
   it.each([
-    { name: "asks nothing of it", received: orders(wedge), prints: busy.prints },
     { name: "is told no", received: orders(wedge), prints: [...busy.prints, failed] },
     {
       name: "tells no itself",
@@ -327,6 +366,27 @@ describe("a printer that is busy", () => {
     const stored = { machines: [printing(wedge, { received }), machine("Prusa")], prints };
     const ends = worked(known(busy), begin, NOW).map((workshop) => found(workshop, stored));
     expect(ends).toContainEqual([]);
+  });
+  it.each([
+    { name: "a file that it holds", intent: begin },
+    { name: "a file of a Model", intent: send(clamp, true) },
+    { name: "the file that it prints", intent: send(wedge, true) },
+    { name: "the file that it prints, without a start", intent: send(wedge, false) },
+  ])("has not taken $name when nothing came of it, so its user must be told", ({ intent }) => {
+    expect(asked(busy, intent)).toEqual([false]);
+  });
+  it("has taken what it refused itself", () => {
+    const received = [...orders(wedge), refusal];
+    const machines = [printing(wedge, { received }), machine("Prusa")];
+    expect(asked({ machines, prints: [...busy.prints, failed] })).toEqual([true]);
+  });
+  it("keeps the file that it prints", () => {
+    const received = [...orders(wedge), { command: "refused upload", sha256: wedge.sha256 }];
+    const machines = [printing(wedge, { received }), machine("Prusa")];
+    const again = print(4, wedge, { state: "failed" });
+    expect(asked({ machines, prints: [...busy.prints, again] }, send(wedge, false))).toEqual([
+      true,
+    ]);
   });
   it("must not begin it", () => {
     const received = [...orders(wedge), orders(clamp)[1]];
@@ -382,6 +442,57 @@ describe("a queue", () => {
   });
 });
 
+describe("a print that is tried again", () => {
+  const failed = print(1, wedge, { state: "failed", canRetry: true, run: "1", seconds: 60 });
+  const cleared: StoredWorkshop = { ...freed, prints: [failed, print(2, clamp), print(3, anvil)] };
+  const again: WorkshopIntent = {
+    do: "retry-print",
+    print: { file: "wedge.gcode", printer: "Voron" },
+  };
+  const taking = (file: Artifact, ...prints: StoredPrint[]): StoredWorkshop => ({
+    machines: [
+      printing(file, { received: [...orders(wedge), ...orders(file)], runs: [wedgeRun] }),
+      machine("Prusa"),
+    ],
+    prints,
+  });
+
+  it("may go first or leave the turn to the next one", () => {
+    const first = taking(
+      wedge,
+      print(1, wedge, { state: "printing" }),
+      print(2, clamp),
+      print(3, anvil),
+    );
+    const last = taking(
+      clamp,
+      print(1, wedge),
+      print(2, clamp, { state: "printing" }),
+      print(3, anvil),
+    );
+    expect(found(after(cleared, again), first)).toEqual([]);
+    expect(found(after(cleared, again), last)).toEqual([]);
+  });
+  it("does not let another one jump the queue", () => {
+    const jumped = taking(
+      anvil,
+      print(1, wedge),
+      print(2, clamp),
+      print(3, anvil, { state: "printing" }),
+    );
+    expect(found(after(cleared, again), jumped)).toContain("command-extra start on Voron");
+  });
+  it("waits behind one that is more urgent", () => {
+    const rush = { ...cleared, prints: [failed, print(2, clamp, { priority: "rush" })] };
+    const jumped = taking(
+      wedge,
+      print(1, wedge, { state: "printing" }),
+      print(2, clamp, { priority: "rush" }),
+    );
+    expect(found(after(rush, again), jumped)).toContain("command-extra start on Voron");
+  });
+});
+
 describe("a start whose answer is lost", () => {
   const mute: WorkshopIntent = { do: "connect", printer: "Voron", line: "mute" };
   const lost: StoredWorkshop = {
@@ -390,8 +501,8 @@ describe("a start whose answer is lost", () => {
   };
   const waiting = after(idle, mute, queue(clamp), queue(anvil));
   const settled: StoredWorkshop = {
-    machines: [machine("Voron", { received: orders(clamp) }), machine("Prusa")],
-    prints: [print(2, clamp, { state: "completed" }), print(3, anvil)],
+    machines: [machine("Voron", { received: orders(clamp), runs: [wedgeRun] }), machine("Prusa")],
+    prints: [print(2, clamp, { state: "completed", run: "1", seconds: 60 }), print(3, anvil)],
   };
 
   it("is accepted as unknown while the printer works", () => {
@@ -464,23 +575,63 @@ describe("a print that somebody wrote down", () => {
 });
 
 describe("what is told of a print", () => {
-  const ended = (changes: Partial<StoredPrint>, seconds: number | null): StoredWorkshop => ({
-    machines: [machine("Voron", { runs: [{ id: "7", seconds }] }), machine("Prusa")],
+  const ended = (
+    changes: Partial<StoredPrint>,
+    seconds: number | null,
+    whole = seconds,
+  ): StoredWorkshop => ({
+    machines: [
+      machine("Voron", { runs: [{ id: "7", seconds, whole, mm: 1000 }] }),
+      machine("Prusa"),
+    ],
     prints: [print(1, wedge, { state: "completed", run: "7", seconds: 60, ...changes })],
   });
-  it("is accepted if it agrees with the printer", () => {
-    expect(found(known(ended({}, 61)), ended({}, 61))).toEqual([]);
+  it.each<{ name: string; changes: Partial<StoredPrint> }>([
+    { name: "none", changes: { run: null } },
+    { name: "one that the printer does not know", changes: { run: "9" } },
+  ])("needs a run of the printer, and is reported with $name", ({ changes }) => {
+    const stored = { ...freed, prints: [{ ...wedgeDone, ...changes }, ...freed.prints.slice(1)] };
+    expect(found(after(busy, finish), stored)).toEqual([
+      "field-changed run of print of wedge.gcode on Voron",
+    ]);
+  });
+  it("needs no run if it was only uploaded", () => {
+    const uploaded = {
+      ...idle,
+      machines: [machine("Voron", { received: orders(wedge).slice(0, 1) }), machine("Prusa")],
+      prints: [print(1, wedge, { state: "completed" })],
+    };
+    expect(found(after(idle, send(wedge, false)), uploaded)).toEqual([]);
+  });
+  it("is reported if two prints are the same run", () => {
+    const twin = print(4, wedge, { state: "completed", run: "1", seconds: 60 });
+    const stored = { ...freed, prints: [...freed.prints, twin] };
+    expect(found(known(stored), stored)).toEqual([
+      "duplicated run of print of wedge.gcode on Voron",
+    ]);
+  });
+  it.each([
+    { name: "the time of printing", stored: ended({}, 62, 90) },
+    { name: "the whole time", stored: ended({}, 40, 58) },
+    { name: "the filament", stored: ended({ grams: 2.98 }, 60) },
+  ])("is accepted if it agrees with the printer on $name", ({ stored }) => {
+    expect(found(known(stored), stored)).toEqual([]);
   });
   it.each([
     { name: "a wrong duration", stored: ended({ seconds: 90 }, 60), reported: "duration" },
+    { name: "a duration that is too long", stored: ended({}, 57), reported: "duration" },
+    { name: "a duration that is too short", stored: ended({}, 63), reported: "duration" },
     { name: "no duration", stored: ended({ seconds: null }, 60), reported: "duration" },
     { name: "an end before the end", stored: ended({}, null), reported: "end" },
+    { name: "less filament", stored: ended({ grams: 2.96 }, 60), reported: "filament" },
+    { name: "more filament", stored: ended({ grams: 3 }, 60), reported: "filament" },
+    { name: "no filament", stored: ended({ grams: null }, 60), reported: "filament" },
   ])("is reported with $name", ({ stored, reported }) => {
     expect(found(known(stored), stored)).toEqual([
       `field-changed ${reported} of print of wedge.gcode on Voron`,
     ]);
   });
-  it.each<{ name: string; stored: StoredWorkshop; reported: string }>([
+  it.each<{ name: string; stored: StoredWorkshop; reported: string; before?: StoredWorkshop }>([
     {
       name: "another state",
       stored: { ...busy, prints: [print(1, wedge, { state: "failed" }), ...busy.prints.slice(1)] },
@@ -505,12 +656,141 @@ describe("what is told of a print", () => {
       reported: "field-changed drain of Voron",
     },
     {
+      name: "another rule for its release",
+      stored: { ...busy, machines: [printing(wedge, { asks: true }), machine("Prusa")] },
+      reported: "field-changed need of a release on Voron",
+    },
+    {
+      name: "another priority",
+      stored: { ...busy, prints: [busy.prints[0], print(2, clamp, { priority: "low" })] },
+      reported: "field-changed priority of print of clamp.gcode on Voron",
+      before: { ...busy, prints: busy.prints.slice(0, 2) },
+    },
+    {
+      name: "another origin",
+      stored: {
+        ...busy,
+        prints: [print(1, wedge, { state: "printing", outside: true }), ...busy.prints.slice(1)],
+      },
+      reported: "field-changed origin of print of wedge.gcode on Voron",
+    },
+    {
       name: "no printer",
       stored: { ...busy, machines: busy.machines.slice(0, 1) },
       reported: "missing printer Prusa",
     },
-  ])("is reported with $name", ({ stored, reported }) => {
-    expect(found(known(busy), stored)).toEqual([reported]);
+  ])("is reported with $name", ({ stored, reported, before = busy }) => {
+    expect(found(known(before), stored)).toEqual([reported]);
+  });
+});
+
+describe("a printer itself", () => {
+  const control = (order: "pause" | "resume" | "cancel"): WorkshopIntent => ({
+    do: "control-print",
+    printer: "Voron",
+    control: order,
+  });
+  const stopped = (...received: StoredMachine["received"]): StoredWorkshop => ({
+    machines: [
+      machine("Voron", { received: [...orders(wedge), ...received], runs: [wedgeRun] }),
+      machine("Prusa"),
+    ],
+    prints: [{ ...wedgeDone, state: "cancelled" }, print(2, clamp), print(3, anvil)],
+  });
+  const halted = (does: "printing" | "paused", ...received: string[]): StoredWorkshop => ({
+    machines: [
+      printing(wedge, {
+        does,
+        status: does,
+        received: [...orders(wedge), ...received.map((command) => ({ command, sha256: "" }))],
+      }),
+      machine("Prusa"),
+    ],
+    prints: [print(1, wedge, { state: does }), ...busy.prints.slice(1)],
+  });
+
+  it("must do what PrintStash says that it does", () => {
+    const stored = { ...busy, machines: [printing(wedge, { does: "ready" }), machine("Prusa")] };
+    expect(found(known(busy), stored)).toEqual(["field-changed what Voron does"]);
+  });
+  it("must print the bytes of the print that it is on", () => {
+    const other = printing(wedge, { prints: anvil.sha256 });
+    expect(found(known(busy), { ...busy, machines: [other, machine("Prusa")] })).toEqual([
+      "field-changed what Voron prints",
+    ]);
+  });
+  it("must be told to cancel", () => {
+    const cancelled = after(busy, control("cancel"));
+    expect(found(cancelled, stopped({ command: "cancel", sha256: "" }))).toEqual([]);
+    expect(found(cancelled, stopped())).toEqual(["command-missing cancel on Voron"]);
+  });
+  it("must not be told to cancel twice", () => {
+    const twice = [
+      { command: "cancel", sha256: "" },
+      { command: "cancel", sha256: "" },
+    ];
+    expect(found(after(busy, control("cancel")), stopped(...twice))).toEqual([
+      "command-extra cancel on Voron",
+    ]);
+  });
+  it("must be told to pause", () => {
+    const paused = after(busy, control("pause"));
+    expect(found(paused, halted("paused", "pause"))).toEqual([]);
+    expect(found(paused, halted("paused"))).toEqual(["command-missing pause on Voron"]);
+  });
+  it("must be told to go on", () => {
+    const resumed = after(halted("paused", "pause"), control("resume"));
+    expect(found(resumed, halted("printing", "pause", "resume"))).toEqual([]);
+    expect(found(resumed, halted("printing", "pause"))).toEqual([
+      "command-missing resume on Voron",
+    ]);
+  });
+});
+
+describe("a printer that waits for its operator", () => {
+  const ended = (gate: StoredPrint["gate"], drained = false): StoredWorkshop => ({
+    machines: [machine("Voron", { drained, received: orders(wedge), runs: [wedgeRun] })],
+    prints: [{ ...wedgeDone, gate }, print(2, clamp)],
+  });
+  const decide = (decision: "release" | "hold"): WorkshopIntent => ({
+    do: "decide-print",
+    print: { file: "wedge.gcode", printer: "Voron" },
+    decision,
+  });
+  const taken: StoredWorkshop = {
+    machines: [
+      printing(clamp, { received: [...orders(wedge), ...orders(clamp)], runs: [wedgeRun] }),
+    ],
+    prints: [{ ...wedgeDone, gate: "released" }, print(2, clamp, { state: "printing" })],
+  };
+
+  it("goes on once it is released", () => {
+    const released = after(ended("pending"), decide("release"));
+    expect(found(released, ended("released"))).toEqual([]);
+    expect(found(released, taken)).toEqual([]);
+    expect(found(released, ended("pending"))).toEqual([
+      "field-changed release of print of wedge.gcode on Voron",
+    ]);
+  });
+  it("takes nothing more once it is held", () => {
+    const held = after(ended("pending"), decide("hold"));
+    expect(found(held, ended("held", true))).toEqual([]);
+    expect(found(held, ended("held"))).toEqual(["field-changed drain of Voron"]);
+    expect(found(held, taken)).toContain("command-extra start on Voron");
+  });
+  it("asks for a release after each print of its own", () => {
+    const asking: StoredWorkshop = {
+      machines: [printing(wedge, { asks: true })],
+      prints: [print(1, wedge, { state: "printing" })],
+    };
+    const done = (gate: StoredPrint["gate"]): StoredWorkshop => ({
+      machines: [machine("Voron", { asks: true, received: orders(wedge), runs: [wedgeRun] })],
+      prints: [{ ...wedgeDone, gate }],
+    });
+    expect(found(after(asking, finish), done("pending"))).toEqual([]);
+    expect(found(after(asking, finish), done("none"))).toEqual([
+      "field-changed release of print of wedge.gcode on Voron",
+    ]);
   });
 });
 
@@ -532,6 +812,28 @@ describe("the file that a print is of", () => {
     expect(found(workshop, of(4), NOW, held)).toEqual([
       "field-changed file of print of anvil.gcode on Voron",
     ]);
+  });
+  it("is in a Model", () => {
+    const start: WorkshopIntent = { do: "start-file", file: anvil, printer: "Voron" };
+    const began = (fileId: number): StoredWorkshop => ({
+      machines: [printing(anvil, { received: orders(anvil).slice(1) }), machine("Prusa")],
+      prints: [print(7, anvil, { fileId, state: "printing" })],
+    });
+    const nowhere = ["field-changed file of print of anvil.gcode on Voron"];
+    expect(found(after(idle, queue(anvil)), of(9), NOW, held)).toEqual(nowhere);
+    expect(found(after(idle, start), began(9), NOW, held)).toEqual(nowhere);
+    expect(found(after(idle, start), began(3), NOW, held)).toEqual([]);
+    expect(found(after(idle, start), began(9), NOW, [])).toEqual([]);
+  });
+  it("may be found later if somebody began the print at the printer", () => {
+    const begin: WorkshopIntent = { do: "happen", printer: "Voron", what: "start", file: anvil };
+    const began = (fileId: number): StoredWorkshop => ({
+      machines: [printing(anvil, { received: [] }), machine("Prusa")],
+      prints: [print(7, anvil, { fileId, state: "printing", outside: true })],
+    });
+    expect(found(after(idle, begin), began(9), NOW, held)).toEqual([]);
+    expect(found(known(began(9)), began(3), NOW, held)).toEqual([]);
+    expect(found(known(began(3)), began(9), NOW, held)).toHaveLength(1);
   });
   it("stays the same", () => {
     expect(found(known(of(3)), of(4), NOW, held)).toEqual([

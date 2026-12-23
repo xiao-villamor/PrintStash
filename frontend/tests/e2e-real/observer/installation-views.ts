@@ -7,7 +7,7 @@ import type { Shown } from "./judge.ts";
 import { createObserver, Unread, type Limits, type Views } from "./observer.ts";
 import { factsOf } from "./page-facts.ts";
 import { connectPrinter } from "./printer.ts";
-import { readFinished, readWorkshop, withDigests } from "./workshop-api.ts";
+import { readFinished, readWorkshop, withDigests, withFilament } from "./workshop-api.ts";
 
 const POLL_MS = 10;
 const PAGE_TIMEOUT_MS = 20_000;
@@ -29,12 +29,15 @@ export async function installationViews(
     connectPrinter(installation),
   ]);
   const workshop = () => readWorkshop(json, installation.emulator);
-  const isWorkshop = Boolean(await workshop());
-  const stored = async () => {
-    const [held, printing] = await Promise.all([library(), isWorkshop ? workshop() : undefined]);
-    return printing
-      ? { ...held, workshop: withDigests(printing, held.models) }
-      : { ...held, finished: await readFinished(json) };
+  const isWorkshop = (await workshop()).machines.length > 0;
+  const stored = async (quick = false) => {
+    const [held, printing] = await Promise.all([
+      library(quick),
+      isWorkshop ? workshop() : undefined,
+    ]);
+    if (!printing) return { ...held, finished: await readFinished(json) };
+    const named = withDigests(printing, held.models);
+    return { ...held, workshop: quick ? named : await withFilament(named, held.models, json) };
   };
   const browser = await watchBrowser(context, secrets);
   let copy: { page: Page | null; opened: Promise<Page> } | null = null;
@@ -66,6 +69,7 @@ export async function installationViews(
   };
   const views: Views = {
     stored,
+    printing: async (models) => withDigests(await workshop(), models),
     work,
     derived,
     printed: isWorkshop ? async () => ({ commands: [], files: [] }) : printer.read,

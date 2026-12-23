@@ -2,7 +2,7 @@ import type { Fact } from "./judge.ts";
 import type { Node } from "./page-facts.ts";
 import { givenName } from "./workshop-api.ts";
 
-type Reading = { facts: Fact[]; absent: string[] };
+type Reading = { facts: Fact[]; absent: string[]; away?: boolean };
 type Find = (node: Node, role: string, name?: RegExp) => Node[];
 type Say = (node: Node) => string;
 
@@ -64,6 +64,7 @@ function readFleet(main: Node, find: Find): Reading {
   return { facts: [...counts, fact("printers", cards)], absent: counts.length ? [] : ["printers"] };
 }
 
+const AWAY = /\bOffline\b/;
 const NOT_YET = /Reconnecting|Connecting|Waiting for printer status/;
 
 function readPrinter(main: Node, find: Find, say: Say): Reading {
@@ -103,7 +104,8 @@ function readPrinter(main: Node, find: Find, say: Say): Reading {
     });
     facts.push(fact("runs of the printer", runs, { complete: runs.length < 20 }));
   }
-  return { facts, absent: status ? [] : ["status of the printer"] };
+  const away = status === "offline" || (work !== undefined && AWAY.test(say(work)));
+  return { facts, absent: status ? [] : ["status of the printer"], away };
 }
 
 /** How to read the page at an address, if it is about printers. */

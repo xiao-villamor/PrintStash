@@ -17,6 +17,8 @@ import {
   type StoredModel,
 } from "../e2e-real/observer/judge";
 import { createObserver, Unread, type Observer, type Views } from "../e2e-real/observer/observer";
+import type { Line } from "../e2e-real/observer/workshop";
+import type { StoredWorkshop } from "../e2e-real/observer/workshop-judge";
 import {
   apply,
   type Artifact,
@@ -589,6 +591,104 @@ describe("observer", () => {
       world.problems.push(...refusals(11));
       world.waits.page = "2 requests of the page";
       expect(kindsOf(await observer.check())).toEqual(["request-unhandled"]);
+    });
+  });
+
+  describe("a printer", () => {
+    const received = [
+      { command: "upload", sha256: "gear" },
+      { command: "start", sha256: "gear" },
+    ];
+    const printing: StoredWorkshop = {
+      machines: [
+        {
+          id: 1,
+          name: "Voron",
+          status: "printing",
+          drained: false,
+          asks: false,
+          does: "printing",
+          prints: "gear",
+          received,
+          runs: [],
+        },
+      ],
+      prints: [
+        {
+          id: 1,
+          file: file("gear"),
+          fileId: 10,
+          printer: "Voron",
+          state: "printing",
+          gate: "none",
+          priority: "normal",
+          outside: false,
+          canRetry: false,
+          seconds: null,
+          run: null,
+        },
+      ],
+    };
+    const workplace = async () => {
+      const world = installation();
+      world.stored.workshop = structuredClone(printing);
+      world.page.address = "/printers/1";
+      world.show();
+      return { world, observer: await createObserver(world.views, LIMITS) };
+    };
+    const read = (address: string, method = "GET"): Problem => ({
+      ...failedRead,
+      method,
+      address,
+      reason: "status 502",
+    });
+    const mesh = "/api/v1/printers/1/bed-mesh";
+    const send: Intent = {
+      do: "send-print",
+      model: "Gear",
+      file: file("wedge"),
+      printer: "Voron",
+      start: true,
+    };
+    const down = { do: "connect", printer: "Voron", line: "down" } as const;
+
+    it("cannot be asked while it is out of reach, if its page says so", async () => {
+      const { world, observer } = await workplace();
+      observer.record(down, "done", "colleague");
+      world.page.away = true;
+      world.problems.push(read(mesh));
+      expect(kindsOf(await observer.check())).toEqual([]);
+    });
+    it.each<{ but: string; wrong: (world: World) => void; problem?: Problem; line?: Line }>([
+      { but: "a page that does not say so", wrong: ({ page }) => (page.away = false) },
+      { but: "the page of another printer", wrong: ({ page }) => (page.address = "/printers/2") },
+      { but: "a printer in reach", wrong: nothing, line: "slow" },
+      { but: "a command", wrong: nothing, problem: read(mesh, "POST") },
+      { but: "another printer", wrong: nothing, problem: read("/api/v1/printers/2/bed-mesh") },
+      { but: "another read", wrong: nothing, problem: read("/api/v1/models/1") },
+    ])("does not excuse $but", async ({ wrong, problem = read(mesh), line = "down" }) => {
+      const { world, observer } = await workplace();
+      const joined: Intent = { do: "connect", printer: "Voron", line };
+      observer.record(joined, "done", "colleague");
+      world.page.away = true;
+      world.problems.push(problem);
+      wrong(world);
+      expect(kindsOf(await observer.check())).toEqual(["request-unhandled"]);
+    });
+    it.each<{ how: string; notice: string[]; kinds: Kind[] }>([
+      { how: "aloud", notice: ["The printer is busy"], kinds: [] },
+      { how: "in silence", notice: [], kinds: ["refused-in-silence"] },
+    ])("that is busy may refuse a print $how: $kinds", async ({ notice, kinds }) => {
+      const { world, observer } = await workplace();
+      observer.record(send, "done");
+      world.notices.push(...notice);
+      expect(kindsOf(await observer.check())).toEqual(kinds);
+    });
+    it("that began a print over another one is not blamed for its silence too", async () => {
+      const { world, observer } = await workplace();
+      observer.record(send, "done");
+      world.stored.workshop?.machines[0].received.push({ command: "start", sha256: "wedge" });
+      expect(kindsOf(await observer.check())).toEqual(["command-extra"]);
     });
   });
 
@@ -1486,6 +1586,54 @@ describe("observer", () => {
     ]);
     expect(stored.models).toHaveLength(2);
   });
+  it("reads every byte again unless it is asked to be quick", async () => {
+    const world = installation();
+    const reads: (boolean | undefined)[] = [];
+    const views = {
+      ...world.views,
+      stored: async (quick?: boolean) => {
+        reads.push(quick);
+        return world.views.stored();
+      },
+    };
+    const observer = await createObserver(views, { ...LIMITS, quick: true });
+    await observer.check();
+    await observer.check({ quick: false });
+    expect(reads).toEqual([true, true, false]);
+  });
+  it("reads only the printers while it waits for one", async () => {
+    const world = installation();
+    const machine = (drained: boolean) => ({
+      id: 1,
+      name: "Voron",
+      status: "ready",
+      drained,
+      asks: false,
+      does: "ready" as const,
+      prints: null,
+      received: [],
+      runs: [],
+    });
+    world.stored.workshop = { machines: [machine(false)], prints: [] };
+    let [reads, waits] = [0, 0];
+    const views: Views = {
+      ...world.views,
+      stored: async () => {
+        reads += 1;
+        return world.views.stored();
+      },
+      printing: async () => {
+        waits += 1;
+        if (waits < 3) return { machines: [machine(false)], prints: [] };
+        world.stored.workshop = { machines: [machine(true)], prints: [] };
+        return world.stored.workshop;
+      },
+    };
+    const observer = await createObserver(views, LIMITS);
+    observer.record({ do: "drain-printer", printer: "Voron", on: true }, "done");
+    expect(kindsOf(await observer.check({ withinMs: 5_000 }))).toEqual([]);
+    expect([reads, waits]).toEqual([3, 3]);
+  });
   it("names the page facts it judged", async () => {
     const world = installation();
     const observer = await createObserver(world.views, LIMITS);
@@ -1561,7 +1709,7 @@ describe("the status that a print gives", () => {
           does: isOver ? "ready" : "printing",
           prints: isOver ? null : bytes.sha256,
           received: [],
-          runs: [],
+          runs: isOver ? [{ id: "1", seconds: 60, whole: 60, mm: 400 }] : [],
         },
       ],
       prints: [
@@ -1575,8 +1723,8 @@ describe("the status that a print gives", () => {
           priority: "normal",
           outside: false,
           canRetry: false,
-          seconds: null,
-          run: null,
+          seconds: isOver ? 60 : null,
+          run: isOver ? "1" : null,
         },
       ],
     },

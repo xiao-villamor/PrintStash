@@ -5,8 +5,10 @@ const by = (...acts: (keyof Steps)[]): Entry => ({ acts });
 const left = (reason: string): Entry => ({ left: reason });
 
 const MACHINE = left("it changes how the printer moves or heats, and not what it prints");
-const MAINTENANCE = left("the observer does not hold maintenance windows or their log yet");
-const SETUP = left("the printers of the harness are added before a journey, and stay");
+const MAINTENANCE = left("a choice for now: windows and their log come with their own model");
+const SETUP = left(
+  "a choice for now: the printers are added before a journey, and stay as they are",
+);
 const ACCESS = left("needs a user with fewer rights than the administrator");
 const CAMERAS = left("the emulator has no camera");
 
@@ -44,7 +46,7 @@ export const PRINTING_WRITES = {
     pausePrinter: by("pause-print"),
     resumePrinter: by("resume-print"),
     cancelPrinter: by("cancel-print"),
-    emergencyStopPrinter: left("the emulator does not restart its firmware after it"),
+    emergencyStopPrinter: left("a choice for now: it needs a firmware that is restarted after it"),
     setPrinterTemperature: MACHINE,
     homePrinter: MACHINE,
     jogPrinter: MACHINE,
@@ -87,10 +89,17 @@ export const PRINTING_HABITS = {
   "a printer goes out of reach and returns": by("printer-goes-offline", "printer-returns"),
   "a printer answers slowly": by("printer-gets-slow", "printer-returns"),
   "the answer of a printer to a start is lost": by("printer-goes-mute"),
+  "say that a print whose start got no answer was printed": by("confirm-print"),
+  "say that it was not printed": left("only Printed is pressed, and Did not print never is yet"),
   "wait for the queue to start the next print": by("await-printer"),
   "leave several prints to several printers": by("queue-print", "reroute-print"),
   "leave a page while something prints, and return": by("open-library", "open-printer", "back"),
   "change in the Library what is queued or prints": by("rename", "delete", "trash-file", "purge"),
-  "queue several revisions at once": left("the dialog sends the calls of one revision each"),
-  "restart PrintStash while something prints": left("a restart takes longer than a journey may"),
+  "print from a Model with several G-code files": left(
+    "such a Model is never sent or queued yet, because the dialog has to be told which one",
+  ),
+  "import the history of a printer": left("a choice for now: a Model is given old runs by it"),
+  "restart PrintStash while something prints": left(
+    "a choice for now: it takes 28 seconds, and would need a wait of its own as the queue has",
+  ),
 } satisfies Record<string, Entry>;

@@ -1,8 +1,15 @@
 import { addressOf, PRINTERS } from "../harness/bench.ts";
-import { reach } from "./api.ts";
+import { reach, ReadFailed } from "./api.ts";
 import type { Finished, StoredModel } from "./judge.ts";
 import type { StoredMachine, StoredPrint, StoredWorkshop } from "./workshop-judge.ts";
-import type { Gate, PrintState, Priority, Receipt } from "./workshop.ts";
+import {
+  isPrinting,
+  type Gate,
+  type Machine,
+  type PrintState,
+  type Priority,
+  type Receipt,
+} from "./workshop.ts";
 
 type ApiPrinter = {
   id: number;
@@ -32,10 +39,38 @@ type Seen = {
   state: string;
   filename: string;
 };
-type History = { result: { jobs: { job_id: string; print_duration?: number }[] } };
+type History = {
+  result: {
+    jobs: {
+      job_id: string;
+      print_duration?: number;
+      total_duration?: number;
+      filament_used: number;
+    }[];
+  };
+};
 
 const REMOTE = /^(.*)__vault-f\d+-([\da-f]{12})(\.\w+)$/;
-const BUSY = ["printing", "paused", "error"] as const;
+const DOES = new Map<string, Machine["does"]>([
+  ["standby", "ready"],
+  ["complete", "ready"],
+  ["cancelled", "ready"],
+  ["printing", "printing"],
+  ["paused", "paused"],
+  ["error", "error"],
+]);
+const IS_OUTSIDE = new Map([
+  ["vault", false],
+  ["manual", false],
+  ["external", true],
+  ["printer_history", true],
+]);
+
+function known<T>(values: Map<string, T>, value: string, what: string): T {
+  const found = values.get(value);
+  if (found === undefined) throw new ReadFailed(`${what} is "${value}", which nobody knows`);
+  return found;
+}
 
 /** The name that the user gave a file, from the one that the printer knows it by. */
 export function givenName(remote: string): string {
@@ -59,22 +94,27 @@ const looked = async <T>(url: string): Promise<T> => (await reach(url)).json();
 
 /**
  * The printers of an installation and their prints, read from the public API, and at the
- * machines themselves without the network that joins them to PrintStash.
+ * machines themselves without the network that joins them to PrintStash. An installation without
+ * printers has an empty workshop. A state, an origin or a printer that is not known fails the read.
  */
 export async function readWorkshop(
   json: <T>(path: string) => Promise<T>,
   emulator: string,
-): Promise<StoredWorkshop | undefined> {
+): Promise<StoredWorkshop> {
   const printers = await json<ApiPrinter[]>("printers");
-  if (!printers.length) return undefined;
-  const nameOf = (id: number | null) => printers.find((one) => one.id === id)?.name ?? "nowhere";
-  const machines = printers.map(async (printer): Promise<StoredMachine> => {
+  if (!printers.length) return { machines: [], prints: [] };
+  const nameOf = (print: ApiPrint): string => {
+    const found = printers.find(({ id }) => id === print.printer_id);
+    if (!found) throw new ReadFailed(`print ${print.id} is on a printer that is not listed`);
+    return found.name;
+  };
+  const reading = printers.map(async (printer): Promise<StoredMachine> => {
     const place = addressOf(emulator, PRINTERS[printer.id - 1]);
     const [seen, history] = await Promise.all([
       looked<Seen>(`${place}/emulator/seen`),
       looked<History>(`${place}/server/history/list?limit=100`),
     ]);
-    const does = BUSY.find((state) => state === seen.state) ?? "ready";
+    const does = known(DOES, seen.state, `what ${printer.name} does`);
     return {
       id: printer.id,
       name: printer.name,
@@ -82,15 +122,18 @@ export async function readWorkshop(
       drained: printer.drain_mode,
       asks: printer.operator_release_required,
       does,
-      prints: does === "printing" || does === "paused" ? (seen.files[seen.filename] ?? null) : null,
+      prints: isPrinting(does) ? (seen.files[seen.filename] ?? null) : null,
       received: seen.received.map(({ command, sha256 }): Receipt => ({ command, sha256 })),
       runs: history.result.jobs.map((run) => ({
         id: run.job_id,
         seconds: run.print_duration ?? null,
+        whole: run.total_duration ?? null,
+        mm: run.filament_used,
       })),
     };
   });
-  const prints = (await json<ApiPrint[]>(PRINTS)).map((print): StoredPrint => {
+  const [queue, ...machines] = await Promise.all([json<ApiPrint[]>(PRINTS), ...reading]);
+  const prints = queue.map((print): StoredPrint => {
     const gate = print.operator_gate_state;
     const state = print.error === "dispatch_outcome_unknown" ? "unknown" : print.state;
     return {
@@ -100,25 +143,40 @@ export async function readWorkshop(
         sha256: REMOTE.exec(print.remote_filename)?.[2] ?? print.remote_filename,
       },
       fileId: print.file_id,
-      printer: nameOf(print.printer_id),
+      printer: nameOf(print),
       state: state === "uploading" || state === "started" ? "printing" : state,
       gate: gate === "not_required" ? "none" : gate,
       priority: print.priority,
-      outside: print.source === "external",
+      outside: known(IS_OUTSIDE, print.source, `the origin of print ${print.id}`),
       canRetry: print.retryable,
       seconds: print.actual_duration_s,
       run: print.provider_job_id,
     };
   });
-  return { machines: await Promise.all(machines), prints };
+  return { machines, prints };
+}
+
+/** The same prints, with the filament that each took if it is of a Model in the Library. */
+export async function withFilament(
+  workshop: StoredWorkshop,
+  models: StoredModel[],
+  json: <T>(path: string) => Promise<T>,
+): Promise<StoredWorkshop> {
+  const printed = models.filter(({ fileIds }) =>
+    workshop.prints.some(({ fileId, run }) => run !== null && fileIds.includes(fileId)),
+  );
+  const lists = await Promise.all(
+    printed.map(({ id }) =>
+      json<{ id: number; filament_used_g: number | null }[]>(`models/${id}/print-jobs`),
+    ),
+  );
+  const grams = new Map(lists.flat().map((one) => [one.id, one.filament_used_g]));
+  const prints = workshop.prints.map((print) => ({ ...print, grams: grams.get(print.id) }));
+  return { ...workshop, prints };
 }
 
 /** The same prints, with the whole digest of each file that is still in the Library. */
-export function withDigests(
-  workshop: StoredWorkshop | undefined,
-  models: StoredModel[],
-): StoredWorkshop | undefined {
-  if (!workshop) return undefined;
+export function withDigests(workshop: StoredWorkshop, models: StoredModel[]): StoredWorkshop {
   const known = [
     ...models.flatMap(({ files }) => files.map(({ sha256 }) => sha256)),
     ...workshop.machines.flatMap(({ received }) => received.map(({ sha256 }) => sha256)),

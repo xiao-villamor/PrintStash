@@ -1,5 +1,7 @@
 import {
   isAboutPrinting,
+  isInVain,
+  mayBeInVain,
   NotLikeThat,
   worked,
   type Workshop,
@@ -513,7 +515,7 @@ export type Outcome = "done" | "doubtful" | "refused" | "lost";
 /** One recorded action. Keep it to record a retry of the same action. */
 export type Action = { readonly intent: Intent };
 
-/** A world the user could be in, and the lost actions that took effect in it. */
+/** A world the user could be in, and the uncertain actions that took effect in it. */
 export type Candidate = { world: World; landed: ReadonlySet<Action> };
 
 function ifPossible(world: World, part: Intent): World[] {
@@ -537,7 +539,8 @@ function halfDone(world: World, { parts }: Extract<Intent, { do: "all" }>): Worl
  * Every world that can follow an action.
  *
  * A lost response leaves two: the action took effect, or it did not. Repeating an action
- * that had taken effect must not do it twice.
+ * that had taken effect must not do it twice. A printer may be asked for something in vain, and
+ * then the action has not landed: PrintStash must tell its user so.
  */
 export function advance(candidates: Candidate[], action: Action, outcome: Outcome): Candidate[] {
   const next = candidates.flatMap((candidate) => {
@@ -545,8 +548,17 @@ export function advance(candidates: Candidate[], action: Action, outcome: Outcom
     let after: Candidate[] = [];
     try {
       const open = outcome === "lost" || outcome === "doubtful";
-      const landed = open ? new Set([...candidate.landed, action]) : candidate.landed;
-      after = results(candidate.world, action.intent).map((world) => ({ world, landed }));
+      const isUncertain = open || mayBeInVain(action.intent);
+      const landed = isUncertain ? new Set([...candidate.landed, action]) : candidate.landed;
+      const { workshop } = candidate.world;
+      const isAskedInVain = (world: World) =>
+        workshop !== undefined &&
+        world.workshop !== undefined &&
+        isInVain(action.intent, workshop, world.workshop);
+      after = results(candidate.world, action.intent).map((world) => ({
+        world,
+        landed: isAskedInVain(world) ? candidate.landed : landed,
+      }));
       if (open && action.intent.do === "all")
         after.push(
           ...halfDone(candidate.world, action.intent).map((world) => ({ ...candidate, world })),

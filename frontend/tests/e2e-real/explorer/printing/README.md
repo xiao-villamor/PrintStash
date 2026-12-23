@@ -39,18 +39,32 @@ A print would last an hour by the emulator's clock. It ends when the act `printe
 
 The queue starts prints in its own time. A print whose turn it is may therefore wait or have
 begun, and must have begun after 50 s. `await-printer` waits for that. Until then the explorer
-does nothing to that print or its printer, because the outcome would depend on who is first.
+does nothing to that print or its printer, because the outcome would depend on who is first. A
+journey ends once each printer has begun what it owes. If the time of the run is over first,
+`unjudged` in `result.json` names those starts. While it waits, the observer reads only the printers.
 PrintStash also has 50 s to notice that a printer is gone or back. What a printer did meanwhile
 may be unknown until it is back.
 
 The limit is 50 s because PrintStash looks at a queue that nothing woke every 30 s.
 
 A printer that prints, or is paused in a print, must not begin another one. Told to do so, it may
-refuse or not be asked, and the failed attempt may be in the history.
+refuse or not be asked. Then the failed attempt is in the history, or the user is told. It keeps the
+file that it prints: nobody can write or delete that one meanwhile.
+
+A print that is tried again keeps its place, so it may go before the one whose turn it was, or after.
+
+A print that the printer began has one run in its history, and no other print has the same. PrintStash
+keeps the whole time of a print that it watched and the time of printing of one that it only read
+about, so either is accepted. When the journey ends, the filament of each print of a Model in the
+Library is compared with that run too.
 
 ## What it does not do
 
-- Queue several Revisions, or a Model with more than one G-code file.
+- Print from a Model with more than one G-code file. Such a Model is left out: nothing sends or
+  queues it.
+- Say that a print whose start got no answer did not print. Only `Printed` is pressed.
+- Change or delete a printer, plan its maintenance, import its history, or stop it in an emergency.
+  These are left for later by choice.
 - Let a colleague change the same print between opening an edit and saving it.
 - Send again after a lost answer. Nobody can know whether the first one arrived, and sending
   twice is two orders.

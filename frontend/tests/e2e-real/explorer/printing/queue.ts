@@ -1,5 +1,6 @@
 import {
   isCalm,
+  isPrinting,
   nextOn,
   queueOf,
   runningOn,
@@ -298,8 +299,7 @@ export function changesInQueue(workshop: Workshop): PrintingStep[] {
           one.file.name === print.file.name &&
           one.printer === print.printer &&
           one.state !== "queued" &&
-          one.state !== "printing" &&
-          one.state !== "paused",
+          !isPrinting(one.state),
       ) === at,
   );
   return [

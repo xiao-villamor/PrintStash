@@ -81,6 +81,7 @@ export type Fact = { name: string; values: string[]; complete: boolean; passing?
 /**
  * What a page shows. `deep` is whether the Library says that it includes the Models of
  * subfolders. `absent` names the facts that a drawn page of this address has, and this one lacks.
+ * The page of a printer that says it is out of reach is `away`.
  */
 export type Shown = {
   address: string;
@@ -88,6 +89,7 @@ export type Shown = {
   absent: string[];
   alerts: string[];
   deep: boolean;
+  away?: boolean;
 };
 
 /**
@@ -781,6 +783,8 @@ export function compareRefusals(problems: Problem[]): Discrepancy[] {
 
 const RESOURCE = /^\/api\/v1\/((?:models|files|collections)\/\d+)(?=[/?]|$)/;
 
+const PRINTER = /^\/api\/v1\/(printers\/\d+)\//;
+
 /** The name the user knows a resource by, and the resource that stays the same if it is renamed. */
 export type Seen = Map<string, SeenAs>;
 type SeenAs = { name: string; identity: string };
@@ -849,18 +853,22 @@ export function compareStay({ address, alerts }: Shown, gone: Map<string, string
  * collection in `taken`, which somebody else deleted, is not accepted, and says so: it is
  * another failure than a look-up of a collection that is still there or was renamed.
  *
+ * A printer in `offline` cannot be asked for anything, so the page need not tell each read of it
+ * that failed, if it shows that the printer is out of reach.
+ *
  * The product answers 409 when what a page may see changed while its thumbnails were read, and
  * the page must then read the Library's list again.
  */
 export function compareProblems(
   problems: Problem[],
   notices: string[],
-  { address, alerts }: Shown,
+  { address, alerts, away }: Shown,
   {
     gone,
     troubled,
     taken = [],
-  }: { gone: Map<string, string>; troubled: boolean; taken?: string[] },
+    offline = [],
+  }: { gone: Map<string, string>; troubled: boolean; taken?: string[]; offline?: string[] },
 ): Discrepancy[] {
   const here = pageOf(address);
   return problems.flatMap((problem): Discrepancy[] => {
@@ -882,6 +890,9 @@ export function compareProblems(
       return [{ kind: "needless-error", subject, expected, found: told.join("; ") }];
     }
     if (told.length) return [];
+    const [, printer = ""] = PRINTER.exec(problem.address) ?? [];
+    const isShown = away === true && here === printer;
+    if (isShown && problem.method === "GET" && offline.includes(printer)) return [];
     return [
       {
         kind: "request-unhandled",

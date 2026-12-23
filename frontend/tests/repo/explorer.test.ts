@@ -115,6 +115,7 @@ const print = (file: Artifact, on: string, changes: Partial<Print> = {}): Print 
   canRetry: false,
   counted: true,
   said: false,
+  began: false,
   ...changes,
 });
 const workshop: Workshop = {
@@ -525,6 +526,7 @@ describe("report", () => {
     discoveries: [],
     inconclusive: [],
     repeated: [],
+    unjudged: [],
     unclosed: [],
     journeys: 10,
     ms: 60_000,

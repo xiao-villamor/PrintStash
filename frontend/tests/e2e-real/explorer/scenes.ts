@@ -137,6 +137,7 @@ export async function played(
     try {
       journey = await begin();
       await play(journey);
+      await journey.finish();
       return { end: "agrees", taken: [...journey.steps] };
     } catch (error) {
       if (!(error instanceof Error)) throw error;

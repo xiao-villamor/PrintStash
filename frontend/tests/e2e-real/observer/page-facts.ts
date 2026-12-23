@@ -84,7 +84,7 @@ const COUNT = /^([\d,]+) models?$/;
 const REVISION =
   /^Rev \d+ ((?:.* )?(?:Unmarked|Known good|Needs test|Failed|Archived)(?: Recommended)?) /;
 
-type Reading = { facts: Fact[]; absent: string[] };
+type Reading = { facts: Fact[]; absent: string[]; away?: boolean };
 
 function collectionFacts({ children }: Node): Fact[] {
   const isPart = (role: string, name: string) => (node: Node) =>
@@ -226,10 +226,11 @@ export function factsOf(address: string, snapshot: string): Shown {
   const covered =
     !main && ["dialog", "alertdialog", "menu"].some((role) => find(page, role).length);
   const reader = readerOf(pathname, searchParams);
-  const { facts, absent }: Reading =
+  const { facts, absent, away }: Reading =
     reader && !covered ? reader(main ?? BLANK) : { facts: [], absent: [] };
   const deep = find(page, "button", /^Include subfolders$/).some(({ states }) =>
     states.includes("[pressed]"),
   );
-  return { address, alerts, deep, absent, facts: [...treeFacts(page), ...(main ? facts : [])] };
+  const told = [...treeFacts(page), ...(main ? facts : [])];
+  return { address, alerts, deep, absent, away, facts: told };
 }

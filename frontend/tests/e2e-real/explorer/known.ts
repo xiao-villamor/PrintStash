@@ -17,7 +17,8 @@ import { entriesOf, hadNoEffect, LISTS, thingOf, wordsOf } from "./same.ts";
  * discrepancy that is not about a list.
  *
  * `after` is null for what changes without its user, such as what a printer does. Then `found`
- * alone tells it, so it is for one fact of one page only.
+ * alone tells it, so it is for one fact of one page only. It is "start" for what goes wrong only
+ * while a start is prepared: once the user did something, the same is another failure.
  */
 export type Known = {
   id: string;
@@ -25,14 +26,17 @@ export type Known = {
   kind: Kind;
   subject: string;
   found?: string;
-} & ({ after: { act: Step["act"]; trouble?: Trouble }[] } | { after: null; found: string });
+} & (
+  | { after: { act: Step["act"]; trouble?: Trouble }[] }
+  | { after: null | "start"; found: string }
+);
 
 /** The findings written down beside this file. */
 export const knownFindings = (): Known[] =>
   JSON.parse(readFileSync(join(import.meta.dirname, "known-findings.json"), "utf8"));
 
 const isNamed = ({ after }: Known, step: Step): boolean =>
-  after !== null &&
+  Array.isArray(after) &&
   after.some(
     ({ act, trouble }) => act === doneBy(step).act && (!trouble || trouble === step.trouble),
   );
@@ -81,7 +85,7 @@ function explain(known: Known, recent: Step[], discrepancy: Discrepancy): boolea
     .filter((step) => step.act !== "colleague" && isNamed(known, step))
     .filter((step) => !ABOUT_MODEL.test(subject) || isStillThere(step, recent));
   if (known.found !== undefined && !new RegExp(`^(?:${known.found})$`).test(found)) return false;
-  if (known.after === null) return true;
+  if (!Array.isArray(known.after)) return true;
   const isList = LISTS.has(subject.split(" at /")[0]);
   return (isList ? explainList : explainText)(causes, discrepancy);
 }

@@ -135,6 +135,9 @@ export type Acts<Steps, Place, Bare> = {
   [Name in keyof Steps]: Act<StepOf<Steps, Name>, Place, Bare>;
 };
 
+/** Something that the product still has to do in its own time, and the step that waits for it. */
+export type Owed<Step> = { step: Step; what: string };
+
 /** Plain data that is compared as text. */
 export type State = (string | number | boolean | null | undefined | State)[];
 
@@ -144,6 +147,7 @@ export type State = (string | number | boolean | null | undefined | State)[];
  *
  * - The offers are in a stable order, because a seed picks by position. `doors` are the steps that
  *   are possible on every page, and `theirs` is what a colleague could do now.
+ * - `owes` is what the product must still do when a journey ends.
  * - `placeAt` is the page at an address, and `wayTo` the steps that lead to a page from any other.
  *   Both give null for a page of another domain.
  * - `stateOf` tells one state from another, leaving names and identities out.
@@ -158,6 +162,7 @@ export type Domain<Steps, Place, Bare, Situation> = {
   looks(situation: Situation): StepOf<Steps>[];
   changes(situation: Situation): StepOf<Steps>[];
   theirs(situation: Situation): StepOf<Steps>[];
+  owes(situation: Situation): Owed<StepOf<Steps>>[];
   placeAt(address: URL, stored: Stored): Place | null;
   wayTo(place: Place, before: Before): StepOf<Steps>[] | null;
   stateOf(situation: Situation): State;

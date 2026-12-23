@@ -6,9 +6,9 @@ import type { Installation } from "../harness/installation.ts";
 import { observeTabs } from "../observer/installation-views.ts";
 import type { Discrepancy } from "../observer/judge.ts";
 import type { Special } from "../observer/observer.ts";
-import type { StartState } from "./act.ts";
+import type { Owed, StartState } from "./act.ts";
 import { deletedIn, givenIn, overtakingOf, type Colleague } from "./colleague.ts";
-import { actOf, type Situation, type Step } from "./domains.ts";
+import { actOf, DOMAINS, type Situation, type Step } from "./domains.ts";
 import { covering, type Known } from "./known.ts";
 import {
   intentOf,
@@ -156,7 +156,10 @@ function shortened(message: string): string {
  * After a look, a page is loaded again only for the first look of its kind in the run.
  *
  * The journey also goes on after an open case of the corpus. If it is still there once the page
- * is loaded again, the journey ends with `Recognised`.
+ * is loaded again, the journey ends with `Recognised`. A finding that changes without its user is
+ * known only until then: if a loaded page shows it, it is another one, unless the printers moved
+ * meanwhile. The checks do not read the bytes of a file again, so `finish` reads everything once
+ * more at the end. `owed` is what the product must still do, and the steps that wait for it.
  */
 export async function follow(
   { user, observer, colleague }: Cast,
@@ -241,11 +244,17 @@ export async function follow(
     tally.excused.push({ by: [...by.keys()], sequence: [...steps], discrepancies });
   };
 
-  const judge = async (special: Special = {}, isAgain = false): Promise<"agrees" | "excused"> => {
+  const printers = () =>
+    observer.state().stored.workshop?.machines.map(({ status, does }) => [status, does]);
+
+  const judge = async (
+    special: Special = {},
+    before: { printers: ReturnType<typeof printers> } | null = null,
+  ): Promise<"agrees" | "excused"> => {
     const patience = user.isBehind() ? { patienceMs: PATIENCE_BEHIND_MS } : {};
     const asked: Special = { ...patience, ...special };
     const lasting = known.filter(({ after }) => after === null);
-    if (lasting.length)
+    if (lasting.length && !before)
       asked.isLasting = (found) => found.every((one) => covering(lasting, one, recent));
     const verdict = await observer.check(asked);
     if (verdict.verdict === "inconclusive") {
@@ -268,13 +277,20 @@ export async function follow(
     }
     tally.judgedPage += 1;
     const { discrepancies } = verdict;
-    const covered = discrepancies.map((one) => covering(known, one, recent));
+    const isSame = before !== null && isDeepStrictEqual(before.printers, printers());
+    const applying = known.filter(({ after }) =>
+      after === "start" ? !steps.length : after !== null || !isSame,
+    );
+    const covered = discrepancies.map((one) => covering(applying, one, recent));
     const sources = sourcesOf(discrepancies, covered);
     if (!sources) throw new Found(discrepancies);
-    if (isAgain) throw new Recognised("an open case is still there on the page loaded again");
+    const isLate = before !== null && covered.every((one) => one?.after === null);
+    if (before && !isLate)
+      throw new Recognised("an open case is still there on the page loaded again");
     excuse(sources, discrepancies);
+    const seen = { printers: printers() };
     await refresh();
-    await judge({}, true);
+    await judge({}, seen);
     return "excused";
   };
 
@@ -353,6 +369,10 @@ export async function follow(
     start,
     situation: () => situation,
     offers: (): Offer[] => offersFor(situation),
+    owed: (): Owed<Step>[] => DOMAINS.flatMap((domain) => domain.owes(situation)),
+    finish: async (): Promise<void> => {
+      await judge({ reload: false, quick: false });
+    },
     take: async (step: Step): Promise<void> => {
       if (!isDeepStrictEqual(fitted(offersFor(situation), step), step))
         throw new NotOffered(`the user could not ${trialOf(step)} here`);
@@ -387,7 +407,7 @@ export async function beginJourney(
   const leave = () => context.close().catch(() => undefined);
   try {
     const user = await signInUser(context, installation, bench);
-    const observer = await observeTabs(installation, user.page);
+    const observer = await observeTabs(installation, user.page, { quick: true });
     const end = async () => {
       await observer.close().catch(() => undefined);
       await leave();

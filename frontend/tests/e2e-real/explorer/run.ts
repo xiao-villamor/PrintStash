@@ -11,7 +11,7 @@ import { Found, newTally } from "./journey.ts";
 import { knownFindings } from "./known.ts";
 import { claimPlace, releasePlace } from "./leftovers.ts";
 import { pick, WEIGHTS } from "./offers.ts";
-import type { Discovery, Repeat, Run, Shown } from "./report.ts";
+import type { Discovery, Repeat, Run, Shown, Unjudged } from "./report.ts";
 import { failuresOf } from "./same.ts";
 import {
   played,
@@ -45,13 +45,17 @@ export type Plan = Order & {
 
 type Finds = Pick<Discovery, "sequence" | "startState" | "discrepancies">;
 type Play = Parameters<Host["journey"]>[0];
+type Attempted = Attempt & { start: StartState; owed: string[] };
+
+const MOST_WAITS = 10;
 
 /**
  * Let a generator explore until its time is over, its journeys are done, it is told to stop or
  * it found something.
  *
  * A journey without a verdict is played once more, because a busy machine explains one and
- * rarely two in a row. The run keeps why. If its page never settles again, that is found. What
+ * rarely two in a row. The run keeps why. Each journey ends once the product did what it still
+ * owed, or the run says that nobody waited for it. If its page never settles again, that is found. What
  * was found is shown up to `shows` more times in the time that is left. Nothing is left running,
  * whatever fails, and what could not be ended is told beside what was found.
  */
@@ -66,6 +70,7 @@ export async function explore<Scene>(
   const guide = createGuide(focus);
   const inconclusive: string[] = [];
   const repeated: Repeat[] = [];
+  const unjudged: Unjudged[] = [];
   const discoveries: Discovery[] = [];
   const scenes = scenesIn(plan, machine);
   let player: Player<Scene> | null = null;
@@ -100,6 +105,7 @@ export async function explore<Scene>(
   const attempt = async (play: Play, nextScene: () => Promise<Begun<Scene>>) => {
     signal.throwIfAborted();
     let start = starts[0];
+    let owed: () => string[] = () => [];
     const result = await played(
       async () => {
         const next = await nextScene();
@@ -107,10 +113,11 @@ export async function explore<Scene>(
         if (!player?.isAlive()) player = await machine.launch();
         const journey = await player.begin(next.scene, { known, recognise, tally });
         guide.begin();
+        owed = () => journey.owed().map(({ what }) => what);
         return journey;
       },
-      (journey) =>
-        play({
+      async (journey) => {
+        await play({
           offers: () => {
             const offers = journey.offers().filter(({ step }) => isWithin(focus, step));
             return guide.weigh(offers, journey.situation(), start);
@@ -120,24 +127,29 @@ export async function explore<Scene>(
             await journey.take(step);
             guide.took(step, before, journey.situation(), start);
           },
-        }),
+        });
+        for (let waits = 0; waits < MOST_WAITS && goesOn(); waits += 1) {
+          const [first] = journey.owed();
+          if (!first) return;
+          await journey.take(first.step);
+        }
+      },
     );
-    return { ...result, start };
+    return { ...result, start, owed: result.end === "agrees" ? owed() : [] };
   };
   const journey: Host["journey"] = async (play) => {
     try {
-      let result: Attempt & { start: StartState } = await attempt(play, () =>
-        scenes.next(journeys + 1 < most),
-      );
+      let result: Attempted = await attempt(play, () => scenes.next(journeys + 1 < most));
       if (result.end === "inconclusive" && result.taken.length && goesOn()) {
         const { taken, start, reason } = result;
         say(`played again, because of ${reason}`);
         const first = result;
         const again = await attempt(doing(taken), () => scenes.again(start));
-        result = { ...together(first, again), start };
+        result = { ...together(first, again), start, owed: again.owed };
         const { end: ended } = result;
         repeated.push({ journey: journeys + 1, startState: start, sequence: taken, reason, ended });
       }
+      unjudged.push(...result.owed.map((what) => ({ journey: journeys + 1, what })));
       if (result.end === "inconclusive") inconclusive.push(result.reason);
       if (result.end !== "found") return;
       const { taken: sequence, start: startState, discrepancies, besides } = result;
@@ -167,7 +179,7 @@ export async function explore<Scene>(
     });
     const ms = performance.now() - begun;
     const stopped = signal.aborted;
-    const did = { discoveries, inconclusive, repeated, journeys, ms, tally, stopped };
+    const did = { discoveries, inconclusive, repeated, unjudged, journeys, ms, tally, stopped };
     return { ...did, browser: version };
   };
   const { result, unclosed } = await thenClose(work, [

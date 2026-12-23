@@ -109,6 +109,17 @@ const shown = (address: string, snapshot: string) =>
 const wrong = (address: string, snapshot: string) =>
   compareShown(read(address, snapshot), stored).map(({ subject }) => subject);
 
+describe("a printer out of reach", () => {
+  const idle = work("Offline", "wedge");
+  it.each([
+    { name: "beside its name", snapshot: page("offline"), away: true },
+    { name: "with its current job", snapshot: page("ready", idle), away: true },
+    { name: "nowhere", snapshot: page("ready", work("Live", "wedge")), away: false },
+  ])("is told $name", ({ snapshot, away }) => {
+    expect(read("/printers/1", snapshot).away).toBe(away);
+  });
+});
+
 const QUEUE = "/printers?tab=queue";
 const queued = queue(
   "Queued",
