@@ -114,6 +114,9 @@ class _CarbonMachine(IntEnum):
     RECEIVING_FILE = 2
 
 
+_LIVE_PERIOD_MS = 5000
+_QUESTION_PERIOD_MS = 1000
+
 _CARBON_2_PRINTING = 2
 _CARBON_2_CALIBRATING_PID = 6
 
@@ -266,9 +269,22 @@ class ElegooCentauriClient:
         self.access_code = config.access_code
         self.mainboard_id = config.mainboard_id
         self._connector = connector or self._connect
+        self._live_connector = connector or self._connect_live
         self._logger = logger or logging.getLogger(__name__)
 
-    async def _connect(self, enable_control: bool) -> _CentauriConnection:
+    async def _connect_live(self, enable_control: bool) -> _CentauriConnection:
+        """A connection kept open to follow the printer."""
+        return await self._connect(enable_control, push_period_ms=_LIVE_PERIOD_MS)
+
+    async def _connect(
+        self, enable_control: bool, *, push_period_ms: int = _QUESTION_PERIOD_MS
+    ) -> _CentauriConnection:
+        """A connection for one question or command.
+
+        pycentauri waits one push period and a second for the first push, and only
+        then requests the status. A Carbon can take the whole period, or never
+        push, and at the usual five seconds the start stops waiting before that.
+        """
         try:
             if self.model == "elegoo_centauri_carbon_2":
                 if not self.access_code:
@@ -295,6 +311,7 @@ class ElegooCentauriClient:
                     self.host,
                     enable_control=enable_control,
                     mainboard_id=self.mainboard_id,
+                    push_period_ms=push_period_ms,
                 ),
             )
         except ElegooCentauriError:
@@ -575,7 +592,7 @@ class ElegooCentauriClient:
         *,
         stop_event: asyncio.Event | None = None,
     ) -> None:
-        connection = await self._connector(False)
+        connection = await self._live_connector(False)
         try:
             updates = aiter(connection.watch())
             while stop_event is None or not stop_event.is_set():

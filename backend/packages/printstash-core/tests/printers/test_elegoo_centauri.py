@@ -381,6 +381,29 @@ class TestCallSupportedKwargs:
         assert await _call_supported_kwargs(_uninspectable(), HOST) == HOST
 
 
+class TestFirstGenerationTransport:
+    @pytest.mark.asyncio
+    async def test_waits_less_for_a_push_to_answer_than_to_follow(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """pycentauri asks for the status only after waiting for a push."""
+        periods: list[int] = []
+
+        async def connect(_host: str, **kwargs: Any) -> FakeConnection:
+            periods.append(kwargs["push_period_ms"])
+            return FakeConnection()
+
+        monkeypatch.setattr(elegoo_module.Printer, "connect", connect)
+        client = ElegooCentauriClient(
+            ElegooCentauriConfig(HOST, "elegoo_centauri_carbon")
+        )
+
+        await client.query_status()
+        await client.subscribe_status(_ignore, stop_event=asyncio.Event())
+
+        assert periods == [1000, 5000]
+
+
 class TestSecondGenerationTransport:
     @pytest.mark.asyncio
     async def test_opens_the_authenticated_transport_with_the_access_code(

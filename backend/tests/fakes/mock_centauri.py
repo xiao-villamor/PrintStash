@@ -55,6 +55,17 @@ class StartFault(Enum):
     REFUSE = auto()
 
 
+class FirstPush(Enum):
+    """When a Carbon sends status by itself after a subscription."""
+
+    AT_ONCE = auto()
+    AFTER_A_FULL_PERIOD = auto()
+    NEVER = auto()
+
+
+_FULL_PUSH_PERIOD_S = 5.0
+
+
 def _status_payload(sim: PrintSim) -> dict[str, Any]:
     sim.progress()
     active = sim.is_active()
@@ -91,9 +102,13 @@ def start_cc1_server(
     *,
     first_start: StartFault | None = None,
     after_answer: list[Callable[[], None]] | None = None,
+    first_push: FirstPush = FirstPush.AT_ONCE,
 ) -> RunningCentauriServer:
     """Run SDCP v3 over a real loopback WebSocket for CC1 tests.
 
+    Status goes out as the firmware sends it: on request (Cmd 0), and pushed
+    after a subscription (Cmd 512). ``first_push`` is how a real Carbon can be
+    late or, as pycentauri saw on V0.3.0-o, never push at all.
     Each ``after_answer`` step runs once, just before the next status is sent.
     """
     steps = [] if after_answer is None else after_answer
@@ -103,7 +118,30 @@ def start_cc1_server(
     bound_port: list[int] = []
     startup_error: list[BaseException] = []
 
+    async def send_status(ws) -> None:  # noqa: ANN001
+        while steps:
+            steps.pop()()
+        status = {"MainboardID": MAINBOARD_ID, **_status_payload(sim)}
+        topic = f"sdcp/status/{MAINBOARD_ID}"
+        await ws.send(json.dumps({"Id": MAINBOARD_ID, "Topic": topic, "Data": status}))
+
+    async def push(ws, period: float) -> None:  # noqa: ANN001
+        if first_push is FirstPush.AFTER_A_FULL_PERIOD:
+            await asyncio.sleep(_FULL_PUSH_PERIOD_S)
+        while True:
+            await send_status(ws)
+            await asyncio.sleep(period)
+
     async def handler(ws) -> None:  # noqa: ANN001
+        pushing: list[asyncio.Task[None]] = []
+        try:
+            await answer(ws, pushing)
+        finally:
+            for task in pushing:
+                task.cancel()
+            await asyncio.gather(*pushing, return_exceptions=True)
+
+    async def answer(ws, pushing) -> None:  # noqa: ANN001
         await ws.send(
             json.dumps(
                 {
@@ -155,17 +193,11 @@ def start_cc1_server(
                     }
                 )
             )
-            while steps:
-                steps.pop()()
-            await ws.send(
-                json.dumps(
-                    {
-                        "Id": MAINBOARD_ID,
-                        "Topic": f"sdcp/status/{MAINBOARD_ID}",
-                        "Data": {"MainboardID": MAINBOARD_ID, **_status_payload(sim)},
-                    }
-                )
-            )
+            if cmd == int(sdcp.Cmd.GET_PRINTER_STATUS):
+                await send_status(ws)
+            if cmd == int(sdcp.Cmd.SUBSCRIBE) and first_push is not FirstPush.NEVER:
+                period = command_data["TimePeriod"] / 1000
+                pushing.append(asyncio.create_task(push(ws, period)))
 
     async def run() -> None:
         try:
