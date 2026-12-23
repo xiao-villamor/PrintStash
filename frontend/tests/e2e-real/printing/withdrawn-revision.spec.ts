@@ -109,21 +109,25 @@ test.describe("Withdrawn Revision", () => {
     expect(commands(shop)).toEqual([]);
   });
 
-  test("a print dialog sends the Revision it shows after another one is recommended", async ({
-    pages,
-  }) => {
-    const { shop, dialog, otherPage, recommended } = pages;
-    await expect(revisionPicker(dialog)).toContainText("Rev 1 · Recommended");
+  test(
+    "a print dialog sends the Revision it shows after another one is recommended",
+    { tag: "@pr-smoke" },
+    async ({ pages }) => {
+      const { shop, dialog, otherPage, recommended } = pages;
+      await expect(revisionPicker(dialog)).toContainText("Rev 1 · Recommended");
 
-    await revisionAction(otherPage, 2, "Set as recommended");
-    await expect(
-      otherPage.getByRole("list", { name: "Revisions" }).getByRole("button", { name: /^Rev 2\b/ }),
-    ).toContainText("Recommended");
-    await expect(revisionPicker(dialog)).toContainText("Rev 1");
-    const added = await addToQueue(shop.page, dialog);
-    expect(added.status(), await added.text()).toBe(201);
-    const { remote_filename: file } = await added.json();
-    await expect.poll(() => commands(shop), { timeout: 30_000 }).toEqual(sent(file));
-    expect(await printerBytes(shop, file)).toEqual(recommended);
-  });
+      await revisionAction(otherPage, 2, "Set as recommended");
+      await expect(
+        otherPage
+          .getByRole("list", { name: "Revisions" })
+          .getByRole("button", { name: /^Rev 2\b/ }),
+      ).toContainText("Recommended");
+      await expect(revisionPicker(dialog)).toContainText("Rev 1");
+      const added = await addToQueue(shop.page, dialog);
+      expect(added.status(), await added.text()).toBe(201);
+      const { remote_filename: file } = await added.json();
+      await expect.poll(() => commands(shop), { timeout: 30_000 }).toEqual(sent(file));
+      expect(await printerBytes(shop, file)).toEqual(recommended);
+    },
+  );
 });

@@ -49,28 +49,29 @@ async function expectNoTraceOf(texts: string[], page: Page, account: Admin) {
 }
 
 test.describe("an account change with work pending", () => {
-  test("files still waiting to be uploaded are not sent by the next account", async ({
-    administrator,
-    page,
-  }) => {
-    const { first, second, collection } = await twoEditors(administrator);
-    const names = [administrator.name("upload"), administrator.name("upload")];
-    await signIn(page, first);
-    const held = await holdAnswer(page, "POST", /^\/api\/v1\/artifact-uploads$/);
-    await startUploads(page, names, collection.path);
-    expect((await held.answered).status).toBe(201);
+  test(
+    "files still waiting to be uploaded are not sent by the next account",
+    { tag: "@pr-smoke" },
+    async ({ administrator, page }) => {
+      const { first, second, collection } = await twoEditors(administrator);
+      const names = [administrator.name("upload"), administrator.name("upload")];
+      await signIn(page, first);
+      const held = await holdAnswer(page, "POST", /^\/api\/v1\/artifact-uploads$/);
+      await startUploads(page, names, collection.path);
+      expect((await held.answered).status).toBe(201);
 
-    await signOut(page);
-    const writes = recordWrites(page);
-    await fillSignIn(page, second);
-    await expectSignedInAs(page, second);
-    await held.release();
+      await signOut(page);
+      const writes = recordWrites(page);
+      await fillSignIn(page, second);
+      await expectSignedInAs(page, second);
+      await held.release();
 
-    await expectNoTraceOf(names, page, second);
-    expect(writes.filter((write) => write.includes("/artifact-uploads"))).toEqual([]);
-    expect(await administrator.writesBy(second)).toEqual([]);
-    for (const name of names) expect(await administrator.modelNames()).not.toContain(name);
-  });
+      await expectNoTraceOf(names, page, second);
+      expect(writes.filter((write) => write.includes("/artifact-uploads"))).toEqual([]);
+      expect(await administrator.writesBy(second)).toEqual([]);
+      for (const name of names) expect(await administrator.modelNames()).not.toContain(name);
+    },
+  );
 
   test("an upload accepted before its owner signed out stays the owner's", async ({
     administrator,
@@ -134,35 +135,36 @@ test.describe("an account change with work pending", () => {
     expect(await administrator.writesBy(second)).toEqual([]);
   });
 
-  test("a print queued as another tab changed account is queued once, by the first", async ({
-    administrator,
-    page,
-  }) => {
-    const { first, second, collection } = await twoEditors(administrator);
-    const model = await administrator.model(collection);
-    const printer = await administrator.printer();
-    await administrator.allowPrinter(printer, first, "print");
-    await signIn(page, first);
-    const dialog = await draftQueueJob(page, printer, model);
-    const held = await holdAnswer(page, "POST", /^\/api\/v1\/fleet\/queue$/);
-    await dialog.getByRole("button", { name: "Add to queue" }).click();
-    const answer = await held.answered;
-    expect(answer.status, answer.body).toBe(201);
+  test(
+    "a print queued as another tab changed account is queued once, by the first",
+    { tag: "@pr-smoke" },
+    async ({ administrator, page }) => {
+      const { first, second, collection } = await twoEditors(administrator);
+      const model = await administrator.model(collection);
+      const printer = await administrator.printer();
+      await administrator.allowPrinter(printer, first, "print");
+      await signIn(page, first);
+      const dialog = await draftQueueJob(page, printer, model);
+      const held = await holdAnswer(page, "POST", /^\/api\/v1\/fleet\/queue$/);
+      await dialog.getByRole("button", { name: "Add to queue" }).click();
+      const answer = await held.answered;
+      expect(answer.status, answer.body).toBe(201);
 
-    const writes = recordWrites(page);
-    await switchInAnotherTab(page, second);
-    await held.release();
-    await expectSignedInAs(page, second);
-    for (const visit of ["the same page", "a reload"]) {
-      await expect(page.getByText(printer.name), visit).toHaveCount(0);
-      await expect(page.getByText("Added to fleet queue"), visit).toHaveCount(0);
-      await page.reload();
+      const writes = recordWrites(page);
+      await switchInAnotherTab(page, second);
+      await held.release();
       await expectSignedInAs(page, second);
-    }
-    expect(writes.filter((write) => write.includes("/fleet/"))).toEqual([]);
-    expect(await administrator.queuedBy(first)).toHaveLength(1);
-    expect(await administrator.writesBy(second)).toEqual([]);
-  });
+      for (const visit of ["the same page", "a reload"]) {
+        await expect(page.getByText(printer.name), visit).toHaveCount(0);
+        await expect(page.getByText("Added to fleet queue"), visit).toHaveCount(0);
+        await page.reload();
+        await expectSignedInAs(page, second);
+      }
+      expect(writes.filter((write) => write.includes("/fleet/"))).toEqual([]);
+      expect(await administrator.queuedBy(first)).toHaveLength(1);
+      expect(await administrator.writesBy(second)).toEqual([]);
+    },
+  );
 
   test("a draft left in one tab is not sent by the account of another", async ({
     administrator,

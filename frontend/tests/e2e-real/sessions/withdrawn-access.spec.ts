@@ -94,31 +94,32 @@ test.describe("access withdrawn from an open page", () => {
     expect(await administrator.writesBy(member)).toEqual([]);
   });
 
-  test("an open printer goes silent, then refuses the next print", async ({
-    administrator,
-    page,
-  }) => {
-    const { member, model } = await memberWithCollection(administrator, "edit");
-    const printer = await administrator.printer();
-    await administrator.allowPrinter(printer, member, "control");
-    await signIn(page, member);
-    const connections = followConnections(page, `/api/v1/printers/${printer.id}/ws`);
-    const dialog = await draftQueueJob(page, printer, model);
-    await expect(page.getByText("Moonraker · Live")).toBeVisible();
+  test(
+    "an open printer goes silent, then refuses the next print",
+    { tag: "@pr-smoke" },
+    async ({ administrator, page }) => {
+      const { member, model } = await memberWithCollection(administrator, "edit");
+      const printer = await administrator.printer();
+      await administrator.allowPrinter(printer, member, "control");
+      await signIn(page, member);
+      const connections = followConnections(page, `/api/v1/printers/${printer.id}/ws`);
+      const dialog = await draftQueueJob(page, printer, model);
+      await expect(page.getByText("Moonraker · Live")).toBeVisible();
 
-    await administrator.denyPrinter(printer, member);
-    await expect.poll(() => connections.closed).toBe(1);
-    await administrator.heat(170);
-    await dialog.getByRole("button", { name: "Add to queue" }).click();
-    await expect(dialog.getByRole("alert")).toContainText(REFUSED);
-    await expect(page.getByText("Moonraker · Live")).toHaveCount(0);
-    await expect(page.getByText("170 °C")).toHaveCount(0);
+      await administrator.denyPrinter(printer, member);
+      await expect.poll(() => connections.closed).toBe(1);
+      await administrator.heat(170);
+      await dialog.getByRole("button", { name: "Add to queue" }).click();
+      await expect(dialog.getByRole("alert")).toContainText(REFUSED);
+      await expect(page.getByText("Moonraker · Live")).toHaveCount(0);
+      await expect(page.getByText("170 °C")).toHaveCount(0);
 
-    await page.reload();
-    await expectSignedInAs(page, member);
-    await expect(page.getByText(printer.name)).toHaveCount(0);
-    expect(connections).toEqual({ opened: 1, closed: 1 });
-    expect(await administrator.queuedBy(member)).toEqual([]);
-    expect(await administrator.writesBy(member)).toEqual([]);
-  });
+      await page.reload();
+      await expectSignedInAs(page, member);
+      await expect(page.getByText(printer.name)).toHaveCount(0);
+      expect(connections).toEqual({ opened: 1, closed: 1 });
+      expect(await administrator.queuedBy(member)).toEqual([]);
+      expect(await administrator.writesBy(member)).toEqual([]);
+    },
+  );
 });

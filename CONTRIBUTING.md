@@ -308,9 +308,10 @@ on the first attempt. Playwright still retries failures to capture a trace.
 Its summary distinguishes a test that passed on retry (`flaky`) from one
 that exhausted its attempts (`failed`). Both fail the job.
 
-Download the `playwright-report-pr-smoke` artifact from the Actions run.
-Open the relevant HTML report under `playwright-report/mesh/` or
-`playwright-report/pr-smoke/`. The matching subdirectory in `test-results/`
+Download the artifact of the failed job from the Actions run:
+`playwright-report-pr-smoke` for the real-backend journeys,
+`playwright-report-viewer` for the mesh checks, or `playwright-report-harness`.
+Open the relevant HTML report under `playwright-report/`. The matching subdirectory in `test-results/`
 contains the first retry's trace when available. Use a disposable backend
 and test credentials for reproductions. Traces can include request data.
 

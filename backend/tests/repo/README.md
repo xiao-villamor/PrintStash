@@ -9,6 +9,12 @@ change nobody's feature test would.
   import `app`, and the layering below that must hold.
 - **`test_ci_workflows.py`** — the CI config still runs what it claims to, and every
   external action it runs is pinned to a commit SHA with its version in a comment.
+- **`test_ci_selection.py`** — the map from paths to CI jobs covers every tracked file,
+  and no job is left out that reads a changed path. An unmapped path runs everything.
+  What a job reads is computed from its starting files by `_job_reads.py`, which
+  **`test_job_reads.py`** checks form by form.
+- **`test_workflow_guide.py`** — every command, path, symbol and label that the
+  `verify-workflow` skill names still exists.
 - **`test_schema_ddl.py`** — the models still render every foreign key they declare
   on SQLite. `create_all` against an ALTER-capable dialect suppresses the two tables'
   cycle-breaking constraints *on the shared metadata*, permanently and process-wide,

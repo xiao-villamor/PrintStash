@@ -69,6 +69,22 @@ one. `late-reports.spec.ts` delays, repeats and swaps status reports, and cuts t
 printer's power. They compare the page and the API with the exact commands and
 bytes that the emulator received.
 
+### Journeys of the PR gate
+
+`pnpm test:e2e:pr` and `pnpm test:e2e:pr:journeys` run the tests tagged `@pr-smoke`.
+Deep CI runs all the others. Tag a journey of `printing/` or `sessions/` by its risk,
+the product of three marks:
+
+| Mark                                               | 3                              | 2              | 1               | 0              |
+| -------------------------------------------------- | ------------------------------ | -------------- | --------------- | -------------- |
+| What it protects                                   | saved data, or the wrong print | a permission   | anything else   |                |
+| Commits in 90 days to the product files it crosses | 150 or more                    | 75 to 149      | fewer           |                |
+| What cheaper tests prove                           |                                | not this break | each half apart | the same break |
+
+A journey with a zero stays out, because a cheaper test already stops the change.
+Take the rest from the highest down while the browser job ends within eight minutes.
+Of two journeys that catch the same break, tag the shorter one.
+
 `spoolman-consumption.spec.ts` starts a dedicated loopback emulator on an
 OS-assigned port. It applies the deduction once and drops the success
 acknowledgement. The test checks the balance before and after the operator

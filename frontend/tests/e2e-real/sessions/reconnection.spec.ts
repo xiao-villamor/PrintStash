@@ -48,54 +48,54 @@ test.describe("a page whose connection was lost", () => {
       expect(administrator.printerCommands()).toEqual(commands);
     });
 
-  test("a save without a network is not repeated when it returns", async ({
-    administrator,
-    installation,
-    page,
-  }) => {
-    const member = await administrator.member("member");
-    const collection = await administrator.collection("shared");
-    await administrator.allowCollection(collection, member, "edit");
-    const model = await administrator.model(collection);
-    const renamed = administrator.name("renamed");
-    const draft = "Written on the train";
-    await signIn(page, member);
-    const connections = followConnections(page, "/api/v1/events/ws");
-    await openModel(page, model);
-    await expect.poll(() => connections.opened).toBeGreaterThan(0);
-    const editor = await draftDescription(page, draft);
-    const writes = recordWrites(page);
-    const saves = () => writes.filter((write) => write.startsWith("PATCH"));
+  test(
+    "a save without a network is not repeated when it returns",
+    { tag: "@pr-smoke" },
+    async ({ administrator, installation, page }) => {
+      const member = await administrator.member("member");
+      const collection = await administrator.collection("shared");
+      await administrator.allowCollection(collection, member, "edit");
+      const model = await administrator.model(collection);
+      const renamed = administrator.name("renamed");
+      const draft = "Written on the train";
+      await signIn(page, member);
+      const connections = followConnections(page, "/api/v1/events/ws");
+      await openModel(page, model);
+      await expect.poll(() => connections.opened).toBeGreaterThan(0);
+      const editor = await draftDescription(page, draft);
+      const writes = recordWrites(page);
+      const saves = () => writes.filter((write) => write.startsWith("PATCH"));
 
-    await stop(installation.home, ["web"]);
-    await save(editor);
-    await expect(editor.getByRole("alert")).toContainText("The save was not confirmed.");
-    await administrator.renameModel(model.id, renamed);
-    await resume(installation.home, ["web"]);
+      await stop(installation.home, ["web"]);
+      await save(editor);
+      await expect(editor.getByRole("alert")).toContainText("The save was not confirmed.");
+      await administrator.renameModel(model.id, renamed);
+      await resume(installation.home, ["web"]);
 
-    await expect(
-      page.getByRole("heading", { name: renamed, exact: true, includeHidden: true }),
-    ).toBeVisible({
-      timeout: RECONNECTION_MS,
-    });
-    await expect(editor.getByRole("textbox", { name: "Description", exact: true })).toHaveValue(
-      draft,
-    );
-    expect(saves()).toHaveLength(1);
-    expect((await administrator.readModel(model.id)).description).toBeNull();
+      await expect(
+        page.getByRole("heading", { name: renamed, exact: true, includeHidden: true }),
+      ).toBeVisible({
+        timeout: RECONNECTION_MS,
+      });
+      await expect(editor.getByRole("textbox", { name: "Description", exact: true })).toHaveValue(
+        draft,
+      );
+      expect(saves()).toHaveLength(1);
+      expect((await administrator.readModel(model.id)).description).toBeNull();
 
-    await editor.getByRole("button", { name: "Review latest version" }).click();
-    await page
-      .getByRole("dialog")
-      .getByRole("button", { name: /draft again|retry/i })
-      .click();
-    await expect(page.getByText("Model updated")).toBeVisible();
-    expect(await administrator.readModel(model.id)).toMatchObject({
-      name: renamed,
-      description: draft,
-    });
-    expect(saves()).toHaveLength(2);
-  });
+      await editor.getByRole("button", { name: "Review latest version" }).click();
+      await page
+        .getByRole("dialog")
+        .getByRole("button", { name: /draft again|retry/i })
+        .click();
+      await expect(page.getByText("Model updated")).toBeVisible();
+      expect(await administrator.readModel(model.id)).toMatchObject({
+        name: renamed,
+        description: draft,
+      });
+      expect(saves()).toHaveLength(2);
+    },
+  );
 
   test("a queued print whose answer was lost is not queued twice", async ({
     administrator,

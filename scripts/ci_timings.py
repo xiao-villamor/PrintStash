@@ -27,6 +27,9 @@ TEST_STEPS = (
     "Verify native mesh renderer",
     "Verify representation pilot",
     "Verify model lifecycle",
+    "Verify printing and session journeys",
+    "Verify the installation harness",
+    "Restore backups into other installations",
     "Verify packaged capture",
     "Build browser variants and run unit tests",
 )

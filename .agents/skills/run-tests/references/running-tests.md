@@ -71,6 +71,27 @@ uv run ruff format --check app/core app/db app/schemas packages/printstash-core/
 uv run pyright
 ```
 
+### What a pull request runs
+
+`RULES` in [`scripts/ci_selection.py`](../../../../scripts/ci_selection.py) maps every
+tracked path to the jobs that can read it. The first matching rule decides, and a path
+without a rule runs everything. A push to `main`, a merge group and a manual run always
+run everything. To see what a change selects:
+
+```bash
+python3 scripts/ci_selection.py --explain backend/app/main.py docs/roadmap.md
+```
+
+A pull request into another branch than `main` runs everything too.
+
+Add a rule with each new top-level path. `backend/tests/repo/test_ci_selection.py` fails
+on an unmapped path. It also follows imports and named paths from the files each job
+starts from, and fails when a change to one of them would leave the job out. Add the new
+starting files of a job to its `READERS`.
+
+`BACKEND_SUITES` in `scripts/ci_selection.py` is the backend matrix. Its rows are balanced by hand from the measured
+time of each job, and `deep-ci.yml` repeats them.
+
 Pushes to `main` share one CI group. The active run finishes and only the newest
 waiting one is kept, so an intermediate commit can lack a result. Publishing needs
 a green push run of its exact SHA: `gh run rerun <id>` the dropped run while no

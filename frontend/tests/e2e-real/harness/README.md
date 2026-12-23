@@ -116,5 +116,6 @@ The migrated database and web bundle are built once per content of their sources
 build removes it. A new migration head is a new template. Delete the directory
 to reclaim space while no installation runs.
 
-`pnpm test:e2e:harness` tests the harness itself, on every pull request too. One test
-signs in through Chromium. Add `--grep-invert "browser session"` to run without a browser.
+`pnpm test:e2e:harness` tests the harness itself. A pull request runs it when it changes
+what the harness is made of. One test signs in through Chromium. Add `--grep-invert "browser session"` to run without a browser.
+`act.spec.ts` needs a working product, so it runs in `pnpm test:e2e:pr:journeys` instead.

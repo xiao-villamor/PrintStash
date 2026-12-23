@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import re
+import runpy
 import tomllib
 from pathlib import Path
 
@@ -120,21 +121,25 @@ class TestPythonRuntime:
         jobs = _workflow(REPO_ROOT / ".github/workflows/ci.yml")["jobs"]
 
         assert set(jobs) == {
+            "select",
             "backend",
             "printer-core",
             "native-kernels",
             "frontend",
             "frontend-tests",
             "browser-smoke",
+            "browser-viewer",
+            "browser-harness",
             "installations",
             "browser-extension",
             "gate",
         }
-        backend_partitions = jobs["backend"]["strategy"]["matrix"]["include"]
+        selection = runpy.run_path(str(REPO_ROOT / "scripts/ci_selection.py"))
+        backend_partitions = selection["BACKEND_SUITES"]
         frontend_shards = jobs["frontend-tests"]["strategy"]["matrix"]["shard"]
-        assert len(backend_partitions) == 15
+        assert len(backend_partitions) == 13
         assert frontend_shards == [1, 2]
-        assert len(jobs) - 2 + len(backend_partitions) + len(frontend_shards) == 24
+        assert len(jobs) - 2 + len(backend_partitions) + len(frontend_shards) == 25
 
     @pytest.mark.parametrize(
         "dockerfile",
