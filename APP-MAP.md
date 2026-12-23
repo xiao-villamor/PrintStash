@@ -113,7 +113,7 @@ Each row starts with the visible action. For Library, Prepare print and the view
 
 | Access and action | UI and related client | Router | Logic | Records |
 |---|---|---|---|---|
-| Printers → add, edit and monitor machines | `components/printers-list.tsx` `components/printer-settings/` `features/printers/settings-edit.ts` `features/printers/queries.ts` | `printers.py` `fleet.py` | `printing/printer_edits.py` `printing/fleet_overview.py` | `printing.py` |
+| Printers → add, edit and monitor machines | `components/printers-list.tsx` `components/printer-settings/` `features/printers/settings-edit.ts` `features/printers/queries.ts` | `printers.py` `fleet.py` | `printing/printer_edits.py` `printing/fleet_overview.py` `printing/fleet_summary.py` | `printing.py` |
 | Model → send a revision, select feeds and optionally start | `components/model-detail/send-to-buttons.tsx` `components/project-feed-picker.tsx` | `printers.py` | `printing/dispatch.py` `printing/printer_provider.py` `printing/feed_assignments.py` | `printing.py` `library.py` |
 | Queue → compose batches, prioritize, route, retry or resolve jobs | `components/queue-composer.tsx` `components/fleet-panels.tsx` `components/fleet-routing-canvas.tsx` | `fleet.py` | `printing/fleet.py` `printing/queue_page.py` `printing/dispatch.py` `printing/dispatch_leases.py` | `printing.py` |
 | Queue → preview reservations and resolve shortages | `components/fleet-reservation-plan.tsx` `components/fleet-reservation-review.tsx` `features/printers/spool-reservations.ts` | `spool_reservations.py` `fleet.py` | `printing/spool_reservations/allocation.py` `printing/reservation_review.py` | `spool_reservations.py` |
@@ -137,7 +137,7 @@ Each row starts with the visible action. For Library, Prepare print and the view
 
 | Access and action | UI and related client | Router | Logic | Records |
 |---|---|---|---|---|
-| Overview, rankings and printer history → compare outcomes | `pages/statistics.tsx` `components/statistics/catalog-rankings.tsx` `lib/queries/statistics.ts` | `models.py` `analytics.py` | `library/model_views/statistics.py` `analytics/reads.py` | `analytics.py` `printing.py` |
+| Overview, rankings and printer history → compare outcomes | `pages/statistics.tsx` `components/statistics/catalog-rankings.tsx` `lib/queries/statistics.ts` | `models.py` `analytics.py` | `library/model_views/statistics.py` `library/model_views/print_panels.py` `analytics/reads.py` | `analytics.py` `printing.py` |
 | Series and dashboards → chart metrics and arrange panels | `components/statistics-series.tsx` `components/statistics/statistics-dashboards.tsx` | `analytics.py` `statistics_dashboards.py` | `analytics/metric_series.py` `analytics/dashboards.py` | `analytics.py` |
 | Insights → examine evidence, resolve findings and subscribe | `components/print-insights.tsx` `components/insight-controls.tsx` `lib/queries/insights.ts` | `analytics.py` | `analytics/insights.py` `analytics/insight_actions.py` `analytics/insight_subscriptions.py` | `analytics.py` |
 | Costs → reports and export | `features/printers/cost-reports/index.tsx` `lib/api/cost-reports.ts` | `cost_reports.py` | `printing/expenses/reporting/read.py` `printing/expenses/reporting/export.py` | `attempt_receipts.py` `cost_lots.py` `shipments.py` |

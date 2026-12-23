@@ -36,6 +36,7 @@ from app.modules.printing import (
     feed_assignments,
     fleet,
     fleet_overview,
+    fleet_summary,
     materials,
     observations,
     print_options,
@@ -163,7 +164,7 @@ def get_fleet_summary(
 ) -> FleetSummary:
     printer_ids = printer_rbac.accessible_printer_ids(session, current_user)
     return FleetSummary.model_validate(
-        fleet.fleet_summary(
+        fleet_summary.fleet_summary(
             session,
             printer_ids,
             snapshots=observations.snapshots(session, printer_ids),

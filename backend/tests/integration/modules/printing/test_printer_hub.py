@@ -1287,7 +1287,7 @@ class TestPrinterHubSyncActiveJob:
 
         from app.db.models import PrintJob
         from app.db.session import get_session_factory
-        from app.modules.printing.fleet import fleet_summary
+        from app.modules.printing.fleet_summary import fleet_summary
 
         asyncio.run(
             hub._sync_active_job(
