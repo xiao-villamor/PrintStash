@@ -92,6 +92,8 @@ assistant can see them, try a workflow below.
 | Task | Example |
 | --- | --- |
 | Upload from a coding client | “Upload my exported bracket to Workshop and add the router tag.” |
+| Record where a design came from | “Set the source link on my cable comb to this page.” |
+| Add a slice | “Add this G-code to my cable comb. Note that it uses 3 walls and 25% infill.” |
 | Download a source file | “Find my router bracket and give me a download link to the original STEP.” |
 | Preview a batch | “Find untagged mounts in Workshop. Show me which models you would move to Network. Wait for my confirmation.” |
 | Link printable alternatives | “Group the reinforced bracket and the original as printable alternatives in Workshop.” |
@@ -104,6 +106,13 @@ supply base64-encoded bytes to the upload tool. For larger exports, a coding cli
 send the file directly to PrintStash over HTTPS as multipart data. Uploads
 use your vault's normal size limit. Ask the assistant to wait for the import
 before editing the description, tagging the Model or adding it to a project.
+
+An assistant can add sliced G-code to a Model as a new revision, with the same
+2 MiB inline limit and a two-minute upload ticket for anything larger. The
+ticket works for that Model only. Every revision an assistant adds starts as
+**Needs test**. Mark it known good yourself in PrintStash after it prints well,
+because `get_print_options` only offers known-good revisions. This needs
+`printstash:upload` and Edit access to the Model's collection.
 
 Collection moves and tag edits use a preview that expires after ten minutes.
 If someone edits a Model after the preview, the batch reports the conflict.

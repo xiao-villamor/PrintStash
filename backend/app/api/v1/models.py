@@ -12,6 +12,7 @@ import shutil
 import tempfile
 import uuid
 import zipfile
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Annotated, Any, List, Literal, Optional
@@ -54,6 +55,7 @@ from app.api.command_actor import (
     command_session,
     require_command_user,
     require_command_writer,
+    upload_ticket_actor,
 )
 from app.api.command_execution import bounded_command
 from app.api.edit_preconditions import edit_precondition
@@ -62,6 +64,8 @@ from app.core.security import (
     ApiKeyOperation,
     allow_mcp_administration,
     allow_scoped_api_key,
+    get_token_payload,
+    is_library_credential,
     require_auth,
     require_superuser,
     require_user,
@@ -95,7 +99,7 @@ from app.modules.analytics.print_facts import (
     projected_failure_category,
 )
 from app.modules.analytics.reads import revision_receipt
-from app.modules.identity import rbac
+from app.modules.identity import mcp_upload, rbac
 from app.modules.ingestion import staging_leases
 from app.modules.ingestion.ingestion import add_gcode_revision_to_model
 from app.modules.ingestion.library_transfer import library_export
@@ -264,6 +268,34 @@ def search_using_model(
 
 
 _GCODE_SUFFIXES = {".gcode", ".g", ".gco", ".bgcode"}
+
+
+@dataclass(frozen=True)
+class RevisionUploadActor:
+    actor: CommandActor
+    records_outcome: bool
+    model_id: int | None = None
+
+
+def authorize_revision_upload(
+    request: Request,
+    payload: dict | None = Depends(get_token_payload),
+) -> RevisionUploadActor:
+    credential = request.headers.get(mcp_upload.UPLOAD_TICKET_HEADER)
+    if credential is None:
+        return RevisionUploadActor(
+            require_command_writer(payload),
+            records_outcome=not is_library_credential(payload),
+        )
+    resource = settings.mcp_public_url
+    grant = (
+        mcp_upload.verify_revision_ticket(credential, resource) if resource else None
+    )
+    if grant is None:
+        raise HTTPException(status_code=401, detail="invalid_mcp_upload_ticket")
+    return RevisionUploadActor(
+        upload_ticket_actor(grant), records_outcome=False, model_id=grant.model_id
+    )
 
 
 def _stage_gcode_upload(upload: UploadFile, suffix: str) -> Path:
@@ -1430,10 +1462,13 @@ def delete_model_source_cover(
     summary="Add a G-code revision to an existing model",
     description=(
         "Uploads a new sliced G-code artifact directly onto the target model. "
-        "Manual revisions default to needs_test unless another status is provided."
+        "Manual revisions default to needs_test unless another status is provided. "
+        "A library API key or a connected assistant can only add a needs_test "
+        "revision and cannot mark it recommended."
     ),
 )
 @bounded_command
+@allow_scoped_api_key(ApiKeyOperation.UPLOAD)
 def add_gcode_revision(
     model_id: int,
     file: UploadFile = UploadFileParam(..., description="The .gcode revision file"),
@@ -1441,9 +1476,15 @@ def add_gcode_revision(
     revision_status: Optional[FileRevisionStatus] = Form(FileRevisionStatus.NEEDS_TEST),
     revision_notes: Optional[str] = Form(None, max_length=4096),
     is_recommended: bool = Form(False),
-    actor: CommandActor = Depends(require_command_writer),
+    authorization: RevisionUploadActor = Depends(authorize_revision_upload),
 ) -> ModelRead:
-    with command_session(actor) as (session, current_user):
+    if authorization.model_id is not None and authorization.model_id != model_id:
+        raise HTTPException(status_code=403, detail="mcp_upload_target_denied")
+    if not authorization.records_outcome and (
+        revision_status != FileRevisionStatus.NEEDS_TEST or is_recommended
+    ):
+        raise HTTPException(status_code=403, detail="revision_outcome_denied")
+    with command_session(authorization.actor) as (session, current_user):
         model = _require_model_role(
             session, current_user, model_id, CollectionRole.EDIT
         )

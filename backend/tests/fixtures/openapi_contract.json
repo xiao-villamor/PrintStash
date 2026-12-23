@@ -66199,7 +66199,7 @@
     },
     "/api/v1/models/{model_id}/gcode-revisions": {
       "post": {
-        "description": "Uploads a new sliced G-code artifact directly onto the target model. Manual revisions default to needs_test unless another status is provided.",
+        "description": "Uploads a new sliced G-code artifact directly onto the target model. Manual revisions default to needs_test unless another status is provided. A library API key or a connected assistant can only add a needs_test revision and cannot mark it recommended.",
         "operationId": "add_gcode_revision_api_v1_models__model_id__gcode_revisions_post",
         "parameters": [
           {

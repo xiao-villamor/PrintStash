@@ -8795,7 +8795,7 @@
   "oauth.account": "已登录为 {account}。访问权限不会超出你的账户权限。",
   "oauth.library": "模型库",
   "oauth.read": "查看和下载文件",
-  "oauth.upload": "上传模型",
+  "oauth.upload": "上传模型和 G-code",
   "oauth.edit": "编辑和整理模型",
   "oauth.printers": "打印机",
   "oauth.printersRead": "查看状态、任务和成本",

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import hashlib
 import json
 import time
 from dataclasses import dataclass
@@ -64,7 +65,11 @@ from app.modules.identity.mcp_oauth import (
     UPLOAD_SCOPE,
     PrintStashOAuth,
 )
-from app.modules.identity.mcp_upload import UPLOAD_TICKET_HEADER, issue_upload_ticket
+from app.modules.identity.mcp_upload import (
+    UPLOAD_TICKET_HEADER,
+    issue_revision_ticket,
+    issue_upload_ticket,
+)
 from app.schemas.models import ModelSort
 from app.schemas.multipart_models import MultipartGuideCreate
 
@@ -72,7 +77,8 @@ SERVER_INSTRUCTIONS = """PrintStash is a library for 3D-printable models and des
 See https://github.com/xiao-villamor/PrintStash/blob/main/docs/mcp.md for setup and workflow examples.
 
 - Use search_models for catalog text and find_models for purpose or outer dimensions. Inspect files with get_model, then request the original with get_download_link. Verify holes and clearance from the source before claiming a fit.
-- Use upload_model for exports up to 2 MiB or prepare_model_upload for a larger file. Wait for get_upload_status to report success before editing metadata, using link_variants, or grouping parts with create_project.
+- Use upload_model for exports up to 2 MiB or prepare_model_upload for a larger file. Wait for get_upload_status to report success before editing metadata, using link_variants, or grouping parts with create_project. Record where a design came from with update_model source_url.
+- After slicing a Model, add the G-code with upload_revision, or prepare_revision_upload above 2 MiB. The revision needs a test print. Only a person can mark it known good in PrintStash.
 - To reorganize a library, inspect its collections and tags before proposing a structure. Use preview_batch_change for bulk moves or tag edits, show the affected models, then call apply_batch_change after the user confirms.
 - Use list_storage_connections to find an existing connection before attaching a remote library. Use check_printstash_update to compare versions and consult the deployment guide for the operator's upgrade steps. Applying an upgrade requires authorized deployment access.
 - Use list_printers and list_print_queue to identify the printer and print Job. Enqueue only a sliced revision and reuse the request UUID if the response is lost. For live control, use the active Job ID and confirm the requested action with the user.
@@ -94,6 +100,20 @@ PRINTER_OPERATIONS = {
 READ_ONLY = ToolAnnotations(readOnlyHint=True)
 ModelId = Annotated[int, Field(gt=0, le=2**63 - 1)]
 ModelName = Annotated[str, Field(min_length=1, max_length=255)]
+InlineContent = Annotated[str, Field(min_length=4, max_length=2_800_000)]
+INLINE_UPLOAD_BYTES = 2 * 1024 * 1024
+
+
+def _inline_file(filename: str, content_base64: str) -> bytes:
+    if "/" in filename or "\\" in filename:
+        raise ToolError("Provide a filename without directories.")
+    try:
+        data = base64.b64decode(content_base64, validate=True)
+    except binascii.Error, ValueError:
+        raise ToolError("The file content must be valid base64.") from None
+    if len(data) > INLINE_UPLOAD_BYTES:
+        raise ToolError("The remote tool accepts files up to 2 MiB.")
+    return data
 
 
 class DimensionRange(BaseModel):
@@ -272,13 +292,19 @@ def build_remote_mcp(api: FastAPI, config: MCPSettings) -> Starlette:
         etag: Annotated[str, Field(min_length=1, max_length=256)],
         name: ModelName | None = None,
         description: Annotated[str, Field(max_length=4096)] | None = None,
+        source_url: Annotated[str, Field(max_length=2048)] | None = None,
         collection: Annotated[str, Field(min_length=1, max_length=512)] | None = None,
         tags: Annotated[list[str], Field(max_length=100)] | None = None,
     ) -> dict[str, Any]:
-        """Edit a Model or move it to a collection using the current ETag."""
+        """Edit a Model or move it to a collection using the current ETag.
+
+        source_url is the http or https page the design came from. Send an empty
+        string to clear it.
+        """
         fields = {
             "name": name,
             "description": description,
+            "source_url": source_url,
             "collection": collection,
             "tags": tags,
         }
@@ -296,19 +322,12 @@ def build_remote_mcp(api: FastAPI, config: MCPSettings) -> Starlette:
     @server.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False))
     async def upload_model(
         filename: ModelName,
-        content_base64: Annotated[str, Field(min_length=4, max_length=2_800_000)],
+        content_base64: InlineContent,
         collection: Annotated[str, Field(min_length=1, max_length=512)],
         name: ModelName,
     ) -> dict[str, Any]:
         """Queue a small exported model (up to 2 MiB). Supply bytes from the client."""
-        if "/" in filename or "\\" in filename:
-            raise ToolError("Provide a filename without directories.")
-        try:
-            data = base64.b64decode(content_base64, validate=True)
-        except binascii.Error, ValueError:
-            raise ToolError("The model content must be valid base64.") from None
-        if len(data) > 2 * 1024 * 1024:
-            raise ToolError("The remote tool accepts files up to 2 MiB.")
+        data = _inline_file(filename, content_base64)
         response = await request(
             "POST",
             "ingest/model",
@@ -346,6 +365,76 @@ def build_remote_mcp(api: FastAPI, config: MCPSettings) -> Starlette:
             "method": "POST",
             "headers": {UPLOAD_TICKET_HEADER: ticket},
             "collection": destination["path"],
+        }
+
+    @server.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False))
+    async def upload_revision(
+        model_id: ModelId,
+        filename: ModelName,
+        content_base64: InlineContent,
+        label: Annotated[str, Field(max_length=128)] | None = None,
+        notes: Annotated[str, Field(max_length=4096)] | None = None,
+    ) -> dict[str, Any]:
+        """Add sliced G-code (up to 2 MiB) to a Model as a revision that needs a test.
+
+        Use notes for settings the G-code header does not report. If the reply is
+        lost, check get_model for the file before sending it again.
+        """
+        data = _inline_file(filename, content_base64)
+        fields = {"revision_label": label, "revision_notes": notes}
+        response = await request(
+            "POST",
+            f"models/{model_id}/gcode-revisions",
+            data={field: value for field, value in fields.items() if value},
+            files={"file": (filename, data, "application/octet-stream")},
+        )
+        digest = hashlib.sha256(data).hexdigest()
+        added = max(
+            (file for file in response.json()["files"] if file["sha256"] == digest),
+            key=lambda file: file["id"],
+        )
+        return {
+            "model_id": model_id,
+            "file_id": added["id"],
+            **{
+                field: added[field]
+                for field in (
+                    "gcode_revision_number",
+                    "revision_label",
+                    "revision_status",
+                    "revision_notes",
+                    "is_recommended",
+                )
+            },
+        }
+
+    @server.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False))
+    async def prepare_revision_upload(model_id: ModelId) -> dict[str, Any]:
+        """Get a two-minute credential to send larger G-code to one Model.
+
+        POST multipart/form-data with the returned headers and the G-code in the
+        file field. Optional revision_label and revision_notes fields describe the
+        slice. Keep the upload credential out of chat and command logs.
+        """
+        token = current_token()
+        principal = _identity(token)
+        if ApiKeyOperation.UPLOAD not in principal.operations:
+            raise ToolError("The OAuth connection requires printstash:upload.")
+        model = (await request("GET", f"models/{model_id}")).json()
+        if model["effective_role"] not in {"edit", "admin"}:
+            raise ToolError(f"Model {model_id} is read-only.")
+        ticket = issue_revision_ticket(
+            principal.user_id,
+            principal.auth_version,
+            model_id,
+            principal.expires_at,
+            config.resource,
+        )
+        return {
+            "url": config.resource.removesuffix("/mcp")
+            + f"/api/v1/models/{model_id}/gcode-revisions",
+            "method": "POST",
+            "headers": {UPLOAD_TICKET_HEADER: ticket},
         }
 
     @server.tool(annotations=READ_ONLY)

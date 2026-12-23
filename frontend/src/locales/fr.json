@@ -8891,7 +8891,7 @@
   "oauth.account": "Connecté en tant que {account}. L’accès est limité aux droits de votre compte.",
   "oauth.library": "Bibliothèque",
   "oauth.read": "Consulter et télécharger des fichiers",
-  "oauth.upload": "Importer des modèles",
+  "oauth.upload": "Importer des modèles et du G-code",
   "oauth.edit": "Modifier et organiser des modèles",
   "oauth.printers": "Imprimantes",
   "oauth.printersRead": "Consulter l’état, les tâches et les coûts",
