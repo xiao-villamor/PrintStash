@@ -1080,6 +1080,20 @@ describe("observer", () => {
       const subjects = compareStored(printed, world(after)).map(({ subject }) => subject);
       expect(subjects).toEqual(found);
     });
+    it("lets a print mark only one of two copies of a file", () => {
+      const copies = [file("gear", "gear.gcode"), file("gear", "copy.gcode")];
+      const world = (...states: string[]): Stored => ({
+        models: [full({ marks: states.map((status) => mark("gear", { status })) }, copies)],
+        trash: [],
+        collections: [],
+        trashedCollections: [],
+      });
+      const [before, after] = [world("", ""), world("known_good", "")];
+      const empty = { ...before, models: [], trash: [], purged: [], orders: [] };
+      const known = adopt({ ...empty, collections: [], trashedCollections: [] }, before);
+      expect(compareStored(apply(known, order(true)), after)).toEqual([]);
+      expect(compareStored(known, after)).toHaveLength(1);
+    });
 
     it.each<Case>([
       {

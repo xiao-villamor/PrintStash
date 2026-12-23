@@ -228,11 +228,17 @@ const GOOD = "known_good";
 
 function afterPrinting(model: Model, { kept: now }: StoredModel, printed: string[]): Model {
   if (!model.kept) return model;
-  const isGood = ({ sha256, status }: Mark) =>
-    printed.includes(sha256) &&
-    UNJUDGED.has(status) &&
-    now?.marks.some((one) => one.sha256 === sha256 && one.status === GOOD);
-  const marks = model.kept.marks.map((one) => (isGood(one) ? { ...one, status: GOOD } : one));
+  const goodOf = (marks: Mark[] = [], sha256: string) =>
+    marks.filter((one) => one.sha256 === sha256 && one.status === GOOD).length;
+  const marks: Mark[] = [];
+  for (const [at, one] of model.kept.marks.entries()) {
+    const known = [...marks, ...model.kept.marks.slice(at)];
+    const isGood =
+      printed.includes(one.sha256) &&
+      UNJUDGED.has(one.status) &&
+      goodOf(known, one.sha256) < goodOf(now?.marks, one.sha256);
+    marks.push(isGood ? { ...one, status: GOOD } : one);
+  }
   return { ...model, kept: { ...model.kept, marks } };
 }
 
