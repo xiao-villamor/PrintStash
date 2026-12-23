@@ -874,7 +874,7 @@ describe("PrintersPage", () => {
 
     beforeAll(async () => {
       // Resolve the editor's lazy module before querying its controls.
-      await import("@/components/printer-detail");
+      await import("@/components/printer-settings/printer-settings");
       await import("@/features/printers/energy");
     });
 

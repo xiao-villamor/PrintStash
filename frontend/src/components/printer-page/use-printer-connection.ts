@@ -1,0 +1,200 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+
+import {
+  FLEET_LIVE_REFRESH_MS,
+  PRINTER_JOBS_STALE_MS,
+  printerKeys,
+  type usePrinterResources,
+} from "@/features/printers/queries";
+import { activePrintState } from "@/features/printers/telemetry";
+import { openPrinterWS } from "@/lib/api";
+import { isLoggedIn, onAuthChange } from "@/lib/auth-store";
+import { parseApiError } from "@/lib/errors";
+import { uiText } from "@/lib/locale";
+import type { PrinterSnapshot } from "@/types";
+import { isSnapshotSection, mergeSnapshot, printChanged } from "./printer-snapshot";
+import type { PrinterTelemetry } from "./use-printer-telemetry";
+
+const RECONNECT_MIN_MS = 3_000;
+const RECONNECT_MAX_MS = 30_000;
+
+/**
+ * The printer's live socket, and the lifetime of everything asked of this printer.
+ *
+ * A lost socket or a failed ticket request is a transient outage (a server restart, a proxy
+ * drop, the laptop waking up): it retries quickly after a blip and backs off during a long
+ * one, while the header says Reconnecting. Only a refusal is final. Malformed frames are
+ * ignored.
+ *
+ * Some providers repeat the whole print state on every heater tick. A transition rereads the
+ * jobs at once; unchanged reports are bounded by the fleet cadence or idle history freshness.
+ *
+ * A request made through `beginRequest` belongs to the connection it was made under: once
+ * the account, the access or the page goes, its answer has nobody to report to and its
+ * follow-up must not be sent.
+ */
+export function usePrinterConnection(
+  printerId: number,
+  {
+    accessDenied,
+    refresh,
+    refreshAll,
+  }: Pick<ReturnType<typeof usePrinterResources>, "accessDenied" | "refresh" | "refreshAll">,
+  { report, disconnect: disconnectTelemetry, forgetHeaters }: PrinterTelemetry,
+) {
+  const [error, setError] = useState<string | null>(null);
+  const lifetime = useRef(0);
+  const requests = useRef(new AbortController());
+  const loadJobs = useCallback(() => refresh(printerKeys.jobs(printerId)), [refresh, printerId]);
+
+  useEffect(() => {
+    let disposed = false;
+    let generation = 0;
+    let socket: WebSocket | null = null;
+    let controller: AbortController | null = null;
+    let reconnect: ReturnType<typeof setTimeout> | null = null;
+    let opened = false;
+    let failures = 0;
+    let latest: PrinterSnapshot = {};
+    let lastJobRead = 0;
+
+    function retire() {
+      generation += 1;
+      lifetime.current += 1;
+      requests.current.abort();
+      requests.current = new AbortController();
+      controller?.abort();
+      controller = null;
+      if (reconnect !== null) clearTimeout(reconnect);
+      reconnect = null;
+      const previous = socket;
+      socket = null;
+      if (previous) {
+        previous.onopen = null;
+        previous.onclose = null;
+        previous.onmessage = null;
+        previous.onerror = null;
+        previous.close();
+      }
+    }
+
+    function scheduleReconnect() {
+      const delay = Math.min(RECONNECT_MAX_MS, RECONNECT_MIN_MS * 2 ** failures);
+      failures += 1;
+      reconnect = setTimeout(() => {
+        reconnect = null;
+        void connect();
+      }, delay);
+    }
+
+    function disconnect(state: "waiting" | "offline") {
+      latest = {};
+      disconnectTelemetry(state);
+    }
+
+    async function connect() {
+      if (disposed || accessDenied || !isLoggedIn()) return;
+      const version = generation;
+      const ticket = new AbortController();
+      controller = ticket;
+      try {
+        const ws = await openPrinterWS(printerId, ticket.signal);
+        if (disposed || version !== generation) {
+          ws.close();
+          return;
+        }
+        controller = null;
+        socket = ws;
+        const current = () => !disposed && version === generation && socket === ws;
+        ws.onopen = () => {
+          if (!current()) return;
+          failures = 0;
+          setError(null);
+          if (opened) void refreshAll();
+          opened = true;
+        };
+        ws.onclose = () => {
+          if (!current()) return;
+          socket = null;
+          ws.onopen = null;
+          ws.onclose = null;
+          ws.onmessage = null;
+          ws.onerror = null;
+          disconnect("waiting");
+          scheduleReconnect();
+        };
+        ws.onerror = () => {};
+        ws.onmessage = (ev) => {
+          if (!current()) return;
+          try {
+            const msg = JSON.parse(ev.data);
+            if (msg.type === "offline") {
+              disconnect("offline");
+              return;
+            }
+            if (msg.type !== "snapshot" && msg.type !== "update") return;
+            if (!isSnapshotSection(msg.data)) return;
+            const data: PrinterSnapshot = msg.data;
+            const at = Date.now();
+            const previous = latest.print_stats;
+            latest = msg.type === "snapshot" ? data : mergeSnapshot(latest, data);
+            report({ snapshot: latest, reported: data, full: msg.type === "snapshot", at });
+            const stats = latest.print_stats;
+            if (data.print_stats && stats?.state) {
+              const interval = activePrintState(stats.state)
+                ? FLEET_LIVE_REFRESH_MS
+                : PRINTER_JOBS_STALE_MS;
+              if (!previous || printChanged(previous, stats) || at - lastJobRead >= interval) {
+                lastJobRead = at;
+                void loadJobs();
+              }
+            }
+          } catch {
+            return;
+          }
+        };
+      } catch (e) {
+        if (disposed || version !== generation) return;
+        controller = null;
+        const { status } = parseApiError(e);
+        if (status === 401 || status === 403 || status === 404) {
+          setError(
+            uiText("WS error: {value1}", { value1: String(e instanceof Error ? e.message : e) }),
+          );
+          return;
+        }
+        disconnect("waiting");
+        scheduleReconnect();
+      }
+    }
+
+    retire();
+    void connect();
+    const stopAuth = onAuthChange(() => {
+      retire();
+      disconnect("waiting");
+      forgetHeaters();
+      setError(null);
+      if (isLoggedIn()) void connect();
+    });
+    return () => {
+      disposed = true;
+      stopAuth();
+      retire();
+    };
+  }, [accessDenied, printerId, loadJobs, refreshAll, report, disconnectTelemetry, forgetHeaters]);
+
+  return {
+    error,
+    clearError: () => setError(null),
+    beginRequest: () => {
+      const version = lifetime.current;
+      return {
+        signal: requests.current.signal,
+        isCurrent: () => version === lifetime.current,
+      };
+    },
+  };
+}
+
+export type PrinterConnection = ReturnType<typeof usePrinterConnection>;
