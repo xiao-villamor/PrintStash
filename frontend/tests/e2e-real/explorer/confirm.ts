@@ -1,5 +1,6 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { thenClose } from "./closing.ts";
 import { STARTS } from "./colleague.ts";
 import {
   caseOf,
@@ -24,15 +25,15 @@ const write = <Content>(file: string, content: Content) =>
 
 /**
  * The journey of a `result.json` that found something, or null when there is none to reduce.
- * It is made publishable here, so that what is confirmed later is exactly what is kept.
+ * It has no steps if that was met while the start was prepared. It is made publishable here, so
+ * that what is confirmed later is exactly what is kept.
  */
 export function failureIn(text: string): (Origin & Failure) | null {
   const read: Partial<Origin & Failure> | null = JSON.parse(text);
   const { commit, changed = false, seed = 0, generator } = read ?? {};
   const startState = STARTS.find((start) => start === read?.startState);
   const { sequence, discrepancies } = read ?? {};
-  if (!commit || !generator || !startState || !sequence?.length || !discrepancies?.length)
-    return null;
+  if (!commit || !generator || !startState || !sequence || !discrepancies?.length) return null;
   return {
     commit,
     changed,
@@ -42,6 +43,11 @@ export function failureIn(text: string): (Origin & Failure) | null {
     sequence: publishableSteps(sequence),
     discrepancies: publishableFindings(discrepancies),
   };
+}
+
+function codeOf(code: Outcome["code"], unclosed: string[]): Outcome["code"] {
+  for (const reason of unclosed) console.error(reason);
+  return unclosed.length && !code ? 2 : code;
 }
 
 /** The exit code and the claim of a reduction. The code is 0 only when a case was confirmed. */
@@ -56,7 +62,9 @@ export function outcomeOf(reduction: Reduction, stored: Kept | null): Outcome {
     return { code: 1, message: `unstable ${reduction.shown}/${TIMES}, so it was not reduced` };
   const { minimal, shown, finished } = reduction;
   const { length } = minimal.sequence;
-  const steps = `${length} ${length === 1 ? "step" : "steps"}`;
+  const steps = length
+    ? `${length} ${length === 1 ? "step" : "steps"}`
+    : "no steps, because preparing the start is enough";
   if (shown < TIMES)
     return { code: 1, message: `unstable ${shown}/${TIMES} once reduced to ${steps} ${after}` };
   const claim = finished
@@ -89,9 +97,8 @@ export async function reduceResult<Scene>(
   const player = await openPlayer(machine, { out, always: startState, signal });
   const begun = performance.now();
   let attempts = 0;
-  let reduction: Reduction;
-  try {
-    reduction = await reduce(found, {
+  const work = () =>
+    reduce(found, {
       play: async (sequence, where) => {
         const wanted = { sequence, startState, known };
         const started = performance.now();
@@ -104,9 +111,7 @@ export async function reduceResult<Scene>(
       },
       msLeft: () => budget - (performance.now() - begun),
     });
-  } finally {
-    await player.close();
-  }
+  const { result: reduction, unclosed } = await thenClose(work, [player.close]);
   const ms = Math.round(performance.now() - begun);
   const stored =
     reduction.end === "reduced" && reduction.shown === TIMES
@@ -133,12 +138,13 @@ export async function reduceResult<Scene>(
     discrepancies: minimal?.discrepancies ?? [],
     kept: stored?.kept.id ?? null,
     others: files,
+    unclosed,
   });
   console.log(`${message} (${Math.round(ms / 1000)} s)`);
   for (const step of minimal?.sequence ?? []) console.log(JSON.stringify(step));
   if (stored) console.log(`${stored.added ? "kept" : "already kept"} as ${stored.kept.id}`);
   for (const file of files) console.log(`another failure was met: ${file}`);
-  return code;
+  return codeOf(code, unclosed);
 }
 
 /** Repeat every kept case and require each one to behave as its status says. */
@@ -151,7 +157,7 @@ export async function replayCorpus<Scene>(
   const player = await openPlayer(machine, { out, always: null, signal });
   const begun = performance.now();
   const results: { id: string; verdict: string; detail: string }[] = [];
-  try {
+  const work = async () => {
     for (const one of cases) {
       const { id, startState, minimal: sequence, discrepancies } = one;
       const known = knownBesides(knownFindings(), { sequence, discrepancies });
@@ -159,14 +165,13 @@ export async function replayCorpus<Scene>(
       results.push({ id, ...result });
       console.log(`${id} (${one.status}): ${result.verdict}, ${result.detail}`);
     }
-  } finally {
-    await player.close();
-  }
+  };
+  const { unclosed } = await thenClose(work, [player.close]);
   const ms = Math.round(performance.now() - begun);
   const amount = (verdict: string) => results.filter((one) => one.verdict === verdict).length;
   const [right, wrong] = [amount("as expected"), amount("wrong")];
-  write(join(out, "corpus.json"), { ms, cases: results.length, right, wrong, results });
+  write(join(out, "corpus.json"), { ms, cases: results.length, right, wrong, unclosed, results });
   console.log(`${right} of ${results.length} cases are as expected (${Math.round(ms / 1000)} s)`);
   if (wrong) return 1;
-  return right === results.length ? 0 : 2;
+  return codeOf(right === results.length ? 0 : 2, unclosed);
 }

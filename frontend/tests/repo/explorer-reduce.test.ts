@@ -60,7 +60,7 @@ function fake(product: Product, { budget = 1_000 } = {}) {
       if (discrepancies === "no answer")
         return { end: "inconclusive", taken: [], reason: "unreachable" };
       if (!discrepancies.length) return { end: "agrees", taken: sequence };
-      return { end: "found", taken: sequence, discrepancies };
+      return { end: "found", taken: sequence, discrepancies, besides: [] };
     },
   };
 }
@@ -81,6 +81,47 @@ describe("reduce", () => {
       shown: TIMES,
       finished: true,
       others: [],
+    });
+  });
+
+  describe("with a failure while the start is prepared", () => {
+    const early = (attempt: number): Attempt | null =>
+      attempt % 2 ? { end: "found", taken: [], discrepancies: [stale], besides: [] } : null;
+    it("repeats a journey that it kept from its steps", async () => {
+      const product = fake(needsTag);
+      let attempts = 0;
+      const reduction = await reduce(from(long, lost), {
+        msLeft: () => 1_000,
+        play: async (sequence, where) => early(++attempts) ?? product.play(sequence, where),
+      });
+      expect(reduction).toMatchObject({
+        end: "reduced",
+        minimal: { sequence: [tag, describeStep] },
+        shown: TIMES,
+        others: [{ sequence: [], discrepancies: [stale] }],
+      });
+      expect(reduction.inconclusive[0]).toContain("before the first step: page-disagrees");
+    });
+    it("gives no verdict on the steps if it always comes first", async () => {
+      const always = async (): Promise<Attempt> => early(1)!;
+      const reduction = await reduce(from(long, lost), { play: always, msLeft: () => 1_000 });
+      expect(reduction).toMatchObject({ end: "no verdict", others: [{ sequence: [] }] });
+    });
+    it("confirms one that has no steps of its own", async () => {
+      const reduction = await reduce(
+        from([], stale),
+        fake(() => [stale]),
+      );
+      expect(reduction).toMatchObject({
+        end: "reduced",
+        minimal: { sequence: [], discrepancies: [stale] },
+        shown: TIMES,
+        finished: true,
+      });
+    });
+    it("calls one unstable that only came once", async () => {
+      const once = fake((_sequence, _where, attempt) => (attempt === 1 ? [stale] : []));
+      expect(await reduce(from([], stale), once)).toMatchObject({ end: "unstable", shown: 1 });
     });
   });
 
@@ -362,7 +403,7 @@ describe("reduce with the steps that are really possible", () => {
       };
       await walk(journey, sequence).catch(() => undefined);
       if (!found) return { end: "agrees", taken: steps };
-      return { end: "found", taken: steps, discrepancies: [found] };
+      return { end: "found", taken: steps, discrepancies: [found], besides: [] };
     };
     return { taken, play, msLeft: () => 1_000 };
   };

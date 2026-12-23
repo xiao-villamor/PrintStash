@@ -90,6 +90,18 @@ export function processesOf(home: string): Process[] {
   }));
 }
 
+/** The homes of all the installations that have a living process on this computer. */
+export function homesRunning(): string[] {
+  const homes = readdirSync("/proc")
+    .map(Number)
+    .filter((pid) => Number.isInteger(pid) && statusOf(pid))
+    .map((pid) => {
+      const text = environment(pid);
+      return variable(text, SERVICE_VARIABLE) && variable(text, HOME_VARIABLE);
+    });
+  return [...new Set(homes.filter((home) => home !== undefined))];
+}
+
 /** The socket listening on a loopback port, or null when the port is free. */
 export function listener(port: number): string | null {
   const local = `0100007F:${port.toString(16).toUpperCase().padStart(4, "0")}`;

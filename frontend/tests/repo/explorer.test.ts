@@ -311,6 +311,8 @@ describe("report", () => {
   const run = (changes: Partial<Run> = {}): Run => ({
     discoveries: [],
     inconclusive: [],
+    repeated: [],
+    unclosed: [],
     journeys: 10,
     ms: 60_000,
     tally: { ...newTally(), actions: 40, judgedPage: 38, judgedNoPage: 2 },
@@ -335,6 +337,20 @@ describe("report", () => {
     expect(EXIT[verdict]).toBe(2);
     expect(message).toBe("no verdict after 40 actions: 1 of 10 journeys gave none");
   });
+  it("names what it met of the things that are written down", () => {
+    const tally = {
+      ...newTally(),
+      actions: 64,
+      judgedPage: 64,
+      known: { "refused-tag-stays": 2 },
+      cases: { "request-unhandled-1": 1 },
+    };
+    const { verdict, message } = summarize(run({ tally }));
+    expect(EXIT[verdict]).toBe(0);
+    expect(message).toBe(
+      "nothing found in 64 actions; met the known finding refused-tag-stays 2 times, the open case request-unhandled-1 once",
+    );
+  });
   it("counts what was tried, apart from what was only looked at", () => {
     const tally = {
       ...newTally(),
@@ -350,11 +366,18 @@ describe("report", () => {
   it("reports the shortest discovery with the time to the first", () => {
     const long: Step[] = [{ act: "reload" }, { act: "back" }];
     const discoveries = [
-      { sequence: long, startState: "stocked" as const, discrepancies: [finding], ms: 900 },
+      {
+        sequence: long,
+        startState: "stocked" as const,
+        discrepancies: [finding],
+        besides: [],
+        ms: 900,
+      },
       {
         sequence: long.slice(1),
         startState: "stocked" as const,
         discrepancies: [finding],
+        besides: [],
         ms: 5_000,
       },
     ];

@@ -17,6 +17,7 @@ import {
   PRIORITIES,
   publishableFindings,
   publishableSteps,
+  recogniserOf,
   STATUSES,
   type Case,
   type Judgement,
@@ -124,7 +125,22 @@ describe("publishableFindings", () => {
     { text: String.raw`open C:\Users\someone\a.stl`, kept: "open [path]" },
     { text: "sent to someone@mail.example.org", kept: "sent to [email]" },
     { text: "GET http://127.0.0.1:41234/x", kept: "GET http://[host]/x" },
-    { text: "PATCH /api/v1/models/3 failed", kept: "PATCH /api/v1/models/3 failed" },
+    { text: "open('/workspace/app/db.sqlite')", kept: "open('[path]')" },
+    { text: "no /app/data/a.gcode", kept: "no [path]" },
+    { text: "no /run/user/1000/x", kept: "no [path]" },
+    { text: "read ~/work/a.txt", kept: "read [path]" },
+    { text: "read ~someone/a.txt", kept: "read [path]" },
+    { text: "GET http://nas.local:9000/bucket", kept: "GET http://[host]/bucket" },
+    { text: "printer.lan:7125 refused", kept: "[host] refused" },
+    { text: "GET http://nas:9000/bucket", kept: "GET http://[host]/bucket" },
+    ...[
+      "PATCH /api/v1/models/3 failed",
+      "no /models/approved/a",
+      "about ~ 3 / 4",
+      "Error at app.ts:3",
+      "visit https://react.dev/errors/418",
+      "a.localised name",
+    ].map((text) => ({ text, kept: text })),
   ])("turns $text into $kept", ({ text, kept }) => {
     expect(publishableFindings([finding(text)])[0].found).toBe(kept);
   });
@@ -183,9 +199,10 @@ describe("keep", () => {
 
 describe("judgeCase", () => {
   const agrees: Attempt = { end: "agrees", taken: [note] };
-  const fails: Attempt = { end: "found", taken: [note], discrepancies: [lost] };
-  const other: Attempt = { end: "found", taken: [note], discrepancies: [stale] };
-  const both: Attempt = { end: "found", taken: [note], discrepancies: [lost, stale] };
+  const fails: Attempt = { end: "found", taken: [note], discrepancies: [lost], besides: [] };
+  const other: Attempt = { end: "found", taken: [note], discrepancies: [stale], besides: [] };
+  const both: Attempt = { end: "found", taken: [note], discrepancies: [lost, stale], besides: [] };
+  const early: Attempt = { ...other, taken: [] };
   const skipped: Attempt = { end: "agrees", taken: [] };
   const silent: Attempt = { end: "inconclusive", taken: [], reason: "unreachable" };
   const judged = async (status: Case["status"], attempts: Attempt[]) => {
@@ -207,6 +224,10 @@ describe("judgeCase", () => {
     { status: "fixed", attempts: [agrees], verdict: "as expected", detail: "did not fail" },
     { status: "fixed", attempts: [fails], verdict: "wrong", detail: "it is back" },
     { status: "fixed", attempts: [other], verdict: "wrong", detail: "another reason" },
+    { status: "fixed", attempts: [early, agrees], verdict: "as expected", detail: "did not fail" },
+    { status: "fixed", attempts: [early, fails], verdict: "wrong", detail: "it is back" },
+    { status: "fixed", attempts: [early, early], verdict: "no verdict", detail: "page-disagrees" },
+    { status: "open", attempts: [early, fails], verdict: "as expected", detail: "still fails" },
     { status: "fixed", attempts: [skipped], verdict: "no verdict", detail: "only 0" },
     { status: "open", attempts: [fails], verdict: "as expected", detail: "it still fails" },
     { status: "open", attempts: [silent, fails], verdict: "as expected", detail: "still fails" },
@@ -219,6 +240,56 @@ describe("judgeCase", () => {
     const judgement = await judged(status, attempts);
     expect(judgement).toMatchObject({ verdict, done: attempts.length });
     expect(judgement.detail).toContain(detail);
+  });
+});
+
+describe("judgeCase with an attempt that had no verdict", () => {
+  it("keeps why it was made again", async () => {
+    const attempts: Attempt[] = [
+      { end: "inconclusive", taken: [], reason: "unreachable" },
+      { end: "agrees", taken: [note] },
+    ];
+    const fixed: Case = { ...caseFrom(lost), status: "fixed" };
+    const { verdict, repeated } = await judgeCase(fixed, async () => attempts.splice(0, 1)[0]);
+    expect({ verdict, repeated }).toEqual({ verdict: "as expected", repeated: ["unreachable"] });
+  });
+});
+
+describe("recogniserOf", () => {
+  const open: Case = { ...caseFrom(lost), id: "the-note", discrepancies: [lost, stale] };
+  const recognised = (findings: Finding[], steps: Step[] = [note], cases = [open]) =>
+    recogniserOf(cases)(findings, steps);
+  it("recognises the failure of a case after other steps", () => {
+    expect(recognised([lost], [reload, note])).toEqual(["the-note"]);
+  });
+  it("recognises it of another Model", () => {
+    const step: Step = { act: "describe", model: "lid 3", text: "Else" };
+    const found = { ...lost, subject: "description of lid 3", expected: '"Else"' };
+    expect(recognised([found], [step])).toEqual(["the-note"]);
+  });
+  it("recognises what the case was kept with beside its failure", () => {
+    expect(recognised([stale, lost])).toEqual(["the-note", "the-note"]);
+  });
+  it.each<{ what: string; found: Finding[]; steps?: Step[]; cases?: Case[] }>([
+    { what: "a consequence alone", found: [stale] },
+    { what: "another value", found: [{ ...lost, found: '"Print"' }] },
+    { what: "a Model that was not changed", found: [{ ...lost, subject: "description of clamp" }] },
+    { what: "the failure after another step", found: [lost], steps: [note, reload] },
+    { what: "a case that is fixed", found: [lost], cases: [{ ...open, status: "fixed" }] },
+  ])("does not recognise $what", ({ found, steps, cases }) => {
+    expect(recognised(found, steps, cases)).toEqual([undefined]);
+  });
+  it("recognises each open case that is kept", () => {
+    for (const one of corpus().filter(({ status }) => status === "open"))
+      expect(recogniserOf([one])(one.discrepancies, one.minimal)).toEqual(
+        one.discrepancies.map(() => one.id),
+      );
+  });
+  it("tells the status of an answer", () => {
+    const cases = corpus().filter(({ id }) => id.startsWith("request-unhandled"));
+    const [one] = cases;
+    const answered = one.discrepancies.map((each) => ({ ...each, found: "status 500" }));
+    expect(recogniserOf(cases)(answered, one.minimal)).toEqual(answered.map(() => undefined));
   });
 });
 
@@ -258,6 +329,12 @@ describe("failureIn", () => {
   it("reads the journey of a result", () => {
     expect(failureIn(JSON.stringify({ ...result, verdict: "discrepancy" }))).toEqual(result);
   });
+  it("reads one that failed while its start was prepared", () => {
+    expect(failureIn(JSON.stringify({ ...result, sequence: [] }))).toEqual({
+      ...result,
+      sequence: [],
+    });
+  });
   it("leaves nothing private in what will be repeated", () => {
     const sequence: Step[] = [{ act: "open-model", model: "someone@mail.example.org" }];
     expect(failureIn(JSON.stringify({ ...result, sequence }))?.sequence).toEqual([
@@ -266,7 +343,7 @@ describe("failureIn", () => {
   });
   it.each([
     { name: "nothing found", text: JSON.stringify({ ...result, discrepancies: [] }) },
-    { name: "no steps", text: JSON.stringify({ ...result, sequence: [] }) },
+    { name: "no steps that were stored", text: JSON.stringify({ ...result, sequence: undefined }) },
     { name: "no result at all", text: "null" },
   ])("has nothing to reduce in $name", ({ text }) => {
     expect(failureIn(text)).toBeNull();
@@ -289,6 +366,11 @@ describe("outcomeOf", () => {
     { reduction: reduced, code: 0, message: "was tried" },
     { reduction: { ...reduced, finished: false }, code: 0, message: "not everything" },
     { reduction: { ...reduced, shown: 2 }, code: 1, message: "unstable 2/3" },
+    {
+      reduction: { ...reduced, minimal: { sequence: [], discrepancies: [lost] } },
+      code: 0,
+      message: "reduced to no steps",
+    },
     { reduction: { end: "unstable", shown: 1, ...counts }, code: 1, message: "unstable 1/3" },
     { reduction: { end: "no verdict", reason: "gone", ...counts }, code: 2, message: "gone" },
   ])("exits with $code and says $message", ({ reduction, code, message }) => {

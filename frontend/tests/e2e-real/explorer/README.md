@@ -12,8 +12,9 @@ node scripts/explore.ts --corpus --out OTHER_DIR
 
 The first explores. `--replay` does the steps of a result once and says whether the stored
 discrepancy was found again, was not found, or another one was. It is found again only if
-exactly the same steps end in the same failure. If a step is not possible any more, there is no
-verdict. [`--reduce`](#reduce-a-failure) gives back the shortest journey, and may also be
+exactly the same steps end in the same failure. If a [known finding](#known-findings) excuses
+it, it was still found again, and the message names that finding. If a step is not possible any
+more, there is no verdict. [`--reduce`](#reduce-a-failure) gives back the shortest journey, and may also be
 written as `--replay DIR/result.json --shorten`. [`--corpus`](#corpus) repeats every case that
 was kept.
 
@@ -32,17 +33,45 @@ them with `--start`:
 | `stocked`  | Three Models and two collections.                                                         |
 | `empty`    | Nothing.                                                                                  |
 
-| Exit code | Meaning                                                                               |
-| --------- | ------------------------------------------------------------------------------------- |
-| 0         | Nothing found in N actions. It is not a proof that nothing is wrong.                  |
-| 1         | A discrepancy that is not a known finding.                                            |
-| 2         | No verdict: a journey had none twice, somebody stopped the run or no page was judged. |
+| Exit code | Meaning                                                                                                             |
+| --------- | ------------------------------------------------------------------------------------------------------------------- |
+| 0         | Nothing new found in N actions. It is not a proof that nothing is wrong.                                            |
+| 1         | A discrepancy that is not written down, or a stored one that a replay found again.                                  |
+| 2         | No verdict: a journey had none twice, somebody stopped the run, no page was judged or something could not be ended. |
 
 `result.json` holds the commit, whether the checkout had changes, the seed, the generator's
 version, the start state, the shortest sequence with what was expected and observed, the time
 to the first discrepancy and the speed. `checks` says how many checks judged a fact on the
 page and how many judged none. `trialsUsed` says how many combinations of start, act and trouble
 were tried, and `looks` how many actions changed nothing.
+
+The message and `result.json` also say what does not change the exit code:
+
+- `known` and `cases` count the known findings and the open cases that were met, and `excused`
+  holds the steps and the discrepancies of each time.
+- `repeated` holds the first attempt at each journey that had no verdict and was played again,
+  with the reason and how the second attempt ended.
+- `besides` is what else went wrong in the step that found something, such as a page that could
+  not be loaded again.
+
+`unclosed` is what the run could not end or remove. A discrepancy may come before the first step,
+while the start is prepared. Its `sequence` is then empty. It can be replayed and reduced like any
+other, but a replay that does not meet it is no verdict, because no step was there to provoke it.
+
+## Stopping a run
+
+SIGINT, SIGTERM and SIGHUP, which a closed terminal sends, end a run with exit code 2. It ends
+its processes and removes its installations first, and further signals do not cut that short.
+SIGKILL leaves everything. Each command names what killed runs left in its `--out` directory or
+still running anywhere, and removes nothing. It names an installation only if the process that
+made it is over. To remove one, from `frontend/`:
+
+```bash
+pnpm harness clean DIR/installation-XXXXXX/one   # each directory in it: one, two, new-N
+rm -r DIR/installation-XXXXXX
+```
+
+A killed Chromium ends by itself and leaves `playwright*` directories in `TMPDIR`.
 
 ## What it tries first
 
@@ -92,7 +121,8 @@ keeps it in the [corpus](corpus). It needs nothing else from a person. The budge
 the installation is up. [reduce.ts](reduce.ts) decides what to try:
 
 1. It repeats the original three times. If one of them does not fail, it says `unstable k/3` and
-   does not reduce.
+   does not reduce. A failure before the first step says nothing about the steps, so that attempt
+   is made again.
 2. It tries to do only what was done to one thing, by the shortest way ([direct.ts](direct.ts)).
    Then it leaves out groups of steps, single steps, troubles, files, the second tab and pairs
    of steps, until a whole round finds nothing. Each attempt begins after a reset.
@@ -107,7 +137,7 @@ shortest that was found and not a proof that no other is shorter.
 
 Two discrepancies are the same failure if the rule of the observer, what it is about and what
 the user would notice are the same ([same.ts](same.ts)). Identities and amounts do not count,
-but the status of an answer and the number of a React error do. A name is compared by its part
+but the status of an answer, an exit code, a signal and the number of an error do. A name is compared by its part
 in the journey: named by the last step, an old name, changed before, or none of these. A step
 that could not be done (`step-impossible`) must also be about a thing that came from the same
 place, with its control missing in both or there in both. The observer writes lists as text, so
@@ -141,6 +171,11 @@ commit a new case.
 
 Paths, addresses, credentials and emails are replaced before the journey is repeated, so what was
 confirmed is what is kept.
+
+Exploring goes on after an open case. It recognises one by the failure that the case was kept
+for, with the [rule above](#reduce-a-failure). What the case was kept with is only accepted
+beside that failure. The page is then loaded again. If the case is still there, the journey ends
+and the next one begins. A replay, a reduction and `--corpus` do not go on after open cases.
 
 `--corpus` repeats all of them without the generator or its seed. It exits with 0 if every case
 is as its status says, 1 if one is not, and 2 if one could not be judged, for example because a

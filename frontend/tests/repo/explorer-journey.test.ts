@@ -9,14 +9,18 @@ import {
   Inconclusive,
   newTally,
   NotOffered,
+  Recognised,
   type Cast,
+  type Recognise,
 } from "../e2e-real/explorer/journey";
+import type { StartState } from "../e2e-real/explorer/colleague";
 import type { Known } from "../e2e-real/explorer/known";
 import type { Bare, Step } from "../e2e-real/explorer/offers";
 import type { Stored } from "../e2e-real/observer/judge";
 import type { Special, Verdict } from "../e2e-real/observer/observer";
 import type { Outcome } from "../e2e-real/observer/world";
 
+const unknown: Recognise = (findings) => findings.map(() => undefined);
 const agrees: Verdict = { verdict: "agrees", judged: ["page name"], ms: 1, workMs: 0 };
 const stale: Verdict = {
   verdict: "disagrees",
@@ -61,6 +65,10 @@ function theatre() {
   const seen = {
     blocks: 0,
     reloads: 0,
+    reload: async (): Promise<void> => undefined,
+    leave: async (): Promise<void> => undefined,
+    recognise: unknown,
+    tally: newTally(),
     retried: 0,
     verdicts: new Array<Verdict>(),
     checks: new Array<Special>(),
@@ -71,15 +79,18 @@ function theatre() {
   const cast: Cast = {
     user: {
       act: async (step, overtake) => {
-        if (step === favorite && seen.blocks > 0) {
+        if (step.act === "favorite" && seen.blocks > 0) {
           seen.blocks -= 1;
           throw new Error("No such button");
         }
         if (step.trouble === "overtaken") await overtake?.();
-        return async () => undefined;
+        return seen.leave;
       },
       address: () => "http://page/models/1",
-      reload: async () => void (seen.reloads += 1),
+      reload: async () => {
+        seen.reloads += 1;
+        await seen.reload();
+      },
       tabs: () => 1,
       isBehind: () => false,
       caughtUp: () => true,
@@ -103,7 +114,13 @@ function theatre() {
     },
     colleague: { act: async (step) => void seen.colleague.push(step) },
   };
-  return { seen, begin: () => follow(cast, "empty", { known, tally: newTally() }) };
+  const begin = (start: StartState = "empty") =>
+    follow(cast, start, {
+      known,
+      recognise: (findings, steps) => seen.recognise(findings, steps),
+      tally: seen.tally,
+    });
+  return { seen, begin };
 }
 
 describe("a journey", () => {
@@ -188,6 +205,129 @@ describe("a journey", () => {
     await journey.take(change);
     await journey.take(change);
     expect(seen.checks).toEqual([{ reload: true }, { reload: false }, {}, {}]);
+  });
+
+  describe("with something that fails after the check", () => {
+    const failing = async () => {
+      throw new Error("page.reload: Timeout");
+    };
+    const overtaken: Step = { ...change, trouble: "overtaken" };
+    const wrong: Verdict = {
+      ...stale,
+      discrepancies: [
+        { kind: "missing", subject: "Model anvil", expected: "there", found: "nowhere" },
+      ],
+    };
+    const errorOf = async (step: Step) => {
+      const journey = await begin();
+      return journey.take(step).catch((failure: Error) => failure);
+    };
+    it.each<{ what: string; fail: "reload" | "leave"; step: Step }>([
+      { what: "the page does not load again", fail: "reload", step: overtaken },
+      { what: "the trouble cannot be taken away", fail: "leave", step: change },
+    ])("keeps the finding beside it when $what", async ({ fail, step }) => {
+      seen[fail] = failing;
+      seen.verdicts = [wrong];
+      const error = await errorOf(step);
+      expect(error).toBeInstanceOf(Found);
+      expect(error).toMatchObject({
+        discrepancies: [{ kind: "missing" }],
+        besides: ["page.reload: Timeout"],
+      });
+    });
+    it("keeps a step that was impossible", async () => {
+      seen.blocks = 1;
+      seen.reload = failing;
+      expect(await errorOf({ ...favorite, trouble: "overtaken" })).toMatchObject({
+        discrepancies: [{ kind: "step-impossible" }],
+        besides: ["page.reload: Timeout"],
+      });
+    });
+    it("tells a step that was impossible beside another finding", async () => {
+      seen.blocks = 1;
+      seen.verdicts = [wrong];
+      expect(await errorOf(favorite)).toMatchObject({
+        discrepancies: [{ kind: "missing" }],
+        besides: ["No such button"],
+      });
+    });
+    it("finds nothing if nothing else was wrong", async () => {
+      seen.reload = failing;
+      const error = await errorOf(overtaken);
+      expect(error).toMatchObject({ message: "page.reload: Timeout" });
+      expect(error).not.toBeInstanceOf(Found);
+    });
+  });
+
+  describe("with an open case of the corpus", () => {
+    const wrong = (...subjects: string[]): Verdict => ({
+      ...stale,
+      discrepancies: subjects.map((subject) => ({
+        kind: "request-unhandled",
+        subject,
+        expected: "a notice",
+        found: "status 404",
+      })),
+    });
+    beforeEach(() => {
+      seen.recognise = (findings) =>
+        findings.map(({ subject, kind }) =>
+          subject === "GET /lookup" || kind === "step-impossible" ? "the-case" : undefined,
+        );
+    });
+    it("goes on once the page is loaded again", async () => {
+      seen.verdicts = [wrong("GET /lookup")];
+      const journey = await begin();
+      await journey.take(favorite);
+      await journey.take(change);
+      expect(seen.reloads).toBe(1);
+      expect(seen.tally).toMatchObject({ actions: 2, known: {}, cases: { "the-case": 1 } });
+      expect(seen.tally.excused).toMatchObject([{ by: ["the-case"], sequence: [favorite] }]);
+    });
+    it("counts it once for each check", async () => {
+      seen.verdicts = [wrong("GET /lookup", "GET /lookup")];
+      const journey = await begin();
+      await journey.take(favorite);
+      expect(seen.tally.cases).toEqual({ "the-case": 1 });
+    });
+    it("ends when a loaded page still shows it", async () => {
+      seen.verdicts = [wrong("GET /lookup"), wrong("GET /lookup")];
+      const journey = await begin();
+      await expect(journey.take(favorite)).rejects.toBeInstanceOf(Recognised);
+      expect(seen.tally.cases).toEqual({ "the-case": 1 });
+    });
+    it("ends when it makes a step impossible", async () => {
+      seen.blocks = 1;
+      const journey = await begin();
+      await expect(journey.take(favorite)).rejects.toBeInstanceOf(Recognised);
+      expect(seen.tally.cases).toEqual({ "the-case": 1 });
+    });
+    it("goes on when it is met while the start is prepared", async () => {
+      seen.verdicts = [wrong("GET /lookup")];
+      await expect(begin("lived-in")).resolves.toMatchObject({ steps: [] });
+      expect(seen.tally.cases).toEqual({ "the-case": 1 });
+    });
+    it.each([
+      { what: "another failure", verdicts: [wrong("GET /models")] },
+      { what: "another failure beside it", verdicts: [wrong("GET /lookup", "GET /models")] },
+      {
+        what: "another failure on the loaded page",
+        verdicts: [wrong("GET /lookup"), wrong("GET /models")],
+      },
+    ])("still reports $what", async ({ verdicts }) => {
+      seen.verdicts = verdicts;
+      const journey = await begin();
+      await expect(journey.take(favorite)).rejects.toBeInstanceOf(Found);
+    });
+  });
+
+  it("remembers where it met a known finding", async () => {
+    seen.verdicts = [stale];
+    const journey = await begin();
+    await journey.take(change);
+    expect(seen.tally.excused).toMatchObject([
+      { by: ["stale"], sequence: [change], discrepancies: [{ kind: "page-disagrees" }] },
+    ]);
   });
 
   describe("with a colleague", () => {

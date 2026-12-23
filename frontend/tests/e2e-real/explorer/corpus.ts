@@ -3,11 +3,11 @@ import { join } from "node:path";
 import { sha256 } from "../observer/api.ts";
 import { redact } from "../observer/redact.ts";
 import type { StartState } from "./colleague.ts";
-import { recentOf, type Finding } from "./journey.ts";
+import { recentOf, type Finding, type Recognise } from "./journey.ts";
 import { covering, type Known } from "./known.ts";
 import { artifact, trialOf, type Step } from "./offers.ts";
-import { TIMES, type Failure } from "./reduce.ts";
-import { failuresOf } from "./same.ts";
+import { countedFor, TIMES, type Failure } from "./reduce.ts";
+import { failureOf, failuresOf } from "./same.ts";
 import type { Attempt } from "./scenes.ts";
 
 const CORPUS = join(import.meta.dirname, "corpus");
@@ -72,12 +72,18 @@ const PRIORITY = {
 const TRANSPORT = /\bnet::ERR_|\bE(?:CONN\w+|PIPE|NOSPC|MFILE)\b|\bdid not answer\b/;
 const PRIVATE: [RegExp, string][] = [
   [
-    /(?:file:\/\/)?(?<![\w.-])\/(?:home|root|Users|tmp|var|opt|mnt|srv|private|data|etc|usr|media)(?![\w-])[^\s"',;)]*/g,
+    /(?:file:\/\/)?(?<![\w.-])\/(?:home|root|Users|tmp|var|opt|mnt|srv|private|data|etc|usr|media|workspace|app|run)(?![\w-])[^\s"',;)]*/g,
     "[path]",
   ],
+  [/(?<![\w/.~-])~[\w.-]*\/[^\s"',;)]*/g, "[path]"],
   [/\b[A-Za-z]:[\\/]+[^\s"',;)]*/g, "[path]"],
   [/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g, "[email]"],
   [/\b(?:localhost|(?:\d{1,3}\.){3}\d{1,3})(?::\d+)?\b|\[[\da-f]*:[\da-f:]*\](?::\d+)?/g, "[host]"],
+  [
+    /(?<![\w.-])[\w-]+(?:\.[\w-]+)*\.(?:local|lan|home|internal|intranet|localdomain)(?![\w-]|\.\w)(?::\d+)?/gi,
+    "[host]",
+  ],
+  [/(?<=:\/\/(?:\[hidden\]@)?)[\w-]+(?![\w.-])(?::\d+)?/g, "[host]"],
 ];
 
 const publishable = (text: string) =>
@@ -169,37 +175,72 @@ export function knownBesides(
   );
 }
 
-export type Judgement = { verdict: "as expected" | "wrong" | "no verdict"; detail: string };
+/**
+ * Recognise the open cases of a corpus among what was found, by the rule of `same.ts`.
+ *
+ * Only the failure that a case was kept for tells it. The others that it was kept with are its
+ * consequences, and are recognised beside that failure and never alone.
+ */
+export function recogniserOf(cases: Case[]): Recognise {
+  const open = cases
+    .filter(({ status }) => status === "open")
+    .map(({ id, failure, discrepancies, minimal }) => ({
+      id,
+      failure,
+      failures: new Set(failuresOf(discrepancies, minimal).map(publishable)).add(failure),
+    }));
+  return (findings, steps) => {
+    const failures = publishableFindings(findings).map((one) => publishable(failureOf(one, steps)));
+    const met = open.filter(({ failure }) => failures.includes(failure));
+    return failures.map(
+      (failure) =>
+        (met.find((one) => one.failure === failure) ?? met.find((one) => one.failures.has(failure)))
+          ?.id,
+    );
+  };
+}
+
+/** `repeated` says why an attempt had no verdict and was made again. */
+export type Judgement = {
+  verdict: "as expected" | "wrong" | "no verdict";
+  detail: string;
+  repeated: string[];
+};
 
 /**
  * Whether a case still behaves as its status says. An open case is only said to be gone if it
- * did not fail in as many attempts as were needed to confirm it.
+ * did not fail in as many attempts as were needed to confirm it. A failure before the first
+ * step says nothing about a case that has steps, so that attempt is made again.
  */
 export async function judgeCase(
   { status, failure, minimal, discrepancies }: Case,
   play: () => Promise<Attempt>,
 ): Promise<Judgement> {
+  const repeated: string[] = [];
+  const say = (verdict: Judgement["verdict"], detail: string) => ({ verdict, detail, repeated });
   const isOpen = status === "open";
   const kept = isOpen ? failuresOf(discrepancies, minimal) : [failure];
   for (let time = 1; time <= (isOpen ? TIMES : 1); time += 1) {
-    const first = await play();
-    const attempt = first.end === "inconclusive" ? await play() : first;
-    if (attempt.end === "inconclusive") return { verdict: "no verdict", detail: attempt.reason };
+    let attempt = countedFor(minimal, await play());
+    if (attempt.end === "inconclusive") {
+      repeated.push(attempt.reason);
+      attempt = countedFor(minimal, await play());
+    }
+    if (attempt.end === "inconclusive") return say("no verdict", attempt.reason);
     if (attempt.end === "agrees") {
       const { length } = attempt.taken;
       if (length === minimal.length) continue;
-      return { verdict: "no verdict", detail: `only ${length} of its steps are possible` };
+      return say("no verdict", `only ${length} of its steps are possible`);
     }
     const failures = failuresOf(attempt.discrepancies, attempt.taken);
     if (!failures.includes(failure))
-      return { verdict: "wrong", detail: `it fails for another reason: ${failures.join("; ")}` };
+      return say("wrong", `it fails for another reason: ${failures.join("; ")}`);
     const others = failures.filter((one) => !kept.includes(one));
     const again = `${isOpen ? "it still fails" : "it is back"}${time > 1 ? `, but not in each of ${time} attempts` : ""}`;
-    if (others.length)
-      return { verdict: "wrong", detail: `${again}, and also shows: ${others.join("; ")}` };
-    return { verdict: isOpen ? "as expected" : "wrong", detail: again };
+    if (others.length) return say("wrong", `${again}, and also shows: ${others.join("; ")}`);
+    return say(isOpen ? "as expected" : "wrong", again);
   }
   return isOpen
-    ? { verdict: "wrong", detail: `it did not fail in ${TIMES} attempts, so mark it as fixed` }
-    : { verdict: "as expected", detail: "it did not fail" };
+    ? say("wrong", `it did not fail in ${TIMES} attempts, so mark it as fixed`)
+    : say("as expected", "it did not fail");
 }

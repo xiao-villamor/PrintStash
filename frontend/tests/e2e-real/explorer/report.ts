@@ -1,13 +1,27 @@
 import { STARTS, type StartState } from "./colleague.ts";
 import type { Finding, Tally } from "./journey.ts";
+import type { Attempt } from "./scenes.ts";
 import { LOOKS, TRIALS, WEIGHTS, type Step } from "./offers.ts";
 
-/** A journey that ended in something new, and when it did. */
+/**
+ * A journey that ended in something new, and when it did. It has no steps if that was met while
+ * its start was prepared. `besides` says what else went wrong at its end.
+ */
 export type Discovery = {
   sequence: Step[];
   startState: StartState;
   discrepancies: Finding[];
+  besides: string[];
   ms: number;
+};
+
+/** The first attempt at a journey that had no verdict and was played again, and how that ended. */
+export type Repeat = {
+  journey: number;
+  startState: StartState;
+  sequence: Step[];
+  reason: string;
+  ended: Attempt["end"];
 };
 
 /** What is needed to do a journey again, and what it ended in if that was stored. */
@@ -19,12 +33,15 @@ export type Replay = {
 };
 
 /**
- * What a run did. `inconclusive` says why each journey without a verdict ended, and `stopped`
- * whether somebody ended the run.
+ * What a run did. `inconclusive` says why each journey without a verdict ended, `repeated` holds
+ * the journeys that had none at first, `stopped` says whether somebody ended the run and
+ * `unclosed` what it could not end or remove.
  */
 export type Run = {
   discoveries: Discovery[];
   inconclusive: string[];
+  repeated: Repeat[];
+  unclosed: string[];
   journeys: number;
   ms: number;
   tally: Tally;
@@ -39,21 +56,48 @@ export const EXIT = { "nothing found": 0, discrepancy: 1, inconclusive: 2 } sati
   number
 >;
 
-function verdictOf({ discoveries, inconclusive, tally, stopped }: Run): Verdict {
+function verdictOf({ discoveries, inconclusive, unclosed, tally, stopped }: Run): Verdict {
   if (discoveries.length) return "discrepancy";
-  return stopped || inconclusive.length || !tally.judgedPage ? "inconclusive" : "nothing found";
+  const isSure = !stopped && !inconclusive.length && !unclosed.length && tally.judgedPage;
+  return isSure ? "nothing found" : "inconclusive";
 }
 
-function messageOf({ inconclusive, journeys, tally, stopped }: Run, verdict: Verdict): string {
+const shortestOf = ({ discoveries }: Run): Discovery | undefined =>
+  discoveries.toSorted((a, b) => a.sequence.length - b.sequence.length)[0];
+
+const times = (count: number) => (count === 1 ? "once" : `${count} times`);
+
+function remarksOf({ journeys, repeated, unclosed, tally }: Run): string[] {
+  const met = [
+    ...Object.entries(tally.known).map(([id, count]) => `the known finding ${id} ${times(count)}`),
+    ...Object.entries(tally.cases).map(([id, count]) => `the open case ${id} ${times(count)}`),
+  ];
+  return [
+    ...(met.length ? [`met ${met.join(", ")}`] : []),
+    ...(repeated.length
+      ? [
+          `${repeated.length} of ${journeys} journeys gave no verdict at first and were played again`,
+        ]
+      : []),
+    ...(unclosed.length ? [`not everything could be ended: ${unclosed.join(", ")}`] : []),
+  ];
+}
+
+function claimOf(run: Run, verdict: Verdict): string {
+  const { inconclusive, journeys, tally, stopped } = run;
   const { length: silent } = inconclusive;
-  if (verdict === "discrepancy") return `found after ${tally.actions} actions`;
+  if (verdict === "discrepancy") {
+    const found = shortestOf(run);
+    const isEarly = found && !found.sequence.length;
+    return `found after ${tally.actions} actions${isEarly ? `, while the start ${found.startState} was prepared` : ""}`;
+  }
   if (verdict === "nothing found") return `nothing found in ${tally.actions} actions`;
   const why = [
     ...(stopped ? ["the run was stopped"] : []),
     ...(silent ? [`${silent} of ${journeys} journeys gave none`] : []),
     ...(tally.judgedPage ? [] : ["no page was judged"]),
   ];
-  return `no verdict after ${tally.actions} actions: ${why.join(", ")}`;
+  return `no verdict after ${tally.actions} actions${why.length ? `: ${why.join(", ")}` : ""}`;
 }
 
 const median = (values: number[]) =>
@@ -63,14 +107,15 @@ const median = (values: number[]) =>
  * What a run is allowed to claim.
  *
  * Finding nothing is said with the number of actions. It is no verdict at all when somebody
- * stopped the run, when no check judged a page or when any journey ended without a verdict. The
- * shortest discovery is reported, with the time to the first.
+ * stopped the run, when no check judged a page, when something could not be ended or when any
+ * journey ended without a verdict. The shortest discovery is reported, with the time to the
+ * first. What was written down already and which journeys were played again is always said.
  */
 export function summarize(run: Run) {
-  const { discoveries, inconclusive, journeys, ms, tally } = run;
+  const { discoveries, inconclusive, repeated, unclosed, journeys, ms, tally } = run;
   const verdict = verdictOf(run);
   const [first] = discoveries;
-  const [shortest] = discoveries.toSorted((a, b) => a.sequence.length - b.sequence.length);
+  const shortest = shortestOf(run);
   const discrepancies = shortest?.discrepancies ?? [];
   const perMinute = (amount: number) => (ms ? Math.round((amount / ms) * 600_000) / 10 : 0);
   const looks = Object.entries(tally.acts)
@@ -80,12 +125,13 @@ export function summarize(run: Run) {
   const trials = Object.keys(tally.trials).length;
   return {
     verdict,
-    message: messageOf(run, verdict),
+    message: [claimOf(run, verdict), ...remarksOf(run)].join("; "),
     startState: shortest?.startState ?? null,
     sequence: shortest?.sequence ?? [],
     expected: discrepancies.map(({ subject, expected }) => `${subject}: ${expected}`),
     observed: discrepancies.map(({ kind, found }) => `${kind}: ${found}`),
     discrepancies,
+    besides: shortest?.besides ?? [],
     msToDiscrepancy: first?.ms ?? null,
     firstLength: first?.sequence.length ?? null,
     ms: Math.round(ms),
@@ -94,7 +140,11 @@ export function summarize(run: Run) {
     journeysPerMinute: perMinute(journeys),
     actionsPerMinute: perMinute(tally.actions),
     inconclusive,
+    repeated,
+    unclosed,
     known: tally.known,
+    cases: tally.cases,
+    excused: tally.excused,
     checks: {
       judgedPage: tally.judgedPage,
       judgedNoPage: tally.judgedNoPage,

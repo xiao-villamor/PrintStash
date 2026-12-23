@@ -71,7 +71,11 @@ for (const { what, start, steps } of SEQUENCES)
       const scene = await machine.prepare(home, start, { used: false, signal });
       const player = await machine.launch();
       try {
-        const journey = await player.begin(scene, { known: knownFindings(), tally });
+        const journey = await player.begin(scene, {
+          known: knownFindings(),
+          recognise: () => [],
+          tally,
+        });
         for (const step of steps) await journey.take(step);
         await journey.end();
       } finally {

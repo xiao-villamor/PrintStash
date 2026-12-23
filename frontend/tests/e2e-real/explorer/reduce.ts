@@ -16,6 +16,16 @@ export type Play = (sequence: Step[], where: "reset" | "new") => Promise<Attempt
 export const TIMES = 3;
 
 /**
+ * An attempt at a journey, as far as it says something about its steps. A failure that came before
+ * the first one, while the start was prepared, does not.
+ */
+export function countedFor(sequence: Step[], attempt: Attempt): Attempt {
+  if (attempt.end !== "found" || attempt.taken.length || !sequence.length) return attempt;
+  const met = attempt.discrepancies.map(({ kind, subject }) => `${kind}: ${subject}`).join("; ");
+  return { end: "inconclusive", taken: [], reason: `it failed before the first step: ${met}` };
+}
+
+/**
  * `finished` is false when the time ran out with something left to try. `others` are the failures
  * of another kind that were met, which may also be why the original did not reach its own.
  */
@@ -43,7 +53,8 @@ const keyOf = (sequence: Step[]) => JSON.stringify(sequence);
  * steps, until a whole round finds nothing. The last step always stays, because the product was
  * right after the one before it. The result is repeated in new installations, and counts only if
  * each time the same steps end in the same failure. If they do not, the search goes on from the
- * longer journey before it. A failure of another kind is never accepted, and is returned apart.
+ * longer journey before it. A journey without steps fails while its start is prepared, so it is
+ * only repeated. A failure of another kind is never accepted, and is returned apart.
  *
  * `msLeft` limits the search. A journey is only tried if there is time to repeat it as well. If
  * nothing shorter was found by then, repeating the original in new installations takes longer
@@ -72,8 +83,10 @@ export async function reduce(
   const attempt = async (sequence: Step[], where: "reset" | "new"): Promise<Attempt> => {
     const once = async () => {
       const before = msLeft();
-      const result = await play(sequence, where);
+      const met = await play(sequence, where);
+      const result = countedFor(sequence, met);
       attempts += 1;
+      if (met !== result && met.end === "found") meet(met.taken, met.discrepancies);
       if (result.end === "inconclusive") inconclusive.push(result.reason);
       else pace = Math.max(pace, (before - msLeft()) / (result.taken.length + STEPS_TO_SIGN_IN));
       return result;

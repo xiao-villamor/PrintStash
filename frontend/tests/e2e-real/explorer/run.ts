@@ -1,16 +1,29 @@
+import { join } from "node:path";
+import { thenClose } from "./closing.ts";
 import type { StartState } from "./colleague.ts";
+import { recogniserOf, type Case } from "./corpus.ts";
 import type { Generator, Host } from "./generator.ts";
 import { createGuide } from "./guide.ts";
 import { Found, newTally } from "./journey.ts";
 import { knownFindings } from "./known.ts";
+import { claimPlace, releasePlace } from "./leftovers.ts";
 import { pick, WEIGHTS } from "./offers.ts";
-import type { Discovery, Run } from "./report.ts";
-import { played, scenesIn, type Attempt, type Machine, type Order, type Player } from "./scenes.ts";
+import type { Discovery, Repeat, Run } from "./report.ts";
+import {
+  played,
+  scenesIn,
+  type Attempt,
+  type Begun,
+  type Machine,
+  type Order,
+  type Player,
+} from "./scenes.ts";
 
 /**
  * What to explore and for how long. The journeys begin from the `starts` in turn and `most` is
  * how many of them there may be. Each of the `homes` is a directory for an installation: with
- * two, one is made ready while the user works in the other.
+ * two, one is made ready while the user works in the other. The run goes on after a failure of
+ * the `cases` that are open.
  */
 export type Plan = Order & {
   generator: Generator;
@@ -19,6 +32,7 @@ export type Plan = Order & {
   most: number;
   length: number;
   tools: string;
+  cases: Case[];
   say: (line: string) => void;
 };
 
@@ -29,17 +43,20 @@ type Play = Parameters<Host["journey"]>[0];
  * it found something.
  *
  * A journey without a verdict is played once more, because a busy machine explains one and
- * rarely two in a row. Nothing is left running, whatever fails.
+ * rarely two in a row. The run keeps why. Nothing is left running, whatever fails, and what
+ * could not be ended is told beside what was found.
  */
 export async function explore<Scene>(
   plan: Plan,
   machine: Machine<Scene>,
 ): Promise<Run & { browser: string }> {
   const { generator, seed, budget, most, length, tools, starts, signal, say } = plan;
+  const recognise = recogniserOf(plan.cases);
   const known = knownFindings();
   const tally = newTally();
   const guide = createGuide();
   const inconclusive: string[] = [];
+  const repeated: Repeat[] = [];
   const discoveries: Discovery[] = [];
   const scenes = scenesIn(plan, machine);
   let player: Player<Scene> | null = null;
@@ -48,15 +65,15 @@ export async function explore<Scene>(
   const msLeft = () => budget - (performance.now() - begun);
   const goesOn = () => !signal.aborted && msLeft() > 0;
 
-  const attempt = async (play: Play, nextScene: () => Promise<Scene>) => {
+  const attempt = async (play: Play, nextScene: () => Promise<Begun<Scene>>) => {
     signal.throwIfAborted();
     let start = starts[0];
     const result = await played(
       async () => {
-        const scene = await nextScene();
+        const next = await nextScene();
+        ({ start } = next);
         if (!player?.isAlive()) player = await machine.launch();
-        const journey = await player.begin(scene, { known, tally });
-        ({ start } = journey);
+        const journey = await player.begin(next.scene, { known, recognise, tally });
         guide.begin();
         return journey;
       },
@@ -84,13 +101,15 @@ export async function explore<Scene>(
           for (const step of taken) await take(step);
         };
         result = await attempt(repeat, () => scenes.again(start));
+        const { end: ended } = result;
+        repeated.push({ journey: journeys + 1, startState: start, sequence: taken, reason, ended });
       }
       if (result.end === "inconclusive") inconclusive.push(result.reason);
       if (result.end !== "found") return;
-      const { taken: sequence, start: startState, discrepancies } = result;
+      const { taken: sequence, start: startState, discrepancies, besides } = result;
       const ms = Math.round(performance.now() - begun);
-      discoveries.push({ sequence, startState, discrepancies, ms });
-      throw new Found(discrepancies);
+      discoveries.push({ sequence, startState, discrepancies, besides, ms });
+      throw new Found(discrepancies, besides);
     } finally {
       journeys += 1;
       const seconds = Math.round((performance.now() - begun) / 1000);
@@ -100,7 +119,7 @@ export async function explore<Scene>(
     }
   };
 
-  try {
+  const work = async () => {
     await scenes.first();
     player = await machine.launch();
     const { version } = player;
@@ -112,9 +131,23 @@ export async function explore<Scene>(
     });
     const ms = performance.now() - begun;
     const stopped = signal.aborted;
-    return { discoveries, inconclusive, journeys, ms, tally, stopped, browser: version };
-  } finally {
-    await player?.close();
-    await scenes.close();
-  }
+    const did = { discoveries, inconclusive, repeated, journeys, ms, tally, stopped };
+    return { ...did, browser: version };
+  };
+  const { result, unclosed } = await thenClose(work, [
+    async () => player?.close(),
+    () => scenes.close(),
+  ]);
+  return { ...result, unclosed };
+}
+
+/** Explore with the installations in a directory of their own in `out`, which is then removed. */
+export async function exploreIn<Scene>(out: string, plan: Plan, machine: Machine<Scene>) {
+  const place = claimPlace(out);
+  const homes = plan.homes.map((name) => join(place, name));
+  const { result, unclosed } = await thenClose(
+    () => explore({ ...plan, homes }, machine),
+    [async () => releasePlace(place)],
+  );
+  return { ...result, unclosed: [...result.unclosed, ...unclosed] };
 }

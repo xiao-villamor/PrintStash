@@ -1,5 +1,6 @@
 import type { Browser } from "@playwright/test";
 import { isDeepStrictEqual } from "node:util";
+import { failuresAmong } from "./closing.ts";
 import type { Installation } from "../harness/installation.ts";
 import { observeTabs } from "../observer/installation-views.ts";
 import type { Discrepancy, Stored } from "../observer/judge.ts";
@@ -25,14 +26,22 @@ import { signInUser, type User } from "./user.ts";
 /** What the observer reports, or a step that the page did not let its user do. */
 export type Finding = Omit<Discrepancy, "kind"> & { kind: Discrepancy["kind"] | "step-impossible" };
 
-/** The journey met something it cannot explain with a known finding. */
+/**
+ * The journey met something that is not written down. `besides` says what else went wrong in the
+ * same step, such as a page that could not be loaded again after it.
+ */
 export class Found extends Error {
   readonly discrepancies: Finding[];
-  constructor(discrepancies: Finding[]) {
+  readonly besides: string[];
+  constructor(discrepancies: Finding[], besides: string[] = []) {
     super(discrepancies.map(({ kind, subject }) => `${kind}: ${subject}`).join("; "));
     this.discrepancies = discrepancies;
+    this.besides = besides;
   }
 }
+
+/** The journey met an open case that a loaded page does not get rid of, so it ends there. */
+export class Recognised extends Error {}
 
 /** The journey cannot go on, for a reason that says nothing about the product. */
 export class Inconclusive extends Error {}
@@ -40,7 +49,16 @@ export class Inconclusive extends Error {}
 /** The sequence asks for a step that its user could not do, so playing it again is no use. */
 export class NotOffered extends Inconclusive {}
 
-/** What journeys count, for a report that claims no more than was looked at. */
+/** Something that is written down already, met at the end of `sequence`. `by` says where. */
+export type Excused = { by: string[]; sequence: Step[]; discrepancies: Finding[] };
+
+/** For each of some findings, the open case of the corpus that holds it. */
+export type Recognise = (findings: Finding[], steps: Step[]) => (string | undefined)[];
+
+/**
+ * What journeys count, for a report that claims no more than was looked at. `known` and `cases`
+ * say how often each known finding and each open case was met, and `excused` where.
+ */
 export type Tally = {
   actions: number;
   acts: Record<string, number>;
@@ -48,6 +66,8 @@ export type Tally = {
   states: Set<string>;
   looked: Set<string>;
   known: Record<string, number>;
+  cases: Record<string, number>;
+  excused: Excused[];
   judgedPage: number;
   judgedNoPage: number;
   checkMs: number[];
@@ -60,6 +80,8 @@ export const newTally = (): Tally => ({
   states: new Set(),
   looked: new Set(),
   known: {},
+  cases: {},
+  excused: [],
   judgedPage: 0,
   judgedNoPage: 0,
   checkMs: [],
@@ -104,7 +126,8 @@ export type Cast = {
   colleague: Pick<Colleague, "act">;
 };
 
-type Notes = { known: Known[]; tally: Tally };
+/** What a journey goes on after, and where it counts what it did. */
+export type Notes = { known: Known[]; recognise: Recognise; tally: Tally };
 
 /**
  * One user in one new installation, watched by the observer.
@@ -115,11 +138,14 @@ type Notes = { known: Known[]; tally: Tally };
  * else, but then it must tell the user. Such a change takes effect in full or not at all. A
  * step that was impossible beside a known finding is tried once more on the page loaded again.
  * After a look, a page is loaded again only for the first look of its kind in the run.
+ *
+ * The journey also goes on after an open case of the corpus. If it is still there once the page
+ * is loaded again, the journey ends with `Recognised`.
  */
 export async function follow(
   { user, observer, colleague }: Cast,
   start: StartState,
-  { known, tally }: Notes,
+  { known, recognise, tally }: Notes,
 ) {
   const steps: Step[] = [];
   let recent: Step[] = [];
@@ -180,7 +206,26 @@ export async function follow(
     recent = [];
   };
 
-  const judge = async (special: Special = {}): Promise<"agrees" | "excused"> => {
+  type Source = { among: "known" | "cases"; id: string };
+
+  const sourcesOf = (findings: Finding[], covered: (Known | undefined)[] = []): Source[] | null => {
+    const cases = recognise(findings, steps);
+    const sources = findings.flatMap((_one, at): Source[] => {
+      const cause = covered[at];
+      if (cause) return [{ among: "known", id: cause.id }];
+      const id = cases[at];
+      return id === undefined ? [] : [{ among: "cases", id }];
+    });
+    return sources.length === findings.length ? sources : null;
+  };
+
+  const excuse = (sources: Source[], discrepancies: Finding[]) => {
+    const by = new Map(sources.map(({ among, id }) => [id, tally[among]]));
+    for (const [id, times] of by) times[id] = (times[id] ?? 0) + 1;
+    tally.excused.push({ by: [...by.keys()], sequence: [...steps], discrepancies });
+  };
+
+  const judge = async (special: Special = {}, isAgain = false): Promise<"agrees" | "excused"> => {
     const patience = user.isBehind() ? { patienceMs: PATIENCE_BEHIND_MS } : {};
     const verdict = await observer.check({ ...patience, ...special });
     if (verdict.verdict === "inconclusive")
@@ -193,11 +238,14 @@ export async function follow(
       return "agrees";
     }
     tally.judgedPage += 1;
-    const causes = verdict.discrepancies.map((one) => covering(known, one, recent));
-    if (causes.includes(undefined)) throw new Found(verdict.discrepancies);
-    for (const cause of causes) if (cause) tally.known[cause.id] = (tally.known[cause.id] ?? 0) + 1;
+    const { discrepancies } = verdict;
+    const covered = discrepancies.map((one) => covering(known, one, recent));
+    const sources = sourcesOf(discrepancies, covered);
+    if (!sources) throw new Found(discrepancies);
+    if (isAgain) throw new Recognised("an open case is still there on the page loaded again");
+    excuse(sources, discrepancies);
     await refresh();
-    await judge();
+    await judge({}, true);
     return "excused";
   };
 
@@ -212,7 +260,9 @@ export async function follow(
     return { reload };
   };
 
-  const attempt = async (step: Step): Promise<{ blocked: string | null; excused: boolean }> => {
+  type Attempted = { blocked: string | null; excused: boolean; besides: string[] };
+
+  const attempt = async (step: Step): Promise<Attempted> => {
     recent.push(step);
     let end: (() => Promise<void>) | null = null;
     let blocked: string | null = null;
@@ -222,20 +272,38 @@ export async function follow(
       if (!(error instanceof Error)) throw error;
       blocked = error.message.replaceAll(/\s+/g, " ").slice(0, 400);
     }
+    let excused = false;
+    let failure: Error | null = null;
     try {
-      return { blocked, excused: (await judge(specialOf(step))) === "excused" };
-    } finally {
-      await end?.();
-      if (step.trouble === "overtaken") await refresh();
+      excused = (await judge(specialOf(step))) === "excused";
+    } catch (error) {
+      if (!(error instanceof Error)) throw error;
+      failure = error;
     }
+    const besides = await failuresAmong([
+      async () => end?.(),
+      async () => (step.trouble === "overtaken" ? refresh() : undefined),
+    ]);
+    if (failure instanceof Found)
+      throw new Found(failure.discrepancies, [...(blocked ? [blocked] : []), ...besides]);
+    if (failure) throw failure;
+    if (besides.length && (blocked === null || excused)) throw new Error(besides.join("; "));
+    return { blocked, excused, besides };
   };
 
-  const impossible = (step: Step, found: string) => {
+  const impossible = (step: Step, found: string, besides: string[]) => {
     const { pathname, search } = new URL(user.address());
     const subject = `${step.act} at ${pathname}${search}`;
-    return new Found([
-      { kind: "step-impossible", subject, expected: "the step can be done", found },
-    ]);
+    const finding: Finding = {
+      kind: "step-impossible",
+      subject,
+      expected: "the step can be done",
+      found,
+    };
+    const sources = sourcesOf([finding]);
+    if (!sources) return new Found([finding], besides);
+    excuse(sources, [finding]);
+    return new Recognised("a step is impossible because of an open case");
   };
 
   const deleted = deletedIn(start);
@@ -262,11 +330,11 @@ export async function follow(
       tally.acts[step.act] = (tally.acts[step.act] ?? 0) + 1;
       const trial = `${start}: ${trialOf(step)}`;
       tally.trials[trial] = (tally.trials[trial] ?? 0) + 1;
-      let { blocked, excused } = await attempt(step);
-      if (blocked !== null && excused) ({ blocked, excused } = await attempt(step));
+      let { blocked, excused, besides } = await attempt(step);
+      if (blocked !== null && excused) ({ blocked, excused, besides } = await attempt(step));
       if (blocked !== null && excused)
         throw new Inconclusive(`a known finding was in the way twice: ${blocked}`);
-      if (blocked !== null) throw impossible(step, blocked);
+      if (blocked !== null) throw impossible(step, blocked, besides);
       situation = await survey();
       tally.states.add(stateOf(situation));
     },

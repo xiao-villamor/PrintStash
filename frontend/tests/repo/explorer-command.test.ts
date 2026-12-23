@@ -1,10 +1,12 @@
 /** A command that is not understood must say so, and never leave the answer of another run. */
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { EventEmitter } from "node:events";
+import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { STARTS } from "../e2e-real/explorer/colleague";
-import { readCommand, Usage } from "../e2e-real/explorer/command";
+import { readCommand, untilAsked, Usage } from "../e2e-real/explorer/command";
+import { corpus } from "../e2e-real/explorer/corpus";
 import type { Step } from "../e2e-real/explorer/offers";
 import type { Replay } from "../e2e-real/explorer/report";
 
@@ -32,6 +34,16 @@ describe("the explorer's command", () => {
     expect(new Set(plan.starts)).toEqual(new Set(STARTS));
     expect(plan.homes.length).toBe(2);
     expect({ name, replayed }).toEqual({ name: "seeded", replayed: null });
+  });
+  it("goes on after the cases of the corpus only when it explores", async () => {
+    const file = stored("stored.json", { seed: 7, startState: "empty", sequence: [] });
+    expect((await explored()).plan.cases).toEqual(corpus());
+    expect((await explored("--replay", file)).plan.cases).toEqual([]);
+  });
+  it("leaves no directory for a command that it only read", async () => {
+    await explored();
+    await expect(read("--generator", "fast-check")).rejects.toThrow("fast-check.ts");
+    expect(readdirSync(out)).toEqual([]);
   });
   it("plays a stored sequence once from its own start", async () => {
     const sequence: Step[] = [{ act: "reload" }];
@@ -98,5 +110,23 @@ describe("the explorer's command", () => {
     const earlier = stored("result.json", {});
     await expect(read("--generator", "fast-check")).rejects.toThrow("fast-check.ts");
     expect(existsSync(earlier)).toBe(false);
+  });
+});
+
+describe("a run that is asked to end", () => {
+  it.each(["SIGINT", "SIGTERM", "SIGHUP"])("ends by %s", (name) => {
+    const computer = new EventEmitter();
+    const signal = untilAsked(computer);
+    expect(signal.aborted).toBe(false);
+    computer.emit(name);
+    expect(signal.reason).toMatchObject({ message: `Cancelled by ${name}` });
+  });
+  it("is not killed by another signal while it cleans up", () => {
+    const computer = new EventEmitter();
+    const signal = untilAsked(computer);
+    computer.emit("SIGHUP");
+    expect(computer.emit("SIGHUP")).toBe(true);
+    expect(computer.emit("SIGINT")).toBe(true);
+    expect(signal.reason).toMatchObject({ message: "Cancelled by SIGHUP" });
   });
 });

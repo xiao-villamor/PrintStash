@@ -1,11 +1,11 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { parseSeed } from "../../../scripts/library-journey.ts";
 import { STARTS, type StartState } from "./colleague.ts";
 import { failureIn } from "./confirm.ts";
-import type { Origin } from "./corpus.ts";
+import { corpus, type Origin } from "./corpus.ts";
 import type { Generator } from "./generator.ts";
 import type { Failure } from "./reduce.ts";
 import { replayOf } from "./replay.ts";
@@ -46,13 +46,32 @@ async function generatorOf(name: string, tools: string): Promise<Generator> {
   return (await import(pathToFileURL(join(tools, `${name}.ts`)).href)).generator;
 }
 
-/** What to do, with everything that was read from files. `file` is where the result goes. */
+const ENDING = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
+
+/**
+ * Tell a run to end by the first of the signals that ask for it, such as a terminal that is
+ * closed. Another one does not cut short what the run does to leave nothing behind.
+ */
+export function untilAsked(
+  from: { on(name: NodeJS.Signals, heard: () => void): void } = process,
+): AbortSignal {
+  const cancelled = new AbortController();
+  for (const name of ENDING)
+    from.on(name, () => cancelled.abort(new Error(`Cancelled by ${name}`)));
+  return cancelled.signal;
+}
+
+/**
+ * What to do, with everything that was read from files. `file` is where the result goes. The
+ * homes of the plan are only names, for directories somewhere in `out`.
+ */
 export type Command =
   | {
       do: "explore";
       plan: Omit<Plan, "signal" | "say">;
       name: string;
       file: string;
+      out: string;
       replayed: Replay | null;
     }
   | { do: "reduce"; found: Origin & Failure; budget: number; out: string }
@@ -98,7 +117,6 @@ export async function readCommand(args: string[], tools: string): Promise<Comman
   const starts = wanted === "all" ? ROUND : STARTS.filter((one) => one === wanted);
   if (!starts.length) throw new Usage();
   const most = count(values.journeys, replayed ? 1 : Infinity);
-  const place = mkdtempSync(join(out, "installation-"));
   const plan = {
     generator: replayed ? replayOf(replayed) : await generatorOf(values.generator, tools),
     seed: replayed?.seed ?? parseSeed(values.seed),
@@ -106,9 +124,10 @@ export async function readCommand(args: string[], tools: string): Promise<Comman
     most,
     length: count(values.length, 8),
     starts,
-    homes: (most === 1 ? ["one"] : ["one", "two"]).map((name) => join(place, name)),
+    homes: most === 1 ? ["one"] : ["one", "two"],
     tools,
+    cases: replayed ? [] : corpus(),
   };
   const name = replayed ? "replay" : values.generator;
-  return { do: "explore", plan, name, file, replayed };
+  return { do: "explore", plan, name, file, out, replayed };
 }

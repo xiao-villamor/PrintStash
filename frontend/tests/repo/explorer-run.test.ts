@@ -2,17 +2,26 @@
  * A run says what it found and leaves nothing behind. It must not read as proof when somebody
  * stopped it, and a journey without a verdict must not pass for a good one.
  */
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { StartState } from "../e2e-real/explorer/colleague";
-import { Found, Inconclusive, NotOffered, type Finding } from "../e2e-real/explorer/journey";
+import type { Case } from "../e2e-real/explorer/corpus";
+import {
+  Found,
+  Inconclusive,
+  NotOffered,
+  Recognised,
+  type Excused,
+  type Finding,
+  type Notes,
+} from "../e2e-real/explorer/journey";
 import type { Step } from "../e2e-real/explorer/offers";
 import { openPlayer } from "../e2e-real/explorer/player";
-import { endOf, replayOf, type Ended } from "../e2e-real/explorer/replay";
-import { summarize, type Replay } from "../e2e-real/explorer/report";
-import { explore, type Plan } from "../e2e-real/explorer/run";
+import { endOf, replayed, replayOf, type Ended } from "../e2e-real/explorer/replay";
+import { EXIT, summarize, type Replay } from "../e2e-real/explorer/report";
+import { explore, exploreIn, type Plan } from "../e2e-real/explorer/run";
 import type { Machine } from "../e2e-real/explorer/scenes";
 import { generator as seeded } from "../e2e-real/explorer/seeded";
 
@@ -24,6 +33,9 @@ function computer() {
   const played: (Scene & { steps: Step[] })[] = [];
   const does = {
     launch: async (): Promise<void> => undefined,
+    close: async (): Promise<void> => undefined,
+    clean: async (_home: string): Promise<void> => undefined,
+    begin: async (_journey: number, _notes: Notes): Promise<void> => undefined,
     take: async (_step: Step, _journey: number): Promise<void> => undefined,
   };
   const machine: Machine<Scene> = {
@@ -32,18 +44,26 @@ function computer() {
       running.add(home);
       return { home, start };
     },
-    clean: async (home) => void running.delete(home),
+    clean: async (home) => {
+      await does.clean(home);
+      running.delete(home);
+    },
     launch: async () => {
       await does.launch();
       running.add("browser");
       return {
         version: "1",
         isAlive: () => true,
-        close: async () => void running.delete("browser"),
-        begin: async ({ home, start }, { tally }) => {
+        close: async () => {
+          await does.close();
+          running.delete("browser");
+        },
+        begin: async ({ home, start }, notes) => {
+          const { tally } = notes;
           const steps: Step[] = [];
-          used.add(home);
           const journey = played.push({ home, start, steps });
+          await does.begin(journey, notes);
+          used.add(home);
           return {
             steps,
             start,
@@ -95,6 +115,7 @@ describe("a run", () => {
     starts: ["stocked", "empty"],
     homes: ["one", "two"],
     tools: "",
+    cases: [],
     signal: cancelled.signal,
     say: () => undefined,
     ...changes,
@@ -144,6 +165,101 @@ describe("a run", () => {
     ]);
   });
 
+  it("names the start in which something was found before the first step", async () => {
+    scene.does.begin = async (journey) => {
+      if (journey === 2) throw new Found([finding]);
+    };
+    const { discoveries } = await explore(plan(), scene.machine);
+    expect(discoveries).toMatchObject([{ sequence: [], startState: "empty" }]);
+  });
+  it("keeps what it found when the browser does not close", async () => {
+    scene.does.take = async () => {
+      throw new Found([finding], ["page.reload: Timeout"]);
+    };
+    scene.does.close = async () => {
+      throw new Error("The browser hangs");
+    };
+    const summary = summarize(await explore(plan(), scene.machine));
+    expect(summary).toMatchObject({
+      verdict: "discrepancy",
+      discrepancies: [finding],
+      besides: ["page.reload: Timeout"],
+      unclosed: ["The browser hangs"],
+    });
+    expect([...scene.running]).toEqual(["browser"]);
+  });
+  it("gives no verdict when it leaves something running", async () => {
+    scene.does.close = async () => {
+      throw new Error("The browser hangs");
+    };
+    const { verdict, message } = summarize(await explore(plan(), scene.machine));
+    expect(verdict).toBe("inconclusive");
+    expect(message).toContain("The browser hangs");
+  });
+
+  describe("with open cases", () => {
+    const open: Case = {
+      id: "missing-1",
+      status: "open",
+      class: "product",
+      priority: "high",
+      note: "",
+      failure: "missing | Model: nothing that was changed | there → no",
+      commit: "",
+      changed: false,
+      seed: 1,
+      generator: { name: "seeded", version: "1" },
+      startState: "stocked",
+      sequence: [trash],
+      minimal: [trash],
+      discrepancies: [finding],
+    };
+    it("lets its journeys recognise them", async () => {
+      const recognised: (string | undefined)[][] = [];
+      scene.does.begin = async (_journey, { recognise }) =>
+        void recognised.push(recognise([finding, other], [trash]));
+      await explore(plan({ cases: [open], most: 1 }), scene.machine);
+      expect(recognised).toEqual([["missing-1", undefined]]);
+    });
+    it("goes on with the next journey after one that such a case ended", async () => {
+      scene.does.take = async (_step, journey) => {
+        if (journey === 1) throw new Recognised("missing-1");
+      };
+      const run = await explore(plan({ cases: [open] }), scene.machine);
+      expect(steps()).toEqual([1, 2, 2]);
+      expect(summarize(run).verdict).toBe("nothing found");
+    });
+  });
+
+  describe("in a directory for its results", () => {
+    let out = "";
+    beforeEach(() => {
+      out = mkdtempSync(join(tmpdir(), "run-"));
+      const { prepare } = scene.machine;
+      scene.machine.prepare = async (home, ...rest) => {
+        mkdirSync(home, { recursive: true });
+        return prepare(home, ...rest);
+      };
+      scene.does.clean = async (home) => rmSync(home, { recursive: true });
+    });
+    afterEach(() => rmSync(out, { recursive: true, force: true }));
+    it("leaves no directory of its installations", async () => {
+      await exploreIn(out, plan(), scene.machine);
+      expect(scene.played.length).toBe(3);
+      expect(readdirSync(out)).toEqual([]);
+    });
+    it("keeps the directory of one that could not be removed", async () => {
+      scene.does.clean = async (home) => {
+        if (basename(home) === "two") throw new Error("two still runs");
+        rmSync(home, { recursive: true });
+      };
+      const { unclosed } = await exploreIn(out, plan(), scene.machine);
+      expect(unclosed).toEqual(["two still runs"]);
+      const [place] = readdirSync(out);
+      expect(readdirSync(join(out, place))).toContain("two");
+    });
+  });
+
   describe("with a journey without a verdict", () => {
     const silent = (...journeys: number[]) => {
       scene.does.take = async (_step, journey) => {
@@ -158,6 +274,21 @@ describe("a run", () => {
         ["stocked", "one"],
       ]);
       expect(run).toMatchObject({ journeys: 1, inconclusive: [] });
+    });
+    it("keeps the first attempt when the second one agrees", async () => {
+      silent(1);
+      const summary = summarize(await explore(plan(), scene.machine));
+      expect(summary.repeated).toEqual([
+        {
+          journey: 1,
+          startState: "stocked",
+          sequence: [trash],
+          reason: "unsettled: 1 requests",
+          ended: "agrees",
+        },
+      ]);
+      expect(summary.verdict).toBe("nothing found");
+      expect(summary.message).toContain("1 of 3 journeys gave no verdict at first");
     });
     it("leaves the next installation ready while it does", async () => {
       silent(1);
@@ -188,15 +319,21 @@ describe("a run", () => {
       sequence: [{ act: "reload" }, trash],
       discrepancies: [finding],
     };
+    const answerOf = async (one: Replay) => {
+      const generator = replayOf(one);
+      const did = await explore(
+        plan({ generator, most: 1, starts: [one.startState], homes: ["one"] }),
+        scene.machine,
+      );
+      const { run, known } = replayed(one, did);
+      const summary = summarize(run);
+      return { ended: endOf(one, summary), known, summary, verdict: summary.verdict };
+    };
     const replay = async (found: Finding[], changes: Partial<Replay> = {}) => {
-      const one = { ...stored, ...changes };
       scene.does.take = async (step) => {
         if (step.act === "open-trash" && found.length) throw new Found(found);
       };
-      const generator = replayOf(one);
-      const run = await explore(plan({ generator, most: 1, homes: ["one"] }), scene.machine);
-      const summary = summarize(run);
-      return { ended: endOf(one, summary), verdict: summary.verdict };
+      return answerOf({ ...stored, ...changes });
     };
     it.each<{ why: string; found: Finding[]; changes: Partial<Replay>; ended: Ended }>([
       { why: "the same", found: [finding], changes: {}, ended: "found again" },
@@ -231,6 +368,64 @@ describe("a run", () => {
       expect(end.ended).toBe(ended);
       expect(end.verdict).toBe(found.length ? "discrepancy" : "nothing found");
     });
+    describe("that a known finding excuses", () => {
+      const excusing = (excused: Omit<Excused, "by">) => {
+        scene.does.begin = async (_journey, { tally }) =>
+          void tally.excused.push({ ...excused, by: ["stale"] });
+      };
+      const { sequence } = stored;
+      it("finds it again, by its name", async () => {
+        excusing({ sequence, discrepancies: [finding] });
+        const { ended, known, summary } = await answerOf(stored);
+        expect({ ended, known }).toEqual({ ended: "found again", known: ["stale"] });
+        expect(EXIT[summary.verdict]).toBe(1);
+        expect(summary).toMatchObject({ sequence, discrepancies: [finding] });
+      });
+      it.each<{ what: string; excused: Omit<Excused, "by"> }>([
+        { what: "another failure", excused: { sequence, discrepancies: [other] } },
+        {
+          what: "the same after other steps",
+          excused: { sequence: [trash], discrepancies: [finding] },
+        },
+      ])("does not take $what for it", async ({ excused }) => {
+        excusing(excused);
+        const { ended, known, verdict } = await answerOf(stored);
+        expect({ ended, known, verdict }).toEqual({
+          ended: "not found",
+          known: [],
+          verdict: "nothing found",
+        });
+      });
+      it("keeps what else was found", async () => {
+        excusing({ sequence, discrepancies: [finding] });
+        const { ended, summary } = await replay([other]);
+        expect(ended).toBe("found again");
+        expect(summary.discrepancies).toEqual([finding, other]);
+      });
+    });
+
+    describe("that was found while the start was prepared", () => {
+      const early: Replay = { ...stored, sequence: [] };
+      it("finds it again", async () => {
+        scene.does.begin = async () => {
+          throw new Found([finding]);
+        };
+        const { ended, summary } = await answerOf(early);
+        expect(ended).toBe("found again");
+        expect(summary.message).toContain("while the start empty was prepared");
+      });
+      it("gives no verdict when the start is right this time", async () => {
+        const { ended, verdict } = await answerOf(early);
+        expect({ ended, verdict }).toEqual({ ended: "no verdict", verdict: "inconclusive" });
+      });
+      it("tells another one from it", async () => {
+        scene.does.begin = async () => {
+          throw new Found([other]);
+        };
+        expect((await answerOf(early)).ended).toBe("another one was found");
+      });
+    });
+
     it("says nothing about a sequence whose steps are not possible any more", async () => {
       scene.does.take = async () => {
         throw new NotOffered("the user could not reload here");
@@ -318,6 +513,46 @@ describe("a player of given journeys", () => {
     await expect(player.play(once)).rejects.toThrow("SIGTERM");
     await player.close();
     expect(running()).toEqual([]);
+  });
+  it("leaves no directory once it is closed", async () => {
+    const player = await open("stocked");
+    await player.playNew(once);
+    await player.close();
+    expect(readdirSync(out)).toEqual([]);
+  });
+  it("leaves no directory when the browser does not start", async () => {
+    scene.does.launch = async () => {
+      throw new Error("No browser");
+    };
+    await expect(open(null)).rejects.toThrow("No browser");
+    expect(readdirSync(out)).toEqual([]);
+  });
+  describe("with an installation that it cannot remove", () => {
+    beforeEach(() => {
+      scene.does.clean = async (home) => {
+        if (basename(home) === "new-1") throw new Error("new-1 still runs");
+      };
+    });
+    it("gives what it found in it", async () => {
+      scene.does.take = async () => {
+        throw new Found([finding]);
+      };
+      const player = await open(null);
+      expect(await player.playNew(once)).toMatchObject({ end: "found", discrepancies: [finding] });
+    });
+    it("tries once more when it is closed", async () => {
+      const player = await open(null);
+      await player.playNew(once);
+      scene.does.clean = async () => undefined;
+      await player.close();
+      expect(running()).toEqual([]);
+    });
+    it("names it when it is closed", async () => {
+      const player = await open(null);
+      await player.playNew(once);
+      await expect(player.close()).rejects.toThrow("new-1 still runs");
+      expect(running()).toEqual(["new-1"]);
+    });
   });
   it("leaves nothing behind when the first installation does not start", async () => {
     scene.machine.prepare = async () => {
