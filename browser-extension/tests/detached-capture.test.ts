@@ -37,6 +37,7 @@ const capture = {
   importAgain: true,
   collection: { id: 7, label: "Parts" },
   tags: "boat",
+  grouped: false,
   savedAt: 1_000,
 };
 
@@ -93,6 +94,7 @@ describe("detached capture", () => {
     ["another page", { pageUrl: "https://www.printables.com/model/1-other" }],
     ["a stale hand-off", { savedAt: 1_000 - 11 * 60 * 1000 }],
     ["a malformed collection", { collection: { id: "7", label: "Parts" } }],
+    ["an unreadable grouping choice", { grouped: "yes" }],
     ["an unknown attach step", { manual: { kind: "other" } }],
   ])("ignores and discards %s", async (_label, change: Record<string, unknown>) => {
     const session = memorySession();

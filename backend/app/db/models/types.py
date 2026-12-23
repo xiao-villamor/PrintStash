@@ -178,6 +178,13 @@ class InboxImportIntent(str, Enum):
     IMPORT = "import"
 
 
+class InboxGrouping(str, Enum):
+    """What the files of one Pending Import become in the library."""
+
+    SEPARATE = "separate"
+    MULTIPART = "multipart"
+
+
 class InboxReviewReason(str, Enum):
     FILES_NEED_REVIEW = "files_need_review"
     DESTINATION_NOT_EDITABLE = "destination_not_editable"

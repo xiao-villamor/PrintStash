@@ -14,6 +14,8 @@ export type InboxItemState =
   | "failed"
   | "dismissed";
 
+/** What the files of one import become: a Model each, or one Multipart Model. */
+export type InboxGrouping = "separate" | "multipart";
 export type InboxItemCompletion = "complete" | "partial";
 export type InboxItemResultState = "imported" | "deduplicated" | "failed";
 
@@ -97,6 +99,7 @@ export interface InboxItem {
   source_hostname: string | null;
   state: InboxItemState;
   on_ready?: "import" | "review";
+  grouping: InboxGrouping;
   review_reason?: "files_need_review" | "destination_not_editable" | "already_imported" | null;
   thumbnail_url?: string | null;
 
@@ -107,6 +110,7 @@ export interface InboxItem {
   data_unreadable: boolean;
   job_id: string | null;
   resulting_model_id: number | null;
+  resulting_multipart_model_id: number | null;
   results: InboxItemResult[];
   error_code: string | null;
   retryable: boolean;

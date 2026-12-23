@@ -8,7 +8,7 @@ import {
 } from "./transfer-progress.ts";
 import { CaptureFailure, isAbort } from "./capture-failure.ts";
 import type { ProviderTransfer } from "./provider-adapter.ts";
-import type { ImportIntent } from "./import-status.ts";
+import type { ImportGrouping, ImportIntent } from "./import-status.ts";
 import { validateCaptureProfile } from "./print-profile.ts";
 import type { CaptureSourceDraft, BrowserCaptureMessage } from "./capture-adapter.ts";
 import { CaptureAuthenticationError, CaptureResponseError } from "./core.ts";
@@ -154,6 +154,7 @@ export async function captureSequentialFiles(options: {
   title?: string;
   collectionId?: number;
   onReady?: ImportIntent;
+  grouping?: ImportGrouping;
   legacyServer?: boolean;
   importAgain?: boolean;
   tags?: string[];
@@ -407,6 +408,13 @@ export async function captureSequentialFiles(options: {
       "import_intent" in support &&
       support.import_intent === true
         ? { on_ready: options.onReady, import_again: options.importAgain === true }
+        : {}),
+      ...(options.grouping &&
+      typeof support === "object" &&
+      support !== null &&
+      "grouping" in support &&
+      support.grouping === true
+        ? { grouping: options.grouping }
         : {}),
       ...(images
         ? { gallery: images.map((image) => ({ id: image.id, name: image.filename })) }

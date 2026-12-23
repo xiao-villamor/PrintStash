@@ -24,6 +24,7 @@ from app.core.config import settings
 from app.db.models import (
     CaptureUploadSlot,
     CaptureUploadSlotState,
+    InboxGrouping,
     InboxItem,
     InboxItemResult,
     InboxItemState,
@@ -93,6 +94,7 @@ class ImportContext(TypedDict):
     tags: str | None
     owner_id: int
     slot_storage: dict[str, str]
+    grouping: InboxGrouping
 
 
 class InboxBatchImport:
@@ -329,9 +331,10 @@ class InboxBatchImport:
     def _authority(self) -> None:
         checkpoint(force=True)
         with self.factory.scoped_session() as session:
-            self._lock_source_authority(session)
+            self.lock_authority(session)
 
-    def _lock_source_authority(self, session: Session) -> None:
+    def lock_authority(self, session: Session) -> InboxItem:
+        """The item, locked for this attempt; raises once another one owns it."""
         job = registry.lock_execution(
             session,
             self.execution.job_id,
@@ -349,11 +352,12 @@ class InboxBatchImport:
             or row.state != InboxItemState.IMPORTING
         ):
             raise OperationCancelled()
+        return row
 
     @contextmanager
     def _source_custody(self, source: Path) -> Iterator[Path]:
         with self.factory.scoped_session() as session:
-            self._lock_source_authority(session)
+            self.lock_authority(session)
             try:
                 holder = staging_leases.open_leased_input(
                     session,
@@ -393,7 +397,7 @@ class InboxBatchImport:
             session_factory=self.factory,
         ) as window:
             with self.factory.scoped_session() as session:
-                self._lock_source_authority(session)
+                self.lock_authority(session)
                 slot = session.get(CaptureUploadSlot, slot_id)
                 lease = session.exec(
                     select(StagingLease).where(

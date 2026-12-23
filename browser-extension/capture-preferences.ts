@@ -86,6 +86,7 @@ export function selectedCaptureCover(file: File | undefined) {
 interface SavedCaptureDefaults {
   collection: CaptureDestination | null;
   tags: string[];
+  grouped: boolean;
 }
 
 export function capturePreferences(storage: {
@@ -110,10 +111,11 @@ export function capturePreferences(storage: {
       const key = defaultsKey(vault, userId);
       const value = (await storage.get([key]))[key];
       if (typeof value !== "object" || value === null || !("tags" in value)) {
-        return { collection: null, tags: [] };
+        return { collection: null, tags: [], grouped: true };
       }
       const collection = "collection" in value ? value.collection : null;
       return {
+        grouped: !("grouped" in value && value.grouped === false),
         tags: Array.isArray(value.tags)
           ? value.tags
               .filter((tag): tag is string => typeof tag === "string" && tag.length <= 128)

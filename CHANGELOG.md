@@ -19,6 +19,7 @@
 - Choose **Use downloaded file** to attach a model or ZIP directly from the extension's review and keep the selected photos.
 - The browser extension previews local covers and keeps file and photo choices when the file picker needs its own window.
 - The browser extension can import free MyMiniFactory parts offered to guests and convert AVIF gallery photos to PNG before upload.
+- Browser extension: **Group into one multipart model** turns the files you select on a page into one multipart model, with a part for each file and the print profiles of a design as options of one part. It starts checked and remembers your choice. Clear it to import separate models as before. The review page in PrintStash has the same option, and the API accepts it as `grouping` on a capture. See [Several files from one page](docs/vault-maintenance-and-capture.md#several-files-from-one-page).
 - Browser extension: the review step is a one-screen summary with the cover, and **Files** and **Images** open their own pages. Each image has its own **Set cover** button.
 - Browser extension: the page panel has the same **Capture**, **History** and **Settings** tabs as the toolbar popup.
 - Browser extension: the page button lifts on hover and turns into a close button, pages slide, and a placeholder holds the view while it loads.

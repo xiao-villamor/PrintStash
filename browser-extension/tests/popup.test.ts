@@ -1728,7 +1728,7 @@ describe("popup browser adapters", () => {
           .filter((label) => !label.closest("[hidden], .visually-hidden"))
           .map((label) => label.textContent?.trim()),
       ),
-    ).toEqual([["Collection"], ["Tags"], ["Add cover image"]]);
+    ).toEqual([["Collection"], ["Tags"], [], ["Add cover image"]]);
   });
 
   describe.each([
@@ -4761,7 +4761,13 @@ describe("popup browser adapters", () => {
   });
 
   describe("preserving the Printables review", () => {
-    async function reviewedModel(fileIds = ["19"], imageCount = 3, status = () => response([])) {
+    async function reviewedModel(
+      fileIds = ["19"],
+      imageCount = 3,
+      status = () => response([]),
+      support: Record<string, unknown> = { grouping: true },
+      links?: (variables: { files: { ids: string[] }[] }) => unknown,
+    ) {
       await fakeBrowser.storage.local.set(pairedDevice);
       fakeBrowser.scripting.executeScript = printablesTab();
       fakeBrowser.runtime.getPlatformInfo = vi.fn().mockResolvedValue({ os: "linux" }) as never;
@@ -4776,12 +4782,15 @@ describe("popup browser adapters", () => {
             import_intent: true,
             resumable_slots: true,
             resumable_gallery: true,
+            ...support,
           });
         if (path.endsWith("/capture-source-status")) return status();
         if (path.endsWith("/graphql/")) {
-          const query = JSON.parse(stringBody(init)).query;
+          const { query, variables } = JSON.parse(stringBody(init));
           if (query.includes("getDownloadLink"))
-            return response({ data: { getDownloadLink: { ok: false, output: null } } });
+            return response({
+              data: { getDownloadLink: links ? links(variables) : { ok: false, output: null } },
+            });
           return response({
             data: {
               print: {
@@ -4816,6 +4825,95 @@ describe("popup browser adapters", () => {
       button("#page-done").click();
       return sessions;
     }
+
+    const groupParts = () => requiredElement("#group-parts", HTMLInputElement);
+    const noHistory = () => response([]);
+    const grantLinks = ({ files }: { files: { ids: string[] }[] }) => ({
+      ok: true,
+      output: {
+        files: files
+          .flatMap(({ ids }) => ids)
+          .map((id) => ({ id, link: `https://files.printables.com/boat-${id}.stl?token=test` })),
+      },
+    });
+    async function importReviewed() {
+      button("#capture").click();
+      await vi.waitFor(() => expect(button("#open-inbox").hidden).toBe(false));
+    }
+    function attachFile(name: string) {
+      const input = requiredElement("#manual-file", HTMLInputElement);
+      const file = new File(["archive"], name);
+      Object.defineProperty(input, "files", {
+        configurable: true,
+        value: { 0: file, item: () => file, length: 1 },
+      });
+      input.dispatchEvent(new Event("change"));
+    }
+
+    it("groups several files unless the user keeps them separate", async () => {
+      const sessions = await reviewedModel(
+        ["19", "20"],
+        3,
+        noHistory,
+        { grouping: true },
+        grantLinks,
+      );
+      expect(element("#file-count").textContent).toBe("2 of 2");
+      expect(element("#grouping-field").hidden).toBe(false);
+      expect(element("#grouping-hint").textContent).toBe("Each file becomes a part.");
+      expect(groupParts().checked).toBe(true);
+
+      await importReviewed();
+
+      expect(sessions).toMatchObject([{ grouping: "multipart" }]);
+    });
+
+    it("sends and remembers the choice to import separately", async () => {
+      const sessions = await reviewedModel(
+        ["19", "20"],
+        3,
+        noHistory,
+        { grouping: true },
+        grantLinks,
+      );
+      groupParts().click();
+
+      await importReviewed();
+
+      expect(sessions).toMatchObject([{ grouping: "separate" }]);
+      expect(Object.values(await fakeBrowser.storage.local.get(null))).toContainEqual(
+        expect.objectContaining({ grouped: false }),
+      );
+    });
+
+    it("does not offer grouping for a single file", async () => {
+      const sessions = await reviewedModel(["19"], 3, noHistory, { grouping: true }, grantLinks);
+      expect(element("#grouping-field").hidden).toBe(true);
+
+      await importReviewed();
+
+      expect(sessions[0]).not.toHaveProperty("grouping");
+    });
+
+    it("does not offer grouping on a server without it", async () => {
+      const sessions = await reviewedModel(["19", "20"], 3, noHistory, {}, grantLinks);
+      expect(element("#grouping-field").hidden).toBe(true);
+
+      await importReviewed();
+
+      expect(sessions[0]).not.toHaveProperty("grouping");
+    });
+
+    it("offers grouping for an attached ZIP and not for an attached model", async () => {
+      await reviewedModel(["19"]);
+      attachFile("all-model-files.zip");
+      expect(element("#grouping-field").hidden).toBe(false);
+      expect(element("#grouping-hint").textContent).toContain("ZIP share one model");
+
+      attachFile("boat.stl");
+
+      expect(element("#grouping-field").hidden).toBe(true);
+    });
 
     it("replaces a stale review when another window imports the same source", async () => {
       const status = vi
@@ -4948,7 +5046,13 @@ describe("popup browser adapters", () => {
     });
 
     it("preserves the reviewed files when a local choice is cancelled", async () => {
-      const sessions = await reviewedModel(["19", "20"]);
+      const sessions = await reviewedModel(
+        ["19", "20"],
+        3,
+        noHistory,
+        { grouping: true },
+        grantLinks,
+      );
       requiredElement("#candidate-list input", HTMLInputElement).click();
       const input = requiredElement("#manual-file", HTMLInputElement);
       const picker = vi.spyOn(input, "click").mockImplementation(() => {});
@@ -5085,7 +5189,13 @@ describe("popup browser adapters", () => {
     }
 
     it("opens a local file window without offering the entire listing", async () => {
-      const sessions = await reviewedModel(["19", "20"]);
+      const sessions = await reviewedModel(
+        ["19", "20"],
+        3,
+        noHistory,
+        { grouping: true },
+        grantLinks,
+      );
       await inFileWindow("#manual-file", async () => {
         await vi.waitFor(() => expect(element("#manual-file-panel").hidden).toBe(false));
         await vi.waitFor(() => expect(element("#image-count").textContent).toBe("2 of 3"));

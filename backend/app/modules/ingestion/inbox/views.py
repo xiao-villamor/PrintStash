@@ -100,6 +100,7 @@ def read(
         source_hostname=row.source_hostname,
         state=row.state,
         on_ready=row.on_ready,
+        grouping=row.grouping,
         review_reason=row.review_reason,
         manifest=manifest,
         target_collection_id=row.target_collection_id,
@@ -107,6 +108,7 @@ def read(
         data_unreadable=data_unreadable,
         job_id=row.job_id,
         resulting_model_id=row.resulting_model_id,
+        resulting_multipart_model_id=row.resulting_multipart_model_id,
         results=result_reads,
         error_code=row.error_code,
         retryable=row.retryable,
@@ -303,7 +305,9 @@ def capture_recovery(session: Session, user: User, item_id: int) -> CaptureRecov
         and len(leases) == len(slots)
         and expiry > utcnow()
     )
-    item = read(row, results=[]).model_copy(update={"resulting_model_id": None})
+    item = read(row, results=[]).model_copy(
+        update={"resulting_model_id": None, "resulting_multipart_model_id": None}
+    )
     return CaptureRecoveryRead(
         item=item,
         slots=[slot_read(slot) for slot in slots],
@@ -337,6 +341,7 @@ def capture_source_status(
             completion=row.completion,
             updated_at=row.updated_at,
             resulting_model_id=row.resulting_model_id,
+            resulting_multipart_model_id=row.resulting_multipart_model_id,
         )
         for row in rows
         if row.id is not None

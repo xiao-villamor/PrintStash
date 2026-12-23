@@ -1,0 +1,534 @@
+"""What the files of one Pending Import become: separate Models or one Multipart Model.
+
+Grouping is the caller's choice and the default keeps what every earlier client got.
+The set is a second write after the files are already in the library, so each test
+asserts both sides: the Models always arrive, and the set only ever adds to them. A
+retry or a second import of the same page extends the set it finds, since a copy per
+attempt is what a user would have to clean up by hand.
+"""
+
+from __future__ import annotations
+
+import hashlib
+from collections.abc import Callable, Iterable
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlmodel import Session, select
+
+from app.db.models import InboxItem, InboxItemState, MultipartModel
+from app.modules.ingestion.inbox import grouping
+from tests.factories import build_multipart_model
+from tests.factories.content import ascii_stl, gcode, png, zip_bytes
+from tests.integration.api.v1.inbox.conftest import CANONICAL_URL, capture_source
+
+BASE = ascii_stl(triangles=1)
+LID = ascii_stl(triangles=2)
+HINGE = ascii_stl(triangles=3)
+PHOTO = "a" * 64
+
+
+class Library:
+    """One account's captures, driven through the routes the extension calls."""
+
+    def __init__(self, client: TestClient, headers: dict[str, str], drain) -> None:
+        self.client, self.headers, self.drain = client, headers, drain
+
+    def start(self, files: Iterable[str], **payload: Any) -> dict[str, Any]:
+        response = self.client.post(
+            "/api/v1/inbox/capture-sessions",
+            headers=self.headers,
+            json={
+                "request_key": "first",
+                "source_url": CANONICAL_URL,
+                "capture_source": capture_source(),
+                "title": "Hinged Box",
+                "files": [
+                    {"id": name, "name": name, "file_type": name.rsplit(".")[-1]}
+                    for name in files
+                ],
+                **payload,
+            },
+        )
+        assert response.status_code == 201, response.text
+        return response.json()["item"]
+
+    def _send(self, path: str, name: str, media_type: str, body: bytes) -> None:
+        declared = self.client.post(
+            path,
+            headers=self.headers,
+            json={
+                "id": PHOTO if media_type == "image/png" else name,
+                "filename": name,
+                "media_type": media_type,
+                "size_bytes": len(body),
+                "sha256": hashlib.sha256(body).hexdigest(),
+            },
+        )
+        assert declared.status_code == 201, declared.text
+        sent = self.client.put(
+            f"/api/v1/inbox/capture-upload-slots/{declared.json()['id']}",
+            headers={**self.headers, "Content-Type": media_type},
+            content=body,
+        )
+        assert sent.status_code == 200, sent.text
+
+    def upload(
+        self, item_id: int, files: dict[str, bytes], *, photo: bytes | None = None
+    ) -> None:
+        for name, body in files.items():
+            self._send(
+                f"/api/v1/inbox/{item_id}/capture-files",
+                name,
+                "application/octet-stream",
+                body,
+            )
+        if photo is not None:
+            self._send(
+                f"/api/v1/inbox/{item_id}/capture-images/0",
+                "photo.png",
+                "image/png",
+                photo,
+            )
+        done = self.client.post(
+            f"/api/v1/inbox/{item_id}/capture-upload-finalize", headers=self.headers
+        )
+        assert done.status_code == 200, done.text
+
+    def accept(self, item_id: int, selected: list[str] | None = None) -> dict[str, Any]:
+        accepted = self.client.post(
+            f"/api/v1/inbox/{item_id}/import",
+            headers=self.headers,
+            json={"selected_ids": selected or []},
+        )
+        assert accepted.status_code == 200, accepted.text
+        self.drain()
+        return self.item(item_id)
+
+    def capture(
+        self,
+        files: dict[str, bytes],
+        *,
+        photo: bytes | None = None,
+        **payload: Any,
+    ) -> dict[str, Any]:
+        if photo is not None:
+            payload["gallery"] = [{"id": PHOTO, "name": "photo.png"}]
+        item_id = self.start(files, **payload)["id"]
+        self.upload(item_id, files, photo=photo)
+        return self.accept(item_id)
+
+    def item(self, item_id: int) -> dict[str, Any]:
+        response = self.client.get(f"/api/v1/inbox/{item_id}", headers=self.headers)
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    def group(self, multipart_id: int) -> dict[str, Any]:
+        response = self.client.get(
+            f"/api/v1/multipart-models/{multipart_id}", headers=self.headers
+        )
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    def composition(self, multipart_id: int) -> dict[str, list[int]]:
+        return {
+            part["name"]: [model["id"] for model in part["models"]]
+            for part in self.group(multipart_id)["parts"]
+        }
+
+
+def _models(item: dict[str, Any]) -> dict[str, int]:
+    return {row["original_filename"]: row["model_id"] for row in item["results"]}
+
+
+@pytest.fixture
+def library(client: TestClient, user_headers, work_engine, no_egress) -> Library:
+    return Library(
+        client, user_headers("grouping", is_superuser=True), work_engine.drain
+    )
+
+
+@pytest.fixture
+def sets(db_session: Session) -> Callable[[], int]:
+    def count() -> int:
+        db_session.expire_all()
+        return len(db_session.exec(select(MultipartModel)).all())
+
+    return count
+
+
+class TestGroupedCapture:
+    def test_makes_each_file_a_part_of_one_multipart_model(
+        self, library: Library
+    ) -> None:
+        item = library.capture(
+            {"box_base.stl": BASE, "box_lid.stl": LID},
+            grouping="multipart",
+            tags=["storage"],
+        )
+
+        models = _models(item)
+        made = library.group(item["resulting_multipart_model_id"])
+        assert (item["state"], item["completion"], item["grouping"]) == (
+            "completed",
+            "complete",
+            "multipart",
+        )
+        assert (made["name"], made["tags"]) == ("Hinged Box", ["storage"])
+        assert library.composition(made["id"]) == {
+            "box base": [models["box_base.stl"]],
+            "box lid": [models["box_lid.stl"]],
+        }
+
+    @pytest.mark.parametrize("payload", [{}, {"grouping": "separate"}])
+    def test_leaves_the_models_separate_unless_asked(
+        self, library: Library, sets, payload: dict[str, str]
+    ) -> None:
+        item = library.capture({"base.stl": BASE, "lid.stl": LID}, **payload)
+
+        assert len(set(_models(item).values())) == 2
+        assert (item["grouping"], item["resulting_multipart_model_id"], sets()) == (
+            "separate",
+            None,
+            0,
+        )
+
+    def test_offers_print_profiles_as_choices_of_one_part(
+        self, library: Library
+    ) -> None:
+        files = {
+            "fast.gcode": gcode(marker="fast"),
+            "strong.gcode": gcode(marker="strong"),
+            "stand.stl": BASE,
+        }
+
+        item = library.capture(
+            files,
+            grouping="multipart",
+            schema_version=3,
+            profiles={
+                name: {"id": name, "name": name, "origin": "provider"}
+                for name in ("fast.gcode", "strong.gcode")
+            },
+        )
+
+        models = _models(item)
+        assert library.composition(item["resulting_multipart_model_id"]) == {
+            "Hinged Box": [models["fast.gcode"], models["strong.gcode"]],
+            "stand": [models["stand.stl"]],
+        }
+
+    def test_groups_the_models_of_an_archive(self, library: Library) -> None:
+        item = library.capture(
+            {"all.zip": zip_bytes({"parts/base.stl": BASE, "parts/lid.stl": LID})},
+            grouping="multipart",
+        )
+
+        assert set(library.composition(item["resulting_multipart_model_id"])) == {
+            "base",
+            "lid",
+        }
+
+    def test_numbers_parts_whose_files_share_a_name(self, library: Library) -> None:
+        item = library.capture(
+            {"all.zip": zip_bytes({"left/Arm.stl": BASE, "right/arm.stl": LID})},
+            grouping="multipart",
+        )
+
+        assert set(library.composition(item["resulting_multipart_model_id"])) == {
+            "Arm",
+            "arm (2)",
+        }
+
+    def test_does_not_group_a_single_model(self, library: Library, sets) -> None:
+        item = library.capture(
+            {"base.stl": BASE, "copy.stl": BASE}, grouping="multipart"
+        )
+
+        assert len(set(_models(item).values())) == 1
+        assert (item["completion"], item["resulting_multipart_model_id"], sets()) == (
+            "complete",
+            None,
+            0,
+        )
+
+    def test_shows_the_captured_photo_on_the_set(self, library: Library) -> None:
+        item = library.capture(
+            {"base.stl": BASE, "lid.stl": LID},
+            grouping="multipart",
+            photo=png(width=64, height=64),
+        )
+
+        made = library.group(item["resulting_multipart_model_id"])
+        assert (item["completion"], made["cover_image_uploaded"]) == ("complete", True)
+
+    def test_numbers_a_title_another_set_already_uses(
+        self, library: Library, db_session: Session
+    ) -> None:
+        build_multipart_model(
+            db_session, name="Hinged Box", slug="hinged-box", trashed=True
+        )
+
+        item = library.capture({"base.stl": BASE, "lid.stl": LID}, grouping="multipart")
+
+        made = library.group(item["resulting_multipart_model_id"])
+        assert made["name"] == "Hinged Box (2)"
+
+    def test_an_editor_groups_into_their_own_collection(
+        self,
+        client: TestClient,
+        make_user,
+        headers_for,
+        work_engine,
+        no_egress,
+        make_collection,
+        grant_role,
+    ) -> None:
+        editor = make_user()
+        shelf = make_collection("Shelf")
+        grant_role(editor, shelf, "edit")
+        library = Library(client, headers_for(editor), work_engine.drain)
+
+        item = library.capture(
+            {"base.stl": BASE, "lid.stl": LID},
+            grouping="multipart",
+            collection_id=shelf.id,
+        )
+
+        made = library.group(item["resulting_multipart_model_id"])
+        assert made["collection_id"] == shelf.id
+
+
+class TestExistingSet:
+    def test_a_second_import_of_the_page_extends_its_set(
+        self, library: Library, sets
+    ) -> None:
+        first = library.capture(
+            {"base.stl": BASE, "lid.stl": LID}, grouping="multipart"
+        )
+
+        second = library.capture(
+            {"base.stl": BASE, "hinge.stl": HINGE},
+            grouping="multipart",
+            request_key="second",
+            import_again=True,
+        )
+
+        kept = first["resulting_multipart_model_id"]
+        assert (second["resulting_multipart_model_id"], sets()) == (kept, 1)
+        assert library.composition(kept) == {
+            "base": [_models(first)["base.stl"]],
+            "lid": [_models(first)["lid.stl"]],
+            "hinge": [_models(second)["hinge.stl"]],
+        }
+
+    def test_a_new_profile_joins_the_choices_of_its_design(
+        self, library: Library
+    ) -> None:
+        def profiles(*names: str) -> dict[str, Any]:
+            return {
+                "grouping": "multipart",
+                "schema_version": 3,
+                "profiles": {
+                    name: {"id": name, "name": name, "origin": "provider"}
+                    for name in names
+                },
+            }
+
+        fast, strong, quiet = (gcode(marker=m) for m in ("fast", "strong", "quiet"))
+        first = library.capture(
+            {"fast.gcode": fast, "strong.gcode": strong},
+            **profiles("fast.gcode", "strong.gcode"),
+        )
+        second = library.capture(
+            {"fast.gcode": fast, "quiet.gcode": quiet},
+            request_key="second",
+            import_again=True,
+            **profiles("fast.gcode", "quiet.gcode"),
+        )
+
+        assert library.composition(second["resulting_multipart_model_id"]) == {
+            "Hinged Box": [
+                _models(first)["fast.gcode"],
+                _models(first)["strong.gcode"],
+                _models(second)["quiet.gcode"],
+            ]
+        }
+
+    def test_extending_makes_an_open_editor_reload(self, library: Library) -> None:
+        first = library.capture(
+            {"base.stl": BASE, "lid.stl": LID}, grouping="multipart"
+        )
+        path = f"/api/v1/multipart-models/{first['resulting_multipart_model_id']}"
+        opened = library.client.get(path, headers=library.headers).headers["etag"]
+        library.capture(
+            {"base.stl": BASE, "hinge.stl": HINGE},
+            grouping="multipart",
+            request_key="second",
+            import_again=True,
+        )
+
+        stale = library.client.patch(
+            path,
+            headers={**library.headers, "If-Match": opened},
+            json={"name": "Old editor"},
+        )
+
+        assert stale.status_code == 412, stale.text
+
+    def test_a_set_in_the_trash_is_not_reused(self, library: Library) -> None:
+        first = library.capture(
+            {"base.stl": BASE, "lid.stl": LID}, grouping="multipart"
+        )
+        path = f"/api/v1/multipart-models/{first['resulting_multipart_model_id']}"
+        opened = library.client.get(path, headers=library.headers).headers["etag"]
+        removed = library.client.delete(
+            path, headers={**library.headers, "If-Match": opened}
+        )
+        assert removed.status_code in {200, 204}, removed.text
+
+        second = library.capture(
+            {"base.stl": BASE, "lid.stl": LID},
+            grouping="multipart",
+            request_key="second",
+            import_again=True,
+        )
+
+        assert (
+            second["resulting_multipart_model_id"]
+            != first["resulting_multipart_model_id"]
+        )
+
+
+class TestGroupingFailure:
+    def test_keeps_the_models_and_a_retry_makes_the_set(
+        self, library: Library, monkeypatch: pytest.MonkeyPatch, sets
+    ) -> None:
+        create = grouping.multipart_models.create_composition_in_transaction
+
+        def unavailable(*_args: Any, **_kwargs: Any) -> MultipartModel:
+            raise RuntimeError("set_unavailable")
+
+        monkeypatch.setattr(
+            grouping.multipart_models,
+            "create_composition_in_transaction",
+            unavailable,
+        )
+        partial = library.capture(
+            {"base.stl": BASE, "lid.stl": LID}, grouping="multipart"
+        )
+        assert (
+            partial["state"],
+            partial["completion"],
+            partial["error_code"],
+            partial["retryable"],
+        ) == ("completed", "partial", "pending_import_grouping_failed", True)
+        assert len(set(_models(partial).values())) == 2
+
+        monkeypatch.setattr(
+            grouping.multipart_models, "create_composition_in_transaction", create
+        )
+        retried = library.client.post(
+            f"/api/v1/inbox/{partial['id']}/retry", headers=library.headers
+        )
+        assert retried.status_code == 200, retried.text
+        library.drain()
+        item = library.item(partial["id"])
+
+        assert (item["completion"], item["error_code"], sets()) == ("complete", None, 1)
+        assert _models(item) == _models(partial)
+        assert len(library.composition(item["resulting_multipart_model_id"])) == 2
+
+
+class TestChoosingTheGrouping:
+    def test_the_reviewer_changes_it_before_importing(self, library: Library) -> None:
+        files = {"base.stl": BASE, "lid.stl": LID}
+        item_id = library.start(files)["id"]
+        library.upload(item_id, files)
+
+        changed = library.client.patch(
+            f"/api/v1/inbox/{item_id}",
+            headers=library.headers,
+            json={"grouping": "multipart"},
+        )
+
+        assert changed.json()["grouping"] == "multipart"
+        assert library.accept(item_id)["resulting_multipart_model_id"] is not None
+
+    def test_resuming_an_upload_takes_the_latest_choice(self, library: Library) -> None:
+        files = {"base.stl": BASE, "lid.stl": LID}
+        first = library.start(files, grouping="multipart")
+
+        resumed = library.start(files, grouping="separate")
+        unchanged = library.start(files)
+
+        assert resumed["id"] == unchanged["id"] == first["id"]
+        assert (resumed["grouping"], unchanged["grouping"]) == ("separate", "separate")
+
+    def test_refuses_to_group_a_provider_collection(
+        self, library: Library, db_session: Session, make_item
+    ) -> None:
+        item_id = library.start({"base.stl": BASE})["id"]
+        row = db_session.get(InboxItem, item_id)
+        assert row is not None
+        row.manifest_json = '{"kind": "collection", "members": []}'
+        row.state = InboxItemState.REVIEW
+        db_session.add(row)
+        db_session.commit()
+
+        refused = library.client.patch(
+            f"/api/v1/inbox/{item_id}",
+            headers=library.headers,
+            json={"grouping": "multipart"},
+        )
+
+        assert (refused.status_code, refused.json()["detail"]) == (
+            422,
+            "pending_import_grouping_unsupported",
+        )
+
+    def test_refuses_an_unknown_grouping(self, library: Library) -> None:
+        item_id = library.start({"base.stl": BASE})["id"]
+
+        refused = library.client.patch(
+            f"/api/v1/inbox/{item_id}",
+            headers=library.headers,
+            json={"grouping": "everything"},
+        )
+
+        assert refused.status_code == 422
+
+
+class TestReportingTheSet:
+    def test_the_importer_learns_which_set_to_open(self, library: Library) -> None:
+        item = library.capture({"base.stl": BASE, "lid.stl": LID}, grouping="multipart")
+        made = item["resulting_multipart_model_id"]
+
+        status = library.client.get(
+            f"/api/v1/inbox/{item['id']}/capture-status", headers=library.headers
+        ).json()
+        history = library.client.get(
+            "/api/v1/inbox/capture-source-status",
+            headers=library.headers,
+            params={"source_url": CANONICAL_URL},
+        ).json()
+
+        assert status["resulting_multipart_model_id"] == made
+        assert [row["resulting_multipart_model_id"] for row in history] == [made]
+
+    def test_upload_recovery_does_not_disclose_the_set(self, library: Library) -> None:
+        item = library.capture({"base.stl": BASE, "lid.stl": LID}, grouping="multipart")
+
+        recovery = library.client.get(
+            f"/api/v1/inbox/{item['id']}/capture-upload", headers=library.headers
+        ).json()
+
+        assert recovery["item"]["resulting_multipart_model_id"] is None
+
+    def test_the_server_advertises_grouping(self, library: Library) -> None:
+        capabilities = library.client.get(
+            "/api/v1/inbox/capture-capabilities", headers=library.headers
+        ).json()
+
+        assert capabilities["grouping"] is True

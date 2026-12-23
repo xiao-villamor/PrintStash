@@ -17,6 +17,7 @@ from app.core.time import utcnow
 from app.db.models import (
     SUFFIX_TO_FILE_TYPE,
     CaptureUploadSlot,
+    InboxGrouping,
     InboxImportIntent,
     InboxItem,
     InboxItemResult,
@@ -55,6 +56,16 @@ def update(
         resolved_selection = stored_data.validate_import_selection(
             row, payload.selected_ids
         )
+    if payload.grouping is not None:
+        if (
+            payload.grouping is InboxGrouping.MULTIPART
+            and stored_data.stored_manifest(row.manifest_json).get("kind")
+            == "collection"
+        ):
+            raise OperationError(
+                "pending_import_grouping_unsupported", kind=ErrorKind.UNPROCESSABLE
+            )
+        row.grouping = payload.grouping
     if payload.title is not None:
         row.display_title = safe_item(payload.title)
     if "collection_id" in payload.model_fields_set:

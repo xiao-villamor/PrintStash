@@ -11,6 +11,7 @@ import {
   captureAccount,
   captureProgress,
   captureRecoveryMessage,
+  type ImportGrouping,
   type ImportIntent,
 } from "./import-status.ts";
 import {
@@ -247,6 +248,9 @@ const cancelImportButton = requiredElement("#cancel-import", HTMLButtonElement);
 const importProgress = requiredElement("#import-progress", HTMLElement);
 const importProgressTitle = requiredElement("#import-progress-title", HTMLElement);
 const openPendingButton = requiredElement("#open-pending", HTMLButtonElement);
+const groupingField = requiredElement("#grouping-field", HTMLElement);
+const groupParts = requiredElement("#group-parts", HTMLInputElement);
+const groupingHint = requiredElement("#grouping-hint", HTMLElement);
 const reviewBeforeImporting = requiredElement("#review-before-importing", HTMLInputElement);
 const importAgainButton = requiredElement("#import-again", HTMLButtonElement);
 const inboxButton = requiredElement("#open-inbox", HTMLButtonElement);
@@ -383,6 +387,7 @@ function lockConnection(locked: boolean) {
   cancelButton.disabled = locked;
 }
 let importAccount: number | null = null;
+let groupingSupported = false;
 let importIntentSupported = false;
 let importAgain = false;
 let resumingImport = false;
@@ -556,6 +561,7 @@ function retireCapture() {
   importContext?.abort();
   checkingImportContext = false;
   importAccount = null;
+  groupingSupported = false;
   importAgain = false;
   collection.reset();
   tagsInput.value = "";
@@ -764,9 +770,11 @@ async function primeImportContext(
         controller.signal,
         captureTimeoutMs(CAPTURE_SETTINGS_DEADLINE_MS),
       );
-      const defaults = await importPreferences.defaults(config.vault, account);
+      const defaults = await importPreferences.defaults(config.vault, account.id);
       if (controller.signal.aborted) return;
-      importAccount = account;
+      importAccount = account.id;
+      groupingSupported = account.grouping;
+      groupParts.checked = defaults.grouped;
       collection.choose(defaults.collection);
       tagsInput.value = defaults.tags.join(", ");
     }
@@ -855,6 +863,7 @@ async function restoreDetachedCapture(signal: AbortSignal) {
   clearInboxAction();
   if (restored.collection) collection.choose(restored.collection);
   tagsInput.value = restored.tags;
+  groupParts.checked = restored.grouped;
   importAgain = restored.importAgain;
   const deadlines = [signal, AbortSignal.timeout(captureTimeoutMs(PAGE_REQUEST_DEADLINE_MS))];
   if (restored.fileIds && isRichProvider(activeSource)) {
@@ -932,6 +941,7 @@ async function detachForFileDialog(input: HTMLInputElement): Promise<void> {
     importAgain,
     collection: collection.destination ?? null,
     tags: tagsInput.value,
+    grouped: groupParts.checked,
     savedAt: Date.now(),
   });
   const windows = (
@@ -1253,6 +1263,9 @@ function renderImportAvailability() {
   changeFiles.disabled = importBusy || checkingImportContext;
   candidatePanel.disabled = importBusy;
   if (gallerySelection) gallerySelection.element.disabled = importBusy;
+  const grouped = groupingSupported && canCapture ? groupingDescription(selected) : null;
+  groupingField.hidden = !grouped;
+  groupingHint.textContent = grouped ?? "";
   const tooMany = count > CAPTURE_MAX_FILES;
   const tooManyImages = selectedPhotos + (coverPreviewUrl ? 1 : 0) > CAPTURE_MAX_IMAGES;
   let prompt: string | undefined;
@@ -1308,6 +1321,29 @@ function renderImportAvailability() {
   const onPage = Boolean(importPanel.dataset.page) && canCapture && !importBusy;
   pageDone.hidden = !onPage;
   if (onPage) captureButton.hidden = true;
+}
+
+function groupingDescription(selected: { fileType: string; profile?: unknown }[]): string | null {
+  const manual =
+    pendingManualCapture?.kind === "publication" ? manualFileInput.files?.item(0) : null;
+  const archive = manual
+    ? /\.zip$/i.test(manual.name)
+    : selected.some((file) => file.fileType === "pack");
+  if (archive)
+    return activeSource === "Printables"
+      ? "STL files in this ZIP share one model. Each other file becomes a part."
+      : "Each model in the ZIP becomes a part.";
+  if (selected.length < 2) return null;
+  const profiles = selected.filter((file) => file.profile).length;
+  if (profiles === selected.length) return "Print profiles become options of the same part.";
+  return profiles > 1
+    ? "Each file becomes a part. Print profiles become options of one part."
+    : "Each file becomes a part.";
+}
+
+function chosenGrouping(): ImportGrouping | undefined {
+  if (groupingField.hidden) return undefined;
+  return groupParts.checked ? "multipart" : "separate";
 }
 
 /** Once files are moving, the form gives way to what is happening to them. */
@@ -2027,7 +2063,11 @@ async function searchCollections(query: string) {
 async function rememberCaptureDefaults(config: Config, tags: string[]) {
   if (importAccount === null) return;
   await importPreferences
-    .saveDefaults(config.vault, importAccount, { collection: collection.destination, tags })
+    .saveDefaults(config.vault, importAccount, {
+      collection: collection.destination,
+      tags,
+      grouped: groupParts.checked,
+    })
     .catch(() => {});
 }
 
@@ -2083,6 +2123,7 @@ async function runCapture() {
       importAgain,
       collectionId: collection.id,
       tags: captureTags(tagsInput.value),
+      grouping: chosenGrouping(),
       cover: selectedCaptureCover(coverInput.files?.[0]),
     };
     const selectedImages = gallerySelection?.selectedImages() ?? [];

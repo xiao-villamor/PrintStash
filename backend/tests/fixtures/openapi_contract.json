@@ -5420,6 +5420,11 @@
             "title": "Capture Preferences",
             "type": "boolean"
           },
+          "grouping": {
+            "default": true,
+            "title": "Grouping",
+            "type": "boolean"
+          },
           "idempotent_requests": {
             "title": "Idempotent Requests",
             "type": "boolean"
@@ -5894,6 +5899,16 @@
             ],
             "title": "Gallery"
           },
+          "grouping": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/InboxGrouping"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "import_again": {
             "default": false,
             "title": "Import Again",
@@ -6080,6 +6095,17 @@
             ],
             "title": "Resulting Model Id"
           },
+          "resulting_multipart_model_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resulting Multipart Model Id"
+          },
           "state": {
             "$ref": "#/components/schemas/InboxItemState"
           },
@@ -6147,6 +6173,17 @@
             ],
             "title": "Resulting Model Id"
           },
+          "resulting_multipart_model_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resulting Multipart Model Id"
+          },
           "review_reason": {
             "anyOf": [
               {
@@ -6167,6 +6204,7 @@
           "review_reason",
           "error_code",
           "resulting_model_id",
+          "resulting_multipart_model_id",
           "collection_name",
           "completion"
         ],
@@ -14997,6 +15035,15 @@
         "title": "InboxBatchRequest",
         "type": "object"
       },
+      "InboxGrouping": {
+        "description": "What the files of one Pending Import become in the library.",
+        "enum": [
+          "separate",
+          "multipart"
+        ],
+        "title": "InboxGrouping",
+        "type": "string"
+      },
       "InboxImportIntent": {
         "enum": [
           "review",
@@ -15165,6 +15212,9 @@
             ],
             "title": "Error Code"
           },
+          "grouping": {
+            "$ref": "#/components/schemas/InboxGrouping"
+          },
           "id": {
             "title": "Id",
             "type": "integer"
@@ -15218,6 +15268,17 @@
               }
             ],
             "title": "Resulting Model Id"
+          },
+          "resulting_multipart_model_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resulting Multipart Model Id"
           },
           "results": {
             "items": {
@@ -15302,6 +15363,7 @@
           "source_kind",
           "state",
           "on_ready",
+          "grouping",
           "retryable",
           "attempt_count",
           "created_at",
@@ -15431,6 +15493,16 @@
               }
             ],
             "title": "Collection Id"
+          },
+          "grouping": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/InboxGrouping"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "selected_ids": {
             "anyOf": [

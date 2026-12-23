@@ -372,6 +372,8 @@ describe("Workshop Home", () => {
       data_unreadable: false,
       job_id: "job-7",
       resulting_model_id: null,
+      resulting_multipart_model_id: null,
+      grouping: "separate",
       results: [],
       error_code: null,
       retryable: false,

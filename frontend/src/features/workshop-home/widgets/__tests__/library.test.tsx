@@ -99,6 +99,8 @@ function pendingImport(over: Partial<InboxItem> = {}): InboxItem {
     data_unreadable: false,
     job_id: "job-7",
     resulting_model_id: null,
+    resulting_multipart_model_id: null,
+    grouping: "separate",
     results: [],
     error_code: null,
     retryable: false,

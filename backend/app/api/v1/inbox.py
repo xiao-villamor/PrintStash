@@ -223,6 +223,7 @@ def capture_status(
             review_reason=row.review_reason,
             error_code=row.error_code,
             resulting_model_id=row.resulting_model_id,
+            resulting_multipart_model_id=row.resulting_multipart_model_id,
             collection_name=collection.name if collection is not None else None,
             completion=row.completion,
         )

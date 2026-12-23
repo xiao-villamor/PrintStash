@@ -411,6 +411,36 @@ small {
   gap: var(--space-8);
 }
 
+.check-field {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  column-gap: var(--space-8);
+}
+
+.check-field[hidden] {
+  display: none;
+}
+
+.check-field input {
+  width: 16px;
+  min-height: 16px;
+  height: 16px;
+  margin: 0;
+  padding: 0;
+  accent-color: var(--primary);
+}
+
+.check-field label {
+  padding-block: var(--space-4);
+  cursor: pointer;
+}
+
+.check-field p {
+  grid-column: 2;
+  margin: 0;
+}
+
 .collection-field {
   display: grid;
   gap: var(--space-4);

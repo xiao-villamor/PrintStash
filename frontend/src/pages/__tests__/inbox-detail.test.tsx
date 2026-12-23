@@ -63,6 +63,8 @@ const reviewItem: InboxItem = {
   data_unreadable: false,
   job_id: "job-7",
   resulting_model_id: null,
+  resulting_multipart_model_id: null,
+  grouping: "separate",
   results: [],
   error_code: null,
   retryable: false,
@@ -211,6 +213,128 @@ describe("InboxDetailPage", () => {
       selected_ids: ["file-1"],
     });
     await waitFor(() => expect(api.importPendingImport).toHaveBeenCalledWith(7, ["file-1"]));
+  });
+
+  const twoFiles: InboxItem = {
+    ...reviewItem,
+    target_collection_id: 88,
+    manifest: {
+      kind: "model_files",
+      files: [
+        { id: "base", name: "base.stl", size: 42, file_type: "stl" },
+        { id: "lid", name: "lid.stl", size: 42, file_type: "stl" },
+      ],
+      selected_ids: ["base", "lid"],
+    },
+  };
+  const groupOption = () =>
+    screen.queryByRole("checkbox", { name: "Group into one multipart model" });
+
+  it("imports several files as one multipart model when asked", async () => {
+    vi.mocked(api.getPendingImport).mockResolvedValue(twoFiles);
+    vi.mocked(api.importPendingImport).mockResolvedValue({ ...twoFiles, state: "importing" });
+    const user = userEvent.setup();
+    renderPage();
+    await screen.findByText("base.stl");
+    expect(groupOption()).not.toBeChecked();
+
+    await user.click(groupOption()!);
+    await user.click(screen.getByRole("button", { name: "Import" }));
+
+    await waitFor(() =>
+      expect(api.updatePendingImport).toHaveBeenCalledWith(
+        7,
+        expect.objectContaining({ grouping: "multipart" }),
+      ),
+    );
+  });
+
+  it("keeps the grouping chosen in the browser extension until the reviewer changes it", async () => {
+    vi.mocked(api.getPendingImport).mockResolvedValue({ ...twoFiles, grouping: "multipart" });
+    vi.mocked(api.importPendingImport).mockResolvedValue({ ...twoFiles, state: "importing" });
+    const user = userEvent.setup();
+    renderPage();
+    await screen.findByText("base.stl");
+    expect(groupOption()).toBeChecked();
+
+    await user.click(groupOption()!);
+    await user.click(screen.getByRole("button", { name: "Import" }));
+
+    await waitFor(() =>
+      expect(api.updatePendingImport).toHaveBeenCalledWith(
+        7,
+        expect.objectContaining({ grouping: "separate" }),
+      ),
+    );
+  });
+
+  it("offers grouping only while the selection can make several models", async () => {
+    vi.mocked(api.getPendingImport).mockResolvedValue(twoFiles);
+    const user = userEvent.setup();
+    renderPage();
+    await screen.findByText("base.stl");
+    expect(groupOption()).toBeVisible();
+
+    await user.click(screen.getByRole("checkbox", { name: "Select lid.stl" }));
+
+    expect(groupOption()).toBeNull();
+  });
+
+  it("does not offer grouping for a provider collection", async () => {
+    vi.mocked(api.getPendingImport).mockResolvedValue({
+      ...reviewItem,
+      manifest: {
+        kind: "collection",
+        members: ["one", "two"].map((id) => ({
+          id,
+          title: `Design ${id}`,
+          page_url: `https://example.test/${id}`,
+        })),
+        selected_ids: ["one", "two"],
+      },
+    });
+    renderPage();
+
+    await screen.findByText("Design one");
+    expect(groupOption()).toBeNull();
+  });
+
+  it("opens the multipart model an import made", async () => {
+    vi.mocked(api.getPendingImport).mockResolvedValue({
+      ...twoFiles,
+      state: "completed",
+      completion: "complete",
+      resulting_model_id: 4,
+      resulting_multipart_model_id: 8,
+    });
+    renderPage();
+
+    expect(await screen.findByRole("link", { name: "Open multipart model" })).toHaveAttribute(
+      "href",
+      "/multipart-models/8",
+    );
+  });
+
+  it("retries the grouping of files that are already imported", async () => {
+    const partial: InboxItem = {
+      ...twoFiles,
+      state: "completed",
+      completion: "partial",
+      resulting_model_id: 4,
+      error_code: "pending_import_grouping_failed",
+      retryable: true,
+    };
+    vi.mocked(api.getPendingImport).mockResolvedValue(partial);
+    vi.mocked(api.retryPendingImport).mockResolvedValue({ ...partial, state: "importing" });
+    const user = userEvent.setup();
+    renderPage();
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "The files were imported, but they couldn't be grouped",
+    );
+
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+
+    expect(api.retryPendingImport).toHaveBeenCalledWith(7);
   });
 
   it("stops destination resolution after the import session retires", async () => {

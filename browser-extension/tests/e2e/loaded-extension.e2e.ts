@@ -417,7 +417,11 @@ describe("loaded extension", () => {
 
   if (process.env.PRINTSTASH_EXTENSION_BROWSER_NAME !== "firefox") {
     it("submits the reviewed selection from a later file page", async () => {
-      const writes: { files: { name: string }[]; gallery: { name: string }[] }[] = [];
+      const writes: {
+        files: { name: string }[];
+        gallery: { name: string }[];
+        grouping?: string;
+      }[] = [];
       const server = createServer(async (request, response) => {
         const path = request.url?.split("?")[0];
         response.setHeader("Content-Type", "application/json");
@@ -432,6 +436,7 @@ describe("loaded extension", () => {
               import_intent: true,
               resumable_slots: true,
               resumable_gallery: true,
+              grouping: true,
             }),
           );
         } else if (path?.endsWith("/capture-source-status")) {
@@ -520,9 +525,11 @@ describe("loaded extension", () => {
         await browser.$("#files-next").click();
         assert.equal(await browser.$("#files-range").getText(), "101–104 of 104");
         await browser.$("#candidate-list input").click();
+        await browser.$("#candidate-list > :nth-child(2) input").click();
         await browser.$("#files-previous").click();
         await browser.$("#page-done").click();
-        assert.equal(await browser.$("#file-count").getText(), "1 of 104");
+        assert.equal(await browser.$("#file-count").getText(), "2 of 104");
+        assert.equal(await browser.$("#grouping-hint").getText(), "Each file becomes a part.");
         await browser.$("#change-images").click();
         const secondImage = browser.$(".gallery-option:nth-child(2) input");
         await secondImage.waitForExist();
@@ -536,7 +543,11 @@ describe("loaded extension", () => {
         );
         assert.deepEqual(
           writes.map(({ files }) => files.map(({ name }) => name)),
-          [["enclosure-101.stl"]],
+          [["enclosure-101.stl", "enclosure-102.stl"]],
+        );
+        assert.deepEqual(
+          writes.map((write) => write.grouping),
+          ["multipart"],
         );
         assert.deepEqual(
           writes.map(({ gallery }) => gallery.map(({ name }) => name)),

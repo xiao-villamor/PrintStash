@@ -772,6 +772,93 @@ class TestBrowserCapture:
         assert e2e_db.exec(select(InboxItem)).all() == []
 
 
+class TestGroupedCapture:
+    """The extension's checkbox: one publication, one Multipart Model."""
+
+    @pytest.mark.asyncio
+    async def test_imports_a_publication_as_one_multipart_model(
+        self, api, superuser_headers, e2e_db
+    ):
+        from tests.factories.capture import DEFAULT_SOURCE_URL, capture_source
+
+        capabilities = await api.get(
+            "/api/v1/inbox/capture-capabilities", headers=superuser_headers
+        )
+        assert capabilities.json()["grouping"] is True
+        meshes = {
+            "boat_hull.stl": (TESTDATA_DIR / "benchy/3dbenchy.stl").read_bytes(),
+            "display_cube.stl": (TESTDATA_DIR / "Calibration Cube.stl").read_bytes(),
+        }
+        started = await api.post(
+            "/api/v1/inbox/capture-sessions",
+            headers=superuser_headers,
+            json={
+                "request_key": "grouped-e2e",
+                "source_url": DEFAULT_SOURCE_URL,
+                "capture_source": capture_source(),
+                "title": "Boat on a cube",
+                "grouping": "multipart",
+                "on_ready": "import",
+                "files": [
+                    {"id": name, "name": name, "file_type": "stl"} for name in meshes
+                ],
+            },
+        )
+        assert started.status_code == 201, started.text
+        item_id = started.json()["item"]["id"]
+        for name, body in meshes.items():
+            declared = await api.post(
+                f"/api/v1/inbox/{item_id}/capture-files",
+                headers=superuser_headers,
+                json={
+                    "id": name,
+                    "filename": name,
+                    "media_type": "model/stl",
+                    "size_bytes": len(body),
+                    "sha256": hashlib.sha256(body).hexdigest(),
+                },
+            )
+            assert declared.status_code == 201, declared.text
+            uploaded = await api.put(
+                f"/api/v1/inbox/capture-upload-slots/{declared.json()['id']}",
+                headers={**superuser_headers, "Content-Type": "model/stl"},
+                content=body,
+            )
+            assert uploaded.status_code == 200, uploaded.text
+        finalized = await api.post(
+            f"/api/v1/inbox/{item_id}/capture-upload-finalize",
+            headers=superuser_headers,
+        )
+        assert finalized.status_code == 200, finalized.text
+        settle()
+
+        status = (
+            await api.get(
+                f"/api/v1/inbox/{item_id}/capture-status", headers=superuser_headers
+            )
+        ).json()
+        assert (status["state"], status["completion"]) == ("completed", "complete")
+        made = (
+            await api.get(
+                f"/api/v1/multipart-models/{status['resulting_multipart_model_id']}",
+                headers=superuser_headers,
+            )
+        ).json()
+        assert (made["name"], [part["name"] for part in made["parts"]]) == (
+            "Boat on a cube",
+            ["boat hull", "display cube"],
+        )
+        for part, body in zip(made["parts"], meshes.values(), strict=True):
+            model = await api.get(
+                f"/api/v1/models/{part['models'][0]['id']}", headers=superuser_headers
+            )
+            file_id = model.json()["files"][0]["id"]
+            download = await api.get(
+                f"/api/v1/files/{file_id}/download", headers=superuser_headers
+            )
+            assert download.content == body
+
+
 class TestBrowserGalleryCapture:
     @pytest.mark.asyncio
     async def test_imports_a_recoverable_publication_gallery(

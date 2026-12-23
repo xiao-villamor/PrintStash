@@ -801,4 +801,33 @@ describe("a capture whose upload reply is lost", () => {
 
     expect(outcome).toEqual({ released: true, recoverable: false });
   });
+
+  it.each([
+    ["advertises it", { grouping: true }, { grouping: "multipart" }],
+    ["does not know it", {}, {}],
+  ])("sends the grouping only when the server %s", async (_label, support, expected) => {
+    const sessions: Record<string, unknown>[] = [];
+    await captureSequentialFiles({
+      vault: "https://vault.test",
+      authorization: "device-test",
+      source,
+      grouping: "multipart",
+      candidates: [{ id: "one", filename: "one.stl", fileType: "stl" }],
+      storage: { get: async () => ({}), set: async () => {}, remove: async () => {} },
+      progress: () => {},
+      download: async () => {
+        throw new Error("Unexpected download");
+      },
+      fetchImpl: async (url, init) => {
+        if (String(url).endsWith("capture-capabilities"))
+          return Response.json({ resumable_slots: true, owner_user_id: 7, ...support });
+        sessions.push(JSON.parse(String(init?.body)));
+        return Response.json({ item: { id: 42, state: "review" }, recoverable: false, slots: [] });
+      },
+    });
+
+    const [{ grouping, ...rest }] = sessions;
+    expect(rest).toMatchObject({ source_url: source.canonical_url });
+    expect(grouping === undefined ? {} : { grouping }).toEqual(expected);
+  });
 });
