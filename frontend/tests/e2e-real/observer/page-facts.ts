@@ -1,4 +1,5 @@
 import type { Fact, Shown } from "./judge.ts";
+import { workshopReaderOf } from "./workshop-facts.ts";
 
 /** A node of the page's accessibility tree, as Playwright writes it. */
 export type Node = { role: string; name: string; states: string; text: string; children: Node[] };
@@ -211,7 +212,9 @@ const BLANK: Node = { role: "main", name: "", states: "", text: "", children: []
 function readerOf(pathname: string, query: URLSearchParams) {
   if (pathname === "/") return readLibrary;
   if (/^\/models\/\d+$/.test(pathname)) return readModel;
-  return pathname === "/settings" && query.get("section") === "trash" ? readTrash : null;
+  if (pathname === "/settings" && query.get("section") === "trash") return readTrash;
+  const read = workshopReaderOf(pathname, query);
+  return read && ((main: Node) => read(main, find, wording));
 }
 
 /** What the page at an address tells the user, as far as the observer can read it. */

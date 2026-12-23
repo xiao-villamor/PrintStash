@@ -229,5 +229,5 @@ export async function connect(
     });
     return (await Promise.all(outputs)).flat();
   };
-  return { stored, work, derived, secrets };
+  return { stored, work, derived, secrets, json };
 }

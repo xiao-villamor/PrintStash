@@ -1,3 +1,11 @@
+import {
+  isAboutPrinting,
+  NotLikeThat,
+  worked,
+  type Workshop,
+  type WorkshopIntent,
+} from "./workshop.ts";
+
 export type Artifact = { name: string; sha256: string };
 
 export type Details = {
@@ -40,7 +48,8 @@ export type Order = { sha256: string; start: boolean };
  * What the user has reason to believe exists. Collections are paths of names, `Parts/Gears`, and
  * `about` says what is known of some of them. `views` are the names of what the user saved.
  * `printed` are the files that a printer was told to print. Once a print has ended well, the
- * product may call a file good that nobody has judged yet.
+ * product may call a file good that nobody has judged yet. The `workshop` is there only in an
+ * installation that has printers.
  */
 export type World = {
   models: Model[];
@@ -52,6 +61,7 @@ export type World = {
   about?: About[];
   views?: string[];
   printed?: string[];
+  workshop?: Workshop;
 };
 
 /**
@@ -85,10 +95,21 @@ export type Intent =
   | { do: "delete"; models: string[] }
   | { do: "restore"; models: string[] }
   | { do: "purge"; models: string[] }
-  | { do: "print"; order: Order };
+  | { do: "print"; order: Order }
+  | WorkshopIntent;
 
 /** The user could not have done this, because what it needs does not exist. */
 export class Impossible extends Error {}
+
+function printed(world: World, intent: WorkshopIntent): World[] {
+  if (!world.workshop) throw new Impossible("There are no printers");
+  try {
+    return worked(world.workshop, intent, Date.now()).map((workshop) => ({ ...world, workshop }));
+  } catch (error) {
+    if (error instanceof NotLikeThat) throw new Impossible(error.message);
+    throw error;
+  }
+}
 
 const within = (path: string, collection: string) =>
   path === collection || path.startsWith(`${collection}/`);
@@ -315,6 +336,7 @@ function withoutTag(world: World, tag: string): World {
  * is known by its mesh alone, so G-code that only such Models hold may also begin a new one.
  */
 export function results(world: World, intent: Intent): World[] {
+  if (isAboutPrinting(intent)) return printed(world, intent);
   const after = apply(world, intent);
   if (intent.do !== "add-model") return [after];
   const known = new Set(
@@ -351,6 +373,7 @@ export function results(world: World, intent: Intent): World[] {
 
 /** The world after an intent is carried out in full. */
 export function apply(world: World, intent: Intent): World {
+  if (isAboutPrinting(intent)) return printed(world, intent)[0];
   switch (intent.do) {
     case "look":
       return world;

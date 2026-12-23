@@ -378,7 +378,7 @@ describe("page facts", () => {
       expect(compareShown(factsOf("/settings?section=trash", trash), none)).toEqual([]);
     });
     it("do not include a page the observer has no reader for", () => {
-      expect(factsOf("/printers", "- main").absent).toEqual([]);
+      expect(factsOf("/materials", "- main").absent).toEqual([]);
     });
     it("do not include a page behind a dialog", () => {
       expect(factsOf("/", '- dialog "New collection"').absent).toEqual([]);

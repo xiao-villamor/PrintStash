@@ -9,6 +9,13 @@ import {
   type TrashedCollection,
   type World,
 } from "./world.ts";
+import {
+  adoptWorkshop,
+  compareWorkshop,
+  owedByWorkshop,
+  withResults,
+  type StoredWorkshop,
+} from "./workshop-judge.ts";
 
 export const KINDS = [
   "missing",
@@ -57,13 +64,15 @@ export type Stored = {
   collections: StoredCollection[];
   trashedCollections: string[];
   views?: string[];
+  workshop?: StoredWorkshop;
 };
 
 /**
  * One list a page shows, such as its Model cards. It is incomplete when the page says it
- * holds more than it lists, and then only what is listed can be judged.
+ * holds more than it lists, and then only what is listed can be judged. It is `passing` when the
+ * page need not show it again once it is loaded again.
  */
-export type Fact = { name: string; values: string[]; complete: boolean };
+export type Fact = { name: string; values: string[]; complete: boolean; passing?: true };
 /**
  * What a page shows. `deep` is whether the Library says that it includes the Models of
  * subfolders. `absent` names the facts that a drawn page of this address has, and this one lacks.
@@ -436,12 +445,14 @@ function viewsOf({ views: expected }: World, { views: found }: Stored): Discrepa
 
 /** Everything the store has wrong about one world. */
 export function compareStored(world: World, stored: Stored): Discrepancy[] {
+  const models = withResults(world.models, world.workshop, stored.workshop);
   return [
-    ...modelsOf(world, stored),
+    ...modelsOf({ ...world, models }, stored),
     ...trashOf(world, stored),
     ...collectionsOf(world, stored),
     ...aboutOf(world, stored),
     ...viewsOf(world, stored),
+    ...compareWorkshop(world.workshop, stored.workshop, stored.models),
   ];
 }
 
@@ -627,6 +638,9 @@ function owedBy(address: string, deep: boolean, stored: Stored): Map<string, Owe
     owed.set("folder counts", exactly(counts));
     owed.set("total", exactly([String(models.length)]));
   }
+  if (stored.workshop)
+    for (const [name, values] of owedByWorkshop(address, stored.workshop))
+      owed.set(name, exactly(values));
   const { asked, model } = modelAt(address, stored);
   if (!asked) return owed;
   const only = (value: string | null | undefined) => exactly(value ? [value] : []);
@@ -686,7 +700,8 @@ export function compareShown(shown: Shown, stored: Stored): Discrepancy[] {
 
 /** Everything that a page shows differently once it is loaded again. */
 export function compareReload(shown: Shown, reloaded: Shown): Discrepancy[] {
-  return shown.facts.flatMap(({ name, values, complete }) => {
+  return shown.facts.flatMap(({ name, values, complete, passing }) => {
+    if (passing) return [];
     const again = reloaded.facts.find((fact) => fact.name === name);
     if (again && (!complete || !again.complete || say(values) === say(again.values))) return [];
     return [
@@ -924,5 +939,6 @@ export function adopt(world: World, stored: Stored): World {
     about: aboutIn(stored),
     views: stored.views,
     printed: world.printed,
+    workshop: adoptWorkshop(world.workshop, stored.workshop, stored.models),
   };
 }

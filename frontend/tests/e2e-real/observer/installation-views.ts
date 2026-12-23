@@ -7,11 +7,16 @@ import type { Shown } from "./judge.ts";
 import { createObserver, Unread, type Limits, type Views } from "./observer.ts";
 import { factsOf } from "./page-facts.ts";
 import { connectPrinter } from "./printer.ts";
+import { readWorkshop, withDigests } from "./workshop-api.ts";
 
 const POLL_MS = 10;
 const PAGE_TIMEOUT_MS = 20_000;
 
-/** Read the four views of an installation of the harness, through the tab its user works in. */
+/**
+ * Read the four views of an installation of the harness, through the tab its user works in.
+ *
+ * With registered printers, what each of them received belongs to the workshop in `stored`.
+ */
 export async function installationViews(
   installation: Installation,
   current: () => Page,
@@ -19,10 +24,16 @@ export async function installationViews(
   const { admin, api } = installation;
   if (!admin) throw new Error("The observer needs the administrator of the installation");
   const context: BrowserContext = current().context();
-  const [{ stored, work, derived, secrets }, printer] = await Promise.all([
+  const [{ stored: library, work, derived, secrets, json }, printer] = await Promise.all([
     connect(api, admin),
     connectPrinter(installation),
   ]);
+  const workshop = () => readWorkshop(json, installation.emulator);
+  const isWorkshop = Boolean(await workshop());
+  const stored = async () => {
+    const [held, printing] = await Promise.all([library(), isWorkshop ? workshop() : undefined]);
+    return printing ? { ...held, workshop: withDigests(printing, held.models) } : held;
+  };
   const browser = await watchBrowser(context, secrets);
   let copy: { page: Page | null; opened: Promise<Page> } | null = null;
   let crashed = false;
@@ -55,7 +66,7 @@ export async function installationViews(
     stored,
     work,
     derived,
-    printed: printer.read,
+    printed: isWorkshop ? async () => ({ commands: [], files: [] }) : printer.read,
     shown: () => read(current()),
     reloaded: async () => {
       copy ??= { page: null, opened: open() };
