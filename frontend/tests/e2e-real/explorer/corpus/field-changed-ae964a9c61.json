@@ -4,7 +4,7 @@
   "class": "product",
   "priority": "high",
   "note": "A part of a multipart set that is not the last one cannot be removed. The product deletes the row of the last part, and the database deletes the choices of that part with it, before they are given to the part that takes its place. The next write finds no row (StaleDataError in _apply_parts, multipart_models.py), the server answers 500 and saves nothing. The last part can be removed.",
-  "failure": "field-changed | parts of the set of the last step | # <something changed before> (<something changed before>) → # <the part of the last step> (<the part of the last step>), # <something changed before> (<something changed before>)",
+  "failure": "field-changed | parts of the set of the last step | still has the part of the last step, before others",
   "commit": "7a3e9cdf969512ff4b3b57ae454c9265b491279a",
   "changed": true,
   "seed": 0,

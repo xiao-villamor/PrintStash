@@ -7,7 +7,7 @@ import { recentOf, type Finding, type Recognise } from "./journey.ts";
 import { covering, type Known } from "./known.ts";
 import type { Step } from "./domains.ts";
 import { artifact } from "./files.ts";
-import { trialOf } from "./offers.ts";
+import { doneBy, trialOf } from "./offers.ts";
 import { countedFor, TIMES, type Failure } from "./reduce.ts";
 import { failureOf, failuresOf, hadNoEffect, isChange } from "./same.ts";
 import type { Attempt } from "./scenes.ts";
@@ -188,10 +188,14 @@ export function knownBesides(
  * Only the failure that a case was kept for tells it. The others that it was kept with are its
  * consequences, and are recognised beside that failure and never alone. The changes before the
  * last step of a case were needed to show it, and so was what went wrong around any of its steps.
- * Without them, in the same order, the failure is another one.
+ * Without them, in the same order, the failure is another one. Who made a multipart set plays no
+ * part in it.
  */
 export function recogniserOf(cases: Case[]): Recognise {
-  const actionOf = (step: Step) => trialOf({ ...step, trouble: undefined });
+  const actionOf = (step: Step) => {
+    const done = doneBy(step);
+    return trialOf(done.act === "new-set" ? done : { ...step, trouble: undefined });
+  };
   const causesOf = (steps: Step[]) =>
     steps.filter((step, at) => step.trouble || (isChange(step) && at < steps.length - 1));
   const isLike = (cause: Step, step: Step) =>
