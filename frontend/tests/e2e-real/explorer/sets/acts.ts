@@ -16,11 +16,15 @@ const onSet = ({ set }: { set: string }): SetPlace => ({ page: "set", set });
 const inTrash = () => ({ page: "trash" as const });
 const main = (page: Page) => page.getByRole("main");
 
-async function editing(page: Page) {
+async function giveUpEdit(page: Page) {
   const open = button(main(page), "Edit multipart set").or(button(main(page), "Add a part"));
   const giveUp = button(main(page), "Cancel");
   await open.or(giveUp).first().waitFor();
   if (await giveUp.isVisible()) await giveUp.click();
+}
+
+async function editing(page: Page) {
+  await giveUpEdit(page);
   await button(main(page), "Edit multipart set").click();
 }
 
@@ -360,6 +364,7 @@ export const setActs: ActsOf<SetSteps> = {
     asks: ({ set }) => ({ do: "trash-set", set }),
     changes: ({ collection }) => [inside(collection)],
     prepare: async (page, _step, { twice }) => {
+      await giveUpEdit(page);
       await button(main(page), "Move to Trash").click();
       const dialog = page.getByRole("dialog", { name: "Move this multipart set to Trash?" });
       return clicking(button(dialog, "Move to Trash"), twice);
