@@ -49,7 +49,6 @@ class PrinterCapabilities(BaseModel):
     can_measure_consumption: bool = False
     can_report_material_state: bool = False
     can_import_history: bool = False
-    support_level: str = "stable"
     support_notes: list[str] = Field(default_factory=list)
     unsupported_actions: list[str] = Field(default_factory=list)
     accepted_print_formats: list[PrintArtifactFormat] = Field(default_factory=list)

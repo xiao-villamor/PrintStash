@@ -40,6 +40,7 @@
 
 ### Changed
 
+- **Printer integrations** no longer carry a Beta label. Printer pages and **Diagnostics** list what each integration cannot do, and the [compatibility table](README.md#printer-compatibility) names the printers each one works with. The API drops `support_level` from printer capabilities and diagnostics; read `support_notes`, `notes` and `unsupported_actions` instead. Storage providers keep their own label.
 - The full image builds Apache OpenDAL 0.60.0 (Python binding 0.48.0) with Rust 1.100. Building the image yourself needs no new steps.
 - The page where you allow an assistant to connect over MCP has a new design and follows your PrintStash language and theme. It shows who is asking, what they can do in your library and on your printers, and when access ends. Expired and blocked requests say what to do next.
 - The fleet routing map marks active prints with a stationary dashed line and a steady printer outline. Printing and assigned routes stay distinct with reduced motion enabled.

@@ -92,10 +92,9 @@ describe("printerAccess", () => {
 });
 
 describe("printerCapabilities", () => {
-  it("enables every capability at stable support", () => {
+  it("enables every capability", () => {
     const capabilities = printerCapabilities();
 
-    expect(capabilities.support_level).toBe("stable");
     expect(capabilities.can_send_gcode).toBe(true);
   });
 

@@ -133,7 +133,7 @@ describe("README badges", () => {
   );
 
   it("uses the same rounded style across the badge row", () => {
-    expect(badges).toHaveLength(6);
+    expect(badges).toHaveLength(5);
     expect(new Set(badges.map((badge) => badge.searchParams.get("style")))).toEqual(
       new Set(["flat"]),
     );

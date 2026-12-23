@@ -120,9 +120,6 @@ class TestProviderConformance:
 
     def test_capability_metadata_is_honest(self, provider):
         caps = capabilities_for_provider(provider)
-        assert caps.support_level in {"stable", "beta", "experimental"}
-        if caps.support_level != "stable":
-            assert caps.support_notes, "non-stable providers must explain themselves"
         # Every advertised gap is a capability the provider really lacks.
         for action in caps.unsupported_actions:
             assert not caps.supports(Capability(action))

@@ -478,10 +478,8 @@ def farm_dashboard(
     "/{printer_id}/diagnostics",
     summary="Check provider configuration and connectivity",
     description=(
-        "Returns provider support level, configured capabilities, and live "
-        "configuration/connectivity checks without exposing stored secrets. "
-        "Bambu LAN is reported as beta/status-control-only until upload/send "
-        "support is implemented."
+        "Returns the provider's capabilities, unsupported actions and notes, and "
+        "live configuration/connectivity checks without exposing stored secrets."
     ),
 )
 async def printer_diagnostics(
@@ -505,7 +503,6 @@ async def printer_diagnostics(
         return {
             "printer_id": p.id,
             "provider": p.provider.value,
-            "support_level": summary["support_level"],
             "capabilities": summary["capabilities"],
             "unsupported_actions": summary["unsupported_actions"],
             "notes": summary["notes"],

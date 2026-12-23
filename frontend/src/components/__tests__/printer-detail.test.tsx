@@ -227,23 +227,22 @@ describe("PrinterDetailPage", () => {
       ).toBeVisible();
     });
 
-    it("puts the full beta notice in diagnostics", async () => {
+    it("lists the provider's limits in diagnostics only", async () => {
       const user = userEvent.setup();
-      const note = "Upload and explicit start are beta features.";
+      const note =
+        "File deletion, raw G-code controls, and measured filament consumption are unavailable.";
       renderPrinter({
         printer: aPrinter({
           id: 4,
           provider: "bambu_lan",
           capabilities: printerCapabilities({
-            support_level: "beta",
             support_notes: [note],
             can_send_gcode: false,
           }),
         }),
       });
 
-      expect(await screen.findByText("Beta", { exact: true })).toBeVisible();
-      await user.click(screen.getByRole("tab", { name: "Settings" }));
+      await user.click(await screen.findByRole("tab", { name: "Settings" }));
       expect(screen.queryByText(note)).not.toBeInTheDocument();
       await user.click(screen.getByRole("tab", { name: "Diagnostics" }));
       expect(

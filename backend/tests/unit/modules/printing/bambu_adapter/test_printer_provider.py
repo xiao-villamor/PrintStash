@@ -57,26 +57,23 @@ class TestCapabilities:
         caps = capabilities_for_provider(PrinterProvider.MOONRAKER)
         assert caps.can_upload is True
         assert caps.can_pause is True
-        assert caps.support_level == "stable"
 
     def test_bambu_capabilities(self):
         caps = capabilities_for_provider(PrinterProvider.BAMBU_LAN)
         assert caps.can_upload is True
         assert caps.can_start is True
         assert caps.can_pause is True
-        assert caps.support_level == "beta"
         assert caps.can_list_files
 
-    def test_prusalink_declares_its_beta_capability_set(self):
+    def test_prusalink_declares_its_capability_set(self):
         caps = PrusaLinkProvider.capabilities
         assert caps.can_upload is True
         assert caps.can_start is True
         assert caps.can_list_files is True
         assert caps.can_send_gcode is False
         assert caps.can_measure_consumption is False
-        assert caps.support_level == "beta"
 
-    def test_centauri_declares_its_beta_capability_set(self):
+    def test_centauri_declares_its_capability_set(self):
         caps = ElegooCentauriProvider.capabilities
         assert caps.can_live_status is True
         assert caps.can_start is True
@@ -84,16 +81,14 @@ class TestCapabilities:
         assert caps.can_upload is True
         assert caps.can_list_files is False
         assert caps.can_send_gcode is False
-        assert caps.support_level == "beta"
 
-    def test_octoprint_declares_its_beta_capability_set(self):
+    def test_octoprint_declares_its_capability_set(self):
         caps = OctoPrintProvider.capabilities
         assert caps.can_upload is True
         assert caps.can_start is True
         assert caps.can_list_files is True
         assert caps.can_send_gcode is False
         assert caps.can_measure_consumption is False
-        assert caps.support_level == "beta"
 
 
 class TestDetectPrinterModel:

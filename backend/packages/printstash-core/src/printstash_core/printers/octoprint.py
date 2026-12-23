@@ -56,10 +56,8 @@ OCTOPRINT_CAPABILITIES = ProviderCapabilities(
         }
     ),
     refuses_start_over_print=True,
-    support_level="beta",
     accepted_print_formats=frozenset({PrintArtifactFormat.GCODE_TEXT}),
     support_notes=(
-        "OctoPrint support is beta pending broader hardware validation.",
         "Raw G-code controls and measured filament consumption are unavailable.",
         "Print history keeps only the latest run of each file, and counts a "
         "cancel as a failure.",

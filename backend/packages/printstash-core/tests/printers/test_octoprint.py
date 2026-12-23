@@ -727,13 +727,6 @@ class TestSubscribeSnapshots:
 
 
 class TestCapabilities:
-    def test_declares_itself_beta(self) -> None:
-        # `docs/provider-support.md` publishes this level and the UI shows it,
-        # so the two must not drift: the doc says beta because physical-printer
-        # coverage is still expanding, and the UI's "supervise first prints"
-        # warning is driven from here.
-        assert OCTOPRINT_CAPABILITIES.support_level == "beta"
-
     def test_satisfies_the_neutral_printer_protocol(self) -> None:
         client = OctoPrintFactory().build(
             OctoPrintConfig("http://octoprint.local", "key")

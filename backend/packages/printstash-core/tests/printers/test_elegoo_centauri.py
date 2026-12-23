@@ -1250,10 +1250,6 @@ class TestCapabilities:
     def test_reads_print_history(self) -> None:
         assert ELEGOO_CENTAURI_CAPABILITIES.can_import_history
 
-    def test_declares_itself_beta(self) -> None:
-        # `docs/provider-support.md` publishes this level and the UI shows it.
-        assert ELEGOO_CENTAURI_CAPABILITIES.support_level == "beta"
-
     def test_satisfies_the_neutral_printer_protocol(self) -> None:
         client = ElegooCentauriFactory().build(
             ElegooCentauriConfig(HOST, "elegoo_centauri_carbon")

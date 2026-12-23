@@ -592,7 +592,6 @@ def provider_diagnostic_summary(provider: PrinterProvider) -> dict[str, object]:
     capabilities = capabilities_for_provider(provider)
     return {
         "provider": provider.value,
-        "support_level": capabilities.support_level,
         "capabilities": capabilities.action_flags(),
         "unsupported_actions": list(capabilities.unsupported_actions),
         "notes": list(capabilities.support_notes),

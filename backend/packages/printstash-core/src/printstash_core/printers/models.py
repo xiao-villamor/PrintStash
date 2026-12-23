@@ -136,7 +136,6 @@ class ProviderCapabilities:
 
     supported: frozenset[Capability]
     accepted_print_formats: frozenset[PrintArtifactFormat] = frozenset()
-    support_level: str = "stable"
     support_notes: tuple[str, ...] = ()
     requires_ready_before_send: bool = False
     refuses_start_over_print: bool = False
@@ -234,7 +233,6 @@ class ProviderCapabilities:
     def as_api_dict(self) -> dict[str, object]:
         return {
             **self.action_flags(),
-            "support_level": self.support_level,
             "support_notes": list(self.support_notes),
             "unsupported_actions": list(self.unsupported_actions),
             "accepted_print_formats": [

@@ -83,7 +83,7 @@ export function printerAccess(override?: Partial<PrinterAccess>): PrinterAccess 
 }
 
 /**
- * Every capability enabled, at `stable` support.
+ * Every capability enabled.
  *
  * The UI disables controls from this block, so a test asserting a control is
  * *absent* has to turn the matching capability off rather than trust a default —
@@ -102,7 +102,6 @@ export function printerCapabilities(override?: Partial<PrinterCapabilities>): Pr
     can_send_gcode: true,
     can_measure_consumption: true,
     can_import_history: true,
-    support_level: "stable",
     support_notes: [],
     unsupported_actions: [],
     accepted_print_formats: ["gcode_text"],
@@ -115,7 +114,6 @@ export function aPrinterDiagnostics(override?: Partial<PrinterDiagnostics>): Pri
   return {
     printer_id: 4,
     provider: "moonraker",
-    support_level: "stable",
     capabilities: printerCapabilities(),
     unsupported_actions: [],
     notes: [],
