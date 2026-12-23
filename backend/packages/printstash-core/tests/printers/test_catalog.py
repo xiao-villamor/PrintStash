@@ -109,7 +109,7 @@ class TestSetupOptions:
     def test_offers_a_setup_path_for_every_provider(self) -> None:
         assert {option.provider_id for option in SETUP_OPTIONS} == set(ProviderId)
 
-    def test_labels_and_notes_carry_no_maturity_label(self) -> None:
+    def test_describes_providers_without_a_maturity_label(self) -> None:
         texts = [
             text
             for option in SETUP_OPTIONS
