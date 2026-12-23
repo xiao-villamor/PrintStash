@@ -40,7 +40,7 @@ export const looks: ActsOf<Looks> = {
   },
   "open-printer": {
     does: "look",
-    weight: 6,
+    weight: 80,
     where: onPrinters,
     leadsTo: ({ printer }) => onPrinter(printer),
     look: async (page, { printer }) => {
@@ -50,7 +50,7 @@ export const looks: ActsOf<Looks> = {
   },
   "show-printer": {
     does: "look",
-    weight: 4,
+    weight: 60,
     where: ({ printer }) => onPrinter(printer),
     leadsTo: ({ printer, tab }) => onPrinter(printer, tab),
     look: (page, { tab }) =>

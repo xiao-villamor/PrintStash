@@ -51,7 +51,7 @@ const command = (page: Page, name: string) =>
 export const controlActs: ActsOf<Changes> = {
   "send-file": {
     does: "change",
-    weight: 5,
+    weight: 8,
     where: ({ model }) => onModel(model),
     asks: ({ file, printer }) => ({ do: "send-print", file, printer, start: false }),
     changes: ({ printer }) => pagesOf(printer),
@@ -59,7 +59,7 @@ export const controlActs: ActsOf<Changes> = {
   },
   "send-print": {
     does: "change",
-    weight: 9,
+    weight: 40,
     where: ({ model }) => onModel(model),
     asks: ({ file, printer }) => ({ do: "send-print", file, printer, start: true }),
     changes: ({ printer }) => pagesOf(printer),
@@ -67,7 +67,7 @@ export const controlActs: ActsOf<Changes> = {
   },
   "start-file": {
     does: "change",
-    weight: 8,
+    weight: 40,
     where: ({ printer }) => onPrinter(printer, "files"),
     asks: ({ file, printer }) => ({ do: "start-file", file, printer }),
     changes: ({ printer }) => pagesOf(printer),
@@ -77,7 +77,7 @@ export const controlActs: ActsOf<Changes> = {
   },
   "delete-file": {
     does: "change",
-    weight: 4,
+    weight: 12,
     where: ({ printer }) => onPrinter(printer, "files"),
     asks: ({ file, printer }) => ({ do: "delete-file", file, printer }),
     changes: () => [],
@@ -88,7 +88,7 @@ export const controlActs: ActsOf<Changes> = {
   },
   "pause-print": {
     does: "change",
-    weight: 8,
+    weight: 40,
     where: ({ printer }) => onPrinter(printer),
     asks: ({ printer }) => ({ do: "control-print", printer, control: "pause" }),
     changes: ({ printer }) => pagesOf(printer),
@@ -96,7 +96,7 @@ export const controlActs: ActsOf<Changes> = {
   },
   "resume-print": {
     does: "change",
-    weight: 10,
+    weight: 40,
     where: ({ printer }) => onPrinter(printer),
     asks: ({ printer }) => ({ do: "control-print", printer, control: "resume" }),
     changes: ({ printer }) => pagesOf(printer),
@@ -104,7 +104,7 @@ export const controlActs: ActsOf<Changes> = {
   },
   "cancel-print": {
     does: "change",
-    weight: 9,
+    weight: 30,
     where: ({ printer }) => onPrinter(printer),
     asks: ({ printer }) => ({ do: "control-print", printer, control: "cancel" }),
     changes: ({ printer }) => pagesOf(printer),

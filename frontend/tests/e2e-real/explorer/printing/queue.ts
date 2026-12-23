@@ -47,7 +47,7 @@ const LABEL = { rush: "Rush", normal: "Normal", low: "Low" } as const;
 export const queueActs: ActsOf<Changes> = {
   "queue-print": {
     does: "change",
-    weight: 12,
+    weight: 20,
     where: ({ model }) => onModel(model),
     asks: ({ file, printer, copies, priority }) => ({
       do: "queue-print",
