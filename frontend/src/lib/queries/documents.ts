@@ -9,6 +9,7 @@ import {
   listModelDocuments,
   updateDocument,
   uploadDocument,
+  type DocumentCreate,
 } from "@/lib/api/documents";
 import { libraryChanged, libraryWrite } from "@/lib/library-changes";
 import { queryKeys } from "@/lib/query-client";
@@ -121,13 +122,15 @@ export function useDocumentMutations() {
     create: useMutation({
       mutationFn: ({
         payload,
+        key,
         session,
       }: {
-        payload: Parameters<typeof createDocument>[0];
+        payload: DocumentCreate;
+        key: string;
         session: number;
       }) => {
         requireSessionVersion(session);
-        return libraryWrite(client, "published", () => createDocument(payload));
+        return libraryWrite(client, "published", () => createDocument(payload, key));
       },
       onMutate: prepare,
       onSuccess: async (document, _, version) => {

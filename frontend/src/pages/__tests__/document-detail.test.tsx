@@ -658,6 +658,59 @@ describe("DocumentDetailPage", () => {
         }),
       );
     });
+
+    function renderUnansweredCreate(answers: (() => Response | Promise<Response>)[]) {
+      const keys: (string | null)[] = [];
+      renderDocument({
+        at: "/documents/new",
+        routes: {
+          "POST /api/v1/documents": (_url, init) => {
+            keys.push(new Headers(init?.headers).get("Idempotency-Key"));
+            const answer = answers.shift();
+            if (!answer) throw new Error("One save more than the test expects");
+            return answer();
+          },
+          "GET /api/v1/documents/9": json(aDocument({ id: 9, name: "Created once" })),
+        },
+      });
+      return keys;
+    }
+    const lost = () => Promise.reject(new TypeError("Failed to fetch"));
+    const created = () => json(aDocument({ id: 9, name: "Created once" }));
+
+    it("saves again under the same request when the answer was lost", async () => {
+      const user = userEvent.setup();
+      const keys = renderUnansweredCreate([lost, created]);
+      await user.type(await screen.findByPlaceholderText(/Write markdown/), "Oil the parts");
+      const save = screen.getByRole("button", { name: /Save/ });
+
+      await user.click(save);
+      await waitFor(() => expect(keys).toHaveLength(1));
+      await waitFor(() => expect(save).toBeEnabled());
+      await user.click(save);
+
+      expect(await screen.findByDisplayValue("Created once")).toBeInTheDocument();
+      expect(keys[0]).toMatch(/^[0-9a-f]{32}$/);
+      expect(keys).toEqual([keys[0], keys[0]]);
+    });
+
+    it("starts a new request once the server says the first one is spent", async () => {
+      const user = userEvent.setup();
+      const spent = () => json({ detail: "document_request_conflict" }, 409);
+      const keys = renderUnansweredCreate([lost, spent, created]);
+      await user.type(await screen.findByPlaceholderText(/Write markdown/), "Oil the parts");
+      const save = screen.getByRole("button", { name: /Save/ });
+
+      for (const attempt of [1, 2, 3]) {
+        await waitFor(() => expect(save).toBeEnabled());
+        await user.click(save);
+        await waitFor(() => expect(keys).toHaveLength(attempt));
+      }
+
+      expect(await screen.findByDisplayValue("Created once")).toBeInTheDocument();
+      expect(keys[1]).toBe(keys[0]);
+      expect(keys[2]).not.toBe(keys[0]);
+    });
   });
 
   describe("a binary document", () => {

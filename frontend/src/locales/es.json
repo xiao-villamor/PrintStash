@@ -6564,6 +6564,7 @@
   "Loading material setup…": "Cargando la configuración de materiales…",
   "Material setup unavailable.": "Configuración de materiales no disponible.",
   "No material slots reported.": "No se han detectado ranuras de material.",
+  "This request already created a document. Check your documents before saving again.": "Esta petición ya creó un documento. Revisa tus documentos antes de guardar de nuevo.",
   "This request was already used for another job. Check the queue before adding it again.": "Esta petición ya se usó para otro trabajo. Revisa la cola antes de añadirlo de nuevo.",
   "The printer is not ready. Check its live status.": "La impresora no está lista. Comprueba su estado en directo.",
   "This printer is busy with a print or needs attention. Finish or clear that before starting another.": "Esta impresora está ocupada con una impresión o necesita atención. Termina o resuelve eso antes de iniciar otra.",

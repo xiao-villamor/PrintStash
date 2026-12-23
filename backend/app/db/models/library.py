@@ -821,6 +821,7 @@ class Document(SQLModel, table=True):
             "model_id IS NULL OR (collection_id IS NULL AND multipart_model_id IS NULL)",
             name="document_model_owns_scope",
         ),
+        Index("uq_documents_create_request_key", "create_request_key", unique=True),
     )
 
     id: Optional[int] = Field(default=None, primary_key=True)
@@ -849,6 +850,9 @@ class Document(SQLModel, table=True):
     filename: Optional[str] = Field(default=None, max_length=255)  # binary
     size_bytes: Optional[int] = None
     sha256: Optional[str] = Field(default=None, max_length=64)
+
+    create_request_key: str | None = Field(default=None, max_length=64)
+    create_request_fingerprint: str | None = Field(default=None, max_length=64)
 
     deleted_at: Optional[NaiveDatetime] = Field(default=None, index=True)
     deleted_by: Optional[int] = Field(default=None, foreign_key="users.id")

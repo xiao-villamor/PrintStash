@@ -1,6 +1,6 @@
 {
   "id": "duplicated-b40f6b4621",
-  "status": "open",
+  "status": "fixed",
   "class": "product",
   "priority": "high",
   "note": "When the answer to a new document is lost, its user sees an error and saves again, and then there are two documents with the same name and text. The page keeps the draft (document-detail.tsx, save), createDocument sends no idempotency key and POST /documents takes none.",

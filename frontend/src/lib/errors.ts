@@ -305,6 +305,8 @@ const ERROR_MESSAGES = {
     "The archive limits changed since this review. Upload the archive again to review it.",
   document_import_result_missing:
     "A saved guide was removed. Review or restore it before retrying.",
+  document_request_conflict:
+    "This request already created a document. Check your documents before saving again.",
   document_import_intent_mismatch:
     "A saved guide was moved or assigned elsewhere. Review that change before retrying.",
   multipart_model_slug_exists:
