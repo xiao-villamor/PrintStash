@@ -6,7 +6,7 @@ import { newTally } from "./journey.ts";
 import type { Known } from "./known.ts";
 import { claimPlace, releasePlace } from "./leftovers.ts";
 import type { Step } from "./domains.ts";
-import { played, scenesIn, type Attempt, type Machine } from "./scenes.ts";
+import { played, scenesIn, together, type Attempt, type Machine } from "./scenes.ts";
 import { walk } from "./shorter.ts";
 
 type Performance = { sequence: Step[]; startState: StartState; known: Known[] };
@@ -17,7 +17,8 @@ type Performance = { sequence: Step[]; startState: StartState; known: Known[] };
  * `play` uses an installation that was reset. If all journeys begin from `always`, the next one
  * is made ready meanwhile. `playNew` uses a new one, with its own processes and directory, and
  * removes it. `close` ends everything that was started in `out`, and only then says what could
- * not be ended or removed. No open case of the corpus is recognised, so each failure is given.
+ * not be ended or removed. A journey whose page did not settle is done twice. No open case of
+ * the corpus is recognised, so each failure is given.
  */
 export async function openPlayer<Scene>(
   machine: Machine<Scene>,
@@ -48,7 +49,7 @@ export async function openPlayer<Scene>(
       throw error;
     });
 
-  const perform = async (
+  const performOnce = async (
     prepare: () => Promise<Scene>,
     { sequence, known }: Performance,
   ): Promise<Attempt> => {
@@ -72,23 +73,36 @@ export async function openPlayer<Scene>(
         ),
     );
     signal.throwIfAborted();
+    return attempt;
+  };
+
+  const perform = async (
+    prepare: () => Promise<Scene>,
+    prepareAgain: () => Promise<Scene>,
+    wanted: Performance,
+  ): Promise<Attempt> => {
+    const first = await performOnce(prepare, wanted);
+    const attempt =
+      first.end === "inconclusive" && first.unsettled
+        ? together(first, await performOnce(prepareAgain, wanted))
+        : first;
     if (attempt.end !== "found") return attempt;
     return { ...attempt, discrepancies: publishableFindings(attempt.discrepancies) };
   };
 
   return {
-    play: (performance: Performance): Promise<Attempt> =>
-      perform(
-        async () =>
-          (await (always ? scenes.next(true) : scenes.again(performance.startState))).scene,
-        performance,
-      ),
+    play: (performance: Performance): Promise<Attempt> => {
+      const prepare = async () =>
+        (await (always ? scenes.next(true) : scenes.again(performance.startState))).scene;
+      return perform(prepare, prepare, performance);
+    },
     playNew: async (performance: Performance): Promise<Attempt> => {
       news += 1;
       const home = join(place, `new-${news}`);
-      const prepare = () => machine.prepare(home, performance.startState, { used: false, signal });
+      const prepare = (used: boolean) => () =>
+        machine.prepare(home, performance.startState, { used, signal });
       const { result, unclosed } = await thenClose(
-        () => perform(prepare, performance),
+        () => perform(prepare(false), prepare(true), performance),
         [() => machine.clean(home)],
       );
       if (unclosed.length) unclean.add(home);

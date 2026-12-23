@@ -125,6 +125,7 @@ export async function readCommand(args: string[], tools: string): Promise<Comman
     most,
     length: count(values.length, 8),
     starts,
+    shows: replayed ? 0 : 2,
     homes: most === 1 ? ["one"] : ["one", "two"],
     tools,
     cases: replayed ? [] : corpus(),

@@ -14,6 +14,7 @@ import {
   Inconclusive,
   NotOffered,
   Recognised,
+  Unsettled,
   type Excused,
   type Finding,
   type Notes,
@@ -107,6 +108,7 @@ describe("a run", () => {
   let cancelled = new AbortController();
   let scene = computer();
   const plan = (changes: Partial<Plan> = {}): Plan => ({
+    shows: 0,
     generator: seeded,
     seed: 1,
     budget: 60_000,
@@ -312,6 +314,90 @@ describe("a run", () => {
     });
   });
 
+  describe("with a page that never settles", () => {
+    const hangs = (found: string): Finding => ({
+      kind: "page-never-settles",
+      subject: "page at /models/3",
+      expected: "every request of the page ends",
+      found,
+    });
+    const waits = "GET /api/v1/models/3 is not answered";
+    const unsettled = (finds: (journey: number) => string | null) => {
+      scene.does.take = async (_step, journey) => {
+        const found = finds(journey);
+        if (found !== null) throw new Unsettled("unsettled: 1 requests", hangs(found));
+      };
+    };
+    it("finds it when the page does the same again", async () => {
+      unsettled(() => waits);
+      const summary = summarize(await explore(plan(), scene.machine));
+      expect(summary).toMatchObject({
+        verdict: "discrepancy",
+        sequence: [trash],
+        discrepancies: [{ kind: "page-never-settles", found: waits }],
+      });
+      expect(scene.played.length).toBe(2);
+    });
+    it("has no verdict when the page waits for something else then", async () => {
+      unsettled((journey) => (journey === 1 ? waits : "GET /api/v1/tags is not answered"));
+      const run = await explore(plan({ most: 1 }), scene.machine);
+      expect(run).toMatchObject({ discoveries: [], inconclusive: ["unsettled: 1 requests"] });
+    });
+    it("has no verdict when only one of the two says what the page waits for", async () => {
+      scene.does.take = async (_step, journey) => {
+        if (journey === 1) throw new Unsettled("unsettled: 1 requests", hangs(waits));
+        throw new Inconclusive("the installation is busy");
+      };
+      const run = await explore(plan({ most: 1 }), scene.machine);
+      expect(run).toMatchObject({ discoveries: [], inconclusive: ["the installation is busy"] });
+    });
+    it("finds nothing when the page settles then", async () => {
+      unsettled((journey) => (journey === 1 ? waits : null));
+      const run = await explore(plan({ most: 1 }), scene.machine);
+      expect(run).toMatchObject({ discoveries: [], inconclusive: [] });
+    });
+  });
+
+  describe("that shows again what it found", () => {
+    const fails = (...journeys: number[]) => {
+      scene.does.take = async (_step, journey) => {
+        if (journeys.includes(journey)) throw new Found([finding]);
+      };
+    };
+    it("says how often it was met", async () => {
+      fails(1, 3);
+      const summary = summarize(await explore(plan({ shows: 2 }), scene.machine));
+      expect(summary.shown).toEqual({ times: 1, of: 2 });
+      expect(summary.message).toContain("shown again 1/2");
+    });
+    it("counts no other failure", async () => {
+      scene.does.take = async (_step, journey) => {
+        throw new Found([journey === 1 ? finding : other]);
+      };
+      const run = await explore(plan({ shows: 2 }), scene.machine);
+      expect(run.discoveries[0].shown).toEqual({ times: 0, of: 2 });
+    });
+    it("does not count its actions", async () => {
+      fails(1, 2, 3);
+      const run = await explore(plan({ shows: 2 }), scene.machine);
+      expect(run.tally.actions).toBe(1);
+      expect(run.journeys).toBe(1);
+    });
+    it("plays nothing more when nothing was found", async () => {
+      await explore(plan({ shows: 2 }), scene.machine);
+      expect(scene.played.length).toBe(3);
+    });
+    it("stops when somebody stops the run", async () => {
+      scene.does.take = async (_step, journey) => {
+        if (journey === 2) cancelled.abort(new Error("Cancelled by SIGTERM"));
+        throw new Found([finding]);
+      };
+      const run = await explore(plan({ shows: 2 }), scene.machine);
+      expect(run.discoveries[0].shown).toEqual({ times: 0, of: 0 });
+      expect(scene.played.length).toBe(2);
+    });
+  });
+
   describe("of a stored sequence", () => {
     const stored: Replay = {
       seed: 1,
@@ -505,6 +591,24 @@ describe("a player of given journeys", () => {
       end: "inconclusive",
       reason: "unsettled: 1 requests",
     });
+    await player.close();
+  });
+  it.each<{ name: string; second: string; end: string }>([
+    { name: "a failure when it waits for the same twice", second: "GET /a", end: "found" },
+    { name: "no verdict when it waits for something else", second: "GET /b", end: "inconclusive" },
+  ])("gives a page that never settles as $name", async ({ second, end }) => {
+    scene.does.take = async (_step, journey) => {
+      const found = `${journey === 1 ? "GET /a" : second} is not answered`;
+      throw new Unsettled("unsettled: 1 requests", {
+        kind: "page-never-settles",
+        subject: "page at /",
+        expected: "every request of the page ends",
+        found,
+      });
+    };
+    const player = await open(null);
+    expect(await player.playNew(once)).toMatchObject({ end });
+    expect(homes()).toEqual(["new-1", "new-1"]);
     await player.close();
   });
   it("gives no answer once somebody stopped it", async () => {

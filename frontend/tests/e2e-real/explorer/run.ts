@@ -1,17 +1,21 @@
 import { join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { thenClose } from "./closing.ts";
 import type { StartState } from "./act.ts";
 import { recogniserOf, type Case } from "./corpus.ts";
 import type { Generator, Host } from "./generator.ts";
+import type { Step } from "./domains.ts";
 import { createGuide } from "./guide.ts";
 import { Found, newTally } from "./journey.ts";
 import { knownFindings } from "./known.ts";
 import { claimPlace, releasePlace } from "./leftovers.ts";
 import { pick, WEIGHTS } from "./offers.ts";
-import type { Discovery, Repeat, Run } from "./report.ts";
+import type { Discovery, Repeat, Run, Shown } from "./report.ts";
+import { failuresOf } from "./same.ts";
 import {
   played,
   scenesIn,
+  together,
   type Attempt,
   type Begun,
   type Machine,
@@ -22,8 +26,8 @@ import {
 /**
  * What to explore and for how long. The journeys begin from the `starts` in turn and `most` is
  * how many of them there may be. Each of the `homes` is a directory for an installation: with
- * two, one is made ready while the user works in the other. The run goes on after a failure of
- * the `cases` that are open.
+ * two, one is made ready while the user works in the other. A finding is shown `shows` times
+ * more. The run goes on after a failure of the `cases` that are open.
  */
 export type Plan = Order & {
   generator: Generator;
@@ -31,11 +35,13 @@ export type Plan = Order & {
   budget: number;
   most: number;
   length: number;
+  shows: number;
   tools: string;
   cases: Case[];
   say: (line: string) => void;
 };
 
+type Finds = Pick<Discovery, "sequence" | "startState" | "discrepancies">;
 type Play = Parameters<Host["journey"]>[0];
 
 /**
@@ -43,14 +49,15 @@ type Play = Parameters<Host["journey"]>[0];
  * it found something.
  *
  * A journey without a verdict is played once more, because a busy machine explains one and
- * rarely two in a row. The run keeps why. Nothing is left running, whatever fails, and what
- * could not be ended is told beside what was found.
+ * rarely two in a row. The run keeps why. If its page never settles again, that is found. What
+ * was found is shown up to `shows` more times in the time that is left. Nothing is left running,
+ * whatever fails, and what could not be ended is told beside what was found.
  */
 export async function explore<Scene>(
   plan: Plan,
   machine: Machine<Scene>,
 ): Promise<Run & { browser: string }> {
-  const { generator, seed, budget, most, length, tools, starts, signal, say } = plan;
+  const { generator, seed, budget, most, length, shows, tools, starts, signal, say } = plan;
   const recognise = recogniserOf(plan.cases);
   const known = knownFindings();
   const tally = newTally();
@@ -64,6 +71,29 @@ export async function explore<Scene>(
   let begun = performance.now();
   const msLeft = () => budget - (performance.now() - begun);
   const goesOn = () => !signal.aborted && msLeft() > 0;
+
+  const doing =
+    (steps: Step[]): Play =>
+    async ({ take }) => {
+      for (const step of steps) await take(step);
+    };
+
+  const showAgain = async ({ sequence, startState, discrepancies }: Finds): Promise<Shown> => {
+    const [gravest] = failuresOf(discrepancies, sequence);
+    const shown = { times: 0, of: 0 };
+    while (sequence.length && shown.of < shows && goesOn()) {
+      const { taken, ...again } = await played(async () => {
+        const { scene } = await scenes.again(startState);
+        if (!player?.isAlive()) player = await machine.launch();
+        return player.begin(scene, { known, recognise, tally: newTally() });
+      }, doing(sequence));
+      if (signal.aborted) break;
+      shown.of += 1;
+      if (again.end === "found" && isDeepStrictEqual(taken, sequence))
+        shown.times += Number(failuresOf(again.discrepancies, taken).includes(gravest));
+    }
+    return shown;
+  };
 
   const attempt = async (play: Play, nextScene: () => Promise<Begun<Scene>>) => {
     signal.throwIfAborted();
@@ -97,10 +127,9 @@ export async function explore<Scene>(
       if (result.end === "inconclusive" && result.taken.length && goesOn()) {
         const { taken, start, reason } = result;
         say(`played again, because of ${reason}`);
-        const repeat: Play = async ({ take }) => {
-          for (const step of taken) await take(step);
-        };
-        result = await attempt(repeat, () => scenes.again(start));
+        const first = result;
+        const again = await attempt(doing(taken), () => scenes.again(start));
+        result = { ...together(first, again), start };
         const { end: ended } = result;
         repeated.push({ journey: journeys + 1, startState: start, sequence: taken, reason, ended });
       }
@@ -108,7 +137,9 @@ export async function explore<Scene>(
       if (result.end !== "found") return;
       const { taken: sequence, start: startState, discrepancies, besides } = result;
       const ms = Math.round(performance.now() - begun);
-      discoveries.push({ sequence, startState, discrepancies, besides, ms });
+      const discovery = { sequence, startState, discrepancies, besides, ms };
+      discoveries.push({ ...discovery, shown: { times: 0, of: 0 } });
+      discoveries.splice(-1, 1, { ...discovery, shown: await showAgain(discovery) });
       throw new Found(discrepancies, besides);
     } finally {
       journeys += 1;

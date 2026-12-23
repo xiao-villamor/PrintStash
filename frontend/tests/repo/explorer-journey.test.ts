@@ -9,6 +9,7 @@ import {
   follow,
   Found,
   Inconclusive,
+  Unsettled,
   newTally,
   NotOffered,
   Recognised,
@@ -125,6 +126,38 @@ function theatre() {
     });
   return { seen, begin };
 }
+
+describe("a page that does not settle", () => {
+  const unsettled = (unended: string | null): Verdict => ({
+    verdict: "inconclusive",
+    reason: "unsettled",
+    detail: "1 requests",
+    unended,
+    ms: 1,
+    workMs: 0,
+  });
+  it("is told with what it waits for", async () => {
+    const { seen, begin } = theatre();
+    const journey = await begin();
+    seen.verdicts.push(unsettled("GET /api/v1/tags is not answered"));
+    await expect(journey.take({ act: "reload" })).rejects.toMatchObject({
+      message: "unsettled: 1 requests",
+      finding: {
+        kind: "page-never-settles",
+        subject: "page at /models/1",
+        found: "GET /api/v1/tags is not answered",
+      },
+    });
+  });
+  it("is no finding when the installation may be why", async () => {
+    const { seen, begin } = theatre();
+    const journey = await begin();
+    seen.verdicts.push(unsettled(null));
+    const ended = journey.take({ act: "reload" });
+    await expect(ended).rejects.toBeInstanceOf(Inconclusive);
+    await expect(ended).rejects.not.toBeInstanceOf(Unsettled);
+  });
+});
 
 describe("a journey", () => {
   let { seen, begin } = theatre();

@@ -23,8 +23,13 @@ import {
 import { fitted } from "./shorter.ts";
 import { signInUser, type User } from "./user.ts";
 
-/** What the observer reports, or a step that the page did not let its user do. */
-export type Finding = Omit<Discrepancy, "kind"> & { kind: Discrepancy["kind"] | "step-impossible" };
+/**
+ * What the observer reports, a step that the page did not let its user do, or a page that never
+ * settled after one.
+ */
+export type Finding = Omit<Discrepancy, "kind"> & {
+  kind: Discrepancy["kind"] | "step-impossible" | "page-never-settles";
+};
 
 /**
  * The journey met something that is not written down. `besides` says what else went wrong in the
@@ -45,6 +50,15 @@ export class Recognised extends Error {}
 
 /** The journey cannot go on, for a reason that says nothing about the product. */
 export class Inconclusive extends Error {}
+
+/** The page did not settle, and not because of the installation. Once may still be chance. */
+export class Unsettled extends Inconclusive {
+  readonly finding: Finding;
+  constructor(reason: string, finding: Finding) {
+    super(reason);
+    this.finding = finding;
+  }
+}
 
 /** The sequence asks for a step that its user could not do, so playing it again is no use. */
 export class NotOffered extends Inconclusive {}
@@ -214,8 +228,17 @@ export async function follow(
   const judge = async (special: Special = {}, isAgain = false): Promise<"agrees" | "excused"> => {
     const patience = user.isBehind() ? { patienceMs: PATIENCE_BEHIND_MS } : {};
     const verdict = await observer.check({ ...patience, ...special });
-    if (verdict.verdict === "inconclusive")
-      throw new Inconclusive(`${verdict.reason}: ${verdict.detail}`);
+    if (verdict.verdict === "inconclusive") {
+      const reason = `${verdict.reason}: ${verdict.detail}`;
+      if (verdict.unended === null) throw new Inconclusive(reason);
+      const { pathname, search } = new URL(user.address());
+      throw new Unsettled(reason, {
+        kind: "page-never-settles",
+        subject: `page at ${pathname}${search}`,
+        expected: "every request of the page ends",
+        found: verdict.unended,
+      });
+    }
     user.caughtUp();
     tally.checkMs.push(verdict.ms);
     if (verdict.verdict === "agrees") {

@@ -66,6 +66,7 @@ const PRIORITY = {
   "page-incomplete": "medium",
   "reload-disagrees": "medium",
   "step-impossible": "medium",
+  "page-never-settles": "medium",
   "needless-error": "medium",
   "page-error": "low",
   "console-error": "low",
@@ -172,7 +173,9 @@ export function knownBesides(
     (one) =>
       !discrepancies.some(
         ({ kind, ...rest }) =>
-          kind !== "step-impossible" && covering([one], { kind, ...rest }, recent),
+          kind !== "step-impossible" &&
+          kind !== "page-never-settles" &&
+          covering([one], { kind, ...rest }, recent),
       ),
   );
 }

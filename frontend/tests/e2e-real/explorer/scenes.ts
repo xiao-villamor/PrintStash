@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { redact } from "../observer/redact.ts";
 import { failuresAmong, thenClose } from "./closing.ts";
 import type { StartState } from "./act.ts";
@@ -5,11 +6,13 @@ import {
   Found,
   NotOffered,
   Recognised,
+  Unsettled,
   type Finding,
   type Journey,
   type Notes,
 } from "./journey.ts";
 import type { Step } from "./domains.ts";
+import { failureOf } from "./same.ts";
 
 /** A browser, and the journeys of its users. */
 export type Player<Scene> = {
@@ -99,12 +102,25 @@ export function scenesIn<Scene>({ homes, starts, signal }: Order, machine: Machi
 /**
  * What came of one journey, and the steps that were done. Without a verdict there are none if
  * doing them again would be no use. A finding without steps was met while the start was
- * prepared. `besides` says what else went wrong at the end of a journey that found something.
+ * prepared. `besides` says what else went wrong at the end of a journey that found something, and
+ * `unsettled` is what a page did that never settled.
  */
 export type Attempt =
   | { end: "agrees"; taken: Step[] }
   | { end: "found"; taken: Step[]; discrepancies: Finding[]; besides: string[] }
-  | { end: "inconclusive"; taken: Step[]; reason: string };
+  | { end: "inconclusive"; taken: Step[]; reason: string; unsettled?: Finding };
+
+/**
+ * What a journey without a verdict and its repetition say together. A page that did not settle
+ * after the same steps, for the same reason, both times is a finding.
+ */
+export function together(first: Attempt, again: Attempt): Attempt {
+  if (first.end !== "inconclusive" || again.end !== "inconclusive") return again;
+  const { taken, unsettled } = again;
+  if (!first.unsettled || !unsettled || !isDeepStrictEqual(first.taken, taken)) return again;
+  if (failureOf(first.unsettled, taken) !== failureOf(unsettled, taken)) return again;
+  return { end: "found", taken, discrepancies: [unsettled], besides: [] };
+}
 
 const brief = (reason: string) => redact(reason.split("\n")[0]);
 
@@ -131,7 +147,9 @@ export async function played(
         return { end: "found", taken, discrepancies, besides: besides.map(brief) };
       }
       const reason = brief(error.message);
-      return { end: "inconclusive", taken: error instanceof NotOffered ? [] : taken, reason };
+      const unsettled = error instanceof Unsettled ? error.finding : undefined;
+      const done = error instanceof NotOffered ? [] : taken;
+      return { end: "inconclusive", taken: done, reason, unsettled };
     }
   };
   const { result, unclosed } = await thenClose(playing, [async () => journey?.end()]);
