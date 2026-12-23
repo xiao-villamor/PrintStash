@@ -55,7 +55,7 @@ async function putAway(page: Page) {
   for (const domain of DOMAINS) await domain.putAway(page);
 }
 
-const ASKS = /\/fleet\/compatibility$/;
+const ASKS = /\/(?:fleet\/compatibility|ws-ticket)$/;
 
 function trouble(kind: Exclude<Trouble, "double" | "overtaken">) {
   let left = kind === "refused" ? Infinity : 1;
