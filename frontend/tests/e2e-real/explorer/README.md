@@ -126,8 +126,8 @@ To add a domain, write it in a folder of its own and name its steps, its pages a
 [library/inventory.ts](library/inventory.ts) names every function of `src/lib/api` that changes
 the Library, and says which acts do it or why none does. `tests/repo/explorer-inventory.test.ts`
 reads the web application and fails when it gains a function that sends a change and is not in the
-table, when an entry has gone, or when it names an act that does not exist. Whoever adds such
-a function therefore decides whether the explorer does it. The table also lists what is not one
+table, when the function of an entry has gone, or when an act that changes the Library is in no
+entry. Whoever adds such a function therefore decides whether the explorer does it. The table also lists what is not one
 call, such as acting on several things at once or taking something back.
 
 An act on several things is one intent with a part for each, and all of them must be saved. After a
