@@ -131,7 +131,8 @@ The PR workflow (`.github/workflows/ci.yml`) runs `pnpm test:e2e:pr` from
 selection. The same job runs `pnpm test:e2e:pr:journeys`, the tagged journeys of
 `printing/` and `sessions/`. Tag one only by the
 [risk rule](../../../../../frontend/tests/e2e-real/README.md#journeys-of-the-pr-gate).
-The `browser-harness` job runs `pnpm test:e2e:harness`. The `installations` job runs
+The `browser-harness` job runs `pnpm test:e2e:harness`, without `act.spec.ts`, which
+runs with the journeys. The `installations` job runs
 `pnpm test:e2e:installations`, which restores backups between two installations of the
 [harness](../../../../../frontend/tests/e2e-real/harness/README.md). Manual Deep CI
 runs the real and mock-API suites (`.github/workflows/deep-ci.yml`).

@@ -14,13 +14,16 @@ import re
 import subprocess
 import sys
 from collections.abc import Iterable
+from fnmatch import fnmatchcase
 from functools import cache
 from pathlib import Path
 from types import ModuleType
+from typing import NamedTuple
 
 import pytest
 
 from tests.paths import REPO_ROOT
+from tests.repo._job_reads import Sources
 
 SCRIPT = REPO_ROOT / "scripts/ci_selection.py"
 
@@ -54,66 +57,137 @@ def _left_out(*paths: str) -> set[str]:
     return set(selection.EVERYTHING - selection.select(paths))
 
 
-ANOTHER_DIRECTORY = {
-    "frontend-tests": ("frontend/src/", "frontend/tests/repo/", "frontend/packages/"),
-    "browser-smoke": ("frontend/tests/e2e-real/",),
-    "installations": ("frontend/tests/e2e-real/installations/",),
-    "browser-harness": ("frontend/tests/e2e-real/harness/",),
-    "browser-viewer": (
-        "frontend/tests/browser/",
-        "frontend/tests/browser-fixtures/",
-        "frontend/scripts/viewer-representation-pilot",
+class Job(NamedTuple):
+    """Where the steps of a job in `ci.yml` start reading."""
+
+    entries: tuple[str, ...]
+    stops: dict[str, str] = {}
+    """What the job reaches without depending on it, and why."""
+
+
+E2E = "frontend/tests/e2e-real/"
+APPLICATION = (
+    "frontend/index.html",
+    "frontend/vite.config.ts",
+    "frontend/src/routes/*",
+)
+"""What Vite serves. The router finds the routes by itself and writes an ignored tree."""
+
+INSTALLED = (
+    "The installations it starts are a fixture here. Every product change starts the same"
+    " ones in browser-smoke and installations, which fail when the product does not start."
+)
+READERS = {
+    "printer-core": Job(
+        (
+            "backend/packages/printstash-core/pyproject.toml",
+            "backend/packages/printstash-core/src/*",
+            "backend/packages/printstash-core/tests/*",
+            "backend/scripts/check_pyright.py",
+            "frontend/src/generated/printer-contracts.ts",
+        )
     ),
-    "browser-extension": ("browser-extension/",),
-    "printer-core": ("backend/packages/printstash-core/",),
-    "native-kernels": ("backend/rust/", "backend/packages/printstash-3mf/"),
+    "native-kernels": Job(("backend/rust/*", "backend/packages/printstash-3mf/*")),
+    "frontend": Job(
+        (*APPLICATION, "frontend/packages/*", "frontend/scripts/startup-budget.ts")
+    ),
+    "frontend-tests": Job(
+        (
+            "frontend/vite.config.ts",
+            "frontend/vitest.*.ts",
+            "frontend/src/*.test.ts*",
+            "frontend/tests/repo/*.ts*",
+        ),
+        {
+            "frontend/playwright.*": "Vitest reads these files and runs none of their tests."
+        },
+    ),
+    "browser-smoke": Job(
+        (
+            *APPLICATION,
+            "frontend/playwright.real.config.ts",
+            "frontend/playwright.pr-journeys.config.ts",
+        )
+    ),
+    "browser-viewer": Job(
+        (
+            "frontend/vite.config.ts",
+            "frontend/playwright.mesh.config.ts",
+            "frontend/tests/browser/*",
+            "frontend/tests/browser-fixtures/*",
+            "frontend/scripts/viewer-representation-pilot*",
+        )
+    ),
+    "browser-harness": Job(
+        (
+            "frontend/vite.config.ts",
+            "frontend/playwright.harness.config.ts",
+        ),
+        {
+            "backend/app/*": INSTALLED,
+            "backend/alembic/*": INSTALLED,
+            "frontend/src/*": INSTALLED,
+            "frontend/public/*": INSTALLED,
+            "frontend/scripts/*": INSTALLED,
+            "frontend/playwright.workflows.config.ts": (
+                "The command line can start a workflow. Its test, act.spec.ts, runs in"
+                " browser-smoke."
+            ),
+        },
+    ),
+    "installations": Job(
+        (
+            *APPLICATION,
+            "frontend/playwright.installations.config.ts",
+            f"{E2E}installations/*",
+        )
+    ),
+    "browser-extension": Job(("browser-extension/*",)),
 }
-"""Where each job keeps its sources; what they name elsewhere must select the job."""
-
-NAMED_WITHOUT_READING = {
-    ("frontend-tests", "docs/storage-providers.md"),
-    ("printer-core", "docs/provider-support.md"),
-    ("printer-core", "backend/tests/paths.py"),
-    ("backend:unit", "docs/provider-support.md"),
-    ("backend:e2e-b", "docs/deployment.md"),
-    ("browser-smoke", "frontend/nginx.conf"),
-}
-"""Names that are no reads: an address the interface links to, mentions in a docstring,
-and the web server that only the remote MCP suite of Deep CI starts."""
-
-SOURCE = re.compile(r"\.(?:py|tsx?|m?js|sh|rs|json)$")
-COMMENT = re.compile(r"^\s*(?://|\*|/\*|#).*$", re.MULTILINE)
-JOINED = re.compile(r"""["']\s*[,/]\s*f?["']""")
+CHECKED = {"frontend": "frontend/*", "frontend-tests": "frontend/*"}
+"""Directories a formatter, a linter or a repository test reads whole."""
 
 
-def _named_paths(text: str, tracked: frozenset[str]) -> set[str]:
-    """Tracked files a source names, also when it joins the path from several strings."""
-    joined = JOINED.sub("/", COMMENT.sub("", text))
-    found = re.findall(r"[\w.@+/-]+(?: [\w.@+/-]+)*", joined)
-    names = {re.sub(r"^(?:\.*/)+", "", name) for name in found}
-    return {name for name in names if "/" in name and name in tracked}
+@cache
+def _sources() -> Sources:
+    present = [path for path in _tracked() if (REPO_ROOT / path).is_file()]
+    return Sources(REPO_ROOT, present)
 
 
-def _readers() -> Iterable[tuple[str, str]]:
-    for path in _tracked():
-        if not SOURCE.search(path) or path.endswith("lock.json"):
-            continue
-        for job, roots in ANOTHER_DIRECTORY.items():
-            if path.startswith(roots):
-                yield job, path
-        suite = selection.suite_of(path)
-        if suite is not None:
-            yield f"backend:{suite}", path
+def _entries(job: str) -> list[str]:
+    sources = _sources()
+    suite = job.removeprefix("backend:")
+    if suite != job:
+        tests = [path for path in _tracked() if selection.suite_of(path) == suite]
+        above = {
+            f"{parent}/conftest.py" for path in tests for parent in Path(path).parents
+        }
+        return [*tests, *sorted(above & set(_tracked()))]
+    entries = sources.files(READERS[job].entries)
+    if job == "browser-harness":
+        ignored = re.findall(r'testIgnore: "([^"]+)"', sources.text(entries[1]))
+        specs = sources.files([f"{E2E}harness/*.spec.ts"])
+        entries += [path for path in specs if Path(path).name not in ignored]
+    if job == "browser-smoke":
+        specs = sources.files([f"{E2E}*.spec.ts"])
+        entries += [path for path in specs if "@pr-smoke" in sources.text(path)]
+    return entries
 
 
-def _missed_readers(readers: Iterable[tuple[str, str]], root: Path) -> set[str]:
-    tracked = frozenset(_tracked())
+def _reads(job: str, *, without: Iterable[str] = ()) -> dict[str, str]:
+    stops = [*(READERS[job].stops if job in READERS else ()), *without]
+    return _sources().reads(
+        _entries(job),
+        follows=lambda path: not any(fnmatchcase(path, stop) for stop in stops),
+    )
+
+
+def _missed(job: str, reads: dict[str, str]) -> dict[str, str]:
+    """What a job reads although changing it leaves the job out, with its reader."""
     return {
-        f"{job}: {path} names {named}"
-        for job, path in readers
-        for named in _named_paths((root / path).read_text(encoding="utf-8"), tracked)
-        if job not in selection.targets(named) | selection.REPOSITORY
-        and (job, named) not in NAMED_WITHOUT_READING
+        path: reader
+        for path, reader in reads.items()
+        if job not in selection.targets(path)
     }
 
 
@@ -176,9 +250,6 @@ class TestMap:
 
         assert shared == [], "Move what they share out of the test file."
 
-    def test_what_a_suite_names_elsewhere_selects_it(self) -> None:
-        assert _missed_readers(_readers(), REPO_ROOT) == set()
-
     def test_what_the_native_parity_check_imports_selects_it(self) -> None:
         program = (REPO_ROOT / "backend/rust/tests/render_parity.py").read_text()
         imports = re.findall(
@@ -200,21 +271,88 @@ class TestMap:
             path for path in paths if "native-kernels" not in selection.targets(path)
         ] == []
 
-    @pytest.mark.parametrize(
-        "source",
-        [
-            'readFileSync("../../../backend/rust/src/viewer_mesh.rs")',
-            'join(process.cwd(), "..", "backend", "rust", "src", "viewer_mesh.rs")',
-            'REPO_ROOT / "backend" / "rust/src/viewer_mesh.rs"',
-        ],
-        ids=["path", "join", "pathlib"],
-    )
-    def test_reports_a_planted_reader(self, tmp_path: Path, source: str) -> None:
-        (tmp_path / "planted.test.ts").write_text(source)
 
-        assert _missed_readers([("frontend-tests", "planted.test.ts")], tmp_path) == {
-            "frontend-tests: planted.test.ts names backend/rust/src/viewer_mesh.rs"
+class TestReaders:
+    def test_every_job_declares_where_it_starts(self) -> None:
+        assert set(READERS) == set(selection.JOBS) - {"backend"}
+
+    def test_every_job_is_selected_by_what_it_reads(self) -> None:
+        missed = {
+            f"{job} reads {path}, named in {reader}"
+            for job in sorted(selection.EVERYTHING - selection.REPOSITORY)
+            for path, reader in _missed(job, _reads(job)).items()
         }
+
+        assert missed == set()
+
+    @pytest.mark.parametrize("job", CHECKED)
+    def test_a_job_that_checks_a_directory_is_selected_by_all_of_it(
+        self, job: str
+    ) -> None:
+        checked = _sources().files([CHECKED[job]])
+
+        assert [path for path in checked if job not in selection.targets(path)] == []
+
+    def test_every_stop_names_a_tracked_path(self) -> None:
+        stops = [stop for job in READERS.values() for stop in job.stops]
+
+        assert _sources().files(stops)
+
+    @pytest.mark.parametrize(
+        ("job", "rule", "found"),
+        [
+            (
+                "browser-smoke",
+                "frontend/tests/e2e/_library.ts",
+                "frontend/tests/e2e/_library.ts",
+            ),
+            (
+                "installations",
+                "frontend/tests/e2e/_library.ts",
+                "frontend/tests/e2e/_library.ts",
+            ),
+            (
+                "native-kernels",
+                "backend/benchmarks/mesh/rust-3mf-contract.json",
+                "backend/benchmarks/mesh/rust-3mf-contract.json",
+            ),
+            ("browser-harness", f"{E2E}helpers.ts", f"{E2E}helpers.ts"),
+            (
+                "browser-smoke",
+                "frontend/scripts/startup-preload.ts",
+                "frontend/scripts/startup-preload.ts",
+            ),
+            ("frontend-tests", "browser-extension/icon*", "browser-extension/icon.svg"),
+        ],
+    )
+    def test_finds_what_a_removed_rule_would_leave_out(
+        self, monkeypatch: pytest.MonkeyPatch, job: str, rule: str, found: str
+    ) -> None:
+        kept = tuple(entry for entry in selection.RULES if entry[0] != rule)
+        assert len(kept) == len(selection.RULES) - 1
+        monkeypatch.setattr(selection, "RULES", kept)
+
+        assert found in _missed(job, _reads(job, without=["backend/app/*"]))
+
+    @pytest.mark.parametrize(
+        "found",
+        [
+            f"{E2E}util.ts",
+            f"{E2E}observer/judge.ts",
+            f"{E2E}workflows/upload.spec.ts",
+            "backend/app/main.py",
+        ],
+    )
+    def test_the_test_of_act_depends_on_the_product(self, found: str) -> None:
+        act = f"{E2E}harness/act.spec.ts"
+        reads = _sources().reads(
+            [act], follows=lambda path: path == found or "backend/app/" not in path
+        )
+
+        assert act in _entries("browser-smoke")
+        assert act not in _entries("browser-harness")
+        assert found in reads
+        assert "browser-smoke" in selection.targets(found)
 
 
 class TestSelection:
@@ -316,7 +454,9 @@ def _outputs(repository: Path) -> dict[str, list]:
 
 class TestCommand:
     def test_a_pull_request_writes_what_its_paths_select(self, repository: Path):
-        result = _run(repository, "--event", "pull_request", "--base", "HEAD^1")
+        result = _run(
+            repository, "--event", "pull_request", "--into", "main", "--base", "HEAD^1"
+        )
 
         assert result.returncode == 0, result.stderr
         assert _outputs(repository) == {
@@ -335,6 +475,16 @@ class TestCommand:
             selection.BACKEND_SUITES
         )
 
+    def test_a_pull_request_into_another_branch_runs_everything(
+        self, repository: Path
+    ) -> None:
+        event = ("--event", "pull_request", "--into", "feat/base")
+
+        result = _run(repository, *event, "--base", "HEAD^1")
+
+        assert result.returncode == 0, result.stderr
+        assert _outputs(repository)["jobs"] == list(selection.JOBS)
+
     def test_a_moved_file_selects_what_read_its_old_name(self, repository: Path):
         (repository / "frontend/src").mkdir(parents=True)
         _git(repository, "mv", "docs/guide.md", "frontend/src/guide.md")
@@ -342,14 +492,20 @@ class TestCommand:
         _git(repository, "mv", "frontend/src/guide.md", "docs/guide.md")
         _git(repository, "commit", "-qm", "out of the application")
 
-        _run(repository, "--event", "pull_request", "--base", "HEAD^1")
+        _run(
+            repository, "--event", "pull_request", "--into", "main", "--base", "HEAD^1"
+        )
 
         assert "frontend-tests" in _outputs(repository)["jobs"]
 
     @pytest.mark.parametrize(
         "arguments",
-        [["--base", "missing"], []],
-        ids=["unknown-base", "no-base"],
+        [
+            ["--into", "main", "--base", "missing"],
+            ["--into", "main"],
+            ["--base", "HEAD^1"],
+        ],
+        ids=["unknown-base", "no-base", "no-branch"],
     )
     def test_fails_when_the_change_cannot_be_read(
         self, repository: Path, arguments: list[str]

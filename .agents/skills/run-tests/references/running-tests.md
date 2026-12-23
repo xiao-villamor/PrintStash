@@ -82,9 +82,14 @@ run everything. To see what a change selects:
 python3 scripts/ci_selection.py --explain backend/app/main.py docs/roadmap.md
 ```
 
-Add a rule with each new top-level path or test that reads outside its directory.
-`backend/tests/repo/test_ci_selection.py` fails on an unmapped path. `BACKEND_SUITES`
-in the same file is the backend matrix. Its rows are balanced by hand from the measured
+A pull request into another branch than `main` runs everything too.
+
+Add a rule with each new top-level path. `backend/tests/repo/test_ci_selection.py` fails
+on an unmapped path. It also follows imports and named paths from the files each job
+starts from, and fails when a change to one of them would leave the job out. Add the new
+starting files of a job to its `READERS`.
+
+`BACKEND_SUITES` in `scripts/ci_selection.py` is the backend matrix. Its rows are balanced by hand from the measured
 time of each job, and `deep-ci.yml` repeats them.
 
 Pushes to `main` share one CI group. The active run finishes and only the newest

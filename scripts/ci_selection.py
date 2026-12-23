@@ -1,12 +1,13 @@
 """Choose the jobs of the pull request workflow from the paths a change touches.
 
-    python scripts/ci_selection.py --event pull_request --base HEAD^1
+    python scripts/ci_selection.py --event pull_request --into main --base HEAD^1
     python scripts/ci_selection.py --explain frontend/src/main.tsx README.md
 
 `RULES` is the declared map. The first rule that matches a path decides it, and a path
-without a rule selects every job. Only a pull request is selected: a push to `main`, a
-merge group and a manual run select everything. Neither the title, the labels nor the
-author of a change is read.
+without a rule selects every job. Only a pull request into `main` is selected: a push to
+`main`, a merge group and a manual run select everything. So does a pull request into
+another branch, whose checks stay when its base becomes `main` and its change grows.
+Neither the title, the labels nor the author of a change is read.
 
 A rule may leave a job out only when nothing that job runs can read the path.
 `backend/tests/repo/test_ci_selection.py` compares the map with the tree.
@@ -139,7 +140,7 @@ RULES: tuple[tuple[str, frozenset[str]], ...] = (
     ("docker-compose*.yml", REPOSITORY),
     ("icon.svg", REPOSITORY),
     ("skills-lock.json", REPOSITORY),
-    ("browser-extension/icon-*.png", WEB | {"browser-extension"}),
+    ("browser-extension/icon*", WEB | {"browser-extension"}),
     ("browser-extension/*", REPOSITORY | {"browser-extension"}),
     (
         "frontend/src/generated/printer-contracts.ts",
@@ -158,11 +159,16 @@ RULES: tuple[tuple[str, frozenset[str]], ...] = (
     ("frontend/tests/browser/*", WEB | {"browser-viewer"}),
     ("frontend/tests/browser-fixtures/*", WEB | {"browser-viewer"}),
     ("frontend/tests/e2e-real/harness/*", WEB | JOURNEYS | {"browser-harness"}),
+    ("frontend/tests/e2e-real/helpers.ts", WEB | JOURNEYS | {"browser-harness"}),
+    ("frontend/tests/e2e-real/workflows/*", WEB | JOURNEYS | {"browser-harness"}),
     ("frontend/tests/e2e-real/*", WEB | JOURNEYS),
+    ("frontend/tests/e2e/_library.ts", WEB | JOURNEYS),
     ("frontend/tests/e2e/*", WEB),
     ("frontend/tests/performance/*", WEB),
     ("frontend/tests/repo/*", WEB),
     ("frontend/scripts/viewer-representation-pilot*", WEB | {"browser-viewer"}),
+    ("frontend/scripts/*-assets.ts", WEB | JOURNEYS | {"browser-viewer"}),
+    ("frontend/scripts/startup-preload.ts", WEB | JOURNEYS | {"browser-viewer"}),
     ("frontend/scripts/*", WEB),
     ("frontend/tools/*", WEB),
     ("frontend/src/*/__tests__/*", WEB),
@@ -177,7 +183,10 @@ RULES: tuple[tuple[str, frozenset[str]], ...] = (
     ("backend/packages/printstash-core/*", PYTHON),
     ("backend/packages/printstash-3mf/*", BACKEND | {"native-kernels"}),
     ("backend/rust/*", BACKEND | {"native-kernels"}),
+    ("backend/benchmarks/mesh/rust-3mf-contract.json", NATIVE),
     ("backend/tests/*/test_*.py", REPOSITORY),
+    ("backend/tests/repo/*", REPOSITORY),
+    ("backend/tests/__init__.py", BACKEND | JOURNEYS | {"browser-harness"}),
     (
         "backend/tests/fixtures/openapi_contract.json",
         BACKEND | {"frontend", "frontend-tests"},
@@ -269,6 +278,7 @@ def changed_paths(base: str) -> list[str]:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--event", help="the event that started the workflow")
+    parser.add_argument("--into", help="the branch a pull request merges into")
     parser.add_argument("--base", help="the commit a pull request starts from")
     parser.add_argument("--explain", nargs="+", metavar="PATH", help="paths to look up")
     args = parser.parse_args()
@@ -278,9 +288,10 @@ def main() -> int:
             print(f"{path}: {rule[0] if rule else 'no rule, everything'}")
         selected = select(args.explain)
     elif args.event == "pull_request":
-        if not args.base:
-            parser.error("--base is required for a pull request")
-        selected = select(changed_paths(args.base))
+        if not args.base or not args.into:
+            parser.error("--into and --base are required for a pull request")
+        changed = changed_paths(args.base)
+        selected = select(changed) if args.into == "main" else EVERYTHING
     elif args.event:
         selected = EVERYTHING
     else:

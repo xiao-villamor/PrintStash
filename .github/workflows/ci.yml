@@ -33,7 +33,7 @@ jobs:
           fetch-depth: 2
       - name: Compare the change with the declared map
         id: select
-        run: python3 scripts/ci_selection.py --event "$GITHUB_EVENT_NAME" --base HEAD^1
+        run: python3 scripts/ci_selection.py --event "$GITHUB_EVENT_NAME" --into "$GITHUB_BASE_REF" --base HEAD^1
 
   backend:
     name: Backend quick (${{ matrix.suite }})
@@ -96,7 +96,7 @@ jobs:
               exit "$grep_status"
             fi
           fi
-      - if: matrix.suite == 'unit'
+      - if: matrix.suite == 'repository'
         run: uv run ruff check app/ tests/
       - if: matrix.suite == 'unit'
         run: uv run ruff format --check app/core app/db app/schemas packages/printstash-core/src
@@ -536,12 +536,20 @@ jobs:
             (["backend", "printer-core", "native-kernels", "frontend",
               "frontend-tests", "browser-smoke", "browser-viewer",
               "browser-harness", "installations", "browser-extension"]) as $all
+            | (["unit", "contract", "e2e-a", "e2e-b", "integration-api-routes",
+                "integration-api-domains", "integration-migrations-a",
+                "integration-migrations-b", "integration-platform",
+                "integration-library-media", "integration-administration",
+                "integration-domains-b", "repository"] | sort) as $suites
             | (.select.outputs.jobs | fromjson) as $selected
+            | (.select.outputs.backend | fromjson | map(.suite) | sort) as $rows
             | .select.result == "success"
             and keys == ($all + ["select"] | sort)
             and ($selected | index("backend")) != null
             and $selected - $all == []
-            and ($event == "pull_request" or $all - $selected == [])
+            and $rows - $suites == [] and ($rows | unique) == $rows
+            and ($rows | index("repository")) != null
+            and ($event == "pull_request" or ($all - $selected == [] and $rows == $suites))
             and all($all[] as $job | {job: $job, result: .[$job].result};
               .result == (if .job | IN($selected[]) then "success" else "skipped" end))
           ' <<< "$NEEDS_JSON"

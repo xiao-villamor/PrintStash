@@ -24,7 +24,7 @@ type Evidence = {
 const evidenceIn = (folder: string): Evidence =>
   JSON.parse(readFileSync(join(folder, "evidence.json"), "utf8"));
 
-test.describe("act", () => {
+test.describe("act", { tag: "@pr-smoke" }, () => {
   test.describe.configure({ mode: "serial" });
 
   let scratch = "";

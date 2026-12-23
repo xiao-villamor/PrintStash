@@ -328,6 +328,10 @@ def _test_file(root: Path, path: str) -> None:
     file.touch()
 
 
+def _registered(name: str) -> list[str]:
+    return json.loads((REPO_ROOT / "backend" / name).read_text())["include"]
+
+
 CHECK_PYRIGHT = "uv run --locked python scripts/check_pyright.py"
 
 
@@ -524,7 +528,8 @@ class TestQuickGate:
         assert checkout["with"]["fetch-depth"] == 2
         assert step["id"] == "select"
         assert step["run"] == (
-            'python3 scripts/ci_selection.py --event "$GITHUB_EVENT_NAME" --base HEAD^1'
+            'python3 scripts/ci_selection.py --event "$GITHUB_EVENT_NAME"'
+            ' --into "$GITHUB_BASE_REF" --base HEAD^1'
         )
         assert not step.get("continue-on-error")
 
@@ -596,6 +601,36 @@ class TestQuickGate:
     def test_gate_rejects_an_unusable_selection(self, jobs: str) -> None:
         needs = self._needs("docs/README.md")
         needs["select"]["outputs"]["jobs"] = jobs
+
+        assert not self._gate(needs)
+
+    @pytest.mark.parametrize("event", ["push", "merge_group", "workflow_dispatch"])
+    @pytest.mark.parametrize(
+        "kept", [slice(0), slice(1), slice(1, None)], ids=["none", "one", "all-but-one"]
+    )
+    def test_gate_requires_every_suite_outside_a_pull_request(
+        self, event: str, kept: slice
+    ) -> None:
+        needs = self._needs()
+        rows = json.loads(needs["select"]["outputs"]["backend"])
+        needs["select"]["outputs"]["backend"] = json.dumps(rows[kept])
+
+        assert not self._gate(needs, event=event)
+
+    @pytest.mark.parametrize(
+        "suites",
+        [
+            [],
+            ["unit"],
+            ["repository", "other"],
+            ["repository", "repository"],
+        ],
+        ids=["none", "no-repository", "unknown", "repeated"],
+    )
+    def test_gate_rejects_unusable_suites(self, suites: list[str]) -> None:
+        needs = self._needs("docs/README.md")
+        rows = [{"suite": suite, "paths": "tests"} for suite in suites]
+        needs["select"]["outputs"]["backend"] = json.dumps(rows)
 
         assert not self._gate(needs)
 
@@ -696,15 +731,6 @@ class TestQuickGate:
         commands = _commands(jobs["backend"])
         assert commands.count("./scripts/test.sh pr ${{ matrix.paths }} -q") == 1
         assert "./scripts/test.sh coverage" not in commands
-        static_steps = [
-            step
-            for step in jobs["backend"]["steps"]
-            if any(
-                tool in step.get("run", "")
-                for tool in ("ruff", "pyright", "check_ty.py")
-            )
-        ]
-        assert all(step["if"] == "matrix.suite == 'unit'" for step in static_steps)
         runner = (REPO_ROOT / "backend/scripts/test.sh").read_text()
         assert (
             "add_paths tests/unit tests/integration tests/contract tests/e2e tests/repo"
@@ -715,6 +741,41 @@ class TestQuickGate:
             in runner
         )
         assert "export PRINTSTASH_TEST_NO_EXTERNAL=1" in runner
+
+    def test_each_static_check_runs_once_wherever_what_it_reads_changes(self) -> None:
+        module = _selection()
+        reads = {
+            "ruff check": ["app", "tests"],
+            "ruff format": [
+                *("app/core", "app/db", "app/schemas"),
+                "packages/printstash-core/src",
+            ],
+            "deptry": ["app", "pyproject.toml"],
+            "check_pyright.py": _registered("pyrightconfig.json"),
+            "check_ty.py": _registered("ty-required.json"),
+        }
+        steps = _workflow("ci.yml")["jobs"]["backend"]["steps"]
+        tracked = subprocess.check_output(
+            ["git", "ls-files", "backend"], cwd=REPO_ROOT, text=True
+        ).splitlines()
+
+        for check, places in reads.items():
+            [step] = [step for step in steps if check in step.get("run", "")]
+            suite = step["if"].removeprefix("matrix.suite == '").removesuffix("'")
+            read = [
+                path
+                for path in tracked
+                if any(
+                    path == f"backend/{place}" or path.startswith(f"backend/{place}/")
+                    for place in places
+                )
+            ]
+            assert read, check
+            assert [
+                path
+                for path in read
+                if f"backend:{suite}" not in module["select"]([path])
+            ] == [], check
 
     def test_backend_shards_cover_every_test_file_once(self) -> None:
         strategy = _workflow("ci.yml")["jobs"]["backend"]["strategy"]
@@ -900,6 +961,7 @@ class TestQuickGate:
             "backup-recovery.spec.ts": 1,
             "printer-cameras.spec.ts": 1,
             "library-inspector-send.spec.ts": 1,
+            "harness/act.spec.ts": 1,
             "printing/withdrawn-revision.spec.ts": 1,
             "sessions/account-switch.spec.ts": 2,
             "sessions/reconnection.spec.ts": 1,
