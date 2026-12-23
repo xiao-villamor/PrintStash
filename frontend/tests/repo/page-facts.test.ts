@@ -7,6 +7,7 @@ import {
   type StoredModel,
 } from "../e2e-real/observer/judge";
 import { factsOf } from "../e2e-real/observer/page-facts";
+import type { Mark } from "../e2e-real/observer/world";
 
 const model = (id: number, name: string, changes: Partial<StoredModel> = {}): StoredModel => ({
   id,
@@ -103,6 +104,117 @@ const PAGES = [
 ];
 const subjects = (address: string, snapshot: string) =>
   compareShown(factsOf(address, snapshot), stored).map(({ subject }) => subject.split(" at ")[0]);
+
+const mark = (sha256: string, changes: Partial<Mark> = {}): Mark => ({
+  sha256,
+  label: "",
+  status: "",
+  notes: "",
+  tags: [],
+  recommended: false,
+  ...changes,
+});
+const NOTED: Stored = {
+  ...stored,
+  models: [
+    model(5, "lid", {
+      files: ["one.gcode", "two.gcode", "lid.stl"].map((name) => ({ name, sha256: name })),
+      gcodes: 2,
+      kept: {
+        source: "https://example.com/lid",
+        marks: [
+          mark("one.gcode", { label: "cut 3", status: "known_good", recommended: true }),
+          mark("two.gcode"),
+          mark("lid.stl"),
+        ],
+        trashedFiles: [],
+      },
+    }),
+  ],
+  collections: [
+    { id: 1, path: "Parts", address: "parts", tags: ["petg", "draft"], description: "Shelf A" },
+    { id: 2, path: "Empty", address: "empty", tags: [], description: "" },
+    { id: 3, path: "Rich", address: "rich", tags: [], description: "Shelf **B**" },
+  ],
+};
+const headed = (tags: string[], told: string) => `- main:
+  - heading "Parts" [level=1]
+${tags.map((tag) => `  - button "Remove tag ${tag}"\n`).join("")}  - button "Add tag"
+${told}  - region "Library"
+`;
+const TOLD = '  - paragraph: Shelf A\n  - button "Edit"\n';
+const REVISIONS = `- main:
+  - tabpanel "Print":
+    - list "Revisions":
+      - listitem:
+        - button "Rev 2 Unmarked 6.8 g · No prints · now" [pressed]
+      - listitem:
+        - button "Rev 1 cut 3 Known good Recommended 6.8 g · No prints · now"
+`;
+const SOURCE = `- main:
+  - tabpanel "Overview":
+    - region "Source and license":
+      - term: Source
+      - definition:
+        - link "Source model Opens in a new tab":
+          - /url: https://example.com/lid
+`;
+
+describe("what a user noted", () => {
+  const wrong = (address: string, snapshot: string) => {
+    const { facts, ...shown } = factsOf(address, snapshot);
+    const kept = new Set([
+      "collection tags",
+      "collection description",
+      "revision states",
+      "source",
+    ]);
+    const noted = { ...shown, absent: [], facts: facts.filter(({ name }) => kept.has(name)) };
+    expect(noted.facts).not.toEqual([]);
+    return compareShown(noted, NOTED).map(({ subject }) => subject.split(" at ")[0]);
+  };
+  it.each([
+    { what: "a collection", at: "/?c=parts", snapshot: headed(["petg", "draft"], TOLD) },
+    {
+      what: "a collection without notes",
+      at: "/?c=empty",
+      snapshot: headed([], '  - button "Add a description"\n'),
+    },
+    { what: "a formatted description", at: "/?c=rich", snapshot: headed([], TOLD) },
+    { what: "the Revisions of a Model", at: "/models/5", snapshot: REVISIONS },
+    { what: "the source of a Model", at: "/models/5", snapshot: SOURCE },
+  ])("is right for $what", ({ at, snapshot }) => {
+    expect(wrong(at, snapshot)).toEqual([]);
+  });
+  it.each([
+    { fact: "collection tags", at: "/?c=parts", snapshot: headed(["petg"], TOLD) },
+    { fact: "collection tags", at: "/?c=empty", snapshot: headed(["petg"], "") },
+    {
+      fact: "collection description",
+      at: "/?c=parts",
+      snapshot: headed(["petg", "draft"], '  - button "Add a description"\n'),
+    },
+    {
+      fact: "collection description",
+      at: "/?c=parts",
+      snapshot: headed(["petg", "draft"], TOLD.replace("Shelf A", "Shelf")),
+    },
+    {
+      fact: "revision states",
+      at: "/models/5",
+      snapshot: REVISIONS.replace("good Recommended", "good"),
+    },
+    {
+      fact: "revision states",
+      at: "/models/5",
+      snapshot: REVISIONS.replace("Known good", "Failed"),
+    },
+    { fact: "revision states", at: "/models/5", snapshot: REVISIONS.replace("cut 3 ", "") },
+    { fact: "source", at: "/models/5", snapshot: SOURCE.replace('link "Source', 'button "Add') },
+  ])("is wrong in the $fact of $at", ({ fact, at, snapshot }) => {
+    expect(wrong(at, snapshot)).toEqual([fact]);
+  });
+});
 
 describe("page facts", () => {
   it.each(PAGES)("finds nothing wrong with a right view of $page", ({ address, snapshot }) => {

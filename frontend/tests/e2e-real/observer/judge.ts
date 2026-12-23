@@ -191,12 +191,14 @@ const marksWords = ({ label, status, notes, tags, recommended }: Mark) => ({
   recommended: recommended === null ? "undecided" : String(recommended),
 });
 
+const GCODE = /\.(?:gcode|gco|g|bgcode)$/i;
+
 function marksOf(expected: Model, found: StoredModel): Discrepancy[] {
   const marks = expected.kept?.marks ?? [];
   const held = found.kept?.marks ?? [];
   const nameOf = ({ sha256 }: Mark) =>
     found.files.find((file) => file.sha256 === sha256)?.name ?? short(sha256);
-  const isGcode = (one: Mark) => /\.(?:gcode|gco|g|bgcode)$/i.test(nameOf(one));
+  const isGcode = (one: Mark) => GCODE.test(nameOf(one));
   const same = (a: Mark, b: Mark) => {
     const [before, now] = [marksWords(a), marksWords(b)];
     if (before.recommended === "undecided") now.recommended = before.recommended;
@@ -532,6 +534,29 @@ const FILTERS_OF_SIDEBAR = [
 type Owed = { may: string[]; must: string[] };
 const exactly = (values: string[]): Owed => ({ may: values, must: values });
 
+const MARKDOWN = /[\\*_#`~[\]<>|+!\n-]|^\d+\./;
+const STATUS_WORDS = new Map([
+  ["", "Unmarked"],
+  ["known_good", "Known good"],
+  ["needs_test", "Needs test"],
+  ["failed", "Failed"],
+  ["archived", "Archived"],
+]);
+
+const stateOf = ({ label, status, recommended }: Mark): string =>
+  [label, STATUS_WORDS.get(status) ?? status, recommended ? "Recommended" : ""]
+    .filter(Boolean)
+    .join(" ");
+
+function owedOfCollection(url: URL, { collections }: Stored): Map<string, Owed> {
+  const open = collections.find(({ address }) => address === url.searchParams.get("c"));
+  const owed = new Map<string, Owed>();
+  if (open?.tags !== undefined) owed.set("collection tags", exactly(open.tags));
+  if (open?.description !== undefined && !MARKDOWN.test(open.description))
+    owed.set("collection description", exactly(open.description ? [open.description] : []));
+  return owed;
+}
+
 function branchesOf({ pathname, searchParams }: URL, { models, collections }: Stored) {
   const branches = (held: StoredModel[], paths: string[]) => {
     const folders = [...new Set(paths.map((path) => path.split("/")[0]))];
@@ -565,6 +590,7 @@ function owedBy(address: string, deep: boolean, stored: Stored): Map<string, Owe
     ...branchesOf(url, stored),
     ["deleted Models", exactly(names(stored.trash))],
     ["deleted collections", exactly(stored.trashedCollections)],
+    ...owedOfCollection(url, stored),
   ]);
   const plain =
     [...url.searchParams.keys()].every((key) => NEUTRAL.has(key)) &&
@@ -593,6 +619,14 @@ function owedBy(address: string, deep: boolean, stored: Stored): Map<string, Owe
   owed.set("tags", exactly((model?.tags ?? []).flatMap((tag) => tag.split(/\s+/))));
   owed.set("favorite", only(model && String(model.favorite)));
   owed.set("revisions", only(model && String(model.gcodes)));
+  if (model?.kept) {
+    const { files } = model;
+    const revisions = model.kept.marks.filter(({ sha256 }) =>
+      files.some((file) => file.sha256 === sha256 && GCODE.test(file.name)),
+    );
+    owed.set("source", exactly(model.kept.source ? ["linked"] : []));
+    owed.set("revision states", exactly(revisions.map(stateOf)));
+  }
   return owed;
 }
 

@@ -92,6 +92,10 @@ describe("the page of a deleted collection", () => {
   it.each(["tools", "tools/small"])("is known for %s", (deleted) => {
     expect(coveredBy(page(told, deleted), [remove])).toBe("deleted-collection-stays-open");
   });
+  it("is known without a button to try again", () => {
+    const found = told.replace(" Retry", "");
+    expect(coveredBy(page(found), [remove])).toBe("deleted-collection-stays-open");
+  });
   it.each([
     { but: "a page that says nothing", discrepancy: page("still open") },
     { but: "a crash", discrepancy: page("Something went wrong. TypeError: x is undefined") },

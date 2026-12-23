@@ -15,6 +15,7 @@ export const LISTS: ReadonlySet<string> = new Set([
   "deleted Models",
   "deleted collections",
   "tags",
+  "collection tags",
 ]);
 const FOLDER_COUNTS = "folder counts";
 const COUNTS = new Set(["total", "revisions"]);

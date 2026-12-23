@@ -130,7 +130,7 @@ export const WRITES = {
     setCollectionCover: COVERS,
     uploadCollectionImage: COVERS,
     regenerateCollectionThumbnails: COVERS,
-    createTag: by("tag"),
+    createTag: left("only the forms to upload and to edit call it, for a tag nobody has"),
     deleteTag: by("delete-tag"),
     updateCollectionPermission: ACCESS,
     grantAllCollectionPermissions: ACCESS,

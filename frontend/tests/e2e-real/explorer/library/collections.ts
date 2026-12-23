@@ -110,8 +110,8 @@ export const collectionActs: ActsOf<Changes> = {
     prepare: async (page, { tag, on }) => {
       const main = page.getByRole("main");
       if (!on) return clicking(button(main, `Remove tag ${tag}`), false);
-      await button(main, "Add tag").click();
       const draft = main.getByRole("textbox", { name: "New tag" });
+      if (!(await draft.isVisible())) await button(main, "Add tag").click();
       await draft.fill(tag);
       return entering(draft, false);
     },

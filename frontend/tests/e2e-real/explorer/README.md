@@ -33,17 +33,23 @@ them with `--start`:
 | `stocked`  | Three Models and two collections.                                                         |
 | `empty`    | Nothing.                                                                                  |
 
-| Exit code | Meaning                                                                                                             |
-| --------- | ------------------------------------------------------------------------------------------------------------------- |
-| 0         | Nothing new found in N actions. It is not a proof that nothing is wrong.                                            |
-| 1         | A discrepancy that is not written down, or a stored one that a replay found again.                                  |
-| 2         | No verdict: a journey had none twice, somebody stopped the run, no page was judged or something could not be ended. |
+| Exit code | Meaning                                                                                                                                        |
+| --------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| 0         | Nothing new found in N actions. It is not a proof that nothing is wrong.                                                                       |
+| 1         | A discrepancy that is not written down, or a stored one that a replay found again.                                                             |
+| 2         | No verdict: a journey had none twice, for no reason of the page, somebody stopped the run, no page was judged or something could not be ended. |
 
 `result.json` holds the commit, whether the checkout had changes, the seed, the generator's
 version, the start state, the shortest sequence with what was expected and observed, the time
 to the first discrepancy and the speed. `checks` says how many checks judged a fact on the
 page and how many judged none. `trialsUsed` says how many combinations of start, act and trouble
 were tried, and `looks` how many actions changed nothing.
+
+`shown` says how often the shortest sequence ended in the same failure when the run played it
+again: `{ "times": 2, "of": 2 }`. A run does that up to twice, only after it found something and
+in the time that is left of its budget, so a run that finds nothing pays nothing. An `of` of 0
+says that there was no time. A replay shows nothing again, because it is one itself. Three of three
+still takes `--reduce`.
 
 The message and `result.json` also say what does not change the exit code:
 
@@ -57,6 +63,20 @@ The message and `result.json` also say what does not change the exit code:
 `unclosed` is what the run could not end or remove. A discrepancy may come before the first step,
 while the start is prepared. Its `sequence` is then empty. It can be replayed and reduced like any
 other, but a replay that does not meet it is no verdict, because no step was there to provoke it.
+
+## A page that never settles
+
+The observer has no verdict on a page that does not settle, and a busy machine may be why. The
+journey is then played again from the same start. `page-never-settles` is found only if all of
+this holds both times, after the same steps:
+
+- The installation answers and has no open work, while the page still does not settle.
+- The page is seen to do something that does not end: a request of it has no answer, or it asks
+  the same thing at least 120 times in one check, which is three times what the fastest timer of
+  the product can do. The failure names that request, and it must be the same one.
+
+Time alone is never the reason. A slow machine makes fewer requests, not more, and it leaves
+the installation busy or late with its own answers, which gives no verdict as before.
 
 ## Stopping a run
 
@@ -100,6 +120,19 @@ what a domain and an act are. [library](library/domain.ts) is the Library, the p
 and Trash. [browsing.ts](browsing.ts) has the acts about the browser itself, such as another tab.
 To add a domain, write it in a folder of its own and name its steps, its pages and itself in
 [domains.ts](domains.ts). No file of another domain changes.
+
+### What a user can do, and what is tried
+
+[library/inventory.ts](library/inventory.ts) names every function of `src/lib/api` that changes
+the Library, and says which acts do it or why none does. `tests/repo/explorer-inventory.test.ts`
+reads the web application and fails when it gains a function that sends a change and is not in the
+table, when an entry has gone, or when it names an act that does not exist. Whoever adds such
+a function therefore decides whether the explorer does it. The table also lists what is not one
+call, such as acting on several things at once or taking something back.
+
+An act on several things is one intent with a part for each, and all of them must be saved. After a
+lost answer any of the parts may have been. Undo is offered for a few seconds only, so the acts
+`undo-move`, `undo-tag` and `undo-delete` do something and take it back in one step.
 
 [offers.ts](offers.ts) puts the offers of all domains together. [user.ts](user.ts) is the person
 at the browser, who puts away what the last step left open and meets the trouble around a step:
@@ -203,7 +236,10 @@ once more there. Remove an entry when its defect is fixed.
 
 ## What it does not do
 
-- Print, add a Revision or use anything outside the Library, a Model and Trash.
+- Print, or use anything outside the Library, a Model and Trash.
+- What the [table](#what-a-user-can-do-and-what-is-tried) calls `left`, such as documents,
+  multipart Models, covers, share links and the rights of other users.
+- Open a saved view, or drag something to a folder.
 - Judge the page of a search or a filter beyond Models that do not exist.
 - End a session while two tabs are open.
 - Look at the pages of the colleague, or give them fewer rights than an administrator.

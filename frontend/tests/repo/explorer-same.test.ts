@@ -36,6 +36,12 @@ const withFile: Step = {
   collection: null,
   files: [{ name: "a.gcode", sha256: "" }],
 };
+const bothDeleted: Step = {
+  act: "delete-several",
+  models: ["a"],
+  collections: ["t"],
+  from: null,
+};
 const noted = "description at /models/1";
 const missing = (model: string, found: string, step: Step) =>
   seen("missing", `Model ${model}`, "in the Library", found, step);
@@ -247,6 +253,21 @@ describe("failureOf", () => {
       name: "another field",
       one: field("description of a", '"new"', '""', note("a", "new")),
       other: field("name of a", '"new"', '""', note("a", "new")),
+    },
+    {
+      name: "a file of a Model that nobody touched",
+      one: field("status of file a.gcode of a", '"known_good"', '""', withFile),
+      other: field("status of file z.gcode of z", '"known_good"', '""', withFile),
+    },
+    {
+      name: "a collection that nobody touched",
+      one: field("description of collection t", '"x"', '""', create("t")),
+      other: field("description of collection u", '"x"', '""', create("t")),
+    },
+    {
+      name: "a selected collection instead of a selected Model",
+      one: page("tree at /", "a, t", "t", bothDeleted),
+      other: page("tree at /", "a, t", "a", bothDeleted),
     },
     {
       name: "another field of a file",

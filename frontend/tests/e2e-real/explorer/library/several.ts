@@ -75,7 +75,13 @@ async function takingBack(
   const confirm = await begin();
   await expect(undo).toHaveCount(0, { timeout: OFFERED_MS });
   await confirm.click();
-  return clicking(undo, twice);
+  return {
+    press: () =>
+      undo.evaluate((offered: HTMLElement, again) => {
+        offered.click();
+        if (again) offered.click();
+      }, twice),
+  };
 }
 
 const onlyThere = <Kept extends { models: string[]; from: string | null }>(

@@ -448,8 +448,7 @@ export type Action = { readonly intent: Intent };
 /** A world the user could be in, and the lost actions that took effect in it. */
 export type Candidate = { world: World; landed: ReadonlySet<Action> };
 
-/** The worlds that a part of an action on several things leaves, which the user must be told of. */
-function partly(world: World, { parts }: Extract<Intent, { do: "all" }>): World[] {
+function halfDone(world: World, { parts }: Extract<Intent, { do: "all" }>): World[] {
   const some = parts.reduce<World[]>(
     (worlds, part) => [...worlds, ...worlds.map((one) => apply(one, part))],
     [world],
@@ -473,7 +472,7 @@ export function advance(candidates: Candidate[], action: Action, outcome: Outcom
       after = results(candidate.world, action.intent).map((world) => ({ world, landed }));
       if (open && action.intent.do === "all")
         after.push(
-          ...partly(candidate.world, action.intent).map((world) => ({ ...candidate, world })),
+          ...halfDone(candidate.world, action.intent).map((world) => ({ ...candidate, world })),
         );
     } catch (error) {
       if (!(error instanceof Impossible)) throw error;

@@ -71,6 +71,40 @@ const SEQUENCES: { what: string; start: StartState; steps: Step[] }[] = [
       { act: "colleague", step: { act: "delete", model: "clamp" } },
     ],
   },
+  {
+    what: "a collection whose first tag was refused",
+    start: "stocked",
+    steps: [
+      { act: "open-collection", collection: "tools" },
+      {
+        act: "tag-collection",
+        collection: "tools",
+        tags: [],
+        tag: "petg",
+        on: true,
+        trouble: "refused",
+      },
+      { act: "tag-collection", collection: "tools", tags: [], tag: "petg", on: true },
+      { act: "tag-collection", collection: "tools", tags: ["petg"], tag: "petg", on: false },
+      { act: "describe-collection", collection: "tools", text: "Shelf A" },
+    ],
+  },
+  {
+    what: "several things, and takes back what was done to them",
+    start: "stocked",
+    steps: [
+      { act: "open-model", model: "anvil" },
+      { act: "move", model: "anvil", from: null, to: "tools" },
+      { act: "open-collection", collection: "tools" },
+      { act: "undo-move", models: ["anvil", "clamp"], from: "tools", to: null },
+      { act: "tag-several", models: ["anvil", "clamp"], from: "tools", tag: "petg" },
+      { act: "undo-tag", models: ["anvil", "clamp"], from: "tools", tag: "spare" },
+      { act: "undo-delete", models: ["anvil", "clamp"], from: "tools" },
+      { act: "delete-several", models: ["anvil", "clamp"], collections: [], from: "tools" },
+      { act: "open-trash" },
+      { act: "restore-several", models: ["anvil", "clamp"] },
+    ],
+  },
 ];
 
 for (const { what, start, steps } of SEQUENCES)
