@@ -143,7 +143,7 @@ describe("what a printer still owes at the end of a journey", () => {
     said: false,
     began: false,
   } as const;
-  const owed = (changes: Partial<Machine>) => {
+  const owed = (changes: Partial<Machine>, isPerson = false) => {
     const workshop = {
       machines: [{ ...machine, ...changes }],
       prints: [waiting],
@@ -158,7 +158,16 @@ describe("what a printer still owes at the end of a journey", () => {
       workshop,
     };
     const place = { page: "queue" as const };
-    const situation = { world, place, tabs: 1, back: false, forward: false, serial: 1, lost: null };
+    const situation = {
+      world: isPerson ? { ...world, workshop: undefined } : world,
+      whole: world,
+      place,
+      tabs: 1,
+      back: false,
+      forward: false,
+      serial: 1,
+      lost: null,
+    };
     return printing.owes(situation).map(({ what }) => what);
   };
   it.each<{ when: string; changes: Partial<Machine>; count: number }>([
@@ -170,6 +179,9 @@ describe("what a printer still owes at the end of a journey", () => {
   ])("is $count starts when $when", ({ changes, count }) => {
     const starts = [`the start of ${file.name} on ${printer}`];
     expect(owed(changes)).toEqual(starts.slice(0, count));
+  });
+  it("does not depend on who is at the browser", () => {
+    expect(owed({}, true)).toEqual(owed({}));
   });
 });
 

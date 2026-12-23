@@ -3,20 +3,19 @@ import type { Steps } from "../domains.ts";
 /**
  * What the explorer does about something that a user can do: the acts that do it, or why there
  * is none. `left` is not covered, `unused` is called by no screen, and `asks` changes nothing.
+ * `untried` names what may go wrong with a call that is made and that no journey provokes.
  */
 export type Entry =
-  | { acts: (keyof Steps)[] }
+  | { acts: (keyof Steps)[]; untried?: string }
   | { left: string }
   | { unused: string }
   | { asks: string };
 
 const by = (...acts: (keyof Steps)[]): Entry => ({ acts });
+const FIRST_ONLY = "its answer is never lost: a trouble meets only the first call of an act";
 const left = (reason: string): Entry => ({ left: reason });
 
-const MULTIPART = left("the observer does not hold multipart models yet");
-const COVERS = left("the observer does not read pictures");
-const DOCUMENTS = left("the observer does not hold documents yet");
-const ACCESS = left("needs a user with fewer rights than the administrator");
+const PREVIEWS = left("it draws pictures again and changes nothing that the observer reads");
 const BUCKET = left("only an installation with S3 storage asks for it");
 const SIMILAR = left("the observer does not hold which Models are similar yet");
 const PROVENANCE = left("only a Model that was imported from a site has one");
@@ -33,8 +32,8 @@ const UNUSED: Entry = { unused: "no screen calls it" };
 export const WRITES = {
   "artifact-uploads": {
     createArtifactUpload: by("upload"),
-    putArtifactUploadChunk: by("upload"),
-    finalizeArtifactUpload: by("upload"),
+    putArtifactUploadChunk: { acts: ["upload"], untried: FIRST_ONLY },
+    finalizeArtifactUpload: { acts: ["upload"], untried: FIRST_ONLY },
     signArtifactUploadPart: BUCKET,
     recordArtifactUploadPart: BUCKET,
     abortArtifactUpload: left("the files of the explorer are too small to cancel an upload"),
@@ -43,13 +42,19 @@ export const WRITES = {
     patchCaption: left("the harness has no model that writes captions"),
   },
   documents: {
-    createDocument: DOCUMENTS,
-    uploadDocument: DOCUMENTS,
-    updateDocument: DOCUMENTS,
-    deleteDocument: DOCUMENTS,
-    uploadDocumentImage: DOCUMENTS,
+    createDocument: by("write-document"),
+    uploadDocument: {
+      acts: ["attach-file"],
+      untried: "nobody sends the file again after its answer was lost",
+    },
+    updateDocument: by("edit-document", "rename-document"),
+    deleteDocument: by("trash-document"),
+    uploadDocumentImage: {
+      acts: ["add-image"],
+      untried: "its answer is never lost: the picture is sent before a trouble begins",
+    },
   },
-  "model-covers": { saveModelCover: COVERS },
+  "model-covers": { saveModelCover: by("cover-model", "uncover-model") },
   models: {
     starModel: by("favorite"),
     unstarModel: by("favorite"),
@@ -62,7 +67,10 @@ export const WRITES = {
     restoreModel: by("restore", "restore-several", "undo-delete"),
     purgeModel: by("purge", "purge-several"),
     updateFileRevision: by("judge-revision", "recommend-revision"),
-    replaceFileTags: by("tag-file"),
+    replaceFileTags: {
+      acts: ["tag-file"],
+      untried: "two people never change the tags of one file at once",
+    },
     trashSourceFile: by("trash-file"),
     restoreSourceFile: by("restore-file"),
     deleteFileRevision: by("trash-revision"),
@@ -70,7 +78,7 @@ export const WRITES = {
     createManualPrintJob: by("record-print"),
     updatePrintFailureCategory: left("the observer does not hold why a print failed yet"),
     importPrintJobsFromPrinter: left("the history of these printers is read without it"),
-    regenerateModelPreviews: COVERS,
+    regenerateModelPreviews: PREVIEWS,
     importLibraryArchive: left("it is done in the settings, with the archive of a whole Library"),
     inspectArchive: left("the explorer has no archives to upload"),
     selectArchiveEntries: left("the explorer has no archives to upload"),
@@ -82,17 +90,26 @@ export const WRITES = {
     selectCollectionMembers: UNUSED,
   },
   "multipart-models": {
-    createMultipartModel: MULTIPART,
-    saveMultipartModel: MULTIPART,
-    moveMultipartModel: MULTIPART,
-    deleteMultipartModel: MULTIPART,
-    uploadMultipartModelCover: MULTIPART,
-    deleteMultipartModelCover: MULTIPART,
-    replaceMultipartModelTags: MULTIPART,
-    starMultipartModel: MULTIPART,
-    unstarMultipartModel: MULTIPART,
-    restoreMultipartModel: MULTIPART,
-    purgeMultipartModel: MULTIPART,
+    createMultipartModel: by("new-set"),
+    saveMultipartModel: by(
+      "rename-set",
+      "describe-set",
+      "add-part",
+      "add-variant",
+      "remove-part",
+      "raise-part",
+      "count-part",
+      "move-set",
+    ),
+    moveMultipartModel: left("only something that is dragged in the tree is moved by it"),
+    deleteMultipartModel: by("trash-set"),
+    uploadMultipartModelCover: by("cover-set"),
+    deleteMultipartModelCover: by("uncover-set"),
+    replaceMultipartModelTags: by("tag-set"),
+    starMultipartModel: by("star-set"),
+    unstarMultipartModel: by("star-set"),
+    restoreMultipartModel: by("restore-set"),
+    purgeMultipartModel: by("purge-set"),
   },
   outliner: { restoreOutliner: { asks: "it reads the branches of the sidebar that were open" } },
   provenance: {
@@ -127,14 +144,17 @@ export const WRITES = {
     purgeCollection: by("purge-collection"),
     replaceCollectionTags: by("tag-collection"),
     setCollectionReadme: by("describe-collection"),
-    setCollectionCover: COVERS,
-    uploadCollectionImage: COVERS,
-    regenerateCollectionThumbnails: COVERS,
+    setCollectionCover: {
+      acts: ["cover-collection", "uncover-collection"],
+      untried: "its answer is never lost after a picture was sent, which is the first call",
+    },
+    uploadCollectionImage: by("cover-collection"),
+    regenerateCollectionThumbnails: PREVIEWS,
     createTag: left("only the forms to upload and to edit call it, for a tag nobody has"),
     deleteTag: by("delete-tag"),
-    updateCollectionPermission: ACCESS,
-    grantAllCollectionPermissions: ACCESS,
-    deleteCollectionPermission: ACCESS,
+    updateCollectionPermission: by("grant"),
+    grantAllCollectionPermissions: by("grant-all"),
+    deleteCollectionPermission: by("withdraw"),
   },
 } satisfies Record<string, Record<string, Entry>>;
 
@@ -155,10 +175,16 @@ export const HABITS = {
   "log out and in again": by("sign-in-again"),
   "carry a filter from page to page": by("filter-favorites", "clear-filters"),
   "act on a tab of a Model and go on from there": by("judge-revision", "trash-file", "tag-file"),
-  "change who uses the browser": left("the observer reads as the administrator only"),
+  "change who uses the browser": by("come-in"),
   "drag things to a folder": left("the dialog to move sends the same calls"),
   "open a saved view": left("the observer does not know the filters of a view"),
   "update the filters of a saved view": left("the observer does not know the filters of a view"),
   "duplicate a saved view": left("the observer does not know the filters of a view"),
   "undo with the keyboard": left("it runs the same command as the button"),
+} satisfies Record<string, Entry>;
+
+/** What no page of the web application does, and somebody with an account can ask of the API. */
+export const BESIDES = {
+  "try what one has no right to": by("overstep"),
+  "take a document out of Trash or delete it for good": by("restore-document", "purge-document"),
 } satisfies Record<string, Entry>;

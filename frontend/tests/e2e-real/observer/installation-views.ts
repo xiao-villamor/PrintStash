@@ -2,6 +2,7 @@ import type { BrowserContext, Page } from "@playwright/test";
 import { setTimeout as pause } from "node:timers/promises";
 import type { Installation } from "../harness/installation.ts";
 import { connect } from "./api.ts";
+import type { Member } from "./session.ts";
 import { watchBrowser } from "./browser.ts";
 import type { Shown } from "./judge.ts";
 import { createObserver, Unread, type Limits, type Views } from "./observer.ts";
@@ -20,12 +21,13 @@ const PAGE_TIMEOUT_MS = 20_000;
 export async function installationViews(
   installation: Installation,
   current: () => Page,
+  people: Member[] = [],
 ): Promise<{ views: Views; close: () => Promise<void> }> {
   const { admin, api } = installation;
   if (!admin) throw new Error("The observer needs the administrator of the installation");
   const context: BrowserContext = current().context();
   const [{ stored: library, work, derived, secrets, json }, printer] = await Promise.all([
-    connect(api, admin),
+    connect(api, admin, { people }),
     connectPrinter(installation),
   ]);
   const workshop = () => readWorkshop(json, installation.emulator);
@@ -84,6 +86,7 @@ export async function installationViews(
       return read(reloaded);
     },
     evidence: browser.evidence,
+    said: browser.said,
     waiting: () => {
       const waited = browser.flying(current()) + (copy?.page ? browser.flying(copy.page) : 0);
       return waited ? `${waited} requests of the page` : null;
@@ -118,12 +121,15 @@ export async function observeInstallation(
   return observeTabs(installation, () => page, limits);
 }
 
-/** Observe an installation whose user changes tabs. `current` is the tab they work in now. */
+/**
+ * Observe an installation whose user changes tabs. `current` is the tab they work in now, and
+ * `people` are those without the rights of an administrator who are observed too.
+ */
 export async function observeTabs(
   installation: Installation,
   current: () => Page,
-  limits: Partial<Limits> = {},
+  { people, ...limits }: Partial<Limits> & { people?: Member[] } = {},
 ) {
-  const { views, close } = await installationViews(installation, current);
+  const { views, close } = await installationViews(installation, current, people);
   return { ...(await createObserver(views, limits)), close };
 }

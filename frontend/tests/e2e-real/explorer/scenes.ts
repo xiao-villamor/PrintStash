@@ -107,7 +107,7 @@ export function scenesIn<Scene>({ homes, starts, signal }: Order, machine: Machi
  */
 export type Attempt =
   | { end: "agrees"; taken: Step[] }
-  | { end: "found"; taken: Step[]; discrepancies: Finding[]; besides: string[] }
+  | { end: "found"; taken: Step[]; discrepancies: Finding[]; besides: string[]; said: string[] }
   | { end: "inconclusive"; taken: Step[]; reason: string; unsettled?: Finding };
 
 /**
@@ -119,7 +119,7 @@ export function together(first: Attempt, again: Attempt): Attempt {
   const { taken, unsettled } = again;
   if (!first.unsettled || !unsettled || !isDeepStrictEqual(first.taken, taken)) return again;
   if (failureOf(first.unsettled, taken) !== failureOf(unsettled, taken)) return again;
-  return { end: "found", taken, discrepancies: [unsettled], besides: [] };
+  return { end: "found", taken, discrepancies: [unsettled], besides: [], said: [] };
 }
 
 const brief = (reason: string) => redact(reason.split("\n")[0]);
@@ -144,8 +144,8 @@ export async function played(
       const taken = [...(journey?.steps ?? [])];
       if (error instanceof Recognised) return { end: "agrees", taken };
       if (error instanceof Found) {
-        const { discrepancies, besides } = error;
-        return { end: "found", taken, discrepancies, besides: besides.map(brief) };
+        const { discrepancies, besides, said } = error;
+        return { end: "found", taken, discrepancies, besides: besides.map(brief), said };
       }
       const reason = brief(error.message);
       const unsettled = error instanceof Unsettled ? error.finding : undefined;

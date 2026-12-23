@@ -16,12 +16,17 @@ export const LISTS: ReadonlySet<string> = new Set([
   "deleted collections",
   "tags",
   "collection tags",
+  "documents",
+  "attachments",
+  "deleted multipart sets",
 ]);
 const FOLDER_COUNTS = "folder counts";
+const PARTS = "parts";
+const QUANTITY = /(?<=^|, )\d+(?= )/g;
 const COUNTS = new Set(["total", "revisions"]);
 const BLANK = new Set(["", "none", "nothing"]);
 const PART = /^(\S+) (.*?): (.*) → (.*)$/;
-const THING = /^(Model|collection|file) (?!sent to)(?:(.*?\.\w+) of )?(.*)$/;
+const THING = /^(Model|collection|file|document|multipart set) (?!sent to)(?:(.*?\.\w+) of )?(.*)$/;
 const AMOUNT =
   /(?<!\d|\b(?:HTTP(?:\/[\d.]+)?|status(?: of)?|(?<!G-)code|exit(?:ed)?(?: with)?|signal|errno)["':=\s]*-?|\banswered |\berrors?(?: #?|\/)|\((?=[45]\d\d\)))\d+/gi;
 const UNTOUCHED = "nothing that was changed";
@@ -94,9 +99,11 @@ function pageAt(address: string): string {
   return plain ? "the Library" : "the filtered Library";
 }
 
-/** The Model or collection that a step is about, if it is about one. */
+/** The document, multipart set, Model or collection that a step is about, if it is about one. */
 export function thingOf(step: Step): string[] {
   const done = doneBy(step);
+  if ("document" in done) return [done.document];
+  if ("set" in done) return [done.set];
   if ("models" in done) return [...done.models, ...("collections" in done ? done.collections : [])];
   if ("model" in done) return [done.model];
   return "collection" in done && done.collection !== null ? [done.collection] : [];
@@ -211,13 +218,55 @@ function countDifference({ expected, found }: Finding, steps: Step[]): string {
   return [...new Set(wrong)].toSorted().join(", ");
 }
 
+function keptPart({ expected, found }: Finding, part: string): "before others" | "last" | null {
+  const held = found.split(", ");
+  const owed = BLANK.has(expected) ? "" : expected;
+  const isPart = new RegExp(String.raw`^\d+ ${escaped(part)} \((?:(?!\), ).)*\)$`);
+  for (let from = 0; from < held.length; from += 1)
+    for (let to = from + 1; to <= held.length; to += 1) {
+      const rest = [...held.slice(0, from), ...held.slice(to)].join(", ");
+      if (rest === owed && isPart.test(held.slice(from, to).join(", ")))
+        return to < held.length ? "before others" : "last";
+    }
+  return null;
+}
+
+function partsDifference(finding: Finding, steps: Step[]): string {
+  const done = steps.length ? doneBy(steps[steps.length - 1]) : null;
+  const still = done?.act === "remove-part" ? keptPart(finding, done.part) : null;
+  if (still) return `still has the part of the last step, ${still}`;
+  const say = (text: string) => {
+    const amounts = [...text.matchAll(QUANTITY)].map(([amount]) => amount);
+    return `${withRoles(text, steps)} by ${amounts.join(", ") || "none"}`;
+  };
+  return `${say(finding.expected)} → ${say(finding.found)}`;
+}
+
+function copiesMore({ kind, expected, found }: Finding): string | null {
+  const [before, now] = [expected, found].map((text) => /^(\d+) /.exec(text)?.[1]);
+  if (kind !== "duplicated" || before === undefined || now === undefined) return null;
+  return `${Number(now) - Number(before)} more`;
+}
+
+function aboutPaper(name: string, steps: Step[]): string {
+  const at = name.lastIndexOf(" of ");
+  const [paper, owner] = [name.slice(0, at), name.slice(at + 4)];
+  if (at < 0 || roleOf(name, steps) !== UNTOUCHED || roleOf(paper, steps) === UNTOUCHED)
+    return roleOf(name, steps);
+  const role = roleOf(owner, steps);
+  return role === "the model of the last step"
+    ? roleOf(paper, steps)
+    : `${roleOf(paper, steps)} of ${role}`;
+}
+
 type Topic = { fact: string; about: string; model: Origin | null };
 
 function topicOf({ kind, subject }: Finding, steps: Step[]): Topic {
   const [, shown, address] = /^(.*?) at (\/.*)$/.exec(subject) ?? [];
   if (shown)
     return { fact: shown, about: `${shown} at ${pageAt(address)}`, model: modelBefore(steps) };
-  const [, field, name] = /^(\w+) of (?!(?:file|collection) )(.*)$/.exec(subject) ?? [];
+  const [, field, name] =
+    /^(\w+) of (?!(?:file|collection) )(?:multipart set )?(.*)$/.exec(subject) ?? [];
   if (kind === "field-changed" && field)
     return {
       fact: field,
@@ -229,6 +278,8 @@ function topicOf({ kind, subject }: Finding, steps: Step[]): Topic {
     const about = kind === "field-changed" ? withRoles(subject, steps) : blank(subject);
     return { fact: "", about, model: null };
   }
+  if (thing === "document")
+    return { fact: "", about: `document: ${aboutPaper(owner, steps)}`, model: null };
   const roles = [file, owner].filter(Boolean).map((one) => roleOf(one, steps));
   return { fact: "", about: `${thing}: ${roles.join(" of ")}`, model: null };
 }
@@ -236,6 +287,9 @@ function topicOf({ kind, subject }: Finding, steps: Step[]): Topic {
 function differenceOf({ fact, model }: Topic, finding: Finding, steps: Step[]): string {
   const { expected, found } = finding;
   if (LISTS.has(fact)) return listDifference(finding, steps);
+  if (fact === PARTS) return partsDifference(finding, steps);
+  const more = copiesMore(finding);
+  if (more) return more;
   if (fact === FOLDER_COUNTS) return countDifference(finding, steps);
   if (COUNTS.has(fact) && Number(expected) !== Number(found) && Number(found) >= 0)
     return Number(found) > Number(expected) ? "too many" : "too few";
@@ -276,7 +330,8 @@ function partsOf(text: string, steps: Step[]): string {
 /**
  * What makes two discrepancies the same failure: the rule of the observer, what it is about and
  * what the user would notice. Identities, amounts and times are left out, and a number that says
- * which error it was is not.
+ * which error it was is not. How many of a part a set needs and how many copies there are too many
+ * are what is wrong, so these amounts stay.
  *
  * `journey` is what was done up to the discrepancy, by the user and by their colleague. A name or
  * text is replaced by its part in the journey: named by the last step, an old name, changed

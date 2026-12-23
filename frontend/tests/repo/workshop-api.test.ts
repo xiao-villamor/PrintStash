@@ -4,7 +4,7 @@
  */
 import { createServer, type Server } from "node:http";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { ReadFailed } from "../e2e-real/observer/api";
+import { ReadFailed } from "../e2e-real/observer/session";
 import type { StoredModel } from "../e2e-real/observer/judge";
 import {
   givenName,

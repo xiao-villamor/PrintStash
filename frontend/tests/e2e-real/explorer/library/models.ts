@@ -176,6 +176,7 @@ export const modelActs: ActsOf<Changes> = {
   },
   "delete-tag": {
     does: "change",
+    isAdministrators: true,
     weight: 3,
     where: ({ model }) => onModel(model),
     asks: ({ tag }) => ({ do: "delete-tag", tag }),

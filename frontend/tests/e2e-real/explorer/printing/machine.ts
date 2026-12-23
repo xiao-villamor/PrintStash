@@ -43,6 +43,7 @@ const happens = <Name extends OfPrinter>(weight: number, what: Happening): Event
   asks: ({ printer }) => ({ do: "happen", printer, what, file: null }),
   changes: ({ printer }) => pagesOf(printer),
   prepare: async (_page, { printer }, { bench }) => ({
+    control: null,
     press: async () => at(bench).act(printer, what === "start" ? "start" : what),
   }),
 });
@@ -54,6 +55,7 @@ const joins = <Name extends OfPrinter>(weight: number, line: Line): EventOf<Name
   asks: ({ printer }) => ({ do: "connect", printer, line }),
   changes: ({ printer }) => pagesOf(printer),
   prepare: async (_page, { printer }, { bench }) => ({
+    control: null,
     press: async () => at(bench).connect(printer, line),
   }),
 });
@@ -82,6 +84,7 @@ export const machineActs: ActsOf<Events> = {
     asks: ({ file, printer }) => ({ do: "happen", printer, what: "start", file }),
     changes: ({ printer }) => pagesOf(printer),
     prepare: async (_page, { file, printer }, { bench }) => ({
+      control: null,
       press: async () => at(bench).act(printer, "start", file.sha256),
     }),
   },
@@ -92,7 +95,7 @@ export const machineActs: ActsOf<Events> = {
     withinMs: TURN_MS,
     asks: ({ printer }) => ({ do: "await-printer", printer }),
     changes: ({ printer }) => pagesOf(printer),
-    prepare: async () => ({ press: async () => undefined }),
+    prepare: async () => ({ control: null, press: async () => undefined }),
   },
 };
 

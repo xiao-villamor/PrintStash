@@ -78,6 +78,7 @@ export async function chosen<T>({ look, isOccupied, reload }: Choice<T>) {
  */
 export const withheld = (says: () => Promise<void>, ask: () => Promise<Answer>): Press => ({
   isWithheld: true,
+  control: null,
   press: async () => {
     await says();
     const { status, detail } = await ask();

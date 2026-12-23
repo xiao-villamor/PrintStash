@@ -10,7 +10,7 @@ import { join, relative, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { ACTS } from "../e2e-real/explorer/domains";
 import { APART, ELSEWHERE, type Elsewhere } from "../e2e-real/explorer/elsewhere";
-import { HABITS, WRITES, type Entry } from "../e2e-real/explorer/library/inventory";
+import { BESIDES, HABITS, WRITES, type Entry } from "../e2e-real/explorer/library/inventory";
 import { PRINTING_HABITS, PRINTING_WRITES } from "../e2e-real/explorer/printing/inventory";
 import { writesOf, type Sources } from "../e2e-real/explorer/writes";
 
@@ -27,7 +27,7 @@ const sources: Sources = new Map(
 
 type Table = Record<string, Record<string, Entry>>;
 
-const habits = [HABITS, PRINTING_HABITS].flatMap((table): Entry[] => Object.values(table));
+const habits = [HABITS, BESIDES, PRINTING_HABITS].flatMap((table): Entry[] => Object.values(table));
 const entriesOf = (table: Table): [string, Entry][] =>
   Object.entries(table).flatMap(([module, writes]) =>
     Object.entries(writes).map(([write, entry]): [string, Entry] => [`${module}: ${write}`, entry]),

@@ -4,10 +4,11 @@ import {
   compareReload,
   compareShown,
   type Stored,
+  type StoredDocument,
   type StoredModel,
 } from "../e2e-real/observer/judge";
 import { factsOf } from "../e2e-real/observer/page-facts";
-import type { Mark } from "../e2e-real/observer/world";
+import type { Mark, Role } from "../e2e-real/observer/world";
 
 const model = (id: number, name: string, changes: Partial<StoredModel> = {}): StoredModel => ({
   id,
@@ -73,6 +74,7 @@ const PARTS = `${TREE}- main:
 const DETAIL = `${TREE}- main:
   - 'heading "gear: \\"big\\"" [level=1]'
   - 'button "Remove gear: \\"big\\" from favorites"'
+  - button "Edit details"
   - tab "Print 2"
   - region "Model details":
     - term: Description
@@ -93,6 +95,23 @@ const TRASH = `${TREE}- main:
     - region "Deleted items":
       - checkbox "Select deleted model clip"
       - checkbox "Select deleted collection Old"
+`;
+
+const GUIDE: StoredDocument = {
+  id: 6,
+  name: "guide",
+  holds: "text",
+  content: "One",
+  collection: "Parts",
+  model: null,
+};
+const documentPage = (name: string, text: string) => `${TREE}- main:
+  - heading "${name}" [level=1]
+  - tab "Edit"
+  - tab "Preview" [selected]
+  - button "Export as PDF"
+  - tabpanel "Preview":
+    - paragraph: ${text}
 `;
 
 const COLLECTION = "/?c=parts&cid=1&type=all&sort=date-desc";
@@ -213,6 +232,135 @@ describe("what a user noted", () => {
     { fact: "source", at: "/models/5", snapshot: SOURCE.replace('link "Source', 'button "Add') },
   ])("is wrong in the $fact of $at", ({ fact, at, snapshot }) => {
     expect(wrong(at, snapshot)).toEqual([fact]);
+  });
+});
+
+describe("rights", () => {
+  const seenBy = (role: Role, address: string, snapshot: string) => {
+    const [first, second] = stored.models;
+    const seen: Stored = {
+      ...stored,
+      models: [first, { ...second, role }],
+      collections: stored.collections.map((one) => ({ ...one, role })),
+      documents: [{ ...GUIDE, role }],
+      seenBy: "robin",
+    };
+    return compareShown(factsOf(address, snapshot), seen)
+      .map(({ subject }) => subject.split(" at ")[0])
+      .filter((fact) => fact === "rights");
+  };
+  const NO_CREATION = 'button "New collection" [disabled]';
+  const OPEN = PARTS.replace(
+    '  - radio "All 1"',
+    '  - button "Add tag"\n  - button "New collection"\n  - radio "All 1"',
+  );
+  const EDITS = OPEN.replace('button "New collection"', NO_CREATION);
+  const LOOKS = EDITS.replace('  - button "Add tag"\n', "");
+  const TEXT = documentPage("guide", "One");
+
+  it.each<{ page: string; address: string; views: Partial<Record<Role, string>> }>([
+    {
+      page: "a collection",
+      address: COLLECTION,
+      views: { admin: OPEN, edit: EDITS, view: LOOKS },
+    },
+    {
+      page: "a Model",
+      address: "/models/2",
+      views: { edit: DETAIL, view: DETAIL.replace('  - button "Edit details"\n', "") },
+    },
+    {
+      page: "a document",
+      address: "/documents/6",
+      views: { edit: TEXT, view: TEXT.replace('  - tab "Edit"\n', "") },
+    },
+  ])("on $page are what the person may do", ({ address, views }) => {
+    const pairs = Object.entries(views);
+    const roles = (["admin", "edit", "view"] as const).filter((role) => views[role]);
+    for (const role of roles)
+      for (const [shown, snapshot] of pairs)
+        expect(seenBy(role, address, snapshot), `${shown} to ${role}`).toEqual(
+          shown === role ? [] : ["rights"],
+        );
+  });
+});
+
+describe("documents", () => {
+  const holding = (changes: Partial<StoredDocument> = {}): Stored => ({
+    ...stored,
+    documents: [
+      { ...GUIDE, ...changes },
+      { ...GUIDE, id: 7, name: "manual", model: 2 },
+    ],
+  });
+  const wrong = (address: string, snapshot: string, kept = holding()) =>
+    compareShown(factsOf(address, snapshot), kept).map(({ subject }) => subject.split(" at ")[0]);
+  const listed = (name: string) => `${TREE}- main:
+  - heading "Parts" [level=1]
+  - button "New collection"
+  - region "Documents":
+    - heading "Documents" [level=2]
+    - link "${name} markdown · now":
+      - /url: /documents/6
+    - link "Open"
+    - button "Delete document"
+`;
+  const attached = (name: string) => `${TREE}- main:
+  - 'heading "gear: \\"big\\"" [level=1]'
+  - 'button "Remove gear: \\"big\\" from favorites"'
+  - button "Edit details"
+  - tab "Documentation" [selected]
+  - tab "Print 2"
+  - region "Attachments · 1":
+    - link "${name} sheet.xlsx · now":
+      - /url: /documents/7
+`;
+  const IN_PARTS = `${COLLECTION}&v=docs`;
+
+  it.each([
+    { what: "the documents of a collection", address: IN_PARTS, snapshot: listed("guide") },
+    { what: "the documents of a Model", address: "/models/2", snapshot: attached("manual") },
+    { what: "a document", address: "/documents/6", snapshot: documentPage("guide", "One") },
+  ])("are right for $what", ({ address, snapshot }) => {
+    expect(wrong(address, snapshot)).toEqual([]);
+  });
+  it.each([
+    { fact: "documents", address: IN_PARTS, snapshot: listed("notes") },
+    { fact: "attachments", address: "/models/2", snapshot: attached("guide") },
+    { fact: "document name", address: "/documents/6", snapshot: documentPage("notes", "One") },
+    { fact: "document text", address: "/documents/6", snapshot: documentPage("guide", "Two") },
+  ])("are wrong in the $fact", ({ fact, address, snapshot }) => {
+    expect(wrong(address, snapshot)).toEqual([fact]);
+  });
+  describe("of a Model whose page has no section for them", () => {
+    const [bare] = attached("manual").split('  - region "Attachments');
+    const page = (snapshot: string, kept?: Stored) =>
+      compareShown(factsOf("/models/2", snapshot), kept ?? holding()).map(
+        ({ kind, expected }) => `${kind} ${expected}`,
+      );
+    it("are missed when it has some", () => {
+      expect(page(bare)).toEqual(["page-incomplete attachments, or an alert"]);
+    });
+    it("are not missed when it has none", () => {
+      expect(page(bare, { ...stored, documents: [GUIDE] })).toEqual([]);
+    });
+    it("are not missed on another tab", () => {
+      const overview = bare.replace('"Documentation" [selected]', '"Documentation"');
+      expect(factsOf("/models/2", overview).absent).not.toContain("attachments");
+    });
+  });
+  it("are not on the page of one that was deleted", () => {
+    const shown = wrong("/documents/9", documentPage("guide", "One"));
+    expect(shown).toContain("document name");
+  });
+  it("are not judged by a text with formatting", () => {
+    const formatted = holding({ content: "# One" });
+    expect(wrong("/documents/6", documentPage("guide", "One"), formatted)).toEqual([]);
+  });
+  it("tell nothing while one is edited", () => {
+    const editor = `${TREE}- main:\n  - textbox "Document name": other\n`;
+    expect(factsOf("/documents/6", editor)).toMatchObject({ absent: [] });
+    expect(wrong("/documents/6", editor)).toEqual([]);
   });
 });
 

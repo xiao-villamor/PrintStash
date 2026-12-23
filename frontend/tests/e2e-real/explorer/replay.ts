@@ -53,6 +53,7 @@ export function replayed(stored: Replay, run: Run): Answer {
       startState: stored.startState,
       discrepancies: [...discrepancies, ...(found?.discrepancies ?? [])],
       besides: found?.besides ?? [],
+      said: found?.said ?? [],
       ms: found?.ms ?? Math.round(run.ms),
     };
     return { run: { ...run, discoveries: [discovery] }, known: by };

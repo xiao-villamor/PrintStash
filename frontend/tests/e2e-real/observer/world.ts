@@ -1,3 +1,11 @@
+import { Impossible } from "./impossible.ts";
+import {
+  applyToSets,
+  withEachSet,
+  withoutModels,
+  type MultipartSet,
+  type SetIntent,
+} from "./sets.ts";
 import {
   isAboutPrinting,
   isInVain,
@@ -10,12 +18,17 @@ import {
 
 export type Artifact = { name: string; sha256: string };
 
+/**
+ * What a user changes in a Model. `cover` is the picture that somebody chose: the SHA-256 of what
+ * the product keeps of it, null without one, and `new` until the observer has read that.
+ */
 export type Details = {
   name: string;
   description: string;
   tags: string[];
   collection: string | null;
   favorite: boolean;
+  cover?: string | null;
 };
 
 /**
@@ -36,17 +49,58 @@ export type TrashedFile = { name: string; sha256: string | null };
 /** What a Model holds besides its details: its source, notes on files, and files in its trash. */
 export type Kept = { source: string; marks: Mark[]; trashedFiles: TrashedFile[] };
 
-/** A Model. Without `kept`, that is not known yet, and nothing is said about it. */
-export type Model = Details & { id: number | null; files: Artifact[]; kept?: Kept };
+/**
+ * A document, which holds a `text` that somebody wrote or the bytes of a file, known by their
+ * SHA-256. What was in Trash before the observer looked is `unknown`. `id` is null while only its
+ * name is known.
+ */
+export type Written = { name: string; holds: "text" | "file" | "unknown"; content: string };
+export type Doc = Written & { id: number | null };
+/** Where a document is kept: in a collection, at the root, or with a Model that it goes with. */
+export type Shelf = { collection: string | null } | { model: string };
+/** The documents of a Model, and those of them that are in Trash. */
+export type Papers = { kept: Doc[]; trashed: Doc[] };
+/** A document that is not with a Model. */
+export type Filed = Doc & { collection: string | null };
 
-/** The description and tags of a collection. */
-export type About = { collection: string; description: string; tags: string[] };
+/**
+ * A Model. Without `kept`, that is not known yet, and nothing is said about it. `favorite` is what
+ * the administrator chose, and `fans` are the other people who did.
+ */
+export type Model = Details & {
+  id: number | null;
+  files: Artifact[];
+  kept?: Kept;
+  fans?: string[];
+  papers?: Papers;
+};
+
+/** The description and tags of a collection, and the picture that somebody gave it. */
+export type About = {
+  collection: string;
+  description: string;
+  tags: string[];
+  cover?: string | null;
+};
 
 /** A Model in Trash. `contents` is null when it was there before the observer looked. */
 export type Trashed = { id: number | null; name: string; contents: Model | null };
 
-/** Collections deleted in one action. They come back together. */
-export type TrashedCollection = { collection: string; paths: string[]; about?: About[] };
+export type Role = "view" | "edit" | "admin";
+
+/** What somebody may do in a collection, and in all that is in it if the grant is `deep`. */
+export type Grant = { collection: string; role: Role; deep: boolean };
+
+/** Somebody who may do only what was granted to them, and the views that they saved. */
+export type Person = { name: string; grants: Grant[]; views: string[] };
+
+/** Collections deleted in one action. They come back together, with what was granted in them. */
+export type TrashedCollection = {
+  collection: string;
+  paths: string[];
+  about?: About[];
+  grants?: (Grant & { person: string })[];
+};
 
 export type Order = { sha256: string; start: boolean };
 
@@ -55,7 +109,9 @@ export type Order = { sha256: string; start: boolean };
  * `about` says what is known of some of them. `views` are the names of what the user saved.
  * `printed` are the files that a printer was told to print, until such a print has ended well, and
  * `finished` the prints whose good end is known. The `workshop` is there only in an installation
- * that has printers of the bench, and holds its own prints.
+ * that has printers of the bench, and holds its own prints. `people` are those who are not
+ * administrators, and `person` is the one of them who is at the browser, or null. `documents` are
+ * those that no Model keeps, and `sets` are the multipart sets.
  */
 export type World = {
   models: Model[];
@@ -69,6 +125,12 @@ export type World = {
   printed?: string[];
   finished?: number[];
   workshop?: Workshop;
+  people?: Person[];
+  person?: string | null;
+  documents?: Filed[];
+  trashedDocuments?: Filed[];
+  sets?: MultipartSet[];
+  trashedSets?: MultipartSet[];
 };
 
 /**
@@ -98,6 +160,16 @@ export type Intent =
   | { do: "save-view"; view: string }
   | { do: "rename-view"; view: string; to: string }
   | { do: "delete-view"; view: string }
+  | { do: "come-in"; person: string | null }
+  | { do: "grant"; person: string; grant: Grant }
+  | { do: "grant-all"; person: string; role: Role }
+  | { do: "withdraw"; person: string; collection: string }
+  | { do: "add-document"; at: Shelf; document: Written }
+  | { do: "edit-document"; at: Shelf; document: string; set: Partial<Written> }
+  | { do: "trash-document"; at: Shelf; document: string }
+  | { do: "restore-document"; at: Shelf; document: string }
+  | { do: "purge-document"; at: Shelf; document: string }
+  | SetIntent
   | { do: "all"; parts: Intent[] }
   | { do: "delete"; models: string[] }
   | { do: "restore"; models: string[] }
@@ -105,8 +177,7 @@ export type Intent =
   | { do: "print"; order: Order }
   | WorkshopIntent;
 
-/** The user could not have done this, because what it needs does not exist. */
-export class Impossible extends Error {}
+export { Impossible };
 
 function printed(world: World, intent: WorkshopIntent): World[] {
   if (!world.workshop) throw new Impossible("There are no printers");
@@ -266,19 +337,110 @@ function unmarked(kept: Kept, sha256: string): Kept {
   return { ...kept, marks };
 }
 
+function changePerson(world: World, name: string, edit: (person: Person) => Person): World {
+  const { people = [] } = world;
+  if (!people.some((person) => person.name === name)) throw new Impossible(`Nobody is ${name}`);
+  return { ...world, people: people.map((one) => (one.name === name ? edit(one) : one)) };
+}
+
+function changeViews(world: World, edit: (views: string[]) => string[]): World {
+  if (world.person)
+    return changePerson(world, world.person, (one) => ({ ...one, views: edit(one.views) }));
+  return { ...world, views: world.views && edit(world.views) };
+}
+
+function granted(world: World, name: string, grants: Grant[]): World {
+  for (const { collection } of grants) known(world.collections, collection);
+  const isNew = ({ collection }: Grant) => grants.some((one) => one.collection === collection);
+  return changePerson(world, name, (person) => ({
+    ...person,
+    grants: [...person.grants.filter((one) => !isNew(one)), ...grants],
+  }));
+}
+
+function withDetails(
+  model: Model,
+  { favorite, ...details }: Partial<Details>,
+  by: string | null,
+): Model {
+  const changed = { ...model, ...details };
+  if (favorite === undefined) return changed;
+  if (by === null) return { ...changed, favorite };
+  const others = (model.fans ?? []).filter((name) => name !== by);
+  return { ...changed, fans: favorite ? [...others, by] : others };
+}
+
+function changePapers(world: World, at: Shelf, edit: (papers: Papers) => Papers): World {
+  if ("model" in at)
+    return change(world, at.model, (model) =>
+      model.papers ? { ...model, papers: edit(model.papers) } : model,
+    );
+  const { documents = [], trashedDocuments = [] } = world;
+  const { collection } = at;
+  if (collection !== null) known(world.collections, collection);
+  const isHere = (one: Filed) => one.collection === collection;
+  const { kept, trashed } = edit({
+    kept: documents.filter(isHere),
+    trashed: trashedDocuments.filter(isHere),
+  });
+  const filed = (one: Doc): Filed => ({ ...one, collection });
+  return {
+    ...world,
+    documents: [...documents.filter((one) => !isHere(one)), ...kept.map(filed)],
+    trashedDocuments: [...trashedDocuments.filter((one) => !isHere(one)), ...trashed.map(filed)],
+  };
+}
+
+function taken(documents: Doc[], name: string) {
+  const document = only(documents, name, "the documents");
+  return { document, rest: documents.filter((one) => one !== document) };
+}
+
+type OfDocument = Extract<Intent, { at: Shelf }>;
+
+function applyToDocuments(world: World, intent: OfDocument): World {
+  return changePapers(world, intent.at, ({ kept, trashed }) => {
+    if (intent.do === "add-document")
+      return { kept: [...kept, { ...intent.document, id: null }], trashed };
+    if (intent.do === "edit-document") {
+      const chosen = only(kept, intent.document, "the documents");
+      return {
+        kept: kept.map((one) => (one === chosen ? { ...one, ...intent.set } : one)),
+        trashed,
+      };
+    }
+    if (intent.do === "trash-document") {
+      const { document, rest } = taken(kept, intent.document);
+      return { kept: rest, trashed: [...trashed, document] };
+    }
+    const { document, rest } = taken(trashed, intent.document);
+    return { kept: intent.do === "restore-document" ? [...kept, document] : kept, trashed: rest };
+  });
+}
+
 function relocate(world: World, collection: string, target: string): World {
   known(world.collections, collection);
   if (target !== collection && within(target, collection))
     throw new Impossible(`${collection} cannot go into itself`);
   const moved = (path: string) =>
     within(path, collection) ? target + path.slice(collection.length) : path;
+  const rehoused = <Held extends { collection: string | null }>(one: Held): Held =>
+    one.collection === null ? one : { ...one, collection: moved(one.collection) };
   return {
-    ...world,
+    ...withEachSet(world, rehoused),
     collections: world.collections.map(moved),
-    models: world.models.map((model) =>
-      model.collection === null ? model : { ...model, collection: moved(model.collection) },
-    ),
+    models: world.models.map(rehoused),
+    trash: world.trash.map((entry) => ({
+      ...entry,
+      contents: entry.contents && rehoused(entry.contents),
+    })),
+    documents: world.documents?.map(rehoused),
+    trashedDocuments: world.trashedDocuments?.map(rehoused),
     about: world.about?.map((one) => ({ ...one, collection: moved(one.collection) })),
+    people: world.people?.map((person) => ({
+      ...person,
+      grants: person.grants.map((one) => ({ ...one, collection: moved(one.collection) })),
+    })),
   };
 }
 
@@ -294,9 +456,16 @@ function deleteCollection(world: World, collection: string): World {
       : entry,
   );
   const removed = world.collections.filter((path) => within(path, collection));
+  const isRemoved = (one: { collection: string | null }) =>
+    one.collection !== null && removed.includes(one.collection);
   return {
     ...rest,
     trash: detached,
+    documents: world.documents?.filter((one) => !isRemoved(one)),
+    trashedDocuments: world.trashedDocuments && [
+      ...world.trashedDocuments,
+      ...(world.documents ?? []).filter(isRemoved).map((one) => ({ ...one, collection: null })),
+    ],
     collections: world.collections.filter((path) => !removed.includes(path)),
     trashedCollections: [
       ...world.trashedCollections,
@@ -304,9 +473,16 @@ function deleteCollection(world: World, collection: string): World {
         collection,
         paths: removed,
         about: world.about?.filter((one) => removed.includes(one.collection)),
+        grants: world.people?.flatMap(({ name, grants }) =>
+          grants.filter(isRemoved).map((grant) => ({ ...grant, person: name })),
+        ),
       },
     ],
     about: world.about?.filter((one) => !removed.includes(one.collection)),
+    people: world.people?.map((person) => ({
+      ...person,
+      grants: person.grants.filter((grant) => !isRemoved(grant)),
+    })),
   };
 }
 
@@ -320,7 +496,7 @@ function withoutTag(world: World, tag: string): World {
     kept: model.kept && { ...model.kept, marks: model.kept.marks.map(left) },
   });
   return {
-    ...world,
+    ...withEachSet(world, left),
     models: world.models.map(untagged),
     trash: world.trash.map((entry) => ({
       ...entry,
@@ -415,11 +591,19 @@ export function apply(world: World, intent: Intent): World {
       );
       if (!chosen) throw new Impossible(`No collection ${intent.collection} in Trash`);
       const back = intent.do === "restore-collection" ? chosen.paths : [];
+      const grantsOf = (name: string) =>
+        (back.length ? (chosen.grants ?? []) : []).flatMap(({ person, ...grant }) =>
+          person === name ? [grant] : [],
+        );
       return {
         ...world,
         collections: [...world.collections, ...back],
         trashedCollections: world.trashedCollections.filter((entry) => entry !== chosen),
         about: world.about && [...world.about, ...(back.length ? (chosen.about ?? []) : [])],
+        people: world.people?.map((person) => ({
+          ...person,
+          grants: [...person.grants, ...grantsOf(person.name)],
+        })),
       };
     }
     case "add-model":
@@ -464,19 +648,56 @@ export function apply(world: World, intent: Intent): World {
     case "delete-tag":
       return withoutTag(world, intent.tag);
     case "save-view":
-      return { ...world, views: world.views && [...world.views, intent.view] };
+      return changeViews(world, (views) => [...views, intent.view]);
     case "rename-view":
     case "delete-view": {
-      const { views } = world;
-      if (views && !views.includes(intent.view)) throw new Impossible(`No view ${intent.view}`);
       const now = intent.do === "rename-view" ? [intent.to] : [];
-      return { ...world, views: views?.flatMap((name) => (name === intent.view ? now : [name])) };
+      return changeViews(world, (views) => {
+        if (!views.includes(intent.view)) throw new Impossible(`No view ${intent.view}`);
+        return views.flatMap((name) => (name === intent.view ? now : [name]));
+      });
     }
+    case "come-in":
+      if (intent.person === null) return { ...world, person: null };
+      return { ...changePerson(world, intent.person, (one) => one), person: intent.person };
+    case "grant":
+      return granted(world, intent.person, [intent.grant]);
+    case "grant-all": {
+      const tops = world.collections.filter((path) => !path.includes("/"));
+      const { person, role } = intent;
+      return granted(
+        world,
+        person,
+        tops.map((collection) => ({ collection, role, deep: true })),
+      );
+    }
+    case "withdraw":
+      return changePerson(world, intent.person, (person) => {
+        const grants = person.grants.filter(({ collection }) => collection !== intent.collection);
+        if (grants.length === person.grants.length)
+          throw new Impossible(`${person.name} has nothing in ${intent.collection}`);
+        return { ...person, grants };
+      });
+    case "add-document":
+    case "edit-document":
+    case "trash-document":
+    case "restore-document":
+    case "purge-document":
+      return applyToDocuments(world, intent);
+    case "add-set":
+    case "edit-set":
+    case "tag-set":
+    case "compose-set":
+    case "trash-set":
+    case "restore-set":
+    case "purge-set":
+      return applyToSets(world, intent);
     case "all":
       return intent.parts.reduce(apply, world);
     case "edit":
       return intent.models.reduce(
-        (edited, name) => change(edited, name, (model) => ({ ...model, ...intent.set })),
+        (edited, name) =>
+          change(edited, name, (model) => withDetails(model, intent.set, world.person ?? null)),
         world,
       );
     case "delete":
@@ -492,7 +713,7 @@ export function apply(world: World, intent: Intent): World {
     case "purge": {
       const gone = intent.models.map((name) => only(world.trash, name, "Trash"));
       return {
-        ...world,
+        ...withEachSet(world, withoutModels(gone.map(({ id }) => id))),
         trash: world.trash.filter((entry) => !gone.includes(entry)),
         purged: [...world.purged, ...intent.models],
       };

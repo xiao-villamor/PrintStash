@@ -152,12 +152,12 @@ export async function explore<Scene>(
       unjudged.push(...result.owed.map((what) => ({ journey: journeys + 1, what })));
       if (result.end === "inconclusive") inconclusive.push(result.reason);
       if (result.end !== "found") return;
-      const { taken: sequence, start: startState, discrepancies, besides } = result;
+      const { taken: sequence, start: startState, discrepancies, besides, said } = result;
       const ms = Math.round(performance.now() - begun);
-      const discovery = { sequence, startState, discrepancies, besides, ms };
+      const discovery = { sequence, startState, discrepancies, besides, said, ms };
       discoveries.push({ ...discovery, shown: { times: 0, of: 0 } });
       discoveries.splice(-1, 1, { ...discovery, shown: await showAgain(discovery) });
-      throw new Found(discrepancies, besides);
+      throw new Found(discrepancies, besides, said);
     } finally {
       journeys += 1;
       const seconds = Math.round((performance.now() - begun) / 1000);

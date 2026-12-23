@@ -6,10 +6,10 @@ import { changesInQueue, queueable, queueActs, recordable, waitingIn } from "./q
 import { TABS, type PrintingStep, type PrintingSteps } from "./steps.ts";
 import { given, stock } from "./stock.ts";
 
-function changes({ world, place, serial }: Situation): PrintingStep[] {
+function changes({ world, whole, place, serial }: Situation): PrintingStep[] {
   const { workshop } = world;
-  if (!workshop) return [];
   const here = (): PrintingStep[] => {
+    if (!workshop) return [];
     if (place.page === "model")
       return [
         ...queueable(world, place.model, serial),
@@ -22,10 +22,10 @@ function changes({ world, place, serial }: Situation): PrintingStep[] {
       ? changesOfPrinters(workshop)
       : [];
   };
-  return [...here(), ...happenings(workshop)];
+  return [...here(), ...(whole.workshop ? happenings(whole.workshop) : [])];
 }
 
-function theirs({ world, serial }: Situation): PrintingStep[] {
+function theirs({ whole: world, serial }: Situation): PrintingStep[] {
   const { workshop } = world;
   if (!workshop) return [];
   return [
@@ -64,7 +64,8 @@ export const printing: DomainOf<PrintingSteps> = {
   looks: looksAt,
   changes,
   theirs,
-  owes: ({ world: { workshop } }) => (workshop ? owedStarts(workshop) : []),
+  needs: () => [],
+  owes: ({ whole: { workshop } }) => (workshop ? owedStarts(workshop) : []),
   placeAt: ({ pathname, searchParams }, { workshop }) => {
     const tab = searchParams.get("tab");
     if (pathname === "/printers") {
@@ -77,7 +78,7 @@ export const printing: DomainOf<PrintingSteps> = {
     return printer && shown ? { page: "printer", printer, tab: shown } : null;
   },
   wayTo,
-  stateOf: ({ world: { workshop } }) =>
+  stateOf: ({ whole: { workshop } }) =>
     (workshop?.machines ?? []).map(({ name, does, drained, line, behind }) => [
       does,
       drained,

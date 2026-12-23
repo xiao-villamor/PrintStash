@@ -11,13 +11,14 @@ export type Shown = { times: number; of: number };
 /**
  * A journey that ended in something new, and when it did. It has no steps if that was met while
  * its start was prepared. `besides` says what else went wrong at its end, and `shown` how often
- * it was met again before the run ended.
+ * it was met again before the run ended. `said` is what the pages told and were told, step by step.
  */
 export type Discovery = {
   sequence: Step[];
   startState: StartState;
   discrepancies: Finding[];
   besides: string[];
+  said: string[];
   ms: number;
   shown?: Shown;
 };
@@ -149,6 +150,7 @@ export function summarize(run: Run) {
     observed: discrepancies.map(({ kind, found }) => `${kind}: ${found}`),
     discrepancies,
     besides: shortest?.besides ?? [],
+    said: shortest?.said ?? [],
     shown: shortest?.shown ?? null,
     msToDiscrepancy: first?.ms ?? null,
     firstLength: first?.sequence.length ?? null,

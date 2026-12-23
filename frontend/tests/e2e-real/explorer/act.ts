@@ -1,13 +1,21 @@
 import type { Locator, Page } from "@playwright/test";
 import type { Bench } from "../harness/bench.ts";
 import type { Stored } from "../observer/judge.ts";
-import type { Intent, World } from "../observer/world.ts";
+import type { Intent, Role, World } from "../observer/world.ts";
 
 /**
  * What goes wrong around a step, apart from the product. `overtaken` is a colleague who changes
- * the same thing after its user opened the edit and before they save it.
+ * the same thing after its user opened the edit and before they save it. `barred` is one who then
+ * takes away the right to save it.
  */
-export type Trouble = "slow" | "double" | "answer-lost" | "request-lost" | "refused" | "overtaken";
+export type Trouble =
+  | "slow"
+  | "double"
+  | "answer-lost"
+  | "request-lost"
+  | "refused"
+  | "overtaken"
+  | "barred";
 
 /** What a step holds besides the name of its act, for an act that needs nothing more. */
 export type Plain = Record<never, never>;
@@ -25,11 +33,14 @@ export type StartState = "empty" | "stocked" | "lived-in" | "workshop" | "busy";
 
 /**
  * The last thing that a user does in a step, after everything was filled in. What goes wrong
- * around the step begins just before it. `after` waits until the page says that it is done. It
- * `isWithheld` if the page does not offer it and says why, so that nothing may come of it.
+ * around the step begins just before it. `after` waits until the page says that it is done.
+ * `control` is what is pressed, which tells a page that took it away from one that does not answer,
+ * or null if nothing on the page is.
+ * The press `isWithheld` if the page does not offer it and says why, so that nothing may come of it.
  */
 export type Press = {
   press: () => Promise<void>;
+  control: Pick<Locator, "count" | "isVisible" | "isDisabled"> | null;
   after?: () => Promise<void>;
   isWithheld?: true;
 };
@@ -45,6 +56,7 @@ export type Seat = {
   openTab(): Promise<void>;
   switchTab(): Promise<void>;
   signInAgain(): Promise<void>;
+  comeIn(person: string | null): Promise<void>;
 };
 
 /** A call of the public API by the colleague, which fails unless the answer is a success. */
@@ -55,11 +67,21 @@ export type Call = (
   headers?: Record<string, string>,
 ) => Promise<Response>;
 
-/** What the colleague works with: the public API, and what they know to be stored. */
-export type Desk = { call: Call; stored: Stored };
+/**
+ * What the colleague works with: the public API, and what they know to be stored. `as` asks the
+ * public API with the session of somebody else.
+ */
+export type Desk = { call: Call; stored: Stored; as(person: string): Call };
+
+/** A role that a step needs in a collection. Only an administrator has one at the root, null. */
+export type Need = { collection: string | null; role: Role };
 
 /** A thing that has another name after a step. A collection is named by its path. */
-export type Renamed = { what: "model" | "collection"; from: string; to: string };
+export type Renamed = {
+  what: "model" | "collection" | "document" | "multipart set";
+  from: string;
+  to: string;
+};
 
 /** What a step wrote in a field of a Model. */
 export type Written = { model: string; field: "description" | "collection"; values: string[] };
@@ -76,16 +98,17 @@ export type Common<Step, Place> = {
 };
 
 /** The names that a journey used before a step, for whoever looks for the page of a thing. */
-export type Before = { listOpen: string; homeOf(model: string): string };
+export type Before = { listOpen: string; homeOf(name: string): string };
 
 /**
  * An act that changes nothing, however it ends. `leadsTo` is the page that the step opens, if
- * the step alone decides it.
+ * the step alone decides it. `enters` is who is at the browser afterwards, if that changes.
  */
 export type Look<Step, Place> = Common<Step, Place> & {
   does: "look";
   look(page: Page, step: Step, seat: Seat): Promise<void>;
   leadsTo?(step: Step): Place;
+  enters?(step: Step): { person: string | null };
 };
 
 /** For an act that the product should refuse whatever the step holds. */
@@ -109,6 +132,10 @@ export const always = () => true;
  *   in what is still open, or gives null if they must begin again.
  * - `overtaking` is what a colleague changes meanwhile in the same thing, for an act that can be
  *   overtaken. `byColleague` is how the colleague does the step, for an act that is theirs too.
+ *   `isTheirsAlone` is for one that no page offers to the user, and `isAdministrators` for one
+ *   that no page offers to anybody else, whatever their rights in the collections are.
+ * - `isLive` says that an open page must show at once what the colleague did, without being
+ *   loaded again.
  * - `simpler` are steps that ask for less, to shorten a journey.
  * - `makes` says that the thing that the step names did not exist before.
  */
@@ -127,6 +154,9 @@ export type Change<Step, Place, Bare> = Common<Step, Place> & {
   repeat?(page: Page): Promise<Press | null>;
   overtaking?(step: Step, world: Pick<World, "models">): Bare;
   byColleague?(desk: Desk, step: Step): Promise<void>;
+  isTheirsAlone?: true;
+  isAdministrators?: true;
+  isLive?: true;
   simpler?(step: Step): Step[];
   renames?(step: Step): Renamed;
   writes?(step: Step): Written;
@@ -152,6 +182,8 @@ export type State = (string | number | boolean | null | undefined | State)[];
  *
  * - The offers are in a stable order, because a seed picks by position. `doors` are the steps that
  *   are possible on every page, and `theirs` is what a colleague could do now.
+ * - `needs` is what a step asks of somebody who is not an administrator. There is nothing for a
+ *   step of another domain.
  * - `owes` is what the product must still do when a journey ends.
  * - `placeAt` is the page at an address, and `wayTo` the steps that lead to a page from any other.
  *   Both give null for a page of another domain.
@@ -167,9 +199,10 @@ export type Domain<Steps, Place, Bare, Situation> = {
   looks(situation: Situation): StepOf<Steps>[];
   changes(situation: Situation): StepOf<Steps>[];
   theirs(situation: Situation): StepOf<Steps>[];
+  needs(step: StepOf<Steps>, world: World): Need[];
   owes(situation: Situation): Owed<StepOf<Steps>>[];
   placeAt(address: URL, stored: Stored): Place | null;
-  wayTo(place: Place, before: Before): StepOf<Steps>[] | null;
+  wayTo(place: Place, before: Before): Bare[] | null;
   stateOf(situation: Situation): State;
   drafts(page: Page): Locator[];
   putAway(page: Page): Promise<void>;

@@ -1,7 +1,8 @@
 import type { Stored } from "../observer/judge.ts";
-import type { Intent, Outcome } from "../observer/world.ts";
+import type { Intent, Outcome, World } from "../observer/world.ts";
 import { always, type Renamed, type Trouble } from "./act.ts";
 import { browsing } from "./browsing.ts";
+import { barringOf, isAllowed } from "./colleague.ts";
 import {
   ACTS,
   actOf,
@@ -18,6 +19,7 @@ export type Offer = { step: Step; weight: number };
 
 const REPEAT = 25;
 const COLLEAGUE = 1.5;
+const TRIED = 5;
 
 /** Every act a journey can contain, with its weight. An act with several steps shares it. */
 export const WEIGHTS = {
@@ -40,6 +42,7 @@ const TROUBLE: [Trouble, number][] = [
   ["refused", 0.08],
   ["overtaken", 0.08],
 ];
+const BARRED = 0.12;
 
 /** What is done in a step, whoever does it and however often. */
 export const doneBy = (step: Step): Bare => ("step" in step ? step.step : step);
@@ -58,6 +61,9 @@ type Risks = {
   canDouble?: false;
   canRefuse?: false;
   overtaking?: object;
+  isPersonal?: true;
+  isTheirsAlone?: true;
+  isAdministrators?: true;
 };
 
 const troublesOf = ({ isApart, isRefused, canDouble, canRefuse, overtaking }: Risks) =>
@@ -70,11 +76,15 @@ const troublesOf = ({ isApart, isRefused, canDouble, canRefuse, overtaking }: Ri
       (trouble !== "overtaken" || overtaking !== undefined),
   );
 
-const troubled = (step: Bare, weight: number): Offer[] => {
+const canBeBarred = ({ isApart, canRefuse, isPersonal, isTheirsAlone, isAdministrators }: Risks) =>
+  !isApart && canRefuse !== false && !isPersonal && !isTheirsAlone && !isAdministrators;
+
+const troubled = (step: Bare, weight: number, whole: World): Offer[] => {
   const act = actOf(step);
   if (act.does === "look") return [{ step, weight }];
   const isRefused = act.isRefused?.(step) ?? false;
   const usual = troublesOf(act).filter(([trouble]) => !isRefused || trouble === "slow");
+  if (!isRefused && canBeBarred(act) && barringOf(step, whole)) usual.push(["barred", BARRED]);
   const rest = 1 - usual.reduce((sum, [, share]) => sum + share, 0);
   return [
     { step, weight: weight * rest },
@@ -98,9 +108,11 @@ export function trialOf(step: Step): string {
 /** Every trial there is. */
 export const TRIALS: string[] = Object.entries(ACTS).flatMap(([name, act]) => {
   if (act.does === "look") return [name];
+  if (act.isTheirsAlone) return [`colleague ${name}`];
   return [
     name,
     ...troublesOf(act).map(([trouble]) => `${name}, ${trouble}`),
+    ...(canBeBarred(act) ? [`${name}, barred`] : []),
     ...(act.repeat ? [`repeat ${name}`] : []),
     ...(act.byColleague ? [`colleague ${name}`] : []),
   ];
@@ -116,11 +128,14 @@ export function renamedBy(step: Step): Renamed | null {
 const namesIn = (step: Step): string[] => {
   if ("step" in step) return namesIn(step.step);
   const renamed = renamedBy(step) && "to" in step ? [step.to ?? ""] : [];
+  if ("document" in step) return [step.document, ...renamed];
+  if ("set" in step) return [step.set, ...renamed];
   if ("models" in step)
     return [...step.models, ...("collections" in step ? step.collections : []), ...renamed];
   if ("printer" in step) return [step.printer];
   if ("model" in step) return [step.model, ...renamed];
-  return "collection" in step ? [step.collection, ...renamed] : [];
+  const collection = "collection" in step ? step.collection : null;
+  return collection === null ? [] : [collection, ...renamed];
 };
 
 /** Whether two steps are about the same Model, collection or printer. */
@@ -131,6 +146,11 @@ const isTheirs = (step: Bare): boolean => {
   const act = actOf(step);
   return act.does === "change" && act.byColleague !== undefined;
 };
+
+const urgencyOf = ({ act }: Bare, { whole }: Situation) =>
+  act === "overstep" && whole.person ? TRIED : 1;
+const sumOf = (steps: Bare[], situation: Situation) =>
+  steps.reduce((sum, step) => sum + urgencyOf(step, situation), 0);
 
 function again({ lost }: Situation): Offer[] {
   if (!lost || "step" in lost) return [];
@@ -143,15 +163,17 @@ function again({ lost }: Situation): Offer[] {
 /**
  * Every step the user could do now, in a stable order, with its weight.
  *
- * It knows only what the observer knows and which page is open. The colleague is offered any
- * change except to delete what the user has open. A generator picks one, and
+ * It knows only what the observer knows and which page is open. Somebody who is not an
+ * administrator is offered only what they may do. The colleague is offered any
+ * change except to delete what the user has open. What people try without the right to it is
+ * likelier while one of them is at the browser. A generator picks one, and
  * needs to know nothing else about the product.
  */
 export function offersFor(situation: Situation): Offer[] {
   const shared = (steps: Bare[]) =>
     steps.flatMap((step) => {
       const alike = steps.filter(({ act }) => act === step.act).length;
-      return troubled(step, actOf(step).weight / alike);
+      return troubled(step, actOf(step).weight / alike, situation.whole);
     });
   const from = (steps: (domain: AnyDomain) => Bare[]) => DOMAINS.flatMap(steps);
   return [
@@ -161,11 +183,17 @@ export function offersFor(situation: Situation): Offer[] {
       ...browsing.looks(situation),
       ...from(({ looks }) => looks(situation)),
     ]),
-    ...shared(from(({ changes }) => changes(situation))),
-    ...from(({ theirs }) => theirs(situation).filter(isTheirs)).map((step, _, all) => ({
-      step: { act: "colleague" as const, step },
-      weight: COLLEAGUE / all.length,
-    })),
+    ...shared(
+      from(({ changes }) => changes(situation)).filter((step) => isAllowed(step, situation.whole)),
+    ),
+    ...DOMAINS.flatMap(({ theirs }) =>
+      theirs(situation)
+        .filter(isTheirs)
+        .map((step, _, all) => ({
+          step: { act: "colleague" as const, step },
+          weight: (COLLEAGUE * urgencyOf(step, situation)) / sumOf(all, situation),
+        })),
+    ),
   ];
 }
 
@@ -185,16 +213,18 @@ export function pick(offers: Offer[], fraction: number): Step {
 export function intentOf(step: Step): Intent {
   const done = doneBy(step);
   const act = actOf(done);
+  if (act.does === "look" && act.enters) return { do: "come-in", ...act.enters(done) };
   if (act.does === "look" || (step.act === "colleague" && act.isPersonal)) return { do: "look" };
   return act.asks(done);
 }
 
 /** How a step ends for its user, if the product is right. */
 export function outcomeOf(step: Step): Outcome {
-  if (step.trouble === "refused") return "refused";
-  if (!("step" in step)) {
-    const act = actOf(step);
-    if (act.does === "change" && act.isRefused?.(step)) return "refused";
+  if (step.trouble === "refused" || step.trouble === "barred") return "refused";
+  if (step.act !== "repeat") {
+    const done = doneBy(step);
+    const act = actOf(done);
+    if (act.does === "change" && act.isRefused?.(done)) return "refused";
   }
   return step.trouble === "answer-lost" || step.trouble === "request-lost" ? "lost" : "done";
 }

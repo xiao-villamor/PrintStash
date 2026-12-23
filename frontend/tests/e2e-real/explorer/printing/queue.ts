@@ -48,6 +48,7 @@ const LABEL = { rush: "Rush", normal: "Normal", low: "Low" } as const;
 export const queueActs: ActsOf<Changes> = {
   "queue-print": {
     does: "change",
+    isAdministrators: true,
     weight: 20,
     where: ({ model }) => onModel(model),
     asks: ({ model, file, printer, copies, priority }) => ({
@@ -94,6 +95,7 @@ export const queueActs: ActsOf<Changes> = {
   },
   "record-print": {
     does: "change",
+    isAdministrators: true,
     weight: 4,
     where: ({ model }) => onModel(model),
     asks: ({ model, file, printer, as }) => ({
@@ -126,6 +128,7 @@ export const queueActs: ActsOf<Changes> = {
   },
   "remove-print": {
     does: "change",
+    isAdministrators: true,
     weight: 8,
     where: onQueue,
     asks: (step) => ({ do: "remove-print", print: refOf(step) }),
@@ -140,6 +143,7 @@ export const queueActs: ActsOf<Changes> = {
   },
   "move-print": {
     does: "change",
+    isAdministrators: true,
     weight: 6,
     canDouble: false,
     where: onQueue,
@@ -150,6 +154,7 @@ export const queueActs: ActsOf<Changes> = {
   },
   "reroute-print": {
     does: "change",
+    isAdministrators: true,
     weight: 8,
     where: onQueue,
     asks: (step) => ({ do: "edit-print", print: refOf(step), set: { printer: step.to } }),
@@ -165,6 +170,7 @@ export const queueActs: ActsOf<Changes> = {
   },
   "prioritize-print": {
     does: "change",
+    isAdministrators: true,
     weight: 5,
     where: onQueue,
     asks: (step) => ({ do: "edit-print", print: refOf(step), set: { priority: step.priority } }),
@@ -180,6 +186,7 @@ export const queueActs: ActsOf<Changes> = {
   },
   "retry-print": {
     does: "change",
+    isAdministrators: true,
     weight: 10,
     where: onQueue,
     asks: (step) => ({ do: "retry-print", print: refOf(step) }),
@@ -188,6 +195,7 @@ export const queueActs: ActsOf<Changes> = {
   },
   "resolve-print": {
     does: "change",
+    isAdministrators: true,
     weight: 5,
     where: onQueue,
     asks: ({ printer }) => ({ do: "control-print", printer, control: "cancel" }),
@@ -200,6 +208,7 @@ export const queueActs: ActsOf<Changes> = {
   },
   "confirm-print": {
     does: "change",
+    isAdministrators: true,
     weight: 8,
     where: onQueue,
     asks: (step) => ({ do: "confirm-print", print: refOf(step) }),
@@ -212,6 +221,7 @@ export const queueActs: ActsOf<Changes> = {
   },
   "release-printer": {
     does: "change",
+    isAdministrators: true,
     weight: 10,
     where: onQueue,
     asks: (step) => ({ do: "decide-print", print: refOf(step), decision: "release" }),
@@ -228,6 +238,7 @@ export const queueActs: ActsOf<Changes> = {
   },
   "hold-printer": {
     does: "change",
+    isAdministrators: true,
     weight: 4,
     where: onQueue,
     asks: (step) => ({ do: "decide-print", print: refOf(step), decision: "hold" }),

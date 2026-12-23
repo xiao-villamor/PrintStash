@@ -40,12 +40,12 @@ reported once. A page that stays wrong is reported at every check.
 
 ## Views
 
-| View    | Read from                                                                                                                                                                                                                                               |
-| ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| API     | Models with their fields, source, Revisions and trashed files, collections with their description and tags, Trash, saved views, and every file downloaded and hashed again (the explorer does that at the end of each journey).                         |
-| Printer | The commands in the emulator's log and the bytes of the files it holds. With registered printers also what each does, its history, and the bytes at the time of each command.                                                                           |
-| Page    | The accessibility tree of the user's page: cards, folders, counts, sidebar, Trash rows, the fields and Revisions of a Model, and the tags and description of a collection. `alerts` and toasts about an error or a warning are recorded as they appear. |
-| Reload  | The same address in a second tab, which gets a copy of the session storage. The user's own tab is not disturbed.                                                                                                                                        |
+| View    | Read from                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| API     | Models with their fields, cover, source, Revisions and trashed files, collections with their description, tags and cover, Trash, saved views, documents with their text or bytes, multipart sets with their parts and cover, and every file downloaded and hashed again (the explorer does that at the end of each journey). All of it as the administrator, and what each other person is given with a session of their own. |
+| Printer | The commands in the emulator's log and the bytes of the files it holds. With registered printers also what each does, its history, and the bytes at the time of each command.                                                                                                                                                                                                                                                 |
+| Page    | The accessibility tree of the user's page: cards, folders, counts, sidebar, Trash rows, the fields and Revisions of a Model, the tags and description of a collection, documents, multipart sets, and whether the page lets its reader edit. `alerts` and toasts about an error or a warning are recorded as they appear.                                                                                                     |
+| Reload  | The same address in a second tab, which gets a copy of the session storage. The user's own tab is not disturbed.                                                                                                                                                                                                                                                                                                              |
 
 [observer.ts](observer.ts) and [judge.ts](judge.ts) decide, and take the views as an argument.
 [installation-views.ts](installation-views.ts) reads them from an installation of the
@@ -61,6 +61,36 @@ One refusal is part of the product's contract. The read of thumbnails is answere
 same page has read the Library's list again, or has left the Library. Any other 409 is judged
 like every failed request, and so is this one if the page does nothing about it. More than ten
 of them in one check are a finding, even if the page never settles.
+
+## What each person may see
+
+An administrator sees everything. Anybody else sees what is in the collections that were granted to
+them, with their own favorites and saved views. A grant may reach what is inside a collection, and
+the best of several counts. [people.ts](people.ts) works that out from the grants.
+
+`compareAccess` holds it against what the public API gives each person with their own session. More
+than they may see is `exposed` and less is `withheld`, for Models, collections, documents, multipart
+sets and the Trash of each. That includes something the administrator is not listed, and something in
+Trash that is given as live. The observer also asks as that person for everything that they were not
+listed, by its address: a Model, each of its files, its cover and documents, the readme and picture of
+a collection, a document and its file, a multipart set, and what is in Trash. Any answer is `exposed`.
+Only 403 and 404 refuse. Any other error is `api-error`, because it says nothing about the right.
+
+The name of a hidden Model in a set that they may see is `exposed` where the product names its
+members. The name of a part is text of the set, so it is none. The list of sets and a set by its address
+ask for the same right, so one that is listed and does not open is `withheld`. A role that the
+observer does not know is `api-error` too, because no expectation can be worked out from it.
+
+`record({ do: "come-in", person }, "done")` says who is at the browser from then on. Every page must
+then show what that person may see and nothing of whoever was there before. A collection inside one
+that they may not see stands at the top. The page also shows whether they may edit, which must match
+their role.
+
+## Which thing is which
+
+Documents, multipart sets and what is in Trash are told apart by their id. A name decides only about
+something that was just made, whose id nobody knows yet. So a document that is gone is reported even if
+another one has its name, and so is one that is in the Library and in Trash at once.
 
 ## When the installation has settled
 
@@ -155,8 +185,15 @@ may add nothing.
   search text does not change the sidebar, which must then be whole.
 - Models beyond those a long page has drawn, except by their count.
 - Where one tag of a Model ends on its page: the words of its tags are compared.
-- Multipart Models and documents. The model does not hold them, and a page
-  listing multipart Models would be reported as wrong.
+- Share links, and print history without registered printers.
+- What a person without the rights of an administrator may see of printers. Nobody grants it to them, so
+  the workshop is judged by what the administrator is given.
+- What the page shows of the covers of Models and collections. They are judged by what is stored.
+- What a multipart set held that was in Trash before the observer began.
+- What the page shows of the description and cover of a multipart set, and of a text with
+  formatting. These are judged by what is stored.
+- Whether the cover of a Model or of a multipart set is the picture that was uploaded, because the
+  product makes another file of it. Later changes of that file are seen.
 - What the page shows of the notes and tags of a file, of trashed files and of saved views. These
   are judged by what is stored. Of the source, the page is only asked whether there is one, and
   the filters of a saved view are not judged at all.
@@ -164,11 +201,14 @@ may add nothing.
 - A printer that is switched off: its emulator cannot be read, so the check is inconclusive.
 - Two Models with the same name as different targets of an action.
 - Requests that the page itself cancelled, and whether a notice says the right thing.
-- Other users and permissions: it reads as the administrator.
+- The pages of a person who is not at the browser. Only what the public API gives them is judged.
 - Pages in a language other than English.
 
 ## Tests
 
 `pnpm test:e2e:observer` runs a Library journey against a real installation and checks the
 browser evidence. The verdicts are tested without a browser in `tests/repo/observer.test.ts`,
-with one wrong and one right view for each kind of discrepancy.
+with one wrong and one right view for each kind of discrepancy, those about people in
+`observer-people.test.ts`, those about documents in `observer-documents.test.ts` and those about
+multipart sets in `observer-sets.test.ts`. `observer-api.test.ts` covers what is asked for and which
+answers refuse.

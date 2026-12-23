@@ -56,6 +56,7 @@ async function main() {
   const as = known.length ? `, which is the known finding ${known.join(", ")}` : "";
   if (replay) console.log(`The stored discrepancy: ${replay}${as}`);
   for (const one of summary.discrepancies) console.log(JSON.stringify(one));
+  for (const one of summary.said) console.log(`Heard at ${one}`);
   for (const one of summary.besides) console.log(`In the same step: ${one}`);
   process.exitCode = EXIT[summary.verdict];
 }

@@ -33,12 +33,19 @@ type Selected = { models: string[]; collections: string[]; from: string | null }
 const MOST = 3;
 const OFFERED_MS = 10_000;
 
+const THINGS = { Move: "items?", Tag: "models?", Delete: String.raw`selected items?\?` };
+
+/** How a dialog is called that is about these and no more, so a lost selection is noticed. */
+export const titled = (what: keyof typeof THINGS, ...selected: string[][]) =>
+  new RegExp(`^${what} ${selected.flat().length} ${THINGS[what]}$`);
+
 const selection = (page: Page) => page.getByRole("main").locator("..");
 
-async function moving(page: Page, { models, collections }: Selected, to: string | null) {
+/** Everything up to the button that moves what is selected. */
+export async function moving(page: Page, { models, collections }: Selected, to: string | null) {
   await select(page, models, collections);
   await button(selection(page), "Move").click();
-  const dialog = page.getByRole("dialog", { name: /^Move \d+ item/ });
+  const dialog = page.getByRole("dialog", { name: titled("Move", models, collections) });
   if (to === null) await dialog.getByText("None (root)", { exact: true }).click();
   else {
     await dialog.getByPlaceholder("Find destination").fill(leaf(to));
@@ -53,7 +60,7 @@ async function moving(page: Page, { models, collections }: Selected, to: string 
 async function tagging(page: Page, { models, tag }: { models: string[]; tag: string }) {
   await select(page, models, []);
   await button(selection(page), "Tag").click();
-  const dialog = page.getByRole("dialog", { name: /^Tag \d+/ });
+  const dialog = page.getByRole("dialog", { name: titled("Tag", models) });
   const search = dialog.getByPlaceholder("Search or create — press Enter");
   await search.fill(tag);
   await search.press("Enter");
@@ -63,7 +70,10 @@ async function tagging(page: Page, { models, tag }: { models: string[]; tag: str
 async function deleting(page: Page, { models, collections }: Selected) {
   await select(page, models, collections);
   await button(selection(page), "Delete").click();
-  return button(page.getByRole("dialog", { name: /^Delete \d+ selected/ }), "Delete");
+  return button(
+    page.getByRole("dialog", { name: titled("Delete", models, collections) }),
+    "Delete",
+  );
 }
 
 async function takingBack(
@@ -76,6 +86,7 @@ async function takingBack(
   await expect(undo).toHaveCount(0, { timeout: OFFERED_MS });
   await confirm.click();
   return {
+    control: undo,
     press: () =>
       undo.evaluate((offered: HTMLElement, again) => {
         offered.click();
@@ -252,6 +263,7 @@ export const severalActs: ActsOf<Changes> = {
   },
   "restore-several": {
     does: "change",
+    isAdministrators: true,
     weight: 5,
     where: () => ({ page: "trash" }),
     fit: (offer, { act, models: wanted }) => {
@@ -271,6 +283,7 @@ export const severalActs: ActsOf<Changes> = {
   },
   "purge-several": {
     does: "change",
+    isAdministrators: true,
     weight: 3,
     where: () => ({ page: "trash" }),
     fit: (offer, { act, models: wanted }) => {

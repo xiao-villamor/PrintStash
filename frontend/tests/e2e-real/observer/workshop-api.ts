@@ -1,5 +1,5 @@
 import { addressOf, PRINTERS } from "../harness/bench.ts";
-import { reach, ReadFailed } from "./api.ts";
+import { reach, ReadFailed } from "./session.ts";
 import type { Finished, StoredModel } from "./judge.ts";
 import type { StoredMachine, StoredPrint, StoredWorkshop } from "./workshop-judge.ts";
 import {

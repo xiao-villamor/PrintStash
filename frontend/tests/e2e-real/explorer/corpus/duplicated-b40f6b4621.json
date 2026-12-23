@@ -1,0 +1,68 @@
+{
+  "id": "duplicated-b40f6b4621",
+  "status": "open",
+  "class": "product",
+  "priority": "high",
+  "note": "When the answer to a new document is lost, its user sees an error and saves again, and then there are two documents with the same name and text. The page keeps the draft (document-detail.tsx, save), createDocument sends no idempotency key and POST /documents takes none.",
+  "failure": "duplicated | document: the document of the last step | 1 more",
+  "commit": "7a3e9cdf969512ff4b3b57ae454c9265b491279a",
+  "changed": true,
+  "seed": 0,
+  "generator": {
+    "name": "by hand",
+    "version": "1"
+  },
+  "startState": "stocked",
+  "sequence": [
+    {
+      "act": "open-documents",
+      "collection": null
+    },
+    {
+      "act": "write-document",
+      "collection": null,
+      "document": "guide 1",
+      "text": "Oil the parts",
+      "trouble": "answer-lost"
+    },
+    {
+      "act": "repeat",
+      "step": {
+        "act": "write-document",
+        "collection": null,
+        "document": "guide 1",
+        "text": "Oil the parts"
+      }
+    }
+  ],
+  "minimal": [
+    {
+      "act": "open-documents",
+      "collection": null
+    },
+    {
+      "act": "write-document",
+      "collection": null,
+      "document": "guide 1",
+      "text": "Oil the parts",
+      "trouble": "answer-lost"
+    },
+    {
+      "act": "repeat",
+      "step": {
+        "act": "write-document",
+        "collection": null,
+        "document": "guide 1",
+        "text": "Oil the parts"
+      }
+    }
+  ],
+  "discrepancies": [
+    {
+      "kind": "duplicated",
+      "subject": "document guide 1",
+      "expected": "1 documents",
+      "found": "2 documents"
+    }
+  ]
+}

@@ -66,6 +66,7 @@ const command = (page: Page, name: string) =>
 export const controlActs: ActsOf<Changes> = {
   "send-file": {
     does: "change",
+    isAdministrators: true,
     weight: 8,
     where: ({ model }) => onModel(model),
     asks: ({ model, file, printer }) => ({ do: "send-print", model, file, printer, start: false }),
@@ -79,6 +80,7 @@ export const controlActs: ActsOf<Changes> = {
   },
   "send-print": {
     does: "change",
+    isAdministrators: true,
     weight: 40,
     where: ({ model }) => onModel(model),
     asks: ({ model, file, printer }) => ({ do: "send-print", model, file, printer, start: true }),
@@ -103,6 +105,7 @@ export const controlActs: ActsOf<Changes> = {
   },
   "start-file": {
     does: "change",
+    isAdministrators: true,
     weight: 40,
     where: ({ printer }) => onPrinter(printer, "files"),
     asks: ({ file, printer }) => ({ do: "start-file", file, printer }),
@@ -127,6 +130,7 @@ export const controlActs: ActsOf<Changes> = {
   },
   "delete-file": {
     does: "change",
+    isAdministrators: true,
     weight: 12,
     where: ({ printer }) => onPrinter(printer, "files"),
     asks: ({ file, printer }) => ({ do: "delete-file", file, printer }),
@@ -138,6 +142,7 @@ export const controlActs: ActsOf<Changes> = {
   },
   "pause-print": {
     does: "change",
+    isAdministrators: true,
     weight: 40,
     where: ({ printer }) => onPrinter(printer),
     asks: ({ printer }) => ({ do: "control-print", printer, control: "pause" }),
@@ -146,6 +151,7 @@ export const controlActs: ActsOf<Changes> = {
   },
   "resume-print": {
     does: "change",
+    isAdministrators: true,
     weight: 40,
     where: ({ printer }) => onPrinter(printer),
     asks: ({ printer }) => ({ do: "control-print", printer, control: "resume" }),
@@ -154,6 +160,7 @@ export const controlActs: ActsOf<Changes> = {
   },
   "cancel-print": {
     does: "change",
+    isAdministrators: true,
     weight: 30,
     where: ({ printer }) => onPrinter(printer),
     asks: ({ printer }) => ({ do: "control-print", printer, control: "cancel" }),
@@ -167,6 +174,7 @@ export const controlActs: ActsOf<Changes> = {
   },
   "drain-printer": {
     does: "change",
+    isAdministrators: true,
     weight: 3,
     where: onPrinters,
     leaves: () => ({ page: "maintenance" }),
@@ -176,6 +184,7 @@ export const controlActs: ActsOf<Changes> = {
   },
   "undrain-printer": {
     does: "change",
+    isAdministrators: true,
     weight: 8,
     where: onPrinters,
     leaves: () => ({ page: "maintenance" }),

@@ -4,7 +4,7 @@
  */
 import { afterEach, describe, expect, it } from "vitest";
 import type { Unended } from "../e2e-real/observer/browser";
-import { ErrorAnswered, ReadFailed, Unreachable } from "../e2e-real/observer/api";
+import { ErrorAnswered, ReadFailed, Unreachable } from "../e2e-real/observer/session";
 import {
   adopt,
   compareStored,
@@ -14,7 +14,9 @@ import {
   type Problem,
   type Shown,
   type Stored,
+  type StoredDocument,
   type StoredModel,
+  type StoredPerson,
 } from "../e2e-real/observer/judge";
 import { createObserver, Unread, type Observer, type Views } from "../e2e-real/observer/observer";
 import type { Line } from "../e2e-real/observer/workshop";
@@ -23,6 +25,7 @@ import {
   apply,
   type Artifact,
   type Details,
+  type Grant,
   type Intent,
   type Kept,
   type Mark,
@@ -99,6 +102,7 @@ function installation() {
         absent: reload.absent ?? page.absent,
       }),
     evidence: () => ({ problems: [...problems], notices: [...notices] }),
+    said: () => [...notices],
     work: async () => ({ open: [...open], failed: [...failed] }),
     derived: async () => [...unmade],
     waiting: () => waits.page,
@@ -174,6 +178,24 @@ const withoutGear = ({ stored, show }: World) => {
 const received = (world: World, sha256: string, ...commands: string[]) => {
   world.printer.files.push({ path: `${sha256}.gcode`, sha256, fresh: true });
   world.printer.commands.push(...commands);
+};
+
+const looks: Grant = { collection: "Parts", role: "view", deep: true };
+const kim: StoredPerson = {
+  name: "kim",
+  grants: [],
+  models: [],
+  favorites: [],
+  trash: [],
+  collections: [],
+  trashedCollections: [],
+  documents: [],
+  documentTrash: [],
+  sets: [],
+  setTrash: [],
+  closedSets: [],
+  views: [],
+  reached: [],
 };
 
 const SCENES = {
@@ -327,6 +349,19 @@ const SCENES = {
       notices.push("Could not load the Library");
     },
     wrong: ({ problems }) => problems.push(failedRead),
+  },
+  exposed: {
+    right: ({ stored }) => void (stored.people = [kim]),
+    wrong: ({ stored }) =>
+      void (stored.people = [{ ...kim, models: [{ id: 1, name: "Gear", role: "view" }] }]),
+  },
+  withheld: {
+    right: ({ stored }) => {
+      stored.people = [
+        { ...kim, grants: [looks], collections: [{ id: 1, name: "Parts", role: "view" }] },
+      ];
+    },
+    wrong: ({ stored }) => void (stored.people = [{ ...kim, grants: [looks] }]),
   },
 } satisfies Record<Kind, Scene>;
 
@@ -1280,6 +1315,30 @@ describe("observer", () => {
         about: "tags of collection Parts",
       },
       {
+        name: "the picture of a collection",
+        intent: { do: "about-collection", collection: "Parts", set: { cover: "ab12" } },
+        right: (stored) => void (stored.collections = [{ ...parts, cover: "ab12" }]),
+        wrong: (stored) => void (stored.collections = [{ ...parts, cover: null }]),
+        kind: "field-changed",
+        about: "cover of collection Parts",
+      },
+      {
+        name: "a new picture of a Model",
+        intent: { do: "edit", models: ["Gear"], set: { cover: "new" } },
+        right: (stored) => void (stored.models = [{ ...full(), cover: "ab12" }]),
+        wrong: (stored) => void (stored.models = [{ ...full(), cover: null }]),
+        kind: "field-changed",
+        about: "cover of Gear",
+      },
+      {
+        name: "a picture that a Model should have lost",
+        intent: { do: "edit", models: ["Gear"], set: { cover: null } },
+        right: (stored) => void (stored.models = [{ ...full(), cover: null }]),
+        wrong: (stored) => void (stored.models = [{ ...full(), cover: "ab12" }]),
+        kind: "field-changed",
+        about: "cover of Gear",
+      },
+      {
         name: "a saved view",
         intent: { do: "rename-view", view: "old", to: "new" },
         right: (stored) => void (stored.views = ["new"]),
@@ -1422,6 +1481,200 @@ describe("observer", () => {
       observer.record({ do: "restore-file", model: "Gear", sha256: "mesh" }, "done");
       setModel({}, [...files.slice(0, 2), file("other", "mesh.stl")])(world.stored);
       expect(kindsOf(await observer.check({ reload: false }))).toEqual(["bytes-changed"]);
+    });
+  });
+
+  describe("documents", () => {
+    const guide: StoredDocument = {
+      id: 1,
+      name: "guide",
+      holds: "text",
+      content: "One",
+      collection: "Parts",
+      model: null,
+    };
+    const sheet: StoredDocument = { ...guide, id: 2, name: "sheet", holds: "file", content: "aa" };
+    const manual: StoredDocument = { ...guide, id: 3, name: "manual", collection: null, model: 1 };
+    const inParts = { collection: "Parts" };
+    const written = { name: "new", holds: "text" as const, content: "Two" };
+    const all = [guide, sheet, manual];
+    const holds = (documents: StoredDocument[], documentTrash: StoredDocument[] = []) => ({
+      documents,
+      documentTrash,
+    });
+
+    it.each<{
+      what: string;
+      intent: Intent;
+      right: Partial<Stored>;
+      wrong: Partial<Stored>;
+      kind: Kind;
+      about: string;
+    }>([
+      {
+        what: "one written in a collection",
+        intent: { do: "add-document", at: inParts, document: written },
+        right: holds([...all, { ...guide, ...written, id: 4 }]),
+        wrong: holds([...all, { ...guide, ...written, id: 4, collection: null }]),
+        kind: "field-changed",
+        about: "collection of document new",
+      },
+      {
+        what: "one written with a Model",
+        intent: { do: "add-document", at: { model: "Gear" }, document: written },
+        right: holds([...all, { ...manual, ...written, id: 4 }]),
+        wrong: holds(all),
+        kind: "missing",
+        about: "document new of Gear",
+      },
+      {
+        what: "one written twice",
+        intent: { do: "add-document", at: inParts, document: written },
+        right: holds([...all, { ...guide, ...written, id: 4 }]),
+        wrong: holds([...all, { ...guide, ...written, id: 4 }, { ...guide, ...written, id: 5 }]),
+        kind: "duplicated",
+        about: "document new",
+      },
+      {
+        what: "a changed text",
+        intent: { do: "edit-document", at: inParts, document: "guide", set: { content: "Two" } },
+        right: holds([{ ...guide, content: "Two" }, sheet, manual]),
+        wrong: holds(all),
+        kind: "field-changed",
+        about: "text of document guide",
+      },
+      {
+        what: "a text lost with a new name",
+        intent: { do: "edit-document", at: inParts, document: "guide", set: { name: "notes" } },
+        right: holds([{ ...guide, name: "notes" }, sheet, manual]),
+        wrong: holds([{ ...guide, name: "notes", content: "" }, sheet, manual]),
+        kind: "field-changed",
+        about: "text of document notes",
+      },
+      {
+        what: "other bytes in a file",
+        intent: { do: "edit-document", at: inParts, document: "guide", set: { content: "Two" } },
+        right: holds([{ ...guide, content: "Two" }, sheet, manual]),
+        wrong: holds([{ ...guide, content: "Two" }, { ...sheet, content: "bb" }, manual]),
+        kind: "bytes-changed",
+        about: "file of document sheet",
+      },
+      {
+        what: "one that is deleted for good",
+        intent: { do: "trash-document", at: { model: "Gear" }, document: "manual" },
+        right: holds([guide, sheet], [manual]),
+        wrong: holds([guide, sheet]),
+        kind: "missing",
+        about: "document manual of Gear",
+      },
+      {
+        what: "one that is not deleted",
+        intent: { do: "trash-document", at: inParts, document: "guide" },
+        right: holds([sheet, manual], [guide]),
+        wrong: holds(all),
+        kind: "returned",
+        about: "document guide",
+      },
+      {
+        what: "the ones of a deleted collection",
+        intent: { do: "delete-collection", collection: "Parts" },
+        right: {
+          ...holds(
+            [manual],
+            [
+              { ...guide, collection: null },
+              { ...sheet, collection: null },
+            ],
+          ),
+          collections: [],
+          trashedCollections: ["Parts"],
+        },
+        wrong: {
+          ...holds([manual], [{ ...guide, collection: null }]),
+          collections: [],
+          trashedCollections: ["Parts"],
+        },
+        kind: "missing",
+        about: "document sheet",
+      },
+    ])("judges $what", async ({ intent, right, wrong, kind, about }) => {
+      const judged = async (after: Partial<Stored>) => {
+        const world = installation();
+        Object.assign(world.stored, holds(all));
+        const observer = await createObserver(world.views, LIMITS);
+        observer.record(intent, "done");
+        Object.assign(world.stored, after);
+        world.show();
+        const verdict = await observer.check({ reload: false });
+        const found = verdict.verdict === "disagrees" ? verdict.discrepancies : [];
+        return found.map(({ kind, subject }) => [kind, subject]);
+      };
+      expect(await judged(right)).toEqual([]);
+      expect(await judged(wrong)).toEqual([[kind, about]]);
+    });
+    it("knows the text of one that comes out of Trash", async () => {
+      const world = installation();
+      Object.assign(world.stored, holds(all));
+      const observer = await createObserver(world.views, LIMITS);
+      const at = { at: inParts, document: "guide" };
+      observer.record({ do: "trash-document", ...at }, "done");
+      Object.assign(world.stored, holds([sheet, manual], [guide]));
+      expect(kindsOf(await observer.check({ reload: false }))).toEqual([]);
+      observer.record({ do: "restore-document", ...at }, "done");
+      Object.assign(world.stored, holds([{ ...guide, content: "" }, sheet, manual]));
+      expect(kindsOf(await observer.check({ reload: false }))).toEqual(["field-changed"]);
+    });
+  });
+
+  describe("a person at the browser", () => {
+    const mine: StoredPerson = {
+      ...kim,
+      grants: [looks],
+      models: [{ id: 1, name: "Gear", role: "view" }],
+      collections: [{ id: 1, name: "Parts", role: "view" }],
+    };
+    const sharing = () => {
+      const world = installation();
+      const hidden = gear({ id: 2, name: "Hidden", files: [file("hidden")] });
+      world.stored.models = [gear({ collection: "Parts" }), hidden];
+      world.stored.people = [mine];
+      world.show({ name: "tree", values: ["Parts", "Hidden"], complete: true });
+      return world;
+    };
+    const tree = (...values: string[]): Fact => ({ name: "tree", values, complete: true });
+
+    it("must not see what the one before them saw", async () => {
+      const world = sharing();
+      const observer = await createObserver(world.views, LIMITS);
+      expect(kindsOf(await observer.check())).toEqual([]);
+      observer.record({ do: "come-in", person: "kim" }, "done");
+      expect(kindsOf(await observer.check())).toEqual(["page-disagrees"]);
+      world.show(tree("Parts"));
+      expect(kindsOf(await observer.check())).toEqual([]);
+    });
+    it("must not see what was taken from them while a page is open", async () => {
+      const world = sharing();
+      const observer = await createObserver(world.views, LIMITS);
+      observer.record({ do: "come-in", person: "kim" }, "done");
+      world.show(tree("Parts"));
+      await observer.check();
+      const taking: Intent = { do: "withdraw", person: "kim", collection: "Parts" };
+      observer.record(taking, "done", "colleague");
+      world.stored.people = [kim];
+      expect(kindsOf(await observer.check())).toEqual(["page-disagrees"]);
+      world.show(tree());
+      expect(kindsOf(await observer.check())).toEqual([]);
+    });
+    it("must change nothing with what they may not do, which nobody has to be told", async () => {
+      const world = sharing();
+      const observer = await createObserver(world.views, LIMITS);
+      const taken: Intent = { do: "edit", models: ["Hidden"], set: { name: "Taken" } };
+      observer.record(taken, "refused", "colleague");
+      expect(kindsOf(await observer.check())).toEqual([]);
+      observer.record(taken, "refused", "colleague");
+      world.stored.models[1].name = "Taken";
+      world.show(tree("Parts", "Taken"));
+      expect(kindsOf(await observer.check())).toEqual(["refused-but-changed"]);
     });
   });
 

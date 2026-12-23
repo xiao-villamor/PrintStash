@@ -202,9 +202,27 @@ describe("keep", () => {
 
 describe("judgeCase", () => {
   const agrees: Attempt = { end: "agrees", taken: [note] };
-  const fails: Attempt = { end: "found", taken: [note], discrepancies: [lost], besides: [] };
-  const other: Attempt = { end: "found", taken: [note], discrepancies: [stale], besides: [] };
-  const both: Attempt = { end: "found", taken: [note], discrepancies: [lost, stale], besides: [] };
+  const fails: Attempt = {
+    end: "found",
+    taken: [note],
+    discrepancies: [lost],
+    besides: [],
+    said: [],
+  };
+  const other: Attempt = {
+    end: "found",
+    taken: [note],
+    discrepancies: [stale],
+    besides: [],
+    said: [],
+  };
+  const both: Attempt = {
+    end: "found",
+    taken: [note],
+    discrepancies: [lost, stale],
+    besides: [],
+    said: [],
+  };
   const early: Attempt = { ...other, taken: [] };
   const skipped: Attempt = { end: "agrees", taken: [] };
   const silent: Attempt = { end: "inconclusive", taken: [], reason: "unreachable" };
@@ -287,6 +305,87 @@ describe("recogniserOf", () => {
       expect(recogniserOf([one])(one.discrepancies, one.minimal)).toEqual(
         one.discrepancies.map(() => one.id),
       );
+  });
+  describe("of a part that cannot be removed", () => {
+    const [kept] = corpus().filter(({ id }) => id === "field-changed-ae964a9c61");
+    const make: Step = {
+      act: "new-set",
+      set: "kit",
+      collection: null,
+      description: "Glue it",
+      models: ["anvil", "clamp", "hinge"],
+    };
+    const removing = (part: string): Step[] => [
+      make,
+      { act: "open-set", set: "kit", collection: null },
+      { act: "remove-part", set: "kit", part },
+    ];
+    const recognisedAs = (expected: string, found: string, steps: Step[]) =>
+      recogniserOf([kept])(
+        [{ kind: "field-changed", subject: "parts of multipart set kit", expected, found }],
+        steps,
+      );
+    const [anvil, clamp, hinge] = ["1 anvil (anvil)", "9 clamp (clamp or lid)", "1 hinge (hinge)"];
+    const all = [anvil, clamp, hinge].join(", ");
+    it.each([
+      { part: "anvil", expected: [clamp, hinge].join(", ") },
+      { part: "clamp", expected: [anvil, hinge].join(", ") },
+    ])("recognises $part among three", ({ part, expected }) => {
+      expect(recognisedAs(expected, all, removing(part))).toEqual([kept.id]);
+    });
+    it.each([
+      { what: "a changed quantity", found: all.replace("9 clamp", "1 clamp"), part: "anvil" },
+      { what: "a lost variant", found: all.replace(" or lid", ""), part: "anvil" },
+      { what: "another order", found: [clamp, anvil, hinge].join(", "), part: "anvil" },
+      { what: "another part that is gone", found: [anvil, clamp].join(", "), part: "anvil" },
+    ])("does not recognise it with $what", ({ found, part }) => {
+      const expected = [clamp, hinge].join(", ");
+      const isMoved = found.startsWith("9");
+      const steps = removing(part);
+      expect(recognisedAs(isMoved ? [hinge, clamp].join(", ") : expected, found, steps)).toEqual([
+        undefined,
+      ]);
+    });
+    it("does not recognise the last part, which can be removed", () => {
+      expect(recognisedAs([anvil, clamp].join(", "), all, removing("hinge"))).toEqual([undefined]);
+    });
+  });
+  it.each([
+    { start: "field-changed-ae964a9c61", from: "1 clamp", to: "9 clamp" },
+    { start: "duplicated-", from: "2 documents", to: "3 documents" },
+  ])("compares the amounts of $start", ({ start, from, to }) => {
+    const [kept] = corpus().filter(({ id }) => id.startsWith(start));
+    const more = kept.discrepancies.map((one) => ({ ...one, found: one.found.replace(from, to) }));
+    expect(more).not.toEqual(kept.discrepancies);
+    expect(recogniserOf([kept])(more, kept.minimal)).toEqual([undefined]);
+  });
+  describe("of a document that is saved twice", () => {
+    const [kept] = corpus().filter(({ id }) => id.startsWith("duplicated-"));
+    const write: Step = {
+      act: "write-document",
+      model: "anvil",
+      document: "guide 1",
+      text: "Oil the parts",
+    };
+    const steps: Step[] = [
+      { act: "open-attachments", model: "anvil" },
+      { ...write, trouble: "answer-lost" },
+      { act: "repeat", step: write },
+    ];
+    const recognisedAs = (subject: string, found: string) =>
+      recogniserOf([kept])(
+        [{ kind: "duplicated", subject, expected: "2 documents", found }],
+        steps,
+      );
+    it("recognises one of a Model", () => {
+      expect(recognisedAs("document guide 1 of anvil", "3 documents")).toEqual([kept.id]);
+    });
+    it.each([
+      { what: "two copies more", subject: "document guide 1 of anvil", found: "4 documents" },
+      { what: "one of another Model", subject: "document guide 1 of clamp", found: "3 documents" },
+    ])("does not recognise $what", ({ subject, found }) => {
+      expect(recognisedAs(subject, found)).toEqual([undefined]);
+    });
   });
   it("tells the status of an answer", () => {
     const cases = corpus().filter(({ id }) => id.startsWith("request-unhandled"));
