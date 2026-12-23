@@ -463,6 +463,19 @@ describe("SendToQueue", () => {
       },
     );
 
+    it("offers only the queue on a printer that takes no file while it prints", async () => {
+      const bambu = { ...printer, provider: "bambu_lan" as const, status: "paused" as const };
+      renderPanel({ open: true, printers: [bambu] });
+
+      expect(
+        screen.getAllByText(
+          "Printing or paused: Farm printer. Add the job to the queue to print it afterwards.",
+        )[0],
+      ).toBeVisible();
+      expect(screen.queryByText(reason)).not.toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Send to printer" })).toBeDisabled();
+    });
+
     it("withdraws a start that was chosen before the print began", async () => {
       const panel = renderPanel({ open: true });
       const start = screen.getByRole("checkbox", { name: "Start print immediately" });
@@ -947,6 +960,7 @@ describe("SendToQueue", () => {
     "stock_shortage",
     "printer_not_ready",
     "printer_busy",
+    "printer_did_not_answer",
     "dispatch_interrupted_before_start",
     "feed_spool_mapping_conflict",
   ])("keeps a %s refusal as the only retry after a partial verified start", async (refusal) => {

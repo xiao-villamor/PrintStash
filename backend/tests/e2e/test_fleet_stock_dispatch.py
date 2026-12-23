@@ -110,6 +110,9 @@ def stock_fleet(e2e_db):
         path = request.url.path
         if path == "/printer/print/start":
             starts.append(1)
+            if "sd_busy" in failures:
+                body = {"error": {"code": 400, "message": "SD busy"}}
+                return JSONResponse(body, status_code=400)
         if path == "/server/files/upload" and "upload" in failures:
             return JSONResponse({"error": "fixture refusal"}, status_code=503)
         result = await call_next(request)
@@ -641,6 +644,58 @@ class TestFleetStockDispatch:
         }
 
     @pytest.mark.asyncio
+    async def test_a_verified_job_waits_for_the_print_on_its_printer(
+        self, api, superuser_headers, stock_fleet, e2e_db
+    ):
+        plan = await _verified_plan(api, superuser_headers, stock_fleet)
+        printer = stock_fleet.printers[0]
+        current = stock_fleet.states[0].sim
+        current.start("on-the-bed.gcode")
+        current.pause()
+        job_id = await _enqueue(api, superuser_headers, printer, plan)
+
+        assert await _dispatch() is None
+
+        job, lease, _, attempt = _stored_dispatch(e2e_db, job_id, printer)
+        assert (job.state.value, job.error, job.blocked_reason) == (
+            "queued",
+            None,
+            "printer_busy",
+        )
+        assert lease is None
+        assert attempt is None
+        assert (current.state, current.filename) == ("paused", "on-the-bed.gcode")
+
+        current.cancel()
+
+        assert await _dispatch() == job_id
+        assert current.state == "printing"
+
+    @pytest.mark.asyncio
+    async def test_a_verified_job_moves_on_from_a_printer_with_a_print(
+        self, api, superuser_headers, stock_fleet, e2e_db
+    ):
+        """Both printers have one job in the queue, so only the refusal tells them apart."""
+        plan = await _verified_plan(api, superuser_headers, stock_fleet)
+        current, free = (state.sim for state in stock_fleet.states)
+        current.start("on-the-bed.gcode")
+        current.pause()
+        response = await api.post(
+            "/api/v1/fleet/queue",
+            headers=superuser_headers,
+            json={**plan, "strategy": "least_busy"},
+        )
+        assert response.status_code == 201, response.text
+        assert response.json()["printer_id"] == stock_fleet.printers[0]
+        await _enqueue(api, superuser_headers, stock_fleet.printers[1], plan)
+
+        assert await _dispatch() == response.json()["id"]
+
+        assert stock_fleet.starts == [1]
+        assert free.state == "printing"
+        assert (current.state, current.filename) == ("paused", "on-the-bed.gcode")
+
+    @pytest.mark.asyncio
     async def test_refuses_direct_send_behind_an_earlier_allocation(
         self, api, superuser_headers, stock_fleet
     ):
@@ -906,18 +961,25 @@ class TestFleetStockDispatch:
         assert len(stock_fleet.calls) == before_poll
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("failure", "status"),
+        [
+            pytest.param("upload", 502, id="failed-upload"),
+            pytest.param("sd_busy", 409, id="start-refused-by-klipper"),
+        ],
+    )
     async def test_releases_a_definite_no_start_claim(
-        self, api, superuser_headers, stock_fleet
+        self, api, superuser_headers, stock_fleet, failure, status
     ):
         plan = await _verified_plan(api, superuser_headers, stock_fleet)
         first, second = stock_fleet.printers
-        stock_fleet.failures.append("upload")
+        stock_fleet.failures.append(failure)
         refused = await api.post(
             f"/api/v1/printers/{second}/send",
             headers=superuser_headers,
             json={**plan, "start_print": True},
         )
-        assert refused.status_code == 502, refused.text
+        assert refused.status_code == status, refused.text
         available = await api.post(
             f"/api/v1/printers/{first}/send",
             headers=superuser_headers,

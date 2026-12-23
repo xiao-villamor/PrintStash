@@ -363,13 +363,29 @@ class TestBedRelease:
         first = await bench.enqueue("First plate")
         following = await bench.enqueue("Next plate")
         assert await _dispatch() == first
-        printer = bench.session.get_one(Printer, bench.printer_id)
-        printer.status = PrinterStatus.READY
-        bench.session.commit()
+        bench.device.sim.emergency_stop()
 
         await bench.post(f"{first}/resolve", {"resolution": "failed"})
 
         await bench.assert_waits_for_release(first, following)
+
+    async def test_waits_for_a_print_an_operator_closed_too_early(self, bench):
+        first = await bench.enqueue("First plate")
+        following = await bench.enqueue("Next plate")
+        assert await _dispatch() == first
+        running = bench.job(first).remote_filename
+
+        await bench.post(f"{first}/resolve", {"resolution": "failed"})
+        await bench.post(f"{first}/operator-decision", {"action": "release"})
+
+        assert await _dispatch() is None
+        assert bench.job(following).state is PrintJobState.QUEUED
+        assert bench.device.sim.state == "printing"
+        assert bench.device.sim.filename == running
+
+        bench.finish_print()
+
+        assert await _dispatch() == following
 
     async def test_a_cancelled_print_asks_nothing_where_no_release_is_required(
         self, bench

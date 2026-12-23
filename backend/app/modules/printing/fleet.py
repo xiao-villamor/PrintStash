@@ -145,12 +145,12 @@ def build_routing_snapshot(
     session: Session,
     file_ids: set[int] | None = None,
     *,
-    occupied: Collection[int] = (),
+    refused: Collection[int] = (),
 ) -> RoutingSnapshot:
     """Read the fleet for routing.
 
-    ``occupied`` names printers that just reported a print of their own, before
-    their recorded status does. They receive nothing, like one being dispatched to.
+    ``refused`` names printers that just refused a start, before their recorded
+    status says why. They receive nothing, like one being dispatched to.
     """
     now = utcnow()
     printer_rows = session.exec(
@@ -265,7 +265,7 @@ def build_routing_snapshot(
         printers=printers,
         active_maintenance_ids=frozenset(maintenance_ids),
         active_counts=counts,
-        dispatching_printer_ids=dispatching_ids.union(occupied),
+        dispatching_printer_ids=dispatching_ids.union(refused),
         pending_release_ids=frozenset(pending_release_ids),
         slots_by_printer={key: tuple(value) for key, value in slots_by_printer.items()},
         tools_by_printer={key: tuple(value) for key, value in tools_by_printer.items()},

@@ -55,6 +55,7 @@ OCTOPRINT_CAPABILITIES = ProviderCapabilities(
             Capability.PRINT_HISTORY,
         }
     ),
+    refuses_start_over_print=True,
     support_level="beta",
     accepted_print_formats=frozenset({PrintArtifactFormat.GCODE_TEXT}),
     support_notes=(
@@ -287,10 +288,10 @@ class OctoPrintClient:
 
         if flags.get("paused") or flags.get("pausing"):
             state = "paused"
+        elif flags.get("cancelling"):
+            state = "cancelling"
         elif flags.get("printing"):
             state = "printing"
-        elif flags.get("cancelling"):
-            state = "cancelled"
         elif flags.get("error") or flags.get("closedOrError"):
             state = "error"
         elif (

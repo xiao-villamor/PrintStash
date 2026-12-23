@@ -429,6 +429,16 @@ class TestCapability:
         assert capabilities.support_level == support_level
         assert capabilities.requires_ready_before_send is requires_ready_before_send
 
+    def test_providers_that_refuse_a_start_over_a_print_by_themselves(self) -> None:
+        """Klipper replaces a paused print, and Elegoo documents no refusal."""
+        refusing = {
+            provider
+            for provider in PrinterProvider
+            if capabilities_for_provider(provider).refuses_start_over_print
+        }
+
+        assert refusing == {PrinterProvider.OCTOPRINT, PrinterProvider.PRUSALINK}
+
 
 class TestDownloadArtifact:
     @pytest.mark.asyncio

@@ -8,10 +8,11 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from functools import partial
 from pathlib import Path
-from typing import Any, Callable, Collection, Protocol, cast
+from types import MappingProxyType
+from typing import Any, Callable, Collection, Mapping, Protocol, cast
 
 from printstash_core.gcode import PrintArtifactFormatError, classify_print_artifact
-from printstash_core.printers import LastRun
+from printstash_core.printers import LastRun, StartRefusal
 from printstash_core.printers.bambu import BambuClient
 from printstash_core.printers.bambu_feeds import ProjectFeeds
 from printstash_core.printers.contracts import ProjectPrintClient
@@ -56,8 +57,10 @@ from app.modules.printing import (
     spool_reservations,
 )
 from app.modules.printing.dispatch_readiness import (
-    PRINTER_BUSY,
     ReadinessClient,
+    proves_no_start,
+    reason_to_wait,
+    refusal_in,
     require_ready_to_send,
     require_ready_to_start,
 )
@@ -277,11 +280,7 @@ def _start_may_have_begun(
     if code == dispatch_leases.OUTCOME_UNKNOWN:
         return True
     refused_before_publish = sent_to_bambu and code in FeedHoldReason._value2member_map_
-    return (
-        crossed_fence
-        and code != "provider_command_rejected"
-        and not refused_before_publish
-    )
+    return crossed_fence and not proves_no_start(code) and not refused_before_publish
 
 
 async def transfer_artifact(
@@ -503,11 +502,12 @@ class StockDispatchCandidate:
 
 def _claim_next_sync(
     excluded: Collection[int] = (),
-    occupied: Collection[int] = (),
+    refused: Mapping[int, str] = MappingProxyType({}),
 ) -> dispatch_leases.DispatchAttempt | StockDispatchCandidate | None:
     """Resolve and claim one job using a bounded, fixed-query scheduler batch.
 
-    Skips the jobs in ``excluded`` and the printers in ``occupied``.
+    Skips the jobs in ``excluded`` and the printers in ``refused``. The jobs
+    that wait for one of those printers show its reason.
     """
     claimed_at = utcnow()
     with get_session_factory().scoped_session() as session:
@@ -545,7 +545,7 @@ def _claim_next_sync(
         }
         file_ids = {int(row.file_id) for row in candidates}
         model_ids = {int(row.model_id) for row in candidates}
-        routing = fleet.build_routing_snapshot(session, file_ids, occupied=occupied)
+        routing = fleet.build_routing_snapshot(session, file_ids, refused=refused)
         assigned_feeds = feed_assignments.selections_for_jobs(
             session,
             {
@@ -605,6 +605,7 @@ def _claim_next_sync(
                 printer, blocked_reason = None, exc.code
             if printer is not None and printer.id is not None:
                 selected_printer_ids.add(int(printer.id))
+                blocked_reason = reason_to_wait(blocked_reason, refused.get(printer.id))
             resolved.append((row, printer, blocked_reason))
 
         printer_roles = printer_rbac.effective_roles_for_user_printer_pairs(
@@ -920,16 +921,14 @@ def _hold_stock_candidate(
 def _claim_stock_dispatch(
     candidate: StockDispatchCandidate,
     observation: spool_reservations.StockObservation,
-    occupied: Collection[int] = (),
+    refused: Collection[int] = (),
 ) -> dispatch_leases.FleetStockClaim | StockReason | None:
     assert candidate.actor is not None
     with get_session_factory().scoped_session() as session:
         job = _lock_stock_candidate(session, candidate)
         if job is None:
             return None
-        routing = fleet.build_routing_snapshot(
-            session, {job.file_id}, occupied=occupied
-        )
+        routing = fleet.build_routing_snapshot(session, {job.file_id}, refused=refused)
         feeds = feed_assignments.selections_for_jobs(session, {candidate.job_id})
         printer, reason = fleet.choose_printer(
             session,
@@ -1001,12 +1000,12 @@ def _claim_stock_dispatch(
 
 
 async def _claim_next(
-    excluded: set[int], occupied: set[int], deadline: float | None
+    excluded: set[int], refused: Mapping[int, str], deadline: float | None
 ) -> tuple[
     dispatch_leases.DispatchAttempt | None, dispatch_leases.FleetStockClaim | None
 ]:
     """Claim the next job, holding each verified plan its stock refuses."""
-    claimed = await asyncio.to_thread(_claim_next_sync, excluded, occupied)
+    claimed = await asyncio.to_thread(_claim_next_sync, excluded, refused)
     while isinstance(claimed, StockDispatchCandidate):
         if deadline is not None and time.monotonic() >= deadline:
             return None, None
@@ -1028,7 +1027,7 @@ async def _claim_next(
                     claimed.actor, claimed.selection_target
                 )
                 result = await asyncio.to_thread(
-                    _claim_stock_dispatch, claimed, observation, occupied
+                    _claim_stock_dispatch, claimed, observation, refused
                 )
                 if isinstance(result, dispatch_leases.FleetStockClaim):
                     return result.attempt, result
@@ -1049,7 +1048,7 @@ async def _claim_next(
             excluded.add(claimed.job_id)
         if len(excluded) >= _CANDIDATE_BATCH_SIZE:
             return None, None
-        claimed = await asyncio.to_thread(_claim_next_sync, excluded, occupied)
+        claimed = await asyncio.to_thread(_claim_next_sync, excluded, refused)
     return claimed, None
 
 
@@ -1058,19 +1057,20 @@ async def dispatch_next(
 ) -> int | None:
     """Atomically claim and dispatch oldest eligible assigned fleet job.
 
-    A printer that turns out to have a print of its own keeps it: the job goes
-    back to the queue, and the next job for another printer takes its turn.
+    A printer that refuses the start is left alone: the job goes back to the
+    queue with the reason, and the next job for another printer takes its turn.
     """
     excluded: set[int] = set()
-    occupied: set[int] = set()
+    refused: dict[int, str] = {}
     while True:
-        attempt, claim = await _claim_next(excluded, occupied, deadline)
+        attempt, claim = await _claim_next(excluded, refused, deadline)
         if attempt is None:
             return None
-        busy_printer_id = await _dispatch_attempt(attempt, claim, provider_builder)
-        if busy_printer_id is None:
+        refusal = await _dispatch_attempt(attempt, claim, provider_builder)
+        if refusal is None:
             return attempt.job_id
-        occupied.add(busy_printer_id)
+        printer_id, reason = refusal
+        refused[printer_id] = reason.value
         if deadline is not None and time.monotonic() >= deadline:
             return None
 
@@ -1079,8 +1079,8 @@ async def _dispatch_attempt(
     attempt: dispatch_leases.DispatchAttempt,
     claim: dispatch_leases.FleetStockClaim | None,
     provider_builder: ProviderBuilder,
-) -> int | None:
-    """Send one claimed job; return the printer it still waits for, if any."""
+) -> tuple[int, StartRefusal] | None:
+    """Send one claimed job; say which printer it still waits for, and why."""
     job_id = attempt.job_id
     try:
         if claim is None:
@@ -1096,10 +1096,11 @@ async def _dispatch_attempt(
             if isinstance(exc, (ProviderError, PrinterJobError, OperationError))
             else "provider_error"
         )
-        if code == PRINTER_BUSY:
-            logger.info("fleet dispatch waits for a busy printer job=%s", job_id)
+        if (refusal := refusal_in(exc)) is not None:
+            logger.info("fleet dispatch waits job=%s reason=%s", job_id, refusal)
             record_fleet_dispatch("waiting")
-            return await asyncio.to_thread(_return_to_queue, attempt, claim=claim)
+            printer_id = await asyncio.to_thread(_return_to_queue, attempt, claim=claim)
+            return None if printer_id is None else (printer_id, refusal)
         logger.warning("fleet dispatch failed job=%s code=%s", job_id, code)
         record_fleet_dispatch("failed")
         if (
@@ -1279,7 +1280,7 @@ def _mark_dispatch_failed(
             attempt,
             code,
             queued=True,
-            definitely_not_started=code == "provider_command_rejected",
+            definitely_not_started=proves_no_start(code),
         )
         session.commit()
 

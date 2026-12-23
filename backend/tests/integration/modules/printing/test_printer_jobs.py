@@ -18,7 +18,7 @@ from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
 import pytest
-from printstash_core.printers import Capability, PrintArtifactFormat
+from printstash_core.printers import Capability, LastRun, PrintArtifactFormat
 from sqlmodel import Session
 
 from app.db.models import (
@@ -62,6 +62,9 @@ from tests.fixtures.three_mf_projects import build_sliced_project
 
 def _provider_builder(provider: PrinterProviderClient):
     return lambda _printer: provider
+
+
+_HAS_NOT_PRINTED = LastRun(state="standby", filename=None, history_empty=True)
 
 
 def _unused_provider_builder(_printer: Printer) -> PrinterProviderClient:
@@ -283,6 +286,7 @@ class TestTransferArtifact:
             supported=frozenset({Capability.START, Capability.UPLOAD}),
             accepted_print_formats=frozenset({PrintArtifactFormat.GCODE_TEXT}),
         )
+        provider.last_run = AsyncMock(return_value=_HAS_NOT_PRINTED)
         provider.start.side_effect = ProviderError(
             "dispatch_outcome_unknown", code="dispatch_outcome_unknown"
         )
@@ -331,6 +335,9 @@ class TestTransferArtifact:
 
             async def upload(self, local: Path, _remote: str) -> None:
                 uploaded.append(local.read_bytes())
+
+            async def last_run(self) -> LastRun:
+                return _HAS_NOT_PRINTED
 
             async def start(self, _remote: str) -> None:
                 return None
@@ -756,6 +763,7 @@ class TestDispatchNext:
     def _accepting_provider() -> AsyncMock:
         provider = AsyncMock(spec=PrinterProviderClient)
         provider.capabilities = capabilities_for_provider(PrinterProvider.MOONRAKER)
+        provider.last_run = AsyncMock(return_value=_HAS_NOT_PRINTED)
         return provider
 
     def test_member_holding_both_grants_prints(

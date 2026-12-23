@@ -76,6 +76,7 @@ _JOB_STATES = {
     "paused": PrintJobState.PAUSED,
     "complete": PrintJobState.COMPLETED,
     "cancelled": PrintJobState.CANCELLED,
+    "cancelling": PrintJobState.CANCELLED,
     "error": PrintJobState.FAILED,
     "failed": PrintJobState.FAILED,
 }

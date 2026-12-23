@@ -45,6 +45,7 @@ import pycentauri.cc2 as cc2_transport
 import pycentauri.client as carbon_transport
 import pytest
 from pycentauri import sdcp
+from pycentauri.cc2 import _cc2_status_to_cc1
 from pycentauri.client import Printer, PrinterError
 from pycentauri.models import Status
 from websockets.exceptions import ConnectionClosedError
@@ -92,6 +93,9 @@ PRINTING_ENVELOPE = {
         }
     }
 }
+
+
+PREPARING_CODES = (1, 10, 11, 15, 16, 17, 19, 20, 21, 22)
 
 
 def _status(code: int = PRINTING_CODE, **overrides: Any) -> Status:
@@ -498,36 +502,93 @@ class TestNormalizeStatus:
         ("code", "state"),
         [
             (0, "standby"),
-            (1, "standby"),
+            (1, "printing"),
             (5, "paused"),
             (6, "paused"),
             (7, "cancelled"),
             (8, "cancelled"),
             (9, "complete"),
-            (10, "standby"),
-            (11, "standby"),
+            (10, "printing"),
+            (11, "printing"),
             (12, "printing"),
             (13, "printing"),
             (14, "error"),
-            (15, "standby"),
-            (16, "standby"),
-            (17, "standby"),
+            (15, "printing"),
+            (16, "printing"),
+            (17, "printing"),
             (18, "printing"),
+            (19, "printing"),
+            (20, "printing"),
+            (21, "printing"),
+            (22, "printing"),
             (27, "paused"),
             (28, "paused"),
             (29, "paused"),
         ],
     )
     def test_translates_every_known_status_code(self, code: int, state: str) -> None:
-        # Elegoo's codes are firmware-specific and undocumented, so each one is
-        # pinned: a terminal code read as `printing` leaves a finished job
-        # running forever and its spool debited.
+        """Codes as Elegoo's own SDK (`elegoo-link`) names them."""
         normalized = ElegooCentauriClient.normalize_status(_status(code))
 
         assert normalized["print_stats"]["state"] == state
 
-    def test_reports_an_unrecognised_code_as_unknown(self) -> None:
-        normalized = ElegooCentauriClient.normalize_status(_status(999))
+    @pytest.mark.parametrize("code", PREPARING_CODES)
+    @pytest.mark.parametrize(
+        ("machine", "state"),
+        [
+            pytest.param([1], "printing", id="printing"),
+            pytest.param([2, 1], "printing", id="printing-during-a-transfer"),
+            pytest.param([], "printing", id="not-reported"),
+            pytest.param([0], "standby", id="idle"),
+            pytest.param([2], "standby", id="receiving-a-file"),
+            pytest.param([5], "busy", id="levelling"),
+            pytest.param([9], "busy", id="homing"),
+            pytest.param([99], "busy", id="undocumented"),
+        ],
+    )
+    def test_reads_a_preparation_code_with_the_machine_state(
+        self, code: int, machine: list[int], state: str
+    ) -> None:
+        """SDCP keeps the last sub-status, so an idle Carbon can still show one."""
+        normalized = ElegooCentauriClient.normalize_status(
+            _status(code, CurrentStatus=machine)
+        )
+
+        assert normalized["print_stats"]["state"] == state
+
+    def test_reports_a_print_that_has_no_step_yet(self) -> None:
+        normalized = ElegooCentauriClient.normalize_status(
+            _status(0, CurrentStatus=[1])
+        )
+
+        assert normalized["print_stats"]["state"] == "printing"
+
+    @pytest.mark.parametrize(
+        ("machine", "step", "state"),
+        [
+            pytest.param(2, 2801, "printing", id="homing-for-a-print"),
+            pytest.param(2, 2901, "printing", id="levelling-for-a-print"),
+            pytest.param(2, 1405, "printing", id="heating-for-a-print"),
+            pytest.param(1, 0, "standby", id="idle"),
+            pytest.param(5, 0, "busy", id="levelling"),
+            pytest.param(6, 0, "busy", id="calibrating-pid"),
+        ],
+    )
+    def test_reads_a_carbon_2_preparation_with_its_own_machine_state(
+        self, machine: int, step: int, state: str
+    ) -> None:
+        """The Carbon 2 numbers its machine states differently: 1 is idle."""
+        payload = _cc2_status_to_cc1(
+            {"machine_status": {"status": machine, "sub_status": step}}
+        )
+
+        normalized = ElegooCentauriClient.normalize_status(Status.from_payload(payload))
+
+        assert normalized["print_stats"]["state"] == state
+
+    @pytest.mark.parametrize("code", [2, 3, 4, 23, 24, 25, 26, 999])
+    def test_reports_an_unrecognised_code_as_unknown(self, code: int) -> None:
+        normalized = ElegooCentauriClient.normalize_status(_status(code))
 
         # A firmware update adding a code must not be silently mapped to a
         # state PrintStash would act on.

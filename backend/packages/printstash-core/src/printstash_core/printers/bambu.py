@@ -34,6 +34,7 @@ from .models import (
     PrinterSnapshot,
     ProviderError,
     ProviderId,
+    StartRefusal,
 )
 
 LegacyStatusCallback = Callable[[dict[str, Any]], Awaitable[None]]
@@ -449,8 +450,8 @@ class BambuClient:
         if state in {"idle", "finish", "failed"}:
             return
         occupied = cls._STATE_TO_MOONRAKER.get(state) in {"printing", "paused"}
-        code = "printer_busy" if occupied else "printer_not_ready"
-        raise ProviderError(code, code=code)
+        refusal = StartRefusal.BUSY if occupied else StartRefusal.NOT_READY
+        raise ProviderError(refusal.value, code=refusal.value)
 
     async def _send_command(
         self,

@@ -1539,6 +1539,26 @@ describe("PrinterDetailPage", () => {
       expect(start).toBeEnabled();
     });
 
+    it.each(["attention", "busy", "cancelling"])(
+      "offers no start while the printer reports %s",
+      async (state) => {
+        const user = userEvent.setup();
+        renderPrinter({
+          printer: aPrinter({ id: 4, name: "Voron", status: "ready" }),
+          routes: { "GET /api/v1/printers/4/files": json([aPrinterFile()]) },
+        });
+        await openFiles(user);
+
+        await pushSnapshot({ print_stats: { state } });
+
+        const start = await screen.findByRole("button", { name: "Start" });
+        expect(start).toBeDisabled();
+        expect(start).toHaveAccessibleDescription(
+          "This printer is busy or needs attention. Check it before starting a print.",
+        );
+      },
+    );
+
     it("tells that the printer is occupied when it refuses a start", async () => {
       const user = userEvent.setup();
       renderPrinter({
@@ -1553,7 +1573,7 @@ describe("PrinterDetailPage", () => {
 
       expect(
         await screen.findByText(
-          "This printer already has a print in progress or paused. Finish or cancel it before starting another.",
+          "This printer is busy with a print or needs attention. Finish or clear that before starting another.",
         ),
       ).toBeVisible();
     });

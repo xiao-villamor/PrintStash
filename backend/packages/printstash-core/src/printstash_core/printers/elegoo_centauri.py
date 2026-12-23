@@ -6,8 +6,16 @@ import asyncio
 import inspect
 import logging
 import re
-from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
+from collections.abc import (
+    AsyncIterator,
+    Awaitable,
+    Callable,
+    Collection,
+    Mapping,
+    Sequence,
+)
 from datetime import UTC, datetime
+from enum import IntEnum
 from math import isfinite
 from pathlib import Path
 from typing import Any, Never, Protocol, cast
@@ -79,7 +87,55 @@ _CC1_OUTCOMES = {
     3: RunOutcome.CANCELLED,  # stopped before the last layer
 }
 _CC2_OUTCOMES = {1: RunOutcome.COMPLETED, 2: RunOutcome.CANCELLED}
-_BUSY_STATES = frozenset({"printing", "paused"})
+_BUSY_STATES = frozenset({"printing", "paused", "busy"})
+
+
+class _PrintStep(IntEnum):
+    """Steps before the first layer, as Elegoo's SDK (elegoo-link) names them."""
+
+    IDLE = 0
+    HOMING = 1
+    CHECKING_FILE = 10
+    CHECKING_PRINTER = 11
+    LEVELLING = 15
+    PREHEATING = 16
+    TESTING_RESONANCE = 17
+    LEVELLED = 19
+    PREHEATED = 20
+    HOMED = 21
+    RESONANCE_TESTED = 22
+
+
+class _CarbonMachine(IntEnum):
+    """SDCP ``CurrentStatus`` values that decide what a step belongs to."""
+
+    IDLE = 0
+    PRINTING = 1
+    RECEIVING_FILE = 2
+
+
+_CARBON_2_PRINTING = 2
+_CARBON_2_CALIBRATING_PID = 6
+
+
+def _step_state(step: _PrintStep, machine: Collection[int], *, carbon_2: bool) -> str:
+    """What a step says about the bed, read together with the machine state.
+
+    A Carbon keeps showing the last step once it is idle, and both models run
+    the same steps from their menus without a print.
+    """
+    printing = _CARBON_2_PRINTING if carbon_2 else _CarbonMachine.PRINTING
+    if printing in machine:
+        return "printing"
+    if step is _PrintStep.IDLE:
+        return "standby"
+    if carbon_2:
+        return "busy"
+    if not machine:
+        return "printing"
+    if set(machine) <= {_CarbonMachine.IDLE, _CarbonMachine.RECEIVING_FILE}:
+        return "standby"
+    return "busy"
 
 
 def _history_instant(value: object) -> datetime | None:
@@ -308,30 +364,32 @@ class ElegooCentauriClient:
     def normalize_status(status: object) -> dict[str, Any]:
         print_state = getattr(status, "print_status", None)
         state_map = {
-            0: "standby",
-            1: "standby",
             5: "paused",
             6: "paused",
             7: "cancelled",
             8: "cancelled",
             9: "complete",
-            10: "standby",
-            11: "standby",
             12: "printing",
             13: "printing",
             14: "error",
-            15: "standby",
-            16: "standby",
-            17: "standby",
             18: "printing",
             27: "paused",
             28: "paused",
             29: "paused",
         }
-        state = state_map.get(
-            cast(int, print_state),
-            "standby" if print_state is None else "unknown",
-        )
+        raw = getattr(status, "raw", {})
+        raw_mapping = raw if isinstance(raw, Mapping) else {}
+        machine = getattr(status, "current_status", None) or []
+        carbon_2 = "_cc2" in raw_mapping
+        if carbon_2 and _CARBON_2_CALIBRATING_PID in machine:
+            state = "busy"
+        elif print_state in _PrintStep:
+            state = _step_state(_PrintStep(print_state), machine, carbon_2=carbon_2)
+        else:
+            state = state_map.get(
+                cast(int, print_state),
+                "standby" if print_state is None else "unknown",
+            )
         raw_progress = getattr(status, "progress", 0)
         try:
             progress = float(raw_progress or 0) / 100.0
@@ -339,8 +397,6 @@ class ElegooCentauriClient:
             progress = 0.0
         print_info = getattr(status, "print_info", None)
         task_id = getattr(print_info, "task_id", None) if print_info else None
-        raw = getattr(status, "raw", {})
-        raw_mapping = raw if isinstance(raw, Mapping) else {}
         message = raw_mapping.get("Message") or raw_mapping.get("Error") or ""
         return {
             "print_stats": {

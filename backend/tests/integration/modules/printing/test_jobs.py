@@ -13,7 +13,9 @@ since; ``wake_dispatch`` (a new job, a printer freed) unparks it at once.
 
 from __future__ import annotations
 
+import asyncio
 import json
+import time
 from datetime import timedelta
 
 import pytest
@@ -240,6 +242,30 @@ class TestDispatchJob:
         assert job.state == JobState.COMPLETED
         assert (result["dispatched"], result["stranded_settled"]) == (1, 0)
         assert idle_window(db_session, JobKind.PRINTING_DISPATCH) is None
+
+    def test_a_pass_that_ran_out_of_time_leaves_the_source_unparked(
+        self, db_session: Session, artifact, monkeypatch
+    ) -> None:
+        """A long upload to a printer that then refuses leaves others unasked."""
+        build_print_job(db_session, artifact)
+        passes: list[float | None] = []
+
+        async def upload_then_refusal(_builder, *, deadline=None) -> int | None:
+            passes.append(deadline)
+            if len(passes) == 1:
+                await asyncio.sleep(max(0.0, deadline - time.monotonic()))
+            return None
+
+        monkeypatch.setattr(dispatch_jobs, "SLICE_SECONDS", 0.2)
+        monkeypatch.setattr(printer_jobs, "dispatch_next", upload_then_refusal)
+        dispatch_jobs.bind_provider_builder(lambda _printer: None)
+        try:
+            work.nudge(JobKind.PRINTING_DISPATCH)
+            drain_work()
+        finally:
+            dispatch_jobs.bind_provider_builder(None)
+
+        assert len(passes) == 2
 
     def test_a_pass_that_routes_nothing_parks_the_source(
         self, db_session: Session, artifact, monkeypatch

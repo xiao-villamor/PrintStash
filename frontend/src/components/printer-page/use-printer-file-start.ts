@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 
 import { useProjectFeeds } from "@/components/project-feed-picker";
-import { printInTheWay, printInTheWayReason } from "@/features/printers/telemetry";
+import { startBlockedBy } from "@/components/print-start";
 import { usePrinterFileMutation } from "@/features/printers/queries";
 import { uiText } from "@/lib/locale";
 import { gcodePlatesOptions } from "@/lib/queries/file-plates";
@@ -39,7 +39,6 @@ export function usePrinterFileStart({
       : (plates.data?.filaments_by_plate?.[target.plate_index] ?? []),
   );
   const [startingId, setStartingId] = useState<number | null>(null);
-  const occupied = printer && printInTheWay(printer, snapshot);
 
   async function send(file: PrinterFileRead, feedAssignment?: FeedSelection[]) {
     if (!auth.isAuthenticated) {
@@ -82,7 +81,7 @@ export function usePrinterFileStart({
 
   return {
     start,
-    blockReason: occupied ? printInTheWayReason(occupied) : null,
+    blockReason: printer && startBlockedBy(printer, snapshot),
     startingId,
     target,
     plates,

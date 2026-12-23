@@ -19,7 +19,7 @@ import {
 const OCCUPIED =
   "Printing or paused: Bench printer. Send without starting, or add the job to the queue to print it afterwards.";
 const REFUSED =
-  "This printer already has a print in progress or paused. Finish or cancel it before starting another.";
+  "This printer is busy with a print or needs attention. Finish or clear that before starting another.";
 
 async function pressOnPrinter({ installation }: Workshop, action: "pause" | "resume") {
   const answer = await fetch(`${installation.emulator}/printer/print/${action}`, {

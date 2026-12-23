@@ -87,9 +87,16 @@ class RunningCentauriServer:
 
 
 def start_cc1_server(
-    sim: PrintSim, *, first_start: StartFault | None = None
+    sim: PrintSim,
+    *,
+    first_start: StartFault | None = None,
+    after_answer: list[Callable[[], None]] | None = None,
 ) -> RunningCentauriServer:
-    """Run SDCP v3 over a real loopback WebSocket for CC1 tests."""
+    """Run SDCP v3 over a real loopback WebSocket for CC1 tests.
+
+    Each ``after_answer`` step runs once, just before the next status is sent.
+    """
+    steps = [] if after_answer is None else after_answer
     starts: list[str] = []
     ready = threading.Event()
     stop = threading.Event()
@@ -148,6 +155,8 @@ def start_cc1_server(
                     }
                 )
             )
+            while steps:
+                steps.pop()()
             await ws.send(
                 json.dumps(
                     {

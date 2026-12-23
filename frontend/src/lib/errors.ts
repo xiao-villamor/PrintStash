@@ -193,7 +193,9 @@ const ERROR_MESSAGES = {
     "This request was already used for another job. Check the queue before adding it again.",
   printer_not_ready: "The printer is not ready. Check its live status.",
   printer_busy:
-    "This printer already has a print in progress or paused. Finish or cancel it before starting another.",
+    "This printer is busy with a print or needs attention. Finish or clear that before starting another.",
+  printer_did_not_answer:
+    "The printer did not answer, so nothing was started. Check its connection, then try again.",
   printer_not_idle: "Wait until the printer is idle to use this control.",
   axis_not_homed: "Home this axis before moving it.",
   move_out_of_bounds: "The move would go outside the printer's travel limits.",

@@ -1,9 +1,9 @@
 """A start never replaces the print a printer already has.
 
-Klipper and OctoPrint accept a start while a print is paused and begin the new
-file, which loses the paused one. Every way of starting a print therefore has to
-ask first. The emulators accept such a start as the printers do, and count what
-reaches them.
+Klipper accepts a start while a print is paused and begins the new file, which
+loses the paused one. OctoPrint and PrusaLink refuse it, which would fail a job
+that only had to wait. Every way of starting a print therefore asks first. The
+emulators answer such a start as each printer does, and count what reaches them.
 """
 
 from __future__ import annotations
@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 
 import pytest
 from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse, Response
 from printstash_core_testkit.print_sim import PrintSim
 from sqlmodel import Session, select
 
@@ -37,6 +38,8 @@ from tests.fakes.server import start_server
 QUEUE = "/api/v1/fleet/queue"
 CURRENT = "on-the-bed.gcode"
 REMOTE = "existing.gcode"
+_STATUS_PATHS = {"/printer/objects/query", "/api/printer", "/api/v1/status"}
+SD_BUSY = {"error": {"code": 400, "message": "SD busy", "traceback": ""}}
 _ADDRESS = {
     PrinterProvider.MOONRAKER: lambda url: {"moonraker_url": url},
     PrinterProvider.OCTOPRINT: lambda url: {"octoprint_url": url},
@@ -55,9 +58,12 @@ class Device:
     printer: Printer
     artifact: File
     sim: PrintSim
+    emulator: FastAPI
     writes: list[str] = field(default_factory=list)
     reads: list[str] = field(default_factory=list)
     after_upload: Callable[[], None] | None = None
+    refuse_start: bool = False
+    status_reply: Response | None = None
 
     @property
     def print(self) -> tuple[str, str]:
@@ -67,6 +73,11 @@ class Device:
         self.sim.start(CURRENT)
         if state == "paused":
             self.sim.pause()
+
+    def free(self) -> None:
+        """Cancel the print at the printer, and let the cancel finish."""
+        self.sim.cancel()
+        self.sim.state = "standby"
 
 
 def _emulator(provider: PrinterProvider) -> tuple[FastAPI, PrintSim]:
@@ -87,6 +98,12 @@ def _is_upload(request: Request) -> bool:
 def _install(emulator: FastAPI, device: Device) -> None:
     @emulator.middleware("http")
     async def observe(request: Request, call_next):
+        if device.refuse_start and request.url.path == "/printer/print/start":
+            device.writes.append("start")
+            device.occupy("printing")
+            return JSONResponse(SD_BUSY, status_code=400)
+        if device.status_reply is not None and request.url.path in _STATUS_PATHS:
+            return device.status_reply
         reply = await call_next(request)
         if request.method == "GET":
             device.reads.append(request.url.path)
@@ -103,7 +120,7 @@ def device(request, e2e_db: Session) -> Iterator[Device]:
     artifact = a_gcode_artifact(e2e_db, "Next plate")
     get_backend().write_bytes(b"G28\n", artifact.path)
     printer = build_printer(e2e_db, provider=request.param)
-    found = Device(printer, artifact, sim)
+    found = Device(printer, artifact, sim, emulator)
     _install(emulator, found)
     server = start_server(emulator)
     try:
@@ -118,6 +135,9 @@ def device(request, e2e_db: Session) -> Iterator[Device]:
 
 only_klipper = pytest.mark.parametrize(
     "device", [PrinterProvider.MOONRAKER], indirect=True
+)
+only_prusalink = pytest.mark.parametrize(
+    "device", [PrinterProvider.PRUSALINK], indirect=True
 )
 
 
@@ -195,7 +215,7 @@ class TestStartOnOccupiedPrinter:
         assert device.writes == []
         assert _leases(e2e_db) == []
 
-        device.sim.cancel()
+        device.free()
 
         assert await dispatch_next(_client_for) == job_id
         assert device.writes == ["upload", "start"]
@@ -280,3 +300,148 @@ class TestPrintBegunDuringTheTransfer:
         assert device.print == ("paused", CURRENT)
         assert _job(e2e_db, job_id).state == PrintJobState.QUEUED
         assert _leases(e2e_db) == []
+
+
+@pytest.mark.asyncio
+@only_prusalink
+class TestPrusaLinkNeedsAttention:
+    """PrusaLink shows ATTENTION, not the print it interrupted.
+
+    It is what a print waiting for a filament change or a fan looks like on a
+    Raspberry Pi, and ERROR hides a print the printer may still be running.
+    """
+
+    @pytest.fixture(params=["print-in-attention", "attention", "error"])
+    def held(self, request, device) -> tuple[str, str]:
+        if request.param == "print-in-attention":
+            device.occupy("paused")
+        if request.param == "error":
+            device.sim.state = "error"
+        else:
+            device.emulator.state.needs_attention = True
+        return device.print
+
+    @pytest.mark.parametrize("route", ["send", "start"])
+    async def test_a_direct_start_is_refused(
+        self, api, superuser_headers, e2e_db, device, held, route
+    ) -> None:
+        refused = await _start(api, superuser_headers, device, route)
+
+        assert (refused.status_code, refused.json()["detail"]) == (409, "printer_busy")
+        assert device.print == held
+        assert device.writes == []
+        assert _leases(e2e_db) == []
+
+    async def test_a_queued_job_waits_until_it_is_cleared(
+        self, api, superuser_headers, e2e_db, device, held
+    ) -> None:
+        job_id = await _enqueue(api, superuser_headers, device)
+
+        assert await dispatch_next(_client_for) is None
+
+        waiting = _job(e2e_db, job_id)
+        assert (waiting.state, waiting.error) == (PrintJobState.QUEUED, None)
+        assert device.print == held
+        assert device.writes == []
+
+        device.emulator.state.needs_attention = False
+        device.sim.state = "standby"
+
+        assert await dispatch_next(_client_for) == job_id
+        assert device.writes == ["upload", "start"]
+
+
+@pytest.mark.asyncio
+@only_klipper
+class TestKlipperRefusesTheStart:
+    """A print begins between the last question and the start command."""
+
+    @pytest.mark.parametrize("route", ["send", "start"])
+    async def test_a_direct_start_reads_as_a_busy_printer(
+        self, api, superuser_headers, e2e_db, device, route
+    ) -> None:
+        device.refuse_start = True
+
+        refused = await _start(api, superuser_headers, device, route)
+
+        assert (refused.status_code, refused.json()["detail"]) == (409, "printer_busy")
+        assert device.print == ("printing", CURRENT)
+        assert _leases(e2e_db) == []
+
+    async def test_a_queued_job_goes_back_to_wait(
+        self, api, superuser_headers, e2e_db, device
+    ) -> None:
+        device.refuse_start = True
+        job_id = await _enqueue(api, superuser_headers, device)
+
+        assert await dispatch_next(_client_for) is None
+
+        waiting = _job(e2e_db, job_id)
+        assert (waiting.state, waiting.error) == (PrintJobState.QUEUED, None)
+        assert waiting.start_requested_at is None
+        assert device.print == ("printing", CURRENT)
+        assert _leases(e2e_db) == []
+
+
+@pytest.mark.asyncio
+class TestPrinterWithoutAUsableAnswer:
+    @pytest.mark.parametrize(
+        "device",
+        [PrinterProvider.MOONRAKER, PrinterProvider.OCTOPRINT],
+        indirect=True,
+    )
+    @pytest.mark.parametrize("route", ["send", "start"])
+    async def test_a_malformed_answer_does_not_strand_the_printer(
+        self, api, superuser_headers, e2e_db, device, route
+    ) -> None:
+        device.status_reply = JSONResponse([])
+
+        failed = await _start(api, superuser_headers, device, route)
+
+        assert failed.status_code in (409, 502), failed.text
+        assert device.writes == []
+        assert _leases(e2e_db) == []
+
+        device.status_reply = None
+        again = await _start(api, superuser_headers, device, route)
+
+        assert again.is_success, again.text
+
+    @only_klipper
+    @pytest.mark.parametrize("route", ["send", "start"])
+    async def test_a_silent_klipper_keeps_its_paused_print(
+        self, api, superuser_headers, e2e_db, device, route
+    ) -> None:
+        device.occupy("paused")
+        device.status_reply = JSONResponse({}, status_code=503)
+
+        refused = await _start(api, superuser_headers, device, route)
+
+        assert (refused.status_code, refused.json()["detail"]) == (
+            409,
+            "printer_did_not_answer",
+        )
+        assert device.print == ("paused", CURRENT)
+        assert device.writes == []
+        assert _leases(e2e_db) == []
+
+    @only_klipper
+    async def test_a_queued_job_waits_for_a_silent_klipper(
+        self, api, superuser_headers, e2e_db, device
+    ) -> None:
+        device.status_reply = JSONResponse({}, status_code=503)
+        job_id = await _enqueue(api, superuser_headers, device)
+
+        assert await dispatch_next(_client_for) is None
+
+        waiting = _job(e2e_db, job_id)
+        assert (waiting.state, waiting.blocked_reason) == (
+            PrintJobState.QUEUED,
+            "printer_did_not_answer",
+        )
+        assert device.writes == []
+
+        device.status_reply = None
+
+        assert await dispatch_next(_client_for) == job_id
+        assert device.writes == ["upload", "start"]

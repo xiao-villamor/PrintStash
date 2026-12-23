@@ -11,7 +11,7 @@ from printstash_core.printers import LastRun
 from sqlmodel import select
 
 from app.db.models import PrinterDispatchLease, PrinterProvider, PrintJob, PrintJobState
-from app.modules.printing.printer_jobs import dispatch_next
+from app.modules.printing.printer_jobs import dispatch_next, drain_dispatch_queue
 from app.modules.printing.printer_provider import (
     PROVIDERS,
     ProviderError,
@@ -23,7 +23,7 @@ def _status(state):
     return {"result": {"status": {"print_stats": {"state": state}}}}
 
 
-_BUSY = ["printing", "paused"]
+_BUSY = ["printing", "paused", "cancelling", "attention", "busy"]
 _NOT_READY = [
     pytest.param(_status("failed"), id="failed"),
     pytest.param(_status("unknown"), id="unknown"),
@@ -71,6 +71,14 @@ _ASKED_AGAIN = [
 ]
 
 
+_REFUSING_BY_THEMSELVES = [PrinterProvider.PRUSALINK, PrinterProvider.OCTOPRINT]
+_REPLACING = [PrinterProvider.MOONRAKER, PrinterProvider.ELEGOO_CENTAURI]
+_NO_ANSWER = [
+    pytest.param(ProviderError("no answer", code="provider_timeout"), id="error"),
+    pytest.param(TimeoutError(), id="timeout"),
+]
+
+
 def _question(provider):
     return "last_run" if provider is PrinterProvider.MOONRAKER else "query_status"
 
@@ -85,6 +93,11 @@ def _answer(commands, provider, *states):
 def _dispatch_next(app):
     builder = partial(get_provider_client, registry=app.state.printer_provider_registry)
     return asyncio.run(dispatch_next(builder))
+
+
+def _drain(app):
+    builder = partial(get_provider_client, registry=app.state.printer_provider_registry)
+    return asyncio.run(drain_dispatch_queue(builder, budget_seconds=30))
 
 
 @pytest.fixture
@@ -183,7 +196,7 @@ class TestDispatchReadiness:
         assert db_session.exec(select(PrintJob.state)).one() == PrintJobState.STARTED
         assert db_session.exec(select(PrinterDispatchLease)).all() == []
 
-    @pytest.mark.parametrize("provider", _ASKED_AGAIN)
+    @pytest.mark.parametrize("provider", _REFUSING_BY_THEMSELVES)
     @pytest.mark.parametrize(("route", "expected"), _COMMANDS)
     def test_an_unanswered_question_still_starts(
         self, commands, deliver, db_session, provider, route, expected
@@ -197,6 +210,78 @@ class TestDispatchReadiness:
         assert response.is_success, response.text
         assert _calls(commands)[-1] == "start"
         assert db_session.exec(select(PrintJob.state)).one() == PrintJobState.STARTED
+
+    @pytest.mark.parametrize("provider", _REPLACING)
+    @pytest.mark.parametrize("route", ["send", "start"])
+    @pytest.mark.parametrize("silence", _NO_ANSWER)
+    def test_http_refuses_without_an_answer_where_a_start_replaces_a_print(
+        self, commands, deliver, db_session, provider, route, silence
+    ):
+        getattr(commands, _question(provider)).side_effect = silence
+
+        response = deliver(route, provider)
+
+        assert (response.status_code, response.json()["detail"]) == (
+            409,
+            "printer_did_not_answer",
+        )
+        assert _calls(commands) == [_question(provider)]
+        assert db_session.exec(select(PrintJob)).all() == []
+        assert db_session.exec(select(PrinterDispatchLease)).all() == []
+
+    @pytest.mark.parametrize("provider", _REPLACING)
+    def test_queue_waits_for_an_answer_where_a_start_replaces_a_print(
+        self, commands, deliver, db_session, app, provider
+    ):
+        question = getattr(commands, _question(provider))
+        question.side_effect = ProviderError("no answer", code="provider_timeout")
+
+        job_id = deliver("queue", provider, waits=True).json()["id"]
+
+        waiting = db_session.exec(select(PrintJob)).one()
+        assert (waiting.state, waiting.error, waiting.blocked_reason) == (
+            PrintJobState.QUEUED,
+            None,
+            "printer_did_not_answer",
+        )
+        assert _calls(commands) == [_question(provider)]
+
+        _answer(commands, provider, "standby", "standby")
+        assert _dispatch_next(app) == job_id
+
+    @pytest.mark.parametrize("provider", list(PrinterProvider))
+    @pytest.mark.parametrize("route", ["send", "start"])
+    def test_http_keeps_the_failure_of_an_unreadable_answer(
+        self, commands, deliver, db_session, provider, route
+    ):
+        getattr(commands, _question(provider)).side_effect = AttributeError("get")
+
+        response = deliver(route, provider)
+
+        assert (response.status_code, response.json()["detail"]) == (
+            502,
+            "provider_error",
+        )
+        assert _calls(commands) == [_question(provider)]
+        job = db_session.exec(select(PrintJob)).one()
+        assert (job.state, job.error) == (PrintJobState.FAILED, "provider_error")
+        assert job.start_requested_at is None
+        assert db_session.exec(select(PrinterDispatchLease)).all() == []
+
+    @pytest.mark.parametrize("provider", list(PrinterProvider))
+    def test_queue_waits_for_a_readable_answer(
+        self, commands, deliver, db_session, provider
+    ):
+        getattr(commands, _question(provider)).side_effect = AttributeError("get")
+
+        deliver("queue", provider, waits=True)
+
+        waiting = db_session.exec(select(PrintJob)).one()
+        assert (waiting.state, waiting.blocked_reason) == (
+            PrintJobState.QUEUED,
+            "printer_did_not_answer",
+        )
+        assert _calls(commands) == [_question(provider)]
 
     @pytest.mark.parametrize("provider", list(PrinterProvider))
     @pytest.mark.parametrize("route", ["send", "start"])
@@ -298,15 +383,43 @@ class TestDispatchReadiness:
         assert db_session.exec(select(PrinterDispatchLease)).all() == []
 
     @pytest.mark.parametrize("report", _NOT_READY)
-    def test_queue_records_a_readiness_refusal(
+    def test_queue_waits_for_a_printer_that_is_not_ready(
         self, commands, deliver, db_session, report
     ):
         commands.query_status.return_value = report
 
-        deliver("queue")
+        deliver("queue", waits=True)
 
         assert _calls(commands) == ["query_status"]
-        _assert_queue_failure(db_session, "printer_not_ready")
+        waiting = db_session.exec(select(PrintJob)).one()
+        assert (waiting.state, waiting.error, waiting.blocked_reason) == (
+            PrintJobState.QUEUED,
+            None,
+            "printer_not_ready",
+        )
+        assert db_session.exec(select(PrinterDispatchLease)).all() == []
+
+    def test_a_state_nobody_knows_fails_no_queued_job(
+        self, commands, db_session, make_printer, make_print_job, a_gcode_artifact, app
+    ):
+        printer = make_printer(provider=PrinterProvider.MOONRAKER)
+        artifact = a_gcode_artifact()
+        for position in range(5):
+            make_print_job(
+                artifact,
+                printer=printer,
+                state=PrintJobState.QUEUED,
+                queue_position=position,
+            )
+        _answer(commands, PrinterProvider.MOONRAKER, "unknown")
+
+        assert _drain(app) == 0
+
+        assert _calls(commands) == ["last_run"]
+        waiting = db_session.exec(select(PrintJob)).all()
+        assert [(job.state, job.blocked_reason) for job in waiting] == [
+            (PrintJobState.QUEUED, "printer_not_ready")
+        ] * 5
 
     def test_queue_preserves_upstream_failure(self, commands, deliver, db_session):
         commands.query_status.side_effect = ProviderError(
@@ -318,17 +431,15 @@ class TestDispatchReadiness:
         assert _calls(commands) == ["query_status"]
         _assert_queue_failure(db_session, "printer_offline")
 
-    def test_queue_rechecks_readiness_on_retry(
-        self, commands, deliver, db_session, client, auth_headers, app
+    def test_queue_asks_again_on_the_next_pass(
+        self, commands, deliver, db_session, app
     ):
         commands.query_status.side_effect = [{}, _status("ready")]
-        job_id = deliver("queue").json()["id"]
-        _assert_queue_failure(db_session, "printer_not_ready")
+        job_id = deliver("queue", waits=True).json()["id"]
 
-        retry = client.post(f"/api/v1/fleet/queue/{job_id}/retry", headers=auth_headers)
-
-        assert retry.status_code == 200, retry.text
         assert _dispatch_next(app) == job_id
+
         assert _calls(commands) == ["query_status", "query_status", "upload", "start"]
-        assert db_session.exec(select(PrintJob.state)).one() == PrintJobState.STARTED
+        started = db_session.exec(select(PrintJob)).one()
+        assert (started.state, started.blocked_reason) == (PrintJobState.STARTED, None)
         assert db_session.exec(select(PrinterDispatchLease)).all() == []

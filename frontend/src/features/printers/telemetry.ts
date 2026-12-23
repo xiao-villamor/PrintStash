@@ -1,5 +1,4 @@
-import { uiText } from "@/lib/locale";
-import type { PrinterRead, PrinterSnapshot } from "@/types";
+import type { PrinterSnapshot } from "@/types";
 
 export const HEATER_WINDOW_MS = 5 * 60_000;
 export const HEATER_SAMPLE_LIMIT = 1200;
@@ -30,22 +29,6 @@ export function activePrintState(state: string | undefined): "printing" | "pause
     : state === "printing" || state === "paused"
       ? state
       : null;
-}
-
-/**
- * The print another start would replace. What the printer reports live is newer than the
- * status the server stored, so it decides when both are known.
- */
-export function printInTheWay(printer: Pick<PrinterRead, "status">, live?: PrinterSnapshot) {
-  return activePrintState(live?.print_stats?.state ?? printer.status);
-}
-
-export function printInTheWayReason(state: "printing" | "paused") {
-  return uiText(
-    state === "paused"
-      ? "A print is paused on this printer. Finish or cancel it before starting another."
-      : "This printer is printing. Wait for it to finish before starting another.",
-  );
 }
 
 export function observeHeaters(

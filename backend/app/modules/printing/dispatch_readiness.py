@@ -7,7 +7,12 @@ no way of starting a print can replace the one the printer already has.
 from enum import StrEnum
 from typing import Protocol
 
-from printstash_core.printers import LastRun, ProviderCapabilities, ProviderError
+from printstash_core.printers import (
+    LastRun,
+    ProviderCapabilities,
+    ProviderError,
+    StartRefusal,
+)
 
 from app.modules.printing.printer_provider import (
     StatusClient,
@@ -15,8 +20,8 @@ from app.modules.printing.printer_provider import (
 )
 from app.modules.printing.start_evidence import observe_last_run, run_shown_by
 
-PRINTER_BUSY = "printer_busy"
-PRINTER_NOT_READY = "printer_not_ready"
+_REFUSED_BY_THE_PRINTER = "provider_command_rejected"
+_PRINTER_UNAVAILABLE = ("printer_unavailable", "default_printer_unavailable")
 
 
 class _DispatchableState(StrEnum):
@@ -29,8 +34,13 @@ class _DispatchableState(StrEnum):
 
 
 class _OccupiedState(StrEnum):
+    """A print is under way, or may be: the printer waits for a person or prepares."""
+
     PRINTING = "printing"
     PAUSED = "paused"
+    CANCELLING = "cancelling"
+    ATTENTION = "attention"
+    BUSY = "busy"
 
 
 class ReadinessClient(StatusClient, Protocol):
@@ -40,33 +50,69 @@ class ReadinessClient(StatusClient, Protocol):
 
 
 class StartRefused(ProviderError):
-    """The printer answered, and what it said does not allow a start."""
+    """Nothing was started, because of what the printer said or did not say."""
 
-    def __init__(self, code: str) -> None:
-        super().__init__(code, code=code)
+    def __init__(self, reason: StartRefusal, *, code: str | None = None) -> None:
+        super().__init__(code or reason.value, code=code or reason.value)
+        self.reason = reason
+
+
+class UnreadableAnswer(StartRefused):
+    """The printer answered the question with something no provider expects."""
+
+    def __init__(self) -> None:
+        super().__init__(StartRefusal.NO_ANSWER, code="provider_error")
+
+
+def refusal_in(error: Exception) -> StartRefusal | None:
+    """Why this start was refused, or None for any other failure."""
+    if isinstance(error, StartRefused):
+        return error.reason
+    code = error.code if isinstance(error, ProviderError) else None
+    return StartRefusal(code) if code in StartRefusal else None
+
+
+def reason_to_wait(blocked: str | None, refusal: str | None) -> str | None:
+    """Say what the printer answered instead of only that it is unavailable."""
+    return refusal if refusal and blocked in _PRINTER_UNAVAILABLE else blocked
+
+
+def proves_no_start(code: str) -> bool:
+    """Whether a failed start with this code certainly began no print."""
+    return code == _REFUSED_BY_THE_PRINTER or code in StartRefusal
+
+
+async def _current_run(provider: ReadinessClient) -> LastRun | None:
+    if not provider.capabilities.requires_ready_before_send:
+        return await observe_last_run(provider)
+    snapshot = await query_dispatch_snapshot(provider)
+    if snapshot is None:
+        raise StartRefused(StartRefusal.NOT_READY)
+    return run_shown_by(snapshot)
 
 
 async def require_ready_to_start(provider: ReadinessClient) -> LastRun | None:
     """Ask the printer once, as close to the start command as the caller can.
 
     Returns the run the printer showed, which later tells the new run from it.
-    ``None`` means a printer that did not answer. Providers that do not require
-    readiness still receive that start (``docs/provider-support.md``); for the
-    others a failed question is the caller's transport error.
+    ``None`` means a printer that did not answer and that refuses a start over a
+    print by itself, so it still receives this one. Where PrintStash is the only
+    guard, no answer refuses the start (``docs/provider-support.md``).
     """
-    if not provider.capabilities.requires_ready_before_send:
-        last_run = await observe_last_run(provider)
-        if last_run is None:
+    try:
+        last_run = await _current_run(provider)
+    except ProviderError:
+        raise
+    except Exception as exc:
+        raise UnreadableAnswer() from exc
+    if last_run is None:
+        if provider.capabilities.refuses_start_over_print:
             return None
-    else:
-        snapshot = await query_dispatch_snapshot(provider)
-        if snapshot is None:
-            raise StartRefused(PRINTER_NOT_READY)
-        last_run = run_shown_by(snapshot)
+        raise StartRefused(StartRefusal.NO_ANSWER)
     if last_run.state in _OccupiedState:
-        raise StartRefused(PRINTER_BUSY)
+        raise StartRefused(StartRefusal.BUSY)
     if last_run.state not in _DispatchableState:
-        raise StartRefused(PRINTER_NOT_READY)
+        raise StartRefused(StartRefusal.NOT_READY)
     return last_run
 
 

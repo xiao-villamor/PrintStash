@@ -26,6 +26,7 @@ from printstash_core.printers import (
     MotionAxis,
     ProviderError,
     ProviderRegistry,
+    StartRefusal,
 )
 from printstash_core.printers.contracts import ProjectPrintClient
 from sqlalchemy.orm import lazyload
@@ -85,11 +86,7 @@ from app.modules.printing import (
     production_attempts,
     production_costing,
 )
-from app.modules.printing.dispatch_readiness import (
-    PRINTER_BUSY,
-    PRINTER_NOT_READY,
-    require_ready_to_start,
-)
+from app.modules.printing.dispatch_readiness import require_ready_to_start
 from app.modules.printing.printer_files import (
     confirmed_revision_id,
     list_printer_files,
@@ -1083,7 +1080,7 @@ async def start_printer_file(
     job_id = attempt.job_id
     if not dispatch_leases.acquire(session, printer_id, job_id):
         session.rollback()
-        raise HTTPException(status_code=409, detail=PRINTER_NOT_READY)
+        raise HTTPException(status_code=409, detail=StartRefusal.NOT_READY.value)
     if native_project:
         job.provider_job_id = project_subtask_id(session, printer_id)
     assert current_user.id is not None
@@ -1094,11 +1091,9 @@ async def start_printer_file(
     feeds = feed_assignments.project_feeds(session, job) if native_project else None
     session.commit()
 
-    try:
-        last_run = await dispatch.readiness_answer(require_ready_to_start(provider))
-    except OperationError:
-        dispatch_leases.withdraw(session, attempt, printer_id)
-        raise
+    last_run = await dispatch.answer_before_start(
+        session, attempt, printer_id, require_ready_to_start(provider)
+    )
 
     try:
         requested_at = await asyncio.to_thread(
@@ -1132,8 +1127,8 @@ async def start_printer_file(
         session.commit()
         raise HTTPException(
             status_code=409
-            if code
-            in {PRINTER_BUSY, PRINTER_NOT_READY, dispatch_leases.REVISION_UNAVAILABLE}
+            if code in StartRefusal
+            or code == dispatch_leases.REVISION_UNAVAILABLE
             or code.startswith("feed_")
             else 502,
             detail=code,

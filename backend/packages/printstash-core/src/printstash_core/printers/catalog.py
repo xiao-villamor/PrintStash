@@ -60,6 +60,7 @@ def _capabilities(
     support_level: str = "stable",
     support_notes: tuple[str, ...] = (),
     requires_ready_before_send: bool = False,
+    refuses_start_over_print: bool = False,
     accepted_print_formats: tuple[PrintArtifactFormat, ...] = (),
 ) -> ProviderCapabilities:
     return ProviderCapabilities(
@@ -67,6 +68,7 @@ def _capabilities(
         support_level=support_level,
         support_notes=support_notes,
         requires_ready_before_send=requires_ready_before_send,
+        refuses_start_over_print=refuses_start_over_print,
         accepted_print_formats=frozenset(accepted_print_formats),
     )
 
@@ -132,6 +134,7 @@ PROVIDER_DEFINITIONS: Mapping[ProviderId, ProviderDefinition] = MappingProxyType
                     PrintArtifactFormat.GCODE_TEXT,
                     PrintArtifactFormat.BGCODE_BINARY,
                 ),
+                refuses_start_over_print=True,
             ),
             config_fields=(
                 ConfigField("base_url", ConfigValueKind.URL),
@@ -161,6 +164,7 @@ PROVIDER_DEFINITIONS: Mapping[ProviderId, ProviderDefinition] = MappingProxyType
                     "Print history keeps only the latest run of each file, and counts a "
                     "cancel as a failure.",
                 ),
+                refuses_start_over_print=True,
                 accepted_print_formats=(PrintArtifactFormat.GCODE_TEXT,),
             ),
             config_fields=(
@@ -268,6 +272,7 @@ def catalog_document() -> dict[str, Any]:
             "requiresReadyBeforeSend": (
                 definition.capabilities.requires_ready_before_send
             ),
+            "refusesStartOverPrint": definition.capabilities.refuses_start_over_print,
             "acceptedPrintFormats": [
                 artifact_format.value
                 for artifact_format in PrintArtifactFormat

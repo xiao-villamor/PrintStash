@@ -910,6 +910,27 @@ class TestPrintActions:
         assert getattr(failure.value, "code", None) != "dispatch_outcome_unknown"
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("message", "code"),
+        [
+            pytest.param("SD busy", "printer_busy", id="already-printing"),
+            pytest.param("Unable to open file", None, id="another-refusal"),
+        ],
+    )
+    async def test_names_the_refusal_of_a_printer_already_printing(
+        self, message: str, code: str | None
+    ) -> None:
+        body = {"error": {"code": 400, "message": message, "traceback": ""}}
+        client = _client(lambda _request: httpx.Response(400, json=body))
+        try:
+            with pytest.raises(MoonrakerError) as failure:
+                await client.start_print("cube.gcode")
+        finally:
+            await client.aclose()
+
+        assert getattr(failure.value, "code", None) == code
+
+    @pytest.mark.asyncio
     async def test_sends_a_gcode_script_verbatim(self) -> None:
         seen: list[httpx.URL] = []
 
@@ -1398,6 +1419,23 @@ class TestLastRun:
         monkeypatch.setattr(moonraker, "_LAST_RUN_HISTORY_TIMEOUT", 0.01)
 
         assert await _client(handler).last_run() == LastRun("paused", "cube.gcode")
+
+    @pytest.mark.parametrize("state", ["printing", "paused"])
+    @pytest.mark.asyncio
+    async def test_an_unfinished_print_is_answered_without_its_history(
+        self, state: str
+    ) -> None:
+        asked: list[str] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            asked.append(request.url.path)
+            stats = {"state": state, "filename": "cube.gcode"}
+            return httpx.Response(
+                200, json={"result": {"status": {"print_stats": stats}}}
+            )
+
+        assert await _client(handler).last_run() == LastRun(state, "cube.gcode")
+        assert asked == ["/printer/objects/query"]
 
 
 class TestPrintHistory:

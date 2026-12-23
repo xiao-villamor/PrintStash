@@ -6,6 +6,7 @@ import asyncio
 import json
 import logging
 import math
+import re
 from collections.abc import Awaitable, Callable, Mapping
 from datetime import UTC, datetime
 from pathlib import Path
@@ -32,6 +33,7 @@ from .models import (
     ProviderCapabilities,
     ProviderError,
     ProviderId,
+    StartRefusal,
     TuningControl,
 )
 from .moonraker_runs import (
@@ -75,6 +77,14 @@ class _StartOutcomeUnknown(MoonrakerError):
     def __init__(self) -> None:
         super().__init__(self.code)
 
+
+class _AlreadyPrinting(MoonrakerError):
+    """Klipper refused the start because a file from its SD card is printing."""
+
+    code = StartRefusal.BUSY.value
+
+
+_SD_BUSY = re.compile(r'"message":\s*"SD busy"')
 
 _PRE_SEND_ERRORS = (
     httpx.PoolTimeout,
@@ -125,9 +135,11 @@ _MEASURE_BED_COMMAND = "BED_MESH_CALIBRATE"
 _BED_MEASUREMENT_TIMEOUT = 105.0  # Probe grids commonly outlast an ordinary request.
 _BED_MEASUREMENT_READ_TIMEOUT = 5.0
 _SPOOLMAN_READ_TIMEOUT = 5.0
+_LAST_RUN_TIMEOUT = 4.5
 _LAST_RUN_HISTORY_TIMEOUT = 2.0
 _IDLE_PRINT_STATES = frozenset({"standby", "complete", "cancelled"})
-_LIVE_PRINT_STATES = _IDLE_PRINT_STATES | {"printing", "paused"}
+_UNFINISHED_PRINT_STATES = frozenset({"printing", "paused"})
+_LIVE_PRINT_STATES = _IDLE_PRINT_STATES | _UNFINISHED_PRINT_STATES
 
 # API, dispatch and provider clients are separate objects. Serialize commands
 # for the same Moonraker controller within this process, without retaining
@@ -365,16 +377,26 @@ class MoonrakerClient:
 
         Restarting Klipper empties ``print_stats``, so the status alone can
         lose the previous run while the history keeps it. The state also
-        decides whether a start is allowed, so a slow history never costs it.
+        decides whether a start is allowed, so a slow history never costs it:
+        a print that refuses the start is answered without its history, and
+        otherwise the history gets only what is left of the whole answer.
         """
+        answer_by = asyncio.get_running_loop().time() + _LAST_RUN_TIMEOUT
         status = await self._query_objects({"print_stats": ["state", "filename"]})
         result = status.get("result")
         objects = result.get("status") if isinstance(result, Mapping) else None
         stats = objects.get("print_stats") if isinstance(objects, Mapping) else None
         shown = stats if isinstance(stats, Mapping) else {}
         state, filename = shown.get("state"), shown.get("filename")
+        state = state.lower() if isinstance(state, str) and state else None
+        filename = filename if isinstance(filename, str) and filename else None
+        if state in _UNFINISHED_PRINT_STATES:
+            return LastRun(state=state, filename=filename)
+        now = asyncio.get_running_loop().time()
         try:
-            async with asyncio.timeout(_LAST_RUN_HISTORY_TIMEOUT):
+            async with asyncio.timeout_at(
+                min(now + _LAST_RUN_HISTORY_TIMEOUT, answer_by)
+            ):
                 data = await self._request(
                     "GET",
                     "/server/history/list",
@@ -387,8 +409,8 @@ class MoonrakerClient:
         job = jobs[0] if isinstance(jobs, list) and jobs else None
         job_id = job.get("job_id") if isinstance(job, Mapping) else None
         return LastRun(
-            state=state.lower() if isinstance(state, str) and state else None,
-            filename=filename if isinstance(filename, str) and filename else None,
+            state=state,
+            filename=filename,
             run_id=str(job_id) if job_id not in (None, "") else None,
             started_at=history_start(job) if isinstance(job, Mapping) else None,
             history_empty=isinstance(jobs, list) and not jobs,
@@ -505,6 +527,8 @@ class MoonrakerClient:
             except MoonrakerError as error:
                 if isinstance(error.__cause__, _PRE_SEND_ERRORS):
                     raise
+                if error.status_code == 400 and _SD_BUSY.search(str(error)):
+                    raise _AlreadyPrinting(str(error), status_code=400) from error
                 if error.status_code is not None and error.status_code < 500:
                     raise
                 raise _StartOutcomeUnknown() from error

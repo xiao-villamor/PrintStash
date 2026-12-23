@@ -911,6 +911,7 @@ class TestStartPrinterFile:
         job = db_session.exec(select(PrintJob).where(PrintJob.printer_id == p.id)).one()
         assert job.state == PrintJobState.FAILED
 
+    @pytest.mark.usefixtures("moonraker_that_has_not_printed")
     def test_start_generic_exception_marks_job_failed(
         self, client: TestClient, auth_headers, db_session: Session
     ):
@@ -922,7 +923,7 @@ class TestStartPrinterFile:
             "app.modules.printing.printer_provider.MoonrakerProvider.start",
             new_callable=AsyncMock,
             side_effect=RuntimeError("secret stack"),
-        ):
+        ) as start:
             resp = client.post(
                 f"/api/v1/printers/{p.id}/start",
                 json={"remote_filename": "unmatched.gcode"},
@@ -931,6 +932,9 @@ class TestStartPrinterFile:
         assert resp.status_code == 502
         assert resp.json()["detail"] == "provider_error"
         assert "secret stack" not in resp.text
+        start.assert_awaited_once()
+        job = db_session.exec(select(PrintJob).where(PrintJob.printer_id == p.id)).one()
+        assert job.state == PrintJobState.FAILED
 
     def test_refuses_to_start_when_the_provider_cannot_start_a_print(
         self, client: TestClient, auth_headers, db_session: Session

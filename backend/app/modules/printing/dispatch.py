@@ -11,7 +11,7 @@ import asyncio
 from typing import Awaitable, Callable
 
 from printstash_core.gcode import declared_print_artifact_format
-from printstash_core.printers import LastRun
+from printstash_core.printers import LastRun, StartRefusal
 from sqlmodel import Session
 
 from app.core.errors import ErrorKind, OperationError
@@ -45,9 +45,9 @@ from app.modules.printing import (
     spool_reservations,
 )
 from app.modules.printing.dispatch_readiness import (
-    PRINTER_BUSY,
-    PRINTER_NOT_READY,
     StartRefused,
+    UnreadableAnswer,
+    proves_no_start,
     require_ready_to_send,
 )
 from app.modules.printing.printer_files import build_traceable_remote_filename
@@ -71,14 +71,29 @@ from app.schemas.printers import (
 logger = get_logger(__name__)
 
 
-async def readiness_answer(question: Awaitable[LastRun | None]) -> LastRun | None:
-    """Report a printer that cannot take the print in the direct routes' terms."""
+async def answer_before_start(
+    session: Session,
+    attempt: dispatch_leases.DispatchAttempt,
+    printer_id: int,
+    question: Awaitable[LastRun | None],
+) -> LastRun | None:
+    """Settle a direct send or start whose printer cannot take the print.
+
+    A refusal or a transport error leaves no trace of the attempt. An answer
+    that cannot be read is a failure worth keeping, so its job stays as failed.
+    """
     try:
         return await question
-    except StartRefused as exc:
-        raise OperationError(exc.code, kind=ErrorKind.CONFLICT) from exc
-    except ProviderError as exc:
+    except UnreadableAnswer as exc:
+        dispatch_leases.fail(session, attempt, exc.code)
+        session.commit()
         raise OperationError(exc.code, kind=ErrorKind.UPSTREAM) from exc
+    except ProviderError as exc:
+        dispatch_leases.withdraw(session, attempt, printer_id)
+        kind = (
+            ErrorKind.CONFLICT if isinstance(exc, StartRefused) else ErrorKind.UPSTREAM
+        )
+        raise OperationError(exc.code, kind=kind) from exc
 
 
 def require_live_gcode(session: Session, file_id: int) -> File:
@@ -266,7 +281,7 @@ async def send_to_printer(
     job_id = attempt.job_id
     if not dispatch_leases.acquire(session, printer_id, job_id):
         session.rollback()
-        raise OperationError(PRINTER_NOT_READY, kind=ErrorKind.CONFLICT)
+        raise OperationError(StartRefusal.NOT_READY.value, kind=ErrorKind.CONFLICT)
     if native_project and payload.start_print:
         job.provider_job_id = project_subtask_id(session, printer_id)
     print_spools.stage_plan(session, job, plan, selection_target=selection)
@@ -291,13 +306,12 @@ async def send_to_printer(
             raise
     printer_version = p.edit_version
     session.commit()
-    try:
-        last_run = await readiness_answer(
-            require_ready_to_send(provider, starting=payload.start_print)
-        )
-    except OperationError:
-        dispatch_leases.withdraw(session, attempt, printer_id)
-        raise
+    last_run = await answer_before_start(
+        session,
+        attempt,
+        printer_id,
+        require_ready_to_send(provider, starting=payload.start_print),
+    )
     session.refresh(job)
     subtask_id = job.provider_job_id
     feeds = (
@@ -346,8 +360,7 @@ async def send_to_printer(
             attempt,
             code,
             definitely_not_started=(
-                code == "provider_command_rejected"
-                or code in FeedHoldReason._value2member_map_
+                proves_no_start(code) or code in FeedHoldReason._value2member_map_
             ),
         )
         session.commit()
@@ -355,8 +368,7 @@ async def send_to_printer(
             "invalid_binary_gcode": ErrorKind.INVALID,
             "print_artifact_extension_mismatch": ErrorKind.INVALID,
             "artifact_format_not_supported": ErrorKind.CONFLICT,
-            PRINTER_BUSY: ErrorKind.CONFLICT,
-            PRINTER_NOT_READY: ErrorKind.CONFLICT,
+            **dict.fromkeys(StartRefusal, ErrorKind.CONFLICT),
             dispatch_leases.INTERRUPTED_BEFORE_START: ErrorKind.CONFLICT,
             dispatch_leases.REVISION_UNAVAILABLE: ErrorKind.CONFLICT,
             materials.CONFIRMATION_REQUIRED: ErrorKind.CONFLICT,
