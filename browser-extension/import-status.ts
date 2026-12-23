@@ -45,6 +45,8 @@ interface CaptureProgress {
   resulting_multipart_model_id?: number | null;
   collection_name: string | null;
   completion: "complete" | "partial" | null;
+  imported_files?: number;
+  imported_models?: number;
 }
 
 export interface CaptureAccount {

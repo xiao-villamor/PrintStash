@@ -217,6 +217,7 @@ def capture_status(
             if row.target_collection_id is not None
             else None
         )
+        added = views.imported_counts(session, [item_id])[item_id]
         return CaptureStatusRead(
             id=item_id,
             state=row.state,
@@ -226,6 +227,8 @@ def capture_status(
             resulting_multipart_model_id=row.resulting_multipart_model_id,
             collection_name=collection.name if collection is not None else None,
             completion=row.completion,
+            imported_files=added.files,
+            imported_models=added.models,
         )
 
 

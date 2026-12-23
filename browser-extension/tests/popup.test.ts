@@ -72,14 +72,51 @@ function printablesTab(
   });
 }
 
+function releaseDocumentListeners(): AbortController {
+  const closed = new AbortController();
+  const listen = document.addEventListener.bind(document);
+  vi.spyOn(document, "addEventListener").mockImplementation(
+    (type: string, listener: EventListenerOrEventListenerObject, options) =>
+      listen(type, listener, {
+        ...(typeof options === "object" ? options : { capture: options }),
+        signal: closed.signal,
+      }),
+  );
+  return closed;
+}
+
+let pagePicture: { picture?: string; describes?: string } | null = null;
+
+function answerPagePicture() {
+  let provider: typeof fakeBrowser.scripting.executeScript = vi.fn();
+  Object.defineProperty(fakeBrowser.scripting, "executeScript", {
+    configurable: true,
+    get: () =>
+      new Proxy(provider, {
+        apply: (target, self, args: Parameters<typeof provider>) => {
+          const [call] = args as unknown as [{ func?: unknown; args?: unknown }];
+          return !call.args && String(call.func).includes("og:image")
+            ? Promise.resolve([{ frameId: 0, documentId: "page", result: pagePicture }])
+            : Reflect.apply(target, self, args);
+        },
+      }),
+    set: (next: typeof provider) => (provider = next),
+  });
+}
+
 describe("popup browser adapters", () => {
+  let popupClosed: AbortController;
   afterEach(() => {
+    popupClosed.abort();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
   });
 
   beforeEach(() => {
     vi.resetModules();
+    popupClosed = releaseDocumentListeners();
+    pagePicture = null;
+    answerPagePicture();
     UploadRequest.instances = [];
     vi.stubGlobal(
       "URL",
@@ -646,7 +683,8 @@ describe("popup browser adapters", () => {
     button("#tab-history").click();
     await vi.waitFor(() => expect(element("#history-list").hidden).toBe(false));
 
-    expect(element("#history-list").textContent).toContain("#47Needs review");
+    expect(element("#history-list").textContent).toContain("Needs review");
+    expect(element("#history-list").textContent).not.toContain("#47");
     button("#history-list button").click();
     expect(fakeBrowser.tabs.create).toHaveBeenCalledWith({
       url: "https://prints.example.com/inbox/47",
@@ -700,6 +738,17 @@ describe("popup browser adapters", () => {
       await vi.waitFor(() =>
         expect(element("#history-list").textContent).toContain("Calibration cubeImported"),
       );
+    });
+
+    it("keeps the rows on screen while it reads them again", async () => {
+      await openHistory(() => response({ state: "completed", completion: "complete" }));
+      await vi.waitFor(() => expect(element("#history-list").hidden).toBe(false));
+      button("#tab-capture").click();
+
+      button("#tab-history").click();
+
+      expect(element("#history-list").hidden).toBe(false);
+      expect(element("#history-message").hidden).toBe(true);
     });
 
     it("refreshes visible History after a review in PrintStash", async () => {
@@ -934,7 +983,10 @@ describe("popup browser adapters", () => {
     await vi.waitFor(() => expect(button("#open-inbox").textContent).toBe("Open in PrintStash"));
 
     expect(writes).toEqual([expect.objectContaining({ url, on_ready: "import" })]);
-    expect(element("#status-title-text").textContent).toBe("Imported to Brackets");
+    expect(element("#status-title-text").textContent).toBe("Imported");
+    expect(element("#receipt-outcome").textContent).toBe("Imported");
+    expect(element("#receipt-collection").textContent).toBe("Brackets");
+    expect(element("#receipt-contents-row").hidden).toBe(true);
     expect(button("#open-inbox").dataset.url).toBe("https://prints.example.com/models/37");
   });
 
@@ -1002,6 +1054,85 @@ describe("popup browser adapters", () => {
     expect(button("#import-again").hidden).toBe(false);
   });
 
+  describe("before the files are known", () => {
+    const page = "https://www.printables.com/model/3161-3d-benchy";
+
+    async function openModel(history: Promise<Response>, picture: typeof pagePicture = null) {
+      await fakeBrowser.storage.local.set(pairedDevice);
+      fakeBrowser.tabs.query = vi
+        .fn()
+        .mockResolvedValue([{ id: 42, title: "3D Benchy", url: page }]);
+      pagePicture = picture;
+      vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
+        const path = new URL(String(input)).pathname;
+        if (path.endsWith("/health"))
+          return response({ status: "ok", name: "PrintStash", capture_import_intent: true });
+        if (path.endsWith("/capture-capabilities")) return response({ owner_user_id: 9 });
+        return history;
+      });
+      await import("../popup.ts");
+      await vi.waitFor(() => expect(element("#connection-title").textContent).toBe("Connected"));
+    }
+
+    it("waits for the server's answer instead of showing a form it may take back", async () => {
+      const history = deferred<Response>();
+      await openModel(history.promise);
+      expect(element("#page").textContent).toBe("3D Benchy");
+      expect(element("#capture-loading").hidden).toBe(false);
+      expect(element("#import-panel").hidden).toBe(true);
+      expect(button("#capture").hidden).toBe(true);
+
+      history.resolve(response([]));
+
+      await vi.waitFor(() => expect(element("#import-panel").hidden).toBe(false));
+      expect(element("#capture-loading").hidden).toBe(true);
+      expect(button("#capture").disabled).toBe(false);
+    });
+
+    it("holds the places the review will fill", async () => {
+      await openModel(Promise.resolve(response([])));
+      await vi.waitFor(() => expect(element("#import-panel").hidden).toBe(false));
+
+      expect(element("#file-count").textContent).toBe("Not read yet");
+      expect(element("#image-count").textContent).toBe("Not read yet");
+      expect(button("#change-files").disabled).toBe(true);
+      expect(button("#change-images").disabled).toBe(true);
+    });
+
+    it("shows the picture the page publishes", async () => {
+      await openModel(Promise.resolve(response([])), {
+        picture: "https://media.printables.com/benchy.png",
+        describes: page,
+      });
+
+      await vi.waitFor(() =>
+        expect(requiredElement("#page-thumb", HTMLImageElement).src).toBe(
+          "https://media.printables.com/benchy.png",
+        ),
+      );
+    });
+
+    it("ignores the picture of the model the tab showed before", async () => {
+      await openModel(Promise.resolve(response([])), {
+        picture: "https://media.printables.com/other.png",
+        describes: "https://www.printables.com/model/999-other",
+      });
+      await vi.waitFor(() => expect(element("#import-panel").hidden).toBe(false));
+
+      expect(element("#page-thumb").hasAttribute("src")).toBe(false);
+    });
+
+    it.each(["http://media.printables.com/benchy.png", "javascript:alert(1)", "benchy.png"])(
+      "ignores %s as a picture",
+      async (picture) => {
+        await openModel(Promise.resolve(response([])), { picture });
+        await vi.waitFor(() => expect(element("#import-panel").hidden).toBe(false));
+
+        expect(element("#page-thumb").hasAttribute("src")).toBe(false);
+      },
+    );
+  });
+
   async function openExisting(item: Record<string, unknown>) {
     await fakeBrowser.storage.local.set(pairedDevice);
     vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
@@ -1015,6 +1146,45 @@ describe("popup browser adapters", () => {
     await import("../popup.ts");
     await vi.waitFor(() => expect(button("#open-inbox").hidden).toBe(false));
   }
+
+  it.each([
+    {
+      made: { imported_models: 10, resulting_multipart_model_id: 4 },
+      contents: "10 models, grouped",
+    },
+    { made: { imported_models: 1, resulting_model_id: 37 }, contents: "1 model" },
+  ])("says where an earlier import went ($contents)", async ({ made, contents }) => {
+    await openExisting({
+      state: "completed",
+      completion: "complete",
+      collection_name: "Frog Box",
+      updated_at: "2026-12-23T12:00:00",
+      ...made,
+    });
+
+    expect(element("#receipt").hidden).toBe(false);
+    expect(element("#receipt-outcome").textContent).toBe("Already in PrintStash");
+    expect(element("#receipt-date").textContent).toContain("2026");
+    expect(element("#receipt-collection").textContent).toBe("Frog Box");
+    expect(element("#receipt-contents").textContent).toBe(contents);
+  });
+
+  it("leaves out what an older server does not report", async () => {
+    await openExisting({ state: "completed", completion: "complete", resulting_model_id: 37 });
+
+    expect(element("#receipt-outcome").textContent).toBe("Already in PrintStash");
+    expect(element("#receipt-date").textContent).toBe("");
+    expect(element("#receipt-collection-row").hidden).toBe(true);
+    expect(element("#receipt-contents-row").hidden).toBe(true);
+  });
+
+  it("clears the receipt when importing again", async () => {
+    await openExisting({ state: "completed", completion: "complete", resulting_model_id: 37 });
+
+    button("#import-again").click();
+
+    await vi.waitFor(() => expect(element("#receipt").hidden).toBe(true));
+  });
 
   it.each([
     ["review", "Review in PrintStash"],
@@ -1728,7 +1898,7 @@ describe("popup browser adapters", () => {
           .filter((label) => !label.closest("[hidden], .visually-hidden"))
           .map((label) => label.textContent?.trim()),
       ),
-    ).toEqual([["Collection"], ["Tags"], [], ["Add cover image"]]);
+    ).toEqual([[], ["Collection"], ["Tags"], ["Add cover image"]]);
   });
 
   describe.each([
@@ -1928,7 +2098,7 @@ describe("popup browser adapters", () => {
       await vi.waitFor(() => expect(element("#status").dataset.kind).toBe("success"));
 
       expect(
-        document.querySelector('#status-title:not([hidden]) > svg[aria-hidden="true"] path'),
+        document.querySelector('#receipt:not([hidden]) [aria-hidden="true"] > svg path'),
       ).toBeInstanceOf(SVGElement);
     });
 
@@ -4761,6 +4931,13 @@ describe("popup browser adapters", () => {
   });
 
   describe("preserving the Printables review", () => {
+    const running: Record<string, unknown>[] = [];
+    let whileReading: (() => void) | undefined;
+    afterEach(() => {
+      running.splice(0);
+      whileReading = undefined;
+    });
+
     async function reviewedModel(
       fileIds = ["19"],
       imageCount = 3,
@@ -4791,6 +4968,7 @@ describe("popup browser adapters", () => {
             return response({
               data: { getDownloadLink: links ? links(variables) : { ok: false, output: null } },
             });
+          whileReading?.();
           return response({
             data: {
               print: {
@@ -4810,7 +4988,13 @@ describe("popup browser adapters", () => {
           return response({ item: { id: 90, state: "completed" }, slots: [], recoverable: false });
         }
         if (path.endsWith("/capture-status"))
-          return response({ state: "completed", completion: "complete", resulting_model_id: 91 });
+          return response(
+            running.shift() ?? {
+              state: "completed",
+              completion: "complete",
+              resulting_model_id: 91,
+            },
+          );
         throw new Error("Unplanned transfer");
       });
       await import("../popup.ts");
@@ -4884,6 +5068,97 @@ describe("popup browser adapters", () => {
       expect(Object.values(await fakeBrowser.storage.local.get(null))).toContainEqual(
         expect.objectContaining({ grouped: false }),
       );
+    });
+
+    const secondPress = (selector: string) =>
+      button(selector).dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 2 }));
+
+    it.each([
+      { press: "double click", detail: 2 },
+      { press: "slow double click", detail: 1 },
+    ])("keeps importing after a $press on Import", async ({ detail }) => {
+      const sessions = await reviewedModel(["19"], 3, noHistory, {}, grantLinks);
+      button("#capture").click();
+      expect(button("#cancel-import").hidden).toBe(false);
+
+      button("#cancel-import").dispatchEvent(new MouseEvent("click", { bubbles: true, detail }));
+
+      await vi.waitFor(() => expect(button("#open-inbox").hidden).toBe(false));
+      expect(sessions).toHaveLength(1);
+      expect(element("#status").textContent).not.toContain("cancelled");
+    });
+
+    it.each([
+      { who: "someone naming a tag", typing: true, moves: 0 },
+      { who: "someone waiting", typing: false, moves: 1 },
+    ])("moves the focus to Import $moves times for $who", async ({ typing, moves }) => {
+      const focus = vi.spyOn(button("#capture"), "focus");
+      const tags = requiredElement("#capture-tags", HTMLInputElement);
+      let editable = false;
+      whileReading = () => {
+        editable = !tags.matches(":disabled");
+        if (typing) tags.focus();
+      };
+
+      await reviewedModel(["19"]);
+
+      expect(editable).toBe(true);
+      expect(focus).toHaveBeenCalledTimes(moves);
+    });
+
+    it("counts the files PrintStash has added while it imports", async () => {
+      running.push({ state: "importing", imported_files: 1 });
+      await reviewedModel(["19", "20"], 3, noHistory, {}, grantLinks);
+
+      button("#capture").click();
+
+      await vi.waitFor(() =>
+        expect(element("#transfer-bytes").textContent).toBe("1 of 2 files added"),
+      );
+      expect(element("#transfer-bar").getAttribute("aria-valuenow")).toBe("50");
+      await vi.waitFor(() => expect(button("#open-inbox").hidden).toBe(false));
+      expect(element("#transfer-progress").hidden).toBe(true);
+    });
+
+    it("shows no count when the server does not report one", async () => {
+      running.push({ state: "importing" });
+      await reviewedModel(["19", "20"], 3, noHistory, {}, grantLinks);
+
+      button("#capture").click();
+
+      await vi.waitFor(() => expect(running).toEqual([]));
+      expect(element("#transfer-progress").hidden).toBe(true);
+    });
+
+    it("does not start an import from a double click on Done", async () => {
+      const sessions = await reviewedModel(["19"], 3, noHistory, {}, grantLinks);
+      button("#change-files").click();
+      button("#page-done").click();
+
+      secondPress("#capture");
+      await settle();
+
+      expect(element("#import-panel").dataset.importing).toBeUndefined();
+      expect(sessions).toEqual([]);
+    });
+
+    it("returns to the summary with Escape before leaving the panel", async () => {
+      await reviewedModel(["19", "20"]);
+      button("#change-files").click();
+      const escape = () => {
+        const event = new KeyboardEvent("keydown", {
+          key: "Escape",
+          bubbles: true,
+          cancelable: true,
+        });
+        document.body.dispatchEvent(event);
+        return event.defaultPrevented;
+      };
+
+      expect(escape()).toBe(true);
+      expect(element("#import-panel").dataset.page).toBeUndefined();
+      expect(document.activeElement).toBe(button("#change-files"));
+      expect(escape()).toBe(false);
     });
 
     it("does not offer grouping for a single file", async () => {
@@ -5159,7 +5434,7 @@ describe("popup browser adapters", () => {
     it("replaces the gallery on a fresh automatic check", async () => {
       await blockedReview();
       button("#capture").click();
-      await vi.waitFor(() => expect(element("#file-summary").hidden).toBe(false));
+      await vi.waitFor(() => expect(element("#file-count").textContent).toBe("1 of 1"));
       expect(document.querySelectorAll(".gallery-grid")).toHaveLength(1);
       expect(element("#image-count").textContent).toBe("3 of 3");
     });

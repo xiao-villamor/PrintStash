@@ -283,6 +283,8 @@ class CaptureSourceStatusRead(BaseModel):
     updated_at: datetime
     resulting_model_id: int | None = None
     resulting_multipart_model_id: int | None = None
+    collection_name: str | None
+    imported_models: int
 
 
 class CaptureStatusRead(BaseModel):
@@ -294,6 +296,8 @@ class CaptureStatusRead(BaseModel):
     resulting_multipart_model_id: int | None
     collection_name: str | None
     completion: InboxItemCompletion | None
+    imported_files: int
+    imported_models: int
 
 
 class CaptureCapabilitiesRead(BaseModel):

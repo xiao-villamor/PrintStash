@@ -6070,6 +6070,17 @@
       },
       "CaptureSourceStatusRead": {
         "properties": {
+          "collection_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Collection Name"
+          },
           "completion": {
             "anyOf": [
               {
@@ -6082,6 +6093,10 @@
           },
           "id": {
             "title": "Id",
+            "type": "integer"
+          },
+          "imported_models": {
+            "title": "Imported Models",
             "type": "integer"
           },
           "resulting_model_id": {
@@ -6119,7 +6134,9 @@
           "id",
           "state",
           "completion",
-          "updated_at"
+          "updated_at",
+          "collection_name",
+          "imported_models"
         ],
         "title": "CaptureSourceStatusRead",
         "type": "object"
@@ -6160,6 +6177,14 @@
           },
           "id": {
             "title": "Id",
+            "type": "integer"
+          },
+          "imported_files": {
+            "title": "Imported Files",
+            "type": "integer"
+          },
+          "imported_models": {
+            "title": "Imported Models",
             "type": "integer"
           },
           "resulting_model_id": {
@@ -6206,7 +6231,9 @@
           "resulting_model_id",
           "resulting_multipart_model_id",
           "collection_name",
-          "completion"
+          "completion",
+          "imported_files",
+          "imported_models"
         ],
         "title": "CaptureStatusRead",
         "type": "object"

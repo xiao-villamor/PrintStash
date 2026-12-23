@@ -500,6 +500,34 @@ class TestChoosingTheGrouping:
         assert refused.status_code == 422
 
 
+class TestReportingProgress:
+    def test_counts_the_files_already_added_while_the_import_runs(
+        self, library: Library, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        item_id = library.start({"base.stl": BASE, "lid.stl": LID, "broken.zip": b""})[
+            "id"
+        ]
+        library.upload(
+            item_id, {"base.stl": BASE, "lid.stl": LID, "broken.zip": b"not a ZIP"}
+        )
+        seen: list[dict[str, Any]] = []
+
+        def read_status(_flow: object) -> None:
+            seen.append(
+                library.client.get(
+                    f"/api/v1/inbox/{item_id}/capture-status", headers=library.headers
+                ).json()
+            )
+
+        monkeypatch.setattr(grouping, "group_imported", read_status)
+
+        library.accept(item_id)
+
+        assert [(row["state"], row["imported_files"]) for row in seen] == [
+            ("importing", 2)
+        ]
+
+
 class TestReportingTheSet:
     def test_the_importer_learns_which_set_to_open(self, library: Library) -> None:
         item = library.capture({"base.stl": BASE, "lid.stl": LID}, grouping="multipart")
@@ -516,6 +544,25 @@ class TestReportingTheSet:
 
         assert status["resulting_multipart_model_id"] == made
         assert [row["resulting_multipart_model_id"] for row in history] == [made]
+
+    def test_the_receipt_says_where_the_models_went(self, library: Library) -> None:
+        files = {"base.stl": BASE, "lid.stl": LID}
+        item = library.start(files, on_ready="import")
+        library.upload(item["id"], files)
+        library.drain()
+        expected = {"collection_name": "Hinged Box", "imported_models": 2}
+
+        status = library.client.get(
+            f"/api/v1/inbox/{item['id']}/capture-status", headers=library.headers
+        ).json()
+        [previous] = library.client.get(
+            "/api/v1/inbox/capture-source-status",
+            headers=library.headers,
+            params={"source_url": CANONICAL_URL},
+        ).json()
+
+        assert {key: status[key] for key in expected} == expected
+        assert {key: previous[key] for key in expected} == expected
 
     def test_upload_recovery_does_not_disclose_the_set(self, library: Library) -> None:
         item = library.capture({"base.stl": BASE, "lid.stl": LID}, grouping="multipart")

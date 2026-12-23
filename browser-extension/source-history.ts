@@ -62,6 +62,9 @@ export interface PreviousCapture {
   id: number;
   resulting_model_id?: number;
   resulting_multipart_model_id?: number;
+  collection_name?: string;
+  imported_models?: number;
+  updated_at?: string;
   state: CaptureState;
   completion: "complete" | "partial" | null;
 }
@@ -107,6 +110,15 @@ export async function previousCaptures(
         : {}),
       ...("resulting_multipart_model_id" in item && isLibraryId(item.resulting_multipart_model_id)
         ? { resulting_multipart_model_id: item.resulting_multipart_model_id }
+        : {}),
+      ...("collection_name" in item && typeof item.collection_name === "string"
+        ? { collection_name: item.collection_name }
+        : {}),
+      ...("imported_models" in item && isLibraryId(item.imported_models)
+        ? { imported_models: item.imported_models }
+        : {}),
+      ...("updated_at" in item && typeof item.updated_at === "string"
+        ? { updated_at: item.updated_at }
         : {}),
       state: item.state as CaptureState,
       completion: item.completion as PreviousCapture["completion"],

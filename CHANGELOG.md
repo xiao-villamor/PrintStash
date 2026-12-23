@@ -20,9 +20,10 @@
 - The browser extension previews local covers and keeps file and photo choices when the file picker needs its own window.
 - The browser extension can import free MyMiniFactory parts offered to guests and convert AVIF gallery photos to PNG before upload.
 - Browser extension: **Group into one multipart model** turns the files you select on a page into one multipart model, with a part for each file and the print profiles of a design as options of one part. It starts checked and remembers your choice. Clear it to import separate models as before. The review page in PrintStash has the same option, and the API accepts it as `grouping` on a capture. See [Several files from one page](docs/vault-maintenance-and-capture.md#several-files-from-one-page).
+- Browser extension: an import now reads as one screen from the first byte to the end. It keeps the model's picture and name in view, counts the files as PrintStash adds them, and finishes by saying which collection they went to and how many models there are.
 - Browser extension: the review step is a one-screen summary with the cover, and **Files** and **Images** open their own pages. Each image has its own **Set cover** button.
 - Browser extension: the page panel has the same **Capture**, **History** and **Settings** tabs as the toolbar popup.
-- Browser extension: the page button lifts on hover and turns into a close button, pages slide, and a placeholder holds the view while it loads.
+- Browser extension: the page button lifts on hover and turns into a close button. The panel starts loading when the pointer reaches the button, so it opens with its content.
 - Browser extension: a **Theme** setting chooses System, Light or Dark for the popup and the page panel.
 - Browser extension: the popup has a visible edge and rounder corners, and capture history is one list with a status under each title.
 - Browser extension: the popup and the page panel keep one size on every tab.
@@ -55,6 +56,8 @@
 
 ### Fixed
 
+- Browser extension: double-clicking **Import** no longer cancels the import. **Cancel import** takes that button's place, and the second click used to land on it.
+- Browser extension: opening the panel no longer flashes the connection form or a form that disappears once PrintStash says it already has the model. Reviewing the files no longer moves the fields below them, and **Escape** on the files or images page returns to the summary instead of closing the panel.
 - **Similar Models.** Opening the matches of a Model no longer fails after an update while an analysis started by the previous version is still pending.
 - **Elegoo Centauri Carbon and Carbon 2.** A lost start reply now keeps the printer reserved even after it becomes idle. Check the printer and resolve the outcome before retrying. This prevents a second start after a lost acknowledgement.
 - **OctoPrint and PrusaLink.** If the printer may have received a start command but its reply is lost, redirected or unreadable, PrintStash now keeps the printer reserved. Check the printer before resolving the outcome in the queue. Retrying an earlier transport failure could start the same print again.

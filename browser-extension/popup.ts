@@ -224,7 +224,6 @@ const statusTitleText = requiredElement("#status-title-text", HTMLElement);
 const statusMessage = requiredElement("#status-message", HTMLElement);
 const statusDetails = requiredElement("#status-details", HTMLElement);
 const statusCode = requiredElement("#status-code", HTMLElement);
-const captureActionBar = requiredElement("#capture-action-bar", HTMLElement);
 const transferPanel = requiredElement("#transfer-progress", HTMLElement);
 const transferBar = requiredElement("#transfer-bar", HTMLElement);
 const transferBytes = requiredElement("#transfer-bytes", HTMLElement);
@@ -290,6 +289,15 @@ const selectionMessage = requiredElement("#selection-message", HTMLElement);
 const candidatePanel = requiredElement("#candidate-panel", HTMLFieldSetElement);
 const candidateLegend = requiredElement("#candidate-panel legend", HTMLElement);
 const manualFilePanel = requiredElement("#manual-file-panel", HTMLFieldSetElement);
+const receipt = requiredElement("#receipt", HTMLElement);
+const receiptOutcome = requiredElement("#receipt-outcome", HTMLElement);
+const receiptDate = requiredElement("#receipt-date", HTMLElement);
+const receiptCollectionRow = requiredElement("#receipt-collection-row", HTMLElement);
+const receiptCollection = requiredElement("#receipt-collection", HTMLElement);
+const receiptContentsRow = requiredElement("#receipt-contents-row", HTMLElement);
+const receiptContents = requiredElement("#receipt-contents", HTMLElement);
+const captureContent = requiredElement("#capture-content", HTMLElement);
+const captureLoadingModel = requiredElement(".capture-loading-model", HTMLElement);
 const captureLoadingNote = requiredElement("#capture-loading-note", HTMLElement);
 const offlinePanel = requiredElement("#offline", HTMLElement);
 const offlineTitle = requiredElement("#offline-title", HTMLElement);
@@ -362,6 +370,7 @@ let activeTab: PopupTab = "capture";
 let tabTouched = false;
 let tabBeforeEdit: PopupTab = "capture";
 let historyRequest = 0;
+let historyOwner: string | null = null;
 let historyTimer: ReturnType<typeof setTimeout> | undefined;
 let launcher = defaultLauncherPreferences();
 let permittedSite: string | null = null;
@@ -391,7 +400,11 @@ let groupingSupported = false;
 let importIntentSupported = false;
 let importAgain = false;
 let resumingImport = false;
+let keyboardInUse = false;
+document.addEventListener("keydown", () => (keyboardInUse = true), true);
+document.addEventListener("click", (event) => (keyboardInUse = event.detail === 0), true);
 let checkingImportContext = false;
+let openingCheck = false;
 let importContext: AbortController | null = null;
 let importBusy = false;
 /** Files are on their way, as opposed to still being looked up. */
@@ -490,6 +503,7 @@ function showStatus(
     diagnosticCode,
     providerCode,
   });
+  const entering = statusLabel.hidden === true;
   statusLabel.hidden = false;
   statusTitleText.textContent = presentation.title ?? "";
   statusTitle.hidden = kind !== "success";
@@ -499,6 +513,7 @@ function showStatus(
   statusCode.textContent = presentation.technicalCode ?? "";
   if (kind) statusLabel.dataset.kind = kind;
   else delete statusLabel.dataset.kind;
+  if (entering) revealContent(statusLabel);
 }
 
 /**
@@ -522,6 +537,18 @@ function showTransfer(update: TransferUpdate | null) {
       : `${phase === "download" ? "Downloading" : "Sending"} ${progressLabel(loaded, total)}${
           phase === "upload" && total !== null && loaded === total ? " · awaiting confirmation" : ""
         }`;
+}
+
+function showLibraryProgress(added: number | undefined, total: number) {
+  if (added === undefined || total < 2) return;
+  const done = Math.min(added, total);
+  transferPanel.hidden = false;
+  transferBar.style.setProperty("--transfer-fraction", String(done / total));
+  transferBar.setAttribute("aria-valuenow", String(Math.round((done / total) * 100)));
+  transferBytes.textContent =
+    done === total
+      ? `${done} of ${total} files added · finishing`
+      : `${done} of ${total} files added`;
 }
 
 function showDiagnosticStatus(error: unknown, fallbackMessage?: string) {
@@ -560,6 +587,7 @@ function retireCapture() {
   captureOperations.retire();
   importContext?.abort();
   checkingImportContext = false;
+  openingCheck = false;
   importAccount = null;
   groupingSupported = false;
   importAgain = false;
@@ -595,6 +623,7 @@ function clearInboxAction() {
   inboxButton.hidden = true;
   importAgainButton.hidden = true;
   delete inboxButton.dataset.url;
+  renderReceipt(null);
 }
 
 function clearGallery() {
@@ -627,20 +656,56 @@ function clearManualFileSelection() {
   captureButton.textContent = "Send to PrintStash";
 }
 
+type ReceiptDetails = {
+  date?: string;
+  collection?: string | null;
+  models?: number;
+  grouped?: boolean;
+};
+
+function renderReceipt(outcome: string | null, details: ReceiptDetails = {}) {
+  receipt.hidden = outcome === null;
+  receipt.toggleAttribute("data-entering", outcome !== null);
+  const { date, collection: name, models, grouped } = details;
+  receiptOutcome.textContent = outcome ?? "";
+  receiptDate.textContent = date ?? "";
+  receiptCollectionRow.hidden = !name;
+  receiptCollection.textContent = name ?? "";
+  receiptCollection.title = name ?? "";
+  receiptContentsRow.hidden = !models;
+  receiptContents.textContent = models
+    ? `${models} model${models === 1 ? "" : "s"}${grouped ? ", grouped" : ""}`
+    : "";
+}
+
+receipt.addEventListener("animationend", () => receipt.removeAttribute("data-entering"));
+
+function receiptDay(timestamp: string | undefined): string | undefined {
+  if (!timestamp) return undefined;
+  const day = new Date(/(?:Z|[+-]\d\d:\d\d)$/.test(timestamp) ? timestamp : `${timestamp}Z`);
+  return Number.isNaN(day.getTime())
+    ? undefined
+    : day.toLocaleDateString(undefined, { dateStyle: "medium" });
+}
+
 function showCaptureOutcome(
   message: string,
   url: string,
   action: string,
   kind: StatusKind = "success",
+  details: ReceiptDetails = {},
 ) {
   inboxButton.textContent = action;
   inboxButton.dataset.url = url;
   inboxButton.hidden = false;
   showStatus(message, kind);
   if (kind === "success") statusTitleText.textContent = message;
+  if (activeSource && sourceLabel.textContent === `${activeSource} · Supported`)
+    sourceLabel.textContent = activeSource;
+  renderReceipt(kind === "success" ? message : null, details);
   renderImportAvailability();
-  revealContent(captureActionBar);
-  inboxButton.focus();
+  revealContent(captureView);
+  if (keyboardInUse) inboxButton.focus();
 }
 
 function refreshOpenCapture(mode: "refresh" | "return") {
@@ -666,7 +731,7 @@ const announceCapture = sourceUpdates(
 // the receipt when the source tab returns, leaving an unsent selection alone.
 document.addEventListener("visibilitychange", () => {
   if (document.hidden || !captureView.isConnected) return;
-  if (activeTab === "history") void refreshCaptureHistory(true);
+  if (activeTab === "history") void refreshCaptureHistory();
   if (
     !checkingImportContext &&
     importAgainButton.hidden &&
@@ -680,6 +745,7 @@ async function confirmCapture(
   url: string,
   capture: CaptureOperation<Config>,
   onReady: ImportIntent | undefined,
+  expectedFiles = 0,
 ) {
   // The bytes have arrived; a full bar would read as finished while PrintStash imports.
   showTransfer(null);
@@ -699,6 +765,7 @@ async function confirmCapture(
     confirmingUrl = url;
     showStatus("Importing into PrintStash…");
     renderImportAvailability();
+    revealContent(captureContent);
     const deadline = Date.now() + 90_000;
     while (Date.now() < deadline) {
       let item;
@@ -716,9 +783,16 @@ async function confirmCapture(
       if (item.state === "completed" && item.completion !== "partial") {
         announceCapture();
         showCaptureOutcome(
-          item.collection_name ? `Imported to ${item.collection_name}` : "Imported",
+          "Imported",
           captureHistoryUrl(capture.config.vault, { ...item, id: itemId }),
           "Open in PrintStash",
+          "success",
+          {
+            date: "Just now",
+            collection: item.collection_name,
+            models: item.imported_models,
+            grouped: Boolean(item.resulting_multipart_model_id),
+          },
         );
         return;
       }
@@ -736,6 +810,7 @@ async function confirmCapture(
         showCaptureOutcome(reason, url, "Review in PrintStash", "error");
         return;
       }
+      showLibraryProgress(item.imported_files, expectedFiles);
       await capture.run(() => new Promise((resolve) => setTimeout(resolve, 650)));
     }
     showCaptureOutcome(
@@ -758,6 +833,7 @@ async function primeImportContext(
   importContext?.abort();
   importContext = controller;
   checkingImportContext = true;
+  openingCheck = mode === "initial" && !importBusy;
   resumingImport = false;
   renderImportAvailability();
   try {
@@ -824,7 +900,12 @@ async function primeImportContext(
           "error",
         );
       } else if (previous.state === "completed") {
-        showCaptureOutcome("Already in PrintStash", url, "Open");
+        showCaptureOutcome("Already in PrintStash", url, "Open in PrintStash", "success", {
+          date: receiptDay(previous.updated_at),
+          collection: previous.collection_name,
+          models: previous.imported_models,
+          grouped: Boolean(previous.resulting_multipart_model_id),
+        });
         importAgainButton.hidden = false;
       } else if (previous.state === "resolving" || previous.state === "importing") {
         showCaptureOutcome(
@@ -845,6 +926,11 @@ async function primeImportContext(
     }
     // Otherwise the server still checks for an existing Pending Import at creation.
   } finally {
+    if (openingCheck && importContext === controller && !controller.signal.aborted) {
+      openingCheck = false;
+      renderImportAvailability();
+      revealContent(captureView);
+    }
     if (restoredCapture && !controller.signal.aborted)
       await restoreDetachedCapture(controller.signal);
     if (importContext === controller && !controller.signal.aborted) {
@@ -1023,12 +1109,14 @@ type ReviewPage = "files" | "images";
 
 /** The review is a summary; files and images each get a page of their own. */
 function showReviewPage(page: ReviewPage | null) {
+  const turned = (importPanel.dataset.page ?? null) !== page;
   if (page) importPanel.dataset.page = page;
   else delete importPanel.dataset.page;
   candidatePanel.hidden = page !== "files";
   changeFiles.setAttribute("aria-expanded", String(page === "files"));
   changeImages.setAttribute("aria-expanded", String(page === "images"));
   renderImportAvailability();
+  if (turned) revealContent(captureContent);
 }
 
 function closeReviewPage() {
@@ -1038,13 +1126,34 @@ function closeReviewPage() {
   (from === "files" ? changeFiles : changeImages).focus();
 }
 
+let knownCover: string | undefined;
+let brokenCover: string | null = null;
+pageThumb.addEventListener("error", () => {
+  brokenCover = pageThumb.getAttribute("src");
+  renderPageThumb();
+});
+
+function awaitingReview() {
+  return (
+    importIntentSupported &&
+    isRichProvider(activeSource) &&
+    !pendingSelection &&
+    !pendingManualCapture &&
+    !inboxButton.dataset.url &&
+    !(importBusy && transferring)
+  );
+}
+
 /** The cover chosen for the Model, so the summary shows what will be saved. */
 function renderPageThumb() {
   const cover = gallerySelection?.selectedImages()[0];
-  const src = coverPreviewUrl ?? cover?.previewUrl ?? cover?.url;
-  pageThumb.hidden = !src;
-  if (src) pageThumb.src = src;
-  else pageThumb.removeAttribute("src");
+  const chosen = coverPreviewUrl ?? cover?.previewUrl ?? cover?.url;
+  if (chosen) knownCover = chosen;
+  const wanted = chosen ?? (gallerySelection ? undefined : knownCover);
+  const src = wanted === brokenCover ? undefined : wanted;
+  pageThumb.hidden = !src && !awaitingReview();
+  if (!src) pageThumb.removeAttribute("src");
+  else if (pageThumb.getAttribute("src") !== src) pageThumb.src = src;
 }
 
 async function readGallery(draft: BrowserCaptureMessage, tabId: number, signal: AbortSignal) {
@@ -1228,19 +1337,22 @@ function notifyLauncher(
 }
 
 function renderImportAvailability() {
-  captureLoading.hidden = connectionState !== "checking";
+  const opening = openingCheck && activeSource !== null && !inboxButton.dataset.url;
+  captureLoading.hidden = connectionState !== "checking" && !opening;
+  captureLoadingModel.hidden = opening;
+  captureLoadingNote.hidden = opening;
   const connected = connectionState === "connected" && connectedConfig;
   const readyConnection = connected && !editingConnection;
   const hasReceipt = Boolean(inboxButton.dataset.url);
   const canCapture = Boolean(readyConnection && activeSource && !hasReceipt);
   const needsDirectFile = pendingManualCapture?.kind === "direct";
-  importPanel.hidden = !readyConnection || hasReceipt;
+  importPanel.hidden = !readyConnection || hasReceipt || opening;
   pageContext.hidden = !readyConnection || !activeSource || Boolean(importPanel.dataset.page);
   unsupportedPage.hidden = !readyConnection || Boolean(activeSource);
   preferenceFields.hidden = !canCapture || needsDirectFile;
-  preferenceFields.disabled = importBusy || !canCapture;
+  preferenceFields.disabled = (importBusy && transferring) || !canCapture;
+  coverInput.disabled = importBusy;
   coverPicker.hidden = activeSource === "Direct file";
-  captureButton.hidden = !canCapture;
   const draft = pendingSelection?.draft;
   attachDownload.hidden = !canCapture || !draft;
   attachDownload.disabled = importBusy || checkingImportContext;
@@ -1248,19 +1360,25 @@ function renderImportAvailability() {
   const count = selected.length;
   const packageSource = isPackageSource(activeSource);
   const unit = packageSource ? "package" : "file";
-  fileSummary.hidden = !canCapture || !draft;
+  const awaiting = canCapture && awaitingReview();
+  const unread = importBusy ? "Reading…" : "Not read yet";
+  fileSummary.hidden = !canCapture || !(draft || awaiting);
   const total = draft?.candidates.length ?? 0;
   fileLabel.textContent = packageSource ? "Packages" : "Files";
-  fileCount.textContent = draft ? `${count} of ${total}` : "";
+  fileCount.textContent = draft ? `${count} of ${total}` : awaiting ? unread : "";
   filesTitle.textContent = draft ? `${count} of ${total} ${unit}${total === 1 ? "" : "s"}` : "";
   const pictures = gallerySelection?.element.querySelectorAll(".gallery-option input").length ?? 0;
-  imageSummary.hidden = !canCapture || !gallerySelection;
+  imageSummary.hidden = !canCapture || !(gallerySelection || awaiting);
   const selectedPhotos = gallerySelection?.selectedImages().length ?? 0;
-  imageCount.textContent = pictures ? `${selectedPhotos} of ${pictures}` : "Unavailable";
+  imageCount.textContent = awaiting
+    ? unread
+    : pictures
+      ? `${selectedPhotos} of ${pictures}`
+      : "Unavailable";
   changeImages.disabled = importBusy || checkingImportContext || !pictures;
   reviewRows.hidden = fileSummary.hidden && imageSummary.hidden;
   renderPageThumb();
-  changeFiles.disabled = importBusy || checkingImportContext;
+  changeFiles.disabled = importBusy || checkingImportContext || !draft;
   candidatePanel.disabled = importBusy;
   if (gallerySelection) gallerySelection.element.disabled = importBusy;
   const grouped = groupingSupported && canCapture ? groupingDescription(selected) : null;
@@ -1304,12 +1422,14 @@ function renderImportAvailability() {
               : "Import";
   }
   cancelImportButton.hidden = !importBusy;
+  const discovering = importBusy && !transferring;
   importHint.hidden =
-    !importBusy &&
-    (!pendingManualCapture ||
-      needsDirectFile ||
-      windowTabId !== null ||
-      Boolean(manualFileInput.files?.length));
+    discovering ||
+    (!importBusy &&
+      (!pendingManualCapture ||
+        needsDirectFile ||
+        windowTabId !== null ||
+        Boolean(manualFileInput.files?.length)));
   if (importBusy) {
     importHint.textContent = panelMode
       ? "You can hide this panel. Keep the source tab open."
@@ -1349,13 +1469,14 @@ function chosenGrouping(): ImportGrouping | undefined {
 /** Once files are moving, the form gives way to what is happening to them. */
 function renderImportProgress(canCapture: boolean) {
   const importing = importBusy && transferring;
+  const started = importing && importPanel.dataset.importing === undefined;
   if (importing) importPanel.dataset.importing = confirmingUrl ? "confirming" : "sending";
   else delete importPanel.dataset.importing;
   importProgress.hidden = !importing;
   importProgressTitle.textContent = confirmingUrl
     ? "Adding to your library"
     : "Sending to PrintStash";
-  captureButton.hidden = !canCapture || importing;
+  captureButton.hidden = !canCapture || importing || openingCheck;
   openPendingButton.hidden = !(importing && confirmingUrl);
   cancelImportButton.textContent = confirmingUrl ? "Stop waiting" : "Cancel import";
   if (importing && confirmingUrl)
@@ -1365,6 +1486,11 @@ function renderImportProgress(canCapture: boolean) {
   if (panelMode && importing !== reportedBusy && activePage?.url) {
     reportedBusy = importing;
     notifyLauncher({ type: "printstash-panel-busy", busy: importing });
+  }
+  if (started) {
+    transferShownAt = performance.now();
+    transferPanel.hidden = false;
+    revealContent(captureView);
   }
 }
 
@@ -2071,7 +2197,16 @@ async function rememberCaptureDefaults(config: Config, tags: string[]) {
     .catch(() => {});
 }
 
-captureButton.addEventListener("click", () => void runCapture());
+const CANCEL_SETTLE_MS = 800;
+let transferShownAt = 0;
+
+function repeatsPreviousPress(event: MouseEvent) {
+  return event.detail > 1;
+}
+
+captureButton.addEventListener("click", (event) => {
+  if (!repeatsPreviousPress(event)) void runCapture();
+});
 changeFiles.addEventListener("click", () => {
   const open = candidatePanel.hidden === true;
   showReviewPage(open ? "files" : null);
@@ -2231,6 +2366,7 @@ async function runCapture() {
           "The source tab is no longer available. Reopen the publication and import again.",
           "retry",
         );
+      const expectedFiles = selected.some((file) => file.fileType === "pack") ? 0 : selected.length;
       const receipt = await capture.run(() =>
         transferSelection({
           adapter: selection.adapter,
@@ -2245,7 +2381,12 @@ async function runCapture() {
       );
       clearCandidateSelection();
       await rememberCaptureDefaults(capture.config, preferences.tags);
-      await confirmCapture(captureReviewUrl(capture.config.vault, receipt), capture, onReady);
+      await confirmCapture(
+        captureReviewUrl(capture.config.vault, receipt),
+        capture,
+        onReady,
+        expectedFiles,
+      );
       return;
     }
     const adapter = isRichProvider(activeSource) ? providerAdapter(activeSource) : null;
@@ -2380,8 +2521,9 @@ async function runCapture() {
       }
       renderImportAvailability();
       if (focusReview) {
-        if (candidatePanel.hidden) captureButton.focus();
-        else files.focus();
+        const typing = preferenceFields.contains(document.activeElement);
+        if (!candidatePanel.hidden) files.focus();
+        else if (!typing) captureButton.focus();
       }
     }
   }
@@ -2391,8 +2533,10 @@ async function runCapture() {
  * Stop the running capture. Its transfer aborts; a Pending Import that received
  * no bytes is released, and one with confirmed files stays for recovery.
  */
-cancelImportButton.addEventListener("click", () => {
-  if (!importBusy) return;
+cancelImportButton.addEventListener("click", (event) => {
+  if (!importBusy || repeatsPreviousPress(event)) return;
+  const pointer = event.detail > 0;
+  if (pointer && performance.now() - transferShownAt < CANCEL_SETTLE_MS) return;
   const accepted = confirmingUrl;
   captureOperations.retire();
   importBusy = false;
@@ -2462,7 +2606,9 @@ async function followMovedTab(): Promise<boolean> {
   retireCapture();
   clearInboxAction();
   activePage = current || page?.unsupportedReason ? page : null;
+  knownCover = undefined;
   renderActivePage();
+  if (activePage) void resolvePageCover(activePage);
   if (!current) {
     showStatus("The model page is no longer available. Reopen it to import.", "error");
     return true;
@@ -2533,7 +2679,7 @@ async function pageRows(vault: string, authorization: string): Promise<HistoryRo
   const items = await previousCaptures(vault, authorization, url);
   return items.map((item) => ({
     id: item.id,
-    title: `#${item.id}`,
+    title: pageLabel.textContent || `#${item.id}`,
     status: item,
     url: captureHistoryUrl(vault, item),
   }));
@@ -2567,21 +2713,21 @@ function historyRow(row: HistoryRow) {
 
 const SETTLED_CAPTURES = ["completed", "failed", "review", "dismissed"];
 
-/** `quiet` refreshes what is on screen without returning to the loading state. */
-async function refreshCaptureHistory(quiet = false) {
+async function refreshCaptureHistory() {
   const request = ++historyRequest;
   const config = connectedConfig;
   const authorization = accessToken || config?.deviceCredential;
   clearTimeout(historyTimer);
-  if (!quiet) {
+  const owner = config && authorization ? `${config.vault} ${authorization}` : null;
+  const first = owner === null || historyOwner !== owner;
+  if (first) {
+    historyOwner = null;
     historyList.replaceChildren();
     historyList.hidden = true;
     historyMessage.hidden = false;
     historyMessage.textContent = "Loading captures…";
   }
   if (!config || !authorization) {
-    historyList.hidden = true;
-    historyMessage.hidden = false;
     historyMessage.textContent = offline
       ? "Your captures appear here once PrintStash answers."
       : "Connect to PrintStash to see your captures.";
@@ -2598,16 +2744,10 @@ async function refreshCaptureHistory(quiet = false) {
       ...page.map((row) => ({ ...row, title: titles.get(row.id) ?? row.title })),
       ...recent.filter((row) => !page.some((listed) => listed.id === row.id)),
     ];
-    // Rows enter once; a quiet refresh swaps them in place.
-    historyList.classList.toggle("entering", !quiet);
-    historyList.replaceChildren(
-      ...rows.map((row, index) => {
-        const item = historyRow(row);
-        item.style.setProperty("--order", String(Math.min(index, 6)));
-        return item;
-      }),
-    );
+    historyOwner = owner;
+    historyList.replaceChildren(...rows.map(historyRow));
     historyList.hidden = rows.length === 0;
+    if (first) revealContent(historyList);
     historyMessage.hidden = rows.length > 0;
     historyMessage.textContent = rows.length
       ? ""
@@ -2618,11 +2758,12 @@ async function refreshCaptureHistory(quiet = false) {
       rows.some((row) => row.status && !SETTLED_CAPTURES.includes(row.status.state))
     )
       historyTimer = setTimeout(
-        () => void refreshCaptureHistory(true),
+        () => void refreshCaptureHistory(),
         captureTimeoutMs(HISTORY_REFRESH_MS),
       );
   } catch {
     if (historyRequest !== request) return;
+    historyOwner = null;
     historyList.hidden = true;
     historyMessage.hidden = false;
     historyMessage.textContent = "Capture history is unavailable.";
@@ -2762,6 +2903,28 @@ async function resolvePageTitle(page: Page) {
   }
 }
 
+async function resolvePageCover(page: Page) {
+  const { id, url } = page;
+  if (id === undefined || !url || !marketplaceOrigin(url) || !sourcePublication(url)) return;
+  try {
+    const [{ result } = {}] = await browser.scripting.executeScript({
+      target: { tabId: id },
+      func: () => {
+        const meta = (property: string) =>
+          document.querySelector<HTMLMetaElement>(`meta[property="${property}"]`)?.content;
+        return { picture: meta("og:image"), describes: meta("og:url") };
+      },
+    });
+    const { picture, describes } = (result ?? {}) as { picture?: string; describes?: string };
+    if (activePage !== page || knownCover || !picture) return;
+    const described = describes ? sourcePublication(describes) : null;
+    const leftBehind = described && described.itemId !== sourcePublication(url)?.itemId;
+    if (leftBehind || !URL.canParse(picture) || new URL(picture).protocol !== "https:") return;
+    knownCover = picture;
+    renderPageThumb();
+  } catch {}
+}
+
 async function captureTabs(): Promise<Page[]> {
   if (windowTabId !== null) {
     const tab = await browser.tabs.get(windowTabId).catch(() => null);
@@ -2827,7 +2990,10 @@ async function initialize() {
     ).catch(() => null);
   }
   renderActivePage();
-  if (activePage) void resolvePageTitle(activePage);
+  if (activePage) {
+    void resolvePageTitle(activePage);
+    void resolvePageCover(activePage);
+  }
   if (!tabTouched) {
     const saved = POPUP_TABS.find((tab) => tab === stored.popupTab);
     tabs.select(activeSource ? "capture" : (saved ?? "capture"));
@@ -2926,5 +3092,11 @@ initialize().catch((error) => {
 
 // Escape hides the embedded panel; the transfer owner remains mounted.
 document.addEventListener("keydown", (event) => {
-  if (event.key === "Escape") notifyLauncher({ type: "printstash-hide-panel" });
+  if (event.key !== "Escape" || event.defaultPrevented) return;
+  if (activeTab === "capture" && importPanel.dataset.page) {
+    event.preventDefault();
+    closeReviewPage();
+    return;
+  }
+  notifyLauncher({ type: "printstash-hide-panel" });
 });

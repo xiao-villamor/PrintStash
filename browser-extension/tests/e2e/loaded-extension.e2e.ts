@@ -555,7 +555,7 @@ describe("loaded extension", () => {
         );
         await browser.url(popupUrl);
         await browser.waitUntil(
-          async () => (await browser.$("#status-title-text").getText()) === "Already in PrintStash",
+          async () => (await browser.$("#receipt-outcome").getText()) === "Already in PrintStash",
         );
       } finally {
         await fixture.remove();
@@ -727,7 +727,7 @@ describe("loaded extension", () => {
         assert.equal(state.inboxHidden, true);
         await browser.$("#capture").click();
         await browser.waitUntil(
-          async () => (await browser.$("#status-title").getText()) === "Sent to Pending Imports",
+          async () => (await browser.$("#receipt-outcome").getText()) === "Sent to Pending Imports",
         );
         assert.equal(await browser.$("#open-inbox").getText(), "Review in PrintStash");
         assert.equal(
