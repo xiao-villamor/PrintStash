@@ -30,10 +30,20 @@ async function readTelemetry(page: Page, printerId: number, from: Date, to: Date
 }
 
 test.describe("restore into another installation", () => {
-  test("brings back the whole Library", async ({ site }) => {
+  test("brings back the whole Library except the lost credential", async ({ site }) => {
     const source = await site.install("source", SOURCE_ADMIN);
     const sourcePage = await site.signIn(source, SOURCE_ADMIN);
     const library = await createLibrary(sourcePage, "travelling-model");
+    const registered = await sourcePage.request.post("/api/v1/printers", {
+      data: {
+        name: "Locked printer",
+        provider: "moonraker",
+        moonraker_url: source.emulator,
+        api_key: "printer-key",
+      },
+    });
+    expect(registered.status()).toBe(201);
+    const { id }: { id: number } = await registered.json();
     const archive = await downloadNewBackup(sourcePage);
     await stop(source.home);
 
@@ -43,10 +53,18 @@ test.describe("restore into another installation", () => {
     const uploaded = await uploadBackup(targetPage, archive);
     expect(uploaded.status()).toBe(201);
     await restoreFromSettings(targetPage, (await uploaded.json()).backup_id);
+    const lost = targetPage.getByRole("dialog", { name: "Backup restored. Enter these again" });
+    await expect(lost.getByRole("listitem")).toHaveText(["Printer: Locked printer"]);
+    await lost.getByRole("button", { name: "Continue", exact: true }).click();
+    await expect(targetPage.getByLabel("Username")).toBeVisible();
     await site.restart(target);
 
     const restored = await site.signIn(target, SOURCE_ADMIN);
     await expectLibrary(restored, library);
+    const changed = await restored.request.patch(`/api/v1/printers/${id}`, {
+      data: { api_key: "printer-key" },
+    });
+    expect(changed.status(), await changed.text()).toBe(200);
     await ingestModelFixture(restored, "added-after-the-restore", "gcode");
   });
 

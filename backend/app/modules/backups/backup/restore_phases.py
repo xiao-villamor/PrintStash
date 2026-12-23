@@ -30,10 +30,11 @@ from app.modules.backups.backup import (
     restore_journal,
     restore_meters,
     restore_queue,
+    restore_secrets,
     restore_staging,
     snapshot,
 )
-from app.modules.backups.backup.contracts import BackupMeta
+from app.modules.backups.backup.contracts import BackupMeta, LostCredential
 from app.modules.backups.backup.restore_journal import AppliedBlob, RestoreJournalState
 from app.modules.backups.backup.restore_staging import StagedBlob
 from app.modules.storage.storage_ownership import OwnedStorageObject
@@ -124,6 +125,7 @@ class FinishedRestore:
 
     backup_id: str
     restored_files: int
+    lost_credentials: list[LostCredential]
 
 
 def admit_restore(backup_id: str, *, source_ref: str | None) -> AdmittedRestore:
@@ -214,8 +216,9 @@ def open_journal(staged: StagedRestore) -> JournaledRestore | FinishedRestore:
     if journal.complete:
         if restore_journal.marker_is_active(journal) is not True:
             raise RestoreUnresolvedError("restore_database_state_unknown")
+        finished = _finished(staged)
         restore_journal.remove_restore_journal(staged.journal_path)
-        return FinishedRestore(staged.backup_id, len(staged.blobs))
+        return finished
     if journal.database_active:
         _require_published_files_unchanged(staged.blobs)
     return JournaledRestore(staged, journal)
@@ -321,6 +324,7 @@ def _prepare_database(published: PublishedRestore) -> None:
     across both stores, of which database is live.
     """
     staged = published.journaled.staged
+    restore_secrets.forget_unreadable_secrets(staged.database_path)
     restore_blobs.bind_restored_database(
         staged.database_path,
         published.applied,
@@ -366,8 +370,18 @@ def finish_restore(swapped: SwappedRestore) -> FinishedRestore:
     staged = swapped.staged
     with _recovering_forward():
         restore_ledger(staged.ledger_path)
+        finished = _finished(staged)
         restore_journal.finish_restore_journal(staged.journal_path, swapped.journal)
-    return FinishedRestore(staged.backup_id, len(staged.blobs))
+    return finished
+
+
+def _finished(staged: StagedRestore) -> FinishedRestore:
+    """Report what the live database says, which an earlier attempt may have written."""
+    return FinishedRestore(
+        backup_id=staged.backup_id,
+        restored_files=len(staged.blobs),
+        lost_credentials=restore_secrets.reported_losses(),
+    )
 
 
 @contextmanager

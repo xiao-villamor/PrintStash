@@ -207,6 +207,26 @@ def probe_connection(
     }
 
 
+def _stored_target(
+    kind: LibrarySourceKind,
+    configuration: dict[str, object],
+    secrets: dict[str, str],
+    *,
+    entered: dict[str, str],
+) -> dict[str, object]:
+    """Where the stored profile points.
+
+    The entered secrets complete it only if a restore took the ones it needs. A profile
+    that signs in with a mounted key file stores none, and is complete already.
+    """
+    try:
+        return connection_target_signature(kind, configuration, secrets)
+    except StorageConnectionConfigError, ValueError:
+        if secrets:
+            raise
+        return connection_target_signature(kind, configuration, entered)
+
+
 @router.patch("/{connection_id}", response_model=StorageConnectionRead)
 @allow_mcp_administration
 def update_connection(
@@ -261,15 +281,17 @@ def update_connection(
             {**old_secrets, **(body.secrets or {})},
         )
         try:
-            changed = connection_target_signature(
-                row.kind, old_configuration, old_secrets
+            changed = _stored_target(
+                row.kind, old_configuration, old_secrets, entered=secrets
             ) != connection_target_signature(row.kind, configuration, secrets)
         except StorageConnectionConfigError, ValueError:
             # An invalid historical profile cannot prove that an edit retains its
             # target. It can still be repaired when no dependent data exists.
             changed = True
-        if connection_transport(row.kind).secrets_select_account and (
-            secrets != old_secrets
+        if (
+            connection_transport(row.kind).secrets_select_account
+            and old_secrets
+            and secrets != old_secrets
         ):
             # Refresh credentials can select another account. Until the
             # account identity is proven, an existing dependency prevents that

@@ -864,6 +864,52 @@ class TestConnectionEditing:
             db_session.get(StorageConnection, identifier).config_json
         ) == json.loads(before)
 
+    @pytest.mark.parametrize(
+        ("changes", "status"),
+        [({}, 200), ({"root": "elsewhere"}, 409)],
+        ids=["same_folder", "another_folder"],
+    )
+    def test_a_password_can_replace_the_key_file_of_a_linked_source(
+        self, client, db_session, auth_headers, changes, status
+    ):
+        import json
+
+        from app.db.models import LibrarySourceKind
+        from tests.factories import build_external_library, build_storage_connection
+
+        connection = build_storage_connection(
+            db_session,
+            kind=LibrarySourceKind.SFTP,
+            config_json=json.dumps(
+                {
+                    "provider": "sftp",
+                    "host": "nas.example.test",
+                    "username": "reader",
+                    "host_key": "nas.example.test ssh-ed25519 AAAATEST",
+                    "private_key_path": "/run/keys/fake_ed25519",
+                    "root": "models",
+                }
+            ),
+            secret_json="{}",
+        )
+        build_external_library(
+            db_session,
+            root="source://connection",
+            source_kind=LibrarySourceKind.SFTP,
+            connection_id=connection.id,
+        )
+
+        response = client.patch(
+            f"/api/v1/storage-connections/{connection.id}",
+            headers=auth_headers,
+            json={
+                "configuration": {"private_key_path": ""} | changes,
+                "secrets": {"password": "new-password"},
+            },
+        )
+
+        assert response.status_code == status, response.text
+
     def test_completed_backup_blocks_target_edits(self, client, db_session, editable):
         from tests.factories import build_backup_destination_result, build_backup_run
 

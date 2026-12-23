@@ -647,6 +647,7 @@ def _memory_s3_backend(
             "s3_root": "vault-data",
             "s3_addressing_style": "auto",
             "storage_provider": "s3",
+            "storage_provider_error": "",
             "s3_multipart_threshold_mb": 10,
             "s3_presigned_url_expire_seconds": 60,
         },
@@ -674,6 +675,7 @@ class TestS3ClientConfiguration:
                 "s3_root": "vault-data",
                 "s3_addressing_style": "virtual",
                 "storage_provider": "s3_self_hosted",
+                "storage_provider_error": "",
             },
         )()
         monkeypatch.setattr(storage_s3, "settings", configured)

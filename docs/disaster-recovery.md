@@ -12,6 +12,21 @@ A PrintStash backup archive contains:
 - thumbnails
 - a manifest with backup id, timestamp, and app version
 
+It does **not** contain the encryption key. Passwords and API keys you saved for
+printers, storage and other services are in the archive, encrypted, and only that
+key opens them. PrintStash creates it as `db/.printstash-secrets-key` in its data
+folder, which is `/data` in the container, unless you set `VAULT_SECRETS_KEY` or
+`VAULT_SECRETS_KEY_FILE`. Keep a copy of the file or of the value away from the
+server, and apart from the archives: whoever holds both can read every saved
+credential. For example:
+
+```bash
+docker compose cp printstash:/data/db/.printstash-secrets-key ./printstash-secrets-key
+```
+
+If you lose the key, your files and library data still come back. See
+[Restoring Without The Encryption Key](#restoring-without-the-encryption-key).
+
 Backup archives are built once, then published to each selected destination.
 Legacy S3/R2 settings remain readable for upgrades but are no longer configured
 in the UI. Reusable remote connections can receive independent replicas on S3,
@@ -261,11 +276,86 @@ exactly as they were in the backup:
 - An administrator you demoted since is an administrator again.
 
 Saved credentials for other services, such as cloud storage, model sites, Home
-Assistant and notifications, also return as they were. If you had replaced one,
-enter the new value in **Settings**.
+Assistant and notifications, also return as they were if the server has the
+encryption key of the backup. If you had replaced one, enter the new value in
+**Settings**.
 
 The audit log records how many credentials the restore ended and kept, under
 `restore.access_closed`. A restore that fails and rolls back signs nobody out.
+
+### Restoring Without The Encryption Key
+
+If you kept the key, put it in place before you restore: copy the file with its
+original content to `db/.printstash-secrets-key` in the data folder, or set
+`VAULT_SECRETS_KEY`, and restart. Every saved credential then comes back.
+
+Without it, or on a server that has a different key, the restore still brings
+back your Models, history, accounts, settings and the files the archive holds.
+PrintStash makes a new signing secret for itself and removes every credential it
+cannot read. When the restore ends, a dialog lists what to enter again. The same
+list is in the audit log, under `restore.credentials_lost`, and in
+`lost_credentials` in the answer of the restore API.
+
+| What | After the restore |
+| --- | --- |
+| Printers, Spoolman | The secret is empty. Enter it again. |
+| Single sign-on | If it is in the list, off until you enter the client secret again. |
+| S3 backup settings from earlier releases | If they are in the list, not used until their credentials are set again, which only the API does. You can add the bucket as a remote storage connection instead. |
+| Remote storage connections | The connection stays, without its credentials. Enter them again. The endpoint, bucket and folder cannot change while something uses them. Google Drive accepts the credentials of any account, and PrintStash cannot check which one it was: use the same one. |
+| SFTP storage and connections that sign in with a mounted key file | Not listed. Mount the same file. If the key has a passphrase, enter it again. |
+| Notification channels | Turned off, without an address. Enter it again and turn the channel on. |
+| Cameras with their own address | Removed. Add them again. Built-in chamber cameras stay. |
+| Energy meters | The connection and its history stay. Enter the address and the token again. |
+| Model site accounts, and assistants connected over MCP | Removed. Connect them again. |
+| AI services | The service and its index stay. Enter the key again if it used one. |
+| Imports that needed a sign-in | Start the import again. |
+| A storage move that had not finished | Cancelled. Start it again. Files it had already copied stay at the destination. |
+
+**If your files are in S3 or other remote storage**, set up the new installation
+with that same storage before you restore. PrintStash then keeps the credentials
+the new installation is using. If the backup names a different endpoint, bucket,
+folder or account, the restore does not send those credentials there: the storage
+stays disconnected, nothing in it is changed or deleted, and the list includes
+**Storage for your files**. Enter its credentials in **Settings → Storage**, with
+the endpoint, region, bucket, folder and addressing it had, and restart to reach the
+files again. For storage from earlier releases, keep the provider type **Amazon S3 or
+compatible**. PrintStash refuses other values while the Library has files.
+
+**If you keep secrets in environment variables**, a restore does not send them to an
+address that only the backup names, whether or not this server has the key of the
+backup. This covers `VAULT_OIDC_CLIENT_SECRET`, `VAULT_S3_*` and `VAULT_BACKUP_S3_*`.
+When the backup names an address and does not bring a usable secret for it:
+
+- If this server already used that address, it goes on with what it used there: the
+  secret saved in PrintStash, or the one in the environment if none was saved. A
+  server that restores its own backup asks for nothing.
+- If the environment names that address, its secret is used.
+- Otherwise the service stays disconnected and is in the list, even if its secret
+  was never saved in PrintStash. Expect this once when you move to a new server with
+  the address in Settings and the secret in the environment.
+
+To connect a listed service, check the address and enter the secret in PrintStash. Or
+set both the address and the secret in the environment, and restart:
+
+| Service | Address | Secret |
+| --- | --- | --- |
+| Single sign-on | `VAULT_OIDC_ISSUER_URL` | `VAULT_OIDC_CLIENT_SECRET` |
+| S3 storage from earlier releases | `VAULT_S3_BUCKET`, `VAULT_S3_ENDPOINT_URL` | `VAULT_S3_ACCESS_KEY`, `VAULT_S3_SECRET_KEY` |
+| S3 backups from earlier releases | `VAULT_BACKUP_S3_BUCKET`, `VAULT_BACKUP_S3_ENDPOINT_URL` | `VAULT_BACKUP_S3_ACCESS_KEY`, `VAULT_BACKUP_S3_SECRET_KEY` |
+
+The address alone does not connect a listed service. A disconnected S3 service does
+not try the default Amazon credentials of the machine, such as an Amazon role. If
+your server signs in to S3 with a role and the backup holds no keys, set the address
+in the environment before you restore. If you already restored, set it, restart and
+restore the same backup again.
+
+Single sign-on that works without a client secret stays connected if the environment
+has no secret for it either. Check its issuer before you add
+`VAULT_OIDC_CLIENT_SECRET` to a restored server.
+
+All of this applies only to a restore. If the key goes missing in any other way,
+PrintStash does not start and asks for it, because the credentials can still be
+recovered by putting the key back.
 
 ### The Restored Print Queue Is Held
 

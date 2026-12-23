@@ -3041,7 +3041,11 @@ class TestDownloadBackupEndpoints:
 
         restore = client.post(f"/api/v1/backups/{backup_id}/restore", headers=headers)
         assert restore.status_code == 200, restore.text
-        assert restore.json() == {"backup_id": backup_id, "restored_files": 1}
+        assert restore.json() == {
+            "backup_id": backup_id,
+            "restored_files": 1,
+            "lost_credentials": [],
+        }
 
         assert "Endpoint Widget" in _read_model_names(backup_env)
         assert Path(key).read_bytes() == content
@@ -3973,7 +3977,11 @@ class TestRestoreDatabase:
 
         result = backup_restore.restore_backup(meta.id)
 
-        assert result == {"backup_id": meta.id, "restored_files": 1}
+        assert result == {
+            "backup_id": meta.id,
+            "restored_files": 1,
+            "lost_credentials": [],
+        }
         assert Path(key).read_bytes() == content
 
     def test_restore_rejects_identical_archive_at_a_replaced_inode(
@@ -4094,7 +4102,11 @@ class TestRestoreDatabase:
 
         result = backup_restore.restore_backup(meta.id)
 
-        assert result == {"backup_id": meta.id, "restored_files": 1}
+        assert result == {
+            "backup_id": meta.id,
+            "restored_files": 1,
+            "lost_credentials": [],
+        }
         assert _read_model_names(backup_env) == ["Matching Widget"]
         assert Path(key).read_bytes() == content
 

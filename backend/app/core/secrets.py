@@ -72,6 +72,15 @@ def encrypt_secret(value: str | None) -> str | None:
     return f"{_PREFIX}{token}"
 
 
+def is_readable(value: str | None) -> bool:
+    """Whether this installation has the key of a stored value."""
+    try:
+        decrypt_secret(value)
+    except ValueError:
+        return False
+    return True
+
+
 def decrypt_secret(value: str | None) -> str | None:
     if value is None or not value.startswith(_PREFIX):
         return value

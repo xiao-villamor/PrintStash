@@ -4,7 +4,7 @@ from datetime import timedelta
 from typing import Literal
 from uuid import UUID
 
-from sqlalchemy import delete, update
+from sqlalchemy import delete, insert, update
 from sqlmodel import Session, col, select
 
 from app.core.errors import ErrorKind, OperationError
@@ -154,6 +154,29 @@ def change(
     return result
 
 
+def _replace_credential(
+    session: Session, connection_id: int, values: dict[str, str | None]
+) -> None:
+    """Rotate a credential, or enter one that a restore had to drop.
+
+    Never loads the stored row: a lost key must not prevent its replacement.
+    """
+    rotated = session.connection().execute(
+        update(EnergyCredential)
+        .where(col(EnergyCredential.connection_id) == connection_id)
+        .values(**values)
+    )
+    if rotated.rowcount:
+        return
+    if values.get("endpoint") is None:
+        raise OperationError(
+            "energy_credentials_unavailable", kind=ErrorKind.UNPROCESSABLE
+        )
+    session.execute(
+        insert(EnergyCredential).values(connection_id=connection_id, **values)
+    )
+
+
 def edit(
     session: Session, actor: User, connection_id: int, payload: ConnectionPatch
 ) -> ConnectionRead:
@@ -184,11 +207,7 @@ def edit(
             values["endpoint"] = payload.endpoint
             row.allow_http = payload.allow_http
             row.last_success = None
-        session.execute(
-            update(EnergyCredential)
-            .where(col(EnergyCredential.connection_id) == connection_id)
-            .values(**values)
-        )
+        _replace_credential(session, connection_id, values)
         row.error_code = None
         if row.health != EnergyHealth.PAUSED:
             row.health = EnergyHealth.DRAFT

@@ -6,6 +6,7 @@ import tempfile
 import time
 from collections.abc import Callable, Generator
 from contextlib import contextmanager
+from dataclasses import asdict
 from functools import wraps
 from pathlib import Path
 from types import TracebackType
@@ -259,6 +260,7 @@ def restore_backup(backup_id: str, *, source_ref: str | None = None) -> dict:
     return {
         "backup_id": finished.backup_id,
         "restored_files": finished.restored_files,
+        "lost_credentials": [asdict(lost) for lost in finished.lost_credentials],
     }
 
 
