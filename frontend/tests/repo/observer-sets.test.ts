@@ -196,6 +196,11 @@ describe("the store", () => {
       },
       field: "parts",
     },
+    {
+      what: "how many of a part it needs",
+      found: { parts: [{ ...lamp().parts[0], quantity: 2 }, lamp().parts[1]] },
+      field: "parts",
+    },
     { what: "the order", found: { parts: lamp().parts.toReversed() }, field: "parts" },
   ])("may not change $what", ({ found, field }) => {
     expect(wrong(known(), { sets: [lamp(found), shelf] })).toEqual([
@@ -259,6 +264,24 @@ describe("the store", () => {
     },
   ])("is reported when it $what", ({ world, changes, found }) => {
     expect(wrong(world, changes)).toEqual(found);
+  });
+  it("may not mean another Model that has the same name", () => {
+    const twins = [
+      model(1, "anvil", "Parts"),
+      ...["bolt", "clamp", "clamp"].map((name, at) => model(at + 2, name)),
+    ];
+    const swapped = [lamp().parts[0], { ...lamp().parts[1], choices: [2, 4] }];
+    const world = known(installation({ models: twins }));
+    expect(wrong(world, { models: twins })).toEqual([]);
+    expect(wrong(world, { models: twins, sets: [lamp({ parts: swapped }), shelf] })).toEqual([
+      "field-changed: parts of multipart set lamp",
+    ]);
+  });
+  it("is lost when the public API lists none any more", () => {
+    const { sets: _sets, ...without } = installation();
+    expect(compareStored(known(), without).map(({ subject }) => subject)).toEqual(
+      expect.arrayContaining(["multipart set lamp", "multipart set shelf"]),
+    );
   });
   it("must keep the picture that it once made of a new cover", () => {
     const covered = after({ do: "edit-set", set: "lamp", to: { cover: "new" } });

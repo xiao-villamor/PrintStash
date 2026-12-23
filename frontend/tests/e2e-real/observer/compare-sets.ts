@@ -49,10 +49,14 @@ function wrongIn(
 /** Everything the store has wrong about the multipart sets of a world. */
 export function setsOf(world: World, stored: Stored): Discrepancy[] {
   const { sets: kept, trashedSets: trashed = [] } = world;
-  const { sets: held, setTrash: buried = [] } = stored;
-  if (!kept || !held) return [];
-  const nameOf = (id: number) =>
-    [...stored.models, ...stored.trash].find((model) => model.id === id)?.name ?? `Model ${id}`;
+  const { sets: held = [], setTrash: buried = [] } = stored;
+  if (!kept) return [];
+  const models = [...stored.models, ...stored.trash];
+  const nameOf = (id: number) => {
+    const name = models.find((model) => model.id === id)?.name ?? `Model ${id}`;
+    const isShared = models.filter((model) => model.name === name).length > 1;
+    return isShared ? `${name} /models/${id}` : name;
+  };
   const { pairs, findings } = compareShelves(
     { kept, trashed, held, buried },
     {

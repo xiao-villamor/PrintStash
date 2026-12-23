@@ -9,6 +9,8 @@ import { escaped } from "../names.ts";
 import { setIn } from "../sets/acts.ts";
 import type { PeoplePlace, PeopleSteps } from "./steps.ts";
 
+type Overstep = PeopleSteps["overstep"];
+
 const REFUSALS = /answered (?:403|404)$/;
 const access = (): PeoplePlace => ({ page: "access" });
 const LABELS = { view: "View", edit: "Edit", admin: "Admin" };
@@ -54,54 +56,89 @@ export async function personId(call: Call, name: string): Promise<number> {
 const rightsPath = async (desk: Desk, person: string, collection: string) =>
   `collections/${idOf(desk, "collection", collection)}/permissions/${await personId(desk.call, person)}`;
 
-function wantedBy(step: PeopleSteps["overstep"]): Intent {
+const takenBy = (person: string) => `Taken by ${person}`;
+const LOOKING = { role: "view", deep: false } as const;
+
+function wantedBy(step: Overstep): Intent {
   const { person } = step;
+  const name = takenBy(person);
+  switch (step.tries) {
+    case "create": {
+      const document = { name, holds: "text" as const, content: "" };
+      return { do: "add-document", at: { collection: step.collection }, document };
+    }
+    case "move":
+      return { do: "edit", models: [step.model], set: { collection: step.to } };
+    case "share":
+      return { do: "grant", person: step.to, grant: { collection: step.collection, ...LOOKING } };
+    case "raise": {
+      const { collection } = step;
+      return { do: "grant", person, grant: { collection, role: "admin", deep: true } };
+    }
+  }
+  const isRename = step.tries === "rename";
   if ("model" in step)
-    return step.tries === "rename"
-      ? { do: "edit", models: [step.model], set: { name: `Taken by ${person}` } }
+    return isRename
+      ? { do: "edit", models: [step.model], set: { name } }
       : { do: "delete", models: [step.model] };
-  const name = `Taken by ${person}`;
   if ("document" in step) {
     const { document, collection } = step;
-    return step.tries === "rename"
+    return isRename
       ? { do: "edit-document", at: { collection }, document, set: { name } }
       : { do: "trash-document", at: { collection }, document };
   }
   if ("set" in step)
-    return step.tries === "rename"
+    return isRename
       ? { do: "edit-set", set: step.set, to: { name } }
       : { do: "trash-set", set: step.set };
-  const { collection } = step;
-  return step.tries === "raise"
-    ? { do: "grant", person, grant: { collection, role: "admin", deep: true } }
-    : { do: "delete-collection", collection };
+  return { do: "delete-collection", collection: step.collection };
 }
 
-type Renaming = Exclude<PeopleSteps["overstep"], { tries: "delete" | "raise" }>;
+type Asked = { method: string; path: string; body?: Record<string, unknown> };
 
-function aimOf(desk: Desk, step: Renaming) {
-  if ("model" in step)
-    return { method: "PATCH", path: `models/${idOf(desk, "model", step.model)}` };
-  if ("document" in step) return { method: "PUT", path: `documents/${documentIn(desk, step)}` };
-  return { method: "PATCH", path: `multipart-models/${setIn(desk, step.set)}` };
+async function askedBy(desk: Desk, step: Overstep): Promise<Asked> {
+  const at = (collection: string | null) =>
+    collection === null ? null : idOf(desk, "collection", collection);
+  const name = takenBy(step.person);
+  switch (step.tries) {
+    case "create":
+      return {
+        method: "POST",
+        path: "documents",
+        body: { name, collection_id: at(step.collection) },
+      };
+    case "move": {
+      const address = desk.stored.collections.find(({ path }) => path === step.to)?.address ?? "";
+      const path = `models/${idOf(desk, "model", step.model)}`;
+      return { method: "PATCH", path, body: { collection: address } };
+    }
+    case "share":
+    case "raise": {
+      const [to, given] =
+        step.tries === "share"
+          ? [step.to, LOOKING]
+          : [step.person, { role: "admin", deep: true } as const];
+      const path = await rightsPath(desk, to, step.collection);
+      return { method: "PUT", path, body: { role: given.role, include_descendants: given.deep } };
+    }
+  }
+  const change = (method: string, path: string): Asked =>
+    step.tries === "rename" ? { method, path, body: { name } } : { method: "DELETE", path };
+  if ("model" in step) return change("PATCH", `models/${idOf(desk, "model", step.model)}`);
+  if ("document" in step) return change("PUT", `documents/${documentIn(desk, step)}`);
+  if ("set" in step) return change("PATCH", `multipart-models/${setIn(desk, step.set)}`);
+  return { method: "DELETE", path: `collections/${at(step.collection)}?recursive=true` };
 }
 
-async function overstep(desk: Desk, step: PeopleSteps["overstep"]): Promise<void> {
+async function overstep(desk: Desk, step: Overstep): Promise<void> {
+  const { method, path, body } = await askedBy(desk, step);
   const theirs = desk.as(step.person);
-  if ("model" in step || "document" in step || "set" in step) {
-    const { method, path } = aimOf(desk, step);
-    if (step.tries === "delete") return void (await theirs("DELETE", path));
-    const tag = (await desk.call("GET", path)).headers.get("ETag") ?? "";
-    const name = JSON.stringify({ name: `Taken by ${step.person}` });
-    const contract = { "If-Match": tag, "X-PrintStash-Edit-Contract": "conditional-v1" };
-    return void (await theirs(method, path, name, contract));
-  }
-  if (step.tries === "raise") {
-    const rights = JSON.stringify({ role: "admin", include_descendants: true });
-    return void (await theirs("PUT", await rightsPath(desk, step.person, step.collection), rights));
-  }
-  const path = `collections/${idOf(desk, "collection", step.collection)}?recursive=true`;
-  await theirs("DELETE", path);
+  const isEdit = step.tries === "rename" || step.tries === "move";
+  const contract = isEdit && {
+    "If-Match": (await desk.call("GET", path)).headers.get("ETag") ?? "",
+    "X-PrintStash-Edit-Contract": "conditional-v1",
+  };
+  await theirs(method, path, body && JSON.stringify(body), contract || undefined);
 }
 
 /** Who is at the browser, and what they may do. */

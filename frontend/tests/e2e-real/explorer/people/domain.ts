@@ -65,6 +65,7 @@ function oversteps(world: World): PeopleStep[] {
     const { name: person, grants } = one;
     return [
       ...beyond(world, one),
+      ...intrusions(world, one),
       ...models
         .filter(
           ({ name, collection }) => isAlone(name) && !allows(roleIn(grants, collection), "edit"),
@@ -89,6 +90,45 @@ function oversteps(world: World): PeopleStep[] {
         ),
     ];
   });
+}
+
+function intrusions(world: World, { name: person, grants }: Person): PeopleStep[] {
+  const { people = [], models, collections } = world;
+  const mayEdit = (collection: string | null) => allows(roleIn(grants, collection), "edit");
+  const closed = [null, ...collections].filter((path) => !mayEdit(path));
+  const own = models.filter(
+    ({ name, collection }) =>
+      mayEdit(collection) && models.filter((one) => one.name === name).length === 1,
+  );
+  const others = people.filter(({ name }) => name !== person);
+  return [
+    ...closed.map((collection) => ({
+      act: "overstep" as const,
+      person,
+      collection,
+      tries: "create" as const,
+    })),
+    ...own.slice(0, 1).flatMap(({ name: model }) =>
+      closed.map((to) => ({
+        act: "overstep" as const,
+        person,
+        model,
+        to,
+        tries: "move" as const,
+      })),
+    ),
+    ...collections
+      .filter((path) => roleIn(grants, path) !== "admin")
+      .flatMap((collection) =>
+        others.map(({ name: to }) => ({
+          act: "overstep" as const,
+          person,
+          collection,
+          to,
+          tries: "share" as const,
+        })),
+      ),
+  ];
 }
 
 const few = (count: number) => Math.min(count, 3);

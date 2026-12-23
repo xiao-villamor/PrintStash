@@ -64,8 +64,8 @@ export function documentsOf(
   stored: Stored,
   models: { expected: Model; found: StoredModel }[],
 ): Discrepancy[] {
-  const { documents, documentTrash = [], collections } = stored;
-  if (!documents || !world.documents) return [];
+  const { documents = [], documentTrash = [], collections } = stored;
+  if (!world.documents) return [];
   const held = { documents, documentTrash };
   const loose = { kept: world.documents, trashed: world.trashedDocuments ?? [] };
   const filed = (one: Doc): Filed => ({ ...one, collection: null });

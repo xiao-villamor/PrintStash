@@ -102,6 +102,13 @@ describe("connect", () => {
     await expect(api.stored()).rejects.toThrow("collection 9 is used and not listed");
     expect(asked).not.toContain("/api/v1/files/3/download");
   });
+  it("raises when a list is something else", async () => {
+    const { url } = await service({
+      replies: (path) => (path.startsWith("/api/v1/documents?") ? `{"items":[]}` : undefined),
+    });
+    const api = await connect(url, admin);
+    await expect(api.stored()).rejects.toThrow(new ReadFailed("documents answered no list"));
+  });
   describe("when a read is slow", () => {
     const slow = "/api/v1/models/trash";
     const once = (path: string, times: number) => path === slow && times === 1;
@@ -356,6 +363,11 @@ describe("connect", () => {
       };
       const isList = /(?:\?limit=.*|\/trash.*|\/collections|\/saved-views)$/;
       it.each([
+        { path: "models/1", what: "Model anvil" },
+        { path: "documents?model_id=1", what: "documents of anvil" },
+        { path: "collections/2/readme", what: "collection tools" },
+        { path: "documents/5", what: "document sheet" },
+        { path: "multipart-models/7", what: "multipart set lamp" },
         { path: "models/1/cover/content", what: "cover of anvil" },
         { path: "files/11/download", what: "file 1 of anvil" },
         { path: "files/12/download", what: "file 2 of anvil" },

@@ -19,6 +19,7 @@ export type Offer = { step: Step; weight: number };
 
 const REPEAT = 25;
 const COLLEAGUE = 1.5;
+const TRIED = 5;
 
 /** Every act a journey can contain, with its weight. An act with several steps shares it. */
 export const WEIGHTS = {
@@ -141,6 +142,12 @@ const isTheirs = (step: Bare): boolean => {
   return act.does === "change" && act.byColleague !== undefined;
 };
 
+/** What people try without the right to it is told best while one of them is at the browser. */
+const urgencyOf = ({ act }: Bare, { whole }: Situation) =>
+  act === "overstep" && whole.person ? TRIED : 1;
+const sumOf = (steps: Bare[], situation: Situation) =>
+  steps.reduce((sum, step) => sum + urgencyOf(step, situation), 0);
+
 function again({ lost }: Situation): Offer[] {
   if (!lost || "step" in lost) return [];
   const { trouble: _trouble, ...step } = lost;
@@ -154,7 +161,8 @@ function again({ lost }: Situation): Offer[] {
  *
  * It knows only what the observer knows and which page is open. Somebody who is not an
  * administrator is offered only what they may do. The colleague is offered any
- * change except to delete what the user has open. A generator picks one, and
+ * change except to delete what the user has open. What people try without the right to it is
+ * likelier while one of them is at the browser. A generator picks one, and
  * needs to know nothing else about the product.
  */
 export function offersFor(situation: Situation): Offer[] {
@@ -179,7 +187,7 @@ export function offersFor(situation: Situation): Offer[] {
         .filter(isTheirs)
         .map((step, _, all) => ({
           step: { act: "colleague" as const, step },
-          weight: COLLEAGUE / all.length,
+          weight: (COLLEAGUE * urgencyOf(step, situation)) / sumOf(all, situation),
         })),
     ),
   ];

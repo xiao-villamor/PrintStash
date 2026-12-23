@@ -238,7 +238,8 @@ describe("offers", () => {
     expect(tried).toContainEqual(expect.objectContaining({ person: "kim", collection: "tools" }));
     expect(tried).toContainEqual(expect.objectContaining({ person: "robin", model: "anvil" }));
     const robins = tried.filter(({ person }) => person === "robin");
-    expect(robins).not.toContainEqual(expect.objectContaining({ model: "clamp" }));
+    const withClamp = robins.filter((one) => "model" in one && one.model === "clamp");
+    expect(new Set(withClamp.map(({ tries }) => tries))).toEqual(new Set(["move"]));
     expect(robins).not.toContainEqual(expect.objectContaining({ collection: "tools" }));
     expect(robins).toContainEqual(expect.objectContaining({ document: "draft" }));
     expect(robins).toContainEqual(expect.objectContaining({ set: "shelf", tries: "rename" }));

@@ -118,6 +118,11 @@ describe("a role", () => {
       collection: "Parts/Small",
       role: "edit",
     },
+    {
+      grants: [grant("Parts"), grant("Parts/Small", "edit")],
+      collection: "Parts/Small",
+      role: "edit",
+    },
     { grants: [grant("Parts", "admin")], collection: null, role: null },
   ])("in $collection is $role by $grants", ({ grants, collection, role }) => {
     expect(roleIn(grants, collection)).toBe(role);
@@ -147,6 +152,38 @@ describe("what a person sees", () => {
     expect(collections).toMatchObject([{ path: "Small", role: "edit" }]);
     expect(documents?.map(({ name }) => name)).toEqual(["guide", "manual"]);
     expect({ trashedCollections, views }).toEqual({ trashedCollections: [], views: ["mine"] });
+  });
+  it("is a collection by its whole path only if they see all of it", () => {
+    const seen = (...grants: Grant[]) =>
+      worldFor({ ...known(installation({ grants })), person: "robin" }).collections;
+    expect(seen(grant("Parts/Small", "edit"))).toEqual([]);
+    expect(seen(grant("Parts/Small"), grant("Parts", "view", false))).toEqual([
+      "Parts",
+      "Parts/Small",
+    ]);
+  });
+  it("is no multipart set of another collection", () => {
+    const [stored, world] = [installation(), { ...known(), person: "robin" }];
+    expect(storedFor(stored, "robin").sets?.map(({ name }) => name)).toEqual(["lamp"]);
+    expect(worldFor(world).sets?.map(({ name }) => name)).toEqual(["lamp"]);
+    expect(storedFor(stored, "robin").setTrash?.map(({ name }) => name)).toEqual(["old lamp"]);
+  });
+  it.each([
+    { right: "view", wrong: [] },
+    { right: "edit", wrong: ["rights at /"] },
+    { right: "admin", wrong: ["rights at /"] },
+  ])("is a root page that offers the right to $right", ({ right, wrong }) => {
+    const shown = {
+      address: "/",
+      facts: [{ name: "rights", values: [right], complete: true }],
+      absent: [],
+      alerts: [],
+      deep: false,
+    };
+    const everything = installation({ grants: [grant("Parts", "admin")] });
+    expect(compareShown(shown, storedFor(everything, "robin")).map((one) => one.subject)).toEqual(
+      wrong,
+    );
   });
   it("is what the explorer may choose from", () => {
     const { models, documents, views } = worldFor({ ...known(), person: "robin" });
@@ -323,6 +360,58 @@ describe("rights", () => {
     expect(deleted.people?.[0].grants).toEqual([]);
     const restored = apply(deleted, { do: "restore-collection", collection: "Parts" });
     expect(restored.people?.[0].grants).toEqual(ROBIN.grants);
+  });
+  it.each<{ what: string; person: Partial<StoredPerson>; found: string[] }>([
+    { what: "are kept", person: { views: ["mine"] }, found: [] },
+    { what: "are lost", person: { views: [] }, found: ["missing saved view of robin: mine"] },
+    {
+      what: "are those of others",
+      person: { views: ["mine", "ours"] },
+      found: ["unexpected saved view of robin: ours"],
+    },
+  ])("tell when their saved views $what", ({ person, found }) => {
+    expect(
+      compareStored(known(), installation(person)).map(({ kind, subject }) => `${kind} ${subject}`),
+    ).toEqual(found);
+  });
+  it.each<{ what: string; grants: Grant[]; listed: string[]; wrong: string[] }>([
+    {
+      what: "that they administer from above",
+      grants: [grant("Parts", "admin")],
+      listed: ["Small"],
+      wrong: [],
+    },
+    {
+      what: "that they administered itself",
+      grants: [grant("Parts/Small", "admin")],
+      listed: ["Small"],
+      wrong: [],
+    },
+    {
+      what: "that they only edited",
+      grants: [grant("Parts/Small", "edit")],
+      listed: [],
+      wrong: [],
+    },
+    {
+      what: "that they only edited, all the same",
+      grants: [grant("Parts/Small", "edit")],
+      listed: ["Small"],
+      wrong: ["deleted collections of robin"],
+    },
+    {
+      what: "that they administer, not at all",
+      grants: [grant("Parts/Small", "admin")],
+      listed: [],
+      wrong: ["deleted collections of robin"],
+    },
+  ])("show in Trash a collection $what", ({ grants, listed, wrong }) => {
+    const before = known(installation({ grants }));
+    const world = apply(before, { do: "delete-collection", collection: "Parts/Small" });
+    const left = grants.filter(({ collection }) => collection !== "Parts/Small");
+    const stored = installation({ grants: left, trashedCollections: listed });
+    const found = compareStored(world, stored).map(({ subject }) => subject);
+    expect(found.filter((subject) => subject.startsWith("deleted collections"))).toEqual(wrong);
   });
   it("belong to somebody who exists", () => {
     const intent: Intent = { do: "withdraw", person: "nobody", collection: "Parts" };

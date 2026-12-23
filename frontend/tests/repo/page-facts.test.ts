@@ -332,6 +332,23 @@ describe("documents", () => {
   ])("are wrong in the $fact", ({ fact, address, snapshot }) => {
     expect(wrong(address, snapshot)).toEqual([fact]);
   });
+  describe("of a Model whose page has no section for them", () => {
+    const [bare] = attached("manual").split('  - region "Attachments');
+    const page = (snapshot: string, kept?: Stored) =>
+      compareShown(factsOf("/models/2", snapshot), kept ?? holding()).map(
+        ({ kind, expected }) => `${kind} ${expected}`,
+      );
+    it("are missed when it has some", () => {
+      expect(page(bare)).toEqual(["page-incomplete attachments, or an alert"]);
+    });
+    it("are not missed when it has none", () => {
+      expect(page(bare, { ...stored, documents: [GUIDE] })).toEqual([]);
+    });
+    it("are not missed on another tab", () => {
+      const overview = bare.replace('"Documentation" [selected]', '"Documentation"');
+      expect(factsOf("/models/2", overview).absent).not.toContain("attachments");
+    });
+  });
   it("are not on the page of one that was deleted", () => {
     const shown = wrong("/documents/9", documentPage("guide", "One"));
     expect(shown).toContain("document name");

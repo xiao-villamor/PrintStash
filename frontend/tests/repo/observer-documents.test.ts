@@ -152,6 +152,13 @@ describe("a document in the Library", () => {
       "unexpected document guide",
     ]);
   });
+  it("is lost when the public API lists none any more", () => {
+    const { documents: _documents, ...without } = installation([]);
+    expect(wrong(known(installation([guide, manual])), without)).toEqual([
+      "missing document guide",
+      "missing document manual of gear",
+    ]);
+  });
   it("is found by its name while its identity is unknown", () => {
     const { id: _id, collection, model: _model, ...written } = guide;
     const add: Intent = { do: "add-document", at: { collection }, document: written };

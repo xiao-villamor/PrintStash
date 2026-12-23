@@ -277,8 +277,16 @@ function readModel(main: Node): Reading {
       complete: !find(main, "button", MORE).length,
     });
   }
-  const [attachments] = find(main, "region", /^Attachments · \d+$/);
-  if (attachments) facts.push(fact("attachments", documentsIn(attachments)));
+  const [attachments] = find(main, "region", /^Attachments · \d+\+?$/);
+  if (attachments)
+    facts.push({
+      name: "attachments",
+      values: documentsIn(attachments),
+      complete: !attachments.name.endsWith("+"),
+    });
+  const documentation = find(main, "tab", /^Documentation(?: \d+)?$/).some(({ states }) =>
+    states.includes("[selected]"),
+  );
   const elsewhere = find(main, "tab").some(
     ({ name, states }) => name !== "Overview" && states.includes("[selected]"),
   );
@@ -287,6 +295,7 @@ function readModel(main: Node): Reading {
     "favorite",
     "revisions",
     ...(elsewhere ? [] : ["description", "collection", "tags"]),
+    ...(documentation ? ["attachments"] : []),
   ].filter((name) => !facts.some((one) => one.name === name));
   return { facts, absent };
 }

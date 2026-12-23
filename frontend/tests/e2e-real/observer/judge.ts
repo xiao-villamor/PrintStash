@@ -921,7 +921,11 @@ function owedBy(address: string, deep: boolean, stored: Stored): Map<string, Owe
 function undrawn({ address, absent, alerts }: Shown, stored: Stored): Discrepancy[] {
   const { asked, model } = modelAt(address, stored);
   if (alerts.length || (asked && !model)) return [];
-  const owed = absent.filter((name) => name !== "collection" || model?.collection);
+  const isExpected: Record<string, boolean> = {
+    collection: Boolean(model?.collection),
+    attachments: stored.documents?.some((one) => one.model === model?.id) ?? false,
+  };
+  const owed = absent.filter((name) => isExpected[name] ?? true);
   if (!owed.length) return [];
   return [
     {

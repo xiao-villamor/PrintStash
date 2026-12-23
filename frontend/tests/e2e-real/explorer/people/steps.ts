@@ -11,11 +11,18 @@ export type PeopleSteps = {
   overstep: Overstep;
 };
 
+/**
+ * What somebody tries without the right to it: to change a thing or to delete it, to put a new one
+ * into a collection or an old one of their own, and to give a role to themselves or to another.
+ */
 type Overstep = { person: string } & (
   | { model: string; tries: "rename" | "delete" }
   | { document: string; collection: string | null; tries: "rename" | "delete" }
   | { set: string; tries: "rename" | "delete" }
   | { collection: string; tries: "delete" | "raise" }
+  | { collection: string | null; tries: "create" }
+  | { collection: string; tries: "share"; to: string }
+  | { model: string; to: string | null; tries: "move" }
 );
 
 export type PeopleStep = StepOf<PeopleSteps>;

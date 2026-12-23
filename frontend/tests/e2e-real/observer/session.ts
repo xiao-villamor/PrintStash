@@ -115,6 +115,7 @@ export async function openSession(
     const entries: T[] = [];
     for (;;) {
       const page = await json<T[]>(`${path}?limit=${PAGE}&offset=${entries.length}`);
+      if (!Array.isArray(page)) throw new ReadFailed(`${path} answered no list`);
       entries.push(...page);
       if (page.length < PAGE) return entries;
     }
