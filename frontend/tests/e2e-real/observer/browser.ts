@@ -42,8 +42,7 @@ function reportNotices() {
   scan();
 }
 
-/** Where a request came from, and how many had begun until it did or, once it failed, until then. */
-type Flight = { page: Page | null; notices: number; order: number };
+type Flight = { page: Page | null; notices: number; begun: number };
 type Watched = { problem: Problem; request: string | null; flight: Flight | null };
 
 const hasLeftLibrary = (page: Page) => page.isClosed() || new URL(page.url()).pathname !== "/";
@@ -108,13 +107,13 @@ export async function watchBrowser(context: BrowserContext, secrets: readonly st
   const onRequest = (request: Request) => {
     if (STREAMS.has(request.resourceType())) return;
     started += 1;
-    flying.set(request, { page: pageOf(request), notices: notices.length, order: started });
+    flying.set(request, { page: pageOf(request), notices: notices.length, begun: started });
   };
   const landed = (request: Request): Flight =>
-    flying.get(request) ?? { page: pageOf(request), notices: 0, order: 0 };
+    flying.get(request) ?? { page: pageOf(request), notices: 0, begun: 0 };
   const onFinished = async (request: Request) => {
     const flight = landed(request);
-    const failure = { ...flight, order: started };
+    const failure = { ...flight, begun: started };
     const response = await request.response().catch(() => null);
     const code = response?.status() === 409 ? await codeOf(response) : null;
     flying.delete(request);
@@ -122,12 +121,12 @@ export async function watchBrowser(context: BrowserContext, secrets: readonly st
     if (response.status() >= 400)
       return failed(request, failure, `status ${response.status()}`, code);
     if (request.method() === "GET" && new URL(request.url()).pathname === LIST)
-      lists.set(flight.page, Math.max(flight.order, lists.get(flight.page) ?? 0));
+      lists.set(flight.page, Math.max(flight.begun, lists.get(flight.page) ?? 0));
     for (const { problem, request: key } of problems)
       if (problem.kind === "request" && key === keyOf(request)) problem.recovered = true;
   };
   const onFailed = (request: Request) => {
-    const flight = { ...landed(request), order: started };
+    const flight = { ...landed(request), begun: started };
     flying.delete(request);
     const reason = request.failure()?.errorText ?? "failed";
     if (reason !== "net::ERR_ABORTED") failed(request, flight, reason);
@@ -171,8 +170,8 @@ export async function watchBrowser(context: BrowserContext, secrets: readonly st
     evidence: (): Evidence => {
       for (const { problem, flight } of problems) {
         if (problem.kind !== "request" || !flight?.page) continue;
-        const { page, order } = flight;
-        if (hasLeftLibrary(page) || (lists.get(page) ?? 0) > order) problem.reread = true;
+        const { page, begun } = flight;
+        if (hasLeftLibrary(page) || (lists.get(page) ?? 0) > begun) problem.reread = true;
       }
       return { problems: problems.map(({ problem }) => problem), notices: [...notices] };
     },

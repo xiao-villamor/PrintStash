@@ -392,8 +392,7 @@ const modelAt = (address: string, { models }: Stored) => {
   return { asked: id !== undefined, model: models.find((entry) => String(entry.id) === id) };
 };
 
-/** The filters that leave only branches with a match in the sidebar. A search text is not one. */
-const NARROWING = [
+const FILTERS_OF_SIDEBAR = [
   "favorites",
   "tag",
   "printer_id",
@@ -415,7 +414,6 @@ const NARROWING = [
   "print_duration_max_s",
 ];
 
-/** What a list may show, and what of it must be there. */
 type Owed = { may: string[]; must: string[] };
 const exactly = (values: string[]): Owed => ({ may: values, must: values });
 
@@ -429,7 +427,7 @@ function branchesOf({ pathname, searchParams }: URL, { models, collections }: St
     models,
     collections.map(({ path }) => path),
   );
-  const narrowed = NARROWING.filter((key) => pathname === "/" && searchParams.has(key));
+  const narrowed = FILTERS_OF_SIDEBAR.filter((key) => pathname === "/" && searchParams.has(key));
   const starred = models.filter(({ favorite }) => favorite);
   const byFavorite = narrowed.join() === "favorites" && searchParams.get("favorites") === "true";
   const matching = branches(
