@@ -65,6 +65,29 @@ def _bad_checksum(payload: bytes) -> bytes:
     return bytes(damaged)
 
 
+def _first_block(payload: bytes) -> tuple[bytes, int, bytes]:
+    """Split a gzip stream around the byte that opens its first deflate block.
+
+    Its lowest bit marks the last block and the next two give the block's type.
+    Flipping any later byte near the start damages the block's code table, which
+    depends on the content: about one archive in sixty keeps a readable manifest.
+    """
+    assert payload[3] == 0, "an optional gzip header field moves the first block"
+    return payload[:10], payload[10], payload[11:]
+
+
+def _flipped_start(payload: bytes) -> bytes:
+    """Give the first block the type deflate reserves, so nothing can be read."""
+    header, opening, rest = _first_block(payload)
+    return header + bytes([opening | 0b110]) + rest
+
+
+def _flipped_final_block(payload: bytes) -> bytes:
+    """Flip the last-block mark: the manifest reads well, the rest does not."""
+    header, opening, rest = _first_block(payload)
+    return header + bytes([opening ^ 0b1]) + rest
+
+
 def _invalid_deflate(payload: bytes) -> bytes:
     """Replace the second half with a block type deflate does not define."""
     content = gzip.decompress(payload)
@@ -208,6 +231,7 @@ def _nested_manifest(payload: bytes) -> bytes:
 
 CONTAINER_DAMAGE: dict[str, Damage] = {
     "bad-crc": _bad_checksum,
+    "flipped-final-block": _flipped_final_block,
     "truncated-half": lambda payload: payload[: len(payload) // 2],
     "truncated-trailer": lambda payload: payload[:-4],
     "invalid-deflate": _invalid_deflate,
@@ -233,9 +257,7 @@ UNLISTED_DAMAGE: dict[str, Damage] = {
     "empty": lambda _payload: b"",
     "not-gzip": lambda _payload: b"PK" + bytes(512),
     "truncated-start": lambda payload: payload[:200],
-    "flipped-start": lambda payload: (
-        payload[:20] + bytes([payload[20] ^ 0xFF]) + payload[21:]
-    ),
+    "flipped-start": _flipped_start,
     "nested-manifest": _nested_manifest,
 }
 
