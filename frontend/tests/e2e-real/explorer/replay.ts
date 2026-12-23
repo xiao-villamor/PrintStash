@@ -2,7 +2,7 @@ import { isDeepStrictEqual } from "node:util";
 import { publishableFindings } from "./corpus.ts";
 import type { Generator } from "./generator.ts";
 import type { Finding } from "./journey.ts";
-import type { Step } from "./offers.ts";
+import type { Step } from "./domains.ts";
 import type { Replay, Run, summarize } from "./report.ts";
 import { failuresOf } from "./same.ts";
 

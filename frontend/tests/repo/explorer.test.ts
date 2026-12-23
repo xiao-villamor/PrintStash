@@ -3,14 +3,14 @@
  * its user could not do is a false alarm, and an empty run must not read as proof.
  */
 import { describe, expect, it } from "vitest";
+import type { Place, Situation, Step } from "../e2e-real/explorer/domains";
+import { artifact, contentOf } from "../e2e-real/explorer/files";
 import type { Host } from "../e2e-real/explorer/generator";
 import { overtakingOf, STARTS } from "../e2e-real/explorer/colleague";
 import { createGuide } from "../e2e-real/explorer/guide";
 import { newTally, type Finding } from "../e2e-real/explorer/journey";
 import { covering, knownFindings, type Known } from "../e2e-real/explorer/known";
 import {
-  artifact,
-  contentOf,
   intentOf,
   offersFor,
   outcomeOf,
@@ -19,12 +19,9 @@ import {
   stateOf,
   TRIALS,
   trialOf,
+  weightOf,
   WEIGHTS,
-  type Act,
   type Offer,
-  type Place,
-  type Situation,
-  type Step,
 } from "../e2e-real/explorer/offers";
 import { EXIT, summarize, type Run } from "../e2e-real/explorer/report";
 import { generator } from "../e2e-real/explorer/seeded";
@@ -85,7 +82,7 @@ describe("offers", () => {
     ]);
     expect(new Set(acts)).toEqual(new Set(Object.keys(WEIGHTS)));
   });
-  it.each<{ act: Act; place: Place }>([
+  it.each<{ act: Step["act"]; place: Place }>([
     { act: "rename", place: root },
     { act: "restore", place: root },
     { act: "upload", place: { page: "model", model: "anvil" } },
@@ -105,7 +102,7 @@ describe("offers", () => {
     const total = offersFor(at({ page: "trash" }))
       .filter(({ step }) => step.act === "restore")
       .reduce((sum, { weight }) => sum + weight, 0);
-    expect(total).toBeCloseTo(WEIGHTS.restore);
+    expect(total).toBeCloseTo(weightOf({ act: "restore", model: "wedge" }));
   });
   it("let the user repeat a step only while its answer is lost", () => {
     const lost: Step = { act: "upload", model: "a", collection: null, files: [], trouble: "slow" };

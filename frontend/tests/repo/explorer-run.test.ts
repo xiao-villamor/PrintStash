@@ -6,7 +6,8 @@ import { mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import type { StartState } from "../e2e-real/explorer/colleague";
+import type { StartState } from "../e2e-real/explorer/act";
+import type { Step } from "../e2e-real/explorer/domains";
 import type { Case } from "../e2e-real/explorer/corpus";
 import {
   Found,
@@ -17,7 +18,6 @@ import {
   type Finding,
   type Notes,
 } from "../e2e-real/explorer/journey";
-import type { Step } from "../e2e-real/explorer/offers";
 import { openPlayer } from "../e2e-real/explorer/player";
 import { endOf, replayed, replayOf, type Ended } from "../e2e-real/explorer/replay";
 import { EXIT, summarize, type Replay } from "../e2e-real/explorer/report";

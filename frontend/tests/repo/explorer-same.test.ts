@@ -3,8 +3,8 @@
  * strict and it cannot shorten anything. Too loose and it gives back another defect.
  */
 import { describe, expect, it } from "vitest";
+import type { Bare, Step } from "../e2e-real/explorer/domains";
 import type { Finding } from "../e2e-real/explorer/journey";
-import type { Bare, Step } from "../e2e-real/explorer/offers";
 import { failureOf, failuresOf } from "../e2e-real/explorer/same";
 
 type Seen = { finding: Finding; steps: Step[] };

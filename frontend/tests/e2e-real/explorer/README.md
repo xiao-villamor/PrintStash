@@ -94,8 +94,15 @@ generator nor its seed.
 
 ## Steps
 
-[offers.ts](offers.ts) holds the acts, their weights and when each is possible.
-[user.ts](user.ts) performs them. A step may carry a trouble:
+Each part of the product is a domain that owns its acts: what a step holds, when it is offered,
+how a browser performs it, what it asks of the product and how it ends. [act.ts](act.ts) says
+what a domain and an act are. [library](library/domain.ts) is the Library, the page of a Model
+and Trash. [browsing.ts](browsing.ts) has the acts about the browser itself, such as another tab.
+To add a domain, write it in a folder of its own and name its steps, its pages and itself in
+[domains.ts](domains.ts). No file of another domain changes.
+
+[offers.ts](offers.ts) puts the offers of all domains together. [user.ts](user.ts) is the person
+at the browser, who puts away what the last step left open and meets the trouble around a step:
 
 | Trouble        | What happens                                                              |
 | -------------- | ------------------------------------------------------------------------- |

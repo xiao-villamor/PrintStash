@@ -3,22 +3,22 @@ import { isDeepStrictEqual } from "node:util";
 import { failuresAmong } from "./closing.ts";
 import type { Installation } from "../harness/installation.ts";
 import { observeTabs } from "../observer/installation-views.ts";
-import type { Discrepancy, Stored } from "../observer/judge.ts";
+import type { Discrepancy } from "../observer/judge.ts";
 import type { Special } from "../observer/observer.ts";
-import { deletedIn, overtakingOf, type Colleague, type StartState } from "./colleague.ts";
+import type { StartState } from "./act.ts";
+import { deletedIn, overtakingOf, type Colleague } from "./colleague.ts";
+import type { Situation, Step } from "./domains.ts";
 import { covering, type Known } from "./known.ts";
 import {
   intentOf,
-  LOOKS,
+  isLook,
   offersFor,
   outcomeOf,
+  placeAt,
   sharesTarget,
   stateOf,
   trialOf,
   type Offer,
-  type Place,
-  type Situation,
-  type Step,
 } from "./offers.ts";
 import { fitted } from "./shorter.ts";
 import { signInUser, type User } from "./user.ts";
@@ -101,20 +101,6 @@ export const recentOf = (steps: Step[]): Step[] =>
       0,
     ),
   );
-
-function placeAt(address: string, { models, collections }: Stored): Place {
-  const { pathname, searchParams } = new URL(address);
-  const id = /^\/models\/(\d+)$/.exec(pathname)?.[1];
-  const model = models.find((entry) => String(entry.id) === id);
-  if (model) return { page: "model", model: model.name };
-  if (pathname === "/settings" && searchParams.get("section") === "trash") return { page: "trash" };
-  if (pathname !== "/") return { page: "elsewhere" };
-  const asked = searchParams.get("c");
-  const collection = collections.find((entry) => entry.address === asked);
-  if (asked !== null && !collection) return { page: "elsewhere" };
-  const filtered = searchParams.get("favorites") === "true" || searchParams.has("q");
-  return { page: "library", collection: collection?.path ?? null, filtered };
-}
 
 /** An installation that is ready for a journey: the colleague has stocked it. */
 export type Scene = { installation: Installation; colleague: Colleague; start: StartState };
@@ -252,7 +238,7 @@ export async function follow(
   const specialOf = (step: Step): Special => {
     if (step.trouble === "overtaken") return { outdated: true };
     if (step.act === "colleague") return { reload: false };
-    if (!LOOKS.has(step.act)) return {};
+    if (!isLook(step)) return {};
     const { page } = placeAt(user.address(), observer.state().stored);
     const look = `${step.act} ${page}`;
     const reload = !tally.looked.has(look);

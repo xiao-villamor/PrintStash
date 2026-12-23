@@ -1,6 +1,6 @@
 import { redact } from "../observer/redact.ts";
 import { failuresAmong, thenClose } from "./closing.ts";
-import type { StartState } from "./colleague.ts";
+import type { StartState } from "./act.ts";
 import {
   Found,
   NotOffered,
@@ -9,7 +9,7 @@ import {
   type Journey,
   type Notes,
 } from "./journey.ts";
-import type { Step } from "./offers.ts";
+import type { Step } from "./domains.ts";
 
 /** A browser, and the journeys of its users. */
 export type Player<Scene> = {

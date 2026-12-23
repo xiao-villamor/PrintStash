@@ -4,11 +4,11 @@
  */
 import { test, expect } from "@playwright/test";
 import { finish } from "../harness/journey";
-import type { StartState } from "./colleague";
+import type { StartState } from "./act";
 import { newTally } from "./journey";
 import { knownFindings } from "./known";
 import { machine } from "./machine";
-import type { Step } from "./offers";
+import type { Step } from "./domains";
 
 const SEQUENCES: { what: string; start: StartState; steps: Step[] }[] = [
   {

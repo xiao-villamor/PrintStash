@@ -4,15 +4,10 @@
  * stands in for the browser, so that each rule is checked without one.
  */
 import { describe, expect, it } from "vitest";
+import type { Bare, Place, Step } from "../e2e-real/explorer/domains";
+import { artifact } from "../e2e-real/explorer/files";
 import type { Finding } from "../e2e-real/explorer/journey";
-import {
-  artifact,
-  intentOf,
-  offersFor,
-  type Bare,
-  type Place,
-  type Step,
-} from "../e2e-real/explorer/offers";
+import { intentOf, offersFor } from "../e2e-real/explorer/offers";
 import { reduce, TIMES, type Failure } from "../e2e-real/explorer/reduce";
 import type { Attempt } from "../e2e-real/explorer/scenes";
 import { walk } from "../e2e-real/explorer/shorter";

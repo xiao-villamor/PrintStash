@@ -1,11 +1,11 @@
 import { join } from "node:path";
 import { failuresAmong, thenClose } from "./closing.ts";
-import type { StartState } from "./colleague.ts";
+import type { StartState } from "./act.ts";
 import { publishableFindings } from "./corpus.ts";
 import { newTally } from "./journey.ts";
 import type { Known } from "./known.ts";
 import { claimPlace, releasePlace } from "./leftovers.ts";
-import type { Step } from "./offers.ts";
+import type { Step } from "./domains.ts";
 import { played, scenesIn, type Attempt, type Machine } from "./scenes.ts";
 import { walk } from "./shorter.ts";
 

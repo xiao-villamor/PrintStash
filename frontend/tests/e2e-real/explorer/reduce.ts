@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 import { direct } from "./direct.ts";
 import type { Finding } from "./journey.ts";
-import type { Step } from "./offers.ts";
+import type { Step } from "./domains.ts";
 import { failuresOf } from "./same.ts";
 import type { Attempt } from "./scenes.ts";
 import { simplified, without } from "./shorter.ts";

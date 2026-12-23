@@ -3,6 +3,8 @@
  * stays impossible is a defect, even in a check that also meets one written down already.
  */
 import { beforeEach, describe, expect, it } from "vitest";
+import type { StartState } from "../e2e-real/explorer/act";
+import type { Bare, Step } from "../e2e-real/explorer/domains";
 import {
   follow,
   Found,
@@ -13,9 +15,8 @@ import {
   type Cast,
   type Recognise,
 } from "../e2e-real/explorer/journey";
-import { deletedIn, type StartState } from "../e2e-real/explorer/colleague";
+import { deletedIn } from "../e2e-real/explorer/colleague";
 import type { Known } from "../e2e-real/explorer/known";
-import type { Bare, Step } from "../e2e-real/explorer/offers";
 import type { Stored } from "../e2e-real/observer/judge";
 import type { Doer, Special, Verdict } from "../e2e-real/observer/observer";
 import type { Outcome } from "../e2e-real/observer/world";

@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import { thenClose } from "./closing.ts";
-import type { StartState } from "./colleague.ts";
+import type { StartState } from "./act.ts";
 import { recogniserOf, type Case } from "./corpus.ts";
 import type { Generator, Host } from "./generator.ts";
 import { createGuide } from "./guide.ts";

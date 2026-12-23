@@ -1,7 +1,9 @@
-import { STARTS, type StartState } from "./colleague.ts";
+import type { StartState } from "./act.ts";
+import { STARTS } from "./colleague.ts";
 import type { Finding, Tally } from "./journey.ts";
 import type { Attempt } from "./scenes.ts";
-import { LOOKS, TRIALS, WEIGHTS, type Step } from "./offers.ts";
+import type { Step } from "./domains.ts";
+import { LOOKS, TRIALS, WEIGHTS } from "./offers.ts";
 
 /**
  * A journey that ended in something new, and when it did. It has no steps if that was met while

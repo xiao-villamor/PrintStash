@@ -2,10 +2,12 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 import { join } from "node:path";
 import { sha256 } from "../observer/api.ts";
 import { redact } from "../observer/redact.ts";
-import type { StartState } from "./colleague.ts";
+import type { StartState } from "./act.ts";
 import { recentOf, type Finding, type Recognise } from "./journey.ts";
 import { covering, type Known } from "./known.ts";
-import { artifact, doneBy, trialOf, type Step } from "./offers.ts";
+import type { Step } from "./domains.ts";
+import { artifact } from "./files.ts";
+import { doneBy, trialOf } from "./offers.ts";
 import { countedFor, TIMES, type Failure } from "./reduce.ts";
 import { failureOf, failuresOf } from "./same.ts";
 import type { Attempt } from "./scenes.ts";

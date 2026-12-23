@@ -4,7 +4,8 @@
  * wrong thing and report a defect that is not there.
  */
 import { describe, expect, it } from "vitest";
-import type { Bare, Offer, Step } from "../e2e-real/explorer/offers";
+import type { Bare, Step } from "../e2e-real/explorer/domains";
+import type { Offer } from "../e2e-real/explorer/offers";
 import { fitted, simplified, without } from "../e2e-real/explorer/shorter";
 
 const offering = (...steps: Step[]): Offer[] => steps.map((step) => ({ step, weight: 1 }));

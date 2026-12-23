@@ -6,6 +6,9 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import type { Trouble } from "../e2e-real/explorer/act";
+import type { Step } from "../e2e-real/explorer/domains";
+import { artifact } from "../e2e-real/explorer/files";
 import { failureIn, outcomeOf } from "../e2e-real/explorer/confirm";
 import {
   caseOf,
@@ -25,7 +28,7 @@ import {
 } from "../e2e-real/explorer/corpus";
 import type { Finding } from "../e2e-real/explorer/journey";
 import type { Known } from "../e2e-real/explorer/known";
-import { artifact, WEIGHTS, type Step, type Trouble } from "../e2e-real/explorer/offers";
+import { WEIGHTS } from "../e2e-real/explorer/offers";
 import type { Failure, Reduction } from "../e2e-real/explorer/reduce";
 import { failuresOf } from "../e2e-real/explorer/same";
 import type { Attempt } from "../e2e-real/explorer/scenes";
