@@ -2,7 +2,7 @@ import { leaf } from "../../observer/judge.ts";
 import { button, link } from "../controls.ts";
 import type { ActsOf, Situation } from "../domains.ts";
 import { escaped } from "../names.ts";
-import { card, details, rowOf, tree } from "./page.ts";
+import { card, details, rowOf, tree, stopSelecting } from "./page.ts";
 import {
   childOf,
   inside,
@@ -53,6 +53,7 @@ export const looks: ActsOf<Looks> = {
     where: ({ model }, { homeOf }) => inside(homeOf(model)),
     leadsTo: ({ model }) => onModel(model),
     look: async (page, { model }) => {
+      await stopSelecting(page);
       await card(page, model).hover();
       return card(page, model).getByRole("link", { name: "Open full page" }).click();
     },

@@ -22,11 +22,16 @@ export const card = (page: Page, model: string) =>
     .getByRole("article")
     .filter({ has: page.getByRole("checkbox", { name: `Select ${model}`, exact: true }) });
 
+/** Leave the selection that a refused action keeps, in which a card opens no page. */
+export async function stopSelecting(page: Page) {
+  const done = button(page.getByRole("main"), "Done");
+  if (await done.isVisible()) await done.click();
+}
+
 /** Select some Models and folders of the open collection, and nothing else. */
 export async function select(page: Page, models: string[], collections: string[]) {
   const main = page.getByRole("main");
-  const done = button(main, "Done");
-  if (await done.isVisible()) await done.click();
+  await stopSelecting(page);
   for (const model of models) {
     await card(page, model).hover();
     await main.getByRole("checkbox", { name: `Select ${model}`, exact: true }).click();
