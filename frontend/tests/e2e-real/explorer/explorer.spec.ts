@@ -35,6 +35,17 @@ const SEQUENCES: { what: string; start: StartState; steps: Step[] }[] = [
     ],
   },
   {
+    what: "a move that is repeated because no answer came",
+    start: "stocked",
+    steps: [
+      { act: "open-model", model: "anvil" },
+      { act: "move", model: "anvil", from: null, to: "tools", trouble: "answer-lost" },
+      { act: "repeat", step: { act: "move", model: "anvil", from: null, to: "tools" } },
+      { act: "move", model: "anvil", from: "tools", to: null, trouble: "request-lost" },
+      { act: "repeat", step: { act: "move", model: "anvil", from: "tools", to: null } },
+    ],
+  },
+  {
     what: "a Library that shows only favorites",
     start: "stocked",
     steps: [

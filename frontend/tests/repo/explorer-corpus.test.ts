@@ -291,6 +291,13 @@ describe("recogniserOf", () => {
     const answered = one.discrepancies.map((each) => ({ ...each, found: "status 500" }));
     expect(recogniserOf(cases)(answered, one.minimal)).toEqual(answered.map(() => undefined));
   });
+  it("tells a look-up of what a colleague deleted from any other", () => {
+    const cases = corpus().filter(({ id }) => id.startsWith("request-unhandled"));
+    const [one] = cases;
+    const expected = "a notice or a successful retry";
+    const other = one.discrepancies.map((each) => ({ ...each, expected }));
+    expect(recogniserOf(cases)(other, one.minimal)).toEqual(other.map(() => undefined));
+  });
 });
 
 describe("knownBesides", () => {

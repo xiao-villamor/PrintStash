@@ -5,6 +5,7 @@ import {
   adopt,
   comparePrinted,
   compareProblems,
+  compareRefusals,
   compareReload,
   compareShown,
   compareStay,
@@ -226,6 +227,7 @@ export async function createObserver(views: Views, limits: Partial<Limits> = {})
       ...discrepancies,
       ...failedWork(work),
       ...compareTold([...refused, ...unsaved], notices),
+      ...compareRefusals(problems),
       ...compareProblems(problems, notices, shown, { gone, troubled, taken }),
       ...(closes ? compareStay(shown, gone) : []),
       ...(untold ? [] : compareShown(shown, stored)),
@@ -354,7 +356,12 @@ export async function createObserver(views: Views, limits: Partial<Limits> = {})
         detail = view.detail;
       }
       before = now;
-      if (now >= timeoutMs) return giveUp("unsettled", detail, { ms: now, workMs });
+      if (now >= timeoutMs) {
+        const discrepancies = compareRefusals(views.evidence().problems);
+        if (!discrepancies.length) return giveUp("unsettled", detail, { ms: now, workMs });
+        await views.endCheck(null).catch(() => undefined);
+        return { verdict: "disagrees", discrepancies, ms: now, workMs };
+      }
       await pause(!view.settled && view.idle ? POLL_MS.page : POLL_MS.work);
     }
   };

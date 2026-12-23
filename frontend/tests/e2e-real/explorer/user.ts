@@ -54,8 +54,9 @@ const entering = (target: Locator, twice: boolean): Press => ({
   },
 });
 
-async function pickCollection(page: Page, from: string | null, to: string | null) {
-  const now = from === null ? "None" : new RegExp(`^(?:${escaped(from)}|${escaped(leaf(from))})$`);
+async function pickCollection(page: Page, held: (string | null)[], to: string | null) {
+  const names = held.flatMap((path) => (path === null ? ["None"] : [path, leaf(path)]));
+  const now = new RegExp(`^(?:${names.map(escaped).join("|")})$`);
   await button(details(page), now).click();
   const option = to === null ? /^None$/ : new RegExp(`^${escaped(to)} \\(\\d+\\)$`);
   await page
@@ -64,7 +65,8 @@ async function pickCollection(page: Page, from: string | null, to: string | null
     .click();
 }
 
-async function prepare(page: Page, step: Step, twice: boolean): Promise<Press> {
+/** `again` says that the step was tried before, and that it may have taken effect. */
+async function prepare(page: Page, step: Step, twice: boolean, again = false): Promise<Press> {
   switch (step.act) {
     case "create-collection":
       await button(page.getByRole("main"), "New collection").first().click();
@@ -107,7 +109,7 @@ async function prepare(page: Page, step: Step, twice: boolean): Promise<Press> {
       return clicking(button(details(page), "Save changes"), twice);
     case "move":
       await button(page, "Edit details").click();
-      await pickCollection(page, step.from, step.to);
+      await pickCollection(page, again ? [step.from, step.to] : [step.from], step.to);
       return clicking(button(details(page), "Save changes"), twice);
     case "tag": {
       await button(
@@ -160,7 +162,7 @@ async function pressAgain(page: Page, step: Step): Promise<Press> {
   const review = button(details(page), "Review latest version");
   if (await review.isVisible()) await review.click();
   await dismiss(page);
-  return prepare(page, step, false);
+  return prepare(page, step, false, true);
 }
 
 async function dismiss(page: Page) {

@@ -55,7 +55,8 @@ and cookies are never read, and of all bodies only the error code of an answer 4
 One refusal is part of the product's contract. The read of thumbnails is answered 409
 `browse_refresh_required` when what the user may see changed meanwhile. It is accepted once the
 same page has read the Library's list again, or has left the Library. Any other 409 is judged
-like every failed request, and so is this one if the page does nothing about it.
+like every failed request, and so is this one if the page does nothing about it. More than ten
+of them in one check are a finding, even if the page never settles.
 
 ## When the installation has settled
 
@@ -102,9 +103,10 @@ deletion that succeeded (`page-disagrees`). While the user cannot know whether t
 worked, or after they go back to that address, the page may say that it does not exist.
 
 The same holds for a look-up of a collection by its path or id and for a read of its children,
-with two limits. The old address
-of a collection that was renamed is not deleted, so a 404 for it is reported. So is a look-up of
-a collection that a colleague deleted, because nobody told the user.
+with two limits. The old address of a collection that was renamed is not deleted, so a 404 for
+it is reported. So is a look-up of a collection that a colleague deleted, because nobody told
+the user. These are two failures: what was expected tells them apart, so an open case of one
+never excuses the other.
 
 ## After a lost response
 

@@ -560,6 +560,23 @@ describe("observer", () => {
     ])("does not excuse $but", async ({ problem }) => {
       expect(await judged(problem)).toEqual(["request-unhandled"]);
     });
+    const refusals = (count: number) => Array.from({ length: count }, () => outdated);
+    it.each([
+      { count: 10, kinds: [] },
+      { count: 11, kinds: ["request-unhandled"] },
+    ])("may be refused $count times: $kinds", async ({ count, kinds }) => {
+      const world = installation();
+      const observer = await createObserver(world.views, LIMITS);
+      world.problems.push(...refusals(count));
+      expect(kindsOf(await observer.check())).toEqual(kinds);
+    });
+    it("are a finding if the page never settles because of them", async () => {
+      const world = installation();
+      const observer = await createObserver(world.views, LIMITS);
+      world.problems.push(...refusals(11));
+      world.waits.page = "2 requests of the page";
+      expect(kindsOf(await observer.check())).toEqual(["request-unhandled"]);
+    });
   });
 
   describe("a sidebar with a filter", () => {
@@ -605,7 +622,14 @@ describe("observer", () => {
         address: "/?favorites=true&v=models",
         name: "folder tree",
         values: ["Spares"],
-        expected: "Parts, Spares",
+        expected: "Parts",
+      },
+      {
+        but: "a branch without a favorite",
+        address: "/?favorites=true&v=models",
+        name: "folder tree",
+        values: ["Parts", "Spares"],
+        expected: "Parts",
       },
       {
         but: "a missing favorite outside collections",
@@ -759,7 +783,9 @@ describe("observer", () => {
     it.each(LOOKUPS)("does not excuse %s if a colleague deleted it", async (lookup) => {
       const { world, observer } = await deleted("colleague");
       world.problems.push(lookedUp(lookup));
-      expect(kindsOf(await observer.check())).toEqual(["request-unhandled"]);
+      expect(await observer.check()).toMatchObject({
+        discrepancies: [{ expected: "a notice, as somebody else deleted it" }],
+      });
     });
     it.each<{ but: string; problem: Problem }>([
       { but: "another collection", problem: lookedUp("?c=part") },
@@ -782,7 +808,9 @@ describe("observer", () => {
       observer.record({ do: "rename-collection", collection: "Parts", to: "Spares" }, "done");
       world.stored.collections = [{ id: 1, path: "Spares", address: "spares" }];
       world.problems.push(lookedUp("?c=parts"));
-      expect(kindsOf(await observer.check())).toEqual(["request-unhandled"]);
+      expect(await observer.check()).toMatchObject({
+        discrepancies: [{ expected: "a notice or a successful retry" }],
+      });
     });
   });
 

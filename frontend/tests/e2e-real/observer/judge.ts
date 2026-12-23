@@ -437,7 +437,10 @@ function branchesOf({ pathname, searchParams }: URL, { models, collections }: St
   );
   const owed = (fact: "tree" | "folder tree"): [string, Owed] => [
     fact,
-    { may: all[fact], must: (narrowed.length ? matching : all)[fact] },
+    {
+      may: (byFavorite ? matching : all)[fact],
+      must: (narrowed.length ? matching : all)[fact],
+    },
   ];
   return [owed("tree"), owed("folder tree")];
 }
@@ -552,6 +555,25 @@ const isOutdatedRead = ({ method, address, reason, code }: Problem & { kind: "re
   reason === "status 409" &&
   code === "browse_refresh_required";
 
+/** Far more than one action can need: the page reads the list again after each refusal. */
+const ENDLESS_REFUSALS = 10;
+
+/** Thumbnails that go on being refused, although the page reads the list again each time. */
+export function compareRefusals(problems: Problem[]): Discrepancy[] {
+  const outdated = problems.filter(
+    (problem) => problem.kind === "request" && isOutdatedRead(problem),
+  );
+  if (outdated.length <= ENDLESS_REFUSALS) return [];
+  return [
+    {
+      kind: "request-unhandled",
+      subject: "thumbnails of the Library",
+      expected: "an answer once the list is read again",
+      found: "refused again and again",
+    },
+  ];
+}
+
 const RESOURCE = /^\/api\/v1\/((?:models|files|collections)\/\d+)(?=[/?]|$)/;
 
 /** The name the user knows a resource by, and the resource that stays the same if it is renamed. */
@@ -619,7 +641,8 @@ export function compareStay({ address, alerts }: Shown, gone: Map<string, string
  *
  * `gone` is what is deleted. A page may ask for that once more and be answered 404, and then an
  * error is what the user must not see, unless something else is `troubled`. A look-up of a
- * collection in `taken`, which somebody else deleted, is not accepted.
+ * collection in `taken`, which somebody else deleted, is not accepted, and says so: it is
+ * another failure than a look-up of a collection that is still there or was renamed.
  *
  * The product answers 409 when what a page may see changed while its thumbnails were read, and
  * the page must then read the Library's list again.
@@ -658,7 +681,10 @@ export function compareProblems(
       {
         kind: "request-unhandled",
         subject: `${problem.method} ${problem.address}`,
-        expected: "a notice or a successful retry",
+        expected:
+          read && foreign
+            ? "a notice, as somebody else deleted it"
+            : "a notice or a successful retry",
         found: problem.reason,
       },
     ];

@@ -4,7 +4,7 @@
   "class": "product",
   "priority": "low",
   "note": "The user opens Trash from a collection and a colleague deletes that collection. The page asks for its path, gets a 404 and says nothing.",
-  "failure": "request-unhandled | GET /api/v#/collections/lookup?path=[hidden] | a notice or a successful retry → status 404",
+  "failure": "request-unhandled | GET /api/v#/collections/lookup?path=[hidden] | a notice, as somebody else deleted it → status 404",
   "commit": "4f8428e0fa6829e592aaeda55224ccd702b44706",
   "changed": true,
   "seed": 0,
@@ -65,13 +65,13 @@
     {
       "kind": "request-unhandled",
       "subject": "GET /api/v1/collections/lookup?path=[hidden]",
-      "expected": "a notice or a successful retry",
+      "expected": "a notice, as somebody else deleted it",
       "found": "status 404"
     },
     {
       "kind": "request-unhandled",
       "subject": "GET /api/v1/collections/lookup?path=[hidden]",
-      "expected": "a notice or a successful retry",
+      "expected": "a notice, as somebody else deleted it",
       "found": "status 404"
     }
   ]
