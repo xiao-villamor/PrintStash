@@ -3,7 +3,7 @@
  * its user could not do is a false alarm, and an empty run must not read as proof.
  */
 import { describe, expect, it } from "vitest";
-import type { Place, Situation, Step } from "../e2e-real/explorer/domains";
+import type { Focus, Place, Situation, Step } from "../e2e-real/explorer/domains";
 import { artifact, contentOf } from "../e2e-real/explorer/files";
 import { printing as PRINTING } from "../e2e-real/explorer/printing/domain";
 import type { Host } from "../e2e-real/explorer/generator";
@@ -324,6 +324,14 @@ describe("the guide", () => {
     guide.took(tag, onModel, onModel, "stocked");
     expect(weigh("stocked")).toBeLessThan(before / 5);
     expect(weigh("empty")).toBeGreaterThan(weigh("stocked") * 5);
+  });
+  it("values a road only for what the domain can do at its end", () => {
+    const situation = at({ page: "queue" }, { world: worldWithPrinters });
+    const road = (focus: Focus) =>
+      createGuide(focus)
+        .weigh(offersFor(situation), situation, "busy")
+        .find(({ step }) => step.act === "open-library")?.weight;
+    expect(road("printing")).toBeLessThan(road("all") ?? 0);
   });
   it("offers the steps it was given", () => {
     const offers = offersFor(onModel);

@@ -63,7 +63,7 @@ export async function explore<Scene>(
   const recognise = recogniserOf(plan.cases);
   const known = knownFindings();
   const tally = newTally();
-  const guide = createGuide();
+  const guide = createGuide(focus);
   const inconclusive: string[] = [];
   const repeated: Repeat[] = [];
   const discoveries: Discovery[] = [];
