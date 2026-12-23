@@ -1,5 +1,5 @@
 import { leaf } from "../../observer/judge.ts";
-import type { World } from "../../observer/world.ts";
+import { isGcode, type World } from "../../observer/world.ts";
 import { button, clicking, entering } from "../controls.ts";
 import type { ActsOf } from "../domains.ts";
 import { artifact } from "../files.ts";
@@ -156,9 +156,7 @@ export function changesInLibrary(world: World, here: string | null, serial: numb
   const within = here === null ? "" : `${here}/`;
   const siblings = world.collections.filter((path) => childOf(path, here));
   const model = `${NOUNS[serial % NOUNS.length]} ${serial}`;
-  const held = world.models.flatMap(({ files }) =>
-    files.filter(({ name }) => name.endsWith(".gcode")),
-  );
+  const held = world.models.flatMap(({ files }) => files.filter(isGcode));
   return [
     { act: "create-collection", collection: `${within}shelf ${serial}`, taken: false },
     ...siblings

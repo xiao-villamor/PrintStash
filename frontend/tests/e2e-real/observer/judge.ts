@@ -1,12 +1,13 @@
-import type {
-  About,
-  Action,
-  Mark,
-  Model,
-  Order,
-  Trashed,
-  TrashedCollection,
-  World,
+import {
+  isGcode,
+  type About,
+  type Action,
+  type Mark,
+  type Model,
+  type Order,
+  type Trashed,
+  type TrashedCollection,
+  type World,
 } from "./world.ts";
 
 export const KINDS = [
@@ -191,14 +192,11 @@ const marksWords = ({ label, status, notes, tags, recommended }: Mark) => ({
   recommended: recommended === null ? "undecided" : String(recommended),
 });
 
-const GCODE = /\.(?:gcode|gco|g|bgcode)$/i;
-
 function marksOf(expected: Model, found: StoredModel): Discrepancy[] {
   const marks = expected.kept?.marks ?? [];
   const held = found.kept?.marks ?? [];
   const nameOf = ({ sha256 }: Mark) =>
     found.files.find((file) => file.sha256 === sha256)?.name ?? short(sha256);
-  const isGcode = (one: Mark) => GCODE.test(nameOf(one));
   const same = (a: Mark, b: Mark) => {
     const [before, now] = [marksWords(a), marksWords(b)];
     if (before.recommended === "undecided") now.recommended = before.recommended;
@@ -217,8 +215,8 @@ function marksOf(expected: Model, found: StoredModel): Discrepancy[] {
       );
   });
   const chosen = held.filter(({ recommended }) => recommended).length;
-  const isOpen = marks.some(({ recommended }) => recommended === null) && held.some(isGcode);
-  return isOpen
+  const isOpen = marks.some(({ recommended }) => recommended === null) && found.files.some(isGcode);
+  return isOpen || (chosen > 1 && !wrong.length)
     ? [...wrong, ...differs(`recommended files of ${expected.name}`, "1", String(chosen))]
     : wrong;
 }
@@ -641,7 +639,7 @@ function owedBy(address: string, deep: boolean, stored: Stored): Map<string, Owe
   if (model?.kept) {
     const { files } = model;
     const revisions = model.kept.marks.filter(({ sha256 }) =>
-      files.some((file) => file.sha256 === sha256 && GCODE.test(file.name)),
+      files.some((file) => file.sha256 === sha256 && isGcode(file)),
     );
     owed.set("source", exactly(model.kept.source ? ["linked"] : []));
     owed.set("revision states", exactly(revisions.map(stateOf)));
@@ -892,11 +890,16 @@ export function adopt(world: World, stored: Stored): World {
   const { pairs, lost } = pairModels(world.models, stored.models);
   const known = ({ id, kept }: StoredModel) => {
     if (!kept) return kept;
-    const before = pairs.find(({ found }) => found.id === id)?.expected.kept?.trashedFiles ?? [];
+    const before = pairs.find(({ found }) => found.id === id)?.expected.kept;
     const trashedFiles = kept.trashedFiles.map(
-      (file) => before.find(({ name }) => name === file.name) ?? file,
+      (file) => before?.trashedFiles.find(({ name }) => name === file.name) ?? file,
     );
-    return { ...kept, trashedFiles };
+    const noted = (before?.marks ?? []).filter(
+      ({ sha256 }) =>
+        trashedFiles.some((file) => file.sha256 === sha256) &&
+        !kept.marks.some((one) => one.sha256 === sha256),
+    );
+    return { ...kept, marks: [...kept.marks, ...noted], trashedFiles };
   };
   const contentsOf = (id: number, name: string): Trashed => {
     const same = [...world.trash, ...lost.map((contents) => ({ ...contents, contents }))];

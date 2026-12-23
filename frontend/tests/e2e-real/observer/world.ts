@@ -72,6 +72,7 @@ export type Intent =
   | { do: "tag"; models: string[]; add: string[]; remove: string[] }
   | { do: "link-source"; model: string; source: string }
   | { do: "mark"; model: string; sha256: string; set: Partial<Omit<Mark, "sha256">> }
+  | { do: "label-files"; model: string; files: string[]; label: string }
   | { do: "trash-file"; model: string; sha256: string }
   | { do: "restore-file"; model: string; sha256: string }
   | { do: "move-collection"; collection: string; to: string | null }
@@ -103,7 +104,36 @@ function known(list: string[], collection: string): string {
   return collection;
 }
 
-const isMesh = ({ name }: Artifact) => /\.(?:stl|3mf|obj|step|stp)$/i.test(name);
+/** Whether a file is sliced. A 3MF project may be, and then its name says so. */
+export const isGcode = ({ name }: Pick<Artifact, "name">) =>
+  /\.(?:gcode|gco|g|bgcode|gcode\.3mf)$/i.test(name);
+
+const isMesh = (file: Artifact) => !isGcode(file) && /\.(?:stl|3mf|obj|step|stp)$/i.test(file.name);
+
+function withFiles(model: Model, added: Artifact[], status = ""): Model {
+  const files = [...model.files, ...added];
+  if (!model.kept) return { ...model, files };
+  const isChosen = model.kept.marks.some(({ recommended }) => recommended);
+  const blank = (file: Artifact): Mark => ({
+    sha256: file.sha256,
+    label: "",
+    status,
+    notes: "",
+    tags: [],
+    recommended: !isChosen && isGcode(file) ? null : false,
+  });
+  return {
+    ...model,
+    files,
+    kept: { ...model.kept, marks: [...model.kept.marks, ...added.map(blank)] },
+  };
+}
+
+const newModel = (details: Details, files: Artifact[]): Model =>
+  withFiles(
+    { ...details, id: null, files: [], kept: { source: "", marks: [], trashedFiles: [] } },
+    files,
+  );
 
 function toTrash(world: World, removed: Model[]): World {
   return {
@@ -147,7 +177,7 @@ function addModel(world: World, details: Details, files: Artifact[]): World {
   if (world.models.some(holds)) return filed(world);
   const returned = world.trash.filter(({ contents }) => holds(contents));
   if (returned.length) return filed(fromTrash(world, returned));
-  return { ...world, models: [...world.models, { ...details, id: null, files }] };
+  return { ...world, models: [...world.models, newModel(details, files)] };
 }
 
 function change(world: World, name: string, edit: (model: Model) => Model): World {
@@ -301,7 +331,7 @@ export function results(world: World, intent: Intent): World[] {
         holder.files.some((file) => file.sha256 === sha256),
       );
       if (!copies.length) return worlds;
-      const more = { ...holder, files: [...holder.files, ...copies] };
+      const more = withFiles(holder, copies);
       const add = (one: World) => ({
         ...one,
         models: one.models.map((model) => (model === holder ? more : model)),
@@ -315,7 +345,7 @@ export function results(world: World, intent: Intent): World[] {
     ...world.trash.flatMap(({ contents }) => contents ?? []),
   ].filter(({ files }) => files.some(({ sha256 }) => again.some((file) => file.sha256 === sha256)));
   if (intent.files.some(isMesh) || !holders.every(({ files }) => files.some(isMesh))) return copied;
-  const own = { ...intent.details, id: null, files: intent.files };
+  const own = newModel(intent.details, intent.files);
   return [...copied, { ...world, models: [...world.models, own] }];
 }
 
@@ -365,10 +395,7 @@ export function apply(world: World, intent: Intent): World {
     case "add-model":
       return addModel(world, intent.details, intent.files);
     case "add-file":
-      return change(world, intent.model, (model) => ({
-        ...model,
-        files: [...model.files, intent.file],
-      }));
+      return change(world, intent.model, (model) => withFiles(model, [intent.file], "needs_test"));
     case "remove-file":
       return change(world, intent.model, (model) => {
         const files = model.files.filter(({ sha256 }) => sha256 !== intent.sha256);
@@ -385,6 +412,12 @@ export function apply(world: World, intent: Intent): World {
       return restoreFile(world, intent.model, intent.sha256);
     case "mark":
       return mark(world, intent);
+    case "label-files":
+      return intent.files.reduce(
+        (labelled, sha256) =>
+          mark(labelled, { do: "mark", model: intent.model, sha256, set: { label: intent.label } }),
+        world,
+      );
     case "link-source":
       return changeKept(world, intent.model, (kept) => ({ ...kept, source: intent.source }));
     case "tag":

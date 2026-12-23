@@ -1,8 +1,9 @@
 import type { Locator, Page } from "@playwright/test";
-import type { Artifact, World } from "../../observer/world.ts";
+import { isGcode, type Artifact, type World } from "../../observer/world.ts";
 import { button, clicking } from "../controls.ts";
 import type { ActsOf } from "../domains.ts";
 import { artifact, contentOf } from "../files.ts";
+import { theirText } from "./models.ts";
 import { openRevision, openTab } from "./page.ts";
 import { onModel, TAGS, type LibraryStep, type LibrarySteps } from "./steps.ts";
 
@@ -27,13 +28,6 @@ const STATUSES = [
 
 const where = ({ model }: Pick<OfFile, "model">) => onModel(model);
 const changes = ({ model }: Pick<OfFile, "model">) => [onModel(model)];
-const isGcode = ({ name }: Artifact) => name.endsWith(".gcode");
-
-const theirText = ({ model }: OfFile) => ({
-  act: "describe" as const,
-  model,
-  text: "By a colleague",
-});
 
 const sameFile = <Step extends OfFile>(offer: Step, wanted: Step): Step | null =>
   offer.model === wanted.model && offer.file.sha256 === wanted.file.sha256 ? wanted : null;
@@ -179,8 +173,10 @@ export const revisionActs: ActsOf<Changes> = {
     fit: ({ model, files }, wanted) =>
       model === wanted.model && files.length > 1 ? { ...wanted, files } : null,
     asks: ({ model, files, label }) => ({
-      do: "all",
-      parts: files.map(({ sha256 }) => ({ do: "mark", model, sha256, set: { label } })),
+      do: "label-files",
+      model,
+      files: files.map(({ sha256 }) => sha256),
+      label,
     }),
     changes,
     prepare: async (page, { files, label }, { twice }) => {

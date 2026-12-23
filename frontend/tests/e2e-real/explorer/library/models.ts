@@ -51,7 +51,8 @@ async function openTags(page: Page, model: string) {
   return { dialog, after: () => saved.waitFor() };
 }
 
-const theirText = ({ model }: { model: string }) => ({
+/** What a colleague writes in a Model while its user edits something else in it. */
+export const theirText = ({ model }: { model: string }) => ({
   act: "describe" as const,
   model,
   text: "By a colleague",

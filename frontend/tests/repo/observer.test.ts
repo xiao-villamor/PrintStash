@@ -1226,6 +1226,114 @@ describe("observer", () => {
       expect(await judged(right)).toEqual([]);
       expect(await judged(wrong)).toEqual([[kind, about]]);
     });
+    describe("of a new file", () => {
+      const fresh = file("new", "new.gcode");
+      const marksWith = (more: Partial<Mark>, old = true) => [
+        mark("gear", { recommended: old }),
+        mark("slice"),
+        mark("mesh"),
+        mark("new", { status: "needs_test", ...more }),
+      ];
+      const about = (what: string) => ["field-changed", what];
+      const verdictOn = async (intent: Intent, now: Stored["models"]) => {
+        const world = installation();
+        world.stored.models = [full()];
+        const observer = await createObserver(world.views, LIMITS);
+        observer.record(intent, "done");
+        world.stored.models = now;
+        world.show(cards(...now.map(({ name }) => name)));
+        const verdict = await observer.check({ reload: false });
+        const found = verdict.verdict === "disagrees" ? verdict.discrepancies : [];
+        return found.map(({ kind, subject }) => [kind, subject]);
+      };
+
+      it.each<{ how: string; marks: Mark[]; found: string[][] }>([
+        { how: "in need of a test", marks: marksWith({}), found: [] },
+        {
+          how: "failed",
+          marks: marksWith({ status: "failed" }),
+          found: [about("status of file new.gcode of Gear")],
+        },
+        {
+          how: "with a label",
+          marks: marksWith({ label: "cut" }),
+          found: [about("label of file new.gcode of Gear")],
+        },
+        {
+          how: "with notes",
+          marks: marksWith({ notes: "Seen" }),
+          found: [about("notes of file new.gcode of Gear")],
+        },
+        {
+          how: "with a tag",
+          marks: marksWith({ tags: ["petg"] }),
+          found: [about("tags of file new.gcode of Gear")],
+        },
+        {
+          how: "as a second one to recommend",
+          marks: marksWith({ recommended: true }),
+          found: [about("recommended of file new.gcode of Gear")],
+        },
+      ])("judges a revision that arrives $how", async ({ marks, found }) => {
+        const intent: Intent = { do: "add-file", model: "Gear", file: fresh };
+        expect(await verdictOn(intent, [full({ marks }, [...files, fresh])])).toEqual(found);
+      });
+
+      it.each<{ how: string; kept: Partial<Kept>; found: string[][] }>([
+        { how: "blank", kept: {}, found: [] },
+        {
+          how: "failed",
+          kept: { marks: [mark("new", { status: "failed", recommended: true })] },
+          found: [about("status of file new.gcode of Cap")],
+        },
+        {
+          how: "with nothing to recommend",
+          kept: { marks: [mark("new")] },
+          found: [about("recommended files of Cap")],
+        },
+        {
+          how: "with a source",
+          kept: { source: "https://example.com/" },
+          found: [about("source of Cap")],
+        },
+        {
+          how: "with a file in its trash",
+          kept: { trashedFiles: [{ name: "old.stl", sha256: null }] },
+          found: [about("trashed files of Cap")],
+        },
+      ])("judges a Model that arrives $how", async ({ kept, found }) => {
+        const { name, description, tags, collection, favorite } = gear();
+        const details = { name, description, tags, collection, favorite };
+        const cap = {
+          ...full({ marks: [mark("new", { recommended: true })], ...kept }, [fresh]),
+          name: "Cap",
+          id: 9,
+        };
+        const intent: Intent = {
+          do: "add-model",
+          details: { ...details, name: "Cap" },
+          files: [fresh],
+        };
+        expect(await verdictOn(intent, [full(), cap])).toEqual(found);
+      });
+    });
+
+    it("remembers what was noted on a file in the trash of its Model", async () => {
+      const world = installation();
+      const tagged = mark("mesh", { tags: ["petg"] });
+      const marks = [mark("gear", { recommended: true }), mark("slice")];
+      world.stored.models = [full({ marks: [...marks, tagged] })];
+      const observer = await createObserver(world.views, LIMITS);
+      observer.record({ do: "trash-file", model: "Gear", sha256: "mesh" }, "done");
+      const trashedFiles = [{ name: "mesh.stl", sha256: null }];
+      setModel({ marks, trashedFiles }, files.slice(0, 2))(world.stored);
+      await observer.check({ reload: false });
+      observer.record({ do: "restore-file", model: "Gear", sha256: "mesh" }, "done");
+      setModel({ marks: [...marks, mark("mesh")] })(world.stored);
+      expect(await observer.check({ reload: false })).toMatchObject({
+        discrepancies: [{ subject: "tags of file mesh.stl of Gear" }],
+      });
+    });
     it("remembers the bytes of a file in the trash of its Model", async () => {
       const world = installation();
       world.stored.models = [full()];

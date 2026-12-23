@@ -141,11 +141,53 @@ describe("world", () => {
         ["two", true],
       ]);
     });
+    it("labels several files in one write", () => {
+      const labels = (outcome: Outcome) => {
+        const intent: Intent = {
+          do: "label-files",
+          model: "gear",
+          files: ["one", "two"],
+          label: "x",
+        };
+        const start = { world: held, landed: new Set<Action>() };
+        return advance([start], { intent }, outcome).map(({ world }) =>
+          world.models[0].kept?.marks.map(({ label }) => label),
+        );
+      };
+      expect(labels("done")).toEqual([["x", "x"]]);
+      expect(labels("lost")).toEqual([
+        ["", ""],
+        ["x", "x"],
+      ]);
+    });
     it("leaves the choice of another file to the product", () => {
       const remove = (sha256: string): Intent => ({ do: "remove-file", model: "gear", sha256 });
       expect(recommended(keptAfter(remove("one")))).toEqual([["two", null]]);
       expect(recommended(keptAfter(remove("two")))).toEqual([["one", true]]);
     });
+    it.each([
+      { name: "cut.gcode", recommended: false },
+      { name: "cut.gcode.3mf", recommended: false },
+      { name: "cut.stl", recommended: false },
+    ])("knows that $name is new and needs a test", ({ name, recommended: chosen }) => {
+      const kept = keptAfter({ do: "add-file", model: "gear", file: { name, sha256: "cut" } });
+      expect(kept?.marks.at(-1)).toEqual({
+        ...mark("cut", chosen),
+        status: "needs_test",
+        tags: [],
+      });
+    });
+    it.each([
+      { name: "cap.gcode.3mf", recommended: null },
+      { name: "cap.3mf", recommended: false },
+    ])(
+      "lets the product recommend $name of a new Model if it is sliced",
+      ({ name, recommended }) => {
+        const files = [{ name, sha256: "cap" }];
+        const { models } = apply(held, { do: "add-model", details: details("cap"), files });
+        expect(models[1].kept?.marks[0].recommended).toBe(recommended);
+      },
+    );
     it("returns a file from the trash of its Model with what was noted on it", () => {
       const trashed = apply(held, { do: "trash-file", model: "gear", sha256: "two" });
       expect(trashed.models[0].files).toEqual([file("one")]);
