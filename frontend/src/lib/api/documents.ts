@@ -30,14 +30,17 @@ export function getDocument(id: number, signal?: AbortSignal): Promise<DocumentR
   return getJson<DocumentRead>(`/api/v1/documents/${id}`, { signal });
 }
 
-export function createDocument(payload: {
+export interface DocumentCreate {
   name: string;
   collection_id: number | null;
   body?: string;
   multipart_model_id?: number | null;
   model_id?: number;
-}): Promise<DocumentRead> {
-  return sendJson<DocumentRead>("/api/v1/documents", "POST", payload);
+}
+
+/** Repeating a request with the same `key` returns the document it already created. */
+export function createDocument(payload: DocumentCreate, key: string): Promise<DocumentRead> {
+  return sendJson<DocumentRead>("/api/v1/documents", "POST", payload, { "Idempotency-Key": key });
 }
 
 export function uploadDocument(

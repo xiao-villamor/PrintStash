@@ -6504,6 +6504,7 @@
   "Loading material setup…": "正在加载耗材设置…",
   "Material setup unavailable.": "耗材设置不可用。",
   "No material slots reported.": "打印机未报告料槽信息。",
+  "This request already created a document. Check your documents before saving again.": "此请求已创建了一个文档。请先查看您的文档，再重新保存。",
   "This request was already used for another job. Check the queue before adding it again.": "此请求已用于另一个任务。请先查看队列，再重新添加。",
   "The printer is not ready. Check its live status.": "打印机尚未就绪。请检查实时状态。",
   "This printer is busy with a print or needs attention. Finish or clear that before starting another.": "此打印机正在处理打印任务或需要人工处理。请先完成或处理，再开始新的打印。",

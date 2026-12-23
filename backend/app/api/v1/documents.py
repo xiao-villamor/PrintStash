@@ -9,11 +9,13 @@ import hashlib
 import re
 from pathlib import Path
 from typing import Annotated, List, Optional
+from uuid import UUID
 
 from fastapi import (
     APIRouter,
     Depends,
     Form,
+    Header,
     HTTPException,
     Query,
     Response,
@@ -48,7 +50,12 @@ from app.db.projections import content_changed
 from app.db.scopes import live, trashed
 from app.db.session import get_session
 from app.modules.identity import rbac
-from app.modules.library import document_access, document_uploads, multipart_models
+from app.modules.library import (
+    document_access,
+    document_creation,
+    document_uploads,
+    multipart_models,
+)
 from app.modules.library.edit_preconditions import EditKind, etag
 from app.modules.library.edit_preconditions import claim as claim_edit
 from app.modules.library.model_views.access import accessible_live_model_ids_stmt
@@ -287,6 +294,7 @@ def create_document(
     current_user: User = Depends(require_user),
     _: None = Depends(require_auth),
     session: Session = Depends(get_session),
+    request_id: Annotated[UUID | None, Header(alias="Idempotency-Key")] = None,
 ) -> DocumentRead:
     collection_id = None
     if payload.model_id is not None:
@@ -300,20 +308,13 @@ def create_document(
         collection_id, _aggregate = _guide_collection(
             session, current_user, payload.multipart_model_id, payload.collection_id
         )
-    doc = Document(
-        name=payload.name.strip(),
-        kind=DocumentKind.MARKDOWN,
+    doc = document_creation.create_markdown(
+        session,
+        current_user,
+        payload,
         collection_id=collection_id,
-        multipart_model_id=payload.multipart_model_id,
-        model_id=payload.model_id,
-        body=payload.body or "",
-        created_by=current_user.id,
-        updated_by=current_user.id,
+        request_id=request_id,
     )
-    session.add(doc)
-    content_changed(session, "document", (row.id for row in (doc,)))
-    session.commit()
-    session.refresh(doc)
     return _read(session, current_user, doc)
 
 

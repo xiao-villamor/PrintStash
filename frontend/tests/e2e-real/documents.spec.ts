@@ -10,6 +10,7 @@ import { readFile } from "node:fs/promises";
 import { devices } from "@playwright/test";
 import { test, expect, authBundleFor, authedContext, type Page } from "./helpers";
 import { collapseNavigationSidebar, stlFor } from "./util";
+import type { DocumentListItem } from "@/types";
 
 // Collection documents (new in 0.8.0): markdown editor, collection README, and
 // the pdf.js viewer. All real — every save/upload hits the backend DB + storage.
@@ -536,6 +537,43 @@ test.describe("conditional Document edits", () => {
     } finally {
       await page.unroute(`**/api/v1/documents/${id}`);
       expect((await page.request.delete(`/api/v1/documents/${id}`)).ok()).toBeTruthy();
+    }
+  });
+
+  test("creates one document when the answer to the first save is lost", async ({ page }) => {
+    const name = `doc-once-${Date.now()}`;
+    const stored = async (): Promise<DocumentListItem[]> => {
+      const listed = await page.request.get(`/api/v1/documents?q=${name}`);
+      expect(listed.ok()).toBeTruthy();
+      return listed.json();
+    };
+    try {
+      await page.goto("/documents/new");
+      await collapseNavigationSidebar(page);
+      await page.getByRole("textbox", { name: "Document name" }).fill(name);
+      await page.getByPlaceholder(/Write markdown/).fill("Oil the parts");
+      await page.route(
+        "**/api/v1/documents",
+        async (route) => {
+          const response = await route.fetch();
+          expect(response.status()).toBe(201);
+          await route.abort("failed");
+        },
+        { times: 1 },
+      );
+      const save = page.getByRole("button", { name: "Save", exact: true });
+
+      await save.click();
+      await expect.poll(async () => (await stored()).length).toBe(1);
+      await expect(page).toHaveURL(/\/documents\/new$/);
+      await save.click();
+
+      await expect(page).toHaveURL(/\/documents\/\d+$/);
+      await expect(page.getByText("Oil the parts")).toBeVisible();
+      expect(await stored()).toHaveLength(1);
+    } finally {
+      for (const { id } of await stored())
+        expect((await page.request.delete(`/api/v1/documents/${id}`)).ok()).toBeTruthy();
     }
   });
 

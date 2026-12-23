@@ -299,6 +299,136 @@ class TestCreateDocument:
         assert response.status_code == 403, response.text
 
 
+class TestRepeatedCreateRequest:
+    """A client that lost the answer asks again under the same Idempotency-Key."""
+
+    KEY = {"Idempotency-Key": "0a" * 16}
+    PAYLOAD = {"name": "Guide", "collection_id": None, "body": "Oil the parts"}
+
+    def test_returns_the_document_it_already_created(
+        self, client: TestClient, db_session: Session, admin_headers: dict[str, str]
+    ) -> None:
+        headers = admin_headers | self.KEY
+
+        first = client.post("/api/v1/documents", json=self.PAYLOAD, headers=headers)
+        repeated = client.post("/api/v1/documents", json=self.PAYLOAD, headers=headers)
+
+        assert first.status_code == repeated.status_code == 201, repeated.text
+        assert repeated.json() == first.json()
+        assert len(db_session.exec(select(Document)).all()) == 1
+
+    def test_returns_what_a_colleague_has_written_since(
+        self, client: TestClient, admin_headers: dict[str, str]
+    ) -> None:
+        headers = admin_headers | self.KEY
+        first = client.post("/api/v1/documents", json=self.PAYLOAD, headers=headers)
+        client.put(
+            f"/api/v1/documents/{first.json()['id']}",
+            json={"body": "Oil and glue"},
+            headers=admin_headers,
+        )
+
+        repeated = client.post("/api/v1/documents", json=self.PAYLOAD, headers=headers)
+
+        assert repeated.status_code == 201, repeated.text
+        assert repeated.json()["id"] == first.json()["id"]
+        assert repeated.json()["body"] == "Oil and glue"
+
+    @pytest.mark.parametrize(
+        "headers",
+        [
+            pytest.param([{}, {}], id="no-key"),
+            pytest.param([KEY, {"Idempotency-Key": "0b" * 16}], id="another-key"),
+        ],
+    )
+    def test_creates_another_document_for_another_request(
+        self,
+        client: TestClient,
+        db_session: Session,
+        admin_headers: dict[str, str],
+        headers: list[dict[str, str]],
+    ) -> None:
+        for extra in headers:
+            response = client.post(
+                "/api/v1/documents", json=self.PAYLOAD, headers=admin_headers | extra
+            )
+            assert response.status_code == 201, response.text
+
+        assert len(db_session.exec(select(Document)).all()) == 2
+
+    def test_keeps_the_requests_of_two_people_apart(
+        self, client: TestClient, db_session: Session, admin_headers: dict[str, str]
+    ) -> None:
+        other = build_user(db_session, "second-admin", superuser=True)
+        first = client.post(
+            "/api/v1/documents", json=self.PAYLOAD, headers=admin_headers | self.KEY
+        )
+
+        second = client.post(
+            "/api/v1/documents", json=self.PAYLOAD, headers=bearer(other) | self.KEY
+        )
+
+        assert second.status_code == 201, second.text
+        assert second.json()["id"] != first.json()["id"]
+
+    def test_refuses_other_content_under_a_used_key(
+        self, client: TestClient, db_session: Session, admin_headers: dict[str, str]
+    ) -> None:
+        headers = admin_headers | self.KEY
+        client.post("/api/v1/documents", json=self.PAYLOAD, headers=headers)
+
+        changed = client.post(
+            "/api/v1/documents", json=self.PAYLOAD | {"body": "New"}, headers=headers
+        )
+
+        assert changed.status_code == 409, changed.text
+        assert changed.json()["detail"] == "document_request_conflict"
+        assert len(db_session.exec(select(Document)).all()) == 1
+
+    def test_does_not_return_a_document_that_is_in_the_trash(
+        self, client: TestClient, admin_headers: dict[str, str]
+    ) -> None:
+        headers = admin_headers | self.KEY
+        first = client.post("/api/v1/documents", json=self.PAYLOAD, headers=headers)
+        client.delete(f"/api/v1/documents/{first.json()['id']}", headers=admin_headers)
+
+        repeated = client.post("/api/v1/documents", json=self.PAYLOAD, headers=headers)
+
+        assert repeated.status_code == 409, repeated.text
+        assert repeated.json()["detail"] == "document_request_conflict"
+
+    def test_requires_edit_where_the_document_is_now(
+        self, client: TestClient, db_session: Session
+    ) -> None:
+        reachable = build_collection(db_session, "Reachable")
+        locked = build_collection(db_session, "Locked away")
+        author = build_user(db_session, "guide-author")
+        _grant(db_session, author, reachable.id, CollectionRole.EDIT)
+        headers = bearer(author) | self.KEY
+        payload = self.PAYLOAD | {"collection_id": reachable.id}
+        first = client.post("/api/v1/documents", json=payload, headers=headers)
+        document = db_session.get_one(Document, first.json()["id"])
+        document.collection_id = locked.id
+        db_session.add(document)
+        db_session.commit()
+
+        repeated = client.post("/api/v1/documents", json=payload, headers=headers)
+
+        assert repeated.status_code == 403, repeated.text
+
+    def test_rejects_a_key_that_is_no_identifier(
+        self, client: TestClient, db_session: Session, admin_headers: dict[str, str]
+    ) -> None:
+        response = client.post(
+            "/api/v1/documents",
+            json=self.PAYLOAD,
+            headers=admin_headers | {"Idempotency-Key": "again"},
+        )
+
+        assert response.status_code == 422, response.text
+        assert db_session.exec(select(Document)).all() == []
+
+
 class TestUploadDocument:
     def test_linked_guide_inherits_its_multipart_models_collection(
         self, client: TestClient, db_session: Session, admin_headers: dict[str, str]

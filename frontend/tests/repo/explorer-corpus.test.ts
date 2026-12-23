@@ -307,7 +307,8 @@ describe("recogniserOf", () => {
       );
   });
   describe("of a part that cannot be removed", () => {
-    const [kept] = corpus().filter(({ id }) => id === "field-changed-ae964a9c61");
+    const [fixed] = corpus().filter(({ id }) => id === "field-changed-ae964a9c61");
+    const kept: Case = { ...fixed, status: "open" };
     const make: Step = {
       act: "new-set",
       set: "kit",
@@ -354,13 +355,15 @@ describe("recogniserOf", () => {
     { start: "field-changed-ae964a9c61", from: "1 clamp", to: "9 clamp" },
     { start: "duplicated-", from: "2 documents", to: "3 documents" },
   ])("compares the amounts of $start", ({ start, from, to }) => {
-    const [kept] = corpus().filter(({ id }) => id.startsWith(start));
+    const [fixed] = corpus().filter(({ id }) => id.startsWith(start));
+    const kept: Case = { ...fixed, status: "open" };
     const more = kept.discrepancies.map((one) => ({ ...one, found: one.found.replace(from, to) }));
     expect(more).not.toEqual(kept.discrepancies);
     expect(recogniserOf([kept])(more, kept.minimal)).toEqual([undefined]);
   });
   describe("of a document that is saved twice", () => {
-    const [kept] = corpus().filter(({ id }) => id.startsWith("duplicated-"));
+    const [fixed] = corpus().filter(({ id }) => id.startsWith("duplicated-"));
+    const kept: Case = { ...fixed, status: "open" };
     const write: Step = {
       act: "write-document",
       model: "anvil",

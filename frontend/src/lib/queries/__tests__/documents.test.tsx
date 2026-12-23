@@ -33,6 +33,7 @@ function Editor({ kind }: { kind: Kind }) {
       case "create":
         commands.create.mutate({
           payload: { name: "Saved", collection_id: 1, body: "Notes" },
+          key: "0a".repeat(16),
           session,
         });
         break;

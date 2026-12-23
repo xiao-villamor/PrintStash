@@ -39,6 +39,18 @@ from tests.factories import (
 from tests.factories.content import binary_stl, png
 
 
+def _part_facts(part: dict) -> dict:
+    """What an editor sends back to keep this part as it is."""
+    return {
+        "name": part["name"],
+        "quantity": part["quantity"],
+        "choices": [
+            {"model_id": member["id"], "choice_id": member["choice_id"]}
+            for member in part["models"]
+        ],
+    }
+
+
 class TestMultipartModels:
     def test_composition_reads_scale_by_page(
         self,
@@ -285,6 +297,74 @@ class TestMultipartModels:
         assert response.json()["slug"] == "saved-assembly"
         assert response.json()["description"] == "A complete composition"
         assert response.json()["parts"][0]["models"][0]["id"] == member.id
+
+    @pytest.mark.parametrize(
+        "kept",
+        [
+            pytest.param([1, 2], id="first"),
+            pytest.param([0, 2], id="middle"),
+            pytest.param([0, 1], id="last"),
+            pytest.param([2], id="all-but-the-last"),
+            pytest.param([2, 0], id="first-of-a-reordered-set"),
+            pytest.param([], id="every-part"),
+        ],
+    )
+    @pytest.mark.parametrize("route", ["", "/parts"], ids=["full-save", "parts"])
+    def test_removing_parts_keeps_the_choices_of_the_others(
+        self, client, auth_headers, make_model, kept: list[int], route: str
+    ) -> None:
+        created = client.post(
+            "/api/v1/multipart-models",
+            headers=auth_headers,
+            json={
+                "name": "Lamp",
+                "parts": [
+                    {
+                        "name": name,
+                        "quantity": quantity,
+                        "choices": [
+                            {"model_id": make_model(f"{name} {finish}").id}
+                            for finish in ("matte", "gloss")
+                        ],
+                    }
+                    for quantity, name in enumerate(("Base", "Arm", "Shade"), start=1)
+                ],
+            },
+        ).json()
+        expected = [_part_facts(created["parts"][index]) for index in kept]
+        url = f"/api/v1/multipart-models/{created['id']}"
+
+        saved = client.put(
+            f"{url}{route}", headers=auth_headers, json={"parts": expected}
+        )
+
+        assert saved.status_code == 200, saved.text
+        read = client.get(url, headers=auth_headers).json()
+        assert [_part_facts(part) for part in read["parts"]] == expected
+
+    def test_merging_parts_keeps_the_choices_of_the_removed_one(
+        self, client, auth_headers, make_model
+    ) -> None:
+        created = client.post(
+            "/api/v1/multipart-models",
+            headers=auth_headers,
+            json={
+                "name": "Lamp",
+                "parts": [
+                    {"name": name, "choices": [{"model_id": make_model(name).id}]}
+                    for name in ("Base", "Shade")
+                ],
+            },
+        ).json()
+        base, shade = (_part_facts(part) for part in created["parts"])
+        merged = base | {"choices": [*shade["choices"], *base["choices"]]}
+        url = f"/api/v1/multipart-models/{created['id']}"
+
+        saved = client.put(url, headers=auth_headers, json={"parts": [merged]})
+
+        assert saved.status_code == 200, saved.text
+        read = client.get(url, headers=auth_headers).json()
+        assert [_part_facts(part) for part in read["parts"]] == [merged]
 
     def test_full_save_uses_selected_member_as_cover(
         self, client, auth_headers, db_session, make_model, make_file
