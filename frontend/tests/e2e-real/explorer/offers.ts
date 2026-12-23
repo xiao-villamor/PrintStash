@@ -52,12 +52,13 @@ export const LOOKS: ReadonlySet<string> = new Set(
   Object.entries(ACTS).flatMap(([name, { does }]) => (does === "look" ? [name] : [])),
 );
 
-type Risks = { canDouble?: false; overtaking?: object };
+type Risks = { canDouble?: false; canRefuse?: false; overtaking?: object };
 
-const troublesOf = ({ canDouble, overtaking }: Risks) =>
+const troublesOf = ({ canDouble, canRefuse, overtaking }: Risks) =>
   TROUBLE.filter(
     ([trouble]) =>
       !(trouble === "double" && canDouble === false) &&
+      !(trouble === "refused" && canRefuse === false) &&
       (trouble !== "overtaken" || overtaking !== undefined),
   );
 
@@ -107,6 +108,8 @@ export function renamedBy(step: Step): Renamed | null {
 const namesIn = (step: Step): string[] => {
   if ("step" in step) return namesIn(step.step);
   const renamed = renamedBy(step) && "to" in step ? [step.to ?? ""] : [];
+  if ("models" in step)
+    return [...step.models, ...("collections" in step ? step.collections : []), ...renamed];
   if ("model" in step) return [step.model, ...renamed];
   return "collection" in step ? [step.collection, ...renamed] : [];
 };
@@ -114,6 +117,11 @@ const namesIn = (step: Step): string[] => {
 /** Whether two steps are about the same Model or collection. */
 export const sharesTarget = (one: Step, other: Step): boolean =>
   namesIn(one).some((name) => namesIn(other).includes(name));
+
+const isTheirs = (step: Bare): boolean => {
+  const act = actOf(step);
+  return act.does === "change" && act.byColleague !== undefined;
+};
 
 function again({ lost }: Situation): Offer[] {
   if (!lost || "step" in lost) return [];
@@ -145,7 +153,7 @@ export function offersFor(situation: Situation): Offer[] {
       ...from(({ looks }) => looks(situation)),
     ]),
     ...shared(from(({ changes }) => changes(situation))),
-    ...from(({ theirs }) => theirs(situation)).map((step, _, all) => ({
+    ...from(({ theirs }) => theirs(situation).filter(isTheirs)).map((step, _, all) => ({
       step: { act: "colleague" as const, step },
       weight: COLLEAGUE / all.length,
     })),

@@ -86,7 +86,8 @@ export type Look<Step, Place> = Common<Step, Place> & {
  *   then, if it is not the one where the step was done.
  * - `isPersonal` is for what each user has of their own, so that the user sees nothing of what
  *   the colleague does.
- * - `canDouble` is false if pressing twice asks for something else than pressing once.
+ * - `canDouble` is false if pressing twice asks for something else than pressing once. `canRefuse`
+ *   is false if something was changed already before the last press.
  * - `repeat` is for an act that its user can do again when no answer came. It presses once more
  *   in what is still open, or gives null if they must begin again.
  * - `overtaking` is what a colleague changes meanwhile in the same thing, for an act that can be
@@ -103,6 +104,7 @@ export type Change<Step, Place, Bare> = Common<Step, Place> & {
   leaves?(step: Step): Place | null;
   isPersonal?: true;
   canDouble?: false;
+  canRefuse?: false;
   repeat?(page: Page): Promise<Press | null>;
   overtaking?(step: Step, world: Pick<World, "models">): Bare;
   byColleague?(desk: Desk, step: Step): Promise<void>;

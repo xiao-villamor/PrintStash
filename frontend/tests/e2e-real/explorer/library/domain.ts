@@ -5,15 +5,30 @@ import { changesInLibrary, collectionActs } from "./collections.ts";
 import { doors, looks, looksAt } from "./looks.ts";
 import { changesOfModel, modelActs } from "./models.ts";
 import { collectionName, title } from "./page.ts";
+import { changesOfFiles, revisionActs } from "./revisions.ts";
+import { changesOfSeveral, changesOfSeveralInTrash, severalActs } from "./several.ts";
 import { isTop, type LibraryStep, type LibrarySteps } from "./steps.ts";
 import { deletedIn, stock } from "./stock.ts";
 import { changesInTrash, known, trashActs } from "./trash.ts";
+import { changesOfViews, viewActs } from "./views.ts";
 
 function changes({ world, place, serial }: Situation): LibraryStep[] {
   if (place.page === "library" && !place.filtered)
-    return changesInLibrary(world, place.collection, serial);
-  if (place.page === "model") return changesOfModel(world, place.model, serial);
-  return place.page === "trash" ? changesInTrash(world) : [];
+    return [
+      ...changesInLibrary(world, place.collection, serial),
+      ...changesOfSeveral(world, place.collection, serial),
+      ...changesOfViews(world, serial),
+    ];
+  if (place.page === "model")
+    return [
+      ...changesOfModel(world, place.model, serial),
+      ...changesOfFiles(world, place.model, serial),
+    ];
+  if (place.page !== "trash") return [];
+  return [
+    ...changesInTrash(world),
+    ...changesOfSeveralInTrash(known(world).map(({ name }) => name)),
+  ];
 }
 
 function theirs({ world, place, serial }: Situation): LibraryStep[] {
@@ -70,7 +85,15 @@ function modelState(world: World, place: Situation["place"]) {
 
 /** The Library, the page of a Model and Trash. */
 export const library: DomainOf<LibrarySteps> = {
-  acts: { ...looks, ...collectionActs, ...modelActs, ...trashActs },
+  acts: {
+    ...looks,
+    ...collectionActs,
+    ...modelActs,
+    ...revisionActs,
+    ...severalActs,
+    ...trashActs,
+    ...viewActs,
+  },
   doors,
   looks: looksAt,
   changes,
@@ -97,6 +120,7 @@ export const library: DomainOf<LibrarySteps> = {
     few(world.trash.length),
     few(world.collections.length),
     few(world.trashedCollections.length),
+    few(world.models.flatMap(({ kept }) => kept?.trashedFiles ?? []).length),
   ],
   drafts: (page) => [title(page), collectionName(page)],
   stock,

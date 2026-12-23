@@ -44,10 +44,13 @@ type Word = { word: string; slot: string };
 
 function namesOf(steps: Step[]): Word[] {
   const names: Word[] = [];
+  let list = "";
   JSON.stringify(steps, (key, value) => {
+    const isEntry = /^\d+$/.test(key);
+    if (!isEntry) list = key;
     if (String(value) !== value || key === "act" || key === "trouble" || key === "sha256")
       return value;
-    const slot = /^\d+$/.test(key) ? "tags" : key;
+    const slot = isEntry ? list : key;
     names.push({ word: value, slot }, { word: leaf(value), slot });
     return value;
   });
@@ -93,6 +96,7 @@ function pageAt(address: string): string {
 /** The Model or collection that a step is about, if it is about one. */
 export function thingOf(step: Step): string[] {
   const done = doneBy(step);
+  if ("models" in done) return [...done.models, ...("collections" in done ? done.collections : [])];
   if ("model" in done) return [done.model];
   return "collection" in done && done.collection !== null ? [done.collection] : [];
 }
@@ -212,7 +216,7 @@ function topicOf({ kind, subject }: Finding, steps: Step[]): Topic {
   const [, shown, address] = /^(.*?) at (\/.*)$/.exec(subject) ?? [];
   if (shown)
     return { fact: shown, about: `${shown} at ${pageAt(address)}`, model: modelBefore(steps) };
-  const [, field, name] = /^(\w+) of (.*)$/.exec(subject) ?? [];
+  const [, field, name] = /^(\w+) of (?!(?:file|collection) )(.*)$/.exec(subject) ?? [];
   if (kind === "field-changed" && field)
     return {
       fact: field,
@@ -220,7 +224,10 @@ function topicOf({ kind, subject }: Finding, steps: Step[]): Topic {
       model: originOf(name, steps),
     };
   const [, thing, file, owner] = THING.exec(subject) ?? [];
-  if (!thing) return { fact: "", about: blank(subject), model: null };
+  if (!thing) {
+    const about = kind === "field-changed" ? withRoles(subject, steps) : blank(subject);
+    return { fact: "", about, model: null };
+  }
   const roles = [file, owner].filter(Boolean).map((one) => roleOf(one, steps));
   return { fact: "", about: `${thing}: ${roles.join(" of ")}`, model: null };
 }

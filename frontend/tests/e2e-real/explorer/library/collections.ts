@@ -12,11 +12,19 @@ import {
   isTop,
   NOUNS,
   onModel,
+  TAGS,
   type LibraryStep,
   type LibrarySteps,
 } from "./steps.ts";
 
-type Changes = Pick<LibrarySteps, "create-collection" | "rename-collection" | "delete-collection">;
+type Changes = Pick<
+  LibrarySteps,
+  | "create-collection"
+  | "rename-collection"
+  | "delete-collection"
+  | "describe-collection"
+  | "tag-collection"
+>;
 
 /** The acts that change collections in the Library. */
 export const collectionActs: ActsOf<Changes> = {
@@ -65,6 +73,49 @@ export const collectionActs: ActsOf<Changes> = {
       return entering(collectionName(page), twice);
     },
   },
+  "describe-collection": {
+    does: "change",
+    weight: 5,
+    where: ({ collection }) => inside(collection),
+    fit: ({ collection }, wanted) => (collection === wanted.collection ? wanted : null),
+    asks: ({ collection, text }) => ({
+      do: "about-collection",
+      collection,
+      set: { description: text },
+    }),
+    changes: ({ collection }) => [inside(collection)],
+    prepare: async (page, { text }, { twice }) => {
+      const main = page.getByRole("main");
+      await button(main, "Add a description").or(button(main, "Edit")).click();
+      const draft = page.getByRole("dialog", { name: "Description" });
+      await draft.getByRole("textbox").fill(text);
+      return clicking(button(draft, "Save"), twice);
+    },
+  },
+  "tag-collection": {
+    does: "change",
+    weight: 5,
+    canDouble: false,
+    where: ({ collection }) => inside(collection),
+    asks: ({ collection, tags, tag, on }) => ({
+      do: "about-collection",
+      collection,
+      set: { tags: on ? [...tags, tag] : tags.filter((one) => one !== tag) },
+    }),
+    fit: (offer, wanted) =>
+      offer.collection === wanted.collection && offer.tags.includes(wanted.tag) !== wanted.on
+        ? { ...wanted, tags: offer.tags }
+        : null,
+    changes: ({ collection }) => [inside(collection)],
+    prepare: async (page, { tag, on }) => {
+      const main = page.getByRole("main");
+      if (!on) return clicking(button(main, `Remove tag ${tag}`), false);
+      await button(main, "Add tag").click();
+      const draft = main.getByRole("textbox", { name: "New tag" });
+      await draft.fill(tag);
+      return entering(draft, false);
+    },
+  },
   "delete-collection": {
     does: "change",
     weight: 3,
@@ -84,6 +135,21 @@ export const collectionActs: ActsOf<Changes> = {
       )),
   },
 };
+
+function changesOfCollection(world: World, collection: string, serial: number): LibraryStep[] {
+  const { tags = [] } = world.about?.find((one) => one.collection === collection) ?? {};
+  const tag = TAGS.find((one) => !tags.includes(one));
+  return [
+    { act: "rename-collection", collection, to: `shelf ${serial}` },
+    { act: "describe-collection", collection, text: `Shelf of step ${serial}` },
+    ...(tag === undefined
+      ? []
+      : [{ act: "tag-collection" as const, collection, tags, tag, on: true }]),
+    ...tags
+      .slice(0, 1)
+      .map((one) => ({ act: "tag-collection" as const, collection, tags, tag: one, on: false })),
+  ];
+}
 
 /** What can be changed in the Library with a collection open, or at its root. */
 export function changesInLibrary(world: World, here: string | null, serial: number): LibraryStep[] {
@@ -108,9 +174,7 @@ export function changesInLibrary(world: World, here: string | null, serial: numb
     ...held
       .slice(0, 2)
       .map((file) => ({ act: "upload" as const, model, collection: here, files: [file] })),
-    ...(here === null
-      ? []
-      : [{ act: "rename-collection" as const, collection: here, to: `shelf ${serial}` }]),
+    ...(here === null ? [] : changesOfCollection(world, here, serial)),
     ...world.collections
       .filter(isTop)
       .map((collection) => ({ act: "delete-collection" as const, collection })),

@@ -3,7 +3,13 @@ import type { Desk } from "../act.ts";
 const CONTRACT = { "X-PrintStash-Edit-Contract": "conditional-v1" };
 
 /** What the public API changes in a Model. A collection is given by its address. */
-export type Change = { name?: string; description?: string; tags?: string[]; collection?: string };
+export type Change = {
+  name?: string;
+  description?: string;
+  tags?: string[];
+  collection?: string;
+  source_url?: string;
+};
 
 /** The identity of something that the colleague knows by its name. */
 export function idOf({ stored }: Desk, kind: "model" | "trash" | "collection", name: string) {

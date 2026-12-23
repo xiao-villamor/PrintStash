@@ -27,7 +27,7 @@ import { EXIT, summarize, type Run } from "../e2e-real/explorer/report";
 import { generator } from "../e2e-real/explorer/seeded";
 import { fitted } from "../e2e-real/explorer/shorter";
 import type { Discrepancy } from "../e2e-real/observer/judge";
-import { results, type Model, type World } from "../e2e-real/observer/world";
+import { results, type Mark, type Model, type World } from "../e2e-real/observer/world";
 
 const model = (name: string, collection: string | null = null): Model => ({
   id: 1,
@@ -38,13 +38,33 @@ const model = (name: string, collection: string | null = null): Model => ({
   favorite: false,
   files: [artifact(`${name}.gcode`)],
 });
+const marked = (name: string, recommended: boolean): Mark => ({
+  sha256: artifact(name).sha256,
+  label: "",
+  status: "",
+  notes: "",
+  tags: [],
+  recommended,
+});
+const anvil: Model = {
+  ...model("anvil"),
+  tags: ["spare"],
+  files: ["anvil.gcode", "slice.gcode", "anvil.stl"].map(artifact),
+  kept: {
+    source: "",
+    marks: [marked("anvil.gcode", true), marked("slice.gcode", false), marked("anvil.stl", false)],
+    trashedFiles: [artifact("old.stl")],
+  },
+};
 const world: World = {
-  models: [model("anvil"), model("clamp", "tools")],
-  trash: [{ id: 3, name: "wedge", contents: model("wedge") }],
+  models: [anvil, model("bolt"), model("clamp", "tools")],
+  trash: ["wedge", "hook"].map((name) => ({ id: 3, name, contents: model(name) })),
   purged: [],
   collections: ["tools", "tools/small"],
   trashedCollections: [{ collection: "old", paths: ["old"] }],
   orders: [],
+  about: [{ collection: "tools", description: "", tags: ["petg"] }],
+  views: ["view 1"],
 };
 const root: Place = { page: "library", collection: null, filtered: false };
 const at = (place: Place, changes: Partial<Situation> = {}): Situation => ({
@@ -229,7 +249,9 @@ describe("steps", () => {
     expect(artifact("a.gcode").sha256).not.toBe(artifact("b.gcode").sha256);
   });
   it("lead to one state whatever the names are", () => {
-    const renamed = { ...world, models: [model("bolt"), model("nut", "tools")] };
+    const renamed: World = JSON.parse(
+      JSON.stringify(world).replaceAll("anvil", "nut").replaceAll("clamp", "vice"),
+    );
     expect(stateOf(at(root, { world: renamed }))).toBe(stateOf(at(root)));
     expect(stateOf(at(root, { tabs: 2 }))).not.toBe(stateOf(at(root)));
   });

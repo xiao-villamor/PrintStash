@@ -26,7 +26,34 @@ export type LibrarySteps = {
   delete: { model: string };
   restore: { model: string };
   purge: { model: string };
+  "describe-collection": { collection: string; text: string };
+  "tag-collection": { collection: string; tags: string[]; tag: string; on: boolean };
+  "move-several": { models: string[]; collections: string[]; from: Collection; to: Collection };
+  "undo-move": { models: string[]; from: Collection; to: Collection };
+  "tag-several": { models: string[]; from: Collection; tag: string };
+  "undo-tag": { models: string[]; from: Collection; tag: string };
+  "delete-several": { models: string[]; collections: string[]; from: Collection };
+  "undo-delete": { models: string[]; from: Collection };
+  "restore-several": { models: string[] };
+  "purge-several": { models: string[] };
+  untag: { model: string; tag: string };
+  "link-source": { model: string; url: string };
+  "edit-details": { model: string; to: string; text: string };
+  "add-revision": { model: string; file: Artifact };
+  "judge-revision": { model: string; file: Artifact; status: string; notes: string };
+  "recommend-revision": { model: string; file: Artifact };
+  "trash-revision": { model: string; file: Artifact };
+  "trash-file": { model: string; file: Artifact };
+  "restore-file": { model: string; file: Artifact };
+  "tag-file": { model: string; file: Artifact; tag: string };
+  "label-revisions": { model: string; files: Artifact[]; label: string };
+  "delete-tag": { model: string; tag: string };
+  "save-view": { view: string };
+  "rename-view": { view: string; to: string };
+  "delete-view": { view: string };
 };
+
+type Collection = string | null;
 
 export type LibraryStep = StepOf<LibrarySteps>;
 
@@ -46,6 +73,9 @@ export const onModel = (model: string): LibraryPlace => ({ page: "model", model 
 
 /** The names that new things get in turn. */
 export const NOUNS = ["hinge", "Bracket mk", "gear, small", "lid (left)", "Soporte ñ"];
+
+/** The tags that things get. */
+export const TAGS = ["petg", "spare", "draft"];
 
 export const isTop = (path: string) => !path.includes("/");
 

@@ -6,11 +6,12 @@ import type { ActsOf } from "../domains.ts";
 import { contentOf } from "../files.ts";
 import { escaped } from "../names.ts";
 import { edit, idOf } from "./desk.ts";
-import { details, pickCollection, title } from "./page.ts";
+import { details, openTab, pickCollection, title } from "./page.ts";
 import {
   inside,
   NOUNS,
   onModel,
+  TAGS,
   type LibraryPlace,
   type LibraryStep,
   type LibrarySteps,
@@ -18,12 +19,21 @@ import {
 
 type Changes = Pick<
   LibrarySteps,
-  "upload" | "rename" | "describe" | "tag" | "favorite" | "move" | "delete"
+  | "upload"
+  | "rename"
+  | "describe"
+  | "tag"
+  | "untag"
+  | "delete-tag"
+  | "link-source"
+  | "edit-details"
+  | "favorite"
+  | "move"
+  | "delete"
 >;
 
 const GCODE = 'input[accept=".gcode,.g,.gco,.bgcode,.gcode.3mf"]';
 const MESH = 'input[accept*=".stl"][accept*=".step"]';
-const TAGS = ["petg", "spare", "draft"];
 
 /** The page that lists a Model, or listed it before it went to Trash. */
 export const homeOf = (name: string, world: World): LibraryPlace =>
@@ -32,6 +42,14 @@ export const homeOf = (name: string, world: World): LibraryPlace =>
       (model: Model) => model.name === name,
     )?.collection ?? null,
   );
+
+async function openTags(page: Page, model: string) {
+  await openTab(page, "Overview");
+  await button(page, new RegExp(`^(?:Add|Edit) tags (?:to|for) ${escaped(model)}$`)).click();
+  const dialog = page.getByRole("dialog", { name: "Edit Model tags" });
+  const saved = dialog.getByRole("status").filter({ hasText: "Saved" });
+  return { dialog, after: () => saved.waitFor() };
+}
 
 const theirText = ({ model }: { model: string }) => ({
   act: "describe" as const,
@@ -134,15 +152,78 @@ export const modelActs: ActsOf<Changes> = {
     }),
     changes: ({ model }) => [onModel(model)],
     prepare: async (page, { model, tag }) => {
-      await button(page, new RegExp(`^(?:Add|Edit) tags (?:to|for) ${escaped(model)}$`)).click();
-      const dialog = page.getByRole("dialog", { name: "Edit Model tags" });
+      const { dialog, after } = await openTags(page, model);
       const search = dialog.getByRole("combobox", { name: "Find or create tag" });
       await search.fill(tag);
-      const saved = dialog.getByRole("status").filter({ hasText: "Saved" });
-      return { ...entering(search, false), after: () => saved.waitFor() };
+      return { ...entering(search, false), after };
     },
     overtaking: theirText,
     byColleague: (desk, { model, tags, tag }) => edit(desk, model, { tags: [...tags, tag] }),
+  },
+  untag: {
+    does: "change",
+    weight: 5,
+    canDouble: false,
+    where: ({ model }) => onModel(model),
+    asks: ({ model, tag }) => ({ do: "tag", models: [model], add: [], remove: [tag] }),
+    changes: ({ model }) => [onModel(model)],
+    prepare: async (page, { model, tag }) => {
+      const { dialog, after } = await openTags(page, model);
+      return { ...clicking(button(dialog, `Remove ${tag}`), false), after };
+    },
+    overtaking: theirText,
+  },
+  "delete-tag": {
+    does: "change",
+    weight: 3,
+    where: ({ model }) => onModel(model),
+    asks: ({ tag }) => ({ do: "delete-tag", tag }),
+    changes: (_step, { models }) => models.map(({ name }) => onModel(name)),
+    prepare: async (page, { tag }, { twice }) => {
+      await button(page, "Edit details").click();
+      await button(details(page), `Remove ${tag}`).click();
+      await details(page).getByRole("combobox", { name: "Model tags" }).fill(tag);
+      await button(page, `Delete tag ${tag}`).click();
+      return clicking(button(page.getByRole("dialog", { name: "Delete tag?" }), "Delete"), twice);
+    },
+  },
+  "link-source": {
+    does: "change",
+    weight: 4,
+    where: ({ model }) => onModel(model),
+    fit: ({ model }, wanted) => (model === wanted.model ? wanted : null),
+    asks: ({ model, url }) => ({ do: "link-source", model, source: url }),
+    changes: ({ model }) => [onModel(model)],
+    prepare: async (page, { url }, { twice }) => {
+      await button(page, "Edit details").click();
+      await details(page).getByRole("textbox", { name: "Source URL" }).fill(url);
+      return clicking(button(details(page), "Save changes"), twice);
+    },
+    repeat: reviewed,
+    overtaking: theirText,
+    byColleague: (desk, { model, url }) => edit(desk, model, { source_url: url }),
+  },
+  "edit-details": {
+    does: "change",
+    weight: 5,
+    where: ({ model }) => onModel(model),
+    leaves: ({ to }) => onModel(to),
+    fit: ({ model }, wanted) => (model === wanted.model ? wanted : null),
+    asks: ({ model, to, text }) => ({
+      do: "edit",
+      models: [model],
+      set: { name: to, description: text },
+    }),
+    changes: ({ model, to }, world) => [homeOf(model, world), onModel(to)],
+    renames: ({ model, to }) => ({ what: "model", from: model, to }),
+    writes: ({ model, text }) => ({ model, field: "description", values: [text] }),
+    prepare: async (page, { to, text }, { twice }) => {
+      await button(page, "Edit details").click();
+      await details(page).getByRole("textbox", { name: "Name", exact: true }).fill(to);
+      await details(page).getByRole("textbox", { name: "Description" }).fill(text);
+      return clicking(button(details(page), "Save changes"), twice);
+    },
+    repeat: reviewed,
   },
   favorite: {
     does: "change",
@@ -212,6 +293,17 @@ export function changesOfModel(world: World, name: string, serial: number): Libr
     { act: "rename", model: name, to: `${NOUNS[serial % NOUNS.length]} ${serial}` },
     { act: "describe", model: name, text: `Print ${serial} of these` },
     ...(tag === undefined ? [] : [{ act: "tag" as const, model: name, tags: model.tags, tag }]),
+    ...model.tags.slice(0, 1).flatMap((one) => [
+      { act: "untag" as const, model: name, tag: one },
+      { act: "delete-tag" as const, model: name, tag: one },
+    ]),
+    { act: "link-source", model: name, url: `https://example.com/models/${serial}` },
+    {
+      act: "edit-details",
+      model: name,
+      to: `${NOUNS[serial % NOUNS.length]} ${serial}`,
+      text: `Changed at step ${serial}`,
+    },
     { act: "favorite", model: name, on: !model.favorite },
     ...targets.map((to) => ({ act: "move" as const, model: name, from: model.collection, to })),
     { act: "delete", model: name },

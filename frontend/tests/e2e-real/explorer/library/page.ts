@@ -22,6 +22,45 @@ export const card = (page: Page, model: string) =>
     .getByRole("article")
     .filter({ has: page.getByRole("checkbox", { name: `Select ${model}`, exact: true }) });
 
+/** Select some Models and folders of the open collection, and nothing else. */
+export async function select(page: Page, models: string[], collections: string[]) {
+  const main = page.getByRole("main");
+  const done = button(main, "Done");
+  if (await done.isVisible()) await done.click();
+  for (const model of models) {
+    await card(page, model).hover();
+    await main.getByRole("checkbox", { name: `Select ${model}`, exact: true }).click();
+  }
+  for (const name of collections.map(leaf)) {
+    await button(main, new RegExp(`^${escaped(name)} \\d+ models?$`)).hover();
+    await main.getByRole("checkbox", { name: `Select folder ${name}`, exact: true }).click();
+  }
+}
+
+/** Open one of the tabs of a Model. */
+export const openTab = (page: Page, name: "Overview" | "Files" | "Print") =>
+  page
+    .getByRole("main")
+    .getByRole("tab", { name: new RegExp(`^${name}(?: \\d+)?$`) })
+    .click();
+
+/** Open a G-code file among the revisions of a Model, and find what the page says of it. */
+export async function openRevision(page: Page, file: string): Promise<Locator> {
+  await openTab(page, "Print");
+  const revisions = page.getByRole("list", { name: "Revisions" }).getByRole("listitem");
+  await revisions.first().waitFor();
+  const open = page
+    .getByRole("region")
+    .filter({ has: button(page, "Edit revision") })
+    .filter({ hasText: file });
+  for (const revision of await revisions.all()) {
+    if (await open.isVisible()) return open;
+    await revision.getByRole("button").first().click();
+  }
+  await open.waitFor();
+  return open;
+}
+
 /** The row of something in Trash. */
 export const deleted = (page: Page, kind: "model" | "collection", name: string) =>
   page.getByRole("checkbox", { name: `Select deleted ${kind} ${name}`, exact: true }).locator("..");

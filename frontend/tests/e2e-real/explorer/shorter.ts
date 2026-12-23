@@ -4,8 +4,8 @@ import { actOf, type Bare, type Step } from "./domains.ts";
 import { renamedBy, type Offer } from "./offers.ts";
 
 const NAMED = {
-  model: new Set(["model"]),
-  collection: new Set(["collection", "from", "to"]),
+  model: new Set(["model", "models"]),
+  collection: new Set(["collection", "collections", "from", "to"]),
 };
 const TABS = new Set<Step["act"]>(["open-tab", "switch-tab"]);
 
@@ -59,9 +59,13 @@ export async function walk(
 }
 
 function called(steps: Step[], keys: Set<string>, name: (text: string) => string): Step[] {
-  return JSON.parse(JSON.stringify(steps), (key, value) =>
-    keys.has(key) && String(value) === value ? name(value) : value,
-  );
+  let list = "";
+  const renamed = JSON.stringify(steps, (key, value) => {
+    const isEntry = /^\d+$/.test(key);
+    if (!isEntry) list = key;
+    return keys.has(isEntry ? list : key) && String(value) === value ? name(value) : value;
+  });
+  return JSON.parse(renamed);
 }
 
 /**
