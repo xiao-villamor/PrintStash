@@ -509,6 +509,94 @@ class StockDispatchCandidate:
     manual: bool
 
 
+@dataclass(frozen=True)
+class _RequesterAccess:
+    """What the people who asked for one batch of prints may still do."""
+
+    users: Mapping[int, User]
+    printer_roles: Mapping[tuple[int, int], PrinterRole | None]
+    collection_roles: Mapping[tuple[int, int], CollectionRole | None]
+
+    @classmethod
+    def load(
+        cls,
+        session: Session,
+        *,
+        users: Mapping[int, User],
+        requester_ids: set[int],
+        printer_ids: set[int],
+        models: Collection[Model],
+    ) -> _RequesterAccess:
+        return cls(
+            users,
+            printer_rbac.effective_roles_for_user_printer_pairs(
+                session, requester_ids, printer_ids
+            ),
+            rbac.effective_roles_for_user_collection_pairs(
+                session,
+                requester_ids,
+                {
+                    int(model.collection_id)
+                    for model in models
+                    if model.collection_id is not None
+                },
+            ),
+        )
+
+    def requester(self, job: PrintJob) -> User | None:
+        return self.users.get(int(job.requested_by)) if job.requested_by else None
+
+    def refusal(
+        self,
+        job: PrintJob,
+        printer: Printer | None,
+        artifact: File | None,
+        model: Model | None,
+    ) -> str | None:
+        """Why ``job`` may no longer print for its requester, or None if it may.
+
+        A job that nobody asked for has no access to lose.
+        """
+        if job.requested_by is None:
+            return None
+        requester = self.requester(job)
+        if (
+            requester is None
+            or not requester.is_active
+            or requester.deleted_at is not None
+        ):
+            return "requester_access_revoked"
+        if printer is not None and not printer_rbac.role_allows(
+            PrinterRole.ADMIN
+            if requester.is_superuser
+            else self._printer_role(job.requested_by, printer),
+            PrinterRole.PRINT,
+        ):
+            return "printer_access_revoked"
+        if (
+            artifact is None
+            or model is None
+            or not rbac.role_allows(
+                CollectionRole.ADMIN
+                if requester.is_superuser
+                else self._collection_role(job.requested_by, model),
+                CollectionRole.EDIT,
+            )
+        ):
+            return "collection_access_revoked"
+        return None
+
+    def _printer_role(self, user_id: int, printer: Printer) -> PrinterRole | None:
+        if printer.id is None:
+            return None
+        return self.printer_roles.get((user_id, printer.id))
+
+    def _collection_role(self, user_id: int, model: Model) -> CollectionRole | None:
+        if model.collection_id is None:
+            return None
+        return self.collection_roles.get((user_id, model.collection_id))
+
+
 def _claim_next_sync(
     excluded: Collection[int] = (),
     refused: Mapping[int, str] = MappingProxyType({}),
@@ -617,20 +705,12 @@ def _claim_next_sync(
                 blocked_reason = reason_to_wait(blocked_reason, refused.get(printer.id))
             resolved.append((row, printer, blocked_reason))
 
-        printer_roles = printer_rbac.effective_roles_for_user_printer_pairs(
+        access = _RequesterAccess.load(
             session,
-            requester_ids,
-            selected_printer_ids,
-        )
-        collection_ids = {
-            int(model.collection_id)
-            for model in models.values()
-            if model.collection_id is not None
-        }
-        collection_roles = rbac.effective_roles_for_user_collection_pairs(
-            session,
-            requester_ids,
-            collection_ids,
+            users=users,
+            requester_ids=requester_ids,
+            printer_ids=selected_printer_ids,
+            models=models.values(),
         )
 
         candidate: (
@@ -641,48 +721,15 @@ def _claim_next_sync(
         rates, estimate = None, None
         pending_updates: list[dict[str, object]] = []
         for row, printer, blocked_reason in resolved:
-            requester = users.get(int(row.requested_by)) if row.requested_by else None
+            requester = access.requester(row)
             artifact = artifacts.get(int(row.file_id))
             model = models.get(int(row.model_id))
             assigned_id = printer.id if printer else None
             assert row.id is not None
-            printer_role = (
-                printer_roles.get((row.requested_by, assigned_id))
-                if row.requested_by is not None and assigned_id is not None
-                else None
-            )
-            collection_role = (
-                collection_roles.get((row.requested_by, model.collection_id))
-                if row.requested_by is not None
-                and model is not None
-                and model.collection_id is not None
-                else None
-            )
             routed = blocked_reason is None
-            if row.requested_by is not None and (
-                requester is None
-                or not requester.is_active
-                or requester.deleted_at is not None
-            ):
-                blocked_reason = "requester_access_revoked"
-            elif (
-                requester is not None
-                and printer is not None
-                and not printer_rbac.role_allows(
-                    PrinterRole.ADMIN if requester.is_superuser else printer_role,
-                    PrinterRole.PRINT,
-                )
-            ):
-                blocked_reason = "printer_access_revoked"
-            elif requester is not None and (
-                artifact is None
-                or model is None
-                or not rbac.role_allows(
-                    CollectionRole.ADMIN if requester.is_superuser else collection_role,
-                    CollectionRole.EDIT,
-                )
-            ):
-                blocked_reason = "collection_access_revoked"
+            blocked_reason = (
+                access.refusal(row, printer, artifact, model) or blocked_reason
+            )
             if (
                 routed
                 and assigned_id is not None
