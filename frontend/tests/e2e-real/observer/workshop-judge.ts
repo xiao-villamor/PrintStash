@@ -17,7 +17,7 @@ import {
   type Receipt,
   type Workshop,
 } from "./workshop.ts";
-import type { Artifact, Mark, Model } from "./world.ts";
+import type { Artifact, Model } from "./world.ts";
 
 /**
  * A print in the public API. `run` is what the printer calls it, once it said so. `fileId` tells
@@ -140,13 +140,26 @@ function visible({ state, known }: Print, { line, behind }: Machine, now: number
   return behind !== null && now < behind ? [known, state] : [state];
 }
 
-function printsOf(workshop: Workshop, stored: StoredWorkshop, now: number): Discrepancy[] {
+function fileOf(print: Print, { fileId }: StoredPrint, models: Model[]): Discrepancy[] {
+  const subject = `file of ${nameOf(print)}`;
+  if (print.fileId !== null) return differs(subject, `file ${print.fileId}`, `file ${fileId}`);
+  const holder = models.find(({ kept }) => kept?.marks.some(({ file }) => file === fileId));
+  return print.model && holder ? differs(subject, print.model, holder.name) : [];
+}
+
+function printsOf(
+  workshop: Workshop,
+  stored: StoredWorkshop,
+  models: Model[],
+  now: number,
+): Discrepancy[] {
   const { pairs, lost, extra } = pairPrints(workshop.prints, stored.prints);
   const changed = pairs.flatMap(({ print, found }) => {
     const states = visible(print, machineOf(workshop, print.printer), now);
     const gate = ENDED.has(found.state) ? print.gate : "none";
     return [
       ...differs(`printer of ${nameOf(print)}`, print.printer, found.printer),
+      ...fileOf(print, found, models),
       ...(states.includes(found.state)
         ? differs(`release of ${nameOf(print)}`, gate, found.gate)
         : differs(`state of ${nameOf(print)}`, states.join(" or "), found.state)),
@@ -319,7 +332,7 @@ export function compareWorkshop(
   const expected = caughtUp(workshop, stored, models);
   return [
     ...machinesOf(expected, stored, now),
-    ...printsOf(expected, stored, now),
+    ...printsOf(expected, stored, models, now),
     ...orderOf(expected, stored),
     ...overdue(expected, now),
     ...figuresOf(expected, stored),
@@ -364,6 +377,8 @@ export function adoptWorkshop(
     return {
       id: found.id,
       file: own?.file ?? found.file,
+      fileId: found.fileId,
+      model: null,
       printer: found.printer,
       state: isBehind ? own.state : found.state,
       known: isBehind ? own.known : null,
@@ -388,27 +403,11 @@ export function adoptWorkshop(
   };
 }
 
-/**
- * The Models as they are once each print that ended well has said so of its file. What somebody
- * decided about a file stays.
- */
-export function withResults(
-  models: Model[],
-  workshop: Workshop | undefined,
-  stored: StoredWorkshop | undefined,
-): Model[] {
-  if (!workshop || !stored) return models;
-  const good = pairPrints(workshop.prints, stored.prints)
+/** The files of the prints that have ended well since the observer last looked, one for each. */
+export const endedWell = (workshop: Workshop, stored: StoredWorkshop): number[] =>
+  pairPrints(workshop.prints, stored.prints)
     .pairs.filter(({ print, found }) => !print.counted && found.state === "completed")
-    .map(({ print }) => print.file.sha256);
-  const mark = (one: Mark): Mark =>
-    good.some((sha256) => alike(sha256, one.sha256)) && ["", "needs_test"].includes(one.status)
-      ? { ...one, status: "known_good" }
-      : one;
-  return models.map((model) =>
-    model.kept ? { ...model, kept: { ...model.kept, marks: model.kept.marks.map(mark) } } : model,
-  );
-}
+    .map(({ print, found }) => print.fileId ?? found.fileId);
 
 /** What the pages about printers must show. Each entry is a fact and all of its values. */
 export function owedByWorkshop(

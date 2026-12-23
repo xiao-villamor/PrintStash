@@ -131,9 +131,9 @@ then have taken effect, each in full.
 
 ## After a print
 
-Once a print has ended well, the product may call a Revision good that nobody judged, or that needed
-a test. The observer accepts that for a file whose print the user started, and no other change of
-its status.
+A print that the user started and that ended well makes one file good: the file of that print, in its
+Model, unless its user has judged it. The same bytes in another Model or in another Revision stay as
+they are. Each print counts once, so a later "Needs test" or "Unmarked" must be saved.
 
 ## The same file twice
 

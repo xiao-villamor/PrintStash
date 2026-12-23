@@ -16,8 +16,12 @@ export type Details = {
   favorite: boolean;
 };
 
-/** What the user noted on a file. `recommended` is null when the product has to choose. */
+/**
+ * What the user noted on a file. `recommended` is null when the product has to choose. `file` is
+ * the id of the file, once it is known: the same bytes may be stored more than once.
+ */
 export type Mark = {
+  file?: number;
   sha256: string;
   label: string;
   status: string;
@@ -47,9 +51,9 @@ export type Order = { sha256: string; start: boolean };
 /**
  * What the user has reason to believe exists. Collections are paths of names, `Parts/Gears`, and
  * `about` says what is known of some of them. `views` are the names of what the user saved.
- * `printed` are the files that a printer was told to print. Once a print has ended well, the
- * product may call a file good that nobody has judged yet. The `workshop` is there only in an
- * installation that has printers.
+ * `printed` are the files that a printer was told to print, until such a print has ended well, and
+ * `finished` the prints whose good end is known. The `workshop` is there only in an installation
+ * that has printers of the bench, and holds its own prints.
  */
 export type World = {
   models: Model[];
@@ -61,6 +65,7 @@ export type World = {
   about?: About[];
   views?: string[];
   printed?: string[];
+  finished?: number[];
   workshop?: Workshop;
 };
 

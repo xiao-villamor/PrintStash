@@ -149,6 +149,7 @@ export async function connect(
     const kept: Kept = {
       source: model.source_url ?? "",
       marks: model.files.map((file, at) => ({
+        file: file.id,
         sha256: files[at].sha256,
         label: file.revision_label ?? "",
         status: file.revision_status ?? "",

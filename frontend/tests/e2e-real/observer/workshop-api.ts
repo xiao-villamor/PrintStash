@@ -1,6 +1,6 @@
 import { addressOf, PRINTERS } from "../harness/bench.ts";
 import { reach } from "./api.ts";
-import type { StoredModel } from "./judge.ts";
+import type { Finished, StoredModel } from "./judge.ts";
 import type { StoredMachine, StoredPrint, StoredWorkshop } from "./workshop-judge.ts";
 import type { Gate, PrintState, Priority, Receipt } from "./workshop.ts";
 
@@ -24,6 +24,7 @@ type ApiPrint = {
   actual_duration_s: number | null;
   provider_job_id: string | null;
   error: string | null;
+  started_at: string | null;
 };
 type Seen = {
   received: { command: string; sha256: string }[];
@@ -40,6 +41,18 @@ const BUSY = ["printing", "paused", "error"] as const;
 export function givenName(remote: string): string {
   const [, stem, , extension] = REMOTE.exec(remote) ?? [];
   return stem === undefined ? remote : stem + extension;
+}
+
+const PRINTS = "fleet/queue?history_limit=100";
+
+/** The prints that ended well, of an installation whose printers are not on the bench. */
+export async function readFinished(json: <T>(path: string) => Promise<T>): Promise<Finished[]> {
+  const prints = await json<ApiPrint[]>(PRINTS);
+  return prints
+    .filter(({ state, source, started_at: began }) => {
+      return state === "completed" && source === "vault" && began !== null;
+    })
+    .map(({ id, file_id: fileId }) => ({ id, fileId }));
 }
 
 const looked = async <T>(url: string): Promise<T> => (await reach(url)).json();
@@ -77,28 +90,26 @@ export async function readWorkshop(
       })),
     };
   });
-  const prints = (await json<ApiPrint[]>("fleet/queue?history_limit=100")).map(
-    (print): StoredPrint => {
-      const gate = print.operator_gate_state;
-      const state = print.error === "dispatch_outcome_unknown" ? "unknown" : print.state;
-      return {
-        id: print.id,
-        file: {
-          name: givenName(print.remote_filename),
-          sha256: REMOTE.exec(print.remote_filename)?.[2] ?? print.remote_filename,
-        },
-        fileId: print.file_id,
-        printer: nameOf(print.printer_id),
-        state: state === "uploading" || state === "started" ? "printing" : state,
-        gate: gate === "not_required" ? "none" : gate,
-        priority: print.priority,
-        outside: print.source === "external",
-        canRetry: print.retryable,
-        seconds: print.actual_duration_s,
-        run: print.provider_job_id,
-      };
-    },
-  );
+  const prints = (await json<ApiPrint[]>(PRINTS)).map((print): StoredPrint => {
+    const gate = print.operator_gate_state;
+    const state = print.error === "dispatch_outcome_unknown" ? "unknown" : print.state;
+    return {
+      id: print.id,
+      file: {
+        name: givenName(print.remote_filename),
+        sha256: REMOTE.exec(print.remote_filename)?.[2] ?? print.remote_filename,
+      },
+      fileId: print.file_id,
+      printer: nameOf(print.printer_id),
+      state: state === "uploading" || state === "started" ? "printing" : state,
+      gate: gate === "not_required" ? "none" : gate,
+      priority: print.priority,
+      outside: print.source === "external",
+      canRetry: print.retryable,
+      seconds: print.actual_duration_s,
+      run: print.provider_job_id,
+    };
+  });
   return { machines: await Promise.all(machines), prints };
 }
 

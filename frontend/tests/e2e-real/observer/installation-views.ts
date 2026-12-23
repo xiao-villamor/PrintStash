@@ -7,7 +7,7 @@ import type { Shown } from "./judge.ts";
 import { createObserver, Unread, type Limits, type Views } from "./observer.ts";
 import { factsOf } from "./page-facts.ts";
 import { connectPrinter } from "./printer.ts";
-import { readWorkshop, withDigests } from "./workshop-api.ts";
+import { readFinished, readWorkshop, withDigests } from "./workshop-api.ts";
 
 const POLL_MS = 10;
 const PAGE_TIMEOUT_MS = 20_000;
@@ -32,7 +32,9 @@ export async function installationViews(
   const isWorkshop = Boolean(await workshop());
   const stored = async () => {
     const [held, printing] = await Promise.all([library(), isWorkshop ? workshop() : undefined]);
-    return printing ? { ...held, workshop: withDigests(printing, held.models) } : held;
+    return printing
+      ? { ...held, workshop: withDigests(printing, held.models) }
+      : { ...held, finished: await readFinished(json) };
   };
   const browser = await watchBrowser(context, secrets);
   let copy: { page: Page | null; opened: Promise<Page> } | null = null;

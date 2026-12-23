@@ -18,6 +18,8 @@ export type Priority = "rush" | "normal" | "low";
 
 /**
  * A print that PrintStash knows. `outside` is one that somebody started at the printer itself.
+ * `fileId` is the file in the Library that it is a print of. Until that is known, `model` is
+ * where its user found the file, if that was in a Model.
  *
  * `due` is when a queued print must have started at the latest, once nothing is in its way.
  * `known` is the state that PrintStash saw last, while the printer went on out of its reach.
@@ -28,6 +30,8 @@ export type Priority = "rush" | "normal" | "low";
 export type Print = {
   id: number | null;
   file: Artifact;
+  fileId: number | null;
+  model: string | null;
   printer: string;
   state: PrintState;
   known: PrintState | null;
@@ -71,11 +75,13 @@ export type PrintRef = { file: string; printer: string };
 /** What somebody does at the screen of a printer. */
 export type Happening = "finish" | "fail" | "pause" | "resume" | "cancel" | "start" | "clear";
 
+type Chosen = { model: string; file: Artifact; printer: string };
+
 /** What the user asked of the printers, or what happened to one. */
 export type WorkshopIntent =
-  | { do: "queue-print"; file: Artifact; printer: string; copies: number; priority: Priority }
-  | { do: "record-print"; file: Artifact; printer: string; state: "completed" | "failed" }
-  | { do: "send-print"; file: Artifact; printer: string; start: boolean }
+  | ({ do: "queue-print"; copies: number; priority: Priority } & Chosen)
+  | ({ do: "record-print"; state: "completed" | "failed" } & Chosen)
+  | ({ do: "send-print"; start: boolean } & Chosen)
   | { do: "start-file"; file: Artifact; printer: string }
   | { do: "delete-file"; file: Artifact; printer: string }
   | { do: "control-print"; printer: string; control: "pause" | "resume" | "cancel" }
@@ -189,6 +195,8 @@ const told = (workshop: Workshop, printer: string, ...receipts: Receipt[]): Work
 const printOf = (file: Artifact, printer: string, more: Partial<Print> = {}): Print => ({
   id: null,
   file,
+  fileId: null,
+  model: null,
   printer,
   state: "queued",
   known: null,
@@ -242,24 +250,26 @@ function found({ prints }: Workshop, { file, printer }: PrintRef, state: PrintSt
 const reachable = (workshop: Workshop, printer: string) =>
   machineOf(workshop, printer).line !== "down";
 
-function toldToPrint(workshop: Workshop, file: Artifact, printer: string): Workshop[] {
-  const next = printOf(file, printer);
+function toldToPrint(workshop: Workshop, print: Print): Workshop[] {
+  const { file, printer } = print;
   if (!["printing", "paused"].includes(machineOf(workshop, printer).does))
-    return [begun(added(workshop, next), next)];
-  const failed = printOf(file, printer, { state: "failed" });
+    return [begun(added(workshop, print), print)];
+  const failed: Print = { ...print, state: "failed" };
   const refused = told(workshop, printer, { command: "refused start", sha256: file.sha256 });
   return [workshop, added(refused, failed), added(workshop, failed)];
 }
 
-function sent(workshop: Workshop, { name, sha256 }: Artifact, printer: string, begin: boolean) {
-  const file = { name, sha256 };
-  const failed = printOf(file, printer, { state: "failed" });
-  if (!reachable(workshop, printer)) return [added(workshop, failed), workshop];
-  const uploaded = told(workshop, printer, upload(file));
-  if (!begin)
-    return [added(uploaded, printOf(file, printer, { state: "completed", counted: true }))];
+function sent(
+  workshop: Workshop,
+  { model, file: { name, sha256 }, printer, start }: Extract<WorkshopIntent, { do: "send-print" }>,
+): Workshop[] {
+  const print = printOf({ name, sha256 }, printer, { model });
+  if (!reachable(workshop, printer))
+    return [added(workshop, { ...print, state: "failed" }), workshop];
+  const uploaded = told(workshop, printer, upload(print.file));
+  if (!start) return [added(uploaded, { ...print, state: "completed", counted: true })];
   const isBusy = ["printing", "paused"].includes(machineOf(workshop, printer).does);
-  return [...(isBusy ? [workshop] : []), ...toldToPrint(uploaded, file, printer)];
+  return [...(isBusy ? [workshop] : []), ...toldToPrint(uploaded, print)];
 }
 
 const ENDS = { finish: "completed", fail: "failed", cancel: "cancelled" } as const;
@@ -348,23 +358,23 @@ function decided(
 export function worked(workshop: Workshop, intent: WorkshopIntent, now: number): Workshop[] {
   switch (intent.do) {
     case "queue-print": {
-      const { file, printer, copies, priority } = intent;
+      const { model, file, printer, copies, priority } = intent;
       machineOf(workshop, printer);
       return [
         added(
           workshop,
-          ...Array.from({ length: copies }, () => printOf(file, printer, { priority })),
+          ...Array.from({ length: copies }, () => printOf(file, printer, { model, priority })),
         ),
       ];
     }
     case "record-print": {
-      const { file, printer, state } = intent;
-      return [added(workshop, printOf(file, printer, { state, counted: true }))];
+      const { model, file, printer, state } = intent;
+      return [added(workshop, printOf(file, printer, { model, state, counted: true }))];
     }
     case "send-print":
-      return sent(workshop, intent.file, intent.printer, intent.start);
+      return sent(workshop, intent);
     case "start-file":
-      return toldToPrint(workshop, intent.file, intent.printer);
+      return toldToPrint(workshop, printOf(intent.file, intent.printer));
     case "delete-file":
       return [told(workshop, intent.printer, { command: "delete", sha256: intent.file.sha256 })];
     case "control-print":

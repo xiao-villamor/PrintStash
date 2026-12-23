@@ -102,6 +102,8 @@ const printer = (name: string, changes: Partial<Machine> = {}): Machine => ({
 const print = (file: Artifact, on: string, changes: Partial<Print> = {}): Print => ({
   id: 1,
   file,
+  fileId: null,
+  model: null,
   printer: on,
   state: "queued",
   known: null,

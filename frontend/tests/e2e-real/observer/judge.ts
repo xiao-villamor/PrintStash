@@ -13,7 +13,7 @@ import {
   adoptWorkshop,
   compareWorkshop,
   owedByWorkshop,
-  withResults,
+  endedWell,
   type StoredWorkshop,
 } from "./workshop-judge.ts";
 
@@ -54,9 +54,13 @@ export type StoredCollection = {
   tags?: string[];
 };
 
+/** A print that was started and has ended well, and the file in the Library that it is of. */
+export type Finished = { id: number; fileId: number };
+
 /**
  * What the public API holds. A collection has a `path` of names and its product `address`. Its
- * description and tags are judged only where they were read, and so are the saved `views`.
+ * description and tags are judged only where they were read, and so are the saved `views`. The
+ * prints that are `finished` are read where no `workshop` holds them.
  */
 export type Stored = {
   models: StoredModel[];
@@ -64,6 +68,7 @@ export type Stored = {
   collections: StoredCollection[];
   trashedCollections: string[];
   views?: string[];
+  finished?: Finished[];
   workshop?: StoredWorkshop;
 };
 
@@ -209,11 +214,14 @@ function marksOf(expected: Model, found: StoredModel): Discrepancy[] {
   const same = (a: Mark, b: Mark) => {
     const [before, now] = [marksWords(a), marksWords(b)];
     if (before.recommended === "undecided") now.recommended = before.recommended;
-    return a.sha256 === b.sha256 && JSON.stringify(before) === JSON.stringify(now);
+    const isSame = a.file === undefined || b.file === undefined || a.file === b.file;
+    return isSame && a.sha256 === b.sha256 && JSON.stringify(before) === JSON.stringify(now);
   };
   const surplus = minus(held, marks, (a, b) => same(b, a));
   const wrong = minus(marks, held, same).flatMap((one) => {
-    const now = surplus.find(({ sha256 }) => sha256 === one.sha256);
+    const now =
+      surplus.find(({ file }) => file !== undefined && file === one.file) ??
+      surplus.find(({ sha256 }) => sha256 === one.sha256);
     if (!now) return [];
     const [before, after] = [marksWords(one), marksWords(now)];
     const fields = ["label", "status", "notes", "tags", "recommended"] as const;
@@ -231,21 +239,40 @@ function marksOf(expected: Model, found: StoredModel): Discrepancy[] {
 }
 
 const UNJUDGED = new Set(["", "needs_test"]);
-const GOOD = "known_good";
 
-function afterPrinting(model: Model, { kept: now }: StoredModel, printed: string[]): Model {
+function finishedNow(world: World, { finished = [], models }: Stored) {
+  const open = [...(world.printed ?? [])];
+  const marks = models.flatMap(({ kept }) => kept?.marks ?? []);
+  const files = finished.flatMap(({ id, fileId }) => {
+    const mark = marks.find(({ file }) => file === fileId);
+    const at = mark ? open.indexOf(mark.sha256) : -1;
+    if (at < 0 || world.finished?.includes(id)) return [];
+    open.splice(at, 1);
+    return [fileId];
+  });
+  return { files, open };
+}
+
+/**
+ * The files whose print has ended well since the observer last looked. The product calls each of
+ * them good, once, unless its user has judged it, and no other file with the same bytes.
+ */
+const printedWell = (world: World, stored: Stored): number[] =>
+  world.workshop && stored.workshop
+    ? endedWell(world.workshop, stored.workshop)
+    : finishedNow(world, stored).files;
+
+function afterPrinting(model: Model, { kept: now }: StoredModel, printed: number[]): Model {
   if (!model.kept) return model;
-  const goodOf = (marks: Mark[] = [], sha256: string) =>
-    marks.filter((one) => one.sha256 === sha256 && one.status === GOOD).length;
-  const marks: Mark[] = [];
-  for (const [at, one] of model.kept.marks.entries()) {
-    const known = [...marks, ...model.kept.marks.slice(at)];
-    const isGood =
-      printed.includes(one.sha256) &&
-      UNJUDGED.has(one.status) &&
-      goodOf(known, one.sha256) < goodOf(now?.marks, one.sha256);
-    marks.push(isGood ? { ...one, status: GOOD } : one);
-  }
+  const marks = printed.reduce((known, id) => {
+    const found = now?.marks.find(({ file }) => file === id);
+    const own =
+      known.find(({ file }) => file === id) ??
+      known.find(({ file, sha256 }) => file === undefined && sha256 === found?.sha256);
+    return known.map((one) =>
+      one === own && UNJUDGED.has(one.status) ? { ...one, status: "known_good" } : one,
+    );
+  }, model.kept.marks);
   return { ...model, kept: { ...model.kept, marks } };
 }
 
@@ -290,6 +317,7 @@ export function pairModels(expected: Model[], stored: StoredModel[]) {
 }
 
 function modelsOf(world: World, stored: Stored): Discrepancy[] {
+  const printed = printedWell(world, stored);
   const { pairs, lost, extra } = pairModels(world.models, stored.models);
   const trashed = (name: string) => stored.trash.some((entry) => entry.name === name);
   const removed = [...world.trash.map(({ name }) => name), ...world.purged];
@@ -311,7 +339,7 @@ function modelsOf(world: World, stored: Stored): Discrepancy[] {
         : []),
       ...detailsOf(expected, found),
       ...filesOf(expected, found),
-      ...keptOf(afterPrinting(expected, found, world.printed ?? []), found),
+      ...keptOf(afterPrinting(expected, found, printed), found),
     ]),
     ...lost.map(({ name }) => ({
       kind: "missing" as const,
@@ -445,9 +473,8 @@ function viewsOf({ views: expected }: World, { views: found }: Stored): Discrepa
 
 /** Everything the store has wrong about one world. */
 export function compareStored(world: World, stored: Stored): Discrepancy[] {
-  const models = withResults(world.models, world.workshop, stored.workshop);
   return [
-    ...modelsOf({ ...world, models }, stored),
+    ...modelsOf(world, stored),
     ...trashOf(world, stored),
     ...collectionsOf(world, stored),
     ...aboutOf(world, stored),
@@ -938,7 +965,8 @@ export function adopt(world: World, stored: Stored): World {
     orders: [],
     about: aboutIn(stored),
     views: stored.views,
-    printed: world.printed,
+    printed: finishedNow(world, stored).open,
+    finished: stored.finished?.map(({ id }) => id),
     workshop: adoptWorkshop(world.workshop, stored.workshop, stored.models),
   };
 }

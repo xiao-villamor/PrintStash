@@ -49,8 +49,9 @@ export const queueActs: ActsOf<Changes> = {
     does: "change",
     weight: 20,
     where: ({ model }) => onModel(model),
-    asks: ({ file, printer, copies, priority }) => ({
+    asks: ({ model, file, printer, copies, priority }) => ({
       do: "queue-print",
+      model,
       file,
       printer,
       copies,
@@ -94,7 +95,13 @@ export const queueActs: ActsOf<Changes> = {
     does: "change",
     weight: 4,
     where: ({ model }) => onModel(model),
-    asks: ({ file, printer, as }) => ({ do: "record-print", file, printer, state: as }),
+    asks: ({ model, file, printer, as }) => ({
+      do: "record-print",
+      model,
+      file,
+      printer,
+      state: as,
+    }),
     fit: ({ model, printer }, wanted) =>
       model === wanted.model && printer === wanted.printer ? wanted : null,
     changes: ({ printer }) => [onQueue(), onPrinter(printer, "jobs")],

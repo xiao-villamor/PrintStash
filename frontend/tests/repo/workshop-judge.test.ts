@@ -23,7 +23,6 @@ import {
 import {
   adoptWorkshop,
   compareWorkshop,
-  withResults,
   type StoredMachine,
   type StoredPrint,
   type StoredWorkshop,
@@ -42,9 +41,10 @@ const mark = ({ sha256 }: Artifact, status = ""): Mark => ({
   tags: [],
   recommended: true,
 });
+const nameOf = ({ name }: Artifact) => name.split(".")[0];
 const modelOf = (file: Artifact, status = ""): Model => ({
   id: 1,
-  name: file.name.split(".")[0],
+  name: nameOf(file),
   description: "",
   tags: [],
   collection: null,
@@ -125,6 +125,7 @@ const finish: WorkshopIntent = { do: "happen", printer: "Voron", what: "finish",
 const wait: WorkshopIntent = { do: "await-printer", printer: "Voron" };
 const queue = (file: Artifact, copies = 1): WorkshopIntent => ({
   do: "queue-print",
+  model: nameOf(file),
   file,
   printer: "Voron",
   copies,
@@ -132,6 +133,7 @@ const queue = (file: Artifact, copies = 1): WorkshopIntent => ({
 });
 const send = (file: Artifact, start: boolean): WorkshopIntent => ({
   do: "send-print",
+  model: nameOf(file),
   file,
   printer: "Voron",
   start,
@@ -408,6 +410,7 @@ describe("a start whose answer is lost", () => {
 describe("a print that somebody wrote down", () => {
   const written = after(idle, {
     do: "record-print",
+    model: "anvil",
     file: anvil,
     printer: "Voron",
     state: "completed",
@@ -473,20 +476,29 @@ describe("what is told of a print", () => {
   });
 });
 
-describe("a print that ends well", () => {
-  const statusAfter = (status: string, workshop = after(busy, finish)) => {
-    const [model] = withResults([modelOf(wedge, status)], workshop, freed);
-    return model.kept?.marks[0].status;
-  };
-  it.each([
-    { before: "", becomes: "known_good" },
-    { before: "needs_test", becomes: "known_good" },
-    { before: "broken", becomes: "broken" },
-  ])("makes a file that is '$before' '$becomes'", ({ before, becomes }) => {
-    expect(statusAfter(before)).toBe(becomes);
+describe("the file that a print is of", () => {
+  const holding = (name: string, file: number): Model => ({
+    ...modelOf(anvil),
+    name,
+    kept: { source: "", marks: [{ ...mark(anvil), file }], trashedFiles: [] },
   });
-  it("says so once, so that a later decision stays", () => {
-    expect(statusAfter("", known(freed))).toBe("");
+  const held = [holding("anvil", 3), holding("twin", 4)];
+  const of = (fileId: number): StoredWorkshop => ({
+    ...idle,
+    prints: [print(7, anvil, { fileId })],
+  });
+
+  it("is the one in the Model where its user chose it", () => {
+    const workshop = after(idle, queue(anvil));
+    expect(found(workshop, of(3), NOW, held)).toEqual([]);
+    expect(found(workshop, of(4), NOW, held)).toEqual([
+      "field-changed file of print of anvil.gcode on Voron",
+    ]);
+  });
+  it("stays the same", () => {
+    expect(found(known(of(3)), of(4), NOW, held)).toEqual([
+      "field-changed file of print of anvil.gcode on Voron",
+    ]);
   });
 });
 

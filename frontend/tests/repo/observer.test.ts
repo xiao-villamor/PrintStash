@@ -25,6 +25,7 @@ import {
   type Kept,
   type Mark,
   type Outcome,
+  type World as Known,
 } from "../e2e-real/observer/world";
 
 const LIMITS = { patienceMs: 60, timeoutMs: 400 };
@@ -1055,58 +1056,6 @@ describe("observer", () => {
     const setModel = (kept: Partial<Kept>, held?: Artifact[]) => (stored: Stored) =>
       void (stored.models = [full(kept, held)]);
 
-    it.each<{ name: string; before: string; after: string; start: boolean; found: string[] }>([
-      { name: "a file nobody judged", before: "", after: "known_good", start: true, found: [] },
-      { name: "a test", before: "needs_test", after: "known_good", start: true, found: [] },
-      {
-        name: "a file that was only sent",
-        before: "",
-        after: "known_good",
-        start: false,
-        found: ["status of file gear.gcode of Gear"],
-      },
-      {
-        name: "a file that the user called failed",
-        before: "failed",
-        after: "known_good",
-        start: true,
-        found: ["status of file gear.gcode of Gear"],
-      },
-      {
-        name: "a file that becomes failed",
-        before: "",
-        after: "failed",
-        start: true,
-        found: ["status of file gear.gcode of Gear"],
-      },
-    ])("judges the status that a print gives $name", ({ before, after, start, found }) => {
-      const world = (status: string): Stored => ({
-        models: [full({ marks: [mark("gear", { status })] }, [file("gear", "gear.gcode")])],
-        trash: [],
-        collections: [],
-        trashedCollections: [],
-      });
-      const empty = { ...world(before), trash: [], purged: [], orders: [], models: [] };
-      const known = adopt({ ...empty, collections: [], trashedCollections: [] }, world(before));
-      const printed = adopt(apply(known, order(start)), world(before));
-      const subjects = compareStored(printed, world(after)).map(({ subject }) => subject);
-      expect(subjects).toEqual(found);
-    });
-    it("lets a print mark only one of two copies of a file", () => {
-      const copies = [file("gear", "gear.gcode"), file("gear", "copy.gcode")];
-      const world = (...states: string[]): Stored => ({
-        models: [full({ marks: states.map((status) => mark("gear", { status })) }, copies)],
-        trash: [],
-        collections: [],
-        trashedCollections: [],
-      });
-      const [before, after] = [world("", ""), world("known_good", "")];
-      const empty = { ...before, models: [], trash: [], purged: [], orders: [] };
-      const known = adopt({ ...empty, collections: [], trashedCollections: [] }, before);
-      expect(compareStored(apply(known, order(true)), after)).toEqual([]);
-      expect(compareStored(known, after)).toHaveLength(1);
-    });
-
     it.each<Case>([
       {
         name: "the status of a revision",
@@ -1528,5 +1477,175 @@ describe("observer", () => {
     world.page.address = "/statistics";
     world.show();
     expect(await observer.check()).toMatchObject({ judged: ["api", "printer", "browser"] });
+  });
+});
+
+describe("the status that a print gives", () => {
+  type Statuses = Record<"printed" | "copy" | "elsewhere", string>;
+  const FILES = { printed: 1, copy: 2, elsewhere: 3 };
+  const PRINT = 9;
+  const bytes = { name: "gear.gcode", sha256: "gear" };
+  const nobody: Statuses = { printed: "", copy: "", elsewhere: "" };
+
+  const holding = (id: number, name: string, held: number[], status: string[]): StoredModel => ({
+    id,
+    name,
+    description: "",
+    tags: [],
+    collection: null,
+    favorite: false,
+    files: held.map(() => bytes),
+    fileIds: held,
+    gcodes: held.length,
+    kept: {
+      source: "",
+      marks: held.map((id, at) => ({
+        file: id,
+        sha256: bytes.sha256,
+        label: "",
+        status: status[at],
+        notes: "",
+        tags: [],
+        recommended: false,
+      })),
+      trashedFiles: [],
+    },
+  });
+  const library = ({ printed, copy, elsewhere }: Statuses): Stored => ({
+    models: [
+      holding(1, "Gear", [FILES.printed, FILES.copy], [printed, copy]),
+      holding(2, "Twin", [FILES.elsewhere], [elsewhere]),
+    ],
+    trash: [],
+    collections: [],
+    trashedCollections: [],
+  });
+  const nothing: Known = {
+    models: [],
+    trash: [],
+    purged: [],
+    collections: [],
+    trashedCollections: [],
+    orders: [],
+  };
+
+  const plain = (statuses: Statuses, isOver: boolean): Stored => ({
+    ...library(statuses),
+    finished: isOver ? [{ id: PRINT, fileId: FILES.printed }] : [],
+  });
+  const bench = (statuses: Statuses, isOver: boolean): Stored => ({
+    ...library(statuses),
+    workshop: {
+      machines: [
+        {
+          id: 1,
+          name: "Voron",
+          status: isOver ? "ready" : "printing",
+          drained: false,
+          asks: false,
+          does: isOver ? "ready" : "printing",
+          prints: isOver ? null : bytes.sha256,
+          received: [],
+          runs: [],
+        },
+      ],
+      prints: [
+        {
+          id: PRINT,
+          file: bytes,
+          fileId: FILES.printed,
+          printer: "Voron",
+          state: isOver ? "completed" : "printing",
+          gate: "none",
+          priority: "normal",
+          outside: false,
+          canRetry: false,
+          seconds: null,
+          run: null,
+        },
+      ],
+    },
+  });
+  const installations: {
+    where: string;
+    stored: (statuses: Statuses, isOver: boolean) => Stored;
+    intent: Intent;
+  }[] = [
+    { where: "any installation", stored: plain, intent: order(true) },
+    {
+      where: "a workshop",
+      stored: bench,
+      intent: { do: "happen", printer: "Voron", what: "finish", file: null },
+    },
+  ];
+
+  describe.each(installations)("in $where", ({ stored, intent }) => {
+    const printing = (before: Statuses) =>
+      apply(adopt(nothing, stored(before, false)), intent.do === "print" ? order(true) : intent);
+    const wrong = (world: Known, now: Stored) =>
+      compareStored(world, now).map(({ subject, found }) => `${subject}: ${found}`);
+    const STATUS = "status of file gear.gcode of";
+
+    it.each([
+      { before: "", after: "known_good", reports: [] },
+      { before: "needs_test", after: "known_good", reports: [] },
+      { before: "failed", after: "failed", reports: [] },
+      { before: "", after: "", reports: [`${STATUS} Gear: ""`] },
+      { before: "", after: "failed", reports: [`${STATUS} Gear: "failed"`] },
+      { before: "failed", after: "known_good", reports: [`${STATUS} Gear: "known_good"`] },
+    ])("goes from '$before' to '$after' with $reports.length reports", (one) => {
+      const world = printing({ ...nobody, printed: one.before });
+      expect(wrong(world, stored({ ...nobody, printed: one.after }, true))).toEqual(one.reports);
+    });
+
+    it.each([
+      {
+        name: "the same bytes in another Model instead",
+        after: { ...nobody, elsewhere: "known_good" },
+        reports: [`${STATUS} Gear: ""`, `${STATUS} Twin: "known_good"`],
+      },
+      {
+        name: "the copies in both Models",
+        after: { printed: "known_good", copy: "", elsewhere: "known_good" },
+        reports: [`${STATUS} Twin: "known_good"`],
+      },
+      {
+        name: "both copies in one Model",
+        after: { printed: "known_good", copy: "known_good", elsewhere: "" },
+        reports: [`${STATUS} Gear: "known_good"`],
+      },
+      {
+        name: "the other copy in the Model",
+        after: { ...nobody, copy: "known_good" },
+        reports: [`${STATUS} Gear: ""`, `${STATUS} Gear: "known_good"`],
+      },
+    ])("is reported on $name", ({ after, reports }) => {
+      expect(wrong(printing(nobody), stored(after, true))).toEqual(reports);
+    });
+
+    it.each([{ status: "" }, { status: "needs_test" }])(
+      "does not excuse a later '$status' that was not saved",
+      ({ status }) => {
+        const good = { ...nobody, printed: "known_good" };
+        const over = adopt(printing(nobody), stored(good, true));
+        const judged = apply(over, {
+          do: "mark",
+          model: "Gear",
+          sha256: bytes.sha256,
+          set: { status },
+        });
+        const kept = { ...nobody, printed: status, copy: status };
+        expect(wrong(judged, stored({ ...kept, printed: "known_good" }, true))).toEqual([
+          `${STATUS} Gear: "known_good"`,
+        ]);
+        expect(wrong(judged, stored(kept, true))).toEqual([]);
+      },
+    );
+  });
+
+  it("is reported on a file that was only sent", () => {
+    const world = apply(adopt(nothing, plain(nobody, false)), order(false));
+    const after = plain({ ...nobody, printed: "known_good" }, true);
+    expect(compareStored(world, after)).toHaveLength(1);
   });
 });
