@@ -3,6 +3,7 @@ import { isDeepStrictEqual } from "node:util";
 import { thenClose } from "./closing.ts";
 import type { StartState } from "./act.ts";
 import { recogniserOf, type Case } from "./corpus.ts";
+import { isWithin, type Focus } from "./domains.ts";
 import type { Generator, Host } from "./generator.ts";
 import type { Step } from "./domains.ts";
 import { createGuide } from "./guide.ts";
@@ -31,6 +32,7 @@ import {
  */
 export type Plan = Order & {
   generator: Generator;
+  focus: Focus;
   seed: number;
   budget: number;
   most: number;
@@ -57,7 +59,7 @@ export async function explore<Scene>(
   plan: Plan,
   machine: Machine<Scene>,
 ): Promise<Run & { browser: string }> {
-  const { generator, seed, budget, most, length, shows, tools, starts, signal, say } = plan;
+  const { generator, focus, seed, budget, most, length, shows, tools, starts, signal, say } = plan;
   const recognise = recogniserOf(plan.cases);
   const known = knownFindings();
   const tally = newTally();
@@ -109,7 +111,10 @@ export async function explore<Scene>(
       },
       (journey) =>
         play({
-          offers: () => guide.weigh(journey.offers(), journey.situation(), start),
+          offers: () => {
+            const offers = journey.offers().filter(({ step }) => isWithin(focus, step));
+            return guide.weigh(offers, journey.situation(), start);
+          },
           take: async (step) => {
             const before = journey.situation();
             await journey.take(step);

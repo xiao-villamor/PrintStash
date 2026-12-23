@@ -108,6 +108,7 @@ describe("a run", () => {
   let cancelled = new AbortController();
   let scene = computer();
   const plan = (changes: Partial<Plan> = {}): Plan => ({
+    focus: "all",
     shows: 0,
     generator: seeded,
     seed: 1,

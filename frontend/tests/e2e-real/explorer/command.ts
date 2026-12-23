@@ -7,6 +7,7 @@ import type { StartState } from "./act.ts";
 import { STARTS } from "./colleague.ts";
 import { failureIn } from "./confirm.ts";
 import { corpus, type Origin } from "./corpus.ts";
+import { FOCUSES, type Focus } from "./domains.ts";
 import type { Generator } from "./generator.ts";
 import type { Failure } from "./reduce.ts";
 import { replayOf } from "./replay.ts";
@@ -15,11 +16,16 @@ import type { Plan } from "./run.ts";
 import { generator as seeded } from "./seeded.ts";
 
 const USAGE = `Usage: node scripts/explore.ts --generator seeded|fast-check|bombadil --seed N --budget 10m --out DIR
-  [--journeys N] [--length N] [--start lived-in|stocked|empty|all]
+  [--domain library|printing|all] [--journeys N] [--length N]
+  [--start lived-in|stocked|empty|workshop|busy|all]
        node scripts/explore.ts --replay result.json --out DIR
        node scripts/explore.ts --reduce result.json --budget 10m --out DIR
        node scripts/explore.ts --corpus --out DIR`;
-const ROUND: StartState[] = ["lived-in", "stocked", "lived-in", "empty"];
+const ROUNDS = {
+  library: ["lived-in", "stocked", "lived-in", "empty"],
+  printing: ["busy", "workshop"],
+  all: ["busy", "lived-in", "workshop", "stocked"],
+} satisfies Record<Focus, StartState[]>;
 const OPTIONAL = new Set(["fast-check", "bombadil"]);
 
 /** The command was not understood. The message says how to use it. */
@@ -97,6 +103,7 @@ export async function readCommand(args: string[], tools: string): Promise<Comman
       journeys: { type: "string", default: "" },
       length: { type: "string", default: "" },
       start: { type: "string", default: "all" },
+      domain: { type: "string", default: "library" },
     },
   });
   if (!values.out || (values.shorten && !values.replay)) throw new Usage();
@@ -115,7 +122,9 @@ export async function readCommand(args: string[], tools: string): Promise<Comman
   if (found) return { do: "reduce", found, budget, out };
 
   const wanted = replayed?.startState ?? values.start;
-  const starts = wanted === "all" ? ROUND : STARTS.filter((one) => one === wanted);
+  const focus = FOCUSES.find((one) => one === (replayed ? "all" : values.domain));
+  if (!focus) throw new Usage();
+  const starts = wanted === "all" ? ROUNDS[focus] : STARTS.filter((one) => one === wanted);
   if (!starts.length) throw new Usage();
   const most = count(values.journeys, replayed ? 1 : Infinity);
   const plan = {
@@ -125,6 +134,7 @@ export async function readCommand(args: string[], tools: string): Promise<Comman
     most,
     length: count(values.length, 8),
     starts,
+    focus,
     shows: replayed ? 0 : 2,
     homes: most === 1 ? ["one"] : ["one", "two"],
     tools,
