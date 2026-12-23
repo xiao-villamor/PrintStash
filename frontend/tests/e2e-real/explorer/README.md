@@ -101,9 +101,9 @@ the installation is up. [reduce.ts](reduce.ts) decides what to try:
    longer journey and reduces that one again.
 
 A step that lost what it needs is left out, not forced. Steps of the colleague are kept or left
-out like those of the user. A thing whose rename was removed keeps
-its old name in the steps that follow ([shorter.ts](shorter.ts)). Each removal is tried once, so
-the result is the shortest that was found and not a proof that no other is shorter.
+out like those of the user. A thing whose rename was removed keeps its old name in the steps
+that follow ([shorter.ts](shorter.ts)). Each removal is tried once, so the result is the
+shortest that was found and not a proof that no other is shorter.
 
 Two discrepancies are the same failure if the rule of the observer, what it is about and what
 the user would notice are the same ([same.ts](same.ts)). Identities and amounts do not count,
@@ -130,14 +130,14 @@ Confirming is never cut short, so a journey that could not be shortened may exce
 ## Corpus
 
 Each file of [corpus](corpus) is one confirmed case: where it was found, the journey that found
-it, the shortest one, what it ended in, and its class and priority. Both are
-guessed from the rule that was broken, so correct them by hand if they are wrong. Run
-`pnpm format` before you commit a new case.
+it, the shortest one, what it ended in, and its class and priority. Both are guessed from the
+rule that was broken, so correct them by hand if they are wrong. Run `pnpm format` before you
+commit a new case.
 
 - An `open` case must go on failing in the same way, and in no other. It is only said to be gone
   when it did not fail in three attempts.
-- A `fixed` case must not fail at all, and is tried once. Change the status in the pull request that fixes the
-  defect, and leave the file as a regression.
+- A `fixed` case must not fail at all, and is tried once. Change the status in the pull request
+  that fixes the defect, and leave the file as a regression.
 
 Paths, addresses, credentials and emails are replaced before the journey is repeated, so what was
 confirmed is what is kept.

@@ -1,0 +1,86 @@
+{
+  "id": "api-error-7e88073e46",
+  "status": "open",
+  "class": "product",
+  "priority": "medium",
+  "note": "A Model restored from Trash keeps the id of the collection that was deleted meanwhile. The journey was written by hand and reduced from 8 steps, one of them of the colleague. The changes to this commit were only in the explorer and the observer.",
+  "failure": "api-error | public API | an answer → collection # is used and not listed",
+  "commit": "4f8428e0fa6829e592aaeda55224ccd702b44706",
+  "changed": true,
+  "seed": 0,
+  "generator": {
+    "name": "by hand",
+    "version": "1"
+  },
+  "startState": "stocked",
+  "sequence": [
+    {
+      "act": "colleague",
+      "step": {
+        "act": "tag",
+        "model": "anvil",
+        "tags": [],
+        "tag": "urgent"
+      }
+    },
+    {
+      "act": "open-collection",
+      "collection": "tools"
+    },
+    {
+      "act": "open-model",
+      "model": "clamp"
+    },
+    {
+      "act": "delete",
+      "model": "clamp"
+    },
+    {
+      "act": "open-library"
+    },
+    {
+      "act": "delete-collection",
+      "collection": "tools"
+    },
+    {
+      "act": "open-trash"
+    },
+    {
+      "act": "restore",
+      "model": "clamp"
+    }
+  ],
+  "minimal": [
+    {
+      "act": "open-collection",
+      "collection": "tools"
+    },
+    {
+      "act": "open-model",
+      "model": "clamp"
+    },
+    {
+      "act": "delete",
+      "model": "clamp"
+    },
+    {
+      "act": "delete-collection",
+      "collection": "tools"
+    },
+    {
+      "act": "open-trash"
+    },
+    {
+      "act": "restore",
+      "model": "clamp"
+    }
+  ],
+  "discrepancies": [
+    {
+      "kind": "api-error",
+      "subject": "public API",
+      "expected": "an answer",
+      "found": "collection 1 is used and not listed"
+    }
+  ]
+}
