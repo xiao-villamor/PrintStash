@@ -492,7 +492,7 @@ describe("known findings", () => {
     const step: Step = { act: "favorite", model: "anvil", on: true };
     expect(covering([lost], shown, [step])).toBe(lost);
   });
-  it("cover what changes without its user by its page and words alone", () => {
+  it("cover what changes without its user by nothing but its page", () => {
     const badge = knownFindings().find(({ after }) => after === null);
     const shown: Discrepancy = {
       kind: "page-disagrees",

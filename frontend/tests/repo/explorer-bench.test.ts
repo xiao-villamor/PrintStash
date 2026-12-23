@@ -44,7 +44,7 @@ describe("the bench", () => {
     await reach(prusa);
     expect(asked).toEqual(["GET /server/info", "GET /bench-2/server/info"]);
   });
-  it("cuts one printer off and joins it again at the same address", async () => {
+  it("joins a printer that was cut off again at the same address", async () => {
     const address = bench.urlOf(voron);
     await bench.connect(voron, "down");
     expect(await reach(voron)).toBe("out of reach");
@@ -57,7 +57,7 @@ describe("the bench", () => {
     await bench.connect(voron, "slow");
     expect(await reach(voron)).toContain("anvil");
   });
-  it("loses the answer to one start, and nothing else", async () => {
+  it("loses only the answer to one start", async () => {
     const start = () =>
       fetch(`${bench.urlOf(prusa)}/printer/print/start?filename=a.gcode`, { method: "POST" }).then(
         (answer) => answer.text(),

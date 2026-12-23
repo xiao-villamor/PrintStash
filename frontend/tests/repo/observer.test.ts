@@ -997,7 +997,7 @@ describe("observer", () => {
       later(() => world.show(cards("Gear")));
       expect(await observer.check()).toMatchObject({ verdict: "agrees" });
     });
-    it("reports what is wrong after the time of the product, though it works now and then", async () => {
+    it("reports what is wrong after the time of the product, however often it works", async () => {
       const world = installation();
       const observer = await createObserver(world.views, LIMITS);
       world.show(cards());

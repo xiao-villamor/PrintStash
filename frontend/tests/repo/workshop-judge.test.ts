@@ -323,7 +323,7 @@ describe("a printer that is busy", () => {
       received: [...orders(wedge), refusal],
       prints: [...busy.prints, failed],
     },
-  ])("may refuse another start, and PrintStash $name", ({ received, prints }) => {
+  ])("may refuse another start when PrintStash $name", ({ received, prints }) => {
     const stored = { machines: [printing(wedge, { received }), machine("Prusa")], prints };
     const ends = worked(known(busy), begin, NOW).map((workshop) => found(workshop, stored));
     expect(ends).toContainEqual([]);
@@ -453,7 +453,7 @@ describe("a print that somebody wrote down", () => {
     printer: "Voron",
     state: "completed",
   });
-  it("is in the history and nowhere else", () => {
+  it("is only in the history", () => {
     const stored = { ...idle, prints: [print(1, anvil, { state: "completed" })] };
     expect(found(written, stored)).toEqual([]);
     expect(found(written, idle)).toEqual(["missing print of anvil.gcode on Voron"]);
