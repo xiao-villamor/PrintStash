@@ -14,7 +14,7 @@ row "transfer large files in parts". The browser always uploads this way.
 | Browser | [`runModelUpload`](../../../../frontend/src/lib/model-upload-workflow.ts) → [`uploadArtifact`](../../../../frontend/src/lib/artifact-upload.ts) |
 | Route | [`finalize_artifact_upload`](../../../../backend/app/api/v1/artifact_uploads.py), which answers with a Job |
 | Facts | [`parse`](../../../../backend/packages/printstash-core/src/printstash_core/gcode/parser.py), read back as [`MetadataRead`](../../../../backend/app/schemas/models.py) |
-| Thumbnail | [`extract`](../../../../backend/app/modules/media/thumbnail.py), published by [`publish_thumbnail`](../../../../backend/app/modules/derivatives/producers/covers.py) |
+| Thumbnail | [`extract`](../../../../backend/app/modules/media/thumbnail.py), read by [`_publish_cover`](../../../../backend/app/modules/derivatives/producers/gcode.py), published by [`publish_thumbnail`](../../../../backend/app/modules/derivatives/producers/covers.py) |
 
 ## Healthy
 
@@ -37,8 +37,8 @@ A G-code file without a picture of its own has none here either: its `thumbnail`
 | Sign | Look at |
 | --- | --- |
 | The upload step fails | The Job in `library` → `jobs`. If it is not `completed`, read the backend log, whose path `diagnose` prints. If there is none, `finalize_artifact_upload` refused, and `problems` has its status. |
-| `thumbnail` is `skipped`, with `failure_reason` `no_embedded_thumbnail` | `extract`, because this file does have a picture |
-| `thumbnail` is `ready` but the card is empty or another colour | `_publish_thumbnail`, then the `/thumbnail` request in `problems` |
+| `thumbnail` is `skipped`, with [`failure_reason`](../../../../backend/app/modules/derivatives/records.py) `no_embedded_thumbnail` | `extract`, because this file does have a picture |
+| `thumbnail` is `ready` but the card is empty or another colour | `publish_thumbnail`, then the `/thumbnail` request in `problems` |
 | `metadata` is `ready` but a value is missing | `parse`, then `MetadataRead` |
 | The API is right and the page is not | [`ModelBrowser`](../../../../frontend/src/components/model-grid.tsx) for the card, [`RevisionsTab`](../../../../frontend/src/components/model-detail/revisions-tab.tsx) for the facts |
 
