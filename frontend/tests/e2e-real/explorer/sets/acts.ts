@@ -338,6 +338,7 @@ export const setActs: ActsOf<SetSteps> = {
       await editing(page);
       const input = main(page).locator(IMAGES);
       return {
+        control: input,
         press: () => input.setInputFiles({ name, mimeType: "image/png", buffer: contentOf(name) }),
       };
     },

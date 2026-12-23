@@ -22,7 +22,8 @@ import {
   type Offer,
 } from "./offers.ts";
 import { fitted } from "./shorter.ts";
-import { Prevented, signInUser, type User } from "./user.ts";
+import { Prevented } from "./controls.ts";
+import { signInUser, type User } from "./user.ts";
 
 /**
  * What the observer reports, a step that the page did not let its user do, or a page that never

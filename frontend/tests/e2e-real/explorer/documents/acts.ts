@@ -190,7 +190,7 @@ export const documentActs: ActsOf<DocumentSteps> = {
       const control = await choosing(page, shelf, "file");
       const [chooser] = await Promise.all([page.waitForEvent("filechooser"), control.click()]);
       const bytes = { mimeType: "application/octet-stream", buffer: contentOf(file.name) };
-      return { press: () => chooser.setFiles({ name: file.name, ...bytes }) };
+      return { control, press: () => chooser.setFiles({ name: file.name, ...bytes }) };
     },
   },
   "edit-document": {

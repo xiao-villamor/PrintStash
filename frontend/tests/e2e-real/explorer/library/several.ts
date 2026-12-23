@@ -77,6 +77,7 @@ async function takingBack(
   await expect(undo).toHaveCount(0, { timeout: OFFERED_MS });
   await confirm.click();
   return {
+    control: undo,
     press: () =>
       undo.evaluate((offered: HTMLElement, again) => {
         offered.click();

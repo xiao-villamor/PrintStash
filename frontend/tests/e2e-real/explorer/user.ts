@@ -3,7 +3,7 @@ import { setTimeout as pause } from "node:timers/promises";
 import type { Installation } from "../harness/installation.ts";
 import type { Member } from "../observer/session.ts";
 import type { Press, Seat, Trouble } from "./act.ts";
-import { button, overlay } from "./controls.ts";
+import { button, overlay, pressIfPossible } from "./controls.ts";
 import { actOf, DOMAINS, type Bare, type Step } from "./domains.ts";
 import { doneBy, outcomeOf } from "./offers.ts";
 
@@ -11,7 +11,6 @@ const CONTROL_MS = 15_000;
 const SLOW_MS = 700;
 const CLOSING_MS = 1_500;
 const CHANGES = new Set(["POST", "PUT", "PATCH", "DELETE"]);
-const BARRED_MS = 3_000;
 const TOO_MANY_MS = 5_000;
 const OWN_BUSINESS = /^\/api\/v1\/(?:auth|events)\//;
 
@@ -20,9 +19,6 @@ const change = (step: Bare) => {
   if (act.does === "look") throw new Error(`${step.act} is not a change`);
   return act;
 };
-
-/** The page took away what the user was about to press, because they lost the right to it. */
-export class Prevented extends Error {}
 
 async function pressAgain(page: Page, step: Bare): Promise<Press> {
   const act = change(step);
@@ -81,17 +77,6 @@ function trouble(kind: ByRoute) {
     if (kind === "answer-lost") await route.fetch();
     return route.abort("connectionreset");
   };
-}
-
-async function pressIfPossible(page: Page, press: () => Promise<void>) {
-  page.setDefaultTimeout(BARRED_MS);
-  try {
-    await press();
-  } catch (error) {
-    throw new Prevented("The page no longer lets its user do this", { cause: error });
-  } finally {
-    page.setDefaultTimeout(CONTROL_MS);
-  }
 }
 
 const visit = async (context: BrowserContext, open: () => Promise<void>): Promise<Page> => {
@@ -216,15 +201,16 @@ export async function signInUser(
       }
       if (handler && step.trouble === "slow") await context.route(matches, handler);
       const twice = step.trouble === "double";
-      const { press, after } =
+      const pressing =
         step.act === "repeat"
           ? await pressAgain(page, step.step)
           : await act.prepare(page, doneBy(step), { twice, again: false });
       if (handler && step.trouble !== "slow") await context.route(matches, handler);
       if (isOvertaken) await overtake();
-      if (step.trouble === "barred") await pressIfPossible(page, press);
-      else await press();
+      if (step.trouble === "barred") await pressIfPossible(page, pressing, CONTROL_MS);
+      else await pressing.press();
       for (const tab of tabs) if (tab !== page) behind.add(tab);
+      const { after } = pressing;
       if (after && !isOvertaken && (!handler || step.trouble === "slow")) {
         await after();
         await dismiss(page);

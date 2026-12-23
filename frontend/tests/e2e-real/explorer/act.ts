@@ -30,8 +30,13 @@ export type StartState = "empty" | "stocked" | "lived-in";
 /**
  * The last thing that a user does in a step, after everything was filled in. What goes wrong
  * around the step begins just before it. `after` waits until the page says that it is done.
+ * `control` is what is pressed, which tells a page that took it away from one that does not answer.
  */
-export type Press = { press: () => Promise<void>; after?: () => Promise<void> };
+export type Press = {
+  press: () => Promise<void>;
+  control: Pick<Locator, "count" | "isVisible" | "isDisabled">;
+  after?: () => Promise<void>;
+};
 
 /** How a change is made: whether the button is pressed `twice`, and `again` after a lost answer. */
 export type Manner = { twice: boolean; again: boolean };

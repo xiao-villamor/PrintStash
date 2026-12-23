@@ -17,7 +17,7 @@ import {
   type Recognise,
 } from "../e2e-real/explorer/journey";
 import { deletedIn } from "../e2e-real/explorer/colleague";
-import { Prevented } from "../e2e-real/explorer/user";
+import { Prevented } from "../e2e-real/explorer/controls";
 import type { Known } from "../e2e-real/explorer/known";
 import type { Stored } from "../e2e-real/observer/judge";
 import type { Doer, Special, Verdict } from "../e2e-real/observer/observer";

@@ -46,7 +46,7 @@ export const coverActs: ActsOf<Changes> = {
     prepare: async (page, { image }) => {
       const dialog = await openModelCover(page);
       const input = dialog.locator('input[type="file"]');
-      return { press: () => input.setInputFiles(picture(image.name)) };
+      return { control: input, press: () => input.setInputFiles(picture(image.name)) };
     },
     overtaking: ({ model }) => ({ act: "describe", model, text: "By a colleague" }),
   },
