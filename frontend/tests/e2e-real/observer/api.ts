@@ -112,6 +112,7 @@ export async function connect(
 
   const modelOf = async (id: number, pathOf: (id: number) => string): Promise<StoredModel> => {
     const model = await json<ApiModel>(`models/${id}`);
+    const collection = model.collection_id === null ? null : pathOf(model.collection_id);
     const files = model.files.map(async (file) => {
       const body = await (await read(`files/${file.id}/download`)).arrayBuffer();
       return { name: file.original_filename, sha256: sha256(new Uint8Array(body)) };
@@ -121,7 +122,7 @@ export async function connect(
       name: model.name,
       description: model.description ?? "",
       tags: model.tags,
-      collection: model.collection_id === null ? null : pathOf(model.collection_id),
+      collection,
       favorite: model.starred,
       files: await Promise.all(files),
       fileIds: model.files.map((file) => file.id),

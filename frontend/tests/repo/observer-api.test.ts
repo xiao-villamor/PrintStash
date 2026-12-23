@@ -17,6 +17,7 @@ afterEach(() => {
 
 type Entry = { kind: string; state: string };
 type Rules = {
+  models?: { id: number; collection_id: number; files: { id: number }[] }[];
   accepts?: (token: string) => boolean;
   jobs?: Entry[];
   outputs?: Entry[];
@@ -25,6 +26,7 @@ type Rules = {
 };
 
 async function service({
+  models = [],
   accepts = () => true,
   jobs = [],
   outputs = [],
@@ -51,11 +53,14 @@ async function service({
       answer(500, "{}");
       return;
     }
+    const one = models.find(({ id }) => pathname === `/api/v1/models/${id}`);
     const entries = pathname.endsWith("/jobs")
       ? jobs
       : pathname.endsWith("/derivatives")
         ? outputs
-        : [];
+        : pathname.endsWith("/models")
+          ? models
+          : (one ?? []);
     if (accepts(token)) answer(200, JSON.stringify(entries));
     else answer(401, "{}");
   });
@@ -78,6 +83,14 @@ describe("connect", () => {
     const { url } = await service({ accepts: () => false });
     const api = await connect(url, admin);
     await expect(api.stored()).rejects.toBeInstanceOf(Unreachable);
+  });
+  it("leaves no read behind when a Model is in a collection that is not listed", async () => {
+    const { url, asked } = await service({
+      models: [{ id: 1, collection_id: 9, files: [{ id: 3 }] }],
+    });
+    const api = await connect(url, admin);
+    await expect(api.stored()).rejects.toThrow("collection 9 is used and not listed");
+    expect(asked).not.toContain("/api/v1/files/3/download");
   });
   describe("when a read is slow", () => {
     const slow = "/api/v1/models/trash";
