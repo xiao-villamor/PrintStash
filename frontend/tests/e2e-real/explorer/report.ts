@@ -1,19 +1,34 @@
-import type { Finding, StartState, Tally } from "./journey.ts";
-import { WEIGHTS, type Step } from "./offers.ts";
+import { STARTS, type StartState } from "./colleague.ts";
+import type { Finding, Tally } from "./journey.ts";
+import { LOOKS, TRIALS, WEIGHTS, type Step } from "./offers.ts";
 
 /** A journey that ended in something new, and when it did. */
-export type Discovery = { sequence: Step[]; discrepancies: Finding[]; ms: number };
+export type Discovery = {
+  sequence: Step[];
+  startState: StartState;
+  discrepancies: Finding[];
+  ms: number;
+};
 
-/** What is needed to do a journey again. */
-export type Replay = { seed: number; startState: StartState; sequence: Step[] };
+/** What is needed to do a journey again, and what it ended in if that was stored. */
+export type Replay = {
+  seed: number;
+  startState: StartState;
+  sequence: Step[];
+  discrepancies?: Finding[];
+};
 
-/** What a run did. `inconclusive` says why each journey without a verdict ended. */
+/**
+ * What a run did. `inconclusive` says why each journey without a verdict ended, and `stopped`
+ * whether somebody ended the run.
+ */
 export type Run = {
   discoveries: Discovery[];
   inconclusive: string[];
   journeys: number;
   ms: number;
   tally: Tally;
+  stopped: boolean;
 };
 
 export type Verdict = "discrepancy" | "inconclusive" | "nothing found";
@@ -24,12 +39,21 @@ export const EXIT = { "nothing found": 0, discrepancy: 1, inconclusive: 2 } sati
   number
 >;
 
-const TOLERATED_INCONCLUSIVE = 0.2;
-
-function verdictOf({ discoveries, inconclusive, journeys, tally }: Run): Verdict {
+function verdictOf({ discoveries, inconclusive, tally, stopped }: Run): Verdict {
   if (discoveries.length) return "discrepancy";
-  const doubtful = inconclusive.length > journeys * TOLERATED_INCONCLUSIVE;
-  return doubtful || !tally.judgedPage ? "inconclusive" : "nothing found";
+  return stopped || inconclusive.length || !tally.judgedPage ? "inconclusive" : "nothing found";
+}
+
+function messageOf({ inconclusive, journeys, tally, stopped }: Run, verdict: Verdict): string {
+  const { length: silent } = inconclusive;
+  if (verdict === "discrepancy") return `found after ${tally.actions} actions`;
+  if (verdict === "nothing found") return `nothing found in ${tally.actions} actions`;
+  const why = [
+    ...(stopped ? ["the run was stopped"] : []),
+    ...(silent ? [`${silent} of ${journeys} journeys gave none`] : []),
+    ...(tally.judgedPage ? [] : ["no page was judged"]),
+  ];
+  return `no verdict after ${tally.actions} actions: ${why.join(", ")}`;
 }
 
 const median = (values: number[]) =>
@@ -38,9 +62,9 @@ const median = (values: number[]) =>
 /**
  * What a run is allowed to claim.
  *
- * Finding nothing is said with the number of actions, and is no verdict at all when no check
- * judged a page or when more than a fifth of the journeys ended without one. The shortest
- * discovery is reported, with the time to the first.
+ * Finding nothing is said with the number of actions. It is no verdict at all when somebody
+ * stopped the run, when no check judged a page or when any journey ended without a verdict. The
+ * shortest discovery is reported, with the time to the first.
  */
 export function summarize(run: Run) {
   const { discoveries, inconclusive, journeys, ms, tally } = run;
@@ -49,14 +73,15 @@ export function summarize(run: Run) {
   const [shortest] = discoveries.toSorted((a, b) => a.sequence.length - b.sequence.length);
   const discrepancies = shortest?.discrepancies ?? [];
   const perMinute = (amount: number) => (ms ? Math.round((amount / ms) * 600_000) / 10 : 0);
-  const message = {
-    discrepancy: `found after ${tally.actions} actions`,
-    inconclusive: `no verdict after ${tally.actions} actions: ${inconclusive.length} of ${journeys} journeys were inconclusive`,
-    "nothing found": `nothing found in ${tally.actions} actions`,
-  }[verdict];
+  const looks = Object.entries(tally.acts)
+    .filter(([act]) => LOOKS.has(act))
+    .reduce((sum, [, times]) => sum + times, 0);
+  const share = (part: number, whole: number) => (whole ? Math.round((part / whole) * 100) : 0);
+  const trials = Object.keys(tally.trials).length;
   return {
     verdict,
-    message,
+    message: messageOf(run, verdict),
+    startState: shortest?.startState ?? null,
     sequence: shortest?.sequence ?? [],
     expected: discrepancies.map(({ subject, expected }) => `${subject}: ${expected}`),
     observed: discrepancies.map(({ kind, found }) => `${kind}: ${found}`),
@@ -77,6 +102,9 @@ export function summarize(run: Run) {
     },
     states: [...tally.states].toSorted(),
     acts: tally.acts,
+    trials: tally.trials,
+    trialsUsed: `${trials} of ${TRIALS.length * STARTS.length}`,
+    looks: `${share(looks, tally.actions)} % of the actions`,
     actsUsed: `${Object.keys(tally.acts).length} of ${Object.keys(WEIGHTS).length}`,
   };
 }

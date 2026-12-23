@@ -1,8 +1,11 @@
 import { sha256 } from "../observer/api.ts";
 import type { Artifact, Details, Intent, Outcome, World } from "../observer/world.ts";
 
-/** What goes wrong around a step, apart from the product. */
-export type Trouble = "slow" | "double" | "answer-lost" | "request-lost" | "refused";
+/**
+ * What goes wrong around a step, apart from the product. `overtaken` is a colleague who changes
+ * the same Model after its user opened the edit and before they save it.
+ */
+export type Trouble = "slow" | "double" | "answer-lost" | "request-lost" | "refused" | "overtaken";
 
 type Upload = {
   act: "upload";
@@ -42,8 +45,8 @@ export type Bare =
   | { act: "restore"; model: string }
   | { act: "purge"; model: string };
 
-/** One thing a user does, as plain data that can be stored and done again. */
-export type Step = (Bare | { act: "repeat"; step: Bare }) & { trouble?: Trouble };
+/** One thing a user or their colleague does, as plain data that can be stored and done again. */
+export type Step = (Bare | { act: "repeat" | "colleague"; step: Bare }) & { trouble?: Trouble };
 export type Act = Step["act"];
 
 /** What the user has in front of them. `elsewhere` is a page without steps of its own. */
@@ -93,22 +96,60 @@ export const WEIGHTS = {
   "restore-collection": 6,
   "purge-collection": 2,
   upload: 6,
-  rename: 4,
-  describe: 4,
-  tag: 4,
-  favorite: 3,
-  move: 5,
+  rename: 7,
+  describe: 7,
+  tag: 7,
+  favorite: 6,
+  move: 8,
   delete: 3,
   restore: 6,
   purge: 3,
   repeat: 25,
+  colleague: 1.5,
 } satisfies Record<Act, number>;
+/** The acts that change nothing, however they end. */
+export const LOOKS: ReadonlySet<string> = new Set<Act>([
+  "open-library",
+  "open-collection",
+  "open-model",
+  "open-trash",
+  "search",
+  "find",
+  "filter-favorites",
+  "clear-filters",
+  "back",
+  "forward",
+  "reload",
+  "open-tab",
+  "switch-tab",
+  "sign-in-again",
+  "abandon-edit",
+]);
 const TROUBLE: [Trouble, number][] = [
   ["slow", 0.12],
   ["double", 0.12],
   ["answer-lost", 0.12],
   ["request-lost", 0.06],
   ["refused", 0.08],
+  ["overtaken", 0.08],
+];
+const OVERTAKEN: ReadonlySet<string> = new Set<Act>([
+  "rename",
+  "describe",
+  "tag",
+  "favorite",
+  "move",
+]);
+const COLLEAGUE: Act[] = [
+  "rename",
+  "describe",
+  "tag",
+  "favorite",
+  "move",
+  "delete",
+  "restore",
+  "create-collection",
+  "delete-collection",
 ];
 const REPEATABLE = new Set<Act>(["create-collection", "upload", "describe", "move"]);
 const NOUNS = ["hinge", "Bracket mk", "gear, small", "lid (left)", "Soporte ñ"];
@@ -237,12 +278,16 @@ function changes({ world, place, serial }: Situation): Bare[] {
   return place.page === "trash" ? changesInTrash(world) : [];
 }
 
-const troubled = (step: Bare, weight: number): Offer[] => {
-  const usual = TROUBLE.filter(
+const troublesOf = (act: string) =>
+  TROUBLE.filter(
     ([trouble]) =>
-      !(trouble === "double" && step.act === "favorite") &&
-      !(step.act === "create-collection" && step.taken && trouble !== "slow"),
+      !(trouble === "double" && act === "favorite") &&
+      (trouble !== "overtaken" || OVERTAKEN.has(act)),
   );
+
+const troubled = (step: Bare, weight: number): Offer[] => {
+  const taken = step.act === "create-collection" && step.taken;
+  const usual = troublesOf(step.act).filter(([trouble]) => !taken || trouble === "slow");
   const rest = 1 - usual.reduce((sum, [, share]) => sum + share, 0);
   return [
     { step, weight: weight * rest },
@@ -250,10 +295,91 @@ const troubled = (step: Bare, weight: number): Offer[] => {
   ];
 };
 
+function byColleague({ world, place, serial }: Situation): Bare[] {
+  const open = place.page === "model" ? place.model : null;
+  const here =
+    place.page === "library"
+      ? place.collection
+      : world.models.find(({ name }) => name === open)?.collection;
+  return [
+    ...world.models.flatMap(({ name }) =>
+      changesOfModel(world, name, serial).filter(({ act }) => act !== "delete" || name !== open),
+    ),
+    ...world.trash
+      .filter(({ contents }) => contents !== null)
+      .map(({ name }) => ({ act: "restore" as const, model: name })),
+    { act: "create-collection", collection: `shelf ${serial}`, taken: false },
+    ...world.collections
+      .filter((path) => top(path) && here?.split("/")[0] !== path)
+      .map((collection) => ({ act: "delete-collection" as const, collection })),
+  ];
+}
+
+/** The page a step leads to, if the step alone decides it. */
+export function destinationOf(step: Step): Place | null {
+  switch (step.act) {
+    case "open-library":
+      return { page: "library", collection: null, filtered: false };
+    case "open-collection":
+      return { page: "library", collection: step.collection, filtered: false };
+    case "open-model":
+      return { page: "model", model: step.model };
+    case "open-trash":
+      return { page: "trash" };
+    default:
+      return null;
+  }
+}
+
+/** A name for what a step tries, whatever it is done to: the act, who does it and the trouble. */
+export function trialOf(step: Step): string {
+  const act = "step" in step ? `${step.act} ${step.step.act}` : step.act;
+  return step.trouble ? `${act}, ${step.trouble}` : act;
+}
+
+/** Every trial there is. */
+export const TRIALS: string[] = Object.keys(WEIGHTS).flatMap((act) => {
+  if (act === "repeat") return [...REPEATABLE].map((one) => `repeat ${one}`);
+  if (act === "colleague") return COLLEAGUE.map((one) => `colleague ${one}`);
+  if (LOOKS.has(act)) return [act];
+  return [act, ...troublesOf(act).map(([trouble]) => `${act}, ${trouble}`)];
+});
+
+const CREATES = new Set<Act>(["create-collection", "upload"]);
+const targetOf = (step: Step): string | null => {
+  if ("step" in step) return targetOf(step.step);
+  if (CREATES.has(step.act)) return null;
+  return "model" in step ? step.model : "collection" in step ? step.collection : null;
+};
+
+/**
+ * Whether the user could do a step now. The product is not to blame for a step on something
+ * that is not there, as in a sequence with some of its steps left out.
+ */
+export const isOffered = (offers: Offer[], step: Step): boolean =>
+  offers.some(
+    ({ step: one }) =>
+      one.act === step.act &&
+      ("step" in one ? one.step.act : null) === ("step" in step ? step.step.act : null) &&
+      targetOf(one) === targetOf(step),
+  );
+
+const namesIn = (step: Step): string[] => {
+  if ("step" in step) return namesIn(step.step);
+  const renamed = "to" in step && step.act !== "move" ? [step.to ?? ""] : [];
+  if ("model" in step) return [step.model, ...renamed];
+  return "collection" in step ? [step.collection, ...renamed] : [];
+};
+
+/** Whether two steps are about the same Model or collection. */
+export const sharesTarget = (one: Step, other: Step): boolean =>
+  namesIn(one).some((name) => namesIn(other).includes(name));
+
 /**
  * Every step the user could do now, in a stable order, with its weight.
  *
- * It knows only what the observer knows and which page is open. A generator picks one, and
+ * It knows only what the observer knows and which page is open. The colleague is offered any
+ * change except to delete what the user has open. A generator picks one, and
  * needs to know nothing else about the product.
  */
 export function offersFor(situation: Situation): Offer[] {
@@ -264,7 +390,7 @@ export function offersFor(situation: Situation): Offer[] {
     });
   const { lost } = situation;
   const again: Offer[] = [];
-  if (lost && lost.act !== "repeat" && REPEATABLE.has(lost.act)) {
+  if (lost && !("step" in lost) && REPEATABLE.has(lost.act)) {
     const { trouble: _trouble, ...step } = lost;
     again.push({ step: { act: "repeat", step }, weight: WEIGHTS.repeat });
   }
@@ -272,6 +398,10 @@ export function offersFor(situation: Situation): Offer[] {
     ...again,
     ...shared(looks(situation), (step, weight) => [{ step, weight }]),
     ...shared(changes(situation), troubled),
+    ...byColleague(situation).map((step, _, all) => ({
+      step: { act: "colleague" as const, step },
+      weight: WEIGHTS.colleague / all.length,
+    })),
   ];
 }
 
@@ -320,6 +450,8 @@ export function intentOf(step: Step): Intent {
       return { do: step.act, models: [step.model] };
     case "repeat":
       return intentOf(step.step);
+    case "colleague":
+      return step.step.act === "favorite" ? { do: "look" } : intentOf(step.step);
     default:
       return { do: "look" };
   }

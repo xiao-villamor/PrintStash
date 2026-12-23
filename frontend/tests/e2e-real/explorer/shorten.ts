@@ -1,12 +1,35 @@
 import type { Finding } from "./journey.ts";
 import type { Step } from "./offers.ts";
 
-const nameOf = ({ kind, subject }: Finding) => `${kind} ${subject.replaceAll(/\d+/g, "#")}`;
+const LISTED = new Set<Finding["kind"]>(["page-disagrees", "reload-disagrees"]);
+const withoutIds = (text: string) => text.replaceAll(/\d+/g, "#");
 
-/** Whether two journeys ended in the same way. Ids differ, because each has new ones. */
-export const sameEnd = (one: Finding[], other: Finding[]) => {
-  const names = new Set(one.map(nameOf));
-  return other.length > 0 && other.every((finding) => names.has(nameOf(finding)));
+function wrongIn({ kind, expected, found }: Finding): string {
+  if (kind === "step-impossible") return withoutIds(found.split(" - ").slice(0, 2).join());
+  if (!LISTED.has(kind)) return withoutIds(found);
+  if (/^\d+$/.test(expected) && /^\d+$/.test(found))
+    return String(Number(found) - Number(expected));
+  const [wanted, shown] = [expected.split(", "), found.split(", ")];
+  const absent = wanted.filter((entry) => entry !== "nothing" && !shown.includes(entry));
+  const extra = shown.filter((entry) => entry !== "nothing" && !wanted.includes(entry));
+  return JSON.stringify([absent.toSorted(), extra.toSorted()]);
+}
+
+const nameOf = (finding: Finding) =>
+  `${finding.kind} ${withoutIds(finding.subject)} ${wrongIn(finding)}`;
+
+/**
+ * Whether two journeys ended in the same failure.
+ *
+ * The first finding is the gravest, so the other journey must have it too, with the same thing
+ * wrong. It may lack some of its consequences and may add none. A list is compared by the
+ * entries it has or lacks, because fewer steps leave less in it. Ids differ, because each
+ * journey has new ones.
+ */
+export const sameEnd = (one: Finding[], other: Finding[]): boolean => {
+  const [gravest, ...rest] = one.map(nameOf);
+  const names = other.map(nameOf);
+  return names.includes(gravest) && names.every((name) => name === gravest || rest.includes(name));
 };
 
 /**

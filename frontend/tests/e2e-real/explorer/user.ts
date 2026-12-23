@@ -1,28 +1,12 @@
 import type { BrowserContext, Locator, Page, Route } from "@playwright/test";
 import { setTimeout as pause } from "node:timers/promises";
 import type { Installation } from "../harness/installation.ts";
-import { contentOf, type Step, type Trouble } from "./offers.ts";
+import { contentOf, LOOKS, type Step, type Trouble } from "./offers.ts";
 
 const CONTROL_MS = 15_000;
 const SLOW_MS = 700;
 const CLOSING_MS = 1_500;
-const LOOKS = new Set<Step["act"]>([
-  "open-library",
-  "open-collection",
-  "open-model",
-  "open-trash",
-  "search",
-  "find",
-  "filter-favorites",
-  "clear-filters",
-  "back",
-  "forward",
-  "reload",
-  "open-tab",
-  "switch-tab",
-  "sign-in-again",
-  "abandon-edit",
-]);
+const DRAWN_MS = 3_000;
 const CHANGES = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 const OWN_BUSINESS = /^\/api\/v1\/(?:auth|events)\//;
 const GCODE = 'input[accept=".gcode,.g,.gco,.bgcode,.gcode.3mf"]';
@@ -33,6 +17,12 @@ const escaped = (text: string) => text.replaceAll(/[.*+?^${}()|[\]\\]/g, String.
 const button = (from: Page | Locator, name: string | RegExp) =>
   from.getByRole("button", { name, exact: true });
 const tree = (page: Page) => page.getByRole("complementary", { name: "Library", exact: true });
+async function rowOf(page: Page, collection: string): Promise<Locator> {
+  const shown = tree(page).waitFor({ timeout: DRAWN_MS });
+  await shown.catch(() => place(page, "Library").click());
+  return tree(page).getByRole("treeitem", { name: collection, exact: true });
+}
+
 const card = (page: Page, model: string) =>
   page
     .getByRole("main")
@@ -83,7 +73,7 @@ async function prepare(page: Page, step: Step, twice: boolean): Promise<Press> {
       await collectionName(page).fill(step.to);
       return entering(collectionName(page), twice);
     case "delete-collection": {
-      const row = tree(page).getByRole("treeitem", { name: step.collection, exact: true });
+      const row = await rowOf(page, step.collection);
       await row.focus();
       await button(row.locator(".."), "Delete collection").click();
       return clicking(button(tree(page), "Delete"), twice);
@@ -185,7 +175,7 @@ async function dismiss(page: Page) {
   }
 }
 
-function trouble(kind: Trouble) {
+function trouble(kind: Exclude<Trouble, "double" | "overtaken">) {
   let left = kind === "refused" ? Infinity : 1;
   return async (route: Route) => {
     const request = route.request();
@@ -213,8 +203,10 @@ const visit = async (context: BrowserContext, open: () => Promise<void>): Promis
 /**
  * A person at the browser, who works in one tab at a time and does one step after another.
  *
- * `act` does a step, and its trouble lasts until the function it returns is called. `isBehind`
- * says whether another tab changed something since this one was last checked.
+ * `act` does a step, and its trouble lasts until the function it returns is called. It calls
+ * `overtake` between opening an edit and saving it, if that is the trouble. `isBehind` says
+ * whether another tab or user changed something since this one was last checked, which
+ * `fallBehind` says of every tab.
  */
 export async function signInUser(context: BrowserContext, { admin }: Installation) {
   if (!admin) throw new Error("The user signs in as the administrator of the installation");
@@ -250,8 +242,7 @@ export async function signInUser(context: BrowserContext, { admin }: Installatio
       case "open-trash":
         return place(page, "Trash").click();
       case "open-collection": {
-        const row = tree(page).getByRole("treeitem", { name: step.collection, exact: true });
-        if (!step.collection.includes("/")) return row.click();
+        if (!step.collection.includes("/")) return (await rowOf(page, step.collection)).click();
         const folder = new RegExp(`^${escaped(leaf(step.collection))} \\d+ models?$`);
         return button(page.getByRole("main"), folder).click();
       }
@@ -315,11 +306,17 @@ export async function signInUser(context: BrowserContext, { admin }: Installatio
     }
   };
 
-  const act = async (step: Step): Promise<() => Promise<void>> => {
+  const act = async (
+    step: Step,
+    overtake: () => Promise<void> = async () => undefined,
+  ): Promise<() => Promise<void>> => {
     const page = tabs[at];
     if (step.act !== "repeat") await dismiss(page);
     const matches = (url: URL) => url.pathname.startsWith("/api/v1/");
-    const handler = step.trouble && step.trouble !== "double" ? trouble(step.trouble) : null;
+    const handler =
+      step.trouble && step.trouble !== "double" && step.trouble !== "overtaken"
+        ? trouble(step.trouble)
+        : null;
     const end = async () => {
       if (handler) await context.unroute(matches, handler);
     };
@@ -336,9 +333,10 @@ export async function signInUser(context: BrowserContext, { admin }: Installatio
           ? await pressAgain(page, step.step)
           : await prepare(page, step, twice);
       if (handler && step.trouble !== "slow") await context.route(matches, handler);
+      if (step.trouble === "overtaken") await overtake();
       await press();
       for (const tab of tabs) if (tab !== page) behind.add(tab);
-      if (after && (!handler || step.trouble === "slow")) {
+      if (after && step.trouble !== "overtaken" && (!handler || step.trouble === "slow")) {
         await after();
         await dismiss(page);
       }
@@ -352,14 +350,19 @@ export async function signInUser(context: BrowserContext, { admin }: Installatio
   return {
     act,
     page: () => tabs[at],
+    address: () => tabs[at].url(),
+    reload: async () => {
+      await tabs[at].reload();
+      behind.delete(tabs[at]);
+    },
     tabs: () => tabs.length,
     isBehind: () => behind.has(tabs[at]),
     caughtUp: () => behind.delete(tabs[at]),
+    fallBehind: () => tabs.forEach((tab) => behind.add(tab)),
     history: async () => {
       const { index, count } = await visited(tabs[at]);
       return { back: index > (floors.get(tabs[at]) ?? 0), forward: index < count - 1 };
     },
-    isCovered: () => overlay(tabs[at]).filter({ visible: true }).first().isVisible(),
   };
 }
 

@@ -4,6 +4,8 @@
  */
 import { describe, expect, it } from "vitest";
 import type { Host } from "../e2e-real/explorer/generator";
+import { overtakingOf, STARTS } from "../e2e-real/explorer/colleague";
+import { createGuide } from "../e2e-real/explorer/guide";
 import { newTally, type Finding } from "../e2e-real/explorer/journey";
 import { covering, knownFindings, type Known } from "../e2e-real/explorer/known";
 import {
@@ -13,9 +15,14 @@ import {
   offersFor,
   outcomeOf,
   pick,
+  isOffered,
+  sharesTarget,
   stateOf,
+  TRIALS,
+  trialOf,
   WEIGHTS,
   type Act,
+  type Offer,
   type Place,
   type Situation,
   type Step,
@@ -120,7 +127,96 @@ describe("offers", () => {
   });
 });
 
+describe("the guide", () => {
+  const weightOf = (offers: Offer[], trial: string) =>
+    offers
+      .filter(({ step }) => trialOf(step) === trial)
+      .reduce((sum, { weight }) => sum + weight, 0);
+  const onModel = at({ page: "model", model: "anvil" });
+  const tag: Step = { act: "tag", model: "anvil", tags: [], tag: "petg" };
+
+  it("prefers what the run has not tried from this start", () => {
+    const guide = createGuide();
+    const weigh = (start: "stocked" | "empty") =>
+      weightOf(guide.weigh(offersFor(onModel), onModel, start), "tag");
+    const before = weigh("stocked");
+    guide.took(tag, onModel, onModel, "stocked");
+    expect(weigh("stocked")).toBeLessThan(before / 5);
+    expect(weigh("empty")).toBeGreaterThan(weigh("stocked") * 5);
+  });
+  it("offers the steps it was given", () => {
+    const offers = offersFor(onModel);
+    const weighed = createGuide().weigh(offers, onModel, "stocked");
+    expect(weighed.map(({ step }) => step)).toEqual(offers.map(({ step }) => step));
+    for (const { weight } of weighed) expect(weight).toBeGreaterThan(0);
+  });
+  it("leads to a page that a step has changed, until the user sees it", () => {
+    const guide = createGuide();
+    const trash = (now: Situation) =>
+      weightOf(guide.weigh(offersFor(now), now, "stocked"), "open-trash");
+    const library = at(root);
+    const before = trash(library);
+    guide.took({ act: "delete", model: "anvil" }, onModel, library, "stocked");
+    expect(trash(library)).toBeGreaterThan(before * 1.5);
+    guide.took({ act: "open-trash" }, library, at({ page: "trash" }), "stocked");
+    expect(trash(library)).toBeLessThanOrEqual(before);
+  });
+  it("names every trial that can be offered", () => {
+    const offered = PLACES.flatMap(({ place }) => [
+      ...stepsAt(at(place, { back: true, forward: true })),
+      ...stepsAt(at(place, { tabs: 2 })),
+    ]).map(trialOf);
+    expect([...new Set(offered)].filter((trial) => !TRIALS.includes(trial))).toEqual([]);
+    expect(
+      TRIALS.filter((trial) => !trial.startsWith("repeat") && !offered.includes(trial)),
+    ).toEqual([]);
+  });
+});
+
 describe("steps", () => {
+  it.each<{ step: Step; offered: boolean }>([
+    { step: { act: "open-model", model: "anvil" }, offered: true },
+    { step: { act: "open-model", model: "never uploaded" }, offered: false },
+    { step: { act: "open-collection", collection: "never made" }, offered: false },
+    { step: { act: "upload", model: "new", collection: null, files: [] }, offered: true },
+    {
+      step: { act: "colleague", step: { act: "delete", model: "never uploaded" } },
+      offered: false,
+    },
+  ])("are played only while they are possible, $step gives $offered", ({ step, offered }) => {
+    expect(isOffered(offersFor(at(root)), step)).toBe(offered);
+  });
+  it.each<{ one: Step; other: Step; shared: boolean }>([
+    {
+      one: { act: "describe", model: "anvil", text: "" },
+      other: { act: "tag", model: "anvil", tags: [], tag: "" },
+      shared: true,
+    },
+    {
+      one: { act: "rename", model: "anvil", to: "bolt" },
+      other: { act: "delete", model: "bolt" },
+      shared: true,
+    },
+    {
+      one: { act: "describe", model: "anvil", text: "" },
+      other: { act: "delete", model: "clamp" },
+      shared: false,
+    },
+    {
+      one: { act: "move", model: "anvil", from: null, to: "tools" },
+      other: { act: "delete-collection", collection: "tools" },
+      shared: false,
+    },
+  ])("know whether they are about the same thing, $shared", ({ one, other, shared }) => {
+    expect(sharesTarget(one, other)).toBe(shared);
+  });
+  it("are overtaken by a change of something else", () => {
+    const describeStep: Step = { act: "describe", model: "anvil", text: "x", trouble: "overtaken" };
+    expect(overtakingOf(describeStep, world)).toMatchObject({ act: "tag", tag: "urgent" });
+    const rename: Step = { act: "rename", model: "anvil", to: "x", trouble: "overtaken" };
+    expect(overtakingOf(rename, world)).toMatchObject({ act: "describe", model: "anvil" });
+    expect(overtakingOf({ ...rename, trouble: "slow" }, world)).toBeNull();
+  });
   it.each<{ step: Step; outcome: string }>([
     { step: { act: "reload" }, outcome: "done" },
     { step: { act: "delete", model: "anvil", trouble: "double" }, outcome: "done" },
@@ -179,6 +275,28 @@ describe("known findings", () => {
     expect(covering([lost], found, [rename])).toBeUndefined();
     expect(covering([lost], found, [{ ...rename, trouble: "answer-lost" }])).toBe(lost);
   });
+  it.each([
+    { but: "a list that also lost another entry", shown: "anvil" },
+    { but: "an empty list", shown: "nothing" },
+  ])("do not cover $but", ({ shown }) => {
+    expect(covering([stale], { ...found, found: shown }, [rename])).toBeUndefined();
+  });
+  it("cover a name with a comma in it", () => {
+    const step: Step = { act: "rename", model: "anvil", to: "gear, small 7" };
+    const shown = { ...found, expected: "gear, small 7, tools" };
+    expect(covering([stale], shown, [step])).toBe(stale);
+  });
+  it("cover a favorite by its value", () => {
+    const lost: Known = { ...stale, subject: "^favorite at ", after: [{ act: "favorite" }] };
+    const shown = {
+      ...found,
+      subject: "favorite at /models/1",
+      expected: "true",
+      found: "false",
+    };
+    const step: Step = { act: "favorite", model: "anvil", on: true };
+    expect(covering([lost], shown, [step])).toBe(lost);
+  });
   it("each say why they are accepted", () => {
     const written = knownFindings();
     expect(new Set(written.map(({ id }) => id)).size).toBe(written.length);
@@ -197,6 +315,7 @@ describe("report", () => {
     journeys: 10,
     ms: 60_000,
     tally: { ...newTally(), actions: 40, judgedPage: 38, judgedNoPage: 2 },
+    stopped: false,
     ...changes,
   });
 
@@ -208,20 +327,43 @@ describe("report", () => {
   });
   it.each([
     { why: "no check judged a page", changes: { tally: { ...newTally(), actions: 9 } } },
-    { why: "too many journeys had no verdict", changes: { inconclusive: ["a", "b", "c"] } },
+    { why: "somebody stopped it", changes: { stopped: true } },
   ])("gives no verdict when $why", ({ changes }) => {
     expect(EXIT[summarize(run(changes)).verdict]).toBe(2);
+  });
+  it("says how many journeys gave no verdict, even if it was one", () => {
+    const { verdict, message } = summarize(run({ inconclusive: ["unsettled"] }));
+    expect(EXIT[verdict]).toBe(2);
+    expect(message).toBe("no verdict after 40 actions: 1 of 10 journeys gave none");
+  });
+  it("counts what was tried, apart from what was only looked at", () => {
+    const tally = {
+      ...newTally(),
+      actions: 4,
+      acts: { "open-trash": 3, tag: 1 },
+      trials: { "empty: open-trash": 3, "empty: tag, slow": 1 },
+      judgedPage: 4,
+    };
+    const summary = summarize(run({ tally }));
+    expect(summary.looks).toBe("75 % of the actions");
+    expect(summary.trialsUsed).toBe(`2 of ${TRIALS.length * STARTS.length}`);
   });
   it("reports the shortest discovery with the time to the first", () => {
     const long: Step[] = [{ act: "reload" }, { act: "back" }];
     const discoveries = [
-      { sequence: long, discrepancies: [finding], ms: 900 },
-      { sequence: long.slice(1), discrepancies: [finding], ms: 5_000 },
+      { sequence: long, startState: "stocked" as const, discrepancies: [finding], ms: 900 },
+      {
+        sequence: long.slice(1),
+        startState: "stocked" as const,
+        discrepancies: [finding],
+        ms: 5_000,
+      },
     ];
     const summary = summarize(run({ discoveries, inconclusive: ["a", "b", "c"] }));
     expect(EXIT[summary.verdict]).toBe(1);
     expect(summary).toMatchObject({
       sequence: [{ act: "back" }],
+      startState: "stocked",
       msToDiscrepancy: 900,
       firstLength: 2,
       expected: ["Model a: there"],
@@ -250,15 +392,57 @@ describe("shortening", () => {
     expect(left.length).toBeLessThan(walk.length);
     expect(names(left)).toContain("g");
   });
-  it("does not take another failure for the same one", () => {
-    const end = (kind: Finding["kind"], subject: string): Finding[] => [
-      { kind, subject, expected: "", found: "" },
-    ];
+  describe("the same failure", () => {
+    const end = (
+      kind: Finding["kind"],
+      subject: string,
+      expected = "anvil, tools",
+      found = "tools",
+    ): Finding => ({ kind, subject, expected, found });
     const stale = end("page-disagrees", "tree at /models/1");
-    expect(sameEnd(stale, end("page-disagrees", "tree at /models/3"))).toBe(true);
-    expect(sameEnd(stale, end("page-disagrees", "name at /models/1"))).toBe(false);
-    expect(sameEnd(stale, end("step-impossible", "tree at /models/1"))).toBe(false);
-    expect(sameEnd(stale, [])).toBe(false);
+    const missing = end("missing", "Model anvil", "in the Library", "nowhere");
+    const total = end("page-disagrees", "total at /", "3", "2");
+    it.each<{ but: string; one: Finding[]; other: Finding[] }>([
+      { but: "another id", one: [stale], other: [end("page-disagrees", "tree at /models/3")] },
+      {
+        but: "less beside it in the list",
+        one: [stale],
+        other: [end("page-disagrees", "tree at /models/1", "anvil", "nothing")],
+      },
+      {
+        but: "fewer Models to count",
+        one: [total],
+        other: [{ ...total, expected: "1", found: "0" }],
+      },
+      { but: "none of its consequences", one: [missing, stale], other: [missing] },
+    ])("may have $but", ({ one, other }) => {
+      expect(sameEnd(one, other)).toBe(true);
+    });
+    it.each<{ but: string; one: Finding[]; other: Finding[] }>([
+      { but: "nothing", one: [stale], other: [] },
+      { but: "another fact", one: [stale], other: [end("page-disagrees", "name at /models/1")] },
+      { but: "another kind", one: [stale], other: [end("console-error", "tree at /models/1")] },
+      {
+        but: "another entry missing from the same list",
+        one: [stale],
+        other: [end("page-disagrees", "tree at /models/1", "anvil, tools", "anvil")],
+      },
+      {
+        but: "the same entry too many instead of missing",
+        one: [stale],
+        other: [end("page-disagrees", "tree at /models/1", "tools", "anvil, tools")],
+      },
+      { but: "a count wrong the other way", one: [total], other: [{ ...total, found: "4" }] },
+      { but: "only a consequence", one: [missing, stale], other: [stale] },
+      { but: "one more finding", one: [stale], other: [stale, missing] },
+      {
+        but: "another control that could not be used",
+        one: [end("step-impossible", "tag at /models/1", "", "Timeout - waiting for Save - 1")],
+        other: [end("step-impossible", "tag at /models/1", "", "Timeout - waiting for Tag - 1")],
+      },
+    ])("is not $but", ({ one, other }) => {
+      expect(sameEnd(one, other)).toBe(false);
+    });
   });
 });
 
