@@ -1,8 +1,9 @@
 import { KINDS, leaf } from "../observer/judge.ts";
 import { overtakingOf } from "./colleague.ts";
 import type { Finding } from "./journey.ts";
-import { escaped, parentOf } from "./names.ts";
-import { doneBy, intentOf, outcomeOf, type Step } from "./offers.ts";
+import { actOf, type Step } from "./domains.ts";
+import { escaped } from "./names.ts";
+import { doneBy, intentOf, outcomeOf, renamedBy } from "./offers.ts";
 
 const PLAIN = new Set(["type", "sort", "c", "cid"]);
 /** The facts of a page that are lists, which the observer writes as text. */
@@ -14,6 +15,7 @@ export const LISTS: ReadonlySet<string> = new Set([
   "deleted Models",
   "deleted collections",
   "tags",
+  "collection tags",
 ]);
 const FOLDER_COUNTS = "folder counts";
 const COUNTS = new Set(["total", "revisions"]);
@@ -43,10 +45,13 @@ type Word = { word: string; slot: string };
 
 function namesOf(steps: Step[]): Word[] {
   const names: Word[] = [];
+  let list = "";
   JSON.stringify(steps, (key, value) => {
+    const isEntry = /^\d+$/.test(key);
+    if (!isEntry) list = key;
     if (String(value) !== value || key === "act" || key === "trouble" || key === "sha256")
       return value;
-    const slot = /^\d+$/.test(key) ? "tags" : key;
+    const slot = isEntry ? list : key;
     names.push({ word: value, slot }, { word: leaf(value), slot });
     return value;
   });
@@ -62,10 +67,8 @@ export const wordsOf = (steps: Step[]): string[] =>
 function oldNames(steps: Step[]): Set<string> {
   const old = new Set<string>();
   for (const step of steps) {
-    const done = doneBy(step);
-    if (hadNoEffect(step) || !("to" in done) || done.act === "move") continue;
-    const [name] = thingOf(done);
-    old.add(name).add(leaf(name));
+    const renamed = hadNoEffect(step) ? null : renamedBy(step);
+    if (renamed) old.add(renamed.from).add(leaf(renamed.from));
   }
   return old;
 }
@@ -94,6 +97,7 @@ function pageAt(address: string): string {
 /** The Model or collection that a step is about, if it is about one. */
 export function thingOf(step: Step): string[] {
   const done = doneBy(step);
+  if ("models" in done) return [...done.models, ...("collections" in done ? done.collections : [])];
   if ("model" in done) return [done.model];
   return "collection" in done && done.collection !== null ? [done.collection] : [];
 }
@@ -105,13 +109,14 @@ function originOf(thing: string, before: Step[]): Origin {
   for (const step of before.toReversed()) {
     if (hadNoEffect(step)) continue;
     const done = doneBy(step);
-    if (done.act === "rename" && done.to === name) name = done.model;
-    if (done.act === "rename-collection") {
-      const target = [parentOf(done.collection), done.to].filter(Boolean).join("/");
-      if (name === target || name.startsWith(`${target}/`))
-        name = done.collection + name.slice(target.length);
+    const renamed = renamedBy(step);
+    if (renamed) {
+      const { what, from, to } = renamed;
+      if (name === to || (what === "collection" && name.startsWith(`${to}/`)))
+        name = from + name.slice(to.length);
     }
-    const made = done.act === "upload" || done.act === "create-collection";
+    const act = actOf(done);
+    const made = act.does === "change" && act.makes === true;
     if (made && thingOf(done).includes(name)) return { name, made };
   }
   return { name, made: false };
@@ -126,10 +131,11 @@ function historyOf(field: "description" | "collection", model: Origin, steps: St
   const values = field === "description" ? [""] : [];
   steps.forEach((step, at) => {
     const done = doneBy(step);
-    if (hadNoEffect(step) || (done.act !== "describe" && done.act !== "move")) return;
-    if (originOf(done.model, steps.slice(0, at)).name !== model.name) return;
-    if (field === "description" && done.act === "describe") values.push(done.text);
-    if (field === "collection" && done.act === "move") values.push(done.from ?? "", done.to ?? "");
+    const act = actOf(done);
+    const written = act.does === "change" ? act.writes?.(done) : undefined;
+    if (hadNoEffect(step) || written?.field !== field) return;
+    if (originOf(written.model, steps.slice(0, at)).name !== model.name) return;
+    values.push(...written.values);
   });
   return values;
 }
@@ -211,7 +217,7 @@ function topicOf({ kind, subject }: Finding, steps: Step[]): Topic {
   const [, shown, address] = /^(.*?) at (\/.*)$/.exec(subject) ?? [];
   if (shown)
     return { fact: shown, about: `${shown} at ${pageAt(address)}`, model: modelBefore(steps) };
-  const [, field, name] = /^(\w+) of (.*)$/.exec(subject) ?? [];
+  const [, field, name] = /^(\w+) of (?!(?:file|collection) )(.*)$/.exec(subject) ?? [];
   if (kind === "field-changed" && field)
     return {
       fact: field,
@@ -219,7 +225,10 @@ function topicOf({ kind, subject }: Finding, steps: Step[]): Topic {
       model: originOf(name, steps),
     };
   const [, thing, file, owner] = THING.exec(subject) ?? [];
-  if (!thing) return { fact: "", about: blank(subject), model: null };
+  if (!thing) {
+    const about = kind === "field-changed" ? withRoles(subject, steps) : blank(subject);
+    return { fact: "", about, model: null };
+  }
   const roles = [file, owner].filter(Boolean).map((one) => roleOf(one, steps));
   return { fact: "", about: `${thing}: ${roles.join(" of ")}`, model: null };
 }

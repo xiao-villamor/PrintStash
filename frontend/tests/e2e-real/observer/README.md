@@ -31,17 +31,21 @@ another.
 | `disagrees`    | The product is wrong. Each discrepancy has a kind, a subject and the expected and found values.         |
 | `inconclusive` | The installation did not settle, a service did not answer or the browser is gone. Nothing is forgotten. |
 
+If only the page kept a check from settling, `unended` names the request that has had no answer
+for 10 s, or those that the page goes on making. Otherwise it is null, as it is while a file is
+sent, which may take any time.
+
 After `disagrees`, what is stored becomes the new starting point, so a stored defect is
 reported once. A page that stays wrong is reported at every check.
 
 ## Views
 
-| View    | Read from                                                                                                                                                                |
-| ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| API     | Models with their fields, collections, Trash, and every file downloaded and hashed again.                                                                                |
-| Printer | The commands in the emulator's log and the bytes of the files it holds.                                                                                                  |
-| Page    | The accessibility tree of the user's page: cards, folders, counts, sidebar, Trash rows and the fields of a Model. `alerts` and error toasts are recorded as they appear. |
-| Reload  | The same address in a second tab, which gets a copy of the session storage. The user's own tab is not disturbed.                                                         |
+| View    | Read from                                                                                                                                                                                                                                               |
+| ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| API     | Models with their fields, source, Revisions and trashed files, collections with their description and tags, Trash, saved views, and every file downloaded and hashed again.                                                                             |
+| Printer | The commands in the emulator's log and the bytes of the files it holds.                                                                                                                                                                                 |
+| Page    | The accessibility tree of the user's page: cards, folders, counts, sidebar, Trash rows, the fields and Revisions of a Model, and the tags and description of a collection. `alerts` and toasts about an error or a warning are recorded as they appear. |
+| Reload  | The same address in a second tab, which gets a copy of the session storage. The user's own tab is not disturbed.                                                                                                                                        |
 
 [observer.ts](observer.ts) and [judge.ts](judge.ts) decide, and take the views as an argument.
 [installation-views.ts](installation-views.ts) reads them from an installation of the
@@ -114,6 +118,15 @@ Two worlds are possible until a check: the action took effect in full, or not at
 Anything between them is `half-applied`. The open page cannot know which, so for that check
 it may show the whole state from before. The page loaded again must show what is stored.
 
+An action on several things, `{ do: "all", parts }`, may stop between them. Any of its parts may
+then have taken effect, each in full.
+
+## After a print
+
+Once a print has ended well, the product may call a Revision good that nobody judged, or that needed
+a test. The observer accepts that for a file whose print the user started, and no other change of
+its status.
+
 ## The same file twice
 
 Stored bytes never make a second Model. If the user uploads the same file again on purpose,
@@ -133,9 +146,12 @@ may add nothing.
   search text does not change the sidebar, which must then be whole.
 - Models beyond those a long page has drawn, except by their count.
 - Where one tag of a Model ends on its page: the words of its tags are compared.
-- Multipart Models, documents, Revision labels and recommendations, print history and
-  deleted single files. The model does not hold them, and a page listing multipart Models
-  would be reported as wrong.
+- Multipart Models, documents and print history. The model does not hold them, and a page
+  listing multipart Models would be reported as wrong.
+- What the page shows of the notes and tags of a file, of trashed files and of saved views. These
+  are judged by what is stored. Of the source, the page is only asked whether there is one, and
+  the filters of a saved view are not judged at all.
+- A description of a collection on its page if it is formatted. Plain text is compared.
 - A printer that is switched off: its emulator cannot be read, so the check is inconclusive.
 - Two Models with the same name as different targets of an action.
 - Requests that the page itself cancelled, and whether a notice says the right thing.

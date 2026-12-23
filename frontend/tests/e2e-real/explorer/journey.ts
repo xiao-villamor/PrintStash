@@ -3,28 +3,33 @@ import { isDeepStrictEqual } from "node:util";
 import { failuresAmong } from "./closing.ts";
 import type { Installation } from "../harness/installation.ts";
 import { observeTabs } from "../observer/installation-views.ts";
-import type { Discrepancy, Stored } from "../observer/judge.ts";
+import type { Discrepancy } from "../observer/judge.ts";
 import type { Special } from "../observer/observer.ts";
-import { deletedIn, overtakingOf, type Colleague, type StartState } from "./colleague.ts";
+import type { StartState } from "./act.ts";
+import { deletedIn, overtakingOf, type Colleague } from "./colleague.ts";
+import type { Situation, Step } from "./domains.ts";
 import { covering, type Known } from "./known.ts";
 import {
   intentOf,
-  LOOKS,
+  isLook,
   offersFor,
   outcomeOf,
+  placeAt,
   sharesTarget,
   stateOf,
   trialOf,
   type Offer,
-  type Place,
-  type Situation,
-  type Step,
 } from "./offers.ts";
 import { fitted } from "./shorter.ts";
 import { signInUser, type User } from "./user.ts";
 
-/** What the observer reports, or a step that the page did not let its user do. */
-export type Finding = Omit<Discrepancy, "kind"> & { kind: Discrepancy["kind"] | "step-impossible" };
+/**
+ * What the observer reports, a step that the page did not let its user do, or a page that never
+ * settled after one.
+ */
+export type Finding = Omit<Discrepancy, "kind"> & {
+  kind: Discrepancy["kind"] | "step-impossible" | "page-never-settles";
+};
 
 /**
  * The journey met something that is not written down. `besides` says what else went wrong in the
@@ -45,6 +50,15 @@ export class Recognised extends Error {}
 
 /** The journey cannot go on, for a reason that says nothing about the product. */
 export class Inconclusive extends Error {}
+
+/** The page did not settle, and not because of the installation. Once may still be chance. */
+export class Unsettled extends Inconclusive {
+  readonly finding: Finding;
+  constructor(reason: string, finding: Finding) {
+    super(reason);
+    this.finding = finding;
+  }
+}
 
 /** The sequence asks for a step that its user could not do, so playing it again is no use. */
 export class NotOffered extends Inconclusive {}
@@ -102,20 +116,6 @@ export const recentOf = (steps: Step[]): Step[] =>
     ),
   );
 
-function placeAt(address: string, { models, collections }: Stored): Place {
-  const { pathname, searchParams } = new URL(address);
-  const id = /^\/models\/(\d+)$/.exec(pathname)?.[1];
-  const model = models.find((entry) => String(entry.id) === id);
-  if (model) return { page: "model", model: model.name };
-  if (pathname === "/settings" && searchParams.get("section") === "trash") return { page: "trash" };
-  if (pathname !== "/") return { page: "elsewhere" };
-  const asked = searchParams.get("c");
-  const collection = collections.find((entry) => entry.address === asked);
-  if (asked !== null && !collection) return { page: "elsewhere" };
-  const filtered = searchParams.get("favorites") === "true" || searchParams.has("q");
-  return { page: "library", collection: collection?.path ?? null, filtered };
-}
-
 /** An installation that is ready for a journey: the colleague has stocked it. */
 export type Scene = { installation: Installation; colleague: Colleague; start: StartState };
 
@@ -128,6 +128,16 @@ export type Cast = {
 
 /** What a journey goes on after, and where it counts what it did. */
 export type Notes = { known: Known[]; recognise: Recognise; tally: Tally };
+
+const MAX_MESSAGE = 400;
+const COVERED = /<(?:(?! - ).)*? intercepts pointer events/;
+
+function shortened(message: string): string {
+  const text = message.replaceAll(/\s+/g, " ");
+  const [start, rest] = [text.slice(0, MAX_MESSAGE), text.slice(MAX_MESSAGE)];
+  const [cover] = COVERED.exec(rest) ?? [];
+  return cover ? `${start} … ${cover}` : start;
+}
 
 /**
  * One user in one new installation, watched by the observer.
@@ -228,8 +238,17 @@ export async function follow(
   const judge = async (special: Special = {}, isAgain = false): Promise<"agrees" | "excused"> => {
     const patience = user.isBehind() ? { patienceMs: PATIENCE_BEHIND_MS } : {};
     const verdict = await observer.check({ ...patience, ...special });
-    if (verdict.verdict === "inconclusive")
-      throw new Inconclusive(`${verdict.reason}: ${verdict.detail}`);
+    if (verdict.verdict === "inconclusive") {
+      const reason = `${verdict.reason}: ${verdict.detail}`;
+      if (verdict.unended === null) throw new Inconclusive(reason);
+      const { pathname, search } = new URL(user.address());
+      throw new Unsettled(reason, {
+        kind: "page-never-settles",
+        subject: `page at ${pathname}${search}`,
+        expected: "every request of the page ends",
+        found: verdict.unended,
+      });
+    }
     user.caughtUp();
     tally.checkMs.push(verdict.ms);
     if (verdict.verdict === "agrees") {
@@ -252,7 +271,7 @@ export async function follow(
   const specialOf = (step: Step): Special => {
     if (step.trouble === "overtaken") return { outdated: true };
     if (step.act === "colleague") return { reload: false };
-    if (!LOOKS.has(step.act)) return {};
+    if (!isLook(step)) return {};
     const { page } = placeAt(user.address(), observer.state().stored);
     const look = `${step.act} ${page}`;
     const reload = !tally.looked.has(look);
@@ -270,7 +289,7 @@ export async function follow(
       end = await perform(step);
     } catch (error) {
       if (!(error instanceof Error)) throw error;
-      blocked = error.message.replaceAll(/\s+/g, " ").slice(0, 400);
+      blocked = shortened(error.message);
     }
     let excused = false;
     let failure: Error | null = null;

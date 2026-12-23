@@ -4,7 +4,8 @@
  * wrong thing and report a defect that is not there.
  */
 import { describe, expect, it } from "vitest";
-import type { Bare, Offer, Step } from "../e2e-real/explorer/offers";
+import type { Bare, Step } from "../e2e-real/explorer/domains";
+import type { Offer } from "../e2e-real/explorer/offers";
 import { fitted, simplified, without } from "../e2e-real/explorer/shorter";
 
 const offering = (...steps: Step[]): Offer[] => steps.map((step) => ({ step, weight: 1 }));
@@ -74,6 +75,22 @@ describe("fitted", () => {
       wanted: byColleague({ act: "tag", model: "anvil", tags: ["petg"], tag: "spare" }),
       step: byColleague({ act: "tag", model: "anvil", tags: [], tag: "spare" }),
     },
+    {
+      name: "the Models that are still there",
+      offer: {
+        act: "delete-several",
+        models: ["anvil", "nut"],
+        collections: ["tools"],
+        from: null,
+      },
+      wanted: {
+        act: "delete-several",
+        models: ["anvil", "lid"],
+        collections: ["tools"],
+        from: null,
+      },
+      step: { act: "delete-several", models: ["anvil"], collections: ["tools"], from: null },
+    },
   ])("does a step with $name", ({ offer, wanted, step }) => {
     expect(fitted(offering(reload, offer), wanted)).toEqual(step);
   });
@@ -105,6 +122,11 @@ describe("fitted", () => {
       name: "a Model that the colleague does not find",
       offers: offering(byColleague({ act: "delete", model: "anvil" })),
       wanted: byColleague({ act: "delete", model: "clamp" }),
+    },
+    {
+      name: "several Models that are all gone",
+      offers: offering({ act: "delete-several", models: ["nut"], collections: [], from: null }),
+      wanted: { act: "delete-several", models: ["anvil", "lid"], collections: [], from: null },
     },
     {
       name: "the user to do what only the colleague can",
@@ -149,6 +171,22 @@ describe("without", () => {
       { act: "move", model: "clamp", from: "tools", to: "tools/shelf 4" },
       { act: "open-collection", collection: "shelf 21" },
     ]);
+  });
+
+  it("calls each of several things by its old name", () => {
+    const several = (model: string, collection: string): Step => ({
+      act: "delete-several",
+      models: [model, "clamp"],
+      collections: [collection],
+      from: null,
+    });
+    const steps: Step[] = [
+      { act: "rename", model: "anvil", to: "lid 2" },
+      { act: "rename-collection", collection: "tools", to: "lid 2" },
+      several("lid 2", "lid 2"),
+    ];
+    expect(without(steps, 0)).toEqual([steps[1], several("anvil", "lid 2")]);
+    expect(without(steps, 1)).toEqual([steps[0], several("lid 2", "tools")]);
   });
 
   it("follows a rename into the step that is repeated", () => {

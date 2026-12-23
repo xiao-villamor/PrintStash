@@ -4,11 +4,11 @@
  */
 import { test, expect } from "@playwright/test";
 import { finish } from "../harness/journey";
-import type { StartState } from "./colleague";
+import type { StartState } from "./act";
 import { newTally } from "./journey";
 import { knownFindings } from "./known";
 import { machine } from "./machine";
-import type { Step } from "./offers";
+import type { Step } from "./domains";
 
 const SEQUENCES: { what: string; start: StartState; steps: Step[] }[] = [
   {
@@ -69,6 +69,56 @@ const SEQUENCES: { what: string; start: StartState; steps: Step[] }[] = [
       { act: "describe", model: "bolt", text: "Mine", trouble: "overtaken" },
       { act: "favorite", model: "bolt", on: true, trouble: "overtaken" },
       { act: "colleague", step: { act: "delete", model: "clamp" } },
+    ],
+  },
+  {
+    what: "a collection whose first tag was refused",
+    start: "stocked",
+    steps: [
+      { act: "open-collection", collection: "tools" },
+      {
+        act: "tag-collection",
+        collection: "tools",
+        tags: [],
+        tag: "petg",
+        on: true,
+        trouble: "refused",
+      },
+      { act: "tag-collection", collection: "tools", tags: [], tag: "petg", on: true },
+      { act: "tag-collection", collection: "tools", tags: ["petg"], tag: "petg", on: false },
+      { act: "describe-collection", collection: "tools", text: "Shelf A" },
+      {
+        act: "describe-collection",
+        collection: "tools",
+        text: "Shelf B",
+        trouble: "request-lost",
+      },
+      { act: "tag-collection", collection: "tools", tags: [], tag: "petg", on: true },
+    ],
+  },
+  {
+    what: "several things, and takes back what was done to them",
+    start: "stocked",
+    steps: [
+      { act: "open-model", model: "anvil" },
+      { act: "move", model: "anvil", from: null, to: "tools" },
+      { act: "open-collection", collection: "tools" },
+      { act: "undo-move", models: ["anvil", "clamp"], from: "tools", to: null },
+      { act: "tag-several", models: ["anvil", "clamp"], from: "tools", tag: "petg" },
+      { act: "undo-tag", models: ["anvil", "clamp"], from: "tools", tag: "spare" },
+      { act: "undo-delete", models: ["anvil", "clamp"], from: "tools" },
+      {
+        act: "delete-several",
+        models: ["anvil", "clamp"],
+        collections: [],
+        from: "tools",
+        trouble: "refused",
+      },
+      { act: "open-model", model: "anvil" },
+      { act: "open-collection", collection: "tools" },
+      { act: "delete-several", models: ["anvil", "clamp"], collections: [], from: "tools" },
+      { act: "open-trash" },
+      { act: "restore-several", models: ["anvil", "clamp"] },
     ],
   },
 ];

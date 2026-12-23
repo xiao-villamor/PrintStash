@@ -1,7 +1,9 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { minus, type Discrepancy, type Kind } from "../observer/judge.ts";
-import { doneBy, type Act, type Step, type Trouble } from "./offers.ts";
+import type { Trouble } from "./act.ts";
+import type { Step } from "./domains.ts";
+import { doneBy } from "./offers.ts";
 import { entriesOf, hadNoEffect, LISTS, thingOf, wordsOf } from "./same.ts";
 
 /**
@@ -19,7 +21,7 @@ export type Known = {
   reason: string;
   kind: Kind;
   subject: string;
-  after: { act: Act; trouble?: Trouble }[];
+  after: { act: Step["act"]; trouble?: Trouble }[];
   found?: string;
 };
 

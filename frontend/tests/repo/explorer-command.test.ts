@@ -4,10 +4,10 @@ import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import type { Step } from "../e2e-real/explorer/domains";
 import { STARTS } from "../e2e-real/explorer/colleague";
 import { readCommand, untilAsked, Usage } from "../e2e-real/explorer/command";
 import { corpus } from "../e2e-real/explorer/corpus";
-import type { Step } from "../e2e-real/explorer/offers";
 import type { Replay } from "../e2e-real/explorer/report";
 
 describe("the explorer's command", () => {

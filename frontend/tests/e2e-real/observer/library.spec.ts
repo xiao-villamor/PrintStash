@@ -47,17 +47,16 @@ async function loseNextAnswer(
   path: RegExp,
 ): Promise<() => Promise<void>> {
   const lost = Promise.withResolvers<void>();
+  let left = 1;
   const matches = (url: URL) => path.test(url.pathname);
   await page.route(matches, async (route) => {
-    if (route.request().method() !== method) return route.fallback();
+    if (route.request().method() !== method || !left) return route.fallback();
+    left -= 1;
     await route.fetch();
     await route.abort("connectionreset");
     lost.resolve();
   });
-  return async () => {
-    await lost.promise;
-    await page.unroute(matches);
-  };
+  return () => lost.promise;
 }
 
 async function signIn(page: Page, { admin }: Installation) {

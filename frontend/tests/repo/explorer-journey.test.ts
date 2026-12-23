@@ -3,19 +3,21 @@
  * stays impossible is a defect, even in a check that also meets one written down already.
  */
 import { beforeEach, describe, expect, it } from "vitest";
+import type { StartState } from "../e2e-real/explorer/act";
+import type { Bare, Step } from "../e2e-real/explorer/domains";
 import {
   follow,
   Found,
   Inconclusive,
+  Unsettled,
   newTally,
   NotOffered,
   Recognised,
   type Cast,
   type Recognise,
 } from "../e2e-real/explorer/journey";
-import { deletedIn, type StartState } from "../e2e-real/explorer/colleague";
+import { deletedIn } from "../e2e-real/explorer/colleague";
 import type { Known } from "../e2e-real/explorer/known";
-import type { Bare, Step } from "../e2e-real/explorer/offers";
 import type { Stored } from "../e2e-real/observer/judge";
 import type { Doer, Special, Verdict } from "../e2e-real/observer/observer";
 import type { Outcome } from "../e2e-real/observer/world";
@@ -64,6 +66,8 @@ const holding = (...held: typeof models): ReturnType<Cast["observer"]["state"]> 
 function theatre() {
   const seen = {
     blocks: 0,
+    blocked: "No such button",
+    address: "http://page/models/1",
     reloads: 0,
     reload: async (): Promise<void> => undefined,
     leave: async (): Promise<void> => undefined,
@@ -82,12 +86,12 @@ function theatre() {
       act: async (step, overtake) => {
         if (step.act === "favorite" && seen.blocks > 0) {
           seen.blocks -= 1;
-          throw new Error("No such button");
+          throw new Error(seen.blocked);
         }
         if (step.trouble === "overtaken") await overtake?.();
         return seen.leave;
       },
-      address: () => "http://page/models/1",
+      address: () => seen.address,
       reload: async () => {
         seen.reloads += 1;
         await seen.reload();
@@ -125,6 +129,38 @@ function theatre() {
   return { seen, begin };
 }
 
+describe("a page that does not settle", () => {
+  const unsettled = (unended: string | null): Verdict => ({
+    verdict: "inconclusive",
+    reason: "unsettled",
+    detail: "1 requests",
+    unended,
+    ms: 1,
+    workMs: 0,
+  });
+  it("is told with what it waits for", async () => {
+    const { seen, begin } = theatre();
+    const journey = await begin();
+    seen.verdicts.push(unsettled("GET /api/v1/tags is not answered"));
+    await expect(journey.take({ act: "reload" })).rejects.toMatchObject({
+      message: "unsettled: 1 requests",
+      finding: {
+        kind: "page-never-settles",
+        subject: "page at /models/1",
+        found: "GET /api/v1/tags is not answered",
+      },
+    });
+  });
+  it("is no finding when the installation may be why", async () => {
+    const { seen, begin } = theatre();
+    const journey = await begin();
+    seen.verdicts.push(unsettled(null));
+    const ended = journey.take({ act: "reload" });
+    await expect(ended).rejects.toBeInstanceOf(Inconclusive);
+    await expect(ended).rejects.not.toBeInstanceOf(Unsettled);
+  });
+});
+
 describe("a journey", () => {
   let { seen, begin } = theatre();
   beforeEach(() => {
@@ -153,6 +189,14 @@ describe("a journey", () => {
       seen.blocks = 1;
       const journey = await begin();
       await expect(journey.take(favorite)).rejects.toBeInstanceOf(Found);
+    });
+    it("says what was in the way of a click, however late the browser names it", async () => {
+      seen.blocks = 1;
+      seen.blocked = `locator.click: Timeout. Call log: ${"- waiting ".repeat(60)}- <div class="bar">2 selected</div> from <main>…</main> subtree intercepts pointer events - retrying`;
+      const journey = await begin();
+      const error = await journey.take(favorite).catch((failure: Error) => failure);
+      const found = expect.stringMatching(/^locator\.click.*<div class="bar">2 selected<\/div>/);
+      expect(error).toMatchObject({ discrepancies: [{ found }] });
     });
     it("gives no verdict on one that its user was never offered", async () => {
       const journey = await begin();
@@ -200,6 +244,16 @@ describe("a journey", () => {
     });
   });
 
+  it("offers what is stored after a lost answer, whether the page learned of it or not", async () => {
+    const saved: Step = { act: "save-view", view: "view 1", trouble: "answer-lost" };
+    seen.state = { ...seen.state, world: { ...seen.state.world, views: ["view 1"] } };
+    const journey = await begin();
+    seen.address = "http://page/";
+    await journey.take({ act: "open-library" });
+    await journey.take(saved);
+    const acts = journey.offers().map(({ step }) => step.act);
+    expect(acts).toEqual(expect.arrayContaining(["rename-view", "delete-view"]));
+  });
   it("loads a page again after each change, but once for a kind of look", async () => {
     const journey = await begin();
     await journey.take({ act: "open-library" });

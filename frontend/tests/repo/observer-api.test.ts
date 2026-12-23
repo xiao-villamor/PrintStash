@@ -105,6 +105,7 @@ describe("connect", () => {
         "/api/v1/models",
         slow,
         slow,
+        "/api/v1/saved-views",
       ]);
     });
     it("is unreachable if it is slow twice", async () => {

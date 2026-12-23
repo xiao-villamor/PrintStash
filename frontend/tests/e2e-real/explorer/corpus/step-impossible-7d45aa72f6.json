@@ -1,0 +1,56 @@
+{
+  "id": "step-impossible-7d45aa72f6",
+  "status": "open",
+  "class": "product",
+  "priority": "medium",
+  "note": "A view whose new name lost its answer keeps its old name in the list of saved views until the page is loaded again, so it cannot be deleted. The page does not read the list again after an answer that it did not get (saved-views.ts).",
+  "failure": "step-impossible | delete-view at the Library | nothing in particular, locator.click: Timeout #ms exceeded. getByRole('dialog', { name: 'Saved views', exact: true }).getByRole('button', { name: 'Delete <the view of the last step>', exact: true }), it is not there",
+  "commit": "fc137b99774ebc66947de65a6af783577a30af83",
+  "changed": true,
+  "seed": 0,
+  "generator": {
+    "name": "seeded",
+    "version": "1"
+  },
+  "startState": "lived-in",
+  "sequence": [
+    {
+      "act": "save-view",
+      "view": "view 1"
+    },
+    {
+      "act": "rename-view",
+      "view": "view 1",
+      "to": "view 2",
+      "trouble": "answer-lost"
+    },
+    {
+      "act": "delete-view",
+      "view": "view 2"
+    }
+  ],
+  "minimal": [
+    {
+      "act": "save-view",
+      "view": "view 1"
+    },
+    {
+      "act": "rename-view",
+      "view": "view 1",
+      "to": "view 2",
+      "trouble": "answer-lost"
+    },
+    {
+      "act": "delete-view",
+      "view": "view 2"
+    }
+  ],
+  "discrepancies": [
+    {
+      "kind": "step-impossible",
+      "subject": "delete-view at /?type=[hidden]&sort=[hidden]",
+      "expected": "the step can be done",
+      "found": "locator.click: Timeout 15000ms exceeded. Call log: - waiting for getByRole('dialog', { name: 'Saved views', exact: true }).getByRole('button', { name: 'Delete view 2', exact: true }) "
+    }
+  ]
+}

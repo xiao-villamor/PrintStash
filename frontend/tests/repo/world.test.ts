@@ -5,8 +5,13 @@ import {
   apply,
   Impossible,
   results,
+  type Action,
   type Details,
   type Intent,
+  type Kept,
+  type Mark,
+  type Model,
+  type Outcome,
   type World,
 } from "../e2e-real/observer/world";
 
@@ -107,6 +112,188 @@ describe("world", () => {
       );
     expect(filed(held)).toEqual([[at], [at]]);
     expect(filed(apply(held, { do: "delete", models: ["gear"] }))).toEqual([[at], [at]]);
+  });
+  describe("of what a Model holds", () => {
+    const mark = (sha256: string, recommended: boolean): Mark => ({
+      sha256,
+      label: "",
+      status: "",
+      notes: "",
+      tags: ["spare"],
+      recommended,
+    });
+    const gear: Model = {
+      ...details("gear", "Parts"),
+      tags: ["spare"],
+      id: 1,
+      files: [file("one"), file("two")],
+      kept: { source: "", marks: [mark("one", true), mark("two", false)], trashedFiles: [] },
+    };
+    const held: World = { ...empty, models: [gear], collections: ["Parts"] };
+    const keptAfter = (...intents: Intent[]) => intents.reduce(apply, held).models[0].kept;
+    const recommended = (kept: Kept | undefined) =>
+      kept?.marks.map((one) => [one.sha256, one.recommended]);
+
+    it("recommends one file in place of another", () => {
+      const set = { recommended: true };
+      expect(recommended(keptAfter({ do: "mark", model: "gear", sha256: "two", set }))).toEqual([
+        ["one", false],
+        ["two", true],
+      ]);
+    });
+    it("labels several files in one write", () => {
+      const labels = (outcome: Outcome) => {
+        const intent: Intent = {
+          do: "label-files",
+          model: "gear",
+          files: ["one", "two"],
+          label: "x",
+        };
+        const start = { world: held, landed: new Set<Action>() };
+        return advance([start], { intent }, outcome).map(({ world }) =>
+          world.models[0].kept?.marks.map(({ label }) => label),
+        );
+      };
+      expect(labels("done")).toEqual([["x", "x"]]);
+      expect(labels("lost")).toEqual([
+        ["", ""],
+        ["x", "x"],
+      ]);
+    });
+    it("leaves the choice of another file to the product", () => {
+      const remove = (sha256: string): Intent => ({ do: "remove-file", model: "gear", sha256 });
+      expect(recommended(keptAfter(remove("one")))).toEqual([["two", null]]);
+      expect(recommended(keptAfter(remove("two")))).toEqual([["one", true]]);
+    });
+    it.each([
+      { name: "cut.gcode", recommended: false },
+      { name: "cut.gcode.3mf", recommended: false },
+      { name: "cut.stl", recommended: false },
+    ])("knows that $name is new and needs a test", ({ name, recommended: chosen }) => {
+      const kept = keptAfter({ do: "add-file", model: "gear", file: { name, sha256: "cut" } });
+      expect(kept?.marks.at(-1)).toEqual({
+        ...mark("cut", chosen),
+        status: "needs_test",
+        tags: [],
+      });
+    });
+    it.each([
+      { name: "cap.gcode.3mf", recommended: null },
+      { name: "cap.3mf", recommended: false },
+    ])(
+      "lets the product recommend $name of a new Model if it is sliced",
+      ({ name, recommended }) => {
+        const files = [{ name, sha256: "cap" }];
+        const { models } = apply(held, { do: "add-model", details: details("cap"), files });
+        expect(models[1].kept?.marks[0].recommended).toBe(recommended);
+      },
+    );
+    it("returns a file from the trash of its Model with what was noted on it", () => {
+      const trashed = apply(held, { do: "trash-file", model: "gear", sha256: "two" });
+      expect(trashed.models[0].files).toEqual([file("one")]);
+      expect(trashed.models[0].kept?.trashedFiles).toEqual([file("two")]);
+      expect(apply(trashed, { do: "restore-file", model: "gear", sha256: "two" })).toEqual(held);
+      expect(() => apply(held, { do: "restore-file", model: "gear", sha256: "two" })).toThrow(
+        Impossible,
+      );
+    });
+    it("changes nothing else with its source", () => {
+      const source = "https://example.com/gear";
+      const linked = apply(held, { do: "link-source", model: "gear", source }).models[0];
+      expect(linked).toEqual({ ...gear, kept: { ...gear.kept, source } });
+    });
+    it("takes a deleted tag from everything that has it", () => {
+      const about = [{ collection: "Parts", description: "", tags: ["spare", "petg"] }];
+      const world = apply(
+        { ...held, about, trash: [{ id: 2, name: "cap", contents: gear }] },
+        { do: "delete-tag", tag: "spare" },
+      );
+      expect(JSON.stringify(world)).not.toContain("spare");
+      expect(world.about?.[0].tags).toEqual(["petg"]);
+    });
+    it("adds a tag to those that some Models have", () => {
+      const both = { ...held, models: [gear, { ...gear, name: "cap", tags: [] }] };
+      const tagged = apply(both, {
+        do: "tag",
+        models: ["gear", "cap"],
+        add: ["petg"],
+        remove: ["spare"],
+      });
+      expect(tagged.models.map(({ tags }) => tags)).toEqual([["petg"], ["petg"]]);
+    });
+  });
+  describe("of what a collection says", () => {
+    const about = [
+      { collection: "Parts", description: "All parts", tags: ["petg"] },
+      { collection: "Parts/Small", description: "", tags: [] },
+    ];
+    const held: World = { ...after(...parts), about };
+
+    it("follows a collection to its new place", () => {
+      const moved = apply(held, { do: "move-collection", collection: "Parts", to: "Partsy" });
+      expect(moved.collections).toEqual(["Partsy/Parts", "Partsy/Parts/Small", "Partsy"]);
+      expect(moved.about?.map((one) => one.collection)).toEqual([
+        "Partsy/Parts",
+        "Partsy/Parts/Small",
+      ]);
+      const back: Intent = { do: "move-collection", collection: "Partsy/Parts", to: null };
+      expect(apply(moved, back)).toEqual(held);
+    });
+    it("does not move a collection into itself", () => {
+      const inward: Intent = { do: "move-collection", collection: "Parts", to: "Parts/Small" };
+      expect(() => apply(held, inward)).toThrow(Impossible);
+    });
+    it("comes back with a restored collection", () => {
+      const deleted = apply(held, { do: "delete-collection", collection: "Parts" });
+      expect(deleted.about).toEqual([]);
+      expect(apply(deleted, { do: "purge-collection", collection: "Parts" }).about).toEqual([]);
+      const restored = apply(deleted, { do: "restore-collection", collection: "Parts" });
+      expect(restored.about).toEqual(about);
+    });
+    it("changes only what was asked for", () => {
+      const set = { description: "Few" };
+      const changed = apply(held, { do: "about-collection", collection: "Parts", set });
+      expect(changed.about).toEqual([{ ...about[0], ...set }, about[1]]);
+    });
+  });
+  it("holds the saved views by their names", () => {
+    const views = (...intents: Intent[]) =>
+      intents.reduce(apply, { ...empty, views: ["old"] }).views;
+    expect(views({ do: "save-view", view: "new" })).toEqual(["old", "new"]);
+    expect(views({ do: "rename-view", view: "old", to: "new" })).toEqual(["new"]);
+    expect(views({ do: "delete-view", view: "old" })).toEqual([]);
+    expect(() => views({ do: "delete-view", view: "new" })).toThrow(Impossible);
+  });
+  describe("of an action on several things", () => {
+    const [gear, cap] = [add("gear"), add("cap")];
+    const both: Intent = {
+      do: "all",
+      parts: [
+        { do: "delete", models: ["gear"] },
+        { do: "delete", models: ["cap"] },
+      ],
+    };
+    const start = { world: after(gear, cap), landed: new Set<Action>() };
+    const left = (outcome: Outcome) =>
+      advance([start], { intent: both }, outcome).map(({ world, landed }) => [
+        places(world).map(([name]) => name),
+        landed.size,
+      ]);
+
+    it("does all of it when it was done", () => {
+      expect(left("done")).toEqual([[[], 0]]);
+    });
+    it("may do a part of it when the answer was lost", () => {
+      expect(left("lost")).toEqual([
+        [["gear", "cap"], 0],
+        [[], 1],
+        [["cap"], 0],
+        [["gear"], 0],
+      ]);
+    });
+    it("does nothing when it was refused", () => {
+      expect(left("refused")).toEqual([[["gear", "cap"], 0]]);
+    });
   });
   it("moves only the Model that is known by the bytes uploaded again", () => {
     const gcode = { name: "gear.gcode", sha256: "sliced" };

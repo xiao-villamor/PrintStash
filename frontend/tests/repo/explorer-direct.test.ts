@@ -3,8 +3,8 @@
  * person could do from the Library, and must keep everything that was done to the thing at stake.
  */
 import { describe, expect, it } from "vitest";
+import type { Step } from "../e2e-real/explorer/domains";
 import { direct } from "../e2e-real/explorer/direct";
-import type { Step } from "../e2e-real/explorer/offers";
 
 const library: Step = { act: "open-library" };
 const trash: Step = { act: "open-trash" };

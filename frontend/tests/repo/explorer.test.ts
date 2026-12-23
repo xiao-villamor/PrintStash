@@ -3,14 +3,14 @@
  * its user could not do is a false alarm, and an empty run must not read as proof.
  */
 import { describe, expect, it } from "vitest";
+import type { Place, Situation, Step } from "../e2e-real/explorer/domains";
+import { artifact, contentOf } from "../e2e-real/explorer/files";
 import type { Host } from "../e2e-real/explorer/generator";
 import { overtakingOf, STARTS } from "../e2e-real/explorer/colleague";
 import { createGuide } from "../e2e-real/explorer/guide";
 import { newTally, type Finding } from "../e2e-real/explorer/journey";
 import { covering, knownFindings, type Known } from "../e2e-real/explorer/known";
 import {
-  artifact,
-  contentOf,
   intentOf,
   offersFor,
   outcomeOf,
@@ -19,18 +19,22 @@ import {
   stateOf,
   TRIALS,
   trialOf,
+  weightOf,
   WEIGHTS,
-  type Act,
   type Offer,
-  type Place,
-  type Situation,
-  type Step,
 } from "../e2e-real/explorer/offers";
 import { EXIT, summarize, type Run } from "../e2e-real/explorer/report";
 import { generator } from "../e2e-real/explorer/seeded";
 import { fitted } from "../e2e-real/explorer/shorter";
 import type { Discrepancy } from "../e2e-real/observer/judge";
-import { results, type Model, type World } from "../e2e-real/observer/world";
+import {
+  advance,
+  results,
+  type Candidate,
+  type Mark,
+  type Model,
+  type World,
+} from "../e2e-real/observer/world";
 
 const model = (name: string, collection: string | null = null): Model => ({
   id: 1,
@@ -41,13 +45,33 @@ const model = (name: string, collection: string | null = null): Model => ({
   favorite: false,
   files: [artifact(`${name}.gcode`)],
 });
+const marked = (name: string, recommended: boolean): Mark => ({
+  sha256: artifact(name).sha256,
+  label: "",
+  status: "",
+  notes: "",
+  tags: [],
+  recommended,
+});
+const anvil: Model = {
+  ...model("anvil"),
+  tags: ["spare"],
+  files: ["anvil.gcode", "slice.gcode", "anvil.stl"].map(artifact),
+  kept: {
+    source: "",
+    marks: [marked("anvil.gcode", true), marked("slice.gcode", false), marked("anvil.stl", false)],
+    trashedFiles: [artifact("old.stl")],
+  },
+};
 const world: World = {
-  models: [model("anvil"), model("clamp", "tools")],
-  trash: [{ id: 3, name: "wedge", contents: model("wedge") }],
+  models: [anvil, model("bolt"), model("clamp", "tools")],
+  trash: ["wedge", "hook"].map((name) => ({ id: 3, name, contents: model(name) })),
   purged: [],
   collections: ["tools", "tools/small"],
   trashedCollections: [{ collection: "old", paths: ["old"] }],
   orders: [],
+  about: [{ collection: "tools", description: "", tags: ["petg"] }],
+  views: ["view 1"],
 };
 const root: Place = { page: "library", collection: null, filtered: false };
 const at = (place: Place, changes: Partial<Situation> = {}): Situation => ({
@@ -72,6 +96,13 @@ const stepsAt = (situation: Situation) => offersFor(situation).map(({ step }) =>
 const actsAt = (situation: Situation) => new Set(stepsAt(situation).map(({ act }) => act));
 
 describe("offers", () => {
+  it.each<{ page: string; changes: Partial<Situation>; acts: string[] }>([
+    { page: "knows them", changes: {}, acts: ["save-view", "rename-view", "delete-view"] },
+    { page: "is one of two tabs", changes: { tabs: 2 }, acts: ["save-view"] },
+  ])("are $acts of saved views when the page $page", ({ changes, acts }) => {
+    const offered = [...actsAt(at(root, changes))].filter((act) => act.endsWith("-view"));
+    expect(offered).toEqual(acts);
+  });
   it.each(PLACES)("are all possible in the observer's model at $name", ({ place }) => {
     const steps = stepsAt(at(place, { back: true, forward: true }));
     expect(steps.length).toBeGreaterThan(3);
@@ -85,7 +116,7 @@ describe("offers", () => {
     ]);
     expect(new Set(acts)).toEqual(new Set(Object.keys(WEIGHTS)));
   });
-  it.each<{ act: Act; place: Place }>([
+  it.each<{ act: Step["act"]; place: Place }>([
     { act: "rename", place: root },
     { act: "restore", place: root },
     { act: "upload", place: { page: "model", model: "anvil" } },
@@ -105,7 +136,7 @@ describe("offers", () => {
     const total = offersFor(at({ page: "trash" }))
       .filter(({ step }) => step.act === "restore")
       .reduce((sum, { weight }) => sum + weight, 0);
-    expect(total).toBeCloseTo(WEIGHTS.restore);
+    expect(total).toBeCloseTo(weightOf({ act: "restore", model: "wedge" }));
   });
   it("let the user repeat a step only while its answer is lost", () => {
     const lost: Step = { act: "upload", model: "a", collection: null, files: [], trouble: "slow" };
@@ -123,6 +154,38 @@ describe("offers", () => {
     const steps: Step[] = [{ act: "reload" }, { act: "back" }];
     const offers = steps.map((step) => ({ step, weight: 2 }));
     expect(pick(offers, fraction)).toBe(steps[index]);
+  });
+});
+
+describe("what the user takes back", () => {
+  const tools: World = {
+    ...world,
+    models: [model("clamp", "tools"), model("lid", "tools")],
+  };
+  const after = (step: Step): World[] => {
+    const known: Candidate[] = [{ world: tools, landed: new Set() }];
+    return advance(known, { intent: intentOf(step) }, "lost").map((one) => one.world);
+  };
+  const names = ({ models }: World) => models.map(({ name }) => name).toSorted();
+
+  it.each([
+    { left: "both in Trash", there: [] },
+    { left: "one in Trash", there: ["lid"] },
+    { left: "none in Trash", there: ["clamp", "lid"] },
+  ])("may leave $left when a deletion is undone without an answer", ({ there }) => {
+    const step: Step = { act: "undo-delete", models: ["clamp", "lid"], from: "tools" };
+    expect(after(step).map(names)).toContainEqual(there);
+  });
+  it.each([
+    { left: "on both", tagged: ["clamp", "lid"] },
+    { left: "on one", tagged: ["lid"] },
+    { left: "on none", tagged: [] },
+  ])("may leave a tag $left when it is undone without an answer", ({ tagged }) => {
+    const step: Step = { act: "undo-tag", models: ["clamp", "lid"], from: "tools", tag: "draft" };
+    const having = after(step).map(({ models }) =>
+      models.filter(({ tags }) => tags.includes("draft")).map(({ name }) => name),
+    );
+    expect(having).toContainEqual(tagged);
   });
 });
 
@@ -232,7 +295,9 @@ describe("steps", () => {
     expect(artifact("a.gcode").sha256).not.toBe(artifact("b.gcode").sha256);
   });
   it("lead to one state whatever the names are", () => {
-    const renamed = { ...world, models: [model("bolt"), model("nut", "tools")] };
+    const renamed: World = JSON.parse(
+      JSON.stringify(world).replaceAll("anvil", "nut").replaceAll("clamp", "vice"),
+    );
     expect(stateOf(at(root, { world: renamed }))).toBe(stateOf(at(root)));
     expect(stateOf(at(root, { tabs: 2 }))).not.toBe(stateOf(at(root)));
   });

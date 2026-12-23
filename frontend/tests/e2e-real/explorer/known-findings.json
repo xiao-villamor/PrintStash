@@ -2,7 +2,7 @@
   {
     "id": "deleted-collection-stays-open",
     "reason": "When the user deletes the collection that is open, the Library stays on it and says that it may have moved, been deleted or become unavailable, instead of opening another page.",
-    "found": "This collection may have moved, been deleted, or become unavailable to your account\\. Back to library Retry",
+    "found": "This collection may have moved, been deleted, or become unavailable to your account\\. Back to library(?: Retry)?",
     "kind": "page-disagrees",
     "subject": "^page at /\\?(?:.*&)?c=",
     "after": [

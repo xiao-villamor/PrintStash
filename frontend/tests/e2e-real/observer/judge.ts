@@ -1,4 +1,14 @@
-import type { Action, Model, Order, Trashed, TrashedCollection, World } from "./world.ts";
+import {
+  isGcode,
+  type About,
+  type Action,
+  type Mark,
+  type Model,
+  type Order,
+  type Trashed,
+  type TrashedCollection,
+  type World,
+} from "./world.ts";
 
 export const KINDS = [
   "missing",
@@ -29,14 +39,24 @@ export type Kind = (typeof KINDS)[number];
 export type Discrepancy = { kind: Kind; subject: string; expected: string; found: string };
 
 export type StoredModel = Model & { id: number; gcodes: number; fileIds: number[] };
-export type StoredCollection = { id: number; path: string; address: string };
+export type StoredCollection = {
+  id: number;
+  path: string;
+  address: string;
+  description?: string;
+  tags?: string[];
+};
 
-/** What the public API holds. A collection has a `path` of names and its product `address`. */
+/**
+ * What the public API holds. A collection has a `path` of names and its product `address`. Its
+ * description and tags are judged only where they were read, and so are the saved `views`.
+ */
 export type Stored = {
   models: StoredModel[];
   trash: { id: number; name: string }[];
   collections: StoredCollection[];
   trashedCollections: string[];
+  views?: string[];
 };
 
 /**
@@ -161,6 +181,79 @@ function detailsOf(expected: Model, found: StoredModel): Discrepancy[] {
     }));
 }
 
+const differs = (subject: string, expected: string, found: string): Discrepancy[] =>
+  expected === found ? [] : [{ kind: "field-changed", subject, expected, found }];
+
+const marksWords = ({ label, status, notes, tags, recommended }: Mark) => ({
+  label: quote(label),
+  status: quote(status),
+  notes: quote(notes),
+  tags: say(tags),
+  recommended: recommended === null ? "undecided" : String(recommended),
+});
+
+function marksOf(expected: Model, found: StoredModel): Discrepancy[] {
+  const marks = expected.kept?.marks ?? [];
+  const held = found.kept?.marks ?? [];
+  const nameOf = ({ sha256 }: Mark) =>
+    found.files.find((file) => file.sha256 === sha256)?.name ?? short(sha256);
+  const same = (a: Mark, b: Mark) => {
+    const [before, now] = [marksWords(a), marksWords(b)];
+    if (before.recommended === "undecided") now.recommended = before.recommended;
+    return a.sha256 === b.sha256 && JSON.stringify(before) === JSON.stringify(now);
+  };
+  const surplus = minus(held, marks, (a, b) => same(b, a));
+  const wrong = minus(marks, held, same).flatMap((one) => {
+    const now = surplus.find(({ sha256 }) => sha256 === one.sha256);
+    if (!now) return [];
+    const [before, after] = [marksWords(one), marksWords(now)];
+    const fields = ["label", "status", "notes", "tags", "recommended"] as const;
+    return fields
+      .filter((field) => before[field] !== "undecided")
+      .flatMap((field) =>
+        differs(`${field} of file ${nameOf(one)} of ${expected.name}`, before[field], after[field]),
+      );
+  });
+  const chosen = held.filter(({ recommended }) => recommended).length;
+  const isOpen = marks.some(({ recommended }) => recommended === null) && found.files.some(isGcode);
+  return isOpen || (chosen > 1 && !wrong.length)
+    ? [...wrong, ...differs(`recommended files of ${expected.name}`, "1", String(chosen))]
+    : wrong;
+}
+
+const UNJUDGED = new Set(["", "needs_test"]);
+const GOOD = "known_good";
+
+function afterPrinting(model: Model, { kept: now }: StoredModel, printed: string[]): Model {
+  if (!model.kept) return model;
+  const goodOf = (marks: Mark[] = [], sha256: string) =>
+    marks.filter((one) => one.sha256 === sha256 && one.status === GOOD).length;
+  const marks: Mark[] = [];
+  for (const [at, one] of model.kept.marks.entries()) {
+    const known = [...marks, ...model.kept.marks.slice(at)];
+    const isGood =
+      printed.includes(one.sha256) &&
+      UNJUDGED.has(one.status) &&
+      goodOf(known, one.sha256) < goodOf(now?.marks, one.sha256);
+    marks.push(isGood ? { ...one, status: GOOD } : one);
+  }
+  return { ...model, kept: { ...model.kept, marks } };
+}
+
+function keptOf(expected: Model, found: StoredModel): Discrepancy[] {
+  if (!expected.kept || !found.kept) return [];
+  const [before, now] = [expected.kept, found.kept];
+  return [
+    ...differs(`source of ${expected.name}`, quote(before.source), quote(now.source)),
+    ...marksOf(expected, found),
+    ...differs(
+      `trashed files of ${expected.name}`,
+      say(names(before.trashedFiles)),
+      say(names(now.trashedFiles)),
+    ),
+  ];
+}
+
 type Pair = { expected: Model; found: StoredModel };
 
 /** Match what the user has with what is stored, by identity where it is known, then by name. */
@@ -209,6 +302,7 @@ function modelsOf(world: World, stored: Stored): Discrepancy[] {
         : []),
       ...detailsOf(expected, found),
       ...filesOf(expected, found),
+      ...keptOf(afterPrinting(expected, found, world.printed ?? []), found),
     ]),
     ...lost.map(({ name }) => ({
       kind: "missing" as const,
@@ -307,9 +401,48 @@ function collectionsOf(world: World, stored: Stored): Discrepancy[] {
   ];
 }
 
+function aboutOf({ about = [] }: World, { collections }: Stored): Discrepancy[] {
+  return about.flatMap(({ collection, description, tags }) => {
+    const found = collections.find(({ path }) => path === collection);
+    if (found?.description === undefined || found.tags === undefined) return [];
+    return [
+      ...differs(
+        `description of collection ${collection}`,
+        quote(description),
+        quote(found.description),
+      ),
+      ...differs(`tags of collection ${collection}`, say(tags), say(found.tags)),
+    ];
+  });
+}
+
+function viewsOf({ views: expected }: World, { views: found }: Stored): Discrepancy[] {
+  if (!expected || !found) return [];
+  return [
+    ...minus(expected, found, sameText).map((name) => ({
+      kind: "missing" as const,
+      subject: `saved view ${name}`,
+      expected: "saved",
+      found: "nowhere",
+    })),
+    ...minus(found, expected, sameText).map((name) => ({
+      kind: expected.includes(name) ? ("duplicated" as const) : ("unexpected" as const),
+      subject: `saved view ${name}`,
+      expected: `${expected.length} saved views`,
+      found: `${found.length} saved views`,
+    })),
+  ];
+}
+
 /** Everything the store has wrong about one world. */
 export function compareStored(world: World, stored: Stored): Discrepancy[] {
-  return [...modelsOf(world, stored), ...trashOf(world, stored), ...collectionsOf(world, stored)];
+  return [
+    ...modelsOf(world, stored),
+    ...trashOf(world, stored),
+    ...collectionsOf(world, stored),
+    ...aboutOf(world, stored),
+    ...viewsOf(world, stored),
+  ];
 }
 
 const UPLOAD = "POST /server/files/upload";
@@ -418,6 +551,29 @@ const FILTERS_OF_SIDEBAR = [
 type Owed = { may: string[]; must: string[] };
 const exactly = (values: string[]): Owed => ({ may: values, must: values });
 
+const MARKDOWN = /[\\*_#`~[\]<>|+!\n-]|^\d+\./;
+const STATUS_WORDS = new Map([
+  ["", "Unmarked"],
+  ["known_good", "Known good"],
+  ["needs_test", "Needs test"],
+  ["failed", "Failed"],
+  ["archived", "Archived"],
+]);
+
+const stateOf = ({ label, status, recommended }: Mark): string =>
+  [label, STATUS_WORDS.get(status) ?? status, recommended ? "Recommended" : ""]
+    .filter(Boolean)
+    .join(" ");
+
+function owedOfCollection(url: URL, { collections }: Stored): Map<string, Owed> {
+  const open = collections.find(({ address }) => address === url.searchParams.get("c"));
+  const owed = new Map<string, Owed>();
+  if (open?.tags !== undefined) owed.set("collection tags", exactly(open.tags));
+  if (open?.description !== undefined && !MARKDOWN.test(open.description))
+    owed.set("collection description", exactly(open.description ? [open.description] : []));
+  return owed;
+}
+
 function branchesOf({ pathname, searchParams }: URL, { models, collections }: Stored) {
   const branches = (held: StoredModel[], paths: string[]) => {
     const folders = [...new Set(paths.map((path) => path.split("/")[0]))];
@@ -451,6 +607,7 @@ function owedBy(address: string, deep: boolean, stored: Stored): Map<string, Owe
     ...branchesOf(url, stored),
     ["deleted Models", exactly(names(stored.trash))],
     ["deleted collections", exactly(stored.trashedCollections)],
+    ...owedOfCollection(url, stored),
   ]);
   const plain =
     [...url.searchParams.keys()].every((key) => NEUTRAL.has(key)) &&
@@ -479,6 +636,14 @@ function owedBy(address: string, deep: boolean, stored: Stored): Map<string, Owe
   owed.set("tags", exactly((model?.tags ?? []).flatMap((tag) => tag.split(/\s+/))));
   owed.set("favorite", only(model && String(model.favorite)));
   owed.set("revisions", only(model && String(model.gcodes)));
+  if (model?.kept) {
+    const { files } = model;
+    const revisions = model.kept.marks.filter(({ sha256 }) =>
+      files.some((file) => file.sha256 === sha256 && isGcode(file)),
+    );
+    owed.set("source", exactly(model.kept.source ? ["linked"] : []));
+    owed.set("revision states", exactly(revisions.map(stateOf)));
+  }
   return owed;
 }
 
@@ -693,7 +858,7 @@ export function compareProblems(
   });
 }
 
-const modelOf = ({ id, name, description, tags, collection, favorite, files }: StoredModel) => ({
+const modelOf = ({
   id,
   name,
   description,
@@ -701,11 +866,41 @@ const modelOf = ({ id, name, description, tags, collection, favorite, files }: S
   collection,
   favorite,
   files,
+  kept,
+}: StoredModel): Model => ({
+  id,
+  name,
+  description,
+  tags,
+  collection,
+  favorite,
+  files,
+  kept,
 });
+
+const aboutIn = ({ collections }: Stored): About[] =>
+  collections.flatMap(({ path, description, tags }) =>
+    description === undefined || tags === undefined
+      ? []
+      : [{ collection: path, description, tags }],
+  );
 
 /** The world that is stored now, with what only the user's history can tell about Trash. */
 export function adopt(world: World, stored: Stored): World {
-  const { lost } = pairModels(world.models, stored.models);
+  const { pairs, lost } = pairModels(world.models, stored.models);
+  const known = ({ id, kept }: StoredModel) => {
+    if (!kept) return kept;
+    const before = pairs.find(({ found }) => found.id === id)?.expected.kept;
+    const trashedFiles = kept.trashedFiles.map(
+      (file) => before?.trashedFiles.find(({ name }) => name === file.name) ?? file,
+    );
+    const noted = (before?.marks ?? []).filter(
+      ({ sha256 }) =>
+        trashedFiles.some((file) => file.sha256 === sha256) &&
+        !kept.marks.some((one) => one.sha256 === sha256),
+    );
+    return { ...kept, marks: [...kept.marks, ...noted], trashedFiles };
+  };
   const contentsOf = (id: number, name: string): Trashed => {
     const same = [...world.trash, ...lost.map((contents) => ({ ...contents, contents }))];
     const entry =
@@ -717,7 +912,7 @@ export function adopt(world: World, stored: Stored): World {
   );
   const unknown = minus(stored.trashedCollections, listedInTrash(remembered), sameText);
   return {
-    models: stored.models.map(modelOf),
+    models: stored.models.map((model) => ({ ...modelOf(model), kept: known(model) })),
     trash: stored.trash.map(({ id, name }) => contentsOf(id, name)),
     purged: world.purged,
     collections: stored.collections.map(({ path }) => path),
@@ -726,5 +921,8 @@ export function adopt(world: World, stored: Stored): World {
       ...unknown.map((collection) => ({ collection, paths: [collection] })),
     ],
     orders: [],
+    about: aboutIn(stored),
+    views: stored.views,
+    printed: world.printed,
   };
 }

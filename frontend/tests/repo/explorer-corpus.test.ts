@@ -6,6 +6,9 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import type { Trouble } from "../e2e-real/explorer/act";
+import type { Step } from "../e2e-real/explorer/domains";
+import { artifact } from "../e2e-real/explorer/files";
 import { failureIn, outcomeOf } from "../e2e-real/explorer/confirm";
 import {
   caseOf,
@@ -25,7 +28,7 @@ import {
 } from "../e2e-real/explorer/corpus";
 import type { Finding } from "../e2e-real/explorer/journey";
 import type { Known } from "../e2e-real/explorer/known";
-import { artifact, WEIGHTS, type Step, type Trouble } from "../e2e-real/explorer/offers";
+import { WEIGHTS } from "../e2e-real/explorer/offers";
 import type { Failure, Reduction } from "../e2e-real/explorer/reduce";
 import { failuresOf } from "../e2e-real/explorer/same";
 import type { Attempt } from "../e2e-real/explorer/scenes";
@@ -303,6 +306,21 @@ describe("recogniserOf", () => {
       [undefined],
     ]);
   });
+  it.each(["describe-collection", "delete-several"])(
+    "asks for the step that kept its user from the next one, %s",
+    (act) => {
+      const [fixed] = corpus().filter(
+        ({ failure }) => failure.startsWith("step-impossible") && failure.includes(` ${act} `),
+      );
+      const one: Case = { ...fixed, status: "open" };
+      const [open, cause, last] = one.minimal;
+      const known = (...steps: Step[]) => recogniserOf([one])(one.discrepancies, steps);
+      expect(known(open, cause, reload, last)).toEqual([one.id]);
+      expect(known(open, cause, { ...last, trouble: "answer-lost" })).toEqual([one.id]);
+      expect(known(open, last)).toEqual([undefined]);
+      expect(known(open, { ...cause, trouble: "refused" }, last)).toEqual([undefined]);
+    },
+  );
   it("tells a look-up of what a colleague deleted from any other", () => {
     const cases = corpus().filter(({ id }) => id.startsWith("request-unhandled"));
     const [one] = cases;
