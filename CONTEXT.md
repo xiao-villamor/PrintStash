@@ -400,7 +400,7 @@ re-derives every Artifact at backfill priority.
 
 ## Flagged ambiguities
 
-- **"Model"** also names ORM classes (`db/models.py`) and printer hardware
+- **"Model"** also names ORM classes (`db/models/`) and printer hardware
   models (`Metadata.printer_model`). In conversation, unqualified "Model"
   means the library asset.
 - **"Backend"** means the StorageBackend adapter in storage discussions,

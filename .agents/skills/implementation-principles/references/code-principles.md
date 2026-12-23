@@ -73,7 +73,7 @@ minute at 9,000 collections and passed every test. So:
   never walk a subtree inside a row's render; compute it once per tree.
 
 A collection-scoped listing is registered in `backend/tests/_library_reads.py`,
-which checks its shape on every PR and its time at the supported size nightly.
+which checks its shape on every PR and its time at the supported size in Deep CI.
 
 ## Review checklist
 

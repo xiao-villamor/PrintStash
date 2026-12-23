@@ -25,7 +25,7 @@ explicit. Support levels and per-provider behavior/safety rules:
 
 For a new wire protocol:
 
-- [ ] Declare the enum member in `db/models.py` `PrinterProvider` + credential
+- [ ] Declare the enum member in `db/models/` `PrinterProvider` + credential
       columns → new Alembic migration (see
       [backend.md](backend.md); pattern: `e2b6c9a4f7d3_octoprint_provider.py`).
 - [ ] Subclass `BaseProvider`: declare `provider`, honest
