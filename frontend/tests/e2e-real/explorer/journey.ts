@@ -284,12 +284,12 @@ export async function follow(
     const act = "step" in step ? null : actOf(step);
     const isApart = act?.does === "change" && act.isApart;
     if (!isLook(step) && !isApart) return {};
-    const patience = isApart && act.patienceMs ? { patienceMs: act.patienceMs } : {};
+    const own = isApart && act.withinMs ? { withinMs: act.withinMs } : {};
     const { page } = placeAt(user.address(), observer.state().stored);
     const look = `${step.act} ${page}`;
     const reload = !tally.looked.has(look);
     tally.looked.add(look);
-    return { reload, ...patience };
+    return { reload, ...own };
   };
 
   type Attempted = { blocked: string | null; excused: boolean; besides: string[] };

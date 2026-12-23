@@ -82,7 +82,7 @@ export const machineActs: ActsOf<Events> = {
     does: "change",
     isApart: true,
     weight: 14,
-    patienceMs: TURN_MS,
+    withinMs: TURN_MS,
     asks: ({ printer }) => ({ do: "await-printer", printer }),
     changes: ({ printer }) => pagesOf(printer),
     prepare: async () => ({ press: async () => undefined }),

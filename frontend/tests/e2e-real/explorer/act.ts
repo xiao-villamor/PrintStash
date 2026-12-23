@@ -95,7 +95,7 @@ export const always = () => true;
  * - `changes` are the pages that show something else afterwards. `leaves` is the page that is open
  *   then, if it is not the one where the step was done.
  * - `isApart` is for what happens away from the page, so that nothing goes wrong around it.
- * - `patienceMs` is how long the product may take until it is right, if that is not the usual.
+ * - `withinMs` is how long the product may take in its own time until it is right.
  * - `isPersonal` is for what each user has of their own, so that the user sees nothing of what
  *   the colleague does.
  * - `canDouble` is false if pressing twice asks for something else than pressing once. `canRefuse`
@@ -116,7 +116,7 @@ export type Change<Step, Place, Bare> = Common<Step, Place> & {
   leaves?(step: Step): Place | null;
   isPersonal?: true;
   isApart?: true;
-  patienceMs?: number;
+  withinMs?: number;
   canDouble?: false;
   canRefuse?: false;
   repeat?(page: Page): Promise<Press | null>;

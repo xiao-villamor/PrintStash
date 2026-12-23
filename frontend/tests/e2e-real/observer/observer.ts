@@ -63,13 +63,15 @@ export type Limits = {
  * What one check asks for apart from the usual. `outdated` says that somebody else changed what
  * is stored: the open page may not know it, so only a page loaded again must be right. Without
  * `reload` no page is loaded again, for a check after a step that changed nothing. `isLasting` says
- * that no patience helps against what was found, so that the verdict need not wait for it. More
- * patience than usual also gives the installation more time to settle, or it would run out first.
+ * that no patience helps against what was found, so that the verdict need not wait for it.
+ * `withinMs` is for what the product does in its own time: nothing is reported before, however
+ * long it stands, and the work of the installation meanwhile does not make that time longer.
  */
 export type Special = Partial<Limits> & {
   outdated?: boolean;
   reload?: boolean;
   isLasting?: (discrepancies: Discrepancy[]) => boolean;
+  withinMs?: number;
 };
 type Asked = Required<Pick<Special, "outdated" | "reload">>;
 const LIMITS: Limits = { patienceMs: 5_000, timeoutMs: 60_000 };
@@ -352,11 +354,11 @@ export async function createObserver(views: Views, limits: Partial<Limits> = {})
     outdated = false,
     reload = true,
     isLasting = () => false,
+    withinMs = 0,
     ...special
   }: Special = {}): Promise<Verdict> => {
-    const { patienceMs = usual.patienceMs } = special;
-    const longer = Math.max(patienceMs - usual.patienceMs, 0);
-    const { timeoutMs = usual.timeoutMs + longer } = special;
+    const { patienceMs, timeoutMs } = { ...usual, ...special };
+    const limitMs = timeoutMs + withinMs;
     const begun = performance.now();
     const activity = views.activity();
     const elapsed = () => performance.now() - begun;
@@ -365,7 +367,7 @@ export async function createObserver(views: Views, limits: Partial<Limits> = {})
     let before = 0;
     let since: number | null = null;
     for (;;) {
-      const view = await lookWithin(timeoutMs - elapsed(), { outdated, reload });
+      const view = await lookWithin(limitMs - elapsed(), { outdated, reload });
       const now = elapsed();
       if (answered.length) {
         const { discrepancies } = failedRead(answered);
@@ -380,7 +382,7 @@ export async function createObserver(views: Views, limits: Partial<Limits> = {})
         disagreed += now - (since ?? now);
         since = now;
         const enough = isLasting(discrepancies) ? LASTING_MS : patienceMs;
-        if (!discrepancies.length || disagreed >= enough) {
+        if (!discrepancies.length || (disagreed >= enough && now >= withinMs)) {
           await settle(view);
           const took = { ms: elapsed(), workMs };
           if (!discrepancies.length) return { verdict: "agrees", judged, ...took };
@@ -396,7 +398,7 @@ export async function createObserver(views: Views, limits: Partial<Limits> = {})
         detail = view.detail;
       }
       before = now;
-      if (now >= timeoutMs) {
+      if (now >= limitMs) {
         const discrepancies = compareRefusals(views.evidence().problems);
         if (!discrepancies.length) {
           const unended = !view.settled && view.idle ? await unendedSince(activity) : null;
