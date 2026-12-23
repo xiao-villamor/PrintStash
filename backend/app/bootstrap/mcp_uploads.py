@@ -6,7 +6,7 @@ import base64
 import binascii
 import hashlib
 from collections.abc import Awaitable, Callable
-from typing import Annotated, Any
+from typing import Annotated, Any, TypedDict
 
 from httpx import Response
 from mcp.server.mcpserver import MCPServer
@@ -29,6 +29,32 @@ InlineContent = Annotated[str, Field(min_length=4, max_length=2_800_000)]
 INLINE_UPLOAD_BYTES = 2 * 1024 * 1024
 
 
+class CollectionDestination(TypedDict):
+    id: int
+    path: str
+    effective_role: str
+
+
+class RevisionUploadRequest(TypedDict):
+    url: str
+    method: str
+    headers: dict[str, str]
+
+
+class ModelUploadRequest(RevisionUploadRequest):
+    collection: str
+
+
+class AddedRevision(TypedDict):
+    model_id: int
+    file_id: int
+    gcode_revision_number: int | None
+    revision_label: str | None
+    revision_status: str | None
+    revision_notes: str | None
+    is_recommended: bool
+
+
 def _inline_file(filename: str, content_base64: str) -> bytes:
     if "/" in filename or "\\" in filename:
         raise ToolError("Provide a filename without directories.")
@@ -45,7 +71,7 @@ def register_upload_tools(
     server: MCPServer[Any],
     request: Callable[..., Awaitable[Response]],
     identity: Callable[[], DelegatedMCPIdentity],
-    lookup_collection: Callable[[str], Awaitable[dict[str, Any]]],
+    lookup_collection: Callable[[str], Awaitable[CollectionDestination]],
     resource: str,
 ) -> None:
     def uploader() -> DelegatedMCPIdentity:
@@ -60,7 +86,7 @@ def register_upload_tools(
         content_base64: InlineContent,
         collection: Annotated[str, Field(min_length=1, max_length=512)],
         name: ModelName,
-    ) -> dict[str, Any]:
+    ) -> dict[str, object]:
         """Queue a small exported model (up to 2 MiB). Supply bytes from the client."""
         data = _inline_file(filename, content_base64)
         response = await request(
@@ -74,7 +100,7 @@ def register_upload_tools(
     @server.tool(annotations=ADDS)
     async def prepare_model_upload(
         collection: Annotated[str, Field(min_length=1, max_length=512)],
-    ) -> dict[str, Any]:
+    ) -> ModelUploadRequest:
         """Get a two-minute credential for multipart upload from the client's file system.
 
         POST multipart/form-data with the returned headers, the file in the
@@ -106,7 +132,7 @@ def register_upload_tools(
         content_base64: InlineContent,
         label: Annotated[str, Field(max_length=128)] | None = None,
         notes: Annotated[str, Field(max_length=4096)] | None = None,
-    ) -> dict[str, Any]:
+    ) -> AddedRevision:
         """Add sliced G-code (up to 2 MiB) to a Model as a revision that needs a test.
 
         Use notes for settings the G-code header does not report. If the reply is
@@ -128,20 +154,15 @@ def register_upload_tools(
         return {
             "model_id": model_id,
             "file_id": added["id"],
-            **{
-                field: added[field]
-                for field in (
-                    "gcode_revision_number",
-                    "revision_label",
-                    "revision_status",
-                    "revision_notes",
-                    "is_recommended",
-                )
-            },
+            "gcode_revision_number": added["gcode_revision_number"],
+            "revision_label": added["revision_label"],
+            "revision_status": added["revision_status"],
+            "revision_notes": added["revision_notes"],
+            "is_recommended": added["is_recommended"],
         }
 
     @server.tool(annotations=ADDS)
-    async def prepare_revision_upload(model_id: ModelId) -> dict[str, Any]:
+    async def prepare_revision_upload(model_id: ModelId) -> RevisionUploadRequest:
         """Get a two-minute credential to send larger G-code to one Model.
 
         POST multipart/form-data with the returned headers and the G-code in the
@@ -169,6 +190,6 @@ def register_upload_tools(
     @server.tool(annotations=READS)
     async def get_upload_status(
         job_id: Annotated[str, Field(pattern=r"^[a-f0-9]{32}$")],
-    ) -> dict[str, Any]:
+    ) -> dict[str, object]:
         """Check the result of an upload from the current account."""
         return (await request("GET", f"jobs/{job_id}")).json()

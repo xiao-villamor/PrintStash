@@ -43,7 +43,12 @@ from app.api.v1.storage_connections import (
 )
 from app.bootstrap.mcp_printers import register_printer_tools
 from app.bootstrap.mcp_prompts import PrintStashMCPServer, register_library_prompts
-from app.bootstrap.mcp_uploads import ModelId, ModelName, register_upload_tools
+from app.bootstrap.mcp_uploads import (
+    CollectionDestination,
+    ModelId,
+    ModelName,
+    register_upload_tools,
+)
 from app.core.config import settings
 from app.core.security import (
     ApiKeyOperation,
@@ -374,7 +379,7 @@ def build_remote_mcp(api: FastAPI, config: MCPSettings) -> Starlette:
         response = await request("GET", f"similarity/runs/{run_id}")
         return response.json()
 
-    async def lookup_collection(path: str) -> dict[str, Any]:
+    async def lookup_collection(path: str) -> CollectionDestination:
         response = await request("GET", "collections/lookup", params={"path": path})
         return response.json()["collection"]
 
