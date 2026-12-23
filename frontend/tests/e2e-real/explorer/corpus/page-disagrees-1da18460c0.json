@@ -1,0 +1,62 @@
+{
+  "id": "page-disagrees-1da18460c0",
+  "status": "open",
+  "class": "product",
+  "priority": "medium",
+  "note": "A print that ends well marks its Revision as known good, but the page of the Model that is open goes on saying \"Unmarked\" until it is loaded again. mark_known_good_if_eligible saves the status and tells no page of it.",
+  "failure": "page-disagrees | revision states at /models/# | Known good → Unmarked",
+  "commit": "b37c3db0c8de24f52631abef71aadcd28904f176",
+  "changed": false,
+  "seed": 25,
+  "generator": {
+    "name": "seeded",
+    "version": "1"
+  },
+  "startState": "workshop",
+  "sequence": [
+    {
+      "act": "open-model",
+      "model": "anvil"
+    },
+    {
+      "act": "send-print",
+      "model": "anvil",
+      "file": {
+        "name": "anvil.gcode",
+        "sha256": "42d90377814d1828dc16fa77093c756d8a3fd8b54f4af520e297d534e2041513"
+      },
+      "printer": "Voron"
+    },
+    {
+      "act": "printer-finishes",
+      "printer": "Voron"
+    }
+  ],
+  "minimal": [
+    {
+      "act": "open-model",
+      "model": "anvil"
+    },
+    {
+      "act": "send-print",
+      "model": "anvil",
+      "file": {
+        "name": "anvil.gcode",
+        "sha256": "42d90377814d1828dc16fa77093c756d8a3fd8b54f4af520e297d534e2041513"
+      },
+      "printer": "Voron"
+    },
+    {
+      "act": "printer-finishes",
+      "printer": "Voron"
+    }
+  ],
+  "discrepancies": [
+    {
+      "kind": "page-disagrees",
+      "subject": "revision states at /models/3?return=[hidden]&tab=[hidden]",
+      "expected": "Known good",
+      "found": "Unmarked"
+    }
+  ]
+}
