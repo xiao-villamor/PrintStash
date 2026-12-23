@@ -94,7 +94,6 @@ class SparseNativeProvider:
             raise EmbeddingError("embedding_thread_budget_invalid")
         verify_assets(directory, manifest)
         self.manifest = manifest
-        # One compiled vocabulary serves the full and the bounded encodings.
         self.tokenizer = Tokenizer.from_str(
             _verified_bytes(directory, manifest.tokenizer).decode()
         ).compile()

@@ -108,7 +108,6 @@ def patch(root: Path) -> None:
         '            except Exception as e:\n                if not stop_event.is_set():\n                    dbos.logger.warning(\n                        f"Exception finding work',
         '            except Exception as e:\n                failed = True\n                if not stop_event.is_set():\n                    dbos.logger.warning(\n                        f"Exception finding work',
     )
-    # An unsharded database reloads the queue and finds its work in one poll.
     q = replace_once(
         q,
         "                latest, scopes = queue, []\n",
@@ -173,7 +172,6 @@ def patch(root: Path) -> None:
         + new_body
     )
     s = s[:start] + new + s[end:]
-    # 3.9 cancels the whole tree in one transaction: hint once it commits.
     s = replace_once(
         s,
         "        _standalone()\n\n    def resume_workflows(",
@@ -190,13 +188,10 @@ def patch(root: Path) -> None:
         "        else:\n"
         "            signals.notify(queue_name)\n\n" + marker,
     )
-    # After delete_queue's own commit; a caller's transaction gets no hint.
     marker = "    @db_retry()\n    def update_queue("
     s = replace_once(s, marker, "        signals.notify(name)\n\n" + marker)
-    # At the end of update_queue, after its commit.
     marker = "    def upsert_queue("
     s = replace_once(s, marker, "        signals.notify(name)\n\n" + marker)
-    # upsert_queue commits inside _standalone; hint once that returns.
     start = s.index(marker)
     end = s.index("    def get_latest_application_version(", start)
     s = (

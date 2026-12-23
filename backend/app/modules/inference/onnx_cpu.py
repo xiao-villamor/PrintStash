@@ -99,7 +99,6 @@ class OnnxCpuProvider:
         verify_assets(directory, manifest)
         self.manifest = manifest
         self.space = manifest.space()
-        # Compiled tokenizers are immutable and thread-safe; limits go per call.
         self.tokenizer: Any = None
         self._padding: Any = None
         self._truncation: Any = None
