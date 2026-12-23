@@ -1,7 +1,7 @@
-import { KINDS } from "../observer/judge.ts";
+import { KINDS, leaf } from "../observer/judge.ts";
 import { overtakingOf } from "./colleague.ts";
 import type { Finding } from "./journey.ts";
-import { escaped, leaf, parentOf } from "./names.ts";
+import { escaped, parentOf } from "./names.ts";
 import { doneBy, intentOf, outcomeOf, type Step } from "./offers.ts";
 
 const PLAIN = new Set(["type", "sort", "c", "cid"]);
@@ -24,7 +24,8 @@ const AMOUNT =
   /(?<!\d|\b(?:HTTP(?:\/[\d.]+)?|status(?: of)?|(?<!G-)code|exit(?:ed)?(?: with)?|signal|errno)["':=\s]*-?|\banswered |\berrors?(?: #?|\/)|\((?=[45]\d\d\)))\d+/gi;
 const UNTOUCHED = "nothing that was changed";
 
-const hadNoEffect = (step: Step) =>
+/** Whether a step changed nothing, because it was refused or never reached the server. */
+export const hadNoEffect = (step: Step) =>
   step.trouble === "request-lost" || outcomeOf(step) === "refused";
 
 /** Whether a step asks the product to change something. */

@@ -257,7 +257,8 @@ function trashOf(world: World, stored: Stored): Discrepancy[] {
   ];
 }
 
-const leaf = (path: string) => path.slice(path.lastIndexOf("/") + 1);
+/** The last part of a path, which is what the page writes. */
+export const leaf = (path: string) => path.slice(path.lastIndexOf("/") + 1);
 
 const listedInTrash = (entries: TrashedCollection[]) =>
   entries

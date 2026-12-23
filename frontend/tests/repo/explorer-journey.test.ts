@@ -13,11 +13,11 @@ import {
   type Cast,
   type Recognise,
 } from "../e2e-real/explorer/journey";
-import type { StartState } from "../e2e-real/explorer/colleague";
+import { deletedIn, type StartState } from "../e2e-real/explorer/colleague";
 import type { Known } from "../e2e-real/explorer/known";
 import type { Bare, Step } from "../e2e-real/explorer/offers";
 import type { Stored } from "../e2e-real/observer/judge";
-import type { Special, Verdict } from "../e2e-real/observer/observer";
+import type { Doer, Special, Verdict } from "../e2e-real/observer/observer";
 import type { Outcome } from "../e2e-real/observer/world";
 
 const unknown: Recognise = (findings) => findings.map(() => undefined);
@@ -73,6 +73,7 @@ function theatre() {
     verdicts: new Array<Verdict>(),
     checks: new Array<Special>(),
     outcomes: new Array<Outcome>(),
+    doers: new Array<Doer>(),
     colleague: new Array<Bare>(),
     state: holding(...models),
   };
@@ -98,8 +99,9 @@ function theatre() {
       history: async () => ({ back: false, forward: false }),
     },
     observer: {
-      record: (intent, outcome) => {
+      record: (intent, outcome, by = "user") => {
         seen.outcomes.push(outcome);
+        seen.doers.push(by);
         return { intent };
       },
       retry: (action) => {
@@ -341,6 +343,30 @@ describe("a journey", () => {
       expect(seen.outcomes).toEqual(["done"]);
       expect(seen.checks).toEqual([{ reload: false }]);
       expect(seen.reloads).toBe(1);
+    });
+    it.each<{ what: string; start: StartState; steps: Step[]; doers: Doer[] }>([
+      {
+        what: "their own step",
+        start: "empty",
+        steps: [{ act: "colleague", step: { act: "describe", model: "clamp", text: "x" } }, change],
+        doers: ["colleague", "user"],
+      },
+      {
+        what: "what they do before a change is saved",
+        start: "empty",
+        steps: [{ ...change, trouble: "overtaken" }],
+        doers: ["colleague", "user"],
+      },
+      {
+        what: "what they delete before the journey",
+        start: "lived-in",
+        steps: [],
+        doers: deletedIn("lived-in").map(() => "colleague"),
+      },
+    ])("tells the observer that they did $what", async ({ start, steps, doers }) => {
+      const journey = await begin(start);
+      for (const step of steps) await journey.take(step);
+      expect(seen.doers).toEqual(doers);
     });
     it("lets a change that they overtook be refused aloud", async () => {
       const journey = await begin();

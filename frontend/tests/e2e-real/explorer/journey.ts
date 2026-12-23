@@ -185,7 +185,7 @@ export async function follow(
     const { world, stored } = observer.state();
     if (step.act === "colleague") {
       await colleague.act(step.step, stored);
-      observer.record(intentOf(step), "done");
+      observer.record(intentOf(step), "done", "colleague");
       lost = null;
       user.fallBehind();
       await refresh();
@@ -195,7 +195,7 @@ export async function follow(
     const end = await user.act(step, async () => {
       if (!overtaking) return;
       await colleague.act(overtaking, stored);
-      observer.record(intentOf(overtaking), "done");
+      observer.record(intentOf(overtaking), "done", "colleague");
     });
     record(step);
     return end;
@@ -309,7 +309,7 @@ export async function follow(
   const deleted = deletedIn(start);
   for (const step of deleted) {
     await colleague.act(step, observer.state().stored);
-    observer.record(intentOf(step), "done");
+    observer.record(intentOf(step), "done", "colleague");
   }
   if (deleted.length) {
     await refresh();

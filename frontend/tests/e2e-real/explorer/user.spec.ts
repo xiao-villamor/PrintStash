@@ -63,16 +63,18 @@ const test = base.extend<{ user: User }>({
 
 const rename = (to: string) => ({ act: "rename" as const, model: "anvil", to });
 
-test("a name that was not saved is given up for the next step", async ({ user }) => {
-  await user.act({ ...rename("first"), trouble: "request-lost" });
-  await user.page().locator("h1").click();
-  await user.act(rename("second"));
-  expect(await user.page().evaluate("window.saved")).toEqual(["first", "second"]);
-});
+test.describe("the explorer's user", () => {
+  test("a name that was not saved is given up for the next step", async ({ user }) => {
+    await user.act({ ...rename("first"), trouble: "request-lost" });
+    await user.page().locator("h1").click();
+    await user.act(rename("second"));
+    expect(await user.page().evaluate("window.saved")).toEqual(["first", "second"]);
+  });
 
-test("a name editor that does not close stays in the way", async ({ user }) => {
-  await user.act({ ...rename("first"), trouble: "request-lost" });
-  await user.page().evaluate("window.stuck = true");
-  await expect(user.act(rename("second"))).rejects.toThrow("Rename anvil");
-  expect(await user.page().evaluate("window.saved")).toEqual(["first"]);
+  test("a name editor that does not close stays in the way", async ({ user }) => {
+    await user.act({ ...rename("first"), trouble: "request-lost" });
+    await user.page().evaluate("window.stuck = true");
+    await expect(user.act(rename("second"))).rejects.toThrow("Rename anvil");
+    expect(await user.page().evaluate("window.saved")).toEqual(["first"]);
+  });
 });

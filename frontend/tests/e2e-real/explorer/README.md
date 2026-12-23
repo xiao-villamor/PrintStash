@@ -187,7 +187,9 @@ browser and is done by hand.
 
 [known-findings.json](known-findings.json) lists defects of the product that are written down
 already. An entry covers a discrepancy only if the kind, the subject and a recent step match
-and the difference is in that step's own words. In a list nothing else may differ. The journey
+and the difference is in that step's own words. In a list nothing else may differ, and a step
+that never took effect may only explain what the list shows too much, not what it lacks. Outside
+lists, `found` is a pattern for the whole observed text, not for a part of it. The journey
 then loads the page again and judges it again. If the step itself was impossible, it is tried
 once more there. Remove an entry when its defect is fixed.
 

@@ -1,8 +1,8 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { minus, type Discrepancy, type Kind } from "../observer/judge.ts";
-import { doneBy, outcomeOf, type Act, type Step, type Trouble } from "./offers.ts";
-import { entriesOf, LISTS, thingOf, wordsOf } from "./same.ts";
+import { doneBy, type Act, type Step, type Trouble } from "./offers.ts";
+import { entriesOf, hadNoEffect, LISTS, thingOf, wordsOf } from "./same.ts";
 
 /**
  * A defect of the product that is written down already, so that a journey goes on after it.
@@ -51,9 +51,7 @@ function explainList(causes: Step[], { expected, found }: Discrepancy): boolean 
   const same = (a: string, b: string) => a === b;
   const [owed, shown] = [entriesOf(expected, words), entriesOf(found, words)];
   const [lacking, surplus] = [minus(owed, shown, same), minus(shown, owed, same)];
-  const applied = causes.filter(
-    (step) => step.trouble !== "request-lost" && outcomeOf(step) !== "refused",
-  );
+  const applied = causes.filter((step) => !hadNoEffect(step));
   return (
     lacking.length + surplus.length > 0 &&
     !minus(lacking, applied.flatMap(ownWords), same).length &&

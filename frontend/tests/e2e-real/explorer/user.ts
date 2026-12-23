@@ -1,6 +1,8 @@
 import type { BrowserContext, Locator, Page, Route } from "@playwright/test";
 import { setTimeout as pause } from "node:timers/promises";
 import type { Installation } from "../harness/installation.ts";
+import { leaf } from "../observer/judge.ts";
+import { escaped } from "./names.ts";
 import { contentOf, LOOKS, type Step, type Trouble } from "./offers.ts";
 
 const CONTROL_MS = 15_000;
@@ -12,8 +14,6 @@ const OWN_BUSINESS = /^\/api\/v1\/(?:auth|events)\//;
 const GCODE = 'input[accept=".gcode,.g,.gco,.bgcode,.gcode.3mf"]';
 const MESH = 'input[accept*=".stl"][accept*=".step"]';
 
-const leaf = (path: string) => path.slice(path.lastIndexOf("/") + 1);
-const escaped = (text: string) => text.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`);
 const button = (from: Page | Locator, name: string | RegExp) =>
   from.getByRole("button", { name, exact: true });
 const tree = (page: Page) => page.getByRole("complementary", { name: "Library", exact: true });
