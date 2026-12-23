@@ -102,10 +102,11 @@ const describe = ({ kind, subject, expected, found }: Discrepancy) =>
  *
  * Record each action with its outcome, then ask for a verdict. Whoever chooses the actions
  * needs nothing else, and may record several before a check. Keep an action to `retry` it,
- * which must not take effect twice. Say so if a `colleague` did it and not the user. After a verdict against the product, the observer takes
- * what is stored as its new starting point, so a stored defect is reported once. An
- * inconclusive check forgets nothing: the next one judges it again. `state` is what the
- * observer holds true since the last verdict, for whoever chooses the next action.
+ * which must not take effect twice. Record what somebody else did as done by a `colleague`.
+ * After a verdict against the product, the observer takes what is stored as its new starting
+ * point, so a stored defect is reported once. An inconclusive check forgets nothing: the next
+ * one judges it again. `state` is what the observer holds true since the last verdict, for
+ * whoever chooses the next action.
  */
 export async function createObserver(views: Views, limits: Partial<Limits> = {}) {
   const usual = { ...LIMITS, ...limits };
