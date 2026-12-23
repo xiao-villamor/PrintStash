@@ -2,9 +2,6 @@
 
 from __future__ import annotations
 
-import base64
-import binascii
-import hashlib
 import json
 import time
 from dataclasses import dataclass
@@ -46,6 +43,7 @@ from app.api.v1.storage_connections import (
 )
 from app.bootstrap.mcp_printers import register_printer_tools
 from app.bootstrap.mcp_prompts import PrintStashMCPServer, register_library_prompts
+from app.bootstrap.mcp_uploads import ModelId, ModelName, register_upload_tools
 from app.core.config import settings
 from app.core.security import (
     ApiKeyOperation,
@@ -64,11 +62,6 @@ from app.modules.identity.mcp_oauth import (
     SCOPES,
     UPLOAD_SCOPE,
     PrintStashOAuth,
-)
-from app.modules.identity.mcp_upload import (
-    UPLOAD_TICKET_HEADER,
-    issue_revision_ticket,
-    issue_upload_ticket,
 )
 from app.schemas.models import ModelSort
 from app.schemas.multipart_models import MultipartGuideCreate
@@ -98,22 +91,6 @@ PRINTER_OPERATIONS = {
     PRINTER_CONTROL_SCOPE: McpPrinterOperation.CONTROL,
 }
 READ_ONLY = ToolAnnotations(readOnlyHint=True)
-ModelId = Annotated[int, Field(gt=0, le=2**63 - 1)]
-ModelName = Annotated[str, Field(min_length=1, max_length=255)]
-InlineContent = Annotated[str, Field(min_length=4, max_length=2_800_000)]
-INLINE_UPLOAD_BYTES = 2 * 1024 * 1024
-
-
-def _inline_file(filename: str, content_base64: str) -> bytes:
-    if "/" in filename or "\\" in filename:
-        raise ToolError("Provide a filename without directories.")
-    try:
-        data = base64.b64decode(content_base64, validate=True)
-    except binascii.Error, ValueError:
-        raise ToolError("The file content must be valid base64.") from None
-    if len(data) > INLINE_UPLOAD_BYTES:
-        raise ToolError("The remote tool accepts files up to 2 MiB.")
-    return data
 
 
 class DimensionRange(BaseModel):
@@ -319,131 +296,6 @@ def build_remote_mcp(api: FastAPI, config: MCPSettings) -> Starlette:
         )
         return {**response.json(), "etag": response.headers["etag"]}
 
-    @server.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False))
-    async def upload_model(
-        filename: ModelName,
-        content_base64: InlineContent,
-        collection: Annotated[str, Field(min_length=1, max_length=512)],
-        name: ModelName,
-    ) -> dict[str, Any]:
-        """Queue a small exported model (up to 2 MiB). Supply bytes from the client."""
-        data = _inline_file(filename, content_base64)
-        response = await request(
-            "POST",
-            "ingest/model",
-            data={"collection": collection, "model_name": name},
-            files={"file": (filename, data, "application/octet-stream")},
-        )
-        return response.json()
-
-    @server.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False))
-    async def prepare_model_upload(
-        collection: Annotated[str, Field(min_length=1, max_length=512)],
-    ) -> dict[str, Any]:
-        """Get a two-minute credential for multipart upload from the client's file system.
-
-        POST multipart/form-data with the returned headers, the file in the
-        file field, and the returned collection. An optional model_name field
-        sets the title. Keep the upload credential out of chat and command logs.
-        """
-        token = current_token()
-        principal = _identity(token)
-        if ApiKeyOperation.UPLOAD not in principal.operations:
-            raise ToolError("The OAuth connection requires printstash:upload.")
-        destination = await lookup_collection(collection)
-        if destination["effective_role"] not in {"edit", "admin"}:
-            raise ToolError("The destination collection is read-only.")
-        ticket = issue_upload_ticket(
-            principal.user_id,
-            principal.auth_version,
-            destination["id"],
-            principal.expires_at,
-            config.resource,
-        )
-        return {
-            "url": config.resource.removesuffix("/mcp") + "/api/v1/ingest/model",
-            "method": "POST",
-            "headers": {UPLOAD_TICKET_HEADER: ticket},
-            "collection": destination["path"],
-        }
-
-    @server.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False))
-    async def upload_revision(
-        model_id: ModelId,
-        filename: ModelName,
-        content_base64: InlineContent,
-        label: Annotated[str, Field(max_length=128)] | None = None,
-        notes: Annotated[str, Field(max_length=4096)] | None = None,
-    ) -> dict[str, Any]:
-        """Add sliced G-code (up to 2 MiB) to a Model as a revision that needs a test.
-
-        Use notes for settings the G-code header does not report. If the reply is
-        lost, check get_model for the file before sending it again.
-        """
-        data = _inline_file(filename, content_base64)
-        fields = {"revision_label": label, "revision_notes": notes}
-        response = await request(
-            "POST",
-            f"models/{model_id}/gcode-revisions",
-            data={field: value for field, value in fields.items() if value},
-            files={"file": (filename, data, "application/octet-stream")},
-        )
-        digest = hashlib.sha256(data).hexdigest()
-        added = max(
-            (file for file in response.json()["files"] if file["sha256"] == digest),
-            key=lambda file: file["id"],
-        )
-        return {
-            "model_id": model_id,
-            "file_id": added["id"],
-            **{
-                field: added[field]
-                for field in (
-                    "gcode_revision_number",
-                    "revision_label",
-                    "revision_status",
-                    "revision_notes",
-                    "is_recommended",
-                )
-            },
-        }
-
-    @server.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False))
-    async def prepare_revision_upload(model_id: ModelId) -> dict[str, Any]:
-        """Get a two-minute credential to send larger G-code to one Model.
-
-        POST multipart/form-data with the returned headers and the G-code in the
-        file field. Optional revision_label and revision_notes fields describe the
-        slice. Keep the upload credential out of chat and command logs.
-        """
-        token = current_token()
-        principal = _identity(token)
-        if ApiKeyOperation.UPLOAD not in principal.operations:
-            raise ToolError("The OAuth connection requires printstash:upload.")
-        model = (await request("GET", f"models/{model_id}")).json()
-        if model["effective_role"] not in {"edit", "admin"}:
-            raise ToolError(f"Model {model_id} is read-only.")
-        ticket = issue_revision_ticket(
-            principal.user_id,
-            principal.auth_version,
-            model_id,
-            principal.expires_at,
-            config.resource,
-        )
-        return {
-            "url": config.resource.removesuffix("/mcp")
-            + f"/api/v1/models/{model_id}/gcode-revisions",
-            "method": "POST",
-            "headers": {UPLOAD_TICKET_HEADER: ticket},
-        }
-
-    @server.tool(annotations=READ_ONLY)
-    async def get_upload_status(
-        job_id: Annotated[str, Field(pattern=r"^[a-f0-9]{32}$")],
-    ) -> dict[str, Any]:
-        """Check the result of an upload from the current account."""
-        return (await request("GET", f"jobs/{job_id}")).json()
-
     @server.tool(annotations=READ_ONLY)
     async def find_models(
         query: Annotated[str, Field(max_length=512)] | None = None,
@@ -525,6 +377,14 @@ def build_remote_mcp(api: FastAPI, config: MCPSettings) -> Starlette:
     async def lookup_collection(path: str) -> dict[str, Any]:
         response = await request("GET", "collections/lookup", params={"path": path})
         return response.json()["collection"]
+
+    register_upload_tools(
+        server,
+        request,
+        lambda: _identity(current_token()),
+        lookup_collection,
+        config.resource,
+    )
 
     @server.tool(annotations=READ_ONLY)
     async def preview_batch_change(
