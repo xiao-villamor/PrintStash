@@ -8,15 +8,17 @@ import type { PrinterRead, PrinterSnapshot } from "@/types";
 export type TelemetryState = "waiting" | "live" | "offline";
 
 interface TelemetryFrame {
-  /** The whole snapshot once the frame has been folded in. */
   snapshot: PrinterSnapshot;
-  /** What the frame itself carried. */
   reported: PrinterSnapshot;
   full: boolean;
   at: number;
 }
 
-/** What the printer last reported, and the heater curve those reports have drawn. */
+/**
+ * What the printer last reported, and the heater curve those reports have drawn. A frame
+ * carries what it `reported` and the whole `snapshot` it was folded into. Losing the
+ * connection drops the readings, and a later one starts another segment of the curve.
+ */
 export function usePrinterTelemetry(printer: PrinterRead | null) {
   const [snapshot, setSnapshot] = useState<PrinterSnapshot>({});
   const [state, setState] = useState<TelemetryState>("waiting");
@@ -33,7 +35,6 @@ export function usePrinterTelemetry(printer: PrinterRead | null) {
     );
   }, []);
 
-  /** Drop the readings of a finished connection; a later one starts another curve segment. */
   const disconnect = useCallback((next: "waiting" | "offline") => {
     connection.current += 1;
     setSnapshot({});

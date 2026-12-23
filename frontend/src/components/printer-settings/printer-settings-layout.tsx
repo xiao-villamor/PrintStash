@@ -60,7 +60,6 @@ interface SettingToggleProps {
   disabled?: boolean;
 }
 
-/** A setting that is on or off: its meaning on the left, the switch on the right. */
 function SwitchToggle({ title, description, checked, onChange, disabled }: SettingToggleProps) {
   const descriptionId = useId();
   return (
@@ -101,6 +100,7 @@ function CheckboxToggle({ title, description, checked, onChange, disabled }: Set
   );
 }
 
+/** A setting that is on or off: a switch on the page, a checkbox inside a dialog. */
 export function PrinterSettingToggle({
   compact,
   ...props
@@ -111,7 +111,6 @@ export function PrinterSettingToggle({
 interface SettingFieldProps {
   label: string;
   hint?: string;
-  /** Names the hint for a control inside a dialog, where the hint is outside its label. */
   hintId?: string;
   htmlFor?: string;
   children: ReactNode;
@@ -136,6 +135,10 @@ function PageField({ label, hint, htmlFor, children }: SettingFieldProps) {
   );
 }
 
+/**
+ * One setting with its label. On the page the hint is part of the label. Inside a dialog it
+ * stands apart, so its control names it through `hintId`.
+ */
 export function PrinterSettingField({
   compact,
   ...props

@@ -37,7 +37,6 @@ function EmergencyStop({
   );
 }
 
-/** Tabs that carry their own refresh, or have nothing of the page's to read again. */
 function hasOwnActions(tab: PrinterTab, printer: PrinterRead) {
   return (
     tab === "cameras" ||
@@ -48,7 +47,10 @@ function hasOwnActions(tab: PrinterTab, printer: PrinterRead) {
   );
 }
 
-/** Which printer this is, whether it answers, and the actions that concern all of it. */
+/**
+ * Which printer this is, whether it answers, and the actions that concern all of it. Tabs
+ * that carry their own refresh leave the page's out.
+ */
 export function PrinterHeading({
   printer,
   telemetry,

@@ -11,11 +11,6 @@ export function isSnapshotSection(value: ProviderJsonValue): value is ProviderJs
   return value instanceof Object && !Array.isArray(value);
 }
 
-/**
- * Fold one field of a Moonraker `update` patch over the field the snapshot already
- * holds. A patch carries only what changed, so two nested objects merge key-by-key;
- * arrays and scalars replace the previous value wholesale.
- */
 function mergeSnapshotField(
   previous: ProviderJsonValue,
   next: ProviderJsonValue,
@@ -26,14 +21,18 @@ function mergeSnapshotField(
   return merged;
 }
 
-/** Apply a Moonraker `update` patch to the held snapshot without dropping untouched fields. */
+/**
+ * Apply a Moonraker `update` patch to the held snapshot without dropping untouched fields.
+ * A patch carries only what changed, so nested objects merge key-by-key while arrays and
+ * scalars replace the previous value wholesale. A new print starts without the statistics
+ * of the one before it: an idle frame may still name that job and report its final layer.
+ */
 export function mergeSnapshot(previous: PrinterSnapshot, patch: PrinterSnapshot): PrinterSnapshot {
   const previousState = previous.print_stats?.state;
   const startsNewPrint =
     previousState !== undefined &&
     !activePrintState(previousState) &&
     activePrintState(patch.print_stats?.state) !== null;
-  // An idle frame may still name the preceding job and report its final layer.
   const base: PrinterSnapshot = startsNewPrint
     ? { ...previous, print_stats: undefined, virtual_sdcard: undefined }
     : previous;
@@ -44,8 +43,11 @@ export function mergeSnapshot(previous: PrinterSnapshot, patch: PrinterSnapshot)
 
 type PrintStats = NonNullable<PrinterSnapshot["print_stats"]> & ProviderJsonObject;
 
-// Match the provider identity fields used by the hub. A repeated filename
-// can still be a new attempt, including providers with only an elapsed clock.
+/**
+ * Whether the reports describe another print or another state of it. The fields match the
+ * provider identity the hub uses. A repeated filename can still be a new attempt, including
+ * for providers with only an elapsed clock.
+ */
 export function printChanged(previous: PrintStats, current: PrintStats) {
   return (
     [

@@ -25,8 +25,10 @@ type CommandKey = keyof CommandOutcomes;
 
 /**
  * Commands to this printer: one at a time, each confirmed or refused where it was given.
- * The emergency stop is the exception. It passes a command that is still unanswered, and
- * holds back every other one until it has its own answer.
+ * The emergency stop deliberately bypasses that lock. It passes a command that is still
+ * unanswered, and holds back every other one until it has its own answer. Cancelling
+ * discards a running print for good, so it asks first, like the emergency stop. A typed
+ * heater target is cleared only once the printer has taken it.
  */
 export function usePrinterCommands({
   printerId,
@@ -115,7 +117,6 @@ export function usePrinterCommands({
       setConfirmingStop(false);
       return;
     }
-    // Emergency stop deliberately bypasses the lock for normal printer commands.
     const operation = Symbol("emergency stop");
     stopPending.current = operation;
     const request = beginRequest();
@@ -153,7 +154,6 @@ export function usePrinterCommands({
         uiMessage("{value1} preheat command sent", { value1: preset.name }),
       ),
     cooldown: () => heatBoth(0, 0, uiMessage("Cooldown command sent")),
-    /** Set one heater, and clear the typed target only once the printer has taken it. */
     heat: (heater: "extruder" | "bed", target: number, clear: () => void) => {
       const panel = heater === "extruder" ? "hotend" : "bed";
       return run(
@@ -169,7 +169,6 @@ export function usePrinterCommands({
         },
       );
     },
-    // Cancelling discards a running print for good, so it asks first, like Emergency stop.
     cancellation: {
       open: confirmingCancel,
       ask: () => setConfirmingCancel(true),

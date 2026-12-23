@@ -53,7 +53,6 @@ function ControlButton({
   );
 }
 
-/** Pause, resume and cancel, as far as the provider can do each. */
 function PrintControls({
   capabilities,
   state,
@@ -97,7 +96,6 @@ function PrintControls({
   );
 }
 
-/** How far along the print is, from whichever clocks and counters the provider reports. */
 function PrintProgress({
   provider,
   snapshot,
@@ -152,7 +150,10 @@ function PrintProgress({
   );
 }
 
-/** The job on the machine, the one before it and the one after, with what may be done now. */
+/**
+ * The job on the machine, the one before it and the one after, with what may be done now.
+ * Progress uses whichever clocks and counters the provider reports.
+ */
 export function PrinterCurrentWork({
   printer,
   telemetry,

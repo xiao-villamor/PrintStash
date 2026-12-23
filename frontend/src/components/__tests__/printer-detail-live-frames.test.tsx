@@ -5,6 +5,10 @@
  * frame, or a settings form redrawn under the operator's cursor, is felt long before
  * it is noticed in review. The counts below are exact on purpose: a frame draws each
  * live panel once, and draws the panels that do not read live data not at all.
+ *
+ * They are read from React's own fibers, the way React DevTools does: a subtree React left
+ * alone keeps the very fibers of the commit before it. Nothing in the page is replaced, so
+ * the counts are those of the page as shipped.
  */
 import "@testing-library/jest-dom/vitest";
 import { act, screen, waitFor } from "@testing-library/react";
@@ -33,11 +37,6 @@ const PERFORMED_WORK = 1;
 const drawn = new Map<string, number>();
 let commits = 0;
 
-/**
- * Count the components one commit drew, the way React DevTools does: a subtree React
- * left alone keeps the very fibers of the commit before it. Nothing is replaced, so the
- * counts are those of the page as shipped.
- */
 function countDrawn(fiber: Fiber | null) {
   for (let next = fiber; next; next = next.sibling) {
     if (next.flags & PERFORMED_WORK && next.type instanceof Function)
@@ -77,7 +76,6 @@ function frame(type: "snapshot" | "update", data: PrinterSnapshot) {
   act(() => FakeSocket.latest?.onmessage?.({ data: JSON.stringify({ type, data }) }));
 }
 
-/** Open the page mid-print, visit a tab, and start counting once nothing is in flight. */
 async function openPrinting(tab?: string) {
   const printer = aPrinter({ id: 4, name: "Voron" });
   let container: Element | null = null;

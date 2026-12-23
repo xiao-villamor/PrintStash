@@ -23,12 +23,12 @@ export interface PrinterSettingsModalActions {
   setSaving: (saving: boolean) => void;
 }
 
+/** `afterSave` saves edits held outside this form, such as the outlet, after the printer. */
 export interface PrinterSettingsFormOptions {
   printer: PrinterRead;
   canEdit: boolean;
   modalActions?: PrinterSettingsModalActions;
   onSaved?: () => void;
-  /** Saves edits held outside this form, such as the outlet, after the printer. */
   afterSave?: () => Promise<void>;
 }
 

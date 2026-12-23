@@ -3261,14 +3261,9 @@ describe("PrinterDetailPage HTTP ownership", () => {
   });
 });
 
-/**
- * What each part of the page keeps, and for how long: through a live frame, another
- * tab, a lost printer, another printer and another account.
- */
 describe("PrinterDetailPage state lifetimes", () => {
   const NEXT_PRINTER = aPrinter({ id: 8, name: "Prusa" });
 
-  /** Follow a link to another printer without leaving the page's route. */
   async function openNextPrinter(app: ReturnType<typeof renderPrinter>) {
     const previous = FakeSocket.latest;
     app.route({
@@ -3288,7 +3283,6 @@ describe("PrinterDetailPage state lifetimes", () => {
     await waitFor(() => expect(FakeSocket.latest).not.toBe(previous));
   }
 
-  /** Commands the page sent to a machine, leaving out its own ticket requests. */
   function commands(app: ReturnType<typeof renderPrinter>) {
     return app
       .requestsWithMethod("POST")

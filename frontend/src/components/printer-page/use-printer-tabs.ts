@@ -41,7 +41,10 @@ function allowedPrinterTab(
   }
 }
 
-/** The open tab, held in the address so it can be shared, bookmarked and stepped back from. */
+/**
+ * The open tab, held in the address so it can be shared, bookmarked and stepped back from.
+ * Settings stay mounted once opened, so a draft waits while another tab is read.
+ */
 export function usePrinterTabs(printer: PrinterRead | null, cameras: PrinterCameras) {
   const pathname = usePathname();
   const router = useRouter();
@@ -74,7 +77,6 @@ export function usePrinterTabs(printer: PrinterRead | null, cameras: PrinterCame
     active,
     open,
     hrefFor,
-    /** Settings stay mounted once opened, so a draft waits while another tab is read. */
     keepsSettings: settingsVisited || active === "settings",
   };
 }

@@ -20,6 +20,7 @@ export interface PrinterSettingsSectionProps {
   disabled: boolean;
 }
 
+/** What the printer is called. The catalog only suggests a model: free text is allowed. */
 export function PrinterIdentitySection({
   printer,
   draft,
@@ -51,7 +52,6 @@ export function PrinterIdentitySection({
         hint={uiText("Pick a known model or type your own")}
         hintId={`${hintId}-model`}
       >
-        {/* ponytail: native datalist — suggestions from the catalog, free text still allowed */}
         <Input
           list="printer-model-options"
           aria-describedby={compact ? `${hintId}-model` : undefined}

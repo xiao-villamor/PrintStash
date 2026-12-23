@@ -11,7 +11,6 @@ import {
   type PrinterSettingsSectionProps,
 } from "./printer-settings-sections";
 
-/** The credential as each provider names it, so the operator knows which one to look up. */
 function secretLabel(printer: PrinterRead) {
   switch (printer.provider) {
     case "bambu_lan":
@@ -31,7 +30,10 @@ function hasUrl({ provider }: PrinterRead) {
   return provider === "moonraker" || provider === "prusalink" || provider === "octoprint";
 }
 
-/** Where the printer answers and what it asks for. Each provider is addressed its own way. */
+/**
+ * Where the printer answers and what it asks for. Each provider is addressed its own way, and
+ * its credential keeps the provider's name so the operator knows which one to look up.
+ */
 export function PrinterConnectionSection({
   onDiagnostics,
   ...fields

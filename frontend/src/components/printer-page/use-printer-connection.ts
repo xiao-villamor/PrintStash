@@ -15,15 +15,23 @@ import type { PrinterSnapshot } from "@/types";
 import { isSnapshotSection, mergeSnapshot, printChanged } from "./printer-snapshot";
 import type { PrinterTelemetry } from "./use-printer-telemetry";
 
-// Live telemetry reconnects quickly after a blip and backs off during a long outage.
 const RECONNECT_MIN_MS = 3_000;
 const RECONNECT_MAX_MS = 30_000;
 
 /**
  * The printer's live socket, and the lifetime of everything asked of this printer.
  *
- * A request belongs to the connection it was made under: once the account, the access or
- * the page goes, its answer has nobody to report to and its follow-up must not be sent.
+ * A lost socket or a failed ticket request is a transient outage (a server restart, a proxy
+ * drop, the laptop waking up): it retries quickly after a blip and backs off during a long
+ * one, while the header says Reconnecting. Only a refusal is final. Malformed frames are
+ * ignored.
+ *
+ * Some providers repeat the whole print state on every heater tick. A transition rereads the
+ * jobs at once; unchanged reports are bounded by the fleet cadence or idle history freshness.
+ *
+ * A request made through `beginRequest` belongs to the connection it was made under: once
+ * the account, the access or the page goes, its answer has nobody to report to and its
+ * follow-up must not be sent.
  */
 export function usePrinterConnection(
   printerId: number,
@@ -70,9 +78,6 @@ export function usePrinterConnection(
       }
     }
 
-    // A lost socket or a failed ticket request is a transient outage (a
-    // server restart, a proxy drop, the laptop waking up): keep retrying with
-    // backoff while the header says Reconnecting. Only a refusal is final.
     function scheduleReconnect() {
       const delay = Math.min(RECONNECT_MAX_MS, RECONNECT_MIN_MS * 2 ** failures);
       failures += 1;
@@ -134,9 +139,6 @@ export function usePrinterConnection(
             const previous = latest.print_stats;
             latest = msg.type === "snapshot" ? data : mergeSnapshot(latest, data);
             report({ snapshot: latest, reported: data, full: msg.type === "snapshot", at });
-            // Some providers repeat the whole print state on every heater
-            // tick. Reconcile transitions immediately, but bound unchanged
-            // reports by the fleet cadence or idle history freshness.
             const stats = latest.print_stats;
             if (data.print_stats && stats?.state) {
               const interval = activePrintState(stats.state)
@@ -148,7 +150,7 @@ export function usePrinterConnection(
               }
             }
           } catch {
-            /* Ignore malformed frames. */
+            return;
           }
         };
       } catch (e) {
@@ -185,7 +187,6 @@ export function usePrinterConnection(
   return {
     error,
     clearError: () => setError(null),
-    /** Tie a request to this connection, so its answer can tell whether it still counts. */
     beginRequest: () => {
       const version = lifetime.current;
       return {

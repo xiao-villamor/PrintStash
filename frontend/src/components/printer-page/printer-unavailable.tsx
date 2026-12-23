@@ -7,7 +7,6 @@ import { uiText } from "@/lib/locale";
 import type { CameraCatalog } from "@/lib/api/printer-cameras";
 import type { PrinterCameras } from "./use-printer-cameras";
 
-/** A camera grant reaches further than the printer's own: its holder sees only the cameras. */
 function PrinterCamerasOnly({
   printerId,
   catalog,
@@ -48,7 +47,10 @@ function failureKind(error: Error) {
   return error.code === "network_unreachable" ? "offline" : "unavailable";
 }
 
-/** The page while there is no printer to show: refused, deleted, unreachable or loading. */
+/**
+ * The page while there is no printer to show: refused, deleted, unreachable or loading. A
+ * camera grant does not need access to the printer, so its holder still sees the cameras.
+ */
 export function PrinterUnavailable({
   printerId,
   resources: { accessDenied, error, refreshAll },

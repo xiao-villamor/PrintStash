@@ -45,7 +45,6 @@ const FleetAddJobDialog = lazy(() =>
   import("./fleet-add-job").then((module) => ({ default: module.FleetAddJobDialog })),
 );
 
-// The history table reads no live frame, so a frame must not redraw it.
 const StableJobHistory = memo(PrinterJobHistory);
 
 interface PrinterDetailProps {
@@ -53,6 +52,11 @@ interface PrinterDetailProps {
   initialPrinter?: PrinterRead;
 }
 
+/**
+ * One printer's page. The view orders the reads and places the parts. State that outlives a
+ * tab is held there, through the hook that owns it, and lasts for one printer under one
+ * account. A live frame draws the view, so the parts that read none of it are memoized.
+ */
 export function PrinterDetailPage({ printerId, initialPrinter }: PrinterDetailProps) {
   const session = useSyncExternalStore(onAuthChange, getSessionVersion, getSessionVersion);
   const [initialSession] = useState(session);
@@ -65,10 +69,6 @@ export function PrinterDetailPage({ printerId, initialPrinter }: PrinterDetailPr
   );
 }
 
-/**
- * Orders the page's reads and places its parts. State that outlives a tab is held here,
- * through the hook that owns it, and lasts for one printer under one account.
- */
 function PrinterDetailView({ printerId, initialPrinter }: PrinterDetailProps) {
   useUiLocale();
   const auth = useRequireAuth();

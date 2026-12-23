@@ -10,7 +10,6 @@ import type { PrinterProfileRead } from "@/types";
 import { PrinterSettingField, PrinterSettingsSection } from "./printer-settings-layout";
 import type { PrinterSettingsSectionProps } from "./printer-settings-sections";
 
-/** The saved printer profiles, reread when one is edited in the tab "Manage profiles" opens. */
 function usePrinterProfiles() {
   const profiles = useQuery({ ...printerProfilesOptions(), refetchOnWindowFocus: "always" });
   const { refetch } = profiles;
@@ -31,7 +30,10 @@ function profileHelp(
     : uiText("Add operating costs to this profile to start tracking machine costs.");
 }
 
-/** Which profile prices this machine's prints. */
+/**
+ * Which profile prices this machine's prints. "Manage profiles" opens another browser tab,
+ * so the list is read again when a profile changes there or this window regains focus.
+ */
 export function PrinterCostingSection({
   draft: { costProfile },
   edit,

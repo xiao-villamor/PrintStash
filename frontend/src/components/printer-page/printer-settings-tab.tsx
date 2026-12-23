@@ -6,10 +6,12 @@ import type { PrinterRead } from "@/types";
 import type { PrinterCameras } from "./use-printer-cameras";
 import type { PrinterTabs } from "./use-printer-tabs";
 
-// The retained draft reads no live frame, so a frame must not redraw it.
 const RetainedPrinterSettings = memo(PrinterSettings);
 
-/** The printer's settings and its cameras', each for the account that may change them. */
+/**
+ * The printer's settings and its cameras', each for the account that may change them. The
+ * retained form reads no live frame, so it is memoized and a frame never redraws the draft.
+ */
 export function PrinterSettingsTab({
   printer,
   cameras: { catalog, canManage },
