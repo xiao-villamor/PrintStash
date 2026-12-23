@@ -120,3 +120,30 @@ class TestMachine:
         app, _ = create_app()
 
         assert TestClient(app).get("/emulator/seen").status_code == 404
+
+
+class TestHeaters:
+    def test_keeps_a_sample_of_each_heater(self, printer: TestClient) -> None:
+        _upload(printer)
+        _start(printer)
+
+        kept = printer.get("/server/temperature_store").json()["result"]
+
+        assert kept == {
+            "extruder": {"temperatures": [210.0], "targets": [210.0]},
+            "heater_bed": {"temperatures": [60.0], "targets": [60.0]},
+        }
+
+
+class TestPage:
+    def test_answers_for_the_console(self, printer: TestClient) -> None:
+        assert printer.get("/server/gcode_store").json()["result"] == {
+            "gcode_store": []
+        }
+
+    def test_names_the_objects_that_can_be_queried(self, printer: TestClient) -> None:
+        names = printer.get("/printer/objects/list").json()["result"]["objects"]
+        status = printer.get("/printer/objects/query").json()["result"]["status"]
+
+        assert names == sorted(status)
+        assert "extruder" in names

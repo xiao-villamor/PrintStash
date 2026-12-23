@@ -561,6 +561,10 @@ def create_app(
     async def server_config() -> JSONResponse:
         return ok({"config": {}})
 
+    @app.get("/printer/objects/list")
+    async def objects_list() -> JSONResponse:
+        return ok({"objects": sorted(state.status())})
+
     @app.get("/printer/objects/query")
     async def query(request: Request) -> JSONResponse:
         params = request.query_params
@@ -760,6 +764,25 @@ def create_app(
                 "spoolman_connected": True,
                 "spool_id": state.active_spool_id,
                 "pending_reports": [],
+            }
+        )
+
+    @app.get("/server/gcode_store")
+    async def gcode_store() -> JSONResponse:
+        """The lines of the console, which this printer does not keep."""
+        return ok({"gcode_store": []})
+
+    @app.get("/server/temperature_store")
+    async def temperature_store() -> JSONResponse:
+        """The heater samples kept so far. This printer keeps only its last one."""
+        heaters = state.status({"extruder": None, "heater_bed": None})
+        return ok(
+            {
+                name: {
+                    "temperatures": [heater["temperature"]],
+                    "targets": [heater["target"]],
+                }
+                for name, heater in heaters.items()
             }
         )
 
