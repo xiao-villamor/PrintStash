@@ -5,7 +5,6 @@ import type { ActsOf } from "../domains.ts";
 import { contentOf } from "../files.ts";
 import { idOf } from "../library/desk.ts";
 import { card, deleted } from "../library/page.ts";
-import { moving } from "../library/several.ts";
 import { inside } from "../library/steps.ts";
 import { escaped } from "../names.ts";
 import type { SetPlace, SetSteps } from "./steps.ts";
@@ -305,11 +304,20 @@ export const setActs: ActsOf<SetSteps> = {
   "move-set": {
     does: "change",
     weight: 6,
-    where: ({ from }) => inside(from),
+    where: onSet,
     asks: ({ set, to }) => ({ do: "edit-set", set, to: { collection: to } }),
     changes: ({ set, from, to }) => [inside(from), inside(to), onSet({ set })],
-    prepare: async (page, { set, from, to }, { twice }) =>
-      clicking(await moving(page, { models: [set], collections: [], from }, to), twice),
+    prepare: async (page, { to }, { twice }) => {
+      await editing(page);
+      await button(main(page), "Collection").click();
+      const name = to === null ? "No collection" : new RegExp(`^${escaped(to)} \\(\\d+\\)$`);
+      await page
+        .getByRole("listbox", { name: "Collections" })
+        .getByRole("option", { name, exact: true })
+        .click();
+      return saving(page, twice);
+    },
+    repeat: savingAgain,
     overtaking: described,
     byColleague: (desk, { set, to }) =>
       change(desk, set, { collection_id: to === null ? null : idOf(desk, "collection", to) }),

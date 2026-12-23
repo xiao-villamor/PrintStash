@@ -205,8 +205,8 @@ const ASKED: { step: Bare; asks: Intent }[] = [
     asks: written({ name: "guide", holds: "text", content: "x" }),
   },
   {
-    step: { act: "attach-file", document: "a.png", collection: "tools", file: picture },
-    asks: written({ name: "a.png", holds: "file", content: "picture" }),
+    step: { act: "attach-file", document: "a", collection: "tools", file: picture },
+    asks: written({ name: "a", holds: "file", content: "picture" }),
   },
   {
     step: { act: "edit-document", document: "guide", model: "anvil", text: "x" },

@@ -71,6 +71,7 @@ function onPage(world: World, set: MultipartSet, serial: number): SetStep[] {
   return [
     ...words(set, serial),
     ...composing(world, set, serial),
+    ...moves(world, set),
     { act: "cover-set", set: name, image: artifact(`cover ${serial}.png`) },
     ...(cover === null ? [] : [{ act: "uncover-set" as const, set: name }]),
     trash,
@@ -94,7 +95,6 @@ function onCards(world: World, collection: string | null, serial: number): SetSt
         tag,
       })),
       { act: "star-set", set: set.name, collection, on: !set.favorite },
-      ...moves(world, set),
     ]),
   ];
 }
