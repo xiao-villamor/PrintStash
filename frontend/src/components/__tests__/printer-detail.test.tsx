@@ -3352,6 +3352,24 @@ describe("PrinterDetailPage state lifetimes", () => {
     expect(commands(app)).toHaveLength(1);
   });
 
+  it("sends one pause for two presses within one frame", async () => {
+    const pending = Promise.withResolvers<Response>();
+    const app = renderPrinter({
+      routes: { "POST /api/v1/printers/4/pause": () => pending.promise },
+    });
+    await pushSnapshot(PRINTING);
+    const pause = screen.getByRole("button", { name: "Pause" });
+
+    act(() => {
+      fireEvent.click(pause);
+      fireEvent.click(pause);
+    });
+
+    await waitFor(() => expect(commands(app)).toEqual(["/api/v1/printers/4/pause"]));
+    await act(async () => pending.resolve(json({ ok: true })));
+    expect(commands(app)).toHaveLength(1);
+  });
+
   it("holds the lock on commands while another tab is open", async () => {
     const user = userEvent.setup();
     const pending = Promise.withResolvers<Response>();
@@ -3550,6 +3568,25 @@ describe("PrinterDetailPage state lifetimes", () => {
 
     expect(screen.getByRole("button", { name: "Pause" })).toBeEnabled();
     expect(screen.queryByText("Pause command sent")).not.toBeInTheDocument();
+  });
+
+  it("drops an open cancel confirmation when the account changes", async () => {
+    const user = userEvent.setup();
+    renderPrinter();
+    await pushSnapshot(PRINTING);
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    await screen.findByRole("dialog");
+    const previous = FakeSocket.latest;
+
+    act(() => {
+      clearLogin();
+      storeLogin("", { id: 9, username: "next", email: null, is_superuser: true });
+    });
+    await waitFor(() => expect(FakeSocket.latest).not.toBe(previous));
+    await pushSnapshot(PRINTING);
+
+    expect(screen.getByRole("button", { name: "Pause" })).toBeEnabled();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
   it("clears a refused live connection notice when the files are synced", async () => {
