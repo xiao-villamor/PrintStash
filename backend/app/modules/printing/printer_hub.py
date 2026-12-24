@@ -51,6 +51,7 @@ from app.modules.printing.printer_reports import (
     derive_printer_status,
     live_number,
     live_run_key,
+    names_job_state,
     reset_moonraker_measurements,
 )
 from app.modules.printing.run_reconciliation import (
@@ -193,6 +194,7 @@ class PrinterHub:
         self._provider_builder = provider_builder
         self._usage = SpoolUsageWatch(self._session_factory, self._is_connected)
         self._runs = RunMemory()
+        self._unsettled_idle: set[int] = set()
         self.tasks: Dict[int, asyncio.Task] = {}
         self.stop_events: Dict[int, asyncio.Event] = {}
         self._lock = asyncio.Lock()
@@ -254,6 +256,7 @@ class PrinterHub:
             self._last_status_write.pop(printer_id, None)
             self._job_sync_breakers.pop(printer_id, None)
             self._runs.last_writes.pop(printer_id, None)
+            self._unsettled_idle.discard(printer_id)
             self._history_requested.discard(printer_id)
             capture_tasks = [
                 self._capture_tasks.pop(key)
@@ -478,6 +481,7 @@ class PrinterHub:
         self.snapshots.pop(printer_id, None)
         self._clear_live_print(printer_id)
         self._runs.last_writes.pop(printer_id, None)
+        self._unsettled_idle.discard(printer_id)
         await self._mark_status(printer_id, PrinterStatus.OFFLINE, error=error)
         if begin_mutating_operation():
             try:
@@ -536,6 +540,10 @@ class PrinterHub:
         reported_stats = changes.get("print_stats", {})
         facts = _reconciliation_facts(print_stats, status, client)
         ms_state, vault_status = derive_printer_status(snap)
+        if ms_state not in NO_ACTIVE_JOB_STATES:
+            self._unsettled_idle.discard(printer_id)
+        elif names_job_state(changes, snap):
+            self._unsettled_idle.add(printer_id)
         progress = float(snap.get("virtual_sdcard", {}).get("progress") or 0.0)
         filename = print_stats.get("filename") or None
         active = (
@@ -588,7 +596,12 @@ class PrinterHub:
         reconcile = self._sync_active_job
         if usage.observed is not None or new_usage_start:
             reconcile = partial(reconcile, usage=usage, force_reconcile=new_usage_start)
-        reconciled = await reconcile(printer_id, ms_state, filename, progress, facts)
+        reconciled = (
+            await reconcile(printer_id, ms_state, filename, progress, facts)
+            if ms_state not in NO_ACTIVE_JOB_STATES
+            or printer_id in self._unsettled_idle
+            else None
+        )
         if (
             window is not None
             and window.pending_start is None
@@ -959,6 +972,7 @@ class PrinterHub:
             return None
         if not begin_mutating_operation():
             return None
+        self._unsettled_idle.discard(printer_id)
         try:
             writeback = self._sync_active_job_db
             if usage.observed is not None:
@@ -980,6 +994,8 @@ class PrinterHub:
                     _JOB_SYNC_BREAKER_MAX_DELAY_S,
                 )
             self._job_sync_breakers[printer_id] = (failures, now + delay)
+            if ms_state in NO_ACTIVE_JOB_STATES:
+                self._unsettled_idle.add(printer_id)
             logger.exception("printer hub: job sync failed for printer %s", printer_id)
             return None
         finally:

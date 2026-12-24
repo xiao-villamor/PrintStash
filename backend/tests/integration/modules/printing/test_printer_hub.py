@@ -7,6 +7,7 @@ from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from datetime import datetime, timedelta
+from itertools import count
 from pathlib import Path
 from threading import Barrier
 from types import SimpleNamespace
@@ -80,6 +81,14 @@ from tests.factories import (
 )
 from tests.factories.printers import record_observation
 from tests.integration.modules.printing._hub_sessions import run_session
+
+_ACTIVE_SPOOL = {
+    "slot_key": "tool0",
+    "label": "Moonraker active spool",
+    "tool_key": "tool0",
+    "state": "loaded",
+    "external_spool_id": 7,
+}
 
 
 @contextmanager
@@ -2113,6 +2122,152 @@ class TestProviderJobDisappearance:
         asyncio.run(hub._handle_status(printer_id, frame))
 
         assert self._record(db_session) == before
+
+    @pytest.fixture
+    def idle_then_active(self, hub, db_session, monkeypatch) -> tuple[int, int]:
+        """A job seen running after the hub settled the printer's last idle report."""
+        ticks = count(100.0, 10.0)
+        monkeypatch.setattr(
+            printer_hub_module, "time", SimpleNamespace(monotonic=lambda: next(ticks))
+        )
+        self._notify_failures(db_session)
+        printer_id, job_id, _ = self._committed_run(
+            db_session, "idle-then-active", PrintJobState.STARTED
+        )
+        asyncio.run(
+            hub._handle_status(
+                printer_id,
+                {
+                    "print_stats": {"state": "standby", "filename": ""},
+                    "webhooks": {"state": "ready"},
+                },
+                provider=PrinterProvider.MOONRAKER,
+            )
+        )
+        job = db_session.get_one(PrintJob, job_id)
+        job.state = PrintJobState.PRINTING
+        db_session.add(job)
+        db_session.commit()
+        return printer_id, job_id
+
+    @pytest.mark.parametrize(
+        "frame",
+        [
+            pytest.param({"material_slots": [_ACTIVE_SPOOL]}, id="active-spool"),
+            pytest.param({"extruder": {"temperature": 210.0}}, id="temperature"),
+            pytest.param({"print_stats": {"run_id": "0000A1"}}, id="history-run"),
+            pytest.param({"webhooks": {"state": "ready"}}, id="klippy-ready"),
+        ],
+    )
+    def test_a_frame_without_a_job_state_preserves_the_active_job(
+        self, hub, db_session, idle_then_active, frame
+    ):
+        printer_id, _ = idle_then_active
+        before = self._record(db_session)
+
+        asyncio.run(
+            hub._handle_status(printer_id, frame, provider=PrinterProvider.MOONRAKER)
+        )
+
+        assert self._record(db_session) == before
+
+    def test_an_active_spool_change_is_recorded_during_the_job(
+        self, hub, db_session, idle_then_active
+    ):
+        printer_id, _ = idle_then_active
+
+        asyncio.run(
+            hub._handle_status(
+                printer_id,
+                {"material_slots": [_ACTIVE_SPOOL]},
+                provider=PrinterProvider.MOONRAKER,
+            )
+        )
+
+        slot = db_session.exec(select(PrinterMaterialSlot)).one()
+        assert (slot.printer_id, slot.spool_id) == (printer_id, 7)
+
+    def test_a_new_idle_report_ends_the_job_a_spool_change_preserved(
+        self, hub, db_session, idle_then_active
+    ):
+        printer_id, job_id = idle_then_active
+
+        async def report():
+            for frame in (
+                {"material_slots": [_ACTIVE_SPOOL]},
+                {"print_stats": {"state": "standby"}},
+            ):
+                await hub._handle_status(
+                    printer_id, frame, provider=PrinterProvider.MOONRAKER
+                )
+
+        asyncio.run(report())
+
+        db_session.expire_all()
+        job = db_session.get_one(PrintJob, job_id)
+        assert (job.state, job.error) == (
+            PrintJobState.FAILED,
+            "provider_job_disappeared",
+        )
+        assert len(db_session.exec(select(NotificationDelivery)).all()) == 1
+
+    def test_a_ready_controller_ends_the_job_when_no_print_state_is_reported(
+        self, hub, db_session
+    ):
+        printer_id, job_id, _ = self._committed_run(db_session, "controller-only")
+
+        asyncio.run(hub._handle_status(printer_id, {"webhooks": {"state": "ready"}}))
+
+        db_session.expire_all()
+        assert db_session.get_one(PrintJob, job_id).state is PrintJobState.FAILED
+
+    def test_an_idle_report_inside_the_write_interval_is_settled_by_a_later_frame(
+        self, hub, db_session, monkeypatch
+    ):
+        clock = SimpleNamespace(now=100.0)
+        monkeypatch.setattr(
+            printer_hub_module, "time", SimpleNamespace(monotonic=lambda: clock.now)
+        )
+        idle = {"print_stats": {"state": "standby"}}
+        printer = build_printer(db_session, name="throttled-idle")
+        asyncio.run(hub._handle_status(printer.id, idle))
+        job = build_print_job(
+            db_session,
+            a_gcode_artifact(db_session, "throttled-idle"),
+            printer=printer,
+            state=PrintJobState.PRINTING,
+        )
+        clock.now = 101.0
+        asyncio.run(hub._handle_status(printer.id, idle))
+        db_session.expire_all()
+        assert job.state is PrintJobState.PRINTING
+
+        clock.now = 110.0
+        asyncio.run(hub._handle_status(printer.id, {"extruder": {"temperature": 25.0}}))
+
+        db_session.expire_all()
+        assert job.state is PrintJobState.FAILED
+
+    def test_an_idle_report_that_could_not_be_saved_is_settled_by_the_next_frame(
+        self, db_session
+    ):
+        printer_id, job_id, _ = self._committed_run(db_session, "unsaved-idle")
+        factory = _RejectsFirstCommit()
+        factory.rejected = True
+        hub = PrinterHub(InProcessBus(), session_factory=factory)
+        asyncio.run(hub._mark_status(printer_id, PrinterStatus.READY, error=None))
+        factory.rejected = False
+        asyncio.run(
+            hub._handle_status(printer_id, {"print_stats": {"state": "standby"}})
+        )
+        db_session.expire_all()
+        assert factory.rejected
+        assert db_session.get_one(PrintJob, job_id).state is PrintJobState.PAUSED
+
+        asyncio.run(hub._handle_status(printer_id, {"extruder": {"temperature": 25.0}}))
+
+        db_session.expire_all()
+        assert db_session.get_one(PrintJob, job_id).state is PrintJobState.FAILED
 
     def test_connection_loss_preserves_the_active_job(self, hub, db_session):
         printer_id, _, _ = self._committed_run(db_session, "outage")
