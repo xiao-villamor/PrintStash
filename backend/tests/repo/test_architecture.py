@@ -625,6 +625,10 @@ class TestOutsidePrivateUses:
 class TestCommittedBoundaries:
     OWNER = ("app/core/config.py", "_overlay = _frozen = {}\n")
     USE = "from app.core.config import _overlay\n"
+    MUTUAL_PAIR = (
+        ("app/modules/alpha/reader.py", "import app.modules.beta.storage"),
+        ("app/modules/beta/tasks.py", "import app.modules.alpha.client"),
+    )
 
     @pytest.fixture
     def compare(self, tmp_path):
@@ -670,14 +674,15 @@ class TestCommittedBoundaries:
         assert "app/modules/alpha/reader.py" in error
         assert "app/modules/beta/tasks.py" in error
 
-    def test_allows_existing_and_removed_pairs(self, compare):
-        before = [
-            ("app/modules/alpha/reader.py", "import app.modules.beta.storage"),
-            ("app/modules/beta/tasks.py", "import app.modules.alpha.client"),
+    def test_allows_another_import_within_an_existing_pair(self, compare):
+        after = [
+            *self.MUTUAL_PAIR,
+            ("app/modules/alpha/extra.py", "import app.modules.beta"),
         ]
-        after = [*before, ("app/modules/alpha/extra.py", "import app.modules.beta")]
-        assert compare(before, after, mutual=True) == []
-        assert compare(before, before[:1], mutual=True) == []
+        assert compare(self.MUTUAL_PAIR, after, mutual=True) == []
+
+    def test_allows_removing_a_mutual_pair(self, compare):
+        assert compare(self.MUTUAL_PAIR, self.MUTUAL_PAIR[:1], mutual=True) == []
 
     def test_reports_each_added_use(self, compare):
         before = [("app/modules/media/one.py", self.USE)]
