@@ -24,6 +24,8 @@ from _pytest.mark.expression import Expression
 
 from tests.paths import REPO_ROOT
 
+LAYER_CACHE = "ghcr.io/${{ github.repository_owner }}/printstash-cache"
+
 
 def _workflow(name: str) -> dict:
     return yaml.safe_load((REPO_ROOT / ".github/workflows" / name).read_text())
@@ -666,7 +668,8 @@ class TestQuickGate:
         dockerfile = (REPO_ROOT / "backend/Dockerfile").read_text()
 
         toolchains = re.findall(r"^FROM rust:([\d.]+)-", dockerfile, re.MULTILINE)
-        assert toolchains == [job["env"]["RUSTUP_TOOLCHAIN"]] * 2
+        assert toolchains == [job["env"]["RUSTUP_TOOLCHAIN"]]
+        assert "\nFROM rust-builder AS native-builder\n" in dockerfile
         assert "--features python --lib" in dockerfile
         for command in (
             "cargo fmt --check",
@@ -2064,7 +2067,82 @@ class TestImageGraph:
         )
         assert bake["with"]["targets"] == "publish"
         assert bake["env"]["DIGEST_ONLY"] == "true"
-        assert bake["env"]["CACHE_ARCH"] == "${{ matrix.arch }}"
+
+    @pytest.mark.parametrize(
+        ("workflow", "job", "access"),
+        [
+            ("container-publish.yml", "build", "write"),
+            ("deep-ci.yml", "mesh-resources", "read"),
+            ("deep-ci.yml", "analytics-runtime-images", "read"),
+        ],
+        ids=lambda value: value,
+    )
+    def test_reads_the_compiled_layers(
+        self, workflow: str, job: str, access: str
+    ) -> None:
+        document = _workflow(workflow)
+        definition = document["jobs"][job]
+        bake = next(
+            step
+            for step in definition["steps"]
+            if step.get("uses", "").startswith("docker/bake-action@")
+        )
+        granted = definition.get("permissions", document["permissions"])
+
+        assert bake["env"]["CACHE"] == LAYER_CACHE
+        assert "CACHE_PUSH" not in bake["env"]
+        assert granted["packages"] == access
+
+    def test_saves_the_compiled_layers_from_main_only(self) -> None:
+        document = _workflow("image-layers.yml")
+        job = document["jobs"]["save"]
+
+        assert document[True]["push"]["branches"] == ["main"]
+        assert job["if"] == "github.ref == 'refs/heads/main'"
+        assert job["permissions"] == {"contents": "read", "packages": "write"}
+        (save,) = [step for step in job["steps"] if "CACHE_PUSH" in step.get("env", {})]
+        assert save["env"] == {"CACHE": LAYER_CACHE, "CACHE_PUSH": "true"}
+        assert save["run"] == "docker buildx bake -f docker-bake.hcl layers"
+
+    def test_saves_them_for_every_published_architecture(self) -> None:
+        saved = _workflow("image-layers.yml")["jobs"]["save"]["strategy"]["matrix"]
+        published = _workflow("container-publish.yml")["jobs"]["build"]["strategy"]
+
+        assert {(row["arch"], row["runner"]) for row in saved["include"]} == {
+            (row["arch"], row["runner"]) for row in published["matrix"]["include"]
+        }
+
+    def test_saves_them_again_when_an_input_changes(self) -> None:
+        paths = _workflow("image-layers.yml")[True]["push"]["paths"]
+        below_the_application = (
+            (REPO_ROOT / "backend/Dockerfile").read_text().split(" AS runtime\n")[0]
+        )
+
+        copied = {
+            f"backend/{source}"
+            for sources in re.findall(
+                r"^COPY (?!--from)(?:--\S+ )*(.+) \S+$", below_the_application, re.M
+            )
+            for source in sources.split()
+        }
+        assert "backend/uv.lock" in copied
+        for source in copied | {
+            "docker-bake.hcl",
+            "backend/Dockerfile",
+            "backend/unified/Dockerfile",
+        }:
+            assert any(
+                source == path or f"{source}/".startswith(path.removesuffix("**"))
+                for path in paths
+            ), f"a change to {source} would leave the saved layers behind"
+
+    def test_leaves_the_package_cache_of_main_to_pull_requests(self) -> None:
+        for name, job in _workflow("ci.yml")["jobs"].items():
+            for step in job.get("steps", []):
+                if step.get("uses", "").startswith("astral-sh/setup-uv@"):
+                    assert step["with"]["save-cache"] == (
+                        "${{ github.ref == 'refs/heads/main' }}"
+                    ), f"{name} fills the 10 GB cache with one copy per pull request"
 
     def test_promotes_only_smoked_digests(self) -> None:
         workflow = _workflow("container-publish.yml")

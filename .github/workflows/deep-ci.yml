@@ -23,8 +23,11 @@ jobs:
   mesh-resources:
     name: Mesh resources (${{ matrix.arch }}, 1 + 4 GiB)
     runs-on: ${{ matrix.runner }}
-    # A cold amd64 build compiles DuckDB from source (backend/Dockerfile
-    # duckdb-baseline, ~45 min on 4 cores); the layer cache skips it after.
+    permissions:
+      contents: read
+      packages: read
+    # Without the layer cache, amd64 compiles DuckDB (backend/Dockerfile
+    # duckdb-baseline, about 23 min on 4 cores).
     timeout-minutes: 120
     strategy:
       fail-fast: false
@@ -48,11 +51,16 @@ jobs:
         working-directory: backend
         run: uv sync --extra dev --extra full --frozen
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
       - name: Build the production backend image
         id: image
         uses: docker/bake-action@59cb1203cd42bcefd40a1b6d73b589e48c86040e # v7.5.0
         env:
-          CACHE_ARCH: ${{ matrix.arch }}
+          CACHE: ghcr.io/${{ github.repository_owner }}/printstash-cache
         with:
           source: .
           files: docker-bake.hcl
@@ -460,8 +468,11 @@ jobs:
   analytics-runtime-images:
     name: Analytics image (${{ matrix.arch }}, ${{ matrix.variant }})
     runs-on: ${{ matrix.runner }}
-    # A cold amd64 build compiles DuckDB from source (backend/Dockerfile
-    # duckdb-baseline, ~45 min on 4 cores); the layer cache skips it after.
+    permissions:
+      contents: read
+      packages: read
+    # Without the layer cache, amd64 compiles DuckDB (backend/Dockerfile
+    # duckdb-baseline, about 23 min on 4 cores).
     timeout-minutes: 120
     strategy:
       fail-fast: false
@@ -485,10 +496,15 @@ jobs:
         working-directory: backend
         run: uv sync --extra dev --frozen
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
       - name: Build the native runtime image
         uses: docker/bake-action@59cb1203cd42bcefd40a1b6d73b589e48c86040e # v7.5.0
         env:
-          CACHE_ARCH: ${{ matrix.arch }}
+          CACHE: ghcr.io/${{ github.repository_owner }}/printstash-cache
         with:
           source: .
           files: docker-bake.hcl

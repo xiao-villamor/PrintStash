@@ -35,8 +35,8 @@ jobs:
   build:
     name: Build and smoke (${{ matrix.arch }})
     runs-on: ${{ matrix.runner }}
-    # A cold amd64 build compiles DuckDB from source (backend/Dockerfile
-    # duckdb-baseline, ~45 min on 4 cores); the layer cache skips it after.
+    # Without the layer cache, amd64 compiles DuckDB (backend/Dockerfile
+    # duckdb-baseline, about 23 min on 4 cores).
     timeout-minutes: 120
     strategy:
       fail-fast: false
@@ -68,7 +68,7 @@ jobs:
         uses: docker/bake-action@59cb1203cd42bcefd40a1b6d73b589e48c86040e # v7.5.0
         env:
           DIGEST_ONLY: "true"
-          CACHE_ARCH: ${{ matrix.arch }}
+          CACHE: ghcr.io/${{ github.repository_owner }}/printstash-cache
           SOURCE: ${{ github.server_url }}/${{ github.repository }}
           REVISION: ${{ github.sha }}
           VERSION: ${{ inputs.nightly && 'nightly' || github.ref_name }}

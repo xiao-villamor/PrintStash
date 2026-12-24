@@ -306,6 +306,10 @@ docker buildx bake publish           # everything a release holds
 docker buildx bake --list=targets
 ```
 
+A first build downloads the compiled parts from `CACHE`, which `main` refreshes
+when one of them changes. Later builds reuse your machine's own layers. Set
+`CACHE=` to build without the download.
+
 To add an image:
 
 1. Add a `target` that inherits `_image` and names itself with `tags(...)`.

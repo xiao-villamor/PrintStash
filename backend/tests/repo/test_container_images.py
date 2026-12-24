@@ -9,6 +9,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import re
 import subprocess
 from pathlib import Path
 from types import ModuleType
@@ -23,7 +24,8 @@ VARIABLES = (
     "REGISTRY",
     "TAG",
     "DIGEST_ONLY",
-    "CACHE_ARCH",
+    "CACHE",
+    "CACHE_PUSH",
     "SOURCE",
     "REVISION",
     "VERSION",
@@ -50,7 +52,14 @@ def _plan(target: str = "publish", **variables: str) -> dict[str, Any]:
 
 
 def _tags(plan: dict[str, Any]) -> dict[str, list[str]]:
-    return {name: target["tags"] for name, target in plan["target"].items()}
+    return {name: target["tags"] for name, target in _published(plan).items()}
+
+
+def _published(plan: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """The targets with a name to publish, without the steps they share."""
+    return {
+        name: target for name, target in plan["target"].items() if target.get("tags")
+    }
 
 
 class TestBakeFile:
@@ -59,7 +68,7 @@ class TestBakeFile:
 
         assert plan["target"]["unified"]["output"] == [{"type": "docker"}]
         assert plan["target"]["unified"]["contexts"] == {
-            "api-image": "target:api",
+            "api-image": "target:_api-on-system",
             "frontend-image": "target:frontend",
         }
 
@@ -82,7 +91,7 @@ class TestBakeFile:
         assert _tags(plan) == {
             target: [f"ghcr.io/example/{image}"] for target, image in PUBLISHED.items()
         }
-        for target in plan["target"].values():
+        for target in _published(plan).values():
             assert target["output"] == [
                 {
                     "type": "image",
@@ -103,7 +112,7 @@ class TestBakeFile:
     def test_labels_an_image_with_its_commit(self) -> None:
         plan = _plan(REVISION="abc", VERSION="1.2.3", SOURCE="https://example.test/r")
 
-        for target in plan["target"].values():
+        for target in _published(plan).values():
             labels = target["labels"]
             assert labels["org.opencontainers.image.revision"] == "abc"
             assert labels["org.opencontainers.image.version"] == "1.2.3"
@@ -111,30 +120,91 @@ class TestBakeFile:
             assert labels["org.opencontainers.image.licenses"] == "Elastic-2.0"
 
     def test_leaves_unknown_facts_out_of_the_labels(self) -> None:
-        for target in _plan()["target"].values():
+        for target in _published(_plan()).values():
             assert "org.opencontainers.image.revision" not in target["labels"]
             assert "org.opencontainers.image.version" not in target["labels"]
 
-    def test_uses_no_remote_cache_by_default(self) -> None:
-        for target in _plan()["target"].values():
-            assert not target.get("cache-from")
-            assert not target.get("cache-to")
+    def test_reads_the_layers_below_the_application(self) -> None:
+        for target in _plan(CACHE="ghcr.io/Example/cache")["target"].values():
+            assert {
+                cache["ref"].rpartition("-")[0] for cache in target["cache-from"]
+            } == {"ghcr.io/example/cache:compiled", "ghcr.io/example/cache:system"}
 
-    def test_keeps_the_layer_cache_of_each_architecture_apart(self) -> None:
-        targets = _plan(CACHE_ARCH="arm64")["target"]
+    def test_never_writes_them_from_an_application_build(self) -> None:
+        targets = _plan(CACHE_PUSH="true")["target"]
+
+        assert not any(targets[name].get("cache-to") for name in PUBLISHED)
+
+    def test_saves_every_layer_that_builds_read(self) -> None:
+        targets = _plan("layers", CACHE_PUSH="true")["target"]
 
         written = {
-            cache["scope"]
+            cache["ref"]: cache["mode"]
             for target in targets.values()
             for cache in target.get("cache-to", [])
         }
-        assert written == {
-            "printstash-api-arm64",
-            "printstash-api-lite-arm64",
-            "printstash-unified-arm64",
+        read = {cache["ref"] for cache in targets["_compiled"]["cache-from"]}
+        assert written == dict.fromkeys(read, "max")
+
+    def test_saves_nothing_unless_asked(self) -> None:
+        for target in _plan("layers")["target"].values():
+            assert not target.get("cache-to")
+
+    def test_saves_everything_compiled_from_source(self) -> None:
+        dockerfile = (REPO_ROOT / "backend/Dockerfile").read_text()
+        assert _plan("layers")["target"]["_compiled"]["target"] == "compiled"
+
+        (compiled,) = re.findall(
+            r"^FROM scratch AS compiled\n(.*?)\n\n", dockerfile, re.M | re.S
+        )
+        saved = set(re.findall(r"--from=(\S+)", compiled))
+        assert saved == {
+            stage
+            for builder, stage in re.findall(r"^FROM (\S+) AS (\S+)$", dockerfile, re.M)
+            if builder in {"python-builder", "rust-builder"}
+        } - {"duckdb-requirement"}
+
+    def test_builds_without_a_remote_cache(self) -> None:
+        for target in _plan(CACHE="", CACHE_PUSH="true")["target"].values():
+            assert not target.get("cache-from")
+            assert not target.get("cache-to")
+
+    def test_keeps_system_packages_below_the_application(self) -> None:
+        targets = _plan()["target"]
+
+        assert targets["_system"]["target"] == "system"
+        assert targets["_system"]["contexts"] == {
+            "dependencies-image": "target:_dependencies"
         }
-        for target in targets.values():
-            assert {cache["scope"] for cache in target["cache-from"]} == written
+        assert targets["_api-on-system"]["contexts"] == {
+            "dependencies-full": "target:_system"
+        }
+
+    @pytest.mark.parametrize("builder", ["python-builder", "rust-builder"])
+    def test_compiles_on_an_exact_base(self, builder: str) -> None:
+        dockerfile = (REPO_ROOT / "backend/Dockerfile").read_text()
+
+        (image,) = re.findall(rf"^FROM (\S+) AS {builder}$", dockerfile, re.M)
+        assert re.search(r"@sha256:[0-9a-f]{64}$", image), (
+            "a rebuilt base tag would compile DuckDB and OpenDAL again"
+        )
+
+    @pytest.mark.parametrize(
+        ("stage", "builder"),
+        [
+            ("opendal-builder", "rust-builder"),
+            ("native-builder", "rust-builder"),
+            ("sqlite-builder", "python-builder"),
+            ("bgcode-builder", "python-builder"),
+            ("duckdb-requirement", "python-builder"),
+            ("duckdb-baseline", "python-builder"),
+        ],
+        ids=lambda value: value,
+    )
+    def test_compiles_every_native_part_there(self, stage: str, builder: str) -> None:
+        dockerfile = (REPO_ROOT / "backend/Dockerfile").read_text()
+
+        assert f"\nFROM {builder} AS {stage}\n" in dockerfile
 
 
 @pytest.fixture

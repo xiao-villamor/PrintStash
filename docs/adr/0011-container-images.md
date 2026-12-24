@@ -16,6 +16,17 @@ Bake adds its provenance to the build metadata by default. That exceeds Linux's 
 
 The web image used to type-check the whole frontend. It has no test files, so every script that imported one broke the image after CI had passed. The image now only bundles the application. CI type-checks the same commit and builds this image on each pull request that changes the frontend.
 
+## Compile once
+
+Almost all of a build without a cache goes to DuckDB, OpenDAL, SQLite and the Rust kernels, which change a few times a year. These rules keep an ordinary build from compiling them:
+
+- **They are built when they change, not when we release.** [Image layers](../../.github/workflows/image-layers.yml) runs on `main` when one of their inputs changes. It saves the layers to the `printstash-cache` package, two tags per architecture. Releases, nightlies, Deep CI and developers' machines only read them, so no application build can replace or evict them.
+- **They are not in the GitHub Actions cache.** That one holds 10 GB for the whole repository and drops the least used entries. Release v0.17.1 found none of these layers there. Python packages stay in it, and only `main` saves them: a copy per pull request had filled most of it.
+- **The compilers have an exact base.** `python-builder` and `rust-builder` name a digest. A tag moves with each Debian rebuild, and each move compiled DuckDB again. The images people run keep the moving tag, so they still receive Debian's fixes. Change the digests together with the Python or Rust version.
+- **System programs sit below the application.** The single container used to install Nginx and FFmpeg after copying PrintStash, so each commit installed them again. `_system` adds them to the Python packages, and `_api-on-system` runs the API's own final steps on top.
+
+We did not publish DuckDB as an image of its own. Every build would then need a tag that exists before the version it names, and a fork or an offline checkout could not build at all. With a cache, a missing or private package only prints a warning, and the build compiles what it needs.
+
 ## Use the same images everywhere
 
 Kubernetes runs ordinary OCI images. The API and web images already hold one service each, so a cluster needs no separate build. The single-container image stays the default for Compose and container dashboards.

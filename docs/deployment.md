@@ -77,6 +77,12 @@ images are built only for a release, a manual publication or Deep CI.
 The publication workflow builds every image once per native architecture,
 smokes each digest, then promotes only the tested digests to shared tags.
 
+The **Image layers** workflow compiles DuckDB, OpenDAL, SQLite and the Rust
+kernels on `main` when one of them changes, and saves them to the
+`printstash-cache` package. The publication workflows download them. Make that
+package public too if other machines should read it without signing in. For a
+local build of a fork, set `CACHE` to the fork's own package.
+
 On a fork, enable Actions before running the manual workflow. After the first
 publish, open the `printstash` package's settings and change visibility to
 **Public** if anonymous downloads are wanted. GHCR initially creates packages

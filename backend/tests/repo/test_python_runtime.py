@@ -151,7 +151,9 @@ class TestPythonRuntime:
         python_images = re.findall(r"^FROM (python:[^\s]+)", source, flags=re.MULTILINE)
 
         assert python_images
-        assert set(python_images) == {f"python:{CURRENT_PYTHON}-slim-trixie"}
+        assert {image.partition("@")[0] for image in python_images} == {
+            f"python:{CURRENT_PYTHON}-slim-trixie"
+        }
         # The all-in-one image runs on the API image's Python, never its own.
         unified = (REPO_ROOT / "backend/unified/Dockerfile").read_text()
         assert re.findall(r"^FROM (\S+)", unified, flags=re.MULTILINE)[-1] == (
