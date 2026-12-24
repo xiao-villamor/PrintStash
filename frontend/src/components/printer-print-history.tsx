@@ -1,3 +1,4 @@
+import { ChartBar } from "@/components/ui/chart";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { X } from "lucide-react";
@@ -366,7 +367,7 @@ function FailureCauses({ printerId, range }: { printerId: number; range: StatsRa
                   </span>
                 </div>
                 <div className="h-1.5 rounded-full bg-muted">
-                  <div
+                  <ChartBar
                     className="h-1.5 rounded-full bg-destructive"
                     style={{ width: `${(count / largest) * 100}%` }}
                   />
@@ -488,7 +489,7 @@ function RevisionsPanel({
                     <div className="flex items-center gap-2.5">
                       <div className="h-1.5 flex-1 rounded-full bg-muted">
                         {rate !== null && (
-                          <div
+                          <ChartBar
                             className="h-1.5 rounded-full bg-chart-1"
                             style={{ width: `${rate * 100}%` }}
                           />

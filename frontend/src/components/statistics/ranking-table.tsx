@@ -2,6 +2,7 @@ import { useState, type ReactNode } from "react";
 
 import { Reading } from "@/components/statistics/figure";
 import { RankBand } from "@/components/statistics/ranking-list";
+import { useRankGlide } from "@/components/statistics/use-rank-motion";
 import { namedFirst } from "@/lib/statistics-readings";
 import { SortableHeader } from "@/components/statistics/sortable-header";
 import { StatsPanel } from "@/components/statistics/stats-panel";
@@ -57,6 +58,7 @@ export function RankingTable({
   rows: RankingRow[];
 }) {
   const [sort, setSort] = useState<SortState<SortKey>>({ key: "measure", direction: "desc" });
+  const body = useRankGlide<HTMLTableSectionElement>();
   const counted = rows.filter((row) => row.measure > 0);
   const ranked = sortRows(
     counted,
@@ -125,9 +127,9 @@ export function RankingTable({
                 )}
               </tr>
             </thead>
-            <tbody>
+            <tbody ref={body}>
               {shown.map((row, index) => (
-                <tr key={row.key} className="hover:bg-muted/50">
+                <tr key={row.key} data-rank={row.key} className="hover:bg-muted/50">
                   <td
                     className={cn(
                       "py-1 pl-4 pr-1 font-mono text-xs tabular-nums",

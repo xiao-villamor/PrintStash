@@ -213,11 +213,15 @@ Change the shared owners for Statistics, cost reports and printer telemetry.
   strokes, cursors, references, `activeDot`, column caps, widths and gaps.
   Use round ticks from zero, a fitted gutter and a unit on the top tick.
   Keep baseline corners square. Label peak and latest columns only.
-- `src/components/ui/chart.tsx` owns `ChartFill` for one series, `ChartHatch`
-  for a running bucket, `SeriesKey`, `ChartLegend`, `ChartTooltipCard` and
+- `src/components/ui/chart.tsx` owns `ChartFill` for one series,
+  `ChartColumnFill` for columns, `ChartHatch` for a running bucket, `ChartBar`, `SeriesKey`, `ChartLegend`, `ChartTooltipCard` and
   `ChartTooltipRow`. Keep overlapping series as lines. Give each a named key,
   latest reading and tooltip row. Identify totals so far. A missing period
   breaks the line. Never bridge it or substitute zero.
+- `src/components/statistics/plot.tsx` owns the axes, cursor, keyboard reading
+  and range motion of `TrendChart`, `BarsChart` and `OutcomesChart`. Give it
+  every bucket of the range, recorded or not. Keep a chart mounted across
+  ranges with `Held`, keyed by what it is about.
 - Use the theme’s chart palette and neutral slot. Check 3:1 against the card
   and distinguish series under color-vision loss in both themes. Make values
   available beyond hover. Use `RevealMore` for long dashboards.
@@ -320,6 +324,9 @@ selection counts and dialog-only URL changes never replay an entrance.
   library timing in the hook. Never layer an entrance class on the same
   content. Use `useEntranceWindow` for virtualized entrances. Preserve decoded
   previews and placeholder geometry. Never replay a reveal on scroll or reflow.
+- Use `useChartEntrance` when a chart first appears: a line follows its days,
+  a column rises from the baseline, a bar grows from its start edge and a ring
+  closes. It plays once. A new range moves the marks instead of replaying it.
 - Keep the nonmodal Library inspector docked on the right. Let
   `useInspectorMotion` own its entire trip. Swap Models in place, make closed
   content inert immediately and return focus to the opener.

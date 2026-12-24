@@ -429,6 +429,7 @@ function TelemetryGraphs({
                 .reverse()
                 .flatMap(({ key, labelKey, stroke }) => [
                   <Area
+                    className="chart-draw"
                     key={`${key}-band`}
                     type="linear"
                     dataKey={`${key}Band`}
@@ -440,6 +441,7 @@ function TelemetryGraphs({
                     connectNulls={false}
                   />,
                   <Line
+                    className="chart-draw"
                     key={key}
                     type="linear"
                     dataKey={key}
@@ -454,6 +456,7 @@ function TelemetryGraphs({
                 ])
             ) : (
               <Area
+                className="chart-draw"
                 type="linear"
                 dataKey="fan"
                 name={uiText("Fan")}
@@ -469,6 +472,7 @@ function TelemetryGraphs({
             {temperature && (
               <>
                 <Line
+                  className="chart-draw"
                   type="stepAfter"
                   dataKey="nozzleTarget"
                   name={uiText("Hotend target")}
@@ -482,6 +486,7 @@ function TelemetryGraphs({
                   connectNulls={false}
                 />
                 <Line
+                  className="chart-draw"
                   type="stepAfter"
                   dataKey="bedTarget"
                   name={uiText("Bed target")}

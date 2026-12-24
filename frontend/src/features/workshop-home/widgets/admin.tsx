@@ -2,6 +2,7 @@
  * Administrator widgets that read workshop-wide facts: where the vault's
  * bytes go and how much room the disk has left, and which spools run low.
  */
+import { useChartEntrance } from "@/lib/use-chart-entrance";
 import { Disc3 } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { cn } from "@/lib/utils";
@@ -126,6 +127,7 @@ function StorageFigures({ inventory }: { inventory: StorageInventory }) {
  */
 function DiskMeter({ total, free, stored }: { total: number; free: number; stored: number }) {
   const { t } = useI18n();
+  const fill = useChartEntrance("chart-grow");
   const used = Math.min(total, Math.max(0, total - free));
   const ours = Math.min(stored, used);
   const share = (value: number) => `${(value / total) * 100}%`;
@@ -151,10 +153,15 @@ function DiskMeter({ total, free, stored }: { total: number; free: number; store
           used: formatBytes(used),
           total: formatBytes(total),
         })}
-        className="flex h-2.5 gap-px overflow-hidden rounded-full bg-muted"
+        className="h-2.5 overflow-hidden rounded-full bg-muted"
       >
-        <div className="h-full min-w-1 bg-primary" style={{ width: share(ours) }} />
-        <div className="h-full bg-muted-foreground/50" style={{ width: share(used - ours) }} />
+        <div
+          className={cn("flex h-full origin-left gap-px rtl:origin-right", fill.className)}
+          onAnimationEnd={fill.onAnimationEnd}
+        >
+          <div className="h-full min-w-1 bg-primary" style={{ width: share(ours) }} />
+          <div className="h-full bg-muted-foreground/50" style={{ width: share(used - ours) }} />
+        </div>
       </div>
       <ul className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
         {parts.map((part) => (

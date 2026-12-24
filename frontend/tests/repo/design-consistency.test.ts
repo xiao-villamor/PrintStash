@@ -237,6 +237,10 @@ describe("design consistency", () => {
       ).toEqual([]);
     });
 
+    it("fades a chart colour by opacity, since its token takes no alpha step", () => {
+      expect(hits(/-chart-(?:\d|neutral)[\w-]*\/\d/, () => false)).toEqual([]);
+    });
+
     it("reads Tierra primitives only in the stylesheet that defines the roles", () => {
       expect(hits(/--tierra-/, (file) => file.endsWith("globals.css"))).toEqual([]);
     });

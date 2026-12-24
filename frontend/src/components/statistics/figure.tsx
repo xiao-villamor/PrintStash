@@ -146,7 +146,7 @@ export function Figure({
             values={series}
             max={seriesMax ?? Math.max(...values)}
             label={uiText("stats.periodShape")}
-            className={cn("mt-auto", size === "lg" ? "h-12" : "h-8")}
+            className={cn("mt-auto", size === "lg" ? "h-14" : "h-12")}
           />
         )
       )}
