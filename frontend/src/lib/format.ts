@@ -2,6 +2,10 @@ import * as display from "@printstash/domain/format";
 import { currentLocale } from "./locale";
 
 /** SQLite can omit the UTC offset when serializing API timestamps. */
+export function parseApiInstant(value: string | null | undefined): Date | null {
+  return instantParts(value)?.date ?? null;
+}
+
 function instantParts(value: string | null | undefined) {
   if (!value) return null;
   const iso = value.replace(" ", "T");
@@ -12,10 +16,6 @@ function instantParts(value: string | null | undefined) {
   const date = new Date(`${time}.${milliseconds}${offset}`);
   if (!Number.isFinite(date.getTime())) return null;
   return { date, submillis: fraction.slice(3, 6).padEnd(3, "0") };
-}
-
-export function parseApiInstant(value: string | null | undefined): Date | null {
-  return instantParts(value)?.date ?? null;
 }
 
 export function isEarlierApiInstant(candidate: string, reference: string): boolean {
