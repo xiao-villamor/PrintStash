@@ -59,7 +59,7 @@ export function McpConnectionCard({ userId }: { userId: number }) {
       id="mcp"
       title={uiText("AI assistants")}
       description={uiText(
-        "Let an assistant search and work with your library over MCP, with your own access and nothing more.",
+        "Let an assistant search and work with your library over MCP, with the access you have.",
       )}
     >
       {connection.isPending ? (

@@ -8913,7 +8913,6 @@
   "oauth.originTitle": "Diese Anfrage wurde blockiert",
   "oauth.origin": "Sie wurde von einer anderen Adresse gesendet. Öffne PrintStash unter {address} und starte in deinem Assistenten erneut.",
   "AI assistants": "KI-Assistenten",
-  "Let an assistant search and work with your library over MCP, with your own access and nothing more.": "Lass einen Assistenten per MCP in deiner Bibliothek suchen und arbeiten, mit deinen eigenen Rechten und nicht mehr.",
   "Server address": "Serveradresse",
   "Paste it in any assistant that supports MCP.": "Füge sie in einen beliebigen Assistenten ein, der MCP unterstützt.",
   "Opens Claude with the address filled in.": "Öffnet Claude mit bereits eingetragener Adresse.",
@@ -9133,7 +9132,7 @@
   "settings.browserConnected": "{name} ist verbunden.",
   "settings.disconnectBrowser": "{name} trennen?",
   "backup.last": "Letztes Backup: {date}",
-  "backup.lastDetail": "{size}, {files}, gespeichert in {places}.",
+  "backup.lastDetail": "{size}, {files}. Gespeichert in: {places}",
   "backup.localTime": "Deine Zeit, {place}. {time} UTC auf dem Server.",
   "backup.dailyAt": "Täglich um {time}",
   "backup.keyNotice": "Backups enthalten ihn absichtlich nicht. Ohne {file} aus dem Datenordner kann ein wiederhergestelltes PrintStash seine gespeicherten Passwörter nicht lesen.",
@@ -9180,5 +9179,8 @@
   "access.keyReady": "{name} ist bereit",
   "access.keyUntil": "{access}, bis {date}",
   "access.keyForever": "{access}, bis du ihn widerrufst",
-  "access.revokeKey": "{name} widerrufen"
+  "access.revokeKey": "{name} widerrufen",
+  "In your library": "In deiner Bibliothek",
+  "{value1} source, {value2} G-code": "{value1} Quelldateien, {value2} G-Code",
+  "Let an assistant search and work with your library over MCP, with the access you have.": "Lass einen Assistenten per MCP in deiner Bibliothek suchen und arbeiten, mit deinen Zugriffsrechten."
 }

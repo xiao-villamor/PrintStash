@@ -1,3 +1,5 @@
+import { currentLocale } from "@/lib/locale";
+
 /**
  * The daily backup runs at a fixed UTC time, and a person sets it on their own clock.
  * Both directions use today's offset, so the shown time moves when the clocks change
@@ -18,6 +20,14 @@ export function utcToLocalTime(time: string, offset = new Date().getTimezoneOffs
 
 export function localToUtcTime(time: string, offset = new Date().getTimezoneOffset()): string {
   return shift(time, offset);
+}
+
+/** The same UTC time as people here write it, such as `6:00 PM`. */
+export function formatUtcTime(time: string, now = new Date()): string {
+  const [hours = 0, minutes = 0] = time.split(":").map(Number);
+  const at = new Date(now);
+  at.setUTCHours(hours, minutes, 0, 0);
+  return new Intl.DateTimeFormat(currentLocale(), { timeStyle: "short" }).format(at);
 }
 
 /** The city this browser keeps time by, such as `Madrid` for `Europe/Madrid`. */

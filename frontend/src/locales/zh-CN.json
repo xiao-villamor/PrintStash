@@ -8817,7 +8817,6 @@
   "oauth.originTitle": "此请求已被阻止",
   "oauth.origin": "它来自其他地址。请在 {address} 打开 PrintStash，然后从你的助手重新开始。",
   "AI assistants": "AI 助手",
-  "Let an assistant search and work with your library over MCP, with your own access and nothing more.": "让助手通过 MCP 搜索和使用你的模型库，权限与你本人相同，不会更多。",
   "Server address": "服务器地址",
   "Paste it in any assistant that supports MCP.": "将其粘贴到任何支持 MCP 的助手中。",
   "Opens Claude with the address filled in.": "打开 Claude 并自动填入地址。",
@@ -9037,7 +9036,7 @@
   "settings.browserConnected": "{name} 已连接。",
   "settings.disconnectBrowser": "要断开 {name} 吗？",
   "backup.last": "上次备份：{date}",
-  "backup.lastDetail": "{size}，{files}，保存于 {places}。",
+  "backup.lastDetail": "{size}，{files}。保存于：{places}",
   "backup.localTime": "你的当地时间，{place}。服务器为 {time} UTC。",
   "backup.dailyAt": "每天 {time}",
   "backup.keyNotice": "备份会特意将其排除。如果没有数据文件夹中的 {file}，恢复后的 PrintStash 将无法读取已保存的密码。",
@@ -9076,5 +9075,8 @@
   "access.keyReady": "{name} 已就绪",
   "access.keyUntil": "{access}，有效期至 {date}",
   "access.keyForever": "{access}，直到你撤销",
-  "access.revokeKey": "撤销 {name}"
+  "access.revokeKey": "撤销 {name}",
+  "In your library": "在你的模型库中",
+  "{value1} source, {value2} G-code": "{value1} 个源文件，{value2} 个 G-code",
+  "Let an assistant search and work with your library over MCP, with the access you have.": "让助手通过 MCP 搜索和使用你的模型库，权限与你本人相同。"
 }

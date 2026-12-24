@@ -48,8 +48,11 @@ export function CopyField({
           }
         >
           <Copy className="size-3.5" aria-hidden />
-          <span role="status">{current?.copied ? uiText("Copied") : uiText("Copy")}</span>
+          {current?.copied ? uiText("Copied") : uiText("Copy")}
         </Button>
+        <span role="status" className="sr-only">
+          {current?.copied && uiText("Copied")}
+        </span>
       </div>
     </div>
   );

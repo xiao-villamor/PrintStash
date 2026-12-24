@@ -7,9 +7,15 @@ export function PreferenceInput({
   label,
   hint,
   children,
+  wide = false,
   className,
   ...props
-}: ComponentProps<typeof Input> & { label: string; hint?: string; children?: ReactNode }) {
+}: ComponentProps<typeof Input> & {
+  label: string;
+  hint?: string;
+  children?: ReactNode;
+  wide?: boolean;
+}) {
   const id = useId();
   const input = (
     <Input
@@ -20,7 +26,7 @@ export function PreferenceInput({
     />
   );
   return (
-    <div className="settings-preference-row">
+    <div className={cn("settings-preference-row", wide && "settings-preference-row--wide")}>
       <span>
         <label htmlFor={id}>{label}</label>
         {hint && (

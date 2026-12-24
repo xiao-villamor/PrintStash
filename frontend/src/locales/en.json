@@ -8913,7 +8913,6 @@
   "oauth.originTitle": "This request was blocked",
   "oauth.origin": "It was sent from another address. Open PrintStash at {address} and start again from your assistant.",
   "AI assistants": "AI assistants",
-  "Let an assistant search and work with your library over MCP, with your own access and nothing more.": "Let an assistant search and work with your library over MCP, with your own access and nothing more.",
   "Server address": "Server address",
   "Paste it in any assistant that supports MCP.": "Paste it in any assistant that supports MCP.",
   "Opens Claude with the address filled in.": "Opens Claude with the address filled in.",
@@ -9133,7 +9132,7 @@
   "settings.browserConnected": "{name} is connected.",
   "settings.disconnectBrowser": "Disconnect {name}?",
   "backup.last": "Last backup: {date}",
-  "backup.lastDetail": "{size}, {files}, saved in {places}.",
+  "backup.lastDetail": "{size}, {files}. Saved in: {places}",
   "backup.localTime": "Your time, {place}. {time} UTC on the server.",
   "backup.dailyAt": "Daily at {time}",
   "backup.keyNotice": "Backups leave it out on purpose. Without {file} from the data folder, a restored PrintStash cannot read its saved passwords.",
@@ -9180,5 +9179,8 @@
   "access.keyReady": "{name} is ready",
   "access.keyUntil": "{access}, until {date}",
   "access.keyForever": "{access}, until you revoke it",
-  "access.revokeKey": "Revoke {name}"
+  "access.revokeKey": "Revoke {name}",
+  "In your library": "In your library",
+  "{value1} source, {value2} G-code": "{value1} source, {value2} G-code",
+  "Let an assistant search and work with your library over MCP, with the access you have.": "Let an assistant search and work with your library over MCP, with the access you have."
 }

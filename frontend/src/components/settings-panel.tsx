@@ -49,6 +49,7 @@ import { SystemReadErrors } from "@/components/settings/system-read-errors";
 import { TrashSettings } from "@/components/settings/trash-settings";
 import { UsersSettings } from "@/components/settings/users-settings";
 import { useApiKeyIssuing } from "@/components/settings/use-api-key-issuing";
+import { useBackupArchives } from "@/components/settings/use-backup-archives";
 import { useBackupCatalog } from "@/components/settings/use-backup-catalog";
 import { useSystemStatus } from "@/components/settings/use-system-status";
 import { useVaultPreferences } from "@/components/settings/use-vault-preferences";
@@ -217,7 +218,10 @@ function SettingsSections() {
   const system = useSystemStatus(!trashPage);
   const apiKeys = useApiKeyIssuing(activeSection === "api" || activeSection === "imports");
   const preferences = useVaultPreferences(CONFIGURED.includes(activeSection));
-  const catalog = useBackupCatalog(activeSection === "backup" || activeSection === "overview");
+  const archives = useBackupArchives(
+    activeSection === "backup",
+    useBackupCatalog(activeSection === "backup" || activeSection === "overview"),
+  );
   const viewer = useViewerPreferences();
   const settingsNavGroups: SettingsNavGroup[] = SETTINGS_GROUPS.map((group) => ({
     id: group.labelKey,
@@ -356,7 +360,7 @@ function SettingsSections() {
               active={activeSection === "overview"}
               system={system}
               preferences={preferences}
-              catalog={catalog}
+              archives={archives}
               onOpenSection={changeSection}
             />
             {superuser && (
@@ -378,7 +382,7 @@ function SettingsSections() {
             <BackupSettings
               active={activeSection === "backup"}
               preferences={preferences}
-              catalog={catalog}
+              archives={archives}
               onAddStorage={() => changeSection("remote-storage")}
             />
             {activeSection === "remote-storage" && <RemoteStorageSettings />}

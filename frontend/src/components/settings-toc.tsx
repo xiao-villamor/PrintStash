@@ -10,7 +10,7 @@ interface TocItem {
 
 /**
  * "On this page" for a long Settings section: it lists the section's groups
- * (every `SettingsCard`), jumps to one, and marks the group in view. It reads the
+ * (every `SettingsCard` with a heading), jumps to one, and marks the group in view. It reads the
  * rendered groups, so a section never has to declare its own list.
  */
 export function SettingsToc({ scope, section }: { scope: string; section: string }) {
@@ -26,7 +26,9 @@ export function SettingsToc({ scope, section }: { scope: string; section: string
         root!.querySelectorAll<HTMLElement>('section.settings-card[role="group"]'),
       ).filter(
         (group) =>
-          !group.closest("[hidden]") && !group.parentElement?.closest("section.settings-card"),
+          !group.closest("[hidden]") &&
+          !group.parentElement?.closest("section.settings-card") &&
+          group.querySelector(":scope > .settings-card-head") !== null,
       );
       const next = groups.flatMap((group) => {
         const label = group.getAttribute("aria-label");

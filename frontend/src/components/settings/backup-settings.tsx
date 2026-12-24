@@ -7,8 +7,8 @@ import { BackupScheduleCard } from "@/components/settings/backup-schedule-card";
 import { BackupStatusCard } from "@/components/settings/backup-status-card";
 import { SettingsSaveBar } from "@/components/settings/settings-save-bar";
 import { UnownedBackups } from "@/components/settings/unowned-backups";
-import { useBackupArchives } from "@/components/settings/use-backup-archives";
-import type { BackupCatalog } from "@/components/settings/use-backup-catalog";
+import { SettingsBanner } from "@/components/settings/settings-banner";
+import type { BackupArchives } from "@/components/settings/use-backup-archives";
 import {
   useBackupDestinations,
   type BackupDestinations,
@@ -23,15 +23,11 @@ import "./backup-settings.css";
 function EncryptionKeyNotice() {
   const { t } = useI18n();
   return (
-    <div className="flex items-center gap-3 rounded-lg border border-border bg-card px-5 py-4">
-      <KeyRound className="size-4 shrink-0 text-muted-foreground" aria-hidden />
-      <div className="min-w-0">
-        <p className="text-sm font-medium">{uiText("Keep your encryption key somewhere else")}</p>
-        <p className="text-field text-muted-foreground">
-          {t("backup.keyNotice", { file: "db/.printstash-secrets-key" })}
-        </p>
-      </div>
-    </div>
+    <SettingsBanner
+      icon={KeyRound}
+      title={uiText("Keep your encryption key somewhere else")}
+      detail={t("backup.keyNotice", { file: "db/.printstash-secrets-key" })}
+    />
   );
 }
 
@@ -63,23 +59,22 @@ function BackupSaveBar({ destinations }: { destinations: BackupDestinations }) {
 export function BackupSettings({
   active,
   preferences,
-  catalog,
+  archives,
   onAddStorage,
 }: {
   active: boolean;
   preferences: VaultPreferences;
-  catalog: BackupCatalog;
+  archives: BackupArchives;
   onAddStorage: () => void;
 }) {
   const { user } = useAuth();
   const { t } = useI18n();
-  const archives = useBackupArchives(active, catalog);
   const destinations = useBackupDestinations(active, preferences, archives.loading);
 
   async function refresh() {
     if (!user?.is_superuser) return;
     await Promise.all([
-      catalog.read.refetch(),
+      archives.catalog.read.refetch(),
       ...archives.unowned.refetch(),
       preferences.read.refetch(),
       destinations.refetch(),

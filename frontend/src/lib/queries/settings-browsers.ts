@@ -32,6 +32,7 @@ export function useBrowserDeviceCommands(api: BrowserPairingsTransport = browser
     return () => {
       live.current = false;
       active.current?.abort();
+      active.current = null;
       release();
     };
   }, []);

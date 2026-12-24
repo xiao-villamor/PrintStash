@@ -6,7 +6,7 @@ export function WaitingStatus({ expiresAt, children }: { expiresAt: number; chil
   const seconds = useCountdown(expiresAt);
   return (
     <span className="inline-flex items-center gap-3">
-      <span role="status">
+      <span role="status" className="inline-flex">
         <SettingsStatus tone="waiting">{children}</SettingsStatus>
       </span>
       <span role="timer" className="font-mono text-field tabular-nums text-muted-foreground">

@@ -125,7 +125,9 @@ export function AddCollectionsDialog({
           >
             {every
               ? uiText("Add all collections")
-              : t("access.addCollections", { count: chosen.length })}
+              : chosen.length === 0
+                ? uiText("Add collections")
+                : t("access.addCollections", { count: chosen.length })}
           </Button>
         </>
       }
@@ -141,7 +143,7 @@ export function AddCollectionsDialog({
           onChange={(event) => setQuery(event.target.value)}
           placeholder={uiText("Search collections")}
           aria-label={uiText("Search collections")}
-          className="settings-search-field"
+          className="pl-9"
         />
       </div>
       <div className="max-h-90 min-h-40 overflow-y-auto pb-2">

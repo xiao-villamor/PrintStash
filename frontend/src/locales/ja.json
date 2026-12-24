@@ -8817,7 +8817,6 @@
   "oauth.originTitle": "このリクエストはブロックされました",
   "oauth.origin": "別のアドレスから送信されました。{address} で PrintStash を開き、アシスタントからやり直してください。",
   "AI assistants": "AIアシスタント",
-  "Let an assistant search and work with your library over MCP, with your own access and nothing more.": "アシスタントがMCP経由でライブラリを検索、操作できるようにします。使える範囲はあなたの権限までです。",
   "Server address": "サーバーアドレス",
   "Paste it in any assistant that supports MCP.": "MCPに対応したアシスタントに貼り付けてください。",
   "Opens Claude with the address filled in.": "アドレスが入力された状態でClaudeを開きます。",
@@ -9076,5 +9075,8 @@
   "access.keyReady": "{name}の準備ができました",
   "access.keyUntil": "{access}、{date}まで",
   "access.keyForever": "{access}、失効させるまで",
-  "access.revokeKey": "{name}を失効させる"
+  "access.revokeKey": "{name}を失効させる",
+  "In your library": "ライブラリ内",
+  "{value1} source, {value2} G-code": "ソース {value1}、G-code {value2}",
+  "Let an assistant search and work with your library over MCP, with the access you have.": "アシスタントがMCP経由で、あなたの権限の範囲でライブラリを検索、操作できるようにします。"
 }

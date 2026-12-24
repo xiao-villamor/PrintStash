@@ -208,7 +208,7 @@
 /* What the extension supports, as an even grid that fills its box. */
 .settings-supported {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 1px;
   margin: -4px -20px;
   background: var(--border);
@@ -222,6 +222,12 @@
   background: var(--card);
   font-size: 14px;
   line-height: 20px;
+}
+
+@container (min-width: 42rem) {
+  .settings-supported {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
 }
 
 .settings-card-box:has(> .settings-supported) {
@@ -374,6 +380,7 @@
 
 .settings-status {
   display: inline-flex;
+  vertical-align: top;
   align-items: center;
   gap: 6px;
   white-space: nowrap;
@@ -425,6 +432,10 @@
   grid-template-columns: minmax(0, 1fr) auto;
 }
 
+.settings-preference-row.settings-preference-row--wide {
+  grid-template-columns: minmax(0, 1fr) minmax(0, min(60%, 32rem));
+}
+
 .settings-preference-row.settings-preference-row--stack {
   grid-template-columns: minmax(0, 1fr);
   gap: 12px;
@@ -445,7 +456,7 @@
 }
 
 .settings-row-hint {
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 400;
   line-height: 1.4;
   color: var(--muted-foreground);
@@ -511,7 +522,7 @@
 
 .settings-list-meta {
   margin-top: 2px;
-  font-size: 12px;
+  font-size: 13px;
   line-height: 1.4;
   color: var(--muted-foreground);
 }
@@ -551,7 +562,7 @@
 }
 
 .settings-preference-row > :first-child > p + p {
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 400;
   color: var(--muted-foreground);
 }
@@ -739,6 +750,7 @@ div:has(> .settings-page .settings-layout-single) {
 
 @container (max-width: 32rem) {
   .settings-preference-row,
+  .settings-preference-row.settings-preference-row--wide,
   .settings-preference-row:has(> :is(.settings-segmented, .preview-palette)) {
     grid-template-columns: minmax(0, 1fr);
     gap: 8px;

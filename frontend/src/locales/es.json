@@ -8913,7 +8913,6 @@
   "oauth.originTitle": "Esta solicitud se ha bloqueado",
   "oauth.origin": "Se envió desde otra dirección. Abre PrintStash en {address} y empieza de nuevo desde tu asistente.",
   "AI assistants": "Asistentes de IA",
-  "Let an assistant search and work with your library over MCP, with your own access and nothing more.": "Deja que un asistente busque y trabaje con tu biblioteca por MCP, con tus propios permisos y nada más.",
   "Server address": "Dirección del servidor",
   "Paste it in any assistant that supports MCP.": "Pégala en cualquier asistente compatible con MCP.",
   "Opens Claude with the address filled in.": "Abre Claude con la dirección ya rellenada.",
@@ -9133,7 +9132,7 @@
   "settings.browserConnected": "{name} está conectado.",
   "settings.disconnectBrowser": "¿Desconectar {name}?",
   "backup.last": "Última copia: {date}",
-  "backup.lastDetail": "{size}, {files}, guardada en {places}.",
+  "backup.lastDetail": "{size}, {files}. Guardada en: {places}",
   "backup.localTime": "Tu hora, {place}. {time} UTC en el servidor.",
   "backup.dailyAt": "Cada día a las {time}",
   "backup.keyNotice": "Las copias no la incluyen a propósito. Sin {file} de la carpeta de datos, un PrintStash restaurado no puede leer sus contraseñas guardadas.",
@@ -9180,5 +9179,8 @@
   "access.keyReady": "{name} está lista",
   "access.keyUntil": "{access}, hasta el {date}",
   "access.keyForever": "{access}, hasta que la revoques",
-  "access.revokeKey": "Revocar {name}"
+  "access.revokeKey": "Revocar {name}",
+  "In your library": "En tu biblioteca",
+  "{value1} source, {value2} G-code": "{value1} originales, {value2} G-code",
+  "Let an assistant search and work with your library over MCP, with the access you have.": "Deja que un asistente busque y trabaje con tu biblioteca por MCP, con el acceso que tienes tú."
 }

@@ -1,6 +1,7 @@
 import { useRef, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
+  AlertTriangle,
   Boxes,
   ChevronRight,
   CircleArrowUp,
@@ -14,8 +15,10 @@ import { ImportCopyWarning } from "@/components/import-copy-warning";
 import { SettingsCard, SettingsNotice, SettingsStatus } from "@/components/settings-card";
 import { SETTINGS_BUTTON as BTN_SECONDARY } from "@/components/settings-controls";
 import { latestBackup } from "@/components/settings/backup-format";
-import { utcToLocalTime } from "@/components/settings/backup-time";
+import { formatUtcTime } from "@/components/settings/backup-time";
 import { formatBytes, formatDateTime } from "@/components/settings/settings-format";
+import { SettingsBanner } from "@/components/settings/settings-banner";
+import type { BackupArchives } from "@/components/settings/use-backup-archives";
 import type { BackupCatalog } from "@/components/settings/use-backup-catalog";
 import type { SystemStatus } from "@/components/settings/use-system-status";
 import type { VaultPreferences } from "@/components/settings/use-vault-preferences";
@@ -47,7 +50,7 @@ function VaultTotals({ stats }: { stats: VaultStatsRead | null }) {
         return uiText("Models");
       },
       value: stats ? `${stats.model_count}` : "...",
-      desc: uiText("Live library entries"),
+      desc: uiText("In your library"),
       icon: Boxes,
     },
     {
@@ -55,7 +58,7 @@ function VaultTotals({ stats }: { stats: VaultStatsRead | null }) {
         return uiText("Files");
       },
       value: stats ? `${stats.file_count}` : "...",
-      desc: uiText("{value1} source · {value2} G-code", {
+      desc: uiText("{value1} source, {value2} G-code", {
         value1: String(stats?.source_file_count ?? 0),
         value2: String(stats?.gcode_file_count ?? 0),
       }),
@@ -154,7 +157,7 @@ function DataSafetyCard({
           : !config || preferences.read.isError
             ? t("Unavailable")
             : config.automatic_backups_enabled
-              ? t("backup.dailyAt", { time: utcToLocalTime(config.automatic_backup_time_utc) })
+              ? t("backup.dailyAt", { time: formatUtcTime(config.automatic_backup_time_utc) })
               : t("Off")}
       </FactLink>
       <FactLink label={uiText("Last file check")} onOpen={() => onOpenSection("maintenance")}>
@@ -474,17 +477,18 @@ export function OverviewSettings({
   active,
   system,
   preferences,
-  catalog,
+  archives,
   onOpenSection,
 }: {
   active: boolean;
   system: SystemStatus;
   preferences: VaultPreferences;
-  catalog: BackupCatalog;
+  archives: BackupArchives;
   onOpenSection: (section: SettingsSection) => void;
 }) {
   const { user } = useAuth();
   const { t } = useI18n();
+  const { catalog, creating } = archives;
   const stats = useVaultStats(active).data ?? null;
   const audits = useAuditHistory(!!user?.is_superuser && active);
   const transfers = useLibraryTransfers();
@@ -523,17 +527,16 @@ export function OverviewSettings({
               !catalog.read.isPending &&
               !catalog.read.isError &&
               catalog.backups.length === 0 && (
-                <SettingsNotice
+                <SettingsBanner
+                  icon={AlertTriangle}
                   tone="warning"
                   title={uiText("This Vault has never been backed up")}
-                  action={
-                    <Button size="sm" onClick={() => onOpenSection("backup")}>
-                      {uiText("Open Backups")}
-                    </Button>
-                  }
+                  detail={uiText("Create a backup before upgrading or moving storage.")}
                 >
-                  <p>{uiText("Create a backup before upgrading or moving storage.")}</p>
-                </SettingsNotice>
+                  <Button size="sm" loading={creating} onClick={() => void archives.create()}>
+                    {creating ? uiText("Backing up…") : uiText("Back up now")}
+                  </Button>
+                </SettingsBanner>
               )}
             <div className="space-y-6">
               <VaultTotals stats={stats} />

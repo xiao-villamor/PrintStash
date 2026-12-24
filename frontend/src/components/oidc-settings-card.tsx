@@ -49,6 +49,7 @@ function SignInAccessCard({ editor }: { editor: OidcEditor }) {
   return (
     <SettingsCard title={uiText("Sign-in and access")}>
       <PreferenceInput
+        wide
         label={uiText("Button name")}
         hint={uiText("How it looks on the sign-in page.")}
         value={draft.oidc_display_name}

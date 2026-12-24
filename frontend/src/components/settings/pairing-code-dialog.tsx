@@ -1,5 +1,5 @@
 import { Copy } from "lucide-react";
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { WaitingStatus } from "@/components/settings/waiting-status";
 import { Button } from "@/components/ui/button";
@@ -48,25 +48,23 @@ export function PairingCodeDialog({
   });
   const claimed = waiting ? devices.data?.find((device) => !before.has(device.id)) : undefined;
 
-  async function create() {
+  function request() {
+    const session = getSessionVersion();
+    void commands.pair(session).then(setPairing, (cause: unknown) => {
+      const disposed = cause instanceof DOMException && cause.name === "AbortError";
+      if (!disposed && session === getSessionVersion()) setError(cause);
+    });
+  }
+
+  function renew() {
     setError(null);
     setExpired(false);
     setPairing(null);
-    const session = getSessionVersion();
-    try {
-      setPairing(await commands.pair(session));
-    } catch (cause) {
-      if (session === getSessionVersion()) setError(cause);
-    }
+    request();
   }
 
-  const started = useRef(false);
-  const start = useEffectEvent(() => void create());
-  useEffect(() => {
-    if (started.current) return;
-    started.current = true;
-    start();
-  }, []);
+  const start = useEffectEvent(request);
+  useEffect(() => start(), []);
 
   const finish = useEffectEvent((name: string) => {
     toast.success(t("settings.browserConnected", { name }));
@@ -111,7 +109,7 @@ export function PairingCodeDialog({
           layout="inline"
           title={uiText("The code could not be created.")}
           message={userMessage(error)}
-          onRetry={() => void create()}
+          onRetry={() => renew()}
         />
       ) : pairing === null || expiresAt === undefined ? (
         <p role="status" className="py-4 text-sm text-muted-foreground">
@@ -130,7 +128,7 @@ export function PairingCodeDialog({
               {pairing.code}
             </code>
             {expired ? (
-              <Button variant="outline" size="sm" onClick={() => void create()}>
+              <Button variant="outline" size="sm" onClick={() => renew()}>
                 {uiText("New code")}
               </Button>
             ) : (
