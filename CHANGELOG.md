@@ -70,6 +70,8 @@
 
 ### Fixed
 
+- **Document names.** Creating or renaming a Markdown document with only whitespace now returns 422. A rejected edit leaves the name and body intact.
+- **API clients.** OpenAPI describes validation errors, including the reduced details returned by sensitive settings, and conflicts when creating a print batch.
 - **Resumable uploads.** Cancelling an upload during finalization or ingestion now returns a conflict and leaves the staged files available to the active operation.
 - **Saved views** reject names made entirely of spaces. A rejected rename leaves the original name and filters intact.
 - **API timestamps.** Responses for Models, printers, jobs, saved views, resumable uploads and other resources now include the UTC offset on stored timestamps. Clients can read the original instant in any time zone.

@@ -34,7 +34,7 @@ from tests.api_fuzz.generation import Depth
 from tests.api_fuzz.installation import installed
 from tests.api_fuzz.rows import HIDDEN
 from tests.api_fuzz.rules import LEFT_OUT, Role, Rule
-from tests.factories import build_tag
+from tests.factories import build_document, build_tag
 
 STORED_REQUEST = os.environ.get("PRINTSTASH_API_FUZZ_REQUEST")
 SEED = 1120
@@ -282,6 +282,48 @@ class TestCampaign:
         assert report.verdict is Verdict.CLEAN, str(report)
         assert report.accepted == set(labels)
 
+    @pytest.mark.parametrize(
+        ("key", "fingerprint", "consistent"),
+        [
+            ("a" * 64, None, False),
+            (None, "b" * 64, False),
+            (None, None, True),
+            ("a" * 64, "b" * 64, True),
+        ],
+        ids=["key-only", "fingerprint-only", "unkeyed", "keyed"],
+    )
+    def test_checks_document_retry_pairs(
+        self, campaign_on, key, fingerprint, consistent
+    ) -> None:
+        application = FastAPI()
+
+        @application.post("/document")
+        def store(name: str = "sample") -> int:
+            with get_session_factory().session() as session:
+                build_document(
+                    session,
+                    name=name,
+                    create_request_key=key,
+                    create_request_fingerprint=fingerprint,
+                )
+            return 1
+
+        with campaign_on(application) as campaign:
+            report = campaign.explore(
+                [Role.ADMINISTRATOR],
+                campaign.labels(),
+                seed=SEED,
+                depth=Depth(0, 0),
+                seconds=SECONDS,
+            )
+
+        assert report.accepted == {"POST /document"}
+        assert [f.rule for f in report.findings] == (
+            [] if consistent else [Rule.CONSISTENCY]
+        )
+        assert "a" * 64 not in str(report)
+        assert "b" * 64 not in str(report)
+
     def test_flags_document_timestamps_without_offsets(self, campaign_on) -> None:
         application = FastAPI()
         item = {
@@ -366,6 +408,29 @@ class TestCampaign:
         assert report.attempted == {label}
         assert report.accepted == set()
         assert f"insufficient evidence of acceptance: {label}" in str(report)
+
+    @pytest.mark.parametrize("status", [409, 422])
+    def test_flags_a_malformed_declared_refusal(self, campaign_on, status):
+        application = FastAPI()
+
+        @application.post(
+            "/api/v1/fleet/batches", responses={status: {"model": SendValidationError}}
+        )
+        def refuse() -> JSONResponse:
+            return JSONResponse({"detail": "private value"}, status_code=status)
+
+        with campaign_on(application) as campaign:
+            report = campaign.explore(
+                [Role.ADMINISTRATOR],
+                campaign.labels(),
+                seed=SEED,
+                depth=Depth(0, 0),
+                seconds=SECONDS,
+            )
+
+        assert [finding.rule for finding in report.findings] == [Rule.CONTRACT]
+        assert "private value" not in str(report)
+        assert f"{status} outside" in str(report)
 
     def test_flags_a_malformed_send_refusal(self, campaign_on) -> None:
         application = FastAPI()

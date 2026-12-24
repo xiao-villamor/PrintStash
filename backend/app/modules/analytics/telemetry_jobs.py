@@ -25,13 +25,12 @@ from app.db.models import (
 from app.db.scopes import live
 from app.db.session import get_session_factory
 from app.modules.analytics.configuration import configured_analytics
+from app.modules.analytics.duckdb_telemetry import first_recorded_at, recorded_printers
 from app.modules.analytics.retention import retention_days
 from app.modules.analytics.telemetry import (
     TelemetrySample,
     append_samples,
-    first_recorded_at,
     from_snapshot,
-    recorded_printers,
 )
 from app.modules.analytics.telemetry_sampling import active_interval
 from app.modules.analytics.thermal_jobs import summary_needs_pass

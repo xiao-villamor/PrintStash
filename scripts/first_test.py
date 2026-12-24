@@ -104,6 +104,43 @@ def pytest_functions(
     ]
 
 
+_JS_TEXT = re.compile(
+    r"""(?P<quoted>"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*')"""
+    r"|//[^\n]*|/\*.*?\*/|[`{}]",
+    re.DOTALL,
+)
+_TEMPLATE_TEXT = re.compile(r"\\.|\$\{|`", re.DOTALL)
+
+
+def declaration_source(path: str) -> str:
+    """Discard comments and template examples, including nested interpolations."""
+    text = source(path)
+    output = []
+    position = 0
+    stack = []
+    while True:
+        in_template = stack and stack[-1] == "`"
+        token = (_TEMPLATE_TEXT if in_template else _JS_TEXT).search(text, position)
+        if token is None:
+            if stack:
+                raise ValueError(f"Unclosed template in {path}")
+            return "".join(output) + text[position:]
+        value = token[0]
+        if not stack:
+            output.append(text[position : token.start()])
+            output.append(" " if value.startswith(("/", "`")) else value)
+        if value == "`":
+            if in_template:
+                stack.pop()
+            else:
+                stack.append("`")
+        elif stack and value in ("${", "{"):
+            stack.append("}")
+        elif stack and value == "}":
+            stack.pop()
+        position = token.end()
+
+
 def defines(owner: str, symbol: str) -> bool:
     if owner.endswith(".py"):
         module = python_module(owner)
@@ -115,7 +152,7 @@ def defines(owner: str, symbol: str) -> bool:
     return bool(
         re.search(
             rf"(?m)^[ \t]*(?:export )?(?:async )?(?:function|class|const) {re.escape(symbol)}\b",
-            source(owner),
+            declaration_source(owner),
         )
     )
 
@@ -135,10 +172,12 @@ def command(owner: str, name: str, test: str) -> str:
         r"(frontend(?:/packages/[\w-]+)?)/(src/[\w/-]+\.test\.tsx?)", test
     )
     if package and owner.startswith(package[1] + "/src/"):
-        if not re.fullmatch(r"[\w -]+", name) or not re.search(
-            rf'(?m)^\s*(?:it|test|describe)\("{name}",', source(test)
+        declaration = rf'(?m)^\s*(?:it|test|describe)\("{re.escape(name)}",'
+        if (
+            not re.fullmatch(r"[\w -]+", name)
+            or len(re.findall(declaration, declaration_source(test))) != 1
         ):
-            raise ValueError(f"Missing test {name} in {test}")
+            raise ValueError(f"Missing unique test {name} in {test}")
         return f"cd {package[1]} && pnpm exec vitest run {package[2]} -t {shlex.quote(name)}"
     raise ValueError(f"Unsupported test target: {test}")
 
@@ -237,7 +276,7 @@ def playwright_target(
     ):
         raise ValueError(f"Invalid Playwright title for {capability}")
     declaration = rf"""(?m)^[ \t]*test\(\s*(["']){re.escape(title)}\1\s*,"""
-    spec_source = re.sub(r"/\*.*?\*/", "", source(path), flags=re.DOTALL)
+    spec_source = declaration_source(path)
     if len(re.findall(declaration, spec_source)) != 1:
         raise ValueError(f"Missing unique Playwright test in {path}")
     spec = path.removeprefix("frontend/").replace(".", r"\.") + "$"

@@ -105,6 +105,15 @@ class BatchCreate(BatchRouting):
     quantity: int = Field(gt=0)
 
 
+class BatchConflict(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    detail: (
+        Literal["material_mismatch_confirmation_required", "enqueue_request_conflict"]
+        | Annotated[str, Field(pattern=r"^feed_.+")]
+    )
+
+
 class PrintBatchRead(BaseModel):
     id: int
     file_id: int

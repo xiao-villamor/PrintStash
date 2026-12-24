@@ -30,6 +30,7 @@ from app.db.models import (
     User,
 )
 from app.db.session import get_session
+from app.db.stored_ids import stored_id
 from app.modules.analytics.queue_advice import QueueAdvice, read_queue_advice
 from app.modules.identity import printer_rbac, rbac
 from app.modules.printing import (
@@ -50,6 +51,7 @@ from app.modules.printing.printer_jobs import reproducibility_payload
 from app.schemas.feed_assignments import FeedAssignmentRead
 from app.schemas.fleet import (
     ActiveJobResolution,
+    BatchConflict,
     BatchCreate,
     DispatchOutcomeResolution,
     FleetOverviewRead,
@@ -102,8 +104,8 @@ def _print_job_read(session: Session, job: PrintJob) -> PrintJobRead:
     return _job_item(
         job,
         artifact.file_type if artifact is not None else None,
-        feed_assignments.selections_for_jobs(session, {int(job.id)}).get(
-            int(job.id), []
+        feed_assignments.selections_for_jobs(session, {stored_id(job)}).get(
+            stored_id(job), []
         )
         if job.plate_index is not None
         else [],
@@ -278,14 +280,14 @@ def get_queue(
             ).all()
         )
     assignments = feed_assignments.selections_for_jobs(
-        session, {int(job.id) for job in rows if job.plate_index is not None}
+        session, {stored_id(job) for job in rows if job.plate_index is not None}
     )
     held = _stock_held_jobs(session, rows)
     return [
         _job_item(
             job,
             types.get(job.file_id),
-            assignments.get(int(job.id)),
+            assignments.get(stored_id(job)),
             stock_held=job.id in held,
         )
         for job in rows
@@ -377,7 +379,10 @@ def check_compatibility(
 
 
 @router.post(
-    "/batches", response_model=PrintBatchRead, status_code=status.HTTP_201_CREATED
+    "/batches",
+    response_model=PrintBatchRead,
+    status_code=status.HTTP_201_CREATED,
+    responses={409: {"model": BatchConflict}},
 )
 async def create_batch(
     payload: BatchCreate,
@@ -440,7 +445,7 @@ async def create_batch(
             _require_queue_job_role(session, current_user, job.id, PrinterRole.PRINT)
     wake_dispatch()
     assignments = feed_assignments.selections_for_jobs(
-        session, {int(job.id) for job in jobs} if payload.feed_assignment else set()
+        session, {stored_id(job) for job in jobs} if payload.feed_assignment else set()
     )
     held = _stock_held_jobs(session, jobs)
     return PrintBatchRead(
@@ -449,7 +454,7 @@ async def create_batch(
             _job_item(
                 job,
                 artifact.file_type if artifact is not None else None,
-                assignments.get(int(job.id)),
+                assignments.get(stored_id(job)),
                 stock_held=job.id in held,
             )
             for job in jobs
@@ -671,7 +676,7 @@ def patch_printer_routing(
         status_code = 409 if exc.code == "default_printer_conflict" else 404
         raise HTTPException(status_code=status_code, detail=exc.code) from exc
     return PrinterRoutingRead(
-        printer_id=printer.id,  # type: ignore[arg-type]
+        printer_id=stored_id(printer),
         is_default=printer.is_default,
         drain_mode=printer.drain_mode,
         drain_reason=printer.drain_reason,

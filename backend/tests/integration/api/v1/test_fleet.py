@@ -36,6 +36,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from jsonschema import Draft202012Validator
 from printstash_core.printers import LastRun
 from sqlalchemy import event
 from sqlmodel import Session, select
@@ -1266,7 +1267,7 @@ class TestCreateBatch:
         assert len(db_session.exec(select(PrintJob)).all()) == 3
 
     def test_refuses_another_batch_under_a_used_request(
-        self, client: TestClient, auth_headers, db_session: Session
+        self, client: TestClient, auth_headers, db_session: Session, app: FastAPI
     ) -> None:
         _fleet_printer(db_session, "Batch target")
         artifact = a_gcode_artifact(db_session, "Queue cube")
@@ -1280,6 +1281,16 @@ class TestCreateBatch:
 
         assert changed.status_code == 409, changed.text
         assert changed.json()["detail"] == "enqueue_request_conflict"
+        document = app.openapi()
+        response = document["paths"]["/api/v1/fleet/batches"]["post"]["responses"][
+            "409"
+        ]
+        schema = response["content"]["application/json"]["schema"]
+        validator = Draft202012Validator(
+            {**schema, "components": document["components"]}
+        )
+        validator.validate(changed.json())
+        assert not validator.is_valid({"detail": "unrecognized_conflict"})
         assert len(db_session.exec(select(PrintJob)).all()) == 3
 
     def test_a_repeat_requires_the_role_on_every_current_printer(
@@ -2728,10 +2739,7 @@ class TestFleet:
             "connection_name": "Private meter",
             "health": "connected",
             "watts": 163.5,
-            # Stored and served as naive UTC, like the meter endpoint.
-            "observed_at": (now - timedelta(seconds=30))
-            .replace(tzinfo=None)
-            .isoformat(),
+            "observed_at": (now - timedelta(seconds=30)).strftime("%Y-%m-%dT%H:%M:%SZ"),
         }
 
     def test_summary_withholds_power_older_than_ten_minutes(

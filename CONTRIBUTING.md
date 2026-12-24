@@ -107,6 +107,12 @@ The PR check rejects new private imports and new pairs of application owners
 that import each other, including deferred and type-only imports. The base
 commit records existing pairs. Removing one protects that direction in later PRs.
 
+From the repository root, `mise run repo:scope origin/main HEAD` compares the
+committed application trees in JSON. It counts private imports, mutual owner
+pairs and the union of files selected by Pyright and required ty. To find the
+remaining paths, run `mise run repo:scope -- --unselected HEAD`. These counts
+describe selection. Run the checks above to see whether the code passes.
+
 ### Required ty check
 
 CI runs Pyright and ty. The ty check covers the modules listed in

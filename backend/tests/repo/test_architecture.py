@@ -154,6 +154,131 @@ class TestImports:
             "app.modules.library.commands -> app.modules.storage.backend._client"
         }
 
+    @pytest.mark.parametrize(
+        ("use", "kind"),
+        [
+            ("local = store\nlocal._client()", "runtime"),
+            (
+                "class C:\n    store = other\n    def f(self): return store._client()",
+                "deferred",
+            ),
+            ("def f():\n    local = store\n    return local._client()", "deferred"),
+            ("if TYPE_CHECKING:\n    local = store\n    local._client()", "type"),
+            ("def f(store: store._client): return store._shadow()", "deferred"),
+            ("def f(store=store._client()): return store._shadow()", "runtime"),
+            ("def f(*, store=store._client()): return store._shadow()", "runtime"),
+        ],
+        ids=[
+            "module",
+            "method",
+            "function",
+            "type",
+            "annotation",
+            "default",
+            "keyword-default",
+        ],
+    )
+    def test_tracks_direct_module_alias(self, use, kind):
+        source = f"from app.modules.storage import backend as store\n{use}"
+
+        dependencies = imports(source, "app.modules.library.commands")
+
+        assert violations(dependencies) == {
+            "app.modules.library.commands -> app.modules.storage.backend._client"
+        }
+        assert {d.kind for d in dependencies if d.symbol == "_client"} == {kind}
+
+    @pytest.mark.parametrize(
+        "use",
+        [
+            "def f(store): return store._client()",
+            "async def f(store, /): return store._client()",
+            "def f(*, store): return store._client()",
+            "def f(*store): return store._client()",
+            "def f(**store): return store._client()",
+            "f = lambda store: store._client()",
+            "def f(store):\n    local = store\n    return local._client()",
+            "local = store\nlocal = other()\nlocal._client()",
+            "local = store\nimport unrelated as local\nlocal._client()",
+            "def f(): local = store\ndef g(): return local._client()",
+            "class Scope:\n    local = store\nlocal._client()",
+            "if TYPE_CHECKING:\n    local = store\nelse:\n    local._client()",
+        ],
+        ids=[
+            "parameter",
+            "positional",
+            "keyword",
+            "args",
+            "kwargs",
+            "lambda",
+            "parameter-copy",
+            "reassigned",
+            "reimported",
+            "sibling",
+            "class",
+            "type-branch",
+        ],
+    )
+    def test_ignores_shadowed_module_alias(self, use):
+        source = f"from app.modules.storage import backend as store\n{use}"
+
+        assert violations(imports(source, "app.modules.library.commands")) == set()
+
+    def test_detects_private_type_after_guard(self):
+        source = (
+            "if TYPE_CHECKING:\n"
+            "    from app.modules.storage import capacity as storage\n"
+            "def f(value: storage._Ledger) -> storage._Reader: ...\n"
+            "state: storage._Ledger\n"
+            "storage._unbound()"
+        )
+
+        dependencies = imports(source, "app.modules.library.commands")
+
+        assert {
+            (d.symbol, d.kind) for d in dependencies if d.symbol.startswith("_")
+        } == {("_Ledger", "type"), ("_Reader", "type")}
+
+    @pytest.mark.parametrize(
+        "branches, expected",
+        [
+            ("if configured:\n    store = alternative()", {"backend"}),
+            (
+                "if configured:\n    store = alternative()\nelse:\n    store = third()",
+                set(),
+            ),
+            (
+                "if configured:\n    from app.modules.storage import capacity as store",
+                {"backend", "capacity"},
+            ),
+        ],
+    )
+    def test_preserves_conditional_module_binding(self, branches, expected):
+        source = f"from app.modules.storage import backend as store\n{branches}\nstore._client()"
+
+        dependencies = imports(source, "app.modules.library.commands")
+
+        assert {
+            d.target.rsplit(".", 1)[-1] for d in dependencies if d.symbol == "_client"
+        } == expected
+
+    def test_preserves_outer_module_binding(self):
+        source = (
+            "from app.modules.storage import backend as store\n"
+            "def f(store):\n"
+            "    import unrelated as store\n"
+            "    return store._shadow()\n"
+            "def g(): return store._client()\n"
+            "store._open()"
+        )
+
+        dependencies = imports(source, "app.modules.library.commands")
+
+        assert violations(dependencies) == {
+            "app.modules.library.commands -> app.modules.storage.backend._client",
+            "app.modules.library.commands -> app.modules.storage.backend._open",
+        }
+
     def test_rejects_private_access_through_a_qualified_import(self):
         dependencies = imports(
             "import app.modules.storage.backend\napp.modules.storage.backend._client()",

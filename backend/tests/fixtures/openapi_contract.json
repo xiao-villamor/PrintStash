@@ -2545,6 +2545,32 @@
         "title": "AutomaticCover",
         "type": "object"
       },
+      "BatchConflict": {
+        "additionalProperties": false,
+        "properties": {
+          "detail": {
+            "anyOf": [
+              {
+                "enum": [
+                  "material_mismatch_confirmation_required",
+                  "enqueue_request_conflict"
+                ],
+                "type": "string"
+              },
+              {
+                "pattern": "^feed_.+",
+                "type": "string"
+              }
+            ],
+            "title": "Detail"
+          }
+        },
+        "required": [
+          "detail"
+        ],
+        "title": "BatchConflict",
+        "type": "object"
+      },
       "BatchCreate": {
         "additionalProperties": false,
         "properties": {
@@ -14724,17 +14750,49 @@
         "type": "string"
       },
       "HTTPValidationError": {
-        "properties": {
-          "detail": {
-            "items": {
-              "$ref": "#/components/schemas/ValidationError"
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "detail": {
+                "const": "request_validation_failed",
+                "type": "string"
+              },
+              "errors": {
+                "items": {
+                  "$ref": "#/components/schemas/ValidationError"
+                },
+                "minItems": 1,
+                "type": "array"
+              }
             },
-            "title": "Detail",
-            "type": "array"
+            "required": [
+              "detail",
+              "errors"
+            ],
+            "type": "object"
+          },
+          {
+            "not": {
+              "required": [
+                "errors"
+              ]
+            },
+            "properties": {
+              "detail": {
+                "not": {
+                  "const": "request_validation_failed"
+                },
+                "pattern": "\\S",
+                "type": "string"
+              }
+            },
+            "required": [
+              "detail"
+            ],
+            "type": "object"
           }
-        },
-        "title": "HTTPValidationError",
-        "type": "object"
+        ]
       },
       "HeaviestModelRead": {
         "description": "A Model and the bytes its live files take.",
@@ -34430,6 +34488,76 @@
         "title": "RecordedHeaterSample",
         "type": "object"
       },
+      "RedactedValidationError": {
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "detail": {
+                "const": "request_validation_failed",
+                "type": "string"
+              },
+              "errors": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "loc": {
+                      "items": {
+                        "anyOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "integer"
+                          }
+                        ]
+                      },
+                      "title": "Location",
+                      "type": "array"
+                    },
+                    "type": {
+                      "title": "Error Type",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "loc",
+                    "type"
+                  ],
+                  "type": "object"
+                },
+                "minItems": 1,
+                "type": "array"
+              }
+            },
+            "required": [
+              "detail",
+              "errors"
+            ],
+            "type": "object"
+          },
+          {
+            "not": {
+              "required": [
+                "errors"
+              ]
+            },
+            "properties": {
+              "detail": {
+                "not": {
+                  "const": "request_validation_failed"
+                },
+                "pattern": "\\S",
+                "type": "string"
+              }
+            },
+            "required": [
+              "detail"
+            ],
+            "type": "object"
+          }
+        ]
+      },
       "RefreshRequest": {
         "additionalProperties": false,
         "properties": {
@@ -52638,7 +52766,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/RedactedValidationError"
                 }
               }
             },
@@ -52684,7 +52812,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/RedactedValidationError"
                 }
               }
             },
@@ -52735,7 +52863,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/RedactedValidationError"
                 }
               }
             },
@@ -52809,7 +52937,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/RedactedValidationError"
                 }
               }
             },
@@ -52855,7 +52983,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/RedactedValidationError"
                 }
               }
             },
@@ -52902,7 +53030,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/RedactedValidationError"
                 }
               }
             },
@@ -52959,7 +53087,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/RedactedValidationError"
                 }
               }
             },
@@ -53016,7 +53144,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/RedactedValidationError"
                 }
               }
             },
@@ -53073,7 +53201,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/RedactedValidationError"
                 }
               }
             },
@@ -55730,7 +55858,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/RedactedValidationError"
                 }
               }
             },
@@ -55774,7 +55902,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/RedactedValidationError"
                 }
               }
             },
@@ -55821,7 +55949,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/RedactedValidationError"
                 }
               }
             },
@@ -55876,7 +56004,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/RedactedValidationError"
                 }
               }
             },
@@ -55933,7 +56061,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/RedactedValidationError"
                 }
               }
             },
@@ -55990,7 +56118,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/RedactedValidationError"
                 }
               }
             },
@@ -56061,7 +56189,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/RedactedValidationError"
                 }
               }
             },
@@ -58164,6 +58292,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BatchConflict"
+                }
+              }
+            },
+            "description": "Conflict"
           },
           "422": {
             "content": {
@@ -67450,7 +67588,18 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/HTTPValidationError"
+                    },
+                    {
+                      "const": {
+                        "detail": {
+                          "code": "printer_required"
+                        }
+                      }
+                    }
+                  ]
                 }
               }
             },
@@ -73518,7 +73667,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/RedactedValidationError"
                 }
               }
             },
@@ -73573,7 +73722,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/RedactedValidationError"
                 }
               }
             },
@@ -73624,7 +73773,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/RedactedValidationError"
                 }
               }
             },
@@ -73674,7 +73823,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/RedactedValidationError"
                 }
               }
             },
@@ -73724,7 +73873,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/RedactedValidationError"
                 }
               }
             },
@@ -73789,7 +73938,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/RedactedValidationError"
                 }
               }
             },
@@ -73839,7 +73988,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/RedactedValidationError"
                 }
               }
             },
@@ -73889,7 +74038,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/RedactedValidationError"
                 }
               }
             },
@@ -73939,7 +74088,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/RedactedValidationError"
                 }
               }
             },
@@ -74194,7 +74343,16 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/HTTPValidationError"
+                    },
+                    {
+                      "const": {
+                        "detail": "request_validation_failed"
+                      }
+                    }
+                  ]
                 }
               }
             },

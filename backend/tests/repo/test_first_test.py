@@ -317,6 +317,58 @@ def manifest_root(tmp_path):
     return tmp_path
 
 
+@pytest.fixture
+def vitest_root(manifest_root):
+    root = manifest_root
+    (root / "APP-MAP.md").write_text(
+        "### First tests by workflow\n"
+        "- **Quota** — [quota](frontend/src/quota.ts). "
+        "Start with [quota ok](frontend/src/quota.test.ts).\n"
+    )
+    (root / "frontend/src").mkdir()
+    (root / "frontend/src/quota.ts").write_text("export const quota = 1;")
+    (root / "frontend/src/quota.test.ts").write_text('it("quota ok", () => {});')
+    return root
+
+
+class TestTypeScriptLookup:
+    @pytest.mark.parametrize(
+        "file, text",
+        [
+            ("quota.ts", "/*\nexport const quota = 1;\n*/"),
+            ("quota.ts", "const doc = `\nexport const quota = 1;\n`;"),
+            ("quota.test.ts", '/*\nit("quota ok", () => {});\n*/'),
+            ("quota.test.ts", 'const doc = `\nit("quota ok", () => {});\n`;'),
+            ("quota.test.ts", 'const doc = `${`\nit("quota ok", () => {});\n`}`;'),
+            ("quota.test.ts", 'it.skip("quota ok", () => {});'),
+            ("quota.test.ts", 'it("quota ok", () => {});\ntest("quota ok", () => {});'),
+        ],
+    )
+    def test_rejects_inactive_typescript(self, vitest_root, file, text):
+        (vitest_root / "frontend/src" / file).write_text(text)
+
+        result = lookup(vitest_root, "quota")
+
+        assert result.returncode == 2
+        assert not result.stdout
+        assert "Missing" in result.stderr
+
+    def test_keeps_active_typescript(self, vitest_root):
+        (vitest_root / "frontend/src/quota.test.ts").write_text(
+            'const url = "https://example.test/*";\n'
+            'it("quota ok", () => {});\n'
+            'const closing = "*/";\n'
+            '/*\nit("quota ok", () => {});\n*/'
+        )
+
+        result = lookup(vitest_root, "quota")
+
+        assert result.returncode == 0, result.stderr
+        assert result.stdout.splitlines()[-1] == (
+            "cd frontend && pnpm exec vitest run src/quota.test.ts -t 'quota ok'"
+        )
+
+
 def write_manifest(root, *targets):
     document = {
         "schema_version": 1,
@@ -512,6 +564,7 @@ class TestCriticalLookup:
         [
             """// test("@critical user's $(echo .*)", async () => {});""",
             """/*\ntest("@critical user's $(echo .*)", async () => {});\n*/""",
+            """const fixture = `\ntest("@critical user's $(echo .*)", async () => {});\n`;""",
             """test.describe("@critical user's $(echo .*)", () => {});""",
         ],
     )

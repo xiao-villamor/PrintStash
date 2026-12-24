@@ -99,6 +99,10 @@ run = """
 description = "Print the first scoped test command for an APP-MAP action or path"
 run = "python3 scripts/first_test.py"
 
+[tasks."repo:scope"]
+description = "Compare backend type selections and import boundaries at Git commits"
+run = "python3 backend/scripts/repository_scope.py"
+
 [tasks."test:backend"]
 description = "Run backend tests only"
 run = "cd backend && uv run pytest"

@@ -608,3 +608,86 @@ class TestEscapes:
 
         assert result.returncode == 2, result.stdout + result.stderr
         assert "cannot read backend/app/jobs.py at HEAD" in result.stderr
+
+
+def _scope(repository: Path, *args: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [sys.executable, str(SCRIPT.with_name("repository_scope.py")), *args],
+        cwd=repository,
+        capture_output=True,
+        text=True,
+    )
+
+
+class TestRepositoryScope:
+    def test_compares_committed_selections(self, repository):
+        _register(repository, "ty-required.json", "app/jobs.py", "app/legacy.py")
+        _write(repository, "work/stub.pyi", "n: int\n")
+        _git(repository, "add", ".")
+        _git(repository, "commit", "-qm", "register module and add stub")
+
+        result = _scope(repository, "base", "HEAD")
+
+        assert result.returncode == 0, result.stderr
+        older, newer = json.loads(result.stdout)["snapshots"]
+        for snapshot, ref in [(older, "base"), (newer, "HEAD")]:
+            sha = subprocess.check_output(
+                ["git", "rev-parse", ref], cwd=repository, text=True
+            ).strip()
+            assert snapshot["commit"] == sha
+            assert "unselected_paths" not in snapshot
+        assert older["types"] == dict(
+            files=4, pyright=3, ty=1, both=1, selected=3, unselected=1
+        )
+        assert newer["types"] == dict(
+            files=5, pyright=4, ty=2, both=1, selected=5, unselected=0
+        )
+
+    def test_lists_only_committed_gaps(self, repository):
+        _write(repository, "untracked.py", "raise RuntimeError()")
+        _register(repository, "ty-required.json", "app")
+        _git(repository, "add", ".")
+
+        result = _scope(repository, "--unselected")
+
+        assert result.returncode == 0, result.stderr
+        data = json.loads(result.stdout)
+        assert data["schema_version"] == 1
+        assert len(data["snapshots"]) == 1
+        assert data["snapshots"][0]["unselected_paths"] == ["backend/app/legacy.py"]
+
+    def test_counts_architectural_dependencies(self, repository):
+        _write(repository, "jobs.py", "from app.legacy import _state\n")
+        _write(
+            repository,
+            "legacy.py",
+            "import app.jobs\n_state = 1\nraise RuntimeError()\n",
+        )
+        _git(repository, "commit", "-qam", "import dependencies")
+
+        result = _scope(repository, "base", "HEAD")
+
+        assert result.returncode == 0, result.stderr
+        before, after = json.loads(result.stdout)["snapshots"]
+        assert before["architecture"] == dict(private_uses=0, mutual_owner_pairs=0)
+        assert after["architecture"] == dict(private_uses=1, mutual_owner_pairs=1)
+
+    @pytest.mark.parametrize("unknown", ["missing-revision", "HEAD^{tree}", "--help"])
+    def test_refuses_unreadable_history(self, repository, unknown):
+        result = _scope(repository, "--", "base", unknown)
+
+        assert result.returncode == 2
+        assert not result.stdout
+        assert unknown in result.stderr
+        assert "commit" in result.stderr
+        assert "Traceback" not in result.stderr
+
+    def test_requires_both_registries(self, repository):
+        _git(repository, "rm", "backend/ty-required.json")
+        _git(repository, "commit", "-qm", "missing registry")
+
+        result = _scope(repository)
+
+        assert result.returncode == 2
+        assert not result.stdout
+        assert "backend/ty-required.json" in result.stderr

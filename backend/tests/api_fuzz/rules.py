@@ -188,17 +188,13 @@ def _code(response: httpx2.Response) -> str | None:
 
 
 def _outside_contract(exchange: Exchange) -> Iterator[Violation]:
-    """Judge accepted answers and the send route's explicit refusal contract."""
+    """Check successes and each declared refusal without echoing rejected data."""
     response = exchange.response
-    send_refusal = (
-        response.status_code == 422
-        and exchange.operation.label == "POST /api/v1/printers/{printer_id}/send"
-    )
-    if response.status_code >= 400 and not send_refusal:
-        return
     published = exchange.operation.definition.raw["responses"]
+    refusal = response.status_code >= 400
     if str(response.status_code) not in published:
-        yield Violation(Rule.CONTRACT, f"{response.status_code} is not published")
+        if not refusal:
+            yield Violation(Rule.CONTRACT, f"{response.status_code} is not published")
         return
     try:
         exchange.operation.validate_response(response)
@@ -207,8 +203,8 @@ def _outside_contract(exchange: Exchange) -> Iterator[Violation]:
         while isinstance(first, BaseExceptionGroup):
             first = first.exceptions[0]
         detail = (
-            "422 outside send schema"
-            if send_refusal
+            f"{response.status_code} outside published schema"
+            if refusal
             else " ".join(str(first).split())[:300]
         )
         yield Violation(Rule.CONTRACT, detail)
@@ -228,10 +224,20 @@ def _refused_change(exchange: Exchange) -> Iterator[Violation]:
 
 
 def _inconsistent(exchange: Exchange) -> Iterator[Violation]:
-    if exchange.response.status_code < 400 and exchange.changes.stranded_collections:
+    if exchange.response.status_code >= 400:
+        return
+    if exchange.changes.stranded_collections:
         yield Violation(
             Rule.CONSISTENCY, "a live collection is inside one in the Trash"
         )
+    for change in exchange.changes.rows:
+        if change.table != "documents" or change.after is None:
+            continue
+        key = change.after["create_request_key"]
+        fingerprint = change.after["create_request_fingerprint"]
+        if (key is None) != (fingerprint is None):
+            yield Violation(Rule.CONSISTENCY, "incomplete document request identity")
+            return
 
 
 def _administrator_operations(app: FastAPI) -> Iterator[str]:

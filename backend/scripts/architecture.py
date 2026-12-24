@@ -83,42 +83,132 @@ def imports(
 ) -> set[Dependency]:
     result: set[Dependency] = set()
 
+    type Aliases = dict[str, frozenset[tuple[str, bool]]]
+
     class Visitor(ast.NodeVisitor):
         runtime = True
+        annotation = False
 
         def __init__(self) -> None:
-            self.aliases: dict[str, str] = {}
+            self.aliases: Aliases = {}
+            self.class_parent: Aliases | None = None
             self.depth = 0
 
-        def visit_FunctionDef(self, node: ast.FunctionDef) -> None:
-            previous = self.aliases.copy()
-            self.depth += 1
+        def visit_annotation(self, node: ast.AST) -> None:
+            previous = self.annotation
+            self.annotation = True
+            self.visit(node)
+            self.annotation = previous
+
+        def visit_AnnAssign(self, node: ast.AnnAssign) -> None:
+            self.visit_annotation(node.annotation)
+            if node.value is not None:
+                self.visit_Assign(ast.Assign(targets=[node.target], value=node.value))
+            else:
+                self.visit(node.target)
+
+        def visit_ClassDef(self, node: ast.ClassDef) -> None:
+            previous = self.aliases
+            parent = self.class_parent
+            if parent is None:
+                self.class_parent = previous
+            self.aliases = previous.copy()
             self.generic_visit(node)
+            self.aliases = previous
+            self.class_parent = parent
+
+        def visit_FunctionDef(
+            self, node: ast.FunctionDef | ast.AsyncFunctionDef | ast.Lambda
+        ) -> None:
+            for default in [*node.args.defaults, *node.args.kw_defaults]:
+                if default is not None:
+                    self.visit(default)
+            if not isinstance(node, ast.Lambda):
+                for decorator in node.decorator_list:
+                    self.visit(decorator)
+
+            self.depth += 1
+            parameters = [
+                arg
+                for arg in ast.iter_child_nodes(node.args)
+                if isinstance(arg, ast.arg)
+            ]
+            for parameter in parameters:
+                self.visit_annotation(parameter)
+            if not isinstance(node, ast.Lambda):
+                for type_param in node.type_params:
+                    self.visit_annotation(type_param)
+                if node.returns:
+                    self.visit_annotation(node.returns)
+
+            previous = self.aliases
+            parent = self.class_parent
+            self.aliases = (previous if parent is None else parent).copy()
+            self.class_parent = None
+            for parameter in parameters:
+                self.aliases.pop(parameter.arg, None)
+            if isinstance(node, ast.Lambda):
+                self.visit(node.body)
+            else:
+                for statement in node.body:
+                    self.visit(statement)
             self.depth -= 1
+            self.class_parent = parent
             self.aliases = previous
 
         visit_AsyncFunctionDef = visit_FunctionDef
+        visit_Lambda = visit_FunctionDef
+
+        def visit_Assign(self, node: ast.Assign) -> None:
+            self.generic_visit(node)
+            target = (
+                self.aliases.get(node.value.id)
+                if isinstance(node.value, ast.Name)
+                else None
+            )
+            for binding in node.targets:
+                if isinstance(binding, ast.Name):
+                    if target is None:
+                        self.aliases.pop(binding.id, None)
+                    else:
+                        self.aliases[binding.id] = target
 
         def visit_If(self, node: ast.If) -> None:
-            if ast.unparse(node.test) not in {"TYPE_CHECKING", "typing.TYPE_CHECKING"}:
-                self.generic_visit(node)
-                return
+            self.visit(node.test)
+            outer = self.aliases
+            self.aliases = outer.copy()
             previous = self.runtime
-            self.runtime = False
+            type_only = ast.unparse(node.test) in {
+                "TYPE_CHECKING",
+                "typing.TYPE_CHECKING",
+            }
+            self.runtime = previous and not type_only
             for child in node.body:
                 self.visit(child)
+            taken = self.aliases
             self.runtime = previous
+            self.aliases = outer
             for child in node.orelse:
                 self.visit(child)
+            if taken == self.aliases:
+                return
+            for key, bindings in taken.items():
+                if type_only:
+                    bindings = frozenset(
+                        (module, False)
+                        for module, _ in bindings - outer.get(key, frozenset())
+                    )
+                if bindings:
+                    self.aliases[key] = self.aliases.get(key, frozenset()) | bindings
 
         def visit_Import(self, node: ast.Import) -> None:
             for alias in node.names:
                 result.add(
                     Dependency(name, alias.name, "", self.runtime, self.depth > 0)
                 )
-                self.aliases[alias.asname or alias.name.split(".")[0]] = (
-                    alias.name if alias.asname else alias.name.split(".")[0]
-                )
+                root = alias.name.split(".")[0]
+                target = alias.name if alias.asname else root
+                self.aliases[alias.asname or root] = frozenset({(target, self.runtime)})
 
         def visit_ImportFrom(self, node: ast.ImportFrom) -> None:
             target = node.module or ""
@@ -130,7 +220,9 @@ def imports(
                 result.add(
                     Dependency(name, target, alias.name, self.runtime, self.depth > 0)
                 )
-                self.aliases[alias.asname or alias.name] = f"{target}.{alias.name}"
+                self.aliases[alias.asname or alias.name] = frozenset(
+                    {(f"{target}.{alias.name}", self.runtime)}
+                )
 
         def visit_Attribute(self, node: ast.Attribute) -> None:
             parts = []
@@ -138,21 +230,26 @@ def imports(
             while isinstance(value, ast.Attribute):
                 parts.append(value.attr)
                 value = value.value
-            if (
-                isinstance(value, ast.Name)
-                and value.id in self.aliases
-                and (
-                    (node.attr.startswith("_") and not node.attr.startswith("__"))
-                    or (
-                        name.startswith("app.api.")
-                        and self.aliases[value.id].startswith("app.")
+            if isinstance(value, ast.Name):
+                for module, runtime in self.aliases.get(value.id, ()):
+                    if self.runtime and not runtime and not self.annotation:
+                        continue
+                    private = node.attr.startswith("_") and not node.attr.startswith(
+                        "__"
                     )
-                )
-            ):
-                target = ".".join([self.aliases[value.id], *reversed(parts[1:])])
-                result.add(
-                    Dependency(name, target, node.attr, self.runtime, self.depth > 0)
-                )
+                    if private or (
+                        name.startswith("app.api.") and module.startswith("app.")
+                    ):
+                        target = ".".join([module, *reversed(parts[1:])])
+                        result.add(
+                            Dependency(
+                                name,
+                                target,
+                                node.attr,
+                                self.runtime and runtime,
+                                self.depth > 0,
+                            )
+                        )
             self.generic_visit(node)
 
     Visitor().visit(ast.parse(source, filename))
