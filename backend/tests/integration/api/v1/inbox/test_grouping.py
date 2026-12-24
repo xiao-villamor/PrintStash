@@ -287,6 +287,52 @@ class TestExistingSet:
             added: [_models(second)["Lid.gcode"]],
         }
 
+    def test_a_piece_is_added_beside_the_alternatives_of_a_set(
+        self, library: Library
+    ) -> None:
+        fast, strong = gcode(marker="fast"), gcode(marker="strong")
+        first = library.capture(
+            {"fast.gcode": fast, "strong.gcode": strong},
+            **_profiles("fast.gcode", "strong.gcode"),
+        )
+
+        second = library.capture(
+            {"fast.gcode": fast, "Lid.gcode": gcode(marker="lid")},
+            request_key="second",
+            import_again=True,
+            **_profiles("fast.gcode", "Lid.gcode", grouping="parts"),
+        )
+
+        assert library.composition(second["resulting_multipart_model_id"]) == {
+            "Hinged Box": [
+                _models(first)["fast.gcode"],
+                _models(first)["strong.gcode"],
+            ],
+            "Lid": [_models(second)["Lid.gcode"]],
+        }
+
+    @pytest.mark.parametrize("again", ["parts", "multipart"])
+    def test_importing_the_same_pieces_again_leaves_the_set_as_it_is(
+        self, library: Library, sets, again: str
+    ) -> None:
+        files = {
+            "Keycaps.gcode": gcode(marker="keycaps"),
+            "Base.gcode": gcode(marker="base"),
+        }
+        first = library.capture(files, **_profiles(*files, grouping="parts"))
+        made = first["resulting_multipart_model_id"]
+        before = library.group(made)
+
+        second = library.capture(
+            files,
+            request_key="second",
+            import_again=True,
+            **_profiles(*files, grouping=again),
+        )
+
+        assert (second["resulting_multipart_model_id"], sets()) == (made, 1)
+        assert library.group(made) == before
+
     def test_extending_makes_an_open_editor_reload(self, library: Library) -> None:
         first = library.capture(
             {"base.stl": BASE, "lid.stl": LID}, grouping="multipart"
@@ -333,22 +379,41 @@ class TestExistingSet:
 
 
 class TestGroupingFailure:
-    def test_a_retry_groups_the_models_a_failure_kept(
-        self, library: Library, monkeypatch: pytest.MonkeyPatch, sets
-    ) -> None:
-        create = grouping.multipart_models.create_composition_in_transaction
+    @pytest.fixture
+    def retried_after_an_outage(
+        self, library: Library, monkeypatch: pytest.MonkeyPatch
+    ) -> Callable[..., tuple[dict[str, Any], dict[str, Any]]]:
+        """Capture while sets cannot be saved, then retry once they can."""
 
         def unavailable(*_args: Any, **_kwargs: Any) -> MultipartModel:
             raise RuntimeError("set_unavailable")
 
-        monkeypatch.setattr(
-            grouping.multipart_models,
-            "create_composition_in_transaction",
-            unavailable,
-        )
-        partial = library.capture(
+        def run(
+            files: dict[str, bytes], **payload: Any
+        ) -> tuple[dict[str, Any], dict[str, Any]]:
+            with monkeypatch.context() as outage:
+                outage.setattr(
+                    grouping.multipart_models,
+                    "create_composition_in_transaction",
+                    unavailable,
+                )
+                partial = library.capture(files, **payload)
+            retried = library.client.post(
+                f"/api/v1/inbox/{partial['id']}/retry", headers=library.headers
+            )
+            assert retried.status_code == 200, retried.text
+            library.drain()
+            return partial, library.item(partial["id"])
+
+        return run
+
+    def test_a_retry_groups_the_models_a_failure_kept(
+        self, library: Library, retried_after_an_outage, sets
+    ) -> None:
+        partial, item = retried_after_an_outage(
             {"base.stl": BASE, "lid.stl": LID}, grouping="multipart"
         )
+
         assert (
             partial["state"],
             partial["completion"],
@@ -356,20 +421,27 @@ class TestGroupingFailure:
             partial["retryable"],
         ) == ("completed", "partial", "pending_import_grouping_failed", True)
         assert len(set(_models(partial).values())) == 2
-
-        monkeypatch.setattr(
-            grouping.multipart_models, "create_composition_in_transaction", create
-        )
-        retried = library.client.post(
-            f"/api/v1/inbox/{partial['id']}/retry", headers=library.headers
-        )
-        assert retried.status_code == 200, retried.text
-        library.drain()
-        item = library.item(partial["id"])
-
         assert (item["completion"], item["error_code"], sets()) == ("complete", None, 1)
         assert _models(item) == _models(partial)
         assert len(library.composition(item["resulting_multipart_model_id"])) == 2
+
+    def test_a_retry_still_makes_each_profile_a_part(
+        self, library: Library, retried_after_an_outage
+    ) -> None:
+        files = {
+            "Keycaps.gcode": gcode(marker="keycaps"),
+            "Base.gcode": gcode(marker="base"),
+        }
+
+        partial, item = retried_after_an_outage(
+            files, **_profiles(*files, grouping="parts")
+        )
+
+        assert partial["resulting_multipart_model_id"] is None
+        assert library.composition(item["resulting_multipart_model_id"]) == {
+            "Keycaps": [_models(partial)["Keycaps.gcode"]],
+            "Base": [_models(partial)["Base.gcode"]],
+        }
 
 
 class TestChoosingTheGrouping:
@@ -387,15 +459,36 @@ class TestChoosingTheGrouping:
         assert changed.json()["grouping"] == "multipart"
         assert library.accept(item_id)["resulting_multipart_model_id"] is not None
 
-    def test_resuming_an_upload_takes_the_latest_choice(self, library: Library) -> None:
+    def test_the_reviewer_says_the_profiles_are_pieces(self, library: Library) -> None:
+        files = {
+            "Keycaps.gcode": gcode(marker="keycaps"),
+            "Base.gcode": gcode(marker="base"),
+        }
+        item_id = library.start(files, **_profiles(*files))["id"]
+        library.upload(item_id, files)
+
+        changed = library.client.patch(
+            f"/api/v1/inbox/{item_id}",
+            headers=library.headers,
+            json={"grouping": "parts"},
+        )
+
+        assert changed.json()["grouping"] == "parts"
+        made = library.accept(item_id)["resulting_multipart_model_id"]
+        assert set(library.composition(made)) == {"Keycaps", "Base"}
+
+    @pytest.mark.parametrize("latest", ["separate", "parts"])
+    def test_resuming_an_upload_takes_the_latest_choice(
+        self, library: Library, latest: str
+    ) -> None:
         files = {"base.stl": BASE, "lid.stl": LID}
         first = library.start(files, grouping="multipart")
 
-        resumed = library.start(files, grouping="separate")
+        resumed = library.start(files, grouping=latest)
         unchanged = library.start(files)
 
         assert resumed["id"] == unchanged["id"] == first["id"]
-        assert (resumed["grouping"], unchanged["grouping"]) == ("separate", "separate")
+        assert (resumed["grouping"], unchanged["grouping"]) == (latest, latest)
 
     @pytest.mark.parametrize("choice", ["multipart", "parts"])
     def test_refuses_to_group_a_provider_collection(

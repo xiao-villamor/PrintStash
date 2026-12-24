@@ -57,6 +57,20 @@ class TestCaptureGroupingMigration:
                 )
             ).one() == ("separate", None, "https://files.example.com/box.zip")
 
+    @pytest.mark.parametrize("grouping", ["separate", "multipart", "parts"])
+    def test_stores_each_grouping(self, config: Config, engine, grouping: str) -> None:
+        command.upgrade(config, AFTER)
+
+        with engine.begin() as connection:
+            connection.execute(
+                text("UPDATE inbox_items SET grouping = :grouping"),
+                {"grouping": grouping},
+            )
+            assert (
+                connection.execute(text("SELECT grouping FROM inbox_items")).scalar()
+                == grouping
+            )
+
     def test_refuses_an_unknown_grouping(self, config: Config, engine) -> None:
         command.upgrade(config, AFTER)
 

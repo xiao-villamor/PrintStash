@@ -2756,10 +2756,34 @@ describe("popup browser adapters", () => {
     ).toBe(false);
   });
 
+  async function inFileWindow(input: string, verify: () => Promise<void>) {
+    fakeBrowser.windows.create = vi.fn().mockResolvedValue({ id: 7 }) as never;
+    vi.spyOn(window, "close").mockImplementation(() => {});
+    requiredElement(input, HTMLInputElement).dispatchEvent(
+      new MouseEvent("click", { cancelable: true }),
+    );
+    await vi.waitFor(() => expect(fakeBrowser.windows.create).toHaveBeenCalled());
+    const handoff = await fakeBrowser.storage.session.get("printstash.detached-capture:v1");
+    expect(JSON.stringify(handoff)).not.toContain("media.printables.com");
+    expect(JSON.stringify(handoff)).not.toContain("boat-19.stl");
+    const [tab] = await fakeBrowser.tabs.query({});
+    fakeBrowser.tabs.get = vi.fn().mockResolvedValue(tab);
+    const previous = location.href;
+    try {
+      vi.resetModules();
+      document.documentElement.innerHTML = popupHtml;
+      history.replaceState(null, "", "/popup.html?tab=42");
+      await import("../popup.ts");
+      await verify();
+    } finally {
+      history.replaceState(null, "", previous);
+    }
+  }
+
   describe("several print profiles of one MakerWorld design", () => {
     const checkbox = (selector: string) => requiredElement(selector, HTMLInputElement);
 
-    async function reviewedProfiles() {
+    async function reviewedProfiles(plainFiles: string[] = []) {
       await fakeBrowser.storage.local.set(pairedDevice);
       fakeBrowser.tabs.query = vi.fn().mockResolvedValue([
         {
@@ -2796,16 +2820,20 @@ describe("popup browser adapters", () => {
         fileType: "other",
         profile: { id: `profile-${index}`, name, origin: "provider" },
       }));
+      const listed = [
+        ...files,
+        ...plainFiles.map((filename) => ({ id: filename, filename, fileType: "other" })),
+      ];
       fakeBrowser.scripting.executeScript = vi.fn(async ({ args }: { args?: unknown[] }) => {
         const [request] = args ?? [];
         if (typeof request !== "object" || request === null)
           return [{ result: { pageTitle: "Clicker toy", jsonLd: [] } }];
-        if ("selectedIds" in request)
+        if ("selectedIds" in request && Array.isArray(request.selectedIds))
           return [
             {
               result: {
                 ok: true,
-                links: files.map(({ id }) => ({
+                links: request.selectedIds.map((id: string) => ({
                   id,
                   url: `https://makerworld.bblmw.com/${id}.3mf`,
                 })),
@@ -2820,7 +2848,7 @@ describe("popup browser adapters", () => {
                 fixtureVersion: "makerworld-design-service-v1",
                 sourceItemId: "2917888",
                 source: { title: "Clicker toy" },
-                files,
+                files: listed,
               },
             },
           },
@@ -2830,12 +2858,18 @@ describe("popup browser adapters", () => {
       await vi.waitFor(() => expect(button("#capture").disabled).toBe(false));
       button("#capture").click();
       await vi.waitFor(() =>
-        expect(document.querySelectorAll("#candidate-list input")).toHaveLength(2),
+        expect(document.querySelectorAll("#candidate-list input")).toHaveLength(listed.length),
       );
       document
         .querySelectorAll<HTMLInputElement>("#candidate-list input")
         .forEach((input) => input.checked || input.click());
       return sessions;
+    }
+
+    async function importSelection() {
+      if (!button("#page-done").hidden) button("#page-done").click();
+      button("#capture").click();
+      await vi.waitFor(() => expect(button("#open-inbox").hidden).toBe(false));
     }
 
     it.each([
@@ -2847,12 +2881,71 @@ describe("popup browser adapters", () => {
       if (they === "pieces") checkbox("#profile-pieces").click();
       expect(element("#grouping-hint").textContent).toBe(hint);
 
-      if (!button("#page-done").hidden) button("#page-done").click();
-      button("#capture").click();
+      await importSelection();
 
-      await vi.waitFor(() =>
-        expect(sessions).toMatchObject([{ grouping: they === "pieces" ? "parts" : "multipart" }]),
-      );
+      expect(sessions).toMatchObject([{ grouping: they === "pieces" ? "parts" : "multipart" }]);
+    });
+
+    it.each([
+      {
+        they: "alternatives",
+        hint: "Each file becomes a part. Print profiles become options of one part.",
+      },
+      { they: "pieces", hint: "Each file becomes a part." },
+    ])("say what happens to them as $they beside a plain file", async ({ they, hint }) => {
+      await reviewedProfiles(["Stand.stl"]);
+
+      if (they === "pieces") checkbox("#profile-pieces").click();
+
+      expect(element("#grouping-hint").textContent).toBe(hint);
+    });
+
+    it("are imported separately when the user stops grouping after calling them pieces", async () => {
+      const sessions = await reviewedProfiles();
+      checkbox("#profile-pieces").click();
+      checkbox("#group-parts").click();
+
+      await importSelection();
+
+      expect(sessions).toMatchObject([{ grouping: "separate" }]);
+    });
+
+    it("stop being pieces when only one stays selected beside a plain file", async () => {
+      const sessions = await reviewedProfiles(["Stand.stl"]);
+      checkbox("#profile-pieces").click();
+      document.querySelector<HTMLInputElement>("#candidate-list input")?.click();
+      expect(element("#grouping-field").hidden).toBe(false);
+      expect(element("#pieces-field").hidden).toBe(true);
+
+      await importSelection();
+
+      expect(sessions).toMatchObject([{ grouping: "multipart" }]);
+    });
+
+    it("are asked about again for the next design", async () => {
+      await reviewedProfiles();
+      checkbox("#profile-pieces").click();
+      await importSelection();
+
+      vi.resetModules();
+      document.documentElement.innerHTML = popupHtml;
+      await reviewedProfiles();
+
+      expect(element("#pieces-field").hidden).toBe(false);
+      expect(checkbox("#group-parts").checked).toBe(true);
+      expect(checkbox("#profile-pieces").checked).toBe(false);
+    });
+
+    it("stay pieces when a file dialog needs a separate window", async () => {
+      fakeBrowser.runtime.getPlatformInfo = vi.fn().mockResolvedValue({ os: "linux" }) as never;
+      await reviewedProfiles();
+      checkbox("#profile-pieces").click();
+
+      await inFileWindow("#capture-cover", async () => {
+        await vi.waitFor(() => expect(element("#file-count").textContent).toBe("2 of 2"));
+        expect(element("#pieces-field").hidden).toBe(false);
+        expect(checkbox("#profile-pieces").checked).toBe(true);
+      });
     });
 
     it("are not asked about once they stay separate", async () => {
@@ -5560,30 +5653,6 @@ describe("popup browser adapters", () => {
       expect(document.querySelectorAll(".gallery-grid")).toHaveLength(1);
       expect(element("#image-count").textContent).toBe("3 of 3");
     });
-
-    async function inFileWindow(input: string, verify: () => Promise<void>) {
-      fakeBrowser.windows.create = vi.fn().mockResolvedValue({ id: 7 }) as never;
-      vi.spyOn(window, "close").mockImplementation(() => {});
-      requiredElement(input, HTMLInputElement).dispatchEvent(
-        new MouseEvent("click", { cancelable: true }),
-      );
-      await vi.waitFor(() => expect(fakeBrowser.windows.create).toHaveBeenCalled());
-      const handoff = await fakeBrowser.storage.session.get("printstash.detached-capture:v1");
-      expect(JSON.stringify(handoff)).not.toContain("media.printables.com");
-      expect(JSON.stringify(handoff)).not.toContain("boat-19.stl");
-      const [tab] = await fakeBrowser.tabs.query({});
-      fakeBrowser.tabs.get = vi.fn().mockResolvedValue(tab);
-      const previous = location.href;
-      try {
-        vi.resetModules();
-        document.documentElement.innerHTML = popupHtml;
-        history.replaceState(null, "", "/popup.html?tab=42");
-        await import("../popup.ts");
-        await verify();
-      } finally {
-        history.replaceState(null, "", previous);
-      }
-    }
 
     it("opens a local file window without offering the entire listing", async () => {
       const sessions = await reviewedModel(

@@ -803,15 +803,17 @@ describe("a capture whose upload reply is lost", () => {
   });
 
   it.each([
-    ["advertises it", { grouping: true }, { grouping: "multipart" }],
-    ["does not know it", {}, {}],
-  ])("sends the grouping only when the server %s", async (_label, support, expected) => {
+    { chosen: "multipart", server: "advertises it", support: { grouping: true }, sent: true },
+    { chosen: "parts", server: "advertises it", support: { grouping: true }, sent: true },
+    { chosen: "multipart", server: "does not know it", support: {}, sent: false },
+    { chosen: "parts", server: "does not know it", support: {}, sent: false },
+  ] as const)("a server that $server gets $chosen: $sent", async ({ chosen, support, sent }) => {
     const sessions: Record<string, unknown>[] = [];
     await captureSequentialFiles({
       vault: "https://vault.test",
       authorization: "device-test",
       source,
-      grouping: "multipart",
+      grouping: chosen,
       candidates: [{ id: "one", filename: "one.stl", fileType: "stl" }],
       storage: { get: async () => ({}), set: async () => {}, remove: async () => {} },
       progress: () => {},
@@ -828,6 +830,6 @@ describe("a capture whose upload reply is lost", () => {
 
     const [{ grouping, ...rest }] = sessions;
     expect(rest).toMatchObject({ source_url: source.canonical_url });
-    expect(grouping === undefined ? {} : { grouping }).toEqual(expected);
+    expect(grouping === undefined ? {} : { grouping }).toEqual(sent ? { grouping: chosen } : {});
   });
 });

@@ -270,7 +270,7 @@ describe("InboxDetailPage", () => {
 
   describe("print profiles of one design", () => {
     const profile = (id: string) => ({ id, name: id, origin: "provider" as const });
-    const twoProfiles: InboxItem = {
+    const profilesBeside = (plainFiles: string[]): InboxItem => ({
       ...twoFiles,
       grouping: "multipart",
       manifest: {
@@ -285,16 +285,17 @@ describe("InboxDetailPage", () => {
           tags: [],
           fields: {},
         },
-        files: ["keycaps", "base"].map((id) => ({
+        files: ["keycaps", "base", ...plainFiles].map((id) => ({
           id,
           name: `${id}.3mf`,
           size: 42,
           file_type: "3mf",
         })),
-        selected_ids: ["keycaps", "base"],
+        selected_ids: ["keycaps", "base", ...plainFiles],
         profiles: { keycaps: profile("keycaps"), base: profile("base") },
       },
-    };
+    });
+    const twoProfiles = profilesBeside([]);
     const piecesOption = () =>
       screen.queryByRole("checkbox", { name: "These print profiles are different pieces" });
 
@@ -317,6 +318,49 @@ describe("InboxDetailPage", () => {
           expect.objectContaining({ grouping: sends }),
         ),
       );
+    });
+
+    it.each([
+      { choice: "multipart", pieces: "false" },
+      { choice: "parts", pieces: "true" },
+    ] as const)("shows $choice as the extension left it", async ({ choice, pieces }) => {
+      vi.mocked(api.getPendingImport).mockResolvedValue({ ...twoProfiles, grouping: choice });
+      renderPage();
+      await screen.findByText("keycaps.3mf");
+
+      expect(groupOption()).toBeChecked();
+      expect(piecesOption()).toHaveAttribute("aria-checked", pieces);
+    });
+
+    it("imports them separately when the reviewer stops grouping pieces", async () => {
+      vi.mocked(api.getPendingImport).mockResolvedValue({ ...twoProfiles, grouping: "parts" });
+      vi.mocked(api.importPendingImport).mockResolvedValue({ ...twoProfiles, state: "importing" });
+      const user = userEvent.setup();
+      renderPage();
+      await screen.findByText("keycaps.3mf");
+
+      await user.click(groupOption()!);
+      await user.click(screen.getByRole("button", { name: "Import" }));
+
+      await waitFor(() =>
+        expect(api.updatePendingImport).toHaveBeenCalledWith(
+          7,
+          expect.objectContaining({ grouping: "separate" }),
+        ),
+      );
+    });
+
+    it("does not ask while only one is selected beside a plain file", async () => {
+      vi.mocked(api.getPendingImport).mockResolvedValue(profilesBeside(["stand"]));
+      const user = userEvent.setup();
+      renderPage();
+      await screen.findByText("stand.3mf");
+      expect(piecesOption()).toBeVisible();
+
+      await user.click(screen.getByRole("checkbox", { name: "Select base.3mf" }));
+
+      expect(groupOption()).toBeChecked();
+      expect(piecesOption()).toBeNull();
     });
 
     it("asks only while two of them are grouped", async () => {

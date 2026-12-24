@@ -773,35 +773,27 @@ class TestBrowserCapture:
 
 
 class TestGroupedCapture:
-    """The extension's checkbox: one publication, one Multipart Model."""
+    """The extension's checkboxes: one publication, one Multipart Model."""
 
-    @pytest.mark.asyncio
-    async def test_imports_a_publication_as_one_multipart_model(
-        self, api, superuser_headers, e2e_db
-    ):
+    @staticmethod
+    async def _import(
+        api, headers: dict[str, str], meshes: dict[str, bytes], **payload
+    ) -> dict:
+        """Send the files as the extension does and return the set they made."""
         from tests.factories.capture import DEFAULT_SOURCE_URL, capture_source
 
-        capabilities = await api.get(
-            "/api/v1/inbox/capture-capabilities", headers=superuser_headers
-        )
-        assert capabilities.json()["grouping"] is True
-        meshes = {
-            "boat_hull.stl": (TESTDATA_DIR / "benchy/3dbenchy.stl").read_bytes(),
-            "display_cube.stl": (TESTDATA_DIR / "Calibration Cube.stl").read_bytes(),
-        }
         started = await api.post(
             "/api/v1/inbox/capture-sessions",
-            headers=superuser_headers,
+            headers=headers,
             json={
                 "request_key": "grouped-e2e",
                 "source_url": DEFAULT_SOURCE_URL,
                 "capture_source": capture_source(),
-                "title": "Boat on a cube",
-                "grouping": "multipart",
                 "on_ready": "import",
                 "files": [
                     {"id": name, "name": name, "file_type": "stl"} for name in meshes
                 ],
+                **payload,
             },
         )
         assert started.status_code == 201, started.text
@@ -809,7 +801,7 @@ class TestGroupedCapture:
         for name, body in meshes.items():
             declared = await api.post(
                 f"/api/v1/inbox/{item_id}/capture-files",
-                headers=superuser_headers,
+                headers=headers,
                 json={
                     "id": name,
                     "filename": name,
@@ -821,29 +813,48 @@ class TestGroupedCapture:
             assert declared.status_code == 201, declared.text
             uploaded = await api.put(
                 f"/api/v1/inbox/capture-upload-slots/{declared.json()['id']}",
-                headers={**superuser_headers, "Content-Type": "model/stl"},
+                headers={**headers, "Content-Type": "model/stl"},
                 content=body,
             )
             assert uploaded.status_code == 200, uploaded.text
         finalized = await api.post(
-            f"/api/v1/inbox/{item_id}/capture-upload-finalize",
-            headers=superuser_headers,
+            f"/api/v1/inbox/{item_id}/capture-upload-finalize", headers=headers
         )
         assert finalized.status_code == 200, finalized.text
         settle()
 
         status = (
-            await api.get(
-                f"/api/v1/inbox/{item_id}/capture-status", headers=superuser_headers
-            )
+            await api.get(f"/api/v1/inbox/{item_id}/capture-status", headers=headers)
         ).json()
         assert (status["state"], status["completion"]) == ("completed", "complete")
-        made = (
-            await api.get(
-                f"/api/v1/multipart-models/{status['resulting_multipart_model_id']}",
-                headers=superuser_headers,
-            )
-        ).json()
+        made = await api.get(
+            f"/api/v1/multipart-models/{status['resulting_multipart_model_id']}",
+            headers=headers,
+        )
+        assert made.status_code == 200, made.text
+        return made.json()
+
+    @pytest.mark.asyncio
+    async def test_imports_a_publication_as_one_multipart_model(
+        self, api, superuser_headers, e2e_db
+    ):
+        capabilities = await api.get(
+            "/api/v1/inbox/capture-capabilities", headers=superuser_headers
+        )
+        assert capabilities.json()["grouping"] is True
+        meshes = {
+            "boat_hull.stl": (TESTDATA_DIR / "benchy/3dbenchy.stl").read_bytes(),
+            "display_cube.stl": (TESTDATA_DIR / "Calibration Cube.stl").read_bytes(),
+        }
+
+        made = await self._import(
+            api,
+            superuser_headers,
+            meshes,
+            title="Boat on a cube",
+            grouping="multipart",
+        )
+
         assert (made["name"], [part["name"] for part in made["parts"]]) == (
             "Boat on a cube",
             ["boat hull", "display cube"],
@@ -857,6 +868,38 @@ class TestGroupedCapture:
                 f"/api/v1/files/{file_id}/download", headers=superuser_headers
             )
             assert download.content == body
+
+    @pytest.mark.parametrize(
+        ("grouping", "parts"),
+        [
+            ("multipart", {"Clicker toy": 2}),
+            ("parts", {"Keycaps": 1, "Clicker base": 1}),
+        ],
+        ids=["alternatives", "different-pieces"],
+    )
+    @pytest.mark.asyncio
+    async def test_imports_print_profiles_as_the_user_describes_them(
+        self, api, superuser_headers, e2e_db, grouping: str, parts: dict[str, int]
+    ):
+        meshes = {
+            "Keycaps.stl": (TESTDATA_DIR / "Calibration Cube.stl").read_bytes(),
+            "Clicker base.stl": (TESTDATA_DIR / "benchy/3dbenchy.stl").read_bytes(),
+        }
+
+        made = await self._import(
+            api,
+            superuser_headers,
+            meshes,
+            title="Clicker toy",
+            grouping=grouping,
+            schema_version=3,
+            profiles={
+                name: {"id": name, "name": name, "origin": "provider"}
+                for name in meshes
+            },
+        )
+
+        assert {part["name"]: len(part["models"]) for part in made["parts"]} == parts
 
 
 class TestBrowserGalleryCapture:
