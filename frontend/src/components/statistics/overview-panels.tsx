@@ -6,11 +6,13 @@
 import { useState } from "react";
 
 import { useReport, useSeries } from "@/components/statistics/catalog-queries";
+import { Held } from "@/components/statistics/held";
 import { PanelEmpty, PanelStatus } from "@/components/statistics/panel-status";
 import { SortableHeader } from "@/components/statistics/sortable-header";
 import { Reading } from "@/components/statistics/figure";
 import { DayStrip, FleetDeviation } from "@/components/statistics/fleet-marks";
 import { daysPerMark } from "@/components/statistics/day-marks";
+import { useRankGlide } from "@/components/statistics/use-rank-motion";
 import { RankingList } from "@/components/statistics/ranking-list";
 import { SummaryStrip, type SummaryItem } from "@/components/statistics/summary-strip";
 import { ErrorState } from "@/components/ui/error-state";
@@ -99,90 +101,103 @@ export function OverviewSummary({
     useSeries("print_filament_kg", previous, "day", scope, comparing),
     useSeries("print_cost", previous, "day", scope, comparing),
   ];
-  if (reads.some((read) => read.isPending)) return <Skeleton className="h-16 w-full" />;
-  const failedRead = reads.find((read) => read.isError);
-  if (failedRead)
-    return (
-      <ErrorState
-        message={uiText("dashboards.panelFailed")}
-        retryLabel={uiText("Retry")}
-        onRetry={() => reads.forEach((read) => void read.refetch())}
-      />
+  const waiting = reads.some((read) => read.isPending) || before.some((read) => read.isLoading);
+  const body = () => {
+    if (reads.some((read) => read.isError))
+      return (
+        <ErrorState
+          message={uiText("dashboards.panelFailed")}
+          retryLabel={uiText("Retry")}
+          onRetry={() => reads.forEach((read) => void read.refetch())}
+        />
+      );
+    if (reads.some((read) => read.data && "status" in read.data))
+      return (
+        <p className="py-6 text-sm text-muted-foreground">{uiText("dashboards.unavailable")}</p>
+      );
+    const [outcomes, hours, filament, cost] = reads.map((read) => rowsOf(read.data));
+    const [outcomesBefore, hoursBefore, filamentBefore, costBefore] = before.map((read) =>
+      rowsOf(read.data),
     );
-  if (reads.some((read) => read.data && "status" in read.data))
-    return <p className="py-6 text-sm text-muted-foreground">{uiText("dashboards.unavailable")}</p>;
-  const [outcomes, hours, filament, cost] = reads.map((read) => rowsOf(read.data));
-  const [outcomesBefore, hoursBefore, filamentBefore, costBefore] = before.map((read) =>
-    rowsOf(read.data),
-  );
-  const window = windowOf(windows, outcomes ?? []);
-  const daysNow = outcomeDays(outcomes ?? [], window);
-  const daysBefore = previous ? outcomeDays(outcomesBefore ?? [], previous) : null;
-  const completed = (days: typeof daysNow) => days.reduce((sum, day) => sum + day.completed, 0);
-  const completedNow = completed(daysNow);
-  const completedBefore = daysBefore ? completed(daysBefore) : null;
-  const rateNow = successRate(daysNow);
-  const hoursNow = total(hours ?? [], "print_hours");
-  const kgNow = total(filament ?? [], "filament_kg");
-  const costNow = filamentCosts(cost ?? []);
-  const costThen = filamentCosts(costBefore ?? []);
-  const money = moneyIn(currency);
-  const change = (now: number | null, then: number | null) =>
-    comparing ? relativeChange(now, then) : null;
-  const items: SummaryItem[] = [
-    {
-      label: uiText("Completed prints"),
-      value: formatNumber(completedNow),
-      change: change(completedNow, completedBefore),
-      better: "up",
-      series: daysNow.map((day) => day.completed),
-    },
-    {
-      label: uiText("Success rate"),
-      value: rateNow === null ? null : percent(rateNow),
-      change: daysBefore ? pointChange(rateNow, successRate(daysBefore)) : null,
-      better: "up",
-      series: daysNow.map((day) =>
-        day.completed + day.failed ? day.completed / (day.completed + day.failed) : null,
-      ),
-      seriesMax: 1,
-    },
-    {
-      label: uiText("stats.machineTime"),
-      value: hoursNow === null ? null : `${formatNumber(hoursNow, { maximumFractionDigits: 0 })} h`,
-      change: change(hoursNow, comparing ? total(hoursBefore ?? [], "print_hours") : null),
-      better: "neither",
-      series: daily(hours ?? [], window, "print_hours", 0),
-    },
-    {
-      label: uiText("Filament"),
-      value: kgNow === null ? null : `${formatNumber(kgNow, { maximumFractionDigits: 2 })} kg`,
-      change: change(kgNow, comparing ? total(filamentBefore ?? [], "filament_kg") : null),
-      better: "neither",
-      series: daily(filament ?? [], window, "filament_kg", 0),
-    },
-    {
-      label: uiText("stats.filamentCost"),
-      value: costNow.total === null ? null : money(costNow.total),
-      change: change(costNow.total, costThen.total),
-      better: "down",
-      series: daily(cost ?? [], window, "total_cost", null),
-    },
-    {
-      label: uiText("stats.filamentCostPerPrint"),
-      value: costNow.perPrint === null ? null : money(costNow.perPrint),
-      change: change(costNow.perPrint, costThen.perPrint),
-      better: "down",
-    },
-  ];
-  return compact ? (
-    <SummaryStrip
-      framed={false}
-      columns={2}
-      items={items.slice(0, 2).map((item) => ({ ...item, series: undefined }))}
-    />
-  ) : (
-    <SummaryStrip items={items} framed={false} />
+    const window = windowOf(windows, outcomes ?? []);
+    const daysNow = outcomeDays(outcomes ?? [], window);
+    const daysBefore = previous ? outcomeDays(outcomesBefore ?? [], previous) : null;
+    const completed = (days: typeof daysNow) => days.reduce((sum, day) => sum + day.completed, 0);
+    const completedNow = completed(daysNow);
+    const completedBefore = daysBefore ? completed(daysBefore) : null;
+    const rateNow = successRate(daysNow);
+    const hoursNow = total(hours ?? [], "print_hours");
+    const kgNow = total(filament ?? [], "filament_kg");
+    const costNow = filamentCosts(cost ?? []);
+    const costThen = filamentCosts(costBefore ?? []);
+    const money = moneyIn(currency);
+    const change = (now: number | null, then: number | null) =>
+      comparing ? relativeChange(now, then) : null;
+    const items: SummaryItem[] = [
+      {
+        label: uiText("Completed prints"),
+        value: formatNumber(completedNow),
+        change: change(completedNow, completedBefore),
+        better: "up",
+        series: daysNow.map((day) => day.completed),
+      },
+      {
+        label: uiText("Success rate"),
+        value: rateNow === null ? null : percent(rateNow),
+        change: daysBefore ? pointChange(rateNow, successRate(daysBefore)) : null,
+        better: "up",
+        series: daysNow.map((day) =>
+          day.completed + day.failed ? day.completed / (day.completed + day.failed) : null,
+        ),
+        seriesMax: 1,
+      },
+      {
+        label: uiText("stats.machineTime"),
+        value:
+          hoursNow === null ? null : `${formatNumber(hoursNow, { maximumFractionDigits: 0 })} h`,
+        change: change(hoursNow, comparing ? total(hoursBefore ?? [], "print_hours") : null),
+        better: "neither",
+        series: daily(hours ?? [], window, "print_hours", 0),
+      },
+      {
+        label: uiText("Filament"),
+        value: kgNow === null ? null : `${formatNumber(kgNow, { maximumFractionDigits: 2 })} kg`,
+        change: change(kgNow, comparing ? total(filamentBefore ?? [], "filament_kg") : null),
+        better: "neither",
+        series: daily(filament ?? [], window, "filament_kg", 0),
+      },
+      {
+        label: uiText("stats.filamentCost"),
+        value: costNow.total === null ? null : money(costNow.total),
+        change: change(costNow.total, costThen.total),
+        better: "down",
+        series: daily(cost ?? [], window, "total_cost", null),
+      },
+      {
+        label: uiText("stats.filamentCostPerPrint"),
+        value: costNow.perPrint === null ? null : money(costNow.perPrint),
+        change: change(costNow.perPrint, costThen.perPrint),
+        better: "down",
+      },
+    ];
+    return compact ? (
+      <SummaryStrip
+        framed={false}
+        columns={2}
+        items={items.slice(0, 2).map((item) => ({ ...item, series: undefined }))}
+      />
+    ) : (
+      <SummaryStrip items={items} framed={false} />
+    );
+  };
+  return (
+    <Held
+      key={JSON.stringify(scope)}
+      waiting={waiting}
+      placeholder={<Skeleton className="h-16 w-full" />}
+    >
+      {body}
+    </Held>
   );
 }
 
@@ -229,6 +244,7 @@ function PrintersTable({
   const fleetCompleted = printers.reduce((sum, printer) => sum + printer.completed, 0);
   const fleetFailed = printers.reduce((sum, printer) => sum + printer.failed, 0);
   const perMark = daysPerMark(days.length);
+  const body = useRankGlide<HTMLTableSectionElement>();
   const deltaOf = (printer: PrinterSummary) =>
     printer.rate === null || fleetRate === null ? null : printer.rate - fleetRate;
   // The widest gap reaches the edge; at least five points, so a fleet of
@@ -272,11 +288,15 @@ function PrintersTable({
             </th>
           </tr>
         </thead>
-        <tbody>
+        <tbody ref={body}>
           {ordered.map((printer) => {
             const delta = deltaOf(printer);
             return (
-              <tr key={String(printer.id)} className="border-t hover:bg-muted/50">
+              <tr
+                key={String(printer.id)}
+                data-rank={String(printer.id)}
+                className="border-t hover:bg-muted/50"
+              >
                 <th scope="row" className="py-3 pl-4 pr-3 text-left font-semibold">
                   {printer.id === null ? (
                     uiText("Unassigned")
@@ -363,7 +383,7 @@ export function PrintersAgainstFleet({
 }) {
   const query = useSeries("monthly_printer_totals", windows?.current, "day", scope);
   return (
-    <PanelStatus query={query} height={160}>
+    <PanelStatus query={query} identity={JSON.stringify(scope)} height={160}>
       {({ rows }) => {
         const window = windowOf(windows, rows);
         const printers = printerSummaries(rows, window);
@@ -421,7 +441,7 @@ export function FailureCausesByPrinter({
 }) {
   const query = useReport("failures_by_printer", windows?.current, scope);
   return (
-    <PanelStatus query={query} height={96}>
+    <PanelStatus query={query} identity={JSON.stringify(scope)} height={96}>
       {({ rows, labels }) => {
         const causes = failureCauses(rows, labels.printers);
         if (!causes.length)

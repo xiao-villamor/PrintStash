@@ -5,8 +5,36 @@ export function ChartFill({ id, color }: { id: string; color: string }) {
   return (
     <defs>
       <linearGradient id={id} x1="0" x2="0" y1="0" y2="1">
-        <stop offset="0%" stopColor={color} stopOpacity={0.2} />
-        <stop offset="100%" stopColor={color} stopOpacity={0} />
+        <stop offset="0%" stopColor={color} stopOpacity={0.42} />
+        <stop offset="60%" stopColor={color} stopOpacity={0.14} />
+        <stop offset="100%" stopColor={color} stopOpacity={0.02} />
+      </linearGradient>
+    </defs>
+  );
+}
+
+/**
+ * The body of a column in its series colour, full at the cap and quieter at
+ * the baseline. It spans the plot from `top` to `base`, so equal heights
+ * always read the same; `id` comes from `chartId`.
+ */
+export function ChartColumnFill({
+  id,
+  color,
+  top,
+  base,
+}: {
+  id: string;
+  color: string;
+  top: number;
+  base: number;
+}) {
+  return (
+    <defs>
+      <linearGradient id={id} gradientUnits="userSpaceOnUse" x1="0" x2="0" y1={top} y2={base}>
+        <stop offset="0%" stopColor={color} />
+        <stop offset="45%" stopColor={color} />
+        <stop offset="100%" stopColor={color} stopOpacity={0.84} />
       </linearGradient>
     </defs>
   );

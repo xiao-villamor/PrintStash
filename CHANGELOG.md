@@ -9,6 +9,7 @@
 
 ### Added
 
+- **Charts that move with the time range.** Statistics charts stay on screen and slide to the new dates when the range or step changes, and ranking rows glide to their new place. Charts in Statistics, Home, cost reports and printer history draw themselves in when they first appear. Reduced motion turns all of it off.
 - **Assistants can file a sliced design.** Over MCP, an assistant can add G-code to a Model as a new revision and set the Model's source link. Those revisions start as **Needs test**, and only a signed-in person can mark one known good. API keys with **Upload** access can add revisions the same way. [Try it with your library](docs/mcp.md#try-it-with-your-library)
 - Dashboards such as Homarr can show how many Models and files are in the library. `GET /api/v1/models/stats/library` accepts a **Read library** API key and returns only the totals the key's account can view. See [Show library totals on a dashboard](docs/dashboards.md).
 - **Materials** shows how much filament each spool has left as a gauge beside its weight, with spools at 15% or less marked as low.
@@ -71,6 +72,8 @@
 
 - **Documents.** The list now shows the correct time since your last edit in any time zone, even when an older server omits the UTC offset.
 - When you review a conflicting Model edit, an older reply can no longer replace a newer version. A tag created after you close the editor no longer appears in a new draft.
+- **Statistics → Time series** keeps days without prints on the axis, so the chart runs to the end of the chosen range.
+- The **Library** panel on Home draws the columns of earlier weeks, which were invisible.
 - **Backups** no longer offers your own backups as unknown files when the data folder is a relative path or a symbolic link.
 - **Run history**, notification deliveries, similar-model runs, file checks and storage measurements show your local time. They showed the server's UTC time as if it were yours.
 - Browser extension: double-clicking **Import** no longer cancels the import. **Cancel import** takes that button's place, and the second click used to land on it.

@@ -290,7 +290,7 @@ All paths in this section start at `frontend/`.
 - [DESIGN.md](DESIGN.md) defines layout, hierarchy, forms and motion. Tierra palette steps and semantic roles live in `frontend/src/globals.css`. Check `frontend/tailwind.config.cjs` and `frontend/packages/ui/tailwind-preset.cjs` for utilities.
 - Light, dark and system modes use `useThemeMode` and `setThemeMode` in `frontend/src/lib/theme.ts`. Initial paint uses `frontend/public/theme-bootstrap.js`. Preview rendering has separate preferences in `frontend/src/lib/preview-appearance.ts`.
 - Inter and JetBrains Mono are defined in `frontend/src/fonts.css`. Japanese loads Noto Sans JP through `frontend/src/locales/registry.ts`. Icons use Lucide React. Brand geometry lives in `frontend/src/components/brand-mark.tsx`. Motion and cursors live in `frontend/packages/ui/src/motion.css` and `frontend/packages/ui/src/cursors.css`.
-- Recharts styling belongs in `frontend/src/lib/chart-style.ts` and `frontend/src/components/ui/chart.tsx`. Shared energy formatting lives in `frontend/src/lib/electricity.ts`. For localized copy follow `useI18n` in `frontend/src/lib/i18n.tsx` to `frontend/src/locales/registry.ts` and the catalogs in `frontend/src/locales/`.
+- Chart styling belongs in `frontend/src/lib/chart-style.ts` and `frontend/src/components/ui/chart.tsx`. Statistics trends, columns and outcomes share `frontend/src/components/statistics/plot.tsx`, with its geometry in `plot-frame.ts`. Chart entrances come from `frontend/src/lib/use-chart-entrance.ts`. Shared energy formatting lives in `frontend/src/lib/electricity.ts`. For localized copy follow `useI18n` in `frontend/src/lib/i18n.tsx` to `frontend/src/locales/registry.ts` and the catalogs in `frontend/src/locales/`.
 
 ## 6. Backend and APIs
 

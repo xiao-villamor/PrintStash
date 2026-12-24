@@ -32,6 +32,7 @@ import { OverviewDashboard } from "@/components/statistics/overview-dashboard";
 import { useSearchParams, useRouter, usePathname } from "@/lib/navigation";
 import { PrinterPrintHistory } from "@/components/printer-print-history";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { ChartBar } from "@/components/statistics/chart-bar";
 import { ChartFill, ChartTooltipCard, ChartTooltipRow } from "@/components/ui/chart";
 import {
   activeDot,
@@ -402,6 +403,7 @@ function TimeSeriesCard({
                 {yAxis}
                 {tooltip(CHART_LINE_CURSOR)}
                 <Area
+                  className="chart-draw"
                   isAnimationActive={false}
                   type="monotone"
                   dataKey="value"
@@ -418,6 +420,7 @@ function TimeSeriesCard({
                 {yAxis}
                 {tooltip(CHART_LINE_CURSOR)}
                 <Line
+                  className="chart-draw"
                   isAnimationActive={false}
                   type="monotone"
                   dataKey="value"
@@ -434,6 +437,7 @@ function TimeSeriesCard({
                 {yAxis}
                 {tooltip(CHART_BAR_CURSOR)}
                 <Bar
+                  className="chart-rise"
                   dataKey="value"
                   fill={ACCENT}
                   radius={CHART_COLUMN_RADIUS}
@@ -549,8 +553,8 @@ function OutcomePanels({ stats, visible }: { stats: PrintStatisticsRead; visible
                     })}
                   </dd>
                   <dd aria-hidden="true" className="col-span-2 h-1.5 overflow-hidden bg-muted">
-                    <span
-                      className="block h-full origin-left bg-chart-2 rtl:origin-right"
+                    <ChartBar
+                      className="h-full bg-chart-2"
                       style={{ transform: `scaleX(${completed > 0 ? count / completed : 0})` }}
                     />
                   </dd>

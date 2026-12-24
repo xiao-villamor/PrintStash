@@ -1,3 +1,4 @@
+import { useChartEntrance } from "@/lib/use-chart-entrance";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { RefreshCw } from "lucide-react";
 import {
@@ -300,6 +301,7 @@ function CoverageMeter({ label, coverage }: { label: string; coverage: TimeCover
  * outcome's energy and share, then how much of the print time the meters saw.
  */
 function EnergySplit({ totals }: { totals: CostReport["totals"] }) {
+  const entrance = useChartEntrance("chart-grow");
   const parts = outcomes.map((outcome) => {
     const kwh = totals.by_outcome[outcome].energy.known_kwh;
     return { outcome, kwh, amount: kwh === null ? 0 : Number(kwh) };
@@ -310,7 +312,14 @@ function EnergySplit({ totals }: { totals: CostReport["totals"] }) {
     <div className="grid gap-4">
       {sum > 0 && (
         <div className="grid gap-2">
-          <div aria-hidden className="flex h-2.5 gap-0.5 overflow-hidden rounded-full">
+          <div
+            aria-hidden
+            className={cn(
+              "flex h-2.5 origin-left gap-0.5 overflow-hidden rounded-full rtl:origin-right",
+              entrance.className,
+            )}
+            onAnimationEnd={entrance.onAnimationEnd}
+          >
             {parts
               .filter((part) => part.amount > 0)
               .map((part) => (

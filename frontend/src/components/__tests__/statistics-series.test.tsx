@@ -3,12 +3,13 @@
 import "@testing-library/jest-dom/vitest";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { StatisticsSeries } from "@/components/statistics-series";
 import type { StatsRange } from "@/lib/stats-range";
 import type { PrintStatisticsRead } from "@/types";
 import { aCollectionNode, aPrinter } from "@/test-support/factories";
+import { givePlotsRoom } from "@/test-support/plots";
 import { json, renderApp } from "@/test-support/render";
 import { reading } from "@/test-support/readings";
 
@@ -283,5 +284,40 @@ describe("StatisticsSeries", () => {
 
     await waitFor(() => expect(metricQueries(requests)).toHaveLength(4));
     for (const query of metricQueries(requests)) expect(query.get("step")).toBe("month");
+  });
+
+  describe("a range that ends on a day without prints", () => {
+    const range: StatsRange = { kind: "custom", start: "2026-03-05", through: "2026-03-07" };
+    const recorded = (name: string, amount: number) =>
+      json({
+        rows: [
+          { keys: { bucket: "2026-03-05" }, n: 1, values: { [name]: { value: amount, n: 1 } } },
+        ],
+      });
+
+    beforeEach(givePlotsRoom);
+    afterEach(() => vi.restoreAllMocks());
+
+    it.each([
+      ["Filament", "Filament0 kg"],
+      ["Cost", "Cost—"],
+      ["Success rate", "Success rate—"],
+    ])("reads its last day in %s as %s", async (name, reading) => {
+      const user = userEvent.setup();
+      renderApp(<StatisticsSeries range={range} stats={undefined} currency="EUR" />, {
+        at: "/statistics?tab=series",
+        routes: {
+          [`GET ${prefix}print_outcomes/`]: recorded("completed", 1),
+          [`GET ${prefix}success_rate/`]: recorded("success_rate", 100),
+          [`GET ${prefix}print_cost/`]: recorded("total_cost", 4),
+          [`GET ${prefix}print_filament_kg/`]: recorded("filament_kg", 2),
+        },
+      });
+
+      (await screen.findByRole("application", { name })).focus();
+      await user.keyboard("{ArrowLeft}");
+
+      expect(screen.getByText("Sat, Mar 7, 2026").parentElement).toHaveTextContent(reading);
+    });
   });
 });

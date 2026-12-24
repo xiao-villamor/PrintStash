@@ -1,3 +1,4 @@
+import { useChartEntrance } from "@/lib/use-chart-entrance";
 import { useId, useMemo, useState, type PointerEvent } from "react";
 import { currentLocale, uiText } from "@/lib/locale";
 import { STATES, stateTimeline, type PrinterState, type StateInterval } from "./state-timeline";
@@ -71,6 +72,7 @@ export function StateSegments({
   ticks: number[];
   tz: string;
 }) {
+  const trace = useChartEntrance("chart-draw");
   const segments = useMemo(() => stateTimeline(intervals, from, to), [intervals, from, to]);
   const [selection, setSelection] = useState<{ index: number; position: number } | null>(null);
   const id = useId();
@@ -104,7 +106,8 @@ export function StateSegments({
         aria-label={uiText("fleet.activityOf", { name, summary: uiText("fleet.activity") })}
         aria-describedby={selected ? id : undefined}
         tabIndex={0}
-        className="relative h-9 overflow-hidden rounded-md ring-1 ring-border focus-visible:ring-2 focus-visible:ring-ring"
+        className={`relative h-9 overflow-hidden rounded-md ring-1 ring-border focus-visible:ring-2 focus-visible:ring-ring ${trace.className}`}
+        onAnimationEnd={trace.onAnimationEnd}
         onFocus={() => {
           if (!selection) select(0);
         }}
