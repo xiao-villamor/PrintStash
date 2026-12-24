@@ -43,6 +43,8 @@ from sqlalchemy import (
 from sqlmodel import col
 
 from app.db.models import SENTINEL_FILE_HASH, DerivativeKind, File, FileType, JobKind
+from app.modules.media.three_mf_plates import PlateLayoutFailure
+from app.modules.media.three_mf_profile import ProfileFailure
 
 # Recipe versions. Bump rule: see the module docstring.
 MESH_GEOMETRY_RECIPE = 12
@@ -64,7 +66,7 @@ TOOLPATH_RECIPE = 1
 VIEWER_STL_RECIPE = 3
 # The browser viewer's compact mesh (backend/rust/src/viewer_mesh.rs FORMAT 1).
 VIEWER_MESH_RECIPE = 1
-PLATES_RECIPE = 1
+PLATES_RECIPE = 2
 # Adds the slicer that saved the project.
 PROJECT_PROFILE_RECIPE = 3
 PREVIEWS_RECIPE = 3
@@ -111,6 +113,11 @@ class DerivativeGroup:
     (``on_demand.request`` sets it): only requested Artifacts are owed, and a
     request is what makes the work interactive. Groups without one derive for
     every applicable Artifact.
+
+    ``final_failures`` are the reasons that follow from the Artifact's bytes
+    alone. Another attempt at the same recipe cannot end differently, so a
+    reader is never offered one. A reason that also depends on this server,
+    such as its memory limits, does not belong here.
     """
 
     definition: JobKind
@@ -122,6 +129,7 @@ class DerivativeGroup:
         default_factory=dict
     )
     demand: str | None = None
+    final_failures: frozenset[str] = frozenset()
 
     def __post_init__(self) -> None:
         for overrides in self.format_recipes.values():
@@ -179,6 +187,7 @@ GROUPS: tuple[DerivativeGroup, ...] = (
         definition=JobKind.DERIVATIVES_PROJECT_PROFILE,
         recipes={DerivativeKind.PROJECT_PROFILE: PROJECT_PROFILE_RECIPE},
         label="3MF project settings",
+        final_failures=frozenset(ProfileFailure),
         applies=lambda: and_(_real(), col(File.file_type) == FileType.THREE_MF),
         applies_to=lambda file: (
             file.sha256 != SENTINEL_FILE_HASH and file.file_type == FileType.THREE_MF
@@ -310,6 +319,7 @@ GROUPS: tuple[DerivativeGroup, ...] = (
         definition=JobKind.DERIVATIVES_PLATES,
         recipes={DerivativeKind.PLATES: PLATES_RECIPE},
         label="3MF plates",
+        final_failures=frozenset(PlateLayoutFailure),
         applies=lambda: and_(_real(), col(File.file_type) == FileType.THREE_MF),
         applies_to=lambda file: (
             file.sha256 != SENTINEL_FILE_HASH and file.file_type == FileType.THREE_MF

@@ -2129,12 +2129,32 @@ class TestDerivePlates:
 
         assert [plate.number for plate in _plates(db_session, artifact.id)] == [1, 2]
 
-    def test_a_layout_that_cannot_be_placed_is_terminal(
+    def test_stores_plates_it_cannot_place_without_a_region(
         self, db_session: Session, stored
     ) -> None:
         artifact = stored(
             "rack.3mf",
-            build_multi_plate_project(printable_area=None),
+            build_multi_plate_project(placements=((128.0, 128.0), (128.0, 128.0))),
+            file_type=FileType.THREE_MF,
+        )
+
+        outcome = producers.derive_plates(artifact.id)
+
+        assert outcome.kinds == {DerivativeKind.PLATES: "ready"}
+        assert [
+            (plate.number, plate.image_member, plate.min_x, plate.max_y)
+            for plate in _plates(db_session, artifact.id)
+        ] == [
+            (1, "Metadata/plate_1.png", None, None),
+            (2, "Metadata/plate_2.png", None, None),
+        ]
+
+    def test_an_unreadable_layout_is_terminal(
+        self, db_session: Session, stored
+    ) -> None:
+        artifact = stored(
+            "rack.3mf",
+            build_multi_plate_project(model_settings="<config><plate>"),
             file_type=FileType.THREE_MF,
         )
 
@@ -2142,7 +2162,10 @@ class TestDerivePlates:
 
         assert outcome.kinds == {DerivativeKind.PLATES: "failed"}
         row = _rows(db_session, artifact.id)[DerivativeKind.PLATES]
-        assert (row.failure_reason, row.next_attempt_at) == ("plate_bed_unknown", None)
+        assert (row.failure_reason, row.next_attempt_at) == (
+            "plate_layout_malformed",
+            None,
+        )
 
     def test_a_vanished_source_is_transient(
         self, db_session: Session, stored, remove_blob_key

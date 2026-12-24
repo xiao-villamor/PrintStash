@@ -31,7 +31,7 @@ import zlib
 from collections import OrderedDict
 from dataclasses import dataclass
 from io import BufferedReader, FileIO
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from app.modules.media import three_mf_package as package
@@ -134,29 +134,6 @@ class _AdmissionArchiveStream(BufferedReader):
         return super().read(size)
 
 
-def _object_id(value: bytes | None) -> int:
-    if value is None or not value.isdigit() or not 1 <= int(value) <= 2**31 - 1:
-        raise _Unresolvable("object id")
-    return int(value)
-
-
-def _target(part: str, attrs: package.Attributes, production: frozenset[bytes]) -> str:
-    # The reader follows only the production namespace's path; any other
-    # "path" attribute leaves the reference inside its own part.
-    paths = [
-        value
-        for (prefix, name), value in attrs.items()
-        if name == b"path" and prefix in production
-    ]
-    if not paths:
-        return part
-    (path,) = paths
-    target = path.decode("utf-8", "strict").lstrip("/")
-    if "\\" in target or ".." in PurePosixPath(target).parts:
-        raise _Unresolvable("unsafe path")
-    return target
-
-
 class _Budget:
     def __init__(self, wall_seconds: float, cpu_seconds: float) -> None:
         self.deadline = time.monotonic() + wall_seconds
@@ -235,14 +212,14 @@ def _scan_part(
             if tag == b"build":
                 has_build = True
             elif tag == b"object":
-                object_id = _object_id(attrs.get((None, b"id")))
+                object_id = package.object_id(attrs.get((None, b"id")))
                 if object_id in objects:
                     raise _Unresolvable("duplicate object")
                 current = objects[object_id] = _Object(0, [])
             else:
                 reference = (
-                    _target(name, attrs, model.production_prefixes),
-                    _object_id(attrs.get((None, b"objectid"))),
+                    package.referenced_part(name, attrs, model.production_prefixes),
+                    package.object_id(attrs.get((None, b"objectid"))),
                 )
                 if tag == b"item":
                     items.append(reference)

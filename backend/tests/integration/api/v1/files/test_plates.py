@@ -52,6 +52,7 @@ class TestFilePlates:
         assert response.status_code == 200, response.text
         assert response.json() == {
             "state": "ready",
+            "placement_issue": None,
             "plates": [
                 {
                     "number": 1,
@@ -80,6 +81,36 @@ class TestFilePlates:
             ],
         }
 
+    @pytest.mark.parametrize(
+        ("changes", "issue"),
+        [
+            pytest.param(
+                {"placements": ((128.0, 128.0), (128.0, 128.0))},
+                "plate_layout_mismatch",
+                id="object-off-its-plate",
+            ),
+            pytest.param(
+                {"printable_area": None}, "plate_bed_unknown", id="bed-not-saved"
+            ),
+        ],
+    )
+    def test_names_why_the_plates_have_no_region(
+        self, client, auth_headers, project, changes, issue
+    ):
+        artifact = project(build_multi_plate_project(**changes))
+        producers.derive_plates(artifact.id)
+
+        response = client.get(
+            f"/api/v1/files/{artifact.id}/plates", headers=auth_headers
+        )
+
+        body = response.json()
+        assert (body["state"], body["placement_issue"]) == ("ready", issue)
+        assert [(plate["name"], plate["region"]) for plate in body["plates"]] == [
+            ("Main parts", None),
+            ("Wall mount", None),
+        ]
+
     def test_reports_a_pending_layout_before_derivation(
         self, client, auth_headers, project
     ):
@@ -89,7 +120,11 @@ class TestFilePlates:
             f"/api/v1/files/{artifact.id}/plates", headers=auth_headers
         )
 
-        assert response.json() == {"state": "pending", "plates": []}
+        assert response.json() == {
+            "state": "pending",
+            "placement_issue": None,
+            "plates": [],
+        }
 
     def test_reports_a_package_that_is_not_a_project_as_skipped(
         self, client, auth_headers, project
@@ -101,7 +136,11 @@ class TestFilePlates:
             f"/api/v1/files/{artifact.id}/plates", headers=auth_headers
         )
 
-        assert response.json() == {"state": "skipped", "plates": []}
+        assert response.json() == {
+            "state": "skipped",
+            "placement_issue": None,
+            "plates": [],
+        }
 
     def test_omits_the_preview_of_a_plate_the_slicer_saved_none_for(
         self, client, auth_headers, project
@@ -165,6 +204,21 @@ class TestFilePlateImage:
 
         assert response.status_code == 200, response.text
         assert response.headers["content-type"] == "image/png"
+        assert response.content == png(width=5, height=4)
+
+    def test_serves_the_preview_of_a_plate_it_could_not_place(
+        self, client, auth_headers, project
+    ):
+        artifact = project(
+            build_multi_plate_project(placements=((128.0, 128.0), (128.0, 128.0)))
+        )
+        producers.derive_plates(artifact.id)
+
+        response = client.get(
+            f"/api/v1/files/{artifact.id}/plates/2/image", headers=auth_headers
+        )
+
+        assert response.status_code == 200, response.text
         assert response.content == png(width=5, height=4)
 
     def test_allows_a_reader_of_the_parent_collection(

@@ -40,6 +40,21 @@
   text-align: left;
   background: var(--card);
 }
+.model-plate-options[data-previews-only] {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr));
+  max-height: 16rem;
+}
+.model-plate-preview {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+.model-plate-preview > .model-plate-thumbnail {
+  width: 112px;
+  height: 112px;
+  border-radius: 6px;
+}
 .model-plate-choice[aria-pressed="true"] {
   border-color: var(--foreground);
   background: var(--card);
