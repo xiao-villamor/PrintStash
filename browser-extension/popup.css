@@ -475,7 +475,8 @@ small {
   cursor: pointer;
 }
 
-.check-field p {
+.check-field p,
+.check-field .check-field {
   grid-column: 2;
   margin: 0;
 }
@@ -1607,7 +1608,7 @@ button.row-open:active:not(:disabled) {
   transform: none;
 }
 
-.check-field,
+#grouping-field,
 .cover-picker {
   order: -1;
 }

@@ -2534,6 +2534,8 @@
   "inbox.openMultipart": "Open multipart model",
   "inbox.group": "Group into one multipart model",
   "inbox.groupHint": "Each file becomes a part. Print profiles of the same design become options of one part.",
+  "inbox.pieces": "These print profiles are different pieces",
+  "inbox.piecesHint": "Check this when the design needs all of them. Each profile becomes a part.",
   "inbox.view": "View",
   "inbox.state.captured": "Captured",
   "inbox.state.resolving": "Resolving",

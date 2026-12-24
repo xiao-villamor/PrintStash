@@ -250,6 +250,8 @@ const openPendingButton = requiredElement("#open-pending", HTMLButtonElement);
 const groupingField = requiredElement("#grouping-field", HTMLElement);
 const groupParts = requiredElement("#group-parts", HTMLInputElement);
 const groupingHint = requiredElement("#grouping-hint", HTMLElement);
+const piecesField = requiredElement("#pieces-field", HTMLElement);
+const profilePieces = requiredElement("#profile-pieces", HTMLInputElement);
 const reviewBeforeImporting = requiredElement("#review-before-importing", HTMLInputElement);
 const importAgainButton = requiredElement("#import-again", HTMLButtonElement);
 const inboxButton = requiredElement("#open-inbox", HTMLButtonElement);
@@ -590,6 +592,7 @@ function retireCapture() {
   openingCheck = false;
   importAccount = null;
   groupingSupported = false;
+  profilePieces.checked = false;
   importAgain = false;
   collection.reset();
   tagsInput.value = "";
@@ -950,6 +953,7 @@ async function restoreDetachedCapture(signal: AbortSignal) {
   if (restored.collection) collection.choose(restored.collection);
   tagsInput.value = restored.tags;
   groupParts.checked = restored.grouped;
+  profilePieces.checked = restored.pieces;
   importAgain = restored.importAgain;
   const deadlines = [signal, AbortSignal.timeout(captureTimeoutMs(PAGE_REQUEST_DEADLINE_MS))];
   if (restored.fileIds && isRichProvider(activeSource)) {
@@ -1028,6 +1032,7 @@ async function detachForFileDialog(input: HTMLInputElement): Promise<void> {
     collection: collection.destination ?? null,
     tags: tagsInput.value,
     grouped: groupParts.checked,
+    pieces: profilePieces.checked,
     savedAt: Date.now(),
   });
   const windows = (
@@ -1383,6 +1388,8 @@ function renderImportAvailability() {
   if (gallerySelection) gallerySelection.element.disabled = importBusy;
   const grouped = groupingSupported && canCapture ? groupingDescription(selected) : null;
   groupingField.hidden = !grouped;
+  piecesField.hidden =
+    !grouped || !groupParts.checked || selected.filter((file) => file.profile).length < 2;
   groupingHint.textContent = grouped ?? "";
   const tooMany = count > CAPTURE_MAX_FILES;
   const tooManyImages = selectedPhotos + (coverPreviewUrl ? 1 : 0) > CAPTURE_MAX_IMAGES;
@@ -1455,6 +1462,7 @@ function groupingDescription(selected: { fileType: string; profile?: unknown }[]
       : "Each model in the ZIP becomes a part.";
   if (selected.length < 2) return null;
   const profiles = selected.filter((file) => file.profile).length;
+  if (profiles > 1 && profilePieces.checked) return "Each file becomes a part.";
   if (profiles === selected.length) return "Print profiles become options of the same part.";
   return profiles > 1
     ? "Each file becomes a part. Print profiles become options of one part."
@@ -1463,7 +1471,8 @@ function groupingDescription(selected: { fileType: string; profile?: unknown }[]
 
 function chosenGrouping(): ImportGrouping | undefined {
   if (groupingField.hidden) return undefined;
-  return groupParts.checked ? "multipart" : "separate";
+  if (!groupParts.checked) return "separate";
+  return !piecesField.hidden && profilePieces.checked ? "parts" : "multipart";
 }
 
 /** Once files are moving, the form gives way to what is happening to them. */
@@ -1915,6 +1924,8 @@ async function takePreparedSetup(page: Page) {
 pairingMethod.addEventListener("change", renderCredentialFields);
 apiKeyMethod.addEventListener("change", renderCredentialFields);
 attachDownload.addEventListener("click", () => manualFileInput.click());
+groupParts.addEventListener("change", renderImportAvailability);
+profilePieces.addEventListener("change", renderImportAvailability);
 manualFileInput.addEventListener("change", () => {
   // Keep the reviewed file selection until the native dialog returns a file.
   if (pendingSelection && !importBusy && manualFileInput.files?.length) {

@@ -15,7 +15,7 @@ export type InboxItemState =
   | "dismissed";
 
 /** What the files of one import become: a Model each, or one Multipart Model. */
-export type InboxGrouping = "separate" | "multipart";
+export type InboxGrouping = "separate" | "multipart" | "parts";
 export type InboxItemCompletion = "complete" | "partial";
 export type InboxItemResultState = "imported" | "deduplicated" | "failed";
 

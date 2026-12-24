@@ -123,9 +123,7 @@ class TestSeveralProfiles:
 
         assert names == {"a.stl": "Hinged Box", "b.stl": "Hinged Box, fine"}
 
-    def test_same_named_profiles_say_which_is_which(
-        self, library: Library
-    ) -> None:
+    def test_same_named_profiles_say_which_is_which(self, library: Library) -> None:
         names = _import(
             library,
             {"a.stl": FAST, "b.stl": FINE},

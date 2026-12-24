@@ -2524,6 +2524,8 @@
   "inbox.openMultipart": "マルチパートモデルを開く",
   "inbox.group": "1 つのマルチパートモデルにまとめる",
   "inbox.groupHint": "各ファイルが 1 つのパーツになります。同じデザインの印刷プロファイルは、1 つのパーツの選択肢になります。",
+  "inbox.pieces": "これらの印刷プロファイルは別々のパーツです",
+  "inbox.piecesHint": "デザインにすべて必要な場合に選択します。各プロファイルが 1 つのパーツになります。",
   "inbox.view": "表示",
   "inbox.state.captured": "取り込み済み",
   "inbox.state.resolving": "解決中",

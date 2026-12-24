@@ -58,7 +58,7 @@ def update(
         )
     if payload.grouping is not None:
         if (
-            payload.grouping is InboxGrouping.MULTIPART
+            payload.grouping is not InboxGrouping.SEPARATE
             and stored_data.stored_manifest(row.manifest_json).get("kind")
             == "collection"
         ):

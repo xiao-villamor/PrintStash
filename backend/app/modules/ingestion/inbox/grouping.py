@@ -2,7 +2,7 @@
 
 Owns the decision of which Models belong together and what each one is in the set:
 a separate file is a Part, and the print profiles of one design are alternatives of a
-single Part. The set lives in the library and outlives the item, which only keeps
+single Part unless the owner says they are different pieces. The set lives in the library and outlives the item, which only keeps
 its ID so a later attempt extends that set instead of creating another.
 """
 
@@ -61,7 +61,7 @@ _MAX_PART_NAME = 128
 class _Member:
     model_id: int
     name: str
-    is_profile: bool
+    is_alternative: bool
 
 
 def group_imported(flow: InboxBatchImport) -> BatchSupplement | None:
@@ -70,7 +70,7 @@ def group_imported(flow: InboxBatchImport) -> BatchSupplement | None:
     The Models are already in the library, so a failure here never undoes them: it is
     reported beside the files and leaves the item retryable.
     """
-    if flow.context["grouping"] is not InboxGrouping.MULTIPART:
+    if flow.context["grouping"] is InboxGrouping.SEPARATE:
         return None
     try:
         multipart_model_id = _save_set(flow)
@@ -114,7 +114,9 @@ def _published_names(flow: InboxBatchImport) -> dict[int, str]:
     return names
 
 
-def _members(session: Session, row: InboxItem, names: dict[int, str]) -> list[_Member]:
+def _members(
+    session: Session, row: InboxItem, names: dict[int, str], grouping: InboxGrouping
+) -> list[_Member]:
     """The published Models that are still in the library, in the captured order."""
     available = set(
         session.exec(
@@ -131,7 +133,11 @@ def _members(session: Session, row: InboxItem, names: dict[int, str]) -> list[_M
         ).all()
     )
     return [
-        _Member(model_id, name, model_id in profile_models)
+        _Member(
+            model_id,
+            name,
+            grouping is InboxGrouping.MULTIPART and model_id in profile_models,
+        )
         for model_id, name in names.items()
         if model_id in available
     ]
@@ -185,17 +191,17 @@ def _part_name(value: str, taken: set[str]) -> str:
 def _new_parts(
     members: Iterable[_Member], title: str, taken: set[str]
 ) -> list[MultipartPartWrite]:
-    """One Part per file, and one Part whose Choices are the design's print profiles."""
+    """One Part per file, and one Part whose Choices are the alternatives."""
     members = list(members)
-    profiles = [
+    alternatives = [
         MultipartChoiceWrite(model_id=member.model_id)
         for member in members
-        if member.is_profile
+        if member.is_alternative
     ]
     parts = []
-    if profiles:
+    if alternatives:
         parts.append(
-            MultipartPartWrite(name=_part_name(title, taken), choices=profiles)
+            MultipartPartWrite(name=_part_name(title, taken), choices=alternatives)
         )
     parts.extend(
         MultipartPartWrite(
@@ -203,7 +209,7 @@ def _new_parts(
             choices=[MultipartChoiceWrite(model_id=member.model_id)],
         )
         for member in members
-        if not member.is_profile
+        if not member.is_alternative
     )
     return parts
 
@@ -227,7 +233,7 @@ def _save_set(flow: InboxBatchImport) -> int | None:
         user = session.get(User, row.owner_user_id)
         if user is None or not user.is_active:
             raise OperationError("pending_import_owner_missing")
-        members = _members(session, row, names)
+        members = _members(session, row, names, flow.context["grouping"])
         saved = _saved_set(session, user, row)
         if saved is None:
             if len(members) < 2:
@@ -272,21 +278,18 @@ def _extend(
     if not missing:
         return
     claim(session, user, saved, _current_edit(saved))
-    profile_models = {member.model_id for member in members if member.is_profile}
+    interchangeable = {member.model_id for member in members if member.is_alternative}
+    holders = {
+        choice.multipart_part_id
+        for choice in choices
+        if choice.model_id in interchangeable
+    }
     alternatives: dict[int, list[int]] = {}
-    profile_part = next(
-        (
-            choice.multipart_part_id
-            for choice in choices
-            if choice.model_id in profile_models
-        ),
-        None,
-    )
-    if profile_part is not None:
-        added = [member.model_id for member in missing if member.is_profile]
-        missing = [member for member in missing if not member.is_profile]
+    if len(holders) == 1:
+        added = [member.model_id for member in missing if member.is_alternative]
+        missing = [member for member in missing if not member.is_alternative]
         if added:
-            alternatives[profile_part] = added
+            alternatives[holders.pop()] = added
     names = session.exec(
         select(MultipartPart.name_key).where(
             MultipartPart.multipart_model_id == saved.id

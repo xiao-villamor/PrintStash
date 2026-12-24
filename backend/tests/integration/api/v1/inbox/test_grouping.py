@@ -43,6 +43,16 @@ def sets(db_session: Session) -> Callable[[], int]:
     return count
 
 
+def _profiles(*names: str, grouping: str = "multipart") -> dict[str, Any]:
+    return {
+        "grouping": grouping,
+        "schema_version": 3,
+        "profiles": {
+            name: {"id": name, "name": name, "origin": "provider"} for name in names
+        },
+    }
+
+
 class TestGroupedCapture:
     def test_makes_each_file_a_part_of_one_multipart_model(
         self, library: Library
@@ -90,17 +100,32 @@ class TestGroupedCapture:
 
         item = library.capture(
             files,
-            grouping="multipart",
-            schema_version=3,
-            profiles={
-                name: {"id": name, "name": name, "origin": "provider"}
-                for name in ("fast.gcode", "strong.gcode")
-            },
+            **_profiles("fast.gcode", "strong.gcode"),
         )
 
         models = _models(item)
         assert library.composition(item["resulting_multipart_model_id"]) == {
             "Hinged Box": [models["fast.gcode"], models["strong.gcode"]],
+            "stand": [models["stand.stl"]],
+        }
+
+    def test_makes_each_print_profile_a_part_when_they_are_different_pieces(
+        self, library: Library
+    ) -> None:
+        item = library.capture(
+            {
+                "Keycaps.gcode": gcode(marker="keycaps"),
+                "Clicker base.gcode": gcode(marker="base"),
+                "stand.stl": BASE,
+            },
+            **_profiles("Keycaps.gcode", "Clicker base.gcode", grouping="parts"),
+        )
+
+        models = _models(item)
+        assert item["grouping"] == "parts"
+        assert library.composition(item["resulting_multipart_model_id"]) == {
+            "Keycaps": [models["Keycaps.gcode"]],
+            "Clicker base": [models["Clicker base.gcode"]],
             "stand": [models["stand.stl"]],
         }
 
@@ -211,26 +236,16 @@ class TestExistingSet:
     def test_a_new_profile_joins_the_choices_of_its_design(
         self, library: Library
     ) -> None:
-        def profiles(*names: str) -> dict[str, Any]:
-            return {
-                "grouping": "multipart",
-                "schema_version": 3,
-                "profiles": {
-                    name: {"id": name, "name": name, "origin": "provider"}
-                    for name in names
-                },
-            }
-
         fast, strong, quiet = (gcode(marker=m) for m in ("fast", "strong", "quiet"))
         first = library.capture(
             {"fast.gcode": fast, "strong.gcode": strong},
-            **profiles("fast.gcode", "strong.gcode"),
+            **_profiles("fast.gcode", "strong.gcode"),
         )
         second = library.capture(
             {"fast.gcode": fast, "quiet.gcode": quiet},
             request_key="second",
             import_again=True,
-            **profiles("fast.gcode", "quiet.gcode"),
+            **_profiles("fast.gcode", "quiet.gcode"),
         )
 
         assert library.composition(second["resulting_multipart_model_id"]) == {
@@ -239,6 +254,37 @@ class TestExistingSet:
                 _models(first)["strong.gcode"],
                 _models(second)["quiet.gcode"],
             ]
+        }
+
+    @pytest.mark.parametrize(
+        ("grouping", "added"),
+        [("parts", "Lid"), ("multipart", "Hinged Box")],
+        ids=["another-piece", "an-alternative-of-no-piece-in-particular"],
+    )
+    def test_a_new_profile_does_not_join_a_set_of_different_pieces(
+        self, library: Library, grouping: str, added: str
+    ) -> None:
+        keycaps, base = gcode(marker="keycaps"), gcode(marker="base")
+        first = library.capture(
+            {"Keycaps.gcode": keycaps, "Base.gcode": base},
+            **_profiles("Keycaps.gcode", "Base.gcode", grouping="parts"),
+        )
+
+        second = library.capture(
+            {
+                "Keycaps.gcode": keycaps,
+                "Base.gcode": base,
+                "Lid.gcode": gcode(marker="lid"),
+            },
+            request_key="second",
+            import_again=True,
+            **_profiles("Keycaps.gcode", "Base.gcode", "Lid.gcode", grouping=grouping),
+        )
+
+        assert library.composition(second["resulting_multipart_model_id"]) == {
+            "Keycaps": [_models(first)["Keycaps.gcode"]],
+            "Base": [_models(first)["Base.gcode"]],
+            added: [_models(second)["Lid.gcode"]],
         }
 
     def test_extending_makes_an_open_editor_reload(self, library: Library) -> None:
@@ -351,8 +397,9 @@ class TestChoosingTheGrouping:
         assert resumed["id"] == unchanged["id"] == first["id"]
         assert (resumed["grouping"], unchanged["grouping"]) == ("separate", "separate")
 
+    @pytest.mark.parametrize("choice", ["multipart", "parts"])
     def test_refuses_to_group_a_provider_collection(
-        self, library: Library, db_session: Session, make_item
+        self, library: Library, db_session: Session, make_item, choice: str
     ) -> None:
         item_id = library.start({"base.stl": BASE})["id"]
         row = db_session.get(InboxItem, item_id)
@@ -365,7 +412,7 @@ class TestChoosingTheGrouping:
         refused = library.client.patch(
             f"/api/v1/inbox/{item_id}",
             headers=library.headers,
-            json={"grouping": "multipart"},
+            json={"grouping": choice},
         )
 
         assert (refused.status_code, refused.json()["detail"]) == (

@@ -55,6 +55,13 @@ export function inboxCanGroup(item: InboxItem, files: InboxManifestFile[]): bool
   return files.length > 1 || files.some((file) => /\.zip$/i.test(file.name));
 }
 
+/** How many of these files are print profiles of the captured design. */
+export function inboxProfileCount(item: InboxItem, files: InboxManifestFile[]): number {
+  if (item.manifest.schema_version !== 3) return 0;
+  const { profiles } = item.manifest;
+  return files.filter((file) => file.id in profiles).length;
+}
+
 /** Where a finished import opens: its Multipart Model, or else its Model. */
 export function inboxResultPath(item: InboxItem): string | null {
   if (item.state !== "completed") return null;

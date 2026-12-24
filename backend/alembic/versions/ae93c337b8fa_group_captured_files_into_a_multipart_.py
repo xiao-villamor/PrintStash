@@ -33,7 +33,7 @@ def upgrade() -> None:
         )
         batch_op.create_check_constraint(
             batch_op.f("ck_inbox_items_grouping_values"),
-            "grouping IN ('separate', 'multipart')",
+            "grouping IN ('separate', 'multipart', 'parts')",
         )
         batch_op.create_index(
             batch_op.f("ix_inbox_items_resulting_multipart_model_id"),

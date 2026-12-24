@@ -32,6 +32,7 @@ export interface DetachedCapture<Manual> {
   collection: CaptureDestination | null;
   tags: string;
   grouped: boolean;
+  pieces: boolean;
   savedAt: number;
 }
 
@@ -98,6 +99,7 @@ export async function takeDetachedCapture<Manual>(
     typeof capture.tags !== "string" ||
     typeof capture.importAgain !== "boolean" ||
     typeof capture.grouped !== "boolean" ||
+    typeof capture.pieces !== "boolean" ||
     (capture.fileIds !== undefined &&
       (capture.manual !== null ||
         !Array.isArray(capture.fileIds) ||
@@ -121,6 +123,7 @@ export async function takeDetachedCapture<Manual>(
     collection: capture.collection as CaptureDestination | null,
     tags: capture.tags,
     grouped: capture.grouped,
+    pieces: capture.pieces,
     savedAt: capture.savedAt,
   };
 }

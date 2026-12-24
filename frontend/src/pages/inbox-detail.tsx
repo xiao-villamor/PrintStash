@@ -1,6 +1,7 @@
 import {
   inboxCanGroup,
   inboxFiles,
+  inboxProfileCount,
   inboxProviderLabel,
   inboxResultPath,
   inboxRetryScope,
@@ -43,6 +44,7 @@ import { getSessionVersion, requireSessionVersion } from "@/lib/session-transpor
 import { toast } from "@/lib/toast";
 import type { PendingImportUpdate } from "@/lib/api/inbox";
 import type { CollectionNodeRead, InboxItem } from "@/types";
+import type { InboxGrouping } from "@/types/inbox";
 import { safeHttpUrl } from "@/components/model-detail/source-url";
 
 export interface InboxDetailApi {
@@ -108,26 +110,57 @@ function capturedTitle(item: InboxItem): string | null {
   return item.display_title?.trim() || null;
 }
 
-function GroupingOption({
+function ReviewOption({
+  label,
+  hint,
   checked,
   onChange,
 }: {
+  label: string;
+  hint: string;
   checked: boolean;
   onChange: (checked: boolean) => void;
 }) {
-  const { t } = useI18n();
   return (
-    <label className="grid cursor-action grid-cols-[auto_minmax(0,1fr)] items-start gap-x-3 border-t border-border px-5 py-4 text-sm">
-      <Checkbox
-        checked={checked}
-        onChange={() => onChange(!checked)}
-        ariaLabel={t("inbox.group")}
-      />
+    <label className="grid cursor-action grid-cols-[auto_minmax(0,1fr)] items-start gap-x-3 text-sm">
+      <Checkbox checked={checked} onChange={() => onChange(!checked)} ariaLabel={label} />
       <span className="min-w-0">
-        <span className="block font-medium">{t("inbox.group")}</span>
-        <span className="mt-0.5 block text-muted-foreground">{t("inbox.groupHint")}</span>
+        <span className="block font-medium">{label}</span>
+        <span className="mt-0.5 block text-muted-foreground">{hint}</span>
       </span>
     </label>
+  );
+}
+
+function GroupingOptions({
+  grouping,
+  hasProfiles,
+  onChange,
+}: {
+  grouping: InboxGrouping;
+  hasProfiles: boolean;
+  onChange: (grouping: InboxGrouping) => void;
+}) {
+  const { t } = useI18n();
+  return (
+    <div className="space-y-3 border-t border-border px-5 py-4">
+      <ReviewOption
+        label={t("inbox.group")}
+        hint={t("inbox.groupHint")}
+        checked={grouping !== "separate"}
+        onChange={(grouped) => onChange(grouped ? "multipart" : "separate")}
+      />
+      {hasProfiles && grouping !== "separate" && (
+        <div className="pl-9">
+          <ReviewOption
+            label={t("inbox.pieces")}
+            hint={t("inbox.piecesHint")}
+            checked={grouping === "parts"}
+            onChange={(pieces) => onChange(pieces ? "parts" : "multipart")}
+          />
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -169,7 +202,7 @@ export default function InboxDetailPage({ api = defaultInboxDetailApi }: { api?:
     base: InboxItem;
     selected: string[];
     tags: string;
-    grouped: boolean;
+    grouping: InboxGrouping;
     destination: string;
     pickedCollection: CollectionNodeRead | null;
     collectionName: string;
@@ -189,7 +222,7 @@ export default function InboxDetailPage({ api = defaultInboxDetailApi }: { api?:
                 : (item.manifest.selected_ids ??
                   (inboxFiles(item).length === 1 ? inboxFiles(item).map((file) => file.id) : [])),
             tags: item.requested_tags.join(", "),
-            grouped: item.grouping === "multipart",
+            grouping: item.grouping,
             destination:
               item.target_collection_id === null
                 ? NEW_COLLECTION
@@ -253,7 +286,7 @@ export default function InboxDetailPage({ api = defaultInboxDetailApi }: { api?:
     );
   const selectedFiles = choices.filter((file) => selected.includes(file.id));
   const canGroup = inboxCanGroup(item, selectedFiles);
-  const grouped = review?.grouped ?? false;
+  const grouping = review?.grouping ?? "separate";
   const saveReview = async (collectionId: number | null, session: number) => {
     const payload: PendingImportUpdate = {
       collection_id: collectionId,
@@ -263,7 +296,7 @@ export default function InboxDetailPage({ api = defaultInboxDetailApi }: { api?:
         .filter(Boolean),
       selected_ids: selected,
     };
-    if (canGroup) payload.grouping = grouped ? "multipart" : "separate";
+    if (canGroup) payload.grouping = grouping;
     await commands.update.mutateAsync({ session, id: item.id, payload });
   };
   const resolveDestination = async (session: number): Promise<number | null> => {
@@ -516,9 +549,10 @@ export default function InboxDetailPage({ api = defaultInboxDetailApi }: { api?:
                   </div>
                 </fieldset>
                 {canGroup && (
-                  <GroupingOption
-                    checked={grouped}
-                    onChange={(grouped) => editReview({ grouped })}
+                  <GroupingOptions
+                    grouping={grouping}
+                    hasProfiles={inboxProfileCount(item, selectedFiles) > 1}
+                    onChange={(grouping) => editReview({ grouping })}
                   />
                 )}
               </CardContent>

@@ -179,10 +179,16 @@ class InboxImportIntent(str, Enum):
 
 
 class InboxGrouping(str, Enum):
-    """What the files of one Pending Import become in the library."""
+    """What the files of one Pending Import become in the library.
+
+    ``MULTIPART`` reads the print profiles of a design as alternatives of one Part.
+    ``PARTS`` makes each profile a Part too, for a design whose profiles are the
+    different pieces it needs.
+    """
 
     SEPARATE = "separate"
     MULTIPART = "multipart"
+    PARTS = "parts"
 
 
 class InboxReviewReason(str, Enum):

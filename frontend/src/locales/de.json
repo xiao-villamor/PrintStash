@@ -2534,6 +2534,8 @@
   "inbox.openMultipart": "Mehrteiliges Modell öffnen",
   "inbox.group": "Zu einem mehrteiligen Modell zusammenfassen",
   "inbox.groupHint": "Jede Datei wird ein Teil. Druckprofile desselben Designs werden Optionen eines Teils.",
+  "inbox.pieces": "Diese Druckprofile sind verschiedene Teile",
+  "inbox.piecesHint": "Aktiviere dies, wenn das Design alle braucht. Jedes Profil wird ein Teil.",
   "inbox.view": "Ansehen",
   "inbox.state.captured": "Erfasst",
   "inbox.state.resolving": "Wird aufgelöst",

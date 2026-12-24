@@ -37,7 +37,8 @@ const capture = {
   importAgain: true,
   collection: { id: 7, label: "Parts" },
   tags: "boat",
-  grouped: false,
+  grouped: true,
+  pieces: true,
   savedAt: 1_000,
 };
 
@@ -95,6 +96,7 @@ describe("detached capture", () => {
     ["a stale hand-off", { savedAt: 1_000 - 11 * 60 * 1000 }],
     ["a malformed collection", { collection: { id: "7", label: "Parts" } }],
     ["an unreadable grouping choice", { grouped: "yes" }],
+    ["an unreadable choice of pieces", { pieces: undefined }],
     ["an unknown attach step", { manual: { kind: "other" } }],
   ])("ignores and discards %s", async (_label, change: Record<string, unknown>) => {
     const session = memorySession();

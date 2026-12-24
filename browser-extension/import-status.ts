@@ -3,7 +3,7 @@ import { CaptureAuthenticationError, CaptureResponseError } from "./core.ts";
 
 export type ImportIntent = "import" | "review";
 /** What several files of one publication become in the library. */
-export type ImportGrouping = "multipart" | "separate";
+export type ImportGrouping = "multipart" | "parts" | "separate";
 
 export const captureRecoveryMessages: Record<string, string> = {
   url_target_not_public:

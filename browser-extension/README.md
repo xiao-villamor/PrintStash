@@ -152,8 +152,10 @@ Cover bytes stay out of extension storage.
 
 When you select several files or a ZIP, **Group into one multipart model** makes each
 file a part of one multipart model and print profiles options of a single part. It
-starts checked. Clear it to import separate models. The extension remembers the choice
-for this server and account, and hides the option on servers that do not support it. See
+starts checked. Clear it to import separate models. The extension remembers this choice
+for this server and account, and hides the option on servers that do not support it. If
+you need every selected profile, such as a base and its lid, check **These profiles are
+different pieces** to make each one a part. That answer applies to this design only. See
 [Several files from one page](../docs/vault-maintenance-and-capture.md#several-files-from-one-page).
 
 Choose **Review files and images** to load the marketplace selection before

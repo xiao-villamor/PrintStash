@@ -1898,7 +1898,7 @@ describe("popup browser adapters", () => {
           .filter((label) => !label.closest("[hidden], .visually-hidden"))
           .map((label) => label.textContent?.trim()),
       ),
-    ).toEqual([[], ["Collection"], ["Tags"], ["Add cover image"]]);
+    ).toEqual([[], [], ["Collection"], ["Tags"], ["Add cover image"]]);
   });
 
   describe.each([
@@ -2754,6 +2754,123 @@ describe("popup browser adapters", () => {
             "selectedIds" in details.args[0],
         ),
     ).toBe(false);
+  });
+
+  describe("several print profiles of one MakerWorld design", () => {
+    const checkbox = (selector: string) => requiredElement(selector, HTMLInputElement);
+
+    async function reviewedProfiles() {
+      await fakeBrowser.storage.local.set(pairedDevice);
+      fakeBrowser.tabs.query = vi.fn().mockResolvedValue([
+        {
+          id: 42,
+          title: "Clicker toy",
+          url: "https://makerworld.com/en/models/2917888-clicker-toy",
+        },
+      ]);
+      const sessions: Record<string, unknown>[] = [];
+      vi.stubGlobal("fetch", async (input: RequestInfo | URL, init: RequestInit = {}) => {
+        const path = new URL(String(input)).pathname;
+        if (path.endsWith("/health"))
+          return response({ status: "ok", name: "PrintStash", capture_import_intent: true });
+        if (path.endsWith("/capture-capabilities"))
+          return response({
+            owner_user_id: 9,
+            import_intent: true,
+            resumable_slots: true,
+            resumable_gallery: true,
+            grouping: true,
+          });
+        if (path.endsWith("/capture-source-status")) return response([]);
+        if (path.endsWith("/capture-sessions")) {
+          sessions.push(JSON.parse(stringBody(init)));
+          return response({ item: { id: 90, state: "completed" }, slots: [], recoverable: false });
+        }
+        if (path.endsWith("/capture-status"))
+          return response({ state: "completed", completion: "complete", resulting_model_id: 91 });
+        return response({}, 404);
+      });
+      const files = ["Keycaps", "Clicker base"].map((name, index) => ({
+        id: `profile-${index}`,
+        filename: `${name}.3mf`,
+        fileType: "other",
+        profile: { id: `profile-${index}`, name, origin: "provider" },
+      }));
+      fakeBrowser.scripting.executeScript = vi.fn(async ({ args }: { args?: unknown[] }) => {
+        const [request] = args ?? [];
+        if (typeof request !== "object" || request === null)
+          return [{ result: { pageTitle: "Clicker toy", jsonLd: [] } }];
+        if ("selectedIds" in request)
+          return [
+            {
+              result: {
+                ok: true,
+                links: files.map(({ id }) => ({
+                  id,
+                  url: `https://makerworld.bblmw.com/${id}.3mf`,
+                })),
+              },
+            },
+          ];
+        return [
+          {
+            result: {
+              ok: true,
+              metadata: {
+                fixtureVersion: "makerworld-design-service-v1",
+                sourceItemId: "2917888",
+                source: { title: "Clicker toy" },
+                files,
+              },
+            },
+          },
+        ];
+      }) as never;
+      await import("../popup.ts");
+      await vi.waitFor(() => expect(button("#capture").disabled).toBe(false));
+      button("#capture").click();
+      await vi.waitFor(() =>
+        expect(document.querySelectorAll("#candidate-list input")).toHaveLength(2),
+      );
+      document
+        .querySelectorAll<HTMLInputElement>("#candidate-list input")
+        .forEach((input) => input.checked || input.click());
+      return sessions;
+    }
+
+    it.each([
+      { they: "alternatives", hint: "Print profiles become options of the same part." },
+      { they: "pieces", hint: "Each file becomes a part." },
+    ])("become $they as the user says", async ({ they, hint }) => {
+      const sessions = await reviewedProfiles();
+      expect(checkbox("#profile-pieces").checked).toBe(false);
+      if (they === "pieces") checkbox("#profile-pieces").click();
+      expect(element("#grouping-hint").textContent).toBe(hint);
+
+      if (!button("#page-done").hidden) button("#page-done").click();
+      button("#capture").click();
+
+      await vi.waitFor(() =>
+        expect(sessions).toMatchObject([{ grouping: they === "pieces" ? "parts" : "multipart" }]),
+      );
+    });
+
+    it("are not asked about once they stay separate", async () => {
+      await reviewedProfiles();
+      expect(element("#pieces-field").hidden).toBe(false);
+
+      checkbox("#group-parts").click();
+
+      expect(element("#pieces-field").hidden).toBe(true);
+    });
+
+    it("are not asked about when only one is selected", async () => {
+      await reviewedProfiles();
+
+      document.querySelector<HTMLInputElement>("#candidate-list input")?.click();
+
+      expect(element("#grouping-field").hidden).toBe(true);
+    });
   });
 
   it("filters by print setting when filenames match", async () => {
@@ -5049,6 +5166,7 @@ describe("popup browser adapters", () => {
       expect(element("#file-count").textContent).toBe("2 of 2");
       expect(element("#grouping-field").hidden).toBe(false);
       expect(element("#grouping-hint").textContent).toBe("Each file becomes a part.");
+      expect(element("#pieces-field").hidden).toBe(true);
       expect(groupParts().checked).toBe(true);
 
       await importReviewed();

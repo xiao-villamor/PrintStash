@@ -268,6 +268,71 @@ describe("InboxDetailPage", () => {
     );
   });
 
+  describe("print profiles of one design", () => {
+    const profile = (id: string) => ({ id, name: id, origin: "provider" as const });
+    const twoProfiles: InboxItem = {
+      ...twoFiles,
+      grouping: "multipart",
+      manifest: {
+        schema_version: 3,
+        kind: "model_files",
+        source: { provider: "makerworld", fields: {} },
+        files: ["keycaps", "base"].map((id) => ({
+          id,
+          name: `${id}.3mf`,
+          size: 42,
+          file_type: "3mf",
+        })),
+        selected_ids: ["keycaps", "base"],
+        profiles: { keycaps: profile("keycaps"), base: profile("base") },
+      } as unknown as InboxItem["manifest"],
+    };
+    const piecesOption = () =>
+      screen.queryByRole("checkbox", { name: "These print profiles are different pieces" });
+
+    it.each([
+      { was: "multipart", sends: "parts" },
+      { was: "parts", sends: "multipart" },
+    ] as const)("changes from $was to $sends", async ({ was, sends }) => {
+      vi.mocked(api.getPendingImport).mockResolvedValue({ ...twoProfiles, grouping: was });
+      vi.mocked(api.importPendingImport).mockResolvedValue({ ...twoProfiles, state: "importing" });
+      const user = userEvent.setup();
+      renderPage();
+      await screen.findByText("keycaps.3mf");
+
+      await user.click(piecesOption()!);
+      await user.click(screen.getByRole("button", { name: "Import" }));
+
+      await waitFor(() =>
+        expect(api.updatePendingImport).toHaveBeenCalledWith(
+          7,
+          expect.objectContaining({ grouping: sends }),
+        ),
+      );
+    });
+
+    it("asks only while two of them are grouped", async () => {
+      vi.mocked(api.getPendingImport).mockResolvedValue(twoProfiles);
+      const user = userEvent.setup();
+      renderPage();
+      await screen.findByText("keycaps.3mf");
+      expect(piecesOption()).not.toBeChecked();
+
+      await user.click(groupOption()!);
+
+      expect(piecesOption()).toBeNull();
+    });
+
+    it("does not ask about plain files", async () => {
+      vi.mocked(api.getPendingImport).mockResolvedValue({ ...twoFiles, grouping: "multipart" });
+      renderPage();
+      await screen.findByText("base.stl");
+
+      expect(groupOption()).toBeChecked();
+      expect(piecesOption()).toBeNull();
+    });
+  });
+
   it("offers grouping only while the selection can make several models", async () => {
     vi.mocked(api.getPendingImport).mockResolvedValue(twoFiles);
     const user = userEvent.setup();

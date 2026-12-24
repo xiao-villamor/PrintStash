@@ -2534,6 +2534,8 @@
   "inbox.openMultipart": "Ouvrir le modèle multipartie",
   "inbox.group": "Regrouper dans un modèle multipartie",
   "inbox.groupHint": "Chaque fichier devient une pièce. Les profils d’impression d’un même modèle deviennent des options d’une seule pièce.",
+  "inbox.pieces": "Ces profils d’impression sont des pièces différentes",
+  "inbox.piecesHint": "Cochez cette case si le modèle les nécessite tous. Chaque profil devient une pièce.",
   "inbox.view": "Afficher",
   "inbox.state.captured": "Capturé",
   "inbox.state.resolving": "Résolution en cours",

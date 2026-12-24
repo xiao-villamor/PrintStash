@@ -2524,6 +2524,8 @@
   "inbox.openMultipart": "打开多部件模型",
   "inbox.group": "合并为一个多部件模型",
   "inbox.groupHint": "每个文件成为一个部件。同一设计的打印配置会成为同一部件的选项。",
+  "inbox.pieces": "这些打印配置是不同的部件",
+  "inbox.piecesHint": "如果该设计需要全部配置，请勾选此项。每个配置会成为一个部件。",
   "inbox.view": "查看",
   "inbox.state.captured": "已采集",
   "inbox.state.resolving": "正在解析",

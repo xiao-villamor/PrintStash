@@ -15081,10 +15081,11 @@
         "type": "object"
       },
       "InboxGrouping": {
-        "description": "What the files of one Pending Import become in the library.",
+        "description": "What the files of one Pending Import become in the library.\n\n``MULTIPART`` reads the print profiles of a design as alternatives of one Part.\n``PARTS`` makes each profile a Part too, for a design whose profiles are the\ndifferent pieces it needs.",
         "enum": [
           "separate",
-          "multipart"
+          "multipart",
+          "parts"
         ],
         "title": "InboxGrouping",
         "type": "string"
