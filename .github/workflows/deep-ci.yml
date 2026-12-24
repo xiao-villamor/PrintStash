@@ -26,8 +26,6 @@ jobs:
     permissions:
       contents: read
       packages: read
-    # Without the layer cache, amd64 compiles DuckDB (backend/Dockerfile
-    # duckdb-baseline, about 23 min on 4 cores).
     timeout-minutes: 120
     strategy:
       fail-fast: false
@@ -471,8 +469,6 @@ jobs:
     permissions:
       contents: read
       packages: read
-    # Without the layer cache, amd64 compiles DuckDB (backend/Dockerfile
-    # duckdb-baseline, about 23 min on 4 cores).
     timeout-minutes: 120
     strategy:
       fail-fast: false

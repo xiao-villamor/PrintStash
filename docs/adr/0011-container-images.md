@@ -18,7 +18,7 @@ The web image used to type-check the whole frontend. It has no test files, so ev
 
 ## Compile once
 
-Almost all of a build without a cache goes to DuckDB, OpenDAL, SQLite and the Rust kernels, which change a few times a year. These rules keep an ordinary build from compiling them:
+Almost all of a build without a cache goes to DuckDB, OpenDAL, SQLite and the Rust kernels, which seldom change. DuckDB alone takes about 23 minutes on an amd64 runner, so the build jobs allow two hours. These rules keep an ordinary build from compiling them:
 
 - **They are built when they change, not when we release.** [Image layers](../../.github/workflows/image-layers.yml) runs on `main` when one of their inputs changes. It saves the layers to the `printstash-cache` package, two tags per architecture. Releases, nightlies, Deep CI and developers' machines only read them, so no application build can replace or evict them.
 - **They are not in the GitHub Actions cache.** That one holds 10 GB for the whole repository and drops the least used entries. Release v0.17.1 found none of these layers there. Python packages stay in it, and only `main` saves them: a copy per pull request had filled most of it.

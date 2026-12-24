@@ -35,8 +35,6 @@ jobs:
   build:
     name: Build and smoke (${{ matrix.arch }})
     runs-on: ${{ matrix.runner }}
-    # Without the layer cache, amd64 compiles DuckDB (backend/Dockerfile
-    # duckdb-baseline, about 23 min on 4 cores).
     timeout-minutes: 120
     strategy:
       fail-fast: false
