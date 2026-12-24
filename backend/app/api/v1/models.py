@@ -14,7 +14,7 @@ import uuid
 import zipfile
 from datetime import datetime
 from pathlib import Path
-from typing import Annotated, Any, List, Literal, Optional
+from typing import Annotated, List, Literal, Optional
 
 from fastapi import (
     APIRouter,
@@ -45,10 +45,10 @@ import app.modules.library.model_views.facets as models_facets
 import app.modules.library.model_views.library_insights as library_insights
 import app.modules.library.model_views.listing as models_listing
 import app.modules.library.model_views.pagination as models_pagination
+import app.modules.library.model_views.print_history as print_history
 import app.modules.library.model_views.profiles as models_profiles
 import app.modules.library.model_views.statistics as models_statistics
 import app.modules.library.model_views.trash as models_trash
-import app.modules.printing.costing as models_costing
 from app.api.command_actor import (
     CommandActor,
     command_session,
@@ -71,17 +71,13 @@ from app.core.time import utcnow
 from app.db.models import (
     CollectionRole,
     FailureCategory,
-    FilamentProfile,
     File,
     FileRevisionStatus,
     FileType,
     JobKind,
-    Metadata,
     Model,
     ModelProvenanceSource,
     Printer,
-    PrinterFile,
-    PrintFailure,
     PrintJob,
     PrintJobState,
     StagingLease,
@@ -93,7 +89,6 @@ from app.db.transactions import begin_write
 from app.modules.analytics.jobs import nudge_projection
 from app.modules.analytics.print_facts import (
     live_terminal_prints,
-    projected_failure_category,
 )
 from app.modules.analytics.reads import revision_receipt
 from app.modules.identity import rbac
@@ -203,7 +198,6 @@ from app.schemas.print_history_statistics import (
     PrintHistoryJobsRead,
     StatsPeriod,
 )
-from app.schemas.print_spools import PrintJobSpoolsRead
 from app.schemas.provenance import (
     ModelProvenancePatch,
     ModelProvenanceRead,
@@ -770,15 +764,15 @@ def import_library_archive(
         settings.incoming_dir.mkdir(parents=True, exist_ok=True)
         lease_count, staged_bytes = session.exec(
             select(
-                func.count(StagingLease.id).filter(staging_leases.holds_a_slot()),
-                func.coalesce(func.sum(StagingLease.size_bytes), 0),
+                func.count(col(StagingLease.id)).filter(staging_leases.holds_a_slot()),
+                func.coalesce(func.sum(col(StagingLease.size_bytes)), 0),
             )
         ).one()
         if int(lease_count) >= settings.staging_max_pending:
             raise HTTPException(status_code=503, detail="staging_capacity_exceeded")
         assert current_user.id is not None
         user_leases = session.exec(
-            select(func.count(StagingLease.id)).where(
+            select(func.count(col(StagingLease.id))).where(
                 staging_leases.holds_a_slot(),
                 StagingLease.owner_user_id == current_user.id,
             )
@@ -1496,46 +1490,7 @@ def get_model_printer_files(
     session: Session = Depends(get_session),
 ) -> List[ModelPrinterFileRead]:
     _require_model_role(session, current_user, model_id, CollectionRole.VIEW)
-    rows = session.exec(
-        select(PrinterFile, Printer)
-        .join(File, File.id == PrinterFile.file_id)
-        .join(Printer, Printer.id == PrinterFile.printer_id)
-        .where(
-            File.model_id == model_id,
-            File.file_type == FileType.GCODE,
-            live(Printer),
-        )
-        .order_by(Printer.name.asc(), PrinterFile.remote_filename.asc())  # type: ignore[attr-defined]
-    ).all()
-    return [
-        ModelPrinterFileRead(
-            file_id=row.file_id,  # type: ignore[arg-type]
-            printer_id=printer.id,  # type: ignore[arg-type]
-            printer_name=printer.name,
-            remote_filename=row.remote_filename,
-            matched_by=row.matched_by,
-            last_seen_at=row.last_seen_at,
-            missing_since=row.missing_since,
-        )
-        for row, printer in rows
-    ]
-
-
-def _spool_fields(spools: print_spools.AttemptSpools) -> dict[str, Any]:
-    read = PrintJobSpoolsRead.of(spools)
-    return {"planned_spools": read.planned, "reported_spools": read.reported}
-
-
-def _gcode_revision_numbers(session: Session, model_id: int) -> dict[int, int]:
-    """Derived 1-based revision numbers for live G-code files, by version."""
-    gcode_files = session.exec(
-        select(File)
-        .where(File.model_id == model_id)
-        .where(live(File))
-        .where(File.file_type == FileType.GCODE)
-        .order_by(File.version.asc())  # type: ignore[attr-defined]
-    ).all()
-    return {f.id: i for i, f in enumerate(gcode_files, start=1)}
+    return print_history.printer_files(session, model_id)
 
 
 @router.get(
@@ -1549,72 +1504,7 @@ def get_model_print_jobs(
     session: Session = Depends(get_session),
 ) -> List[ModelPrintJobRead]:
     _require_model_role(session, current_user, model_id, CollectionRole.VIEW)
-    revision_numbers = _gcode_revision_numbers(session, model_id)
-    profiles = list(session.exec(select(FilamentProfile)).all())
-
-    rows = session.exec(
-        select(PrintJob, Printer, File, Metadata, projected_failure_category())
-        .outerjoin(Printer, Printer.id == PrintJob.printer_id)
-        .join(File, File.id == PrintJob.file_id)
-        .outerjoin(PrintFailure, col(PrintFailure.job_id) == col(PrintJob.id))
-        .outerjoin(Metadata, Metadata.file_id == File.id)
-        .where(
-            PrintJob.model_id == model_id,
-            live(PrintJob),
-        )
-        .order_by(col(PrintJob.created_at).desc(), col(PrintJob.id))
-        .limit(50)
-    ).all()
-    spools = print_spools.spools_for_jobs(
-        session, (job.id for job, *_ in rows if job.id is not None)
-    )
-    return [
-        ModelPrintJobRead(
-            id=job.id,  # type: ignore[arg-type]
-            printer_id=job.printer_id,
-            printer_name=(
-                printer.name
-                if printer is not None
-                else (job.printer_name or "Unknown printer")
-            ),
-            file_id=job.file_id,
-            remote_filename=job.remote_filename,
-            source=job.source,
-            external_display_name=job.external_display_name,
-            artifact_evidence=job.artifact_evidence,
-            gcode_revision_number=revision_numbers.get(job.file_id),
-            revision_label=file.revision_label,
-            state=job.state,
-            material_type=md.material_type if md else None,
-            error=job.error,
-            failure_category=failure_category,
-            filament_used_g=job.filament_used_g,
-            actual_duration_s=job.actual_duration_s,
-            production_cost=job.production_cost,  # type: ignore[arg-type]
-            filament_cost=models_costing.filament_cost_for_job(
-                profiles, md, job.filament_used_g, job.spool_filament_id
-            ),
-            spool_id=job.spool_id,
-            spool_name=job.spool_name,
-            **_spool_fields(spools.get(job.id or 0, print_spools.EMPTY)),
-            plate_index=job.plate_index,
-            batch_id=job.batch_id,
-            started_at=job.started_at,
-            finished_at=job.finished_at,
-            created_at=job.created_at,
-            **reproducibility_payload(
-                job,
-                file_type=file.file_type,
-                download_url=(
-                    f"/api/v1/files/{job.file_id}/download"
-                    if job.source != "external"
-                    or job.artifact_evidence.endswith("_archived")
-                    else None
-                ),
-            ),
-        )
-        for job, printer, file, md, failure_category in rows
-    ]
+    return print_history.recent_jobs(session, model_id)
 
 
 @router.get(
@@ -1712,7 +1602,7 @@ def create_manual_print_job(
     nudge_projection()
     session.refresh(job)
 
-    revision_numbers = _gcode_revision_numbers(session, model_id)
+    revision_numbers = print_history.gcode_revision_numbers(session, model_id)
 
     return ModelPrintJobRead(
         id=job.id,
@@ -1733,7 +1623,7 @@ def create_manual_print_job(
         failure_category=category,
         spool_id=job.spool_id,
         spool_name=job.spool_name,
-        **_spool_fields(
+        **print_history.spool_fields(
             print_spools.spools_for_jobs(session, [job.id]).get(
                 job.id, print_spools.EMPTY
             )

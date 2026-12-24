@@ -10,7 +10,7 @@ import { readFile } from "node:fs/promises";
 import { devices } from "@playwright/test";
 import { test, expect, authBundleFor, authedContext, type Page } from "./helpers";
 import { collapseNavigationSidebar, stlFor } from "./util";
-import type { DocumentListItem } from "@/types";
+import type { DocumentListItem, DocumentRead } from "@/types";
 
 // Collection documents (new in 0.8.0): markdown editor, collection README, and
 // the pdf.js viewer. All real — every save/upload hits the backend DB + storage.
@@ -52,7 +52,9 @@ function minimalPdf(height = 300): Buffer {
   return Buffer.from(body, "latin1");
 }
 
-test.describe("documents", () => {
+test.describe("markdown documents", () => {
+  test.use({ timezoneId: "America/Los_Angeles", locale: "en-US" });
+
   test("create, edit and preview a markdown document in a collection", async ({ page }) => {
     const col = `e2e-docs-${Date.now()}`;
     await makeCollection(page, col);
@@ -91,15 +93,51 @@ test.describe("documents", () => {
 
     // Edit an existing doc → Save returns to preview automatically.
     await page.getByRole("tab", { name: "Edit" }).click();
+    const documentPath = new URL(page.url()).pathname;
     await page.getByPlaceholder(/Write markdown/).fill("# Step one\n\nUse the M3 bolts.");
+    const saving = page.waitForResponse(
+      (response) =>
+        response.request().method() === "PUT" &&
+        new URL(response.url()).pathname === `/api/v1${documentPath}`,
+    );
     await page.getByRole("button", { name: "Save", exact: true }).click();
+    const receipt = await saving;
+    expect(receipt.status()).toBe(200);
+    const saved: DocumentRead = await receipt.json();
+    expect(`/documents/${saved.id}`).toBe(documentPath);
+    expect(saved.updated_at).toMatch(/(?:Z|[+-]\d{2}:\d{2})$/);
     await expect(page.getByRole("textbox", { name: "Markdown source" })).toBeHidden();
     await expect(page.getByText("Use the M3 bolts.", { exact: true })).toBeVisible();
 
     // It shows up as a card back on the Documents tab.
-    await page.goto(`/?c=${col}&v=docs`);
-    const card = page.getByText("Assembly guide");
+    await page.clock.setFixedTime(new Date(Date.parse(saved.updated_at) + 15 * 60_000));
+    await openDocsTab(page, col);
+    await collapseNavigationSidebar(page);
+    const card = page.getByRole("link", { name: /Assembly guide/ });
+    await expect(card).toHaveAttribute("href", documentPath);
     await expect(card).toBeVisible();
+    await expect(card).toContainText("markdown · 15m ago");
+
+    const listing = page.waitForResponse((response) => {
+      const url = new URL(response.url());
+      return (
+        response.request().method() === "GET" &&
+        url.pathname === "/api/v1/documents" &&
+        url.searchParams.get("collection") === col
+      );
+    });
+    await page.reload();
+    const response = await listing;
+    expect(response.status()).toBe(200);
+    const documents: DocumentListItem[] = await response.json();
+    expect(documents.find((doc) => doc.id === saved.id)).toMatchObject({
+      updated_at: saved.updated_at,
+      edit_version: saved.edit_version,
+    });
+    await collapseNavigationSidebar(page);
+    await expect(card).toHaveAttribute("href", documentPath);
+    await expect(card).toBeVisible();
+    await expect(card).toContainText("markdown · 15m ago");
 
     // Cleanup: delete the doc through the shared confirmation dialog.
     await card.hover();
@@ -107,7 +145,9 @@ test.describe("documents", () => {
     await page.getByRole("dialog").getByRole("button", { name: "Delete" }).click();
     await expect(page.getByText("No documents here yet.")).toBeVisible();
   });
+});
 
+test.describe("documents", () => {
   test("edit a collection README and have it persist", async ({ page }) => {
     const col = `e2e-readme-${Date.now()}`;
     await makeCollection(page, col);

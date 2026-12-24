@@ -16,10 +16,12 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import io
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 import httpx
+import printstash_core.time
 import pytest
 from fastapi import HTTPException, UploadFile
 from fastapi.testclient import TestClient
@@ -36,6 +38,7 @@ from tests._env import use_local_storage
 from tests.factories import (
     bearer,
     build_collection,
+    build_document,
     build_model,
     build_multipart_model,
     build_user,
@@ -207,7 +210,53 @@ class TestListDocuments:
         assert client.get("/api/v1/documents").status_code == 401
 
 
+class TestItemForScope:
+    def test_refuses_a_document_without_a_stored_id(self, db_session: Session) -> None:
+        doc = build_document(db_session)
+        db_session.expunge(doc)
+        doc.id = None
+
+        with pytest.raises(RuntimeError, match="Document has no stored id"):
+            documents_router._item_for_scope(doc, None, None, CollectionRole.ADMIN)
+
+    def test_converts_an_explicit_offset_to_utc(self, db_session: Session) -> None:
+        doc = build_document(db_session)
+        doc.updated_at = datetime.fromisoformat("2026-03-01T14:00:00.123456+02:00")
+
+        item = documents_router._item_for_scope(doc, None, None, CollectionRole.ADMIN)
+
+        assert item.updated_at.utcoffset() == timedelta(0)
+        assert item.updated_at == datetime(2026, 3, 1, 12, 0, 0, 123456, UTC)
+
+
 class TestCreateDocument:
+    def test_preserves_the_utc_instant_on_readback(
+        self,
+        client: TestClient,
+        admin_headers: dict[str, str],
+        markdown_doc,
+        monkeypatch,
+    ) -> None:
+        instant = datetime(2026, 3, 1, 12, 0, 0, 123456, UTC)
+
+        class FixedClock:
+            @staticmethod
+            def now(tz):
+                return instant.astimezone(tz)
+
+        monkeypatch.setattr(printstash_core.time, "datetime", FixedClock)
+
+        created = markdown_doc()
+        response = client.get("/api/v1/documents", headers=admin_headers)
+
+        assert response.status_code == 200, response.text
+        [listed] = response.json()
+        assert listed["id"] == created["id"]
+        timestamps = [created["updated_at"], listed["updated_at"]]
+        parsed = [datetime.fromisoformat(value) for value in timestamps]
+        assert parsed == [instant, instant]
+        assert [value.utcoffset() for value in parsed] == [timedelta(0), timedelta(0)]
+
     def test_returns_the_created_markdown_document(
         self, client: TestClient, db_session: Session, admin_headers: dict[str, str]
     ) -> None:

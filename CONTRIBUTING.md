@@ -271,8 +271,13 @@ UPDATE_OPENAPI_CONTRACT=1 uv run --locked pytest tests/repo/test_openapi_contrac
 
 [The manifest](critical-capabilities.json) names the required tests.
 Each selected backend CI partition checks its own `suites` entries against
-passing pytest results. A parameterized node needs at least one passing
-case in each named partition. A skipped case fails that check. The PR
+passing pytest results. A parameterized node needs a passing case in each
+named partition. When a partition lists `required_variants`, every named
+parameter value needs its own pass there. Use stable values such as the
+provider name. A display ID or an extra case cannot replace a missing
+variant. A skipped case fails the check. For remote storage, the PR checks
+the provider values declared directly in `pytest.mark.parametrize`. Deep CI
+and release checks require passing results from the actual services. The PR
 browser smoke job checks the `prSmoke` entries by configuration, file
 and title. This includes the document creation retry after a lost reply.
 Deep CI combines passing identities from the main browser shards. Extra

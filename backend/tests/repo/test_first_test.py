@@ -95,6 +95,26 @@ class TestFirstTest:
                 "cd frontend && pnpm exec vitest run src/lib/api/__tests__/printers.test.ts -t 'sends a library file'",
             ),
             (
+                "lost start reply",
+                "backend/app/modules/printing/printer_jobs.py",
+                "cd backend && ./scripts/test.sh fast tests/integration/api/v1/printers/test_dispatch_sequences.py -k test_dispatch_sequence -q",
+            ),
+            (
+                "printer readiness",
+                "backend/app/modules/printing/dispatch_readiness.py",
+                "cd backend && ./scripts/test.sh fast tests/integration/modules/printing/test_dispatch_readiness.py -k test_http_refuses_a_busy_printer -q",
+            ),
+            (
+                "bed release",
+                "backend/app/modules/printing/fleet.py",
+                "cd backend && ./scripts/test.sh fast tests/integration/modules/printing/fleet/test_operator_decision.py -k test_releases_the_gate_when_the_operator_says_the_machine_is_ready -q",
+            ),
+            (
+                "notification delivery",
+                "backend/app/modules/notifications/notifications.py",
+                "cd backend && ./scripts/test.sh fast tests/integration/modules/notifications/test_notifications.py -k test_an_enqueued_event_is_delivered_once_its_transaction_commits -q",
+            ),
+            (
                 "backend/app/modules/library/document_creation.py",
                 "backend/app/modules/library/document_creation.py",
                 "cd backend && ./scripts/test.sh fast tests/integration/api/v1/test_documents.py -k test_returns_the_document_it_already_created -q",
@@ -109,6 +129,23 @@ class TestFirstTest:
         assert owner in heading
         assert run == command
 
+    @pytest.mark.parametrize(
+        ("query", "test"),
+        [
+            ("markdown document retry", "test_returns_the_document_it_already_created"),
+            ("printer busy start", "test_http_refuses_a_busy_printer"),
+            (
+                "notification commit",
+                "test_an_enqueued_event_is_delivered_once_its_transaction_commits",
+            ),
+        ],
+    )
+    def test_finds_the_assertion_by_its_outcome(self, query, test):
+        result = lookup(REPO_ROOT, query)
+
+        assert result.returncode == 0, result.stderr
+        assert result.stdout.splitlines()[-1].endswith(f" -k {test} -q")
+
     def test_narrows_a_filename_by_action(self):
         result = lookup(REPO_ROOT, "document_creation.py lost reply")
 
@@ -122,6 +159,7 @@ class TestFirstTest:
             ("unknown action", "No matching"),
             ("missing/document_creation.py", "No matching"),
             ("library", "Ambiguous"),
+            ("lost reply", "Ambiguous"),
         ],
     )
     def test_refuses_uncertain_queries(self, query, error):
@@ -132,28 +170,30 @@ class TestFirstTest:
         assert not result.stdout
 
     @pytest.mark.parametrize(
-        "target",
+        ("target", "symbol"),
         [
-            "missing.py",
-            "backend/tests/unit/example/test_missing.py",
-            "backend/tests/unit/example/test_stale.py",
-            "../outside.py",
-            "broken(",
+            ("missing.py", "example"),
+            ("backend/tests/unit/example/test_missing.py", "example"),
+            ("backend/tests/unit/example/test_stale.py", "example"),
+            ("backend/tests/unit/example/test_current.py", "removed_owner"),
+            ("../outside.py", "example"),
+            ("broken(", "example"),
         ],
     )
-    def test_rejects_broken_links(self, tmp_path, target):
+    def test_rejects_broken_links(self, tmp_path, target, symbol):
         script = tmp_path / "scripts/first_test.py"
         script.parent.mkdir()
         script.write_bytes((REPO_ROOT / "scripts/first_test.py").read_bytes())
         owner = tmp_path / "backend/app/example.py"
         owner.parent.mkdir(parents=True)
-        owner.write_text("def example(): pass")
+        owner.write_text('"""Replaces removed_owner."""\ndef example(): pass')
         stale = tmp_path / "backend/tests/unit/example/test_stale.py"
         stale.parent.mkdir(parents=True)
         stale.write_text("def test_other(): pass")
+        stale.with_name("test_current.py").write_text("def test_example(): pass")
         (tmp_path / "APP-MAP.md").write_text(
             "### First tests by workflow\n"
-            "- **Example** — [example](backend/app/example.py). "
+            f"- **Example** — [{symbol}](backend/app/example.py). "
             f"Start with [test_example]({target}).\n"
         )
 
@@ -161,4 +201,6 @@ class TestFirstTest:
 
         assert result.returncode == 2
         assert "error:" in result.stderr
+        if symbol == "removed_owner":
+            assert "Missing owner removed_owner" in result.stderr
         assert not result.stdout

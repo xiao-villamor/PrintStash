@@ -45,6 +45,7 @@ from sqlalchemy.orm import lazyload
 from sqlalchemy.orm.attributes import set_committed_value
 from sqlalchemy.sql import Subquery
 from sqlmodel import Session, col
+from sqlmodel import select as select_rows
 
 from app.core.config import settings
 from app.core.errors import ErrorKind, OperationError
@@ -113,7 +114,13 @@ class Cursor(BaseModel):
 _LEGACY_OFFSET_CURSOR = re.compile(rb'^\{"version":1,')
 
 
-def _position(row) -> Position:
+class _PageEntry(NamedTuple):
+    id: int
+    kind: str
+    value: object
+
+
+def _position(row: _PageEntry) -> Position:
     value = row.value
     kind = BrowseKind(row.kind)
     if value is None:
@@ -159,8 +166,8 @@ def _after(session: Session, source, position: Position, *, descending: bool):
 
 def revision(session: Session) -> BrowseRevisionRead:
     """Cheap catalog/access discriminator; this never grants resource access."""
-    row = session.execute(
-        select(
+    row = session.exec(
+        select_rows(
             col(LibraryRevision.epoch),
             col(LibraryRevision.revision),
             col(LibraryRevision.authorization_revision),
@@ -169,10 +176,11 @@ def revision(session: Session) -> BrowseRevisionRead:
     ).one_or_none()
     if row is None:
         raise OperationError("browse_revision_unavailable", kind=ErrorKind.UNAVAILABLE)
+    epoch, catalog, authorization, geometry = row
     return BrowseRevisionRead(
-        browse_revision=f"{row.epoch}:{row.revision}",
-        authorization_revision=f"{row.epoch}:{row.authorization_revision}",
-        geometry_revision=f"{row.epoch}:{row.geometry_revision}",
+        browse_revision=f"{epoch}:{catalog}",
+        authorization_revision=f"{epoch}:{authorization}",
+        geometry_revision=f"{epoch}:{geometry}",
     )
 
 
@@ -463,13 +471,13 @@ def _page_items(
     total = (
         cursor.total
         if cursor is not None
-        else session.execute(select(func.count()).select_from(entries)).scalar_one()
+        else session.exec(select_rows(func.count()).select_from(entries)).one()
     )
     if cursor is None and query.auto_scope and effective_direct and total == 0:
         effective_direct = False
         source = _source(session, user, query.model_copy(update={"direct": False}))
         entries = source.entries
-        total = session.execute(select(func.count()).select_from(entries)).scalar_one()
+        total = session.exec(select_rows(func.count()).select_from(entries)).one()
     descending = query.sort in {
         ModelSort.DATE_DESC,
         ModelSort.NAME_DESC,
@@ -478,7 +486,7 @@ def _page_items(
         ModelSort.RELEVANCE,
     }
     order = entries.c.value.desc() if descending else entries.c.value.asc()
-    statement = select(entries).order_by(
+    statement = select_rows(entries.c.id, entries.c.kind, entries.c.value).order_by(
         case((entries.c.value.is_(None), 1), else_=0),
         order,
         entries.c.kind.asc(),
@@ -488,7 +496,7 @@ def _page_items(
         statement = statement.where(
             _after(session, entries, cursor.after, descending=descending)
         )
-    rows = list(session.execute(statement.limit(query.limit + 1)))
+    rows = [_PageEntry(*row) for row in session.exec(statement.limit(query.limit + 1))]
     has_more = len(rows) > query.limit
     rows = rows[: query.limit]
     model_ids = [row.id for row in rows if row.kind == BrowseKind.MODEL.value]
@@ -533,6 +541,13 @@ def _page_items(
     )
 
 
+class _CoverRow(NamedTuple):
+    id: int
+    cover_filename: str | None
+    thumbnail_file_id: int | None
+    thumbnail_path: str | None
+
+
 def thumbnail_items(
     session: Session, user: User, model_ids: list[int]
 ) -> BrowseThumbnailsRead:
@@ -550,24 +565,23 @@ def thumbnail_items(
         raise OperationError("browse_thumbnail_ids_invalid")
     authenticated_version = user.auth_version
     authority = revision(session)
-    actor = session.execute(
-        select(
+    actor = session.exec(
+        select_rows(
             col(User.auth_version), col(User.is_active), col(User.is_superuser)
         ).where(col(User.id) == user.id)
     ).one_or_none()
-    if (
-        actor is None
-        or not actor.is_active
-        or actor.auth_version != authenticated_version
-    ):
+    if actor is None:
         raise OperationError("collection_permission_denied", kind=ErrorKind.FORBIDDEN)
-    set_committed_value(user, "is_superuser", actor.is_superuser)
+    version, active, is_superuser = actor
+    if not active or version != authenticated_version:
+        raise OperationError("collection_permission_denied", kind=ErrorKind.FORBIDDEN)
+    set_committed_value(user, "is_superuser", is_superuser)
     ids = list(dict.fromkeys(model_ids))
     requested = col(Model.id).in_(ids)
     # Only the columns the cover references read, straight from this
     # transaction; an identity-map Model could carry stale cover columns.
-    rows = session.execute(
-        select(
+    rows = session.exec(
+        select_rows(
             col(Model.id),
             Model.cover_filename,
             col(Model.thumbnail_file_id),
@@ -582,10 +596,14 @@ def thumbnail_items(
             _live_folder_scope(Model, _visible_collections(session, user), user),
         )
     ).all()
-    models = {model.id: model for model in rows}
+    models = {}
+    for model_id, filename, file_id, path in rows:
+        if model_id is None:
+            raise RuntimeError("Stored thumbnail has no Model ID")
+        models[model_id] = _CoverRow(model_id, filename, file_id, path)
     from .previews import summaries as preview_summaries
 
-    previews = preview_summaries(session, rows)
+    previews = preview_summaries(session, list(models.values()))
     _, bounding_boxes = mesh_facts(session, list(models))
     items = [
         BrowseThumbnail(
@@ -623,8 +641,8 @@ def _collection_preview(
     session.refresh(user)
     if not user.is_active or user.auth_version != authenticated_version:
         raise OperationError("collection_permission_denied", kind=ErrorKind.FORBIDDEN)
-    custom_collection = session.execute(
-        select(
+    custom_collection = session.exec(
+        select_rows(
             col(Collection.id),
             col(Collection.path),
             col(Collection.cover_selection),
@@ -635,15 +653,12 @@ def _collection_preview(
             col(Collection.id).in_(rbac.accessible_collection_ids_stmt(session, user)),
         )
     ).one_or_none()
-    selection = (
-        collection_covers.read_cover(
-            session, user, custom_collection.path, custom_collection.cover_selection
-        )
-        if custom_collection is not None
-        else None
-    )
+    selection = None
+    if custom_collection is not None:
+        collection_id, path, cover_selection = custom_collection
+        selection = collection_covers.read_cover(session, user, path, cover_selection)
     if isinstance(selection, ImageCover):
-        assert custom_collection is not None and custom_collection.id is not None
+        assert custom_collection is not None and collection_id is not None
         if not snapshot and _bound(revision(session), geometry=False) != _bound(
             authority, geometry=False
         ):
@@ -651,9 +666,7 @@ def _collection_preview(
         return CollectionPreviewRead(
             items=[],
             authorization_revision=authority.authorization_revision,
-            image_url=collection_covers.image_url(
-                custom_collection.id, selection.filename
-            ),
+            image_url=collection_covers.image_url(collection_id, selection.filename),
         )
 
     if isinstance(selection, ModelsCover):
@@ -661,11 +674,11 @@ def _collection_preview(
     else:
         source = _source(session, user, BrowseQuery(collection=collection)).entries
         rows = list(
-            session.execute(
-                select(source.c.kind, source.c.id)
+            session.exec(
+                select_rows(source.c.kind, source.c.id)
                 .order_by(source.c.value.desc(), source.c.kind.asc(), source.c.id.asc())
                 .limit(4)
-            ).tuples()
+            )
         )
     model_ids = [item_id for kind, item_id in rows if kind == BrowseKind.MODEL.value]
     group_ids = [
@@ -675,9 +688,7 @@ def _collection_preview(
         {
             model.id: thumb_url(model)
             for model in session.scalars(
-                select(Model)
-                .options(lazyload(Model.tags), lazyload(Model.collection_rel))
-                .where(col(Model.id).in_(model_ids))
+                select(Model).options(lazyload("*")).where(col(Model.id).in_(model_ids))
             )
         }
         if model_ids

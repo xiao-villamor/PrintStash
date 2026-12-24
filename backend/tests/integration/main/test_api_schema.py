@@ -25,6 +25,7 @@ from fastapi.responses import JSONResponse
 
 from app.db.models import Collection
 from app.db.session import get_session_factory
+from app.schemas.documents import DocumentListItem, DocumentRead
 from app.schemas.printer_send_errors import SendDomainError, SendValidationError
 from tests.api_fuzz.campaign import Campaign, Network, Verdict
 from tests.api_fuzz.generation import Depth
@@ -169,6 +170,68 @@ class TestPublishedOperations:
 
 
 class TestCampaign:
+    def test_accepts_document_responses(self, app, campaign_on) -> None:
+        labels = ["POST /api/v1/documents", "GET /api/v1/documents"]
+
+        with campaign_on(app) as campaign:
+            report = campaign.explore(
+                [Role.ADMINISTRATOR],
+                labels,
+                seed=SEED,
+                depth=Depth(0, 0),
+                seconds=SECONDS,
+            )
+
+        assert report.verdict is Verdict.CLEAN, str(report)
+        assert report.accepted == set(labels)
+
+    def test_flags_document_timestamps_without_offsets(self, campaign_on) -> None:
+        application = FastAPI()
+        item = {
+            "id": 1,
+            "edit_epoch": "a" * 32,
+            "edit_version": 1,
+            "name": "Guide",
+            "model_id": None,
+            "kind": "markdown",
+            "updated_at": "2026-03-01T12:00:00.123456",
+        }
+
+        @application.post(
+            "/api/v1/documents", response_model=DocumentRead, status_code=201
+        )
+        def create_document() -> JSONResponse:
+            return JSONResponse({**item, "body": "Guide"}, status_code=201)
+
+        @application.get(
+            "/api/v1/documents/trash", response_model=list[DocumentListItem]
+        )
+        @application.get("/api/v1/documents", response_model=list[DocumentListItem])
+        def list_documents() -> JSONResponse:
+            return JSONResponse([item])
+
+        @application.put("/api/v1/documents/{document_id}", response_model=DocumentRead)
+        def update_document(document_id: int) -> JSONResponse:
+            return JSONResponse({**item, "id": document_id, "body": "Guide"})
+
+        with campaign_on(application) as campaign:
+            report = campaign.explore(
+                [Role.ADMINISTRATOR],
+                campaign.labels(),
+                seed=SEED,
+                depth=Depth(0, 0),
+                seconds=SECONDS,
+            )
+
+        assert {
+            (finding.request.operation, finding.rule) for finding in report.findings
+        } == {
+            ("POST /api/v1/documents", Rule.CONTRACT),
+            ("GET /api/v1/documents", Rule.CONTRACT),
+            ("GET /api/v1/documents/trash", Rule.CONTRACT),
+            ("PUT /api/v1/documents/{document_id}", Rule.CONTRACT),
+        }
+
     def test_replay_counts_an_accepted_operation(self, campaign_on) -> None:
         label = "GET /sound/{row}"
         stored = json.dumps(

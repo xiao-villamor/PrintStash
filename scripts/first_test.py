@@ -1,6 +1,7 @@
 """Print a scoped test command from an explicit owner/test pair in APP-MAP."""
 
 import argparse
+import ast
 import re
 import shlex
 from pathlib import Path
@@ -59,6 +60,26 @@ def source(path: str) -> str:
     return file.read_text(encoding="utf-8")
 
 
+def defines(owner: str, symbol: str) -> bool:
+    text = source(owner)
+    if owner.endswith(".py"):
+        try:
+            module = ast.parse(text, filename=owner)
+        except SyntaxError as exc:
+            raise ValueError(f"Cannot parse {owner} with this Python version") from exc
+        return any(
+            isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef))
+            and node.name == symbol
+            for node in module.body
+        )
+    return bool(
+        re.search(
+            rf"(?m)^[ \t]*(?:export )?(?:async )?(?:function|class|const) {re.escape(symbol)}\b",
+            text,
+        )
+    )
+
+
 def command(owner: str, name: str, test: str) -> str:
     if owner.startswith("backend/app/") and re.fullmatch(
         r"backend/tests/(unit|integration)/[\w/]+/test_\w+\.py", test
@@ -91,7 +112,7 @@ def main() -> None:
         action, symbol, owner, name, test = lookup(
             " ".join(args.query).strip().removeprefix("./")
         )
-        if not re.search(rf"\b{symbol}\b", source(owner)):
+        if not defines(owner, symbol):
             raise ValueError(f"Missing owner {symbol} in {owner}")
         run = command(owner, name, test)
     except (OSError, ValueError) as error:

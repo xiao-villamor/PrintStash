@@ -1132,12 +1132,6 @@ def update_backup_schedule(
     )
 
 
-def notifications_enabled(session: Session) -> bool:
-    """Master opt-in switch for outbound notifications. Off by default."""
-    config = session.get(SystemConfig, 1)
-    return False if config is None else bool(config.notifications_enabled)
-
-
 def set_notifications_enabled(
     session: Session, enabled: bool, *, commit: bool = True
 ) -> SystemConfig:

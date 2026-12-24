@@ -363,23 +363,33 @@ class TestMutualOwnerDependencies:
             ("if TYPE_CHECKING:\n    {}", "type"),
         ],
     )
-    def test_rejects_media_imports_back_into_derivatives(self, tmp_path, wrapper, kind):
+    @pytest.mark.parametrize(
+        ("provider", "consumer", "module", "reference"),
+        [
+            ("media", "derivatives", "parser", "sliced_reads"),
+            ("notifications", "administration", "notifications", "runtime_config"),
+        ],
+        ids=["media", "notifications"],
+    )
+    def test_rejects_reverse_module_imports(
+        self, tmp_path, wrapper, kind, provider, consumer, module, reference
+    ):
         write_modules(
             tmp_path,
             (
-                "app/modules/derivatives/gcode.py",
-                "from app.modules.media import parser",
+                f"app/modules/{consumer}/read.py",
+                f"from app.modules.{provider} import {module}",
             ),
             (
-                "app/modules/media/plates.py",
-                wrapper.format("from app.modules.derivatives import sliced_reads"),
+                f"app/modules/{provider}/policy.py",
+                wrapper.format(f"from app.modules.{consumer} import {reference}"),
             ),
         )
         [entry] = inspect(tmp_path)["mutual_owner_dependencies"]
         assert entry.startswith(
-            "app.modules.media -> app.modules.derivatives reverses "
+            f"app.modules.{provider} -> app.modules.{consumer} reverses "
         )
-        assert f"sliced_reads [{kind}]" in entry
+        assert f"{reference} [{kind}]" in entry
 
     @pytest.mark.parametrize(
         "dependent",

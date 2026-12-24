@@ -39,6 +39,13 @@ function run(source: string, lane = "release") {
           id: "restore",
           tests: [
             required,
+            {
+              runtime: "pytest",
+              path: "backend/tests/flow.py",
+              node: "TestRestore::test_remote",
+              suites: ["services-remote-storage"],
+              required_variants: { "services-remote-storage": { provider: ["nextcloud", "sftp"] } },
+            },
             { ...required, config: "other.ts", title: "@critical other" },
             { ...required, prSmoke: false, title: "@critical extra" },
           ],

@@ -192,6 +192,18 @@
       ]
     },
     {
+      "id": "printer-lost-start-reply",
+      "required": true,
+      "tests": [
+        {
+          "runtime": "pytest",
+          "path": "backend/tests/e2e/test_printer_lost_start_reply.py",
+          "node": "TestLostStartReply::test_refuses_to_retry_a_queued_start",
+          "suites": ["e2e-b"]
+        }
+      ]
+    },
+    {
       "id": "trash-purge",
       "required": true,
       "tests": [
@@ -223,7 +235,10 @@
           "runtime": "pytest",
           "path": "backend/tests/contract/modules/storage/storage_opendal/test_real_provider.py",
           "node": "TestRemoteLibrarySource::test_real_provider_content_is_materializable",
-          "suites": ["services-remote-storage"]
+          "suites": ["services-remote-storage"],
+          "required_variants": {
+            "services-remote-storage": { "provider": ["nextcloud", "sftp"] }
+          }
         },
         {
           "runtime": "pytest",
@@ -259,7 +274,10 @@
           "runtime": "pytest",
           "path": "backend/tests/integration/modules/media/geometry_analysis/test_calibration.py",
           "node": "TestFrozenCorpus::test_meets_exact_class_precision",
-          "suites": ["integration-library-media"]
+          "suites": ["integration-library-media"],
+          "required_variants": {
+            "integration-library-media": { "label": ["identical_geometry", "rescaled"] }
+          }
         }
       ]
     },

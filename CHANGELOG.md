@@ -67,6 +67,7 @@
 
 ### Fixed
 
+- **Documents.** The list now shows the correct time since your last edit in any time zone, even when an older server omits the UTC offset.
 - When you review a conflicting Model edit, an older reply can no longer replace a newer version. A tag created after you close the editor no longer appears in a new draft.
 - **Backups** no longer offers your own backups as unknown files when the data folder is a relative path or a symbolic link.
 - **Run history**, notification deliveries and similar-model runs show your local time. They showed the server's UTC time as if it were yours.

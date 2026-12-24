@@ -38,6 +38,7 @@ REQUIRED_CAPABILITY_IDS = {
     "model-lifecycle-browser",
     "model-mesh-ingestion",
     "model-organization",
+    "printer-lost-start-reply",
     "remote-storage-lifecycle",
     "trash-purge",
 }
@@ -53,9 +54,9 @@ def _decorator_name(node: ast.expr) -> str:
     return ".".join(reversed(parts))
 
 
-def _pytest_tests(path: Path) -> dict[str, set[str]]:
+def _pytest_tests(path: Path) -> dict[str, list[ast.expr]]:
     tree = ast.parse(path.read_text(encoding="utf-8"))
-    found: dict[str, set[str]] = {}
+    found: dict[str, list[ast.expr]] = {}
     for group in tree.body:
         if not isinstance(group, ast.ClassDef) or not group.name.startswith("Test"):
             continue
@@ -64,13 +65,51 @@ def _pytest_tests(path: Path) -> dict[str, set[str]]:
                 continue
             if not node.name.startswith("test_"):
                 continue
-            found[f"{group.name}::{node.name}"] = {
-                _decorator_name(decorator) for decorator in node.decorator_list
-            }
+            found[f"{group.name}::{node.name}"] = node.decorator_list
     return found
 
 
+def _declared_values(decorators: list[ast.expr], parameter: str) -> set[str]:
+    values = set()
+    for mark in decorators:
+        if (
+            not isinstance(mark, ast.Call)
+            or _decorator_name(mark.func) != "pytest.mark.parametrize"
+        ):
+            continue
+        if len(mark.args) < 2:
+            continue
+        name, cases = mark.args[:2]
+        if not isinstance(name, ast.Constant) or name.value != parameter:
+            continue
+        if not isinstance(cases, (ast.List, ast.Tuple)):
+            continue
+        for case in cases.elts:
+            if (
+                isinstance(case, ast.Call)
+                and _decorator_name(case.func) == "pytest.param"
+                and case.args
+            ):
+                case = case.args[0]
+            if isinstance(case, ast.Constant) and isinstance(case.value, str):
+                values.add(case.value)
+    return values
+
+
 class TestCriticalCapabilityManifest:
+    def test_ignores_provider_names_used_only_as_display_ids(
+        self, tmp_path: Path
+    ) -> None:
+        path = tmp_path / "test_provider.py"
+        path.write_text(
+            "class TestProviders:\n"
+            "    @pytest.mark.parametrize('provider', [pytest.param('nextcloud', id='sftp'), 'extra'])\n"
+            "    def test_materialize(self, provider): pass\n"
+        )
+        decorators = _pytest_tests(path)["TestProviders::test_materialize"]
+
+        assert _declared_values(decorators, "provider") == {"nextcloud", "extra"}
+
     @pytest.mark.critical
     def test_every_required_capability_names_a_marked_test(self) -> None:
         document = json.loads(MANIFEST.read_text(encoding="utf-8"))
@@ -89,6 +128,32 @@ class TestCriticalCapabilityManifest:
         assert capabilities
         assert len({row["id"] for row in capabilities}) == len(capabilities)
         assert {row["id"] for row in capabilities} == REQUIRED_CAPABILITY_IDS
+        targets = {
+            (row["id"], target["node"], suite): target.get("required_variants", {}).get(
+                suite, {}
+            )
+            for row in capabilities
+            for target in row["tests"]
+            if target["runtime"] == "pytest"
+            for suite in target["suites"]
+        }
+        remote = targets[
+            "library-scan-remote",
+            "TestRemoteLibrarySource::test_real_provider_content_is_materializable",
+            "services-remote-storage",
+        ]
+        assert set(remote["provider"]) >= {"nextcloud", "sftp"}
+        precision = targets[
+            "similarity-exact-precision",
+            "TestFrozenCorpus::test_meets_exact_class_precision",
+            "integration-library-media",
+        ]
+        assert set(precision["label"]) >= {"identical_geometry", "rescaled"}
+        assert (
+            "printer-lost-start-reply",
+            "TestLostStartReply::test_refuses_to_retry_a_queued_start",
+            "e2e-b",
+        ) in targets
         frontend_package = json.loads(
             (REPO_ROOT / "frontend/package.json").read_text(encoding="utf-8")
         )
@@ -114,10 +179,22 @@ class TestCriticalCapabilityManifest:
                     node = target["node"]
                     if node not in collected:
                         errors.append(f"{capability['id']}: missing pytest node {node}")
-                    elif "pytest.mark.critical" not in collected[node]:
+                        continue
+                    if "pytest.mark.critical" not in map(
+                        _decorator_name, collected[node]
+                    ):
                         errors.append(
                             f"{capability['id']}: {node} lost its critical marker"
                         )
+                    for suite, variants in target.get("required_variants", {}).items():
+                        if not suite.startswith("services-"):
+                            continue
+                        for name, required in variants.items():
+                            declared = _declared_values(collected[node], name)
+                            for value in sorted(set(required) - declared):
+                                errors.append(
+                                    f"{capability['id']}: {node} [{suite}] must declare {name}={value}"
+                                )
                 elif target["runtime"] == "playwright":
                     title = target["title"]
                     config = target["config"]

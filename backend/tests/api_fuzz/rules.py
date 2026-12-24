@@ -202,9 +202,15 @@ def _outside_contract(exchange: Exchange) -> Iterator[Violation]:
     if str(response.status_code) not in published:
         yield Violation(Rule.CONTRACT, f"{response.status_code} is not published")
         return
+    path = exchange.operation.path
+    validate_original = (
+        send_refusal
+        or path == "/api/v1/documents"
+        or path.startswith("/api/v1/documents/")
+    )
     try:
         exchange.operation.validate_response(
-            response if send_refusal else _with_offsets(response)
+            response if validate_original else _with_offsets(response)
         )
     except* AssertionError as failures:
         first: BaseException = failures
@@ -222,7 +228,7 @@ def _with_offsets(response: httpx2.Response) -> httpx2.Response:
     """The answer with the UTC offset its timestamps leave out.
 
     The document publishes them as ``date-time``, which requires an offset, and
-    the application leaves it out everywhere: one finding, not one per field.
+    some legacy responses omit it. Group that finding across those responses.
     """
     if not response.headers.get("content-type", "").startswith("application/json"):
         return response

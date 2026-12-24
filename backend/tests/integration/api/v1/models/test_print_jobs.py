@@ -30,8 +30,10 @@ from app.db.models import (
     PrintJobState,
 )
 from tests.factories import (
+    build_filament_profile,
     build_print_job,
     build_printer,
+    build_printer_file,
 )
 
 
@@ -77,6 +79,52 @@ class TestModelPrinterFiles:
         assert listed["printer_name"] == "Ender"
         assert listed["matched_by"] == "upload_history"
 
+    def test_orders_only_linked_files_by_printer_then_name(
+        self, client, auth_headers, db_session, model, make_file
+    ):
+        revision = make_file(model)
+        second = build_printer(db_session, name="Second")
+        first = build_printer(db_session, name="First")
+        build_printer_file(db_session, second, file=revision, remote_filename="a.gcode")
+        build_printer_file(db_session, first, file=revision, remote_filename="c.gcode")
+        build_printer_file(db_session, first, remote_filename="a.gcode")
+        build_printer_file(db_session, first, file=revision, remote_filename="b.gcode")
+
+        response = client.get(
+            f"/api/v1/models/{model.id}/printer-files", headers=auth_headers
+        )
+
+        assert response.status_code == 200, response.text
+        assert [
+            (row["printer_id"], row["remote_filename"]) for row in response.json()
+        ] == [
+            (first.id, "b.gcode"),
+            (first.id, "c.gcode"),
+            (second.id, "a.gcode"),
+        ]
+
+    def test_breaks_equal_display_names_by_inventory_id(
+        self, client, auth_headers, db_session, model, make_file
+    ):
+        revision = make_file(model)
+        first = build_printer(db_session, name="Twin")
+        second = build_printer(db_session, name="Twin")
+        for printer, identity in [(first, 502), (second, 501)]:
+            build_printer_file(
+                db_session,
+                printer,
+                id=identity,
+                file=revision,
+                remote_filename="same.gcode",
+            )
+
+        response = client.get(
+            f"/api/v1/models/{model.id}/printer-files", headers=auth_headers
+        )
+
+        assert response.status_code == 200, response.text
+        assert [row["printer_id"] for row in response.json()] == [second.id, first.id]
+
     def test_says_a_revision_is_on_no_printer(
         self, client: TestClient, auth_headers, model: Model, make_file
     ) -> None:
@@ -104,6 +152,38 @@ class TestListModelPrintJobs:
 
         assert response.status_code == 200, response.text
         assert response.json() == []
+
+    def test_skips_profile_reads_for_an_empty_history(
+        self, client, auth_headers, model, sql_statements
+    ):
+        with sql_statements.recording():
+            response = client.get(
+                f"/api/v1/models/{model.id}/print-jobs", headers=auth_headers
+            )
+
+        assert response.status_code == 200, response.text
+        assert response.json() == []
+        assert not any("filament_profiles" in q.sql for q in sql_statements.statements)
+
+    def test_prices_jobs_with_the_synced_filament_profile(
+        self, client, auth_headers, db_session, printer, model, make_file
+    ):
+        build_filament_profile(db_session, spoolman_filament_id=39, cost_per_kg=30.0)
+        build_print_job(
+            db_session,
+            make_file(model),
+            printer=printer,
+            state=PrintJobState.COMPLETED,
+            spool_filament_id=39,
+            filament_used_g=50.0,
+        )
+        response = client.get(
+            f"/api/v1/models/{model.id}/print-jobs", headers=auth_headers
+        )
+
+        assert response.status_code == 200, response.text
+        [job] = response.json()
+        assert job["filament_cost"] == 1.5
 
     def test_names_the_printer_each_job_ran_on(
         self,

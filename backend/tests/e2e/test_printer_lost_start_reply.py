@@ -253,6 +253,7 @@ def _assert_held(session: Session, device: Device, job_id: int) -> None:
 
 @pytest.mark.asyncio
 class TestLostStartReply:
+    @pytest.mark.critical
     @pytest.mark.parametrize("fault", LOST_REPLIES)
     @pytest.mark.parametrize("finished", [False, True], ids=["printing", "finished"])
     async def test_refuses_to_retry_a_queued_start(

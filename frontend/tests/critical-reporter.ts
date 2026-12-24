@@ -15,7 +15,9 @@ export function browserReporters(): ReporterDescription[] {
 export function browserTargets(config: string, smoke = false) {
   return manifest.capabilities.flatMap(({ id, tests }) =>
     tests.flatMap((target) => {
-      if (target.runtime !== "playwright" || target.config !== config) return [];
+      if (target.runtime !== "playwright" || !("config" in target) || target.config !== config) {
+        return [];
+      }
       if (smoke && !("prSmoke" in target && target.prSmoke)) return [];
       return [
         {
