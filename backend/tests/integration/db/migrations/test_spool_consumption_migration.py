@@ -142,17 +142,18 @@ class TestSpoolConsumptionMigration:
                             is None
                         )
                         assert session.exec(select(SpoolConsumptionReceipt)).all() == []
-                        before = session.get_one(
-                            SystemConfig, 1
-                        ).spoolman_target_version
+                        before = session.execute(
+                            select(SystemConfig.spoolman_target_version)
+                        ).scalar_one()
                         session.execute(
                             text(
                                 "UPDATE system_config SET spoolman_base_url='http://current.invalid'"
                             )
                         )
-                        session.expire_all()
                         assert (
-                            session.get_one(SystemConfig, 1).spoolman_target_version
+                            session.execute(
+                                select(SystemConfig.spoolman_target_version)
+                            ).scalar_one()
                             == before + 1
                         )
                         session.commit()
