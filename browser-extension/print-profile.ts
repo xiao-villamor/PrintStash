@@ -79,21 +79,30 @@ export function validateCaptureProfile(value: unknown, expectedId: string): Capt
   return profile;
 }
 
-/** Display rounding never changes the captured numeric evidence. */
+function durationLabel(seconds: number): string {
+  if (seconds < 60) return "<1 min";
+  const minutes = Math.round(seconds / 60);
+  const hours = Math.floor(minutes / 60);
+  return [hours ? `${hours} h` : "", minutes % 60 ? `${minutes % 60} min` : ""]
+    .filter(Boolean)
+    .join(" ");
+}
+
+/**
+ * What tells one profile from another: the printer first, its author last.
+ * Display rounding never changes the captured numeric evidence.
+ */
 export function profileSummary(profile: CaptureProfile): string {
   const details = [
-    profile.author,
     profile.printer,
-    profile.estimated_seconds
-      ? profile.estimated_seconds < 60
-        ? "<1 min"
-        : `${Math.round(profile.estimated_seconds / 60)} min`
-      : null,
+    profile.estimated_seconds ? durationLabel(profile.estimated_seconds) : null,
     profile.filament_grams ? `${Number(profile.filament_grams.toFixed(2))} g` : null,
     profile.plate_count
       ? `${profile.plate_count} ${profile.plate_count === 1 ? "plate" : "plates"}`
       : null,
     profile.materials?.join(", "),
+    profile.author ? `by ${profile.author}` : null,
   ].filter(Boolean);
-  return `${profile.origin === "provider" ? "Provider estimates" : "File estimates"} · ${details.length ? details.join(" · ") : "Details not captured"}`;
+  if (!details.length) return "Details not captured";
+  return `${profile.origin === "file" ? "File estimates · " : ""}${details.join(" · ")}`;
 }

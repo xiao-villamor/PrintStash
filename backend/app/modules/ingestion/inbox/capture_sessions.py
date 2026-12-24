@@ -28,6 +28,7 @@ from app.core.time import ensure_utc, utcnow
 from app.db.models import (
     CaptureUploadSlot,
     CaptureUploadSlotState,
+    InboxGrouping,
     InboxImportIntent,
     InboxItem,
     InboxItemState,
@@ -240,6 +241,30 @@ def _check_capture_cover_replay(
         raise OperationError("capture_request_conflict", kind=ErrorKind.CONFLICT)
 
 
+def _replayed_session(
+    session: Session,
+    replay: tuple[InboxItem, list[CaptureUploadSlot]],
+    payload: CaptureSessionCreate,
+) -> InboxItem:
+    """The capture an earlier request opened, with the grouping this one names.
+
+    Grouping stays out of the request hash: it is a preference about the outcome,
+    and the user may change it before resuming an interrupted upload.
+    """
+    row, slots = replay
+    _check_capture_cover_replay(slots, payload.cover)
+    if (
+        payload.grouping is not None
+        and payload.grouping is not row.grouping
+        and row.state is InboxItemState.CAPTURED
+    ):
+        row.grouping = payload.grouping
+        session.add(row)
+        session.commit()
+        session.refresh(row)
+    return row
+
+
 def start_capture_session(
     session: Session, user: User, payload: CaptureSessionCreate
 ) -> InboxItem:
@@ -313,8 +338,7 @@ def start_capture_session(
     ).hexdigest()
     replay = _capture_request_replay(session, user, payload.request_key, request_hash)
     if replay is not None:
-        _check_capture_cover_replay(replay[1], payload.cover)
-        return replay[0]
+        return _replayed_session(session, replay, payload)
     intent, reason = intake.capture_intent(
         session,
         user,
@@ -325,6 +349,7 @@ def start_capture_session(
     )
     row = InboxItem(
         on_ready=intent,
+        grouping=payload.grouping or InboxGrouping.SEPARATE,
         review_reason=reason,
         owner_user_id=user.id,
         target_collection_id=None
@@ -357,8 +382,7 @@ def start_capture_session(
         )
         if replay is None:
             raise
-        _check_capture_cover_replay(replay[1], payload.cover)
-        return replay[0]
+        return _replayed_session(session, replay, payload)
     session.commit()
     return row
 

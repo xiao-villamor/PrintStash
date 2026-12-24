@@ -3,6 +3,7 @@ import { getJson, sendAction, sendJson } from "@/lib/api/request";
 import type {
   InboxCapturedFieldName,
   CaptureProfile,
+  InboxGrouping,
   InboxItem,
   InboxManifest,
   InboxManifestFile,
@@ -140,6 +141,7 @@ export interface PendingImportUpdate {
   collection_id?: number | null;
   tags?: string[];
   selected_ids?: string[];
+  grouping?: InboxGrouping;
 }
 
 export function updatePendingImport(id: number, payload: PendingImportUpdate): Promise<InboxItem> {

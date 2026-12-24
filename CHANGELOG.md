@@ -20,9 +20,11 @@
 - Choose **Use downloaded file** to attach a model or ZIP directly from the extension's review and keep the selected photos.
 - The browser extension previews local covers and keeps file and photo choices when the file picker needs its own window.
 - The browser extension can import free MyMiniFactory parts offered to guests and convert AVIF gallery photos to PNG before upload.
+- Browser extension: **Group into one multipart model** turns the files you select on a page into one multipart model, with a part for each file and the print profiles of a design as options of one part. It starts checked and remembers your choice. Clear it to import separate models as before. When a design uses its profiles for pieces you need together, such as a base and its lid, check **These profiles are different pieces** and each one becomes a part. The review page in PrintStash has the same option, and the API accepts it as `grouping` on a capture. See [Several files from one page](docs/vault-maintenance-and-capture.md#several-files-from-one-page).
+- Browser extension: an import now reads as one screen from the first byte to the end. It keeps the model's picture and name in view, counts the files as PrintStash adds them, and finishes by saying which collection they went to and how many models there are.
 - Browser extension: the review step is a one-screen summary with the cover, and **Files** and **Images** open their own pages. Each image has its own **Set cover** button.
 - Browser extension: the page panel has the same **Capture**, **History** and **Settings** tabs as the toolbar popup.
-- Browser extension: the page button lifts on hover and turns into a close button, pages slide, and a placeholder holds the view while it loads.
+- Browser extension: the page button lifts on hover and turns into a close button. The panel starts loading when the pointer reaches the button, so it opens with its content.
 - Browser extension: a **Theme** setting chooses System, Light or Dark for the popup and the page panel.
 - Browser extension: the popup has a visible edge and rounder corners, and capture history is one list with a status under each title.
 - Browser extension: the popup and the page panel keep one size on every tab.
@@ -58,6 +60,19 @@
 
 ### Fixed
 
+- Browser extension: double-clicking **Import** no longer cancels the import. **Cancel import** takes that button's place, and the second click used to land on it.
+- Browser extension: the highlight around **Import** and the other buttons is no longer cut off at the edge of the panel.
+- Browser extension: the review shows the whole **Collection** field above **Import** instead of cutting it in half. The rest of a longer form fades out at the edge.
+- Browser extension: when a site's files can't be read, the message points to **Choose file** in the same panel instead of Pending Imports.
+- Browser extension: popular MakerWorld designs import. The extension used to refuse a listing over 512 KB or with more than 64 profiles, and one with "<" in a profile title.
+- Browser extension: a MakerWorld profile titled "Grip v2.1" or "P1/X1 plate" keeps its name and downloads as a 3MF file. It used to lose its extension, or be saved under a number.
+- Browser extension: a design MakerWorld shows translated is saved with the title and profile names you see on the page, not the original ones.
+- Browser extension: when MakerWorld wants to check that you are human, the message says so. It used to say the download was not authorized.
+- Browser extension: MakerWorld imports keep the design's description, with its assembly and printing notes, like the other sites do.
+- 3MF project settings are read from MakerWorld files with a long description, or with attached pictures whose names differ only in capitals. PrintStash used to refuse them. Files already in your library are read again in the background after the update.
+- Browser extension: the list of print profiles leads with the printer and shows the print time in hours and minutes.
+- A model imported from a MakerWorld or Creality Cloud print profile takes the page's title instead of the profile's settings, such as "0.2mm layer, 3 walls". When you import several profiles, each adds its own name to the title. Models already in your library keep their names.
+- Browser extension: opening the panel no longer flashes the connection form or a form that disappears once PrintStash says it already has the model. Reviewing the files no longer moves the fields below them, and **Escape** on the files or images page returns to the summary instead of closing the panel.
 - **3MF plates.** Projects from Bambu Studio, OrcaSlicer and Creality Print whose objects stand away from their own origin or hang over a plate's edge now offer their plates. When PrintStash cannot confirm what is on each plate, it shows the slicer's saved previews as not verified and says what to check, instead of a generic failure. Unreadable plate or project data no longer offers a retry that cannot succeed. Existing 3MF files are read again in the background after the update, and their plates return as each one finishes. ([#901](https://github.com/xiao-villamor/PrintStash/issues/901))
 - **Similar Models.** Opening the matches of a Model no longer fails after an update while an analysis started by the previous version is still pending.
 - **Elegoo Centauri Carbon and Carbon 2.** A lost start reply now keeps the printer reserved even after it becomes idle. Check the printer and resolve the outcome before retrying. This prevents a second start after a lost acknowledgement.

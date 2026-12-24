@@ -27,7 +27,12 @@ from app.db.models import CaptureUploadSlot, Collection, InboxItem, InboxItemSta
 from app.db.session import SessionFactory, get_session_factory
 from app.modules.ingestion import import_resolvers, importer
 from app.modules.ingestion.batch_contracts import ArchiveSource
-from app.modules.ingestion.inbox import batch_import, completion, stored_data
+from app.modules.ingestion.inbox import (
+    batch_import,
+    completion,
+    grouping,
+    stored_data,
+)
 from app.modules.work.contracts import JobContext, JobOutcome
 from app.modules.work.jobs import failure_of
 
@@ -362,7 +367,9 @@ async def _run_import(
         )
         await _import_selection(flow, context)
         flow.batch.discovery_complete()
-        flow.batch.finish(failure_code=flow.failure_code)
+        flow.batch.finish(
+            failure_code=flow.failure_code, supplement=grouping.group_imported(flow)
+        )
         checkpoint(force=True)
         completion.finish_import(item_id, flow.execution, session_factory)
     except Exception as exc:
@@ -388,6 +395,7 @@ def _import_context(
         "collection_path": collection.path if collection else None,
         "tags": ",".join(stored_data.requested_tags(row.requested_tags_json)) or None,
         "owner_id": row.owner_user_id,
+        "grouping": row.grouping,
         "slot_storage": {
             slot.source_file_id: slot.storage_key
             for slot in session.exec(

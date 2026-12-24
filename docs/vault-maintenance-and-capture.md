@@ -36,6 +36,43 @@ stable, safe codes (for example `makerworld_extension_required`,
 `provider_retry_exhausted`) rather than upstream URLs, response bodies, or
 credentials.
 
+### Several files from one page
+
+Files from one page can enter the library in two ways:
+
+- **Separate models.** Each file becomes its own Model. This is what an import does
+  when nothing else is chosen.
+- **One Multipart Model.** Check **Group into one multipart model** in the browser
+  extension or on the review page. Each file becomes a part named after it. Print
+  profiles of the same design, such as several MakerWorld packages, become options of a
+  single part. Some designs use them for the pieces you have to print, such as a base and
+  its lid. For those, check **These profiles are different pieces** (**These print profiles
+  are different pieces** on the review page) and each one becomes its own part.
+
+The Multipart Model takes the page's title, the import's Collection and tags, and the
+captured cover. It only refers to the Models, so deleting it leaves them in the library.
+When the files produce a single Model there is nothing to group. This includes the STL
+files of one Printables ZIP, which already share a Model.
+
+A print profile's Model takes the page's title, because the profile itself is usually named
+after its settings. With several profiles, or when the Collection already has a Model with
+that title, the profile's name follows it: "Desk lamp - 0.2mm layer, 3 walls". Profiles that
+share a name also show their author and printer. Other files keep their own names.
+
+Importing the same page again with grouping on adds the new files to the Multipart Model
+from your earlier import and leaves its existing parts as you arranged them. If that one is
+in Trash or you can no longer edit it, a new one is created. A Multipart Model holds up
+to 100 parts.
+
+If the files are imported but the grouping fails, the import is marked as partial.
+**Retry** groups the Models that are already in the library.
+
+API clients send `grouping` with `multipart`, `parts` (print profiles become parts too) or
+`separate` to `POST /api/v1/inbox/capture-sessions` or `PATCH /api/v1/inbox/{id}`. The default is
+`separate`. `GET /api/v1/inbox/capture-capabilities` returns `grouping: true` on servers
+that accept it, and a finished import reports `resulting_multipart_model_id`. Provider
+collections cannot be grouped, because each of their pages is a different design.
+
 ## Browser extension and supported sources
 
 The Chrome/Edge/Firefox importer lives in `browser-extension/`. Build and load it,

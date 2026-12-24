@@ -2,6 +2,8 @@ import { vaultFetch } from "./vault-fetch.ts";
 import { CaptureAuthenticationError, CaptureResponseError } from "./core.ts";
 
 export type ImportIntent = "import" | "review";
+/** What several files of one publication become in the library. */
+export type ImportGrouping = "multipart" | "parts" | "separate";
 
 export const captureRecoveryMessages: Record<string, string> = {
   url_target_not_public:
@@ -23,6 +25,10 @@ export const captureRecoveryMessages: Record<string, string> = {
   archive_too_many_entries:
     "This ZIP holds more files than your PrintStash accepts. Raise VAULT_MAX_ARCHIVE_ENTRIES on the server, then import it again.",
   already_imported: "A capture from this source was already imported.",
+  pending_import_grouping_failed:
+    "The files were imported, but they couldn't be grouped into one multipart model. Open the import to try again.",
+  multipart_part_limit:
+    "The files were imported, but a multipart model holds up to 100 parts. Open the import to keep them separate.",
 };
 
 export function captureRecoveryMessage(code: string | null | undefined, fallback: string) {
@@ -36,8 +42,16 @@ interface CaptureProgress {
   review_reason: string | null;
   error_code: string | null;
   resulting_model_id: number | null;
+  resulting_multipart_model_id?: number | null;
   collection_name: string | null;
   completion: "complete" | "partial" | null;
+  imported_files?: number;
+  imported_models?: number;
+}
+
+export interface CaptureAccount {
+  id: number;
+  grouping: boolean;
 }
 
 /** Import stays disabled while this is unanswered, so it never waits unbounded. */
@@ -46,7 +60,7 @@ export function captureAccount(
   authorization: string,
   signal: AbortSignal,
   deadlineMs = 10_000,
-) {
+): Promise<CaptureAccount> {
   return vaultFetch(`${vault}/api/v1/inbox/capture-capabilities`, {
     headers: { Authorization: `Bearer ${authorization}` },
     signal: AbortSignal.any([signal, AbortSignal.timeout(deadlineMs)]),
@@ -55,9 +69,9 @@ export function captureAccount(
     // so this is the first answer that proves the server still knows it.
     if (response.status === 401) throw new CaptureAuthenticationError();
     if (!response.ok) throw new Error("Couldn't load capture settings.");
-    const { owner_user_id: id } = await response.json();
+    const { owner_user_id: id, grouping } = await response.json();
     if (!Number.isSafeInteger(id) || id <= 0) throw new Error("Invalid capture account.");
-    return id as number;
+    return { id, grouping: grouping === true };
   });
 }
 

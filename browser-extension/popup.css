@@ -14,6 +14,17 @@ body {
   min-width: var(--popup-width);
 }
 
+@media (max-width: 400px) {
+  html,
+  body {
+    width: max(100vw, var(--popup-width));
+  }
+}
+
+html:not([data-detached]) {
+  scrollbar-width: none;
+}
+
 html[data-panel],
 html[data-panel] body {
   width: 100%;
@@ -76,12 +87,36 @@ html[data-detached] body.popup {
 }
 
 #capture-content {
-  /* Sliding into the picker must not add a horizontal scrollbar. */
   overflow-x: hidden;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-12);
   min-height: 0;
+  margin: calc(-1 * var(--space-4));
+  margin-bottom: 0;
+  padding: var(--space-4);
   overflow-y: auto;
+}
+
+@property --scroll-fade {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+@keyframes scroll-fade {
+  from,
+  90% {
+    --scroll-fade: var(--space-16);
+  }
+}
+
+@supports (animation-timeline: scroll()) {
+  #capture-content {
+    mask-image: linear-gradient(#000 calc(100% - var(--scroll-fade)), transparent);
+    animation: scroll-fade linear;
+    animation-timeline: scroll(self);
+  }
 }
 
 .popup-tabs,
@@ -92,6 +127,10 @@ html[data-detached] body.popup {
 
 .capture-action-bar {
   margin-top: auto;
+}
+
+.capture-action-bar:has(#capture:not([hidden])) #cancel-import {
+  order: -1;
 }
 
 .capture-row {
@@ -409,6 +448,37 @@ small {
 .suggestions {
   display: grid;
   gap: var(--space-8);
+}
+
+.check-field {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  column-gap: var(--space-8);
+}
+
+.check-field[hidden] {
+  display: none;
+}
+
+.check-field input {
+  width: 16px;
+  min-height: 16px;
+  height: 16px;
+  margin: 0;
+  padding: 0;
+  accent-color: var(--primary);
+}
+
+.check-field label {
+  padding-block: var(--space-4);
+  cursor: pointer;
+}
+
+.check-field p,
+.check-field .check-field {
+  grid-column: 2;
+  margin: 0;
 }
 
 .collection-field {
@@ -737,8 +807,8 @@ button:disabled,
 .popup-view {
   flex: 1;
   min-height: 0;
-  margin-inline: calc(-1 * var(--space-4));
-  padding-inline: var(--space-4);
+  margin: calc(-1 * var(--space-4));
+  padding: var(--space-4);
   overflow-y: auto;
   scrollbar-width: thin;
   scrollbar-color: var(--border) transparent;
@@ -1240,8 +1310,8 @@ html:not([data-panel], [data-detached])::after {
   font-variant-numeric: tabular-nums;
 }
 
-.transfer-bytes:empty {
-  display: none;
+.transfer-bytes {
+  min-height: 1lh;
 }
 
 /* Press and hover feedback, as in the app (DESIGN.md → Motion). */
@@ -1355,31 +1425,8 @@ label.file-picker-button:active {
   transform: scale(var(--scale-content-enter));
 }
 
-@keyframes view-enter {
-  from {
-    opacity: var(--opacity-content-enter);
-    transform: translateY(var(--space-8));
-  }
-}
-
-.popup-view,
-#import-progress,
-#manual-file-panel,
-#candidate-panel,
-#status,
-#transfer-progress,
-#open-pending,
-#open-inbox {
-  animation: view-enter var(--duration-library-enter) var(--ease-out) both;
-}
-
-.history-list.entering li {
-  animation: view-enter var(--duration-library-enter) var(--ease-out) both;
-  animation-delay: calc(var(--order, 0) * var(--duration-press) / 5);
-}
-
 /* The receipt's check is drawn, not placed. */
-.status-title svg path {
+.receipt[data-entering] svg path {
   stroke-dasharray: 20;
   animation: check-draw var(--duration-slow) var(--ease-out) both;
 }
@@ -1392,7 +1439,6 @@ label.file-picker-button:active {
 
 @media (prefers-reduced-motion: reduce) {
   .popup-tabs::after,
-  #import-panel[data-page] > *,
   button,
   label.file-picker-button {
     transition: none;
@@ -1403,17 +1449,7 @@ label.file-picker-button:active {
     transform: none;
   }
 
-  .popup-view,
-  #import-progress,
-  #manual-file-panel,
-  #candidate-panel,
-  #status,
-  #transfer-progress,
-  #open-pending,
-  #open-inbox,
-  .publication-gallery,
-  .history-list.entering li,
-  .status-title svg path {
+  .receipt[data-entering] svg path {
     animation: none;
   }
 }
@@ -1492,8 +1528,8 @@ label.file-picker-button:active {
 }
 
 .page-thumb {
-  width: 72px;
-  height: 72px;
+  width: 64px;
+  height: 64px;
   flex: none;
   border-radius: var(--radius-lg);
   background: var(--muted);
@@ -1518,6 +1554,7 @@ label.file-picker-button:active {
 /* What goes with it: one group of rows, each opening its own page. */
 .row-group {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   border-radius: var(--radius-lg);
   background: var(--muted);
 }
@@ -1527,11 +1564,11 @@ label.file-picker-button:active {
   display: flex;
   align-items: center;
   gap: var(--space-8);
-  min-height: 44px;
+  min-height: 40px;
   padding: 0 var(--space-12);
 }
 
-.summary-row + .summary-row {
+.summary-row:not([hidden]) ~ .summary-row {
   border-top: 1px solid var(--border);
 }
 
@@ -1559,6 +1596,10 @@ button.row-open {
   background: transparent;
 }
 
+button.row-open:focus-visible {
+  outline-offset: -2px;
+}
+
 button.row-open:hover:not(:disabled) {
   background: color-mix(in srgb, var(--foreground) 6%, transparent);
 }
@@ -1567,6 +1608,7 @@ button.row-open:active:not(:disabled) {
   transform: none;
 }
 
+#grouping-field,
 .cover-picker {
   order: -1;
 }
@@ -1587,7 +1629,7 @@ button.row-open:active:not(:disabled) {
   justify-content: flex-start;
   text-align: start;
   width: 100%;
-  min-height: 44px;
+  min-height: 36px;
   border: 0;
   border-radius: var(--radius-lg);
   padding: 0 var(--space-12);
@@ -1624,17 +1666,6 @@ legend:not(.visually-hidden) {
 
 .popup:has(#view-capture:not([hidden]) #import-panel[data-page]) .popup-tabs {
   display: none;
-}
-
-#import-panel[data-page] > * {
-  animation: page-enter var(--duration-library-enter) var(--ease-out) both;
-}
-
-@keyframes page-enter {
-  from {
-    opacity: var(--opacity-content-enter);
-    transform: translateX(var(--space-16));
-  }
 }
 
 .page-head {
@@ -1676,7 +1707,6 @@ button.page-back {
 }
 
 .candidate-filename,
-.candidate-profile,
 .candidate-facts {
   overflow-wrap: anywhere;
 }
@@ -1726,11 +1756,108 @@ button.gallery-set-cover[aria-pressed="true"] {
   padding: var(--space-8) var(--space-12) var(--space-12);
 }
 
-/* Center the model above its receipt, or the offline message on its own. */
-#view-capture:has(#open-inbox:not([hidden])) #capture-content,
 #view-capture:has(#offline:not([hidden])) #capture-content {
   flex: 1;
   align-content: center;
+}
+
+#view-capture:has(#open-inbox:not([hidden]), #import-panel[data-importing]) .page-context {
+  flex-direction: column;
+  align-items: stretch;
+  min-height: 0;
+}
+
+#view-capture:has(#open-inbox:not([hidden]), #import-panel[data-importing]):has(
+    #page-thumb:not([hidden])
+  )
+  #capture-content {
+  flex: 1;
+  grid-template-rows: minmax(0, 1fr);
+}
+
+#view-capture:has(#open-inbox:not([hidden]), #import-panel[data-importing]) .page-thumb {
+  flex: 1 1 0;
+  width: 100%;
+  height: auto;
+  min-height: 96px;
+}
+
+.capture-action-bar:has(#import-again:not([hidden]), #open-pending:not([hidden])) {
+  grid-template-columns: auto minmax(0, 1fr);
+}
+
+.capture-action-bar:has(#import-again:not([hidden]), #open-pending:not([hidden]))
+  > :is(.status, .transfer-progress) {
+  grid-column: 1 / -1;
+}
+
+#view-capture:has(#import-panel[data-importing="sending"]) #status:not([data-kind]) {
+  padding: 0;
+  background: transparent;
+}
+
+#cancel-import {
+  order: 1;
+}
+
+#open-pending {
+  order: 2;
+}
+
+#import-again {
+  order: -1;
+}
+
+.capture-loading:has(.capture-loading-model[hidden]) {
+  order: 1;
+}
+
+.receipt-outcome {
+  font-weight: var(--popup-strong);
+}
+
+.receipt-outcome svg {
+  flex: none;
+  color: var(--success);
+}
+
+.receipt .summary-row {
+  min-height: 40px;
+}
+
+.receipt .summary-row::after {
+  display: none;
+}
+
+.receipt .row-value {
+  overflow: hidden;
+  min-width: 0;
+  font-weight: var(--popup-regular);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.receipt .summary-row > span:first-child {
+  flex: none;
+}
+
+#view-capture:has(#receipt:not([hidden])) #status {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+button#import-again {
+  background: transparent;
+  color: var(--muted-foreground);
+}
+
+button#import-again:hover {
+  background: var(--muted);
+  color: var(--foreground);
 }
 
 .offline {
@@ -1778,8 +1905,8 @@ button.gallery-set-cover[aria-pressed="true"] {
 }
 
 .capture-loading-model .skeleton:first-child {
-  width: 72px;
-  height: 72px;
+  width: 64px;
+  height: 64px;
   flex: none;
 }
 

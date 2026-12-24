@@ -50,19 +50,19 @@ export type ThingiverseFailureCode =
 export function thingiverseFailureMessage(code?: ThingiverseFailureCode): string {
   switch (code) {
     case "challenge":
-      return "Thingiverse blocked access to its file list. Refresh this page and try again. If the files remain visible but PrintStash still cannot list them, download one and attach it in Pending Imports.";
+      return "Thingiverse blocked access to its file list. Refresh this page and try again. If the files remain visible but PrintStash still cannot list them, download one and attach it here.";
     case "files_missing":
-      return "Thingiverse did not expose its file list. Refresh the Files page, then try again. If it still fails, download one file and attach it in Pending Imports.";
+      return "Thingiverse did not expose its file list. Refresh the Files page, then try again. If it still fails, download one file and attach it here.";
     case "invalid_file_data":
-      return "Thingiverse returned file entries without a safe download link. Refresh the Files page and try again, or attach a downloaded file in Pending Imports.";
+      return "Thingiverse returned file entries without a safe download link. Refresh the Files page and try again, or attach a downloaded file here.";
     case "response_too_large":
-      return "Thingiverse returned a file list that was too large to inspect safely. Download one file and attach it in Pending Imports.";
+      return "Thingiverse returned a file list that was too large to inspect safely. Download one file and attach it here.";
     case "timeout":
-      return "Thingiverse took too long to show its file list. Wait for the page to finish loading, then import again, or download one file and attach it in Pending Imports.";
+      return "Thingiverse took too long to show its file list. Wait for the page to finish loading, then import again, or download one file and attach it here.";
     case "request_failed":
-      return "Thingiverse's file service did not respond. Try again, or download one file and attach it in Pending Imports.";
+      return "Thingiverse's file service did not respond. Try again, or download one file and attach it here.";
     default:
-      return "Thingiverse returned file information PrintStash could not safely use. Refresh the Files page and try again, or attach a downloaded file in Pending Imports.";
+      return "Thingiverse returned file information PrintStash could not safely use. Refresh the Files page and try again, or attach a downloaded file here.";
   }
 }
 
@@ -660,7 +660,7 @@ export function thingiverseCaptureFromPage({
       ? {}
       : {
           message:
-            "Thingiverse file links could not be read. Download the files normally, then attach one in Pending Imports.",
+            "Thingiverse file links could not be read. Download the files normally, then attach one here.",
           manual_file: { mapping: "user_selected_file" as const, source_item_id: sourceItemId },
         }),
   };
@@ -680,13 +680,13 @@ async function readBoundedFile(
       contentLength > THINGIVERSE_MAX_FILE_SIZE_BYTES
     ) {
       throw thingiverseFileFailure(
-        "The selected Thingiverse file is too large. Download it normally, then attach it in Pending Imports.",
+        "The selected Thingiverse file is too large. Download it normally, then attach it here.",
       );
     }
   }
   if (!response.body) {
     throw thingiverseFileFailure(
-      "Thingiverse did not provide a file stream. Download it normally, then attach it in Pending Imports.",
+      "Thingiverse did not provide a file stream. Download it normally, then attach it here.",
     );
   }
   const report = downloadProgress(response, progress);
@@ -707,7 +707,7 @@ async function readBoundedFile(
       if (total > THINGIVERSE_MAX_FILE_SIZE_BYTES) {
         await reader.cancel();
         throw thingiverseFileFailure(
-          "The selected Thingiverse file is too large. Download it normally, then attach it in Pending Imports.",
+          "The selected Thingiverse file is too large. Download it normally, then attach it here.",
         );
       }
       const copy = new ArrayBuffer(next.value.byteLength);
@@ -742,7 +742,7 @@ export async function downloadThingiverseCandidate({
   const fileId = candidate.id.match(/:file:(\d{1,20})$/)?.[1];
   if (!fileId || !validFilename(candidate.filename) || !validDownloadUrl(link, fileId)) {
     throw thingiverseFileFailure(
-      "Thingiverse file mapping changed. Download the file normally, then attach it in Pending Imports.",
+      "Thingiverse file mapping changed. Download the file normally, then attach it here.",
     );
   }
   await ensureOriginPermissions(THINGIVERSE_PERMISSION_ORIGINS);
@@ -764,23 +764,23 @@ export async function downloadThingiverseCandidate({
   }
   if (response.status === 401 || response.status === 403 || response.status === 429) {
     throw thingiverseFileFailure(
-      "Thingiverse requires a browser check. Complete it in this tab, then try again, or attach the file in Pending Imports.",
+      "Thingiverse requires a browser check. Complete it in this tab, then try again, or attach the file here.",
     );
   }
   if (!response.ok) {
     throw thingiverseFileFailure(
-      "Thingiverse could not provide the selected file. Download it normally, then attach it in Pending Imports.",
+      "Thingiverse could not provide the selected file. Download it normally, then attach it here.",
     );
   }
   if (response.url && !isSafeThingiverseUrl(response.url)) {
     throw thingiverseFileFailure(
-      "Thingiverse redirected the file to an unsafe host. Attach it manually in Pending Imports.",
+      "Thingiverse redirected the file to an unsafe host. Download it normally, then attach it here.",
     );
   }
   const contentType = (response.headers.get("Content-Type") || "").toLowerCase();
   if (contentType.includes("text/html")) {
     throw thingiverseFileFailure(
-      "Thingiverse requires a browser check. Complete it in this tab, then try again, or attach the file in Pending Imports.",
+      "Thingiverse requires a browser check. Complete it in this tab, then try again, or attach the file here.",
     );
   }
   return {

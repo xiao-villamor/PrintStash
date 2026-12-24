@@ -1,3 +1,4 @@
+import { htmlText } from "./html-text.ts";
 import { downloadProgress, type ByteProgress } from "./transfer-progress.ts";
 import { validateCaptureProfile, type CaptureProfile } from "./print-profile.ts";
 /**
@@ -26,8 +27,10 @@ import type { BrowserCaptureFile } from "./capture-transport.ts";
 
 export const MAKERWORLD_METADATA_FIXTURE_VERSION = "makerworld-design-service-v1";
 export const MAKERWORLD_METADATA_ADAPTER_VERSION = "makerworld-design-service-v1";
-export const MAKERWORLD_MAX_RESPONSE_BYTES = 512 * 1024;
-export const MAKERWORLD_MAX_FILES = 64;
+/** A popular design lists every maker's profile, plate by plate: over 3 MiB on real pages. */
+export const MAKERWORLD_MAX_RESPONSE_BYTES = 16 * 1024 * 1024;
+/** Profiles a page may list. How many one import takes is `CAPTURE_MAX_FILES`. */
+export const MAKERWORLD_MAX_FILES = 1000;
 export const MAKERWORLD_MAX_FILE_NAME_BYTES = 255;
 export const MAKERWORLD_MAX_FILE_SIZE_BYTES = 512 * 1024 * 1024;
 export const MAKERWORLD_MAX_TOTAL_SIZE_BYTES = 1024 * 1024 * 1024;
@@ -275,9 +278,9 @@ function filenameForInstance(instance: { [key: string]: unknown }, index: number
     if (!filename) throw new Error("MakerWorld package filename changed.");
     return filename;
   }
-  const supplied = firstText(instance, ["name", "title"], 255);
+  const supplied = firstText(instance, ["name", "title"], 255)?.replace(/[\\/<]/g, "-");
   if (!supplied) return `${index + 1}.3mf`;
-  const filename = /\.[a-z0-9]{1,8}$/i.test(supplied) ? supplied : `${supplied}.3mf`;
+  const filename = /\.3mf$/i.test(supplied) ? supplied : `${supplied}.3mf`;
   return boundedFilename(filename) || `${index + 1}.3mf`;
 }
 
@@ -484,7 +487,6 @@ export function validateMakerWorldMetadataDto(
   if (!sourceRecord) throw new Error("MakerWorld metadata response changed.");
   const sourceLimits: Record<string, number> = {
     title: 512,
-    description: 64 * 1024,
     instructions: 128 * 1024,
     creatorName: 512,
     creatorId: 255,
@@ -496,6 +498,13 @@ export function validateMakerWorldMetadataDto(
   for (const [key, maximum] of Object.entries(sourceLimits)) {
     const text = boundedText(sourceRecord[key], maximum);
     if (text) source[key as Exclude<keyof BrowserSourceMetadata, "tags">] = text;
+  }
+  if (typeof sourceRecord.description === "string") {
+    const description = htmlText(
+      sourceRecord.description.replace(/<boostme>[\s\S]*?<\/boostme>/gi, ""),
+      64 * 1024,
+    );
+    if (description) source.description = description;
   }
   return {
     fixtureVersion: MAKERWORLD_METADATA_FIXTURE_VERSION,
@@ -548,7 +557,7 @@ export async function readBoundedMakerWorldResponse(
       totalBefore + expectedSize > MAKERWORLD_MAX_TOTAL_SIZE_BYTES)
   ) {
     throw makerWorldFileFailure(
-      "MakerWorld package is too large. Download it normally, then attach it in Pending Imports.",
+      "MakerWorld package is too large. Download it normally, then attach it here.",
     );
   }
   const contentLengthHeader = response.headers.get("Content-Length");
@@ -562,7 +571,7 @@ export async function readBoundedMakerWorldResponse(
       (expectedSize !== undefined && expectedSize !== contentLength)
     ) {
       throw makerWorldFileFailure(
-        "MakerWorld package size changed. Download it normally, then attach it in Pending Imports.",
+        "MakerWorld package size changed. Download it normally, then attach it here.",
       );
     }
   }
@@ -591,7 +600,7 @@ export async function readBoundedMakerWorldResponse(
       ) {
         await reader.cancel();
         throw makerWorldFileFailure(
-          "MakerWorld package is too large. Download it normally, then attach it in Pending Imports.",
+          "MakerWorld package is too large. Download it normally, then attach it here.",
         );
       }
       const copy = new ArrayBuffer(next.value.byteLength);
@@ -605,7 +614,7 @@ export async function readBoundedMakerWorldResponse(
   }
   if (expectedSize !== undefined && total !== expectedSize) {
     throw makerWorldFileFailure(
-      "MakerWorld package size changed. Download it normally, then attach it in Pending Imports.",
+      "MakerWorld package size changed. Download it normally, then attach it here.",
     );
   }
   return new Blob(chunks, {
@@ -639,7 +648,7 @@ export async function downloadMakerWorldCandidate({
 }): Promise<BrowserCaptureFile> {
   if (!safeMakerWorldDownloadUrl(link)) {
     throw makerWorldFileFailure(
-      "MakerWorld returned an unsafe download link. Download the package normally, then attach it in Pending Imports.",
+      "MakerWorld returned an unsafe download link. Download the package normally, then attach it here.",
     );
   }
   await ensureOriginPermission(`${new URL(link).origin}/*`);
@@ -664,12 +673,12 @@ export async function downloadMakerWorldCandidate({
     if (response.status === 401 || response.status === 403)
       throw makerWorldFailure("capture_download_failed", "auth_required");
     throw makerWorldFileFailure(
-      "MakerWorld could not provide the selected package. Download it normally, then attach it in Pending Imports.",
+      "MakerWorld could not provide the selected package. Download it normally, then attach it here.",
     );
   }
   if (response.url && !safeMakerWorldDownloadUrl(response.url)) {
     throw makerWorldFileFailure(
-      "MakerWorld redirected the selected package to an unsafe host. Attach it manually in Pending Imports.",
+      "MakerWorld redirected the selected package to an unsafe host. Download it normally, then attach it here.",
     );
   }
   const file = await readBoundedMakerWorldResponse(
@@ -695,8 +704,8 @@ export async function requestMakerWorldMetadataInMainWorld(args: {
   maxResponseBytes: number;
 }): Promise<MakerWorldMetadataPageResult> {
   const fixtureVersion = "makerworld-design-service-v1";
-  const maxResponseBytes = 512 * 1024;
-  const maxFiles = 64;
+  const maxResponseBytes = 16 * 1024 * 1024;
+  const maxFiles = 1000;
   const asRecord = (value: unknown): { [key: string]: unknown } | null =>
     value !== null && typeof value === "object" && !Array.isArray(value)
       ? (value as { [key: string]: unknown })
@@ -718,11 +727,8 @@ export async function requestMakerWorldMetadataInMainWorld(args: {
     const supplied = text(value, 255);
     if (explicit && !supplied) return undefined;
     if (!supplied) return `${index + 1}.3mf`;
-    const result = explicit
-      ? supplied
-      : /\.[a-z0-9]{1,8}$/i.test(supplied)
-        ? supplied
-        : `${supplied}.3mf`;
+    const title = supplied.replace(/[\\/<]/g, "-");
+    const result = explicit ? supplied : /\.3mf$/i.test(title) ? title : `${title}.3mf`;
     if (
       new TextEncoder().encode(result).byteLength > 255 ||
       result === "." ||
@@ -733,6 +739,8 @@ export async function requestMakerWorldMetadataInMainWorld(args: {
       return explicit ? undefined : `${index + 1}.3mf`;
     return result;
   };
+  const fact = (value: unknown, maximum: number): string | undefined =>
+    text(value, maximum)?.replace(/</g, "‹");
   const size = (value: unknown): number | undefined => {
     const result =
       typeof value === "number" ? value : typeof value === "string" ? Number(value) : NaN;
@@ -799,6 +807,11 @@ export async function requestMakerWorldMetadataInMainWorld(args: {
     const entries = instances.length > 0 ? instances : defaultId ? [{ id: defaultId }] : [];
     if (!entries.length) return { ok: false, code: "contract_changed" };
     if (entries.length > maxFiles) return { ok: false, code: "too_many_files" };
+    const translated =
+      typeof data.titleTranslated !== "string" ||
+      globalThis.document?.title.includes(data.titleTranslated) === true;
+    const shown = (item: { [key: string]: unknown }, field: string): unknown =>
+      (translated && item[`${field}Translated`]) || item[field];
     const files: MakerWorldPackageFile[] = [];
     const seen = new Set<string>();
     for (const [index, entry] of entries.entries()) {
@@ -809,7 +822,7 @@ export async function requestMakerWorldMetadataInMainWorld(args: {
         ? filename(
             explicitFilename !== undefined && explicitFilename !== null
               ? explicitFilename
-              : (instance.name ?? instance.title),
+              : (instance.name ?? shown(instance, "title")),
             index,
             explicitFilename !== undefined && explicitFilename !== null,
           )
@@ -822,11 +835,11 @@ export async function requestMakerWorldMetadataInMainWorld(args: {
         return { ok: false, code: "contract_changed" };
       const creator = asRecord(instance.instanceCreator);
       const info = asRecord(asRecord(instance.extention)?.modelInfo);
-      const author = text(creator?.name ?? creator?.handle, 512);
-      const printer = text(asRecord(info?.compatibility)?.devProductName, 512);
+      const author = fact(creator?.name ?? creator?.handle, 512);
+      const printer = fact(asRecord(info?.compatibility)?.devProductName, 512);
       const profile: CaptureProfile = {
         id: instanceId,
-        name: text(instance.title ?? instance.name, 512) ?? fileName,
+        name: fact(shown(instance, "title") ?? instance.name, 512) ?? fileName,
         origin: "provider",
         ...(author ? { author } : {}),
         ...(printer ? { printer } : {}),
@@ -851,7 +864,7 @@ export async function requestMakerWorldMetadataInMainWorld(args: {
         profile.materials = [
           ...new Set(
             instance.instanceFilaments
-              .map((f) => text(asRecord(f)?.type, 128))
+              .map((f) => fact(asRecord(f)?.type, 128)?.replace(/>/g, "›"))
               .filter((v): v is string => v !== undefined),
           ),
         ];
@@ -868,8 +881,10 @@ export async function requestMakerWorldMetadataInMainWorld(args: {
     const licenseValue = data.license;
     const license = asRecord(licenseValue);
     const source: BrowserSourceMetadata = {};
-    const title = text(data.name ?? data.title, 512);
-    const description = text(data.description, 64 * 1024);
+    const title = text(data.name ?? shown(data, "title"), 512);
+    const summary = shown(data, "summary");
+    const description =
+      typeof summary === "string" && summary.length <= 1024 * 1024 ? summary : undefined;
     const instructions = text(data.instructions, 128 * 1024);
     const creator = asRecord(data.designCreator);
     const creatorName = creator
@@ -1043,14 +1058,15 @@ export function makerWorldFailureMessage(code: MakerWorldFailureCode | undefined
     case "auth_required":
       return "Sign in to MakerWorld and check for files again, or attach a downloaded file here.";
     case "challenge":
-      return "MakerWorld did not authorize the automatic download. Download the selected 3MF from MakerWorld, then attach it below.";
-    case "contract_changed":
+      return "MakerWorld is asking you to confirm you are human. Download the selected 3MF on its page, answer the check there, then attach it below.";
     case "response_too_large":
     case "response_too_deep":
     case "too_many_files":
-      return "MakerWorld changed its package response. Download the package normally, then attach it in Pending Imports.";
+      return "This model's listing is too large for PrintStash to read. Download the 3MF from MakerWorld, then attach it here.";
+    case "contract_changed":
+      return "MakerWorld changed its package response. Download the package normally, then attach it here.";
     default:
-      return "MakerWorld package capture is unavailable. Download the package normally, then attach it in Pending Imports.";
+      return "MakerWorld package capture is unavailable. Download the package normally, then attach it here.";
   }
 }
 

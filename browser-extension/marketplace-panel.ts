@@ -109,14 +109,14 @@ export function mountMarketplacePanel(
     button.setAttribute("aria-expanded", "false");
     button.setAttribute("aria-label", "Import to PrintStash");
   };
+  const load = () => {
+    discardLeftBehind();
+    if (frame.hasAttribute("src")) return;
+    framePublication = publicationKey(currentPage());
+    frame.src = url;
+  };
   const setOpen = (open: boolean, restoreFocus = true) => {
-    if (open) {
-      discardLeftBehind();
-      if (!frame.hasAttribute("src")) {
-        framePublication = publicationKey(currentPage());
-        frame.src = url;
-      }
-    }
+    if (open) load();
     settleExit?.();
     if (open) {
       frame.inert = false;
@@ -151,6 +151,9 @@ export function mountMarketplacePanel(
     setTimeout(() => clickExpected && !gesture.defaultPrevented && activate(), 0);
   };
   button.addEventListener("click", activate);
+  button.addEventListener("pointerenter", () => {
+    if (!isOpen()) load();
+  });
   button.addEventListener("pointerdown", (event) => {
     pressed = event.button === 0;
   });

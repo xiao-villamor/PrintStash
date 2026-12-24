@@ -8,10 +8,10 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from datetime import timedelta
-from typing import Literal, cast
+from typing import Literal, NamedTuple, cast
 
 from pydantic import TypeAdapter, ValidationError
-from sqlmodel import Session, col, or_, select
+from sqlmodel import Session, col, func, or_, select
 
 from app.core.config import settings
 from app.core.errors import ErrorKind, OperationError
@@ -20,8 +20,10 @@ from app.core.time import ensure_utc, utcnow
 from app.db.models import (
     CaptureUploadSlot,
     CaptureUploadSlotState,
+    Collection,
     InboxItem,
     InboxItemResult,
+    InboxItemResultState,
     InboxItemState,
     InboxSourceKind,
     ModelSourceCover,
@@ -44,6 +46,36 @@ logger = get_logger(__name__)
 
 
 _inbox_manifest_adapter = TypeAdapter(InboxManifestRead)
+
+
+class ImportedCounts(NamedTuple):
+    """What a Pending Import has added so far. An archive is one chosen file."""
+
+    files: int
+    models: int
+
+
+def imported_counts(
+    session: Session, item_ids: Sequence[int]
+) -> dict[int, ImportedCounts]:
+    """Count from the recorded results, so a running import reports its progress."""
+    counted = session.exec(
+        select(
+            InboxItemResult.inbox_item_id,
+            func.count(col(InboxItemResult.source_selection_id).distinct()),
+            func.count(col(InboxItemResult.model_id).distinct()),
+        )
+        .where(
+            col(InboxItemResult.inbox_item_id).in_(item_ids),
+            InboxItemResult.state != InboxItemResultState.FAILED,
+        )
+        .group_by(col(InboxItemResult.inbox_item_id))
+    ).all()
+    counts = dict.fromkeys(item_ids, ImportedCounts(files=0, models=0))
+    counts.update(
+        {item_id: ImportedCounts(files, models) for item_id, files, models in counted}
+    )
+    return counts
 
 
 def read(
@@ -100,6 +132,7 @@ def read(
         source_hostname=row.source_hostname,
         state=row.state,
         on_ready=row.on_ready,
+        grouping=row.grouping,
         review_reason=row.review_reason,
         manifest=manifest,
         target_collection_id=row.target_collection_id,
@@ -107,6 +140,7 @@ def read(
         data_unreadable=data_unreadable,
         job_id=row.job_id,
         resulting_model_id=row.resulting_model_id,
+        resulting_multipart_model_id=row.resulting_multipart_model_id,
         results=result_reads,
         error_code=row.error_code,
         retryable=row.retryable,
@@ -303,7 +337,9 @@ def capture_recovery(session: Session, user: User, item_id: int) -> CaptureRecov
         and len(leases) == len(slots)
         and expiry > utcnow()
     )
-    item = read(row, results=[]).model_copy(update={"resulting_model_id": None})
+    item = read(row, results=[]).model_copy(
+        update={"resulting_model_id": None, "resulting_multipart_model_id": None}
+    )
     return CaptureRecoveryRead(
         item=item,
         slots=[slot_read(slot) for slot in slots],
@@ -321,7 +357,12 @@ def capture_source_status(
     if identity is not None:
         matches = or_(InboxItem.source_identity_key == identity, matches)
     rows = session.exec(
-        select(InboxItem)
+        select(InboxItem, Collection.name)
+        .join(
+            Collection,
+            col(InboxItem.target_collection_id) == col(Collection.id),
+            isouter=True,
+        )
         .where(
             InboxItem.owner_user_id == user.id,
             matches,
@@ -330,6 +371,9 @@ def capture_source_status(
         .order_by(col(InboxItem.updated_at).desc(), col(InboxItem.id).desc())
         .limit(limit)
     ).all()
+    added = imported_counts(
+        session, [row.id for row, _collection in rows if row.id is not None]
+    )
     return [
         CaptureSourceStatusRead(
             id=row.id,
@@ -337,7 +381,10 @@ def capture_source_status(
             completion=row.completion,
             updated_at=row.updated_at,
             resulting_model_id=row.resulting_model_id,
+            resulting_multipart_model_id=row.resulting_multipart_model_id,
+            collection_name=collection_name,
+            imported_models=added[row.id].models,
         )
-        for row in rows
+        for row, collection_name in rows
         if row.id is not None
     ]

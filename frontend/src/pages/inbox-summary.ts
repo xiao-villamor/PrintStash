@@ -49,6 +49,40 @@ export function inboxFiles(item: InboxItem): InboxManifestFile[] {
   return [];
 }
 
+/** Whether these files can make more than one Model, so grouping them means something. */
+export function inboxCanGroup(item: InboxItem, files: InboxManifestFile[]): boolean {
+  if (item.manifest.kind === "collection") return false;
+  return files.length > 1 || files.some((file) => /\.zip$/i.test(file.name));
+}
+
+/** How many of these files are print profiles of the captured design. */
+export function inboxProfileCount(item: InboxItem, files: InboxManifestFile[]): number {
+  if (item.manifest.schema_version !== 3) return 0;
+  const { profiles } = item.manifest;
+  return files.filter((file) => file.id in profiles).length;
+}
+
+/** Where a finished import opens: its Multipart Model, or else its Model. */
+export function inboxResultPath(item: InboxItem): string | null {
+  if (item.state !== "completed") return null;
+  if (item.resulting_multipart_model_id !== null)
+    return `/multipart-models/${item.resulting_multipart_model_id}`;
+  return item.resulting_model_id === null ? null : `/models/${item.resulting_model_id}`;
+}
+
+/**
+ * What a retry runs again: the failed files, or the import itself. Every file can be in
+ * the library while a step after them failed.
+ */
+export function inboxRetryScope(item: InboxItem): "files" | "import" | null {
+  if (!item.retryable || item.error_code === "staging_expired") return null;
+  if (item.state === "failed") return "import";
+  if (item.completion !== "partial") return null;
+  return item.results.some((result) => result.state === "failed" && result.retryable)
+    ? "files"
+    : "import";
+}
+
 export function inboxCanImport(item: InboxItem): boolean {
   if (item.state !== "review" || item.review_reason) return false;
   if (item.manifest.kind === "collection" || item.manifest.kind === "archive") return false;

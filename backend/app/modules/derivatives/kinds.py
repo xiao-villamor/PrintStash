@@ -67,8 +67,7 @@ VIEWER_STL_RECIPE = 3
 # The browser viewer's compact mesh (backend/rust/src/viewer_mesh.rs FORMAT 1).
 VIEWER_MESH_RECIPE = 1
 PLATES_RECIPE = 2
-# Adds the slicer that saved the project.
-PROJECT_PROFILE_RECIPE = 3
+PROJECT_PROFILE_RECIPE = 4
 PREVIEWS_RECIPE = 3
 # Includes orbit and full-size cover views.
 PREVIEWS_RECIPE = 10

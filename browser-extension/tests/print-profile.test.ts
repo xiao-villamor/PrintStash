@@ -84,7 +84,18 @@ describe("profileSummary", () => {
         filament_grams: 16.22783,
         plate_count: 1,
       }),
-    ).toBe("Provider estimates · Maker · K1 · 54 min · 16.23 g · 1 plate");
+    ).toBe("K1 · 54 min · 16.23 g · 1 plate · by Maker");
+  });
+  it.each([
+    [59, "<1 min"],
+    [60, "1 min"],
+    [3599, "1 h"],
+    [7200, "2 h"],
+    [70560, "19 h 36 min"],
+  ])("shows %i seconds as %s", (estimated_seconds, label) => {
+    expect(profileSummary({ id: "one", name: "Fine", origin: "provider", estimated_seconds })).toBe(
+      label,
+    );
   });
   it("distinguishes file estimates from measured results", () => {
     expect(
@@ -99,7 +110,7 @@ describe("profileSummary", () => {
   });
   it("keeps unavailable facts explicit", () => {
     expect(profileSummary({ id: "three", name: "Unknown", origin: "provider" })).toBe(
-      "Provider estimates · Details not captured",
+      "Details not captured",
     );
   });
 });

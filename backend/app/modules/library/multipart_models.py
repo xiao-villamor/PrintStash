@@ -7,7 +7,7 @@ revisions, thumbnails, or trash state.
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 
 from sqlalchemy import func, or_, true
 from sqlalchemy.orm import defer, lazyload
@@ -813,11 +813,14 @@ def append_composition_in_transaction(
     user: User,
     aggregate: MultipartModel,
     additions: list[MultipartPartWrite],
+    *,
+    alternatives: Mapping[int, Sequence[int]] | None = None,
 ) -> MultipartModel:
     """Append reviewed parts while retaining every current Choice identity.
 
     Resolve current composition under the owner's row lock. The caller supplies
     additions only; it cannot remove or replace existing choices via this seam.
+    ``alternatives`` adds Models as further Choices of an existing part, by part id.
     Duplicate names/members are validated by the normal complete-save contract.
     """
     session.exec(
@@ -848,6 +851,10 @@ def append_composition_in_transaction(
         for choice in _choice_inputs(part)
     ):
         raise MultipartModelError("multipart_append_requires_new_choice")
+    for part_id, model_ids in (alternatives or {}).items():
+        by_part[part_id].extend(
+            MultipartChoiceWrite(model_id=model_id) for model_id in model_ids
+        )
     preserved = [
         MultipartPartWrite(
             name=part.name, quantity=part.quantity, choices=by_part[part.id]
@@ -1009,6 +1016,34 @@ def candidates(
     ]
 
 
+def _slug_of(name: str) -> str:
+    from printstash_core.files import bounded_slug, slugify
+
+    from app.db.text_bounds import column_length
+
+    return bounded_slug(slugify(name), column_length(MultipartModel.slug))
+
+
+def _slug_taken(session: Session, slug: str) -> bool:
+    return (
+        session.exec(
+            select(MultipartModel.id).where(MultipartModel.slug == slug)
+        ).first()
+        is not None
+    )
+
+
+def available_name(session: Session, name: str) -> str:
+    """``name``, or its first numbered variant no Multipart Model holds, trash included."""
+    base = " ".join(name.split())[:255]
+    candidate, number = base, 1
+    while _slug_taken(session, _slug_of(candidate)):
+        number += 1
+        suffix = f" ({number})"
+        candidate = base[: 255 - len(suffix)] + suffix
+    return candidate
+
+
 def create_composition_in_transaction(
     session: Session,
     user: User,
@@ -1018,10 +1053,6 @@ def create_composition_in_transaction(
     parts: list[MultipartPartWrite],
 ) -> MultipartModel:
     """Create a reference-only composition; the command caller owns the commit."""
-    from printstash_core.files import bounded_slug, slugify
-
-    from app.db.text_bounds import column_length
-
     normalized = " ".join(name.split())
     if not normalized or len(normalized) > 255:
         raise MultipartModelError("name_required")
@@ -1032,13 +1063,8 @@ def create_composition_in_transaction(
         if collection is None:
             raise MultipartModelError("collection_not_found")
     rbac.require_collection_role(session, user, collection_id, CollectionRole.EDIT)
-    slug = bounded_slug(slugify(normalized), column_length(MultipartModel.slug))
-    if (
-        session.exec(
-            select(MultipartModel.id).where(MultipartModel.slug == slug)
-        ).first()
-        is not None
-    ):
+    slug = _slug_of(normalized)
+    if _slug_taken(session, slug):
         raise MultipartModelError("multipart_model_slug_exists")
     aggregate = MultipartModel(
         name=normalized,
