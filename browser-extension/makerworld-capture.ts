@@ -26,8 +26,10 @@ import type { BrowserCaptureFile } from "./capture-transport.ts";
 
 export const MAKERWORLD_METADATA_FIXTURE_VERSION = "makerworld-design-service-v1";
 export const MAKERWORLD_METADATA_ADAPTER_VERSION = "makerworld-design-service-v1";
-export const MAKERWORLD_MAX_RESPONSE_BYTES = 512 * 1024;
-export const MAKERWORLD_MAX_FILES = 64;
+/** A popular design lists every maker's profile, plate by plate: over 3 MiB on real pages. */
+export const MAKERWORLD_MAX_RESPONSE_BYTES = 16 * 1024 * 1024;
+/** Profiles a page may list. How many one import takes is `CAPTURE_MAX_FILES`. */
+export const MAKERWORLD_MAX_FILES = 1000;
 export const MAKERWORLD_MAX_FILE_NAME_BYTES = 255;
 export const MAKERWORLD_MAX_FILE_SIZE_BYTES = 512 * 1024 * 1024;
 export const MAKERWORLD_MAX_TOTAL_SIZE_BYTES = 1024 * 1024 * 1024;
@@ -275,9 +277,9 @@ function filenameForInstance(instance: { [key: string]: unknown }, index: number
     if (!filename) throw new Error("MakerWorld package filename changed.");
     return filename;
   }
-  const supplied = firstText(instance, ["name", "title"], 255);
+  const supplied = firstText(instance, ["name", "title"], 255)?.replace(/[\\/<]/g, "-");
   if (!supplied) return `${index + 1}.3mf`;
-  const filename = /\.[a-z0-9]{1,8}$/i.test(supplied) ? supplied : `${supplied}.3mf`;
+  const filename = /\.3mf$/i.test(supplied) ? supplied : `${supplied}.3mf`;
   return boundedFilename(filename) || `${index + 1}.3mf`;
 }
 
@@ -695,8 +697,8 @@ export async function requestMakerWorldMetadataInMainWorld(args: {
   maxResponseBytes: number;
 }): Promise<MakerWorldMetadataPageResult> {
   const fixtureVersion = "makerworld-design-service-v1";
-  const maxResponseBytes = 512 * 1024;
-  const maxFiles = 64;
+  const maxResponseBytes = 16 * 1024 * 1024;
+  const maxFiles = 1000;
   const asRecord = (value: unknown): { [key: string]: unknown } | null =>
     value !== null && typeof value === "object" && !Array.isArray(value)
       ? (value as { [key: string]: unknown })
@@ -718,11 +720,9 @@ export async function requestMakerWorldMetadataInMainWorld(args: {
     const supplied = text(value, 255);
     if (explicit && !supplied) return undefined;
     if (!supplied) return `${index + 1}.3mf`;
-    const result = explicit
-      ? supplied
-      : /\.[a-z0-9]{1,8}$/i.test(supplied)
-        ? supplied
-        : `${supplied}.3mf`;
+    // A title is prose ("Grip v2.1 w/ logo"), and every MakerWorld profile downloads as 3MF.
+    const title = supplied.replace(/[\\/<]/g, "-");
+    const result = explicit ? supplied : /\.3mf$/i.test(title) ? title : `${title}.3mf`;
     if (
       new TextEncoder().encode(result).byteLength > 255 ||
       result === "." ||
@@ -733,6 +733,9 @@ export async function requestMakerWorldMetadataInMainWorld(args: {
       return explicit ? undefined : `${index + 1}.3mf`;
     return result;
   };
+  // Profile facts are shown as written elsewhere, where "<" is refused as markup.
+  const fact = (value: unknown, maximum: number): string | undefined =>
+    text(value, maximum)?.replace(/</g, "‹");
   const size = (value: unknown): number | undefined => {
     const result =
       typeof value === "number" ? value : typeof value === "string" ? Number(value) : NaN;
@@ -822,11 +825,11 @@ export async function requestMakerWorldMetadataInMainWorld(args: {
         return { ok: false, code: "contract_changed" };
       const creator = asRecord(instance.instanceCreator);
       const info = asRecord(asRecord(instance.extention)?.modelInfo);
-      const author = text(creator?.name ?? creator?.handle, 512);
-      const printer = text(asRecord(info?.compatibility)?.devProductName, 512);
+      const author = fact(creator?.name ?? creator?.handle, 512);
+      const printer = fact(asRecord(info?.compatibility)?.devProductName, 512);
       const profile: CaptureProfile = {
         id: instanceId,
-        name: text(instance.title ?? instance.name, 512) ?? fileName,
+        name: fact(instance.title ?? instance.name, 512) ?? fileName,
         origin: "provider",
         ...(author ? { author } : {}),
         ...(printer ? { printer } : {}),
@@ -851,7 +854,7 @@ export async function requestMakerWorldMetadataInMainWorld(args: {
         profile.materials = [
           ...new Set(
             instance.instanceFilaments
-              .map((f) => text(asRecord(f)?.type, 128))
+              .map((f) => fact(asRecord(f)?.type, 128)?.replace(/>/g, "›"))
               .filter((v): v is string => v !== undefined),
           ),
         ];

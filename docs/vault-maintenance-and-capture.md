@@ -52,6 +52,11 @@ captured cover. It only refers to the Models, so deleting it leaves them in the 
 When the files produce a single Model there is nothing to group. This includes the STL
 files of one Printables ZIP, which already share a Model.
 
+A print profile's Model takes the page's title, because the profile itself is usually named
+after its settings. With several profiles, or when the Collection already has a Model with
+that title, the profile's name follows it: "Desk lamp - 0.2mm layer, 3 walls". Profiles that
+share a name also show their author and printer. Other files keep their own names.
+
 Importing the same page again with grouping on adds the new files to the Multipart Model
 from your earlier import and leaves its existing parts as you arranged them. If that one is
 in Trash or you can no longer edit it, a new one is created. A Multipart Model holds up

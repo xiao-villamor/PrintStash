@@ -9,8 +9,7 @@ attempt is what a user would have to clean up by hand.
 
 from __future__ import annotations
 
-import hashlib
-from collections.abc import Callable, Iterable
+from collections.abc import Callable
 from typing import Any
 
 import pytest
@@ -21,132 +20,18 @@ from app.db.models import InboxItem, InboxItemState, MultipartModel
 from app.modules.ingestion.inbox import grouping
 from tests.factories import build_multipart_model
 from tests.factories.content import ascii_stl, gcode, png, zip_bytes
-from tests.integration.api.v1.inbox.conftest import CANONICAL_URL, capture_source
+from tests.integration.api.v1.inbox.conftest import (
+    CANONICAL_URL,
+    Library,
+)
 
 BASE = ascii_stl(triangles=1)
 LID = ascii_stl(triangles=2)
 HINGE = ascii_stl(triangles=3)
-PHOTO = "a" * 64
-
-
-class Library:
-    """One account's captures, driven through the routes the extension calls."""
-
-    def __init__(self, client: TestClient, headers: dict[str, str], drain) -> None:
-        self.client, self.headers, self.drain = client, headers, drain
-
-    def start(self, files: Iterable[str], **payload: Any) -> dict[str, Any]:
-        response = self.client.post(
-            "/api/v1/inbox/capture-sessions",
-            headers=self.headers,
-            json={
-                "request_key": "first",
-                "source_url": CANONICAL_URL,
-                "capture_source": capture_source(),
-                "title": "Hinged Box",
-                "files": [
-                    {"id": name, "name": name, "file_type": name.rsplit(".")[-1]}
-                    for name in files
-                ],
-                **payload,
-            },
-        )
-        assert response.status_code == 201, response.text
-        return response.json()["item"]
-
-    def _send(self, path: str, name: str, media_type: str, body: bytes) -> None:
-        declared = self.client.post(
-            path,
-            headers=self.headers,
-            json={
-                "id": PHOTO if media_type == "image/png" else name,
-                "filename": name,
-                "media_type": media_type,
-                "size_bytes": len(body),
-                "sha256": hashlib.sha256(body).hexdigest(),
-            },
-        )
-        assert declared.status_code == 201, declared.text
-        sent = self.client.put(
-            f"/api/v1/inbox/capture-upload-slots/{declared.json()['id']}",
-            headers={**self.headers, "Content-Type": media_type},
-            content=body,
-        )
-        assert sent.status_code == 200, sent.text
-
-    def upload(
-        self, item_id: int, files: dict[str, bytes], *, photo: bytes | None = None
-    ) -> None:
-        for name, body in files.items():
-            self._send(
-                f"/api/v1/inbox/{item_id}/capture-files",
-                name,
-                "application/octet-stream",
-                body,
-            )
-        if photo is not None:
-            self._send(
-                f"/api/v1/inbox/{item_id}/capture-images/0",
-                "photo.png",
-                "image/png",
-                photo,
-            )
-        done = self.client.post(
-            f"/api/v1/inbox/{item_id}/capture-upload-finalize", headers=self.headers
-        )
-        assert done.status_code == 200, done.text
-
-    def accept(self, item_id: int, selected: list[str] | None = None) -> dict[str, Any]:
-        accepted = self.client.post(
-            f"/api/v1/inbox/{item_id}/import",
-            headers=self.headers,
-            json={"selected_ids": selected or []},
-        )
-        assert accepted.status_code == 200, accepted.text
-        self.drain()
-        return self.item(item_id)
-
-    def capture(
-        self,
-        files: dict[str, bytes],
-        *,
-        photo: bytes | None = None,
-        **payload: Any,
-    ) -> dict[str, Any]:
-        if photo is not None:
-            payload["gallery"] = [{"id": PHOTO, "name": "photo.png"}]
-        item_id = self.start(files, **payload)["id"]
-        self.upload(item_id, files, photo=photo)
-        return self.accept(item_id)
-
-    def item(self, item_id: int) -> dict[str, Any]:
-        response = self.client.get(f"/api/v1/inbox/{item_id}", headers=self.headers)
-        assert response.status_code == 200, response.text
-        return response.json()
-
-    def group(self, multipart_id: int) -> dict[str, Any]:
-        response = self.client.get(
-            f"/api/v1/multipart-models/{multipart_id}", headers=self.headers
-        )
-        assert response.status_code == 200, response.text
-        return response.json()
-
-    def composition(self, multipart_id: int) -> dict[str, list[int]]:
-        return {
-            part["name"]: [model["id"] for model in part["models"]]
-            for part in self.group(multipart_id)["parts"]
-        }
 
 
 def _models(item: dict[str, Any]) -> dict[str, int]:
     return {row["original_filename"]: row["model_id"] for row in item["results"]}
-
-
-@pytest.fixture
-def library(client: TestClient, user_headers, work_engine, no_egress) -> Library:
-    return Library(
-        client, user_headers("grouping", is_superuser=True), work_engine.drain
-    )
 
 
 @pytest.fixture

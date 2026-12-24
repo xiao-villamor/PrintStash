@@ -64,6 +64,7 @@ from app.modules.ingestion.commit_outcome import (
     resumed_outcome,
     settle_committed,
 )
+from app.modules.ingestion.profile_names import profile_model_name
 from app.modules.ingestion.unused_models import withdrawn_on_failure
 from app.modules.library import taxonomy
 from app.modules.library.restore_destination import restore_destination
@@ -1337,6 +1338,9 @@ def commit_staged_artifact(
         )
         dedup_hash, model_name = _model_identity(
             session, artifact, blob_hash, provenance_context
+        )
+        model_name = (
+            profile_model_name(session, provenance_context, collection) or model_name
         )
         model, created = resolve_or_create_model(
             session,

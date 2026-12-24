@@ -59,7 +59,11 @@
 - Browser extension: double-clicking **Import** no longer cancels the import. **Cancel import** takes that button's place, and the second click used to land on it.
 - Browser extension: the highlight around **Import** and the other buttons is no longer cut off at the edge of the panel.
 - Browser extension: the review shows the whole **Collection** field above **Import** instead of cutting it in half. The rest of a longer form fades out at the edge.
-- Browser extension: when a site's files can't be read, the message points to **Choose file** in the same panel instead of Pending Imports. A MakerWorld listing too large to read now says so.
+- Browser extension: when a site's files can't be read, the message points to **Choose file** in the same panel instead of Pending Imports.
+- Browser extension: popular MakerWorld designs import. The extension used to refuse a listing over 512 KB or with more than 64 profiles, and one with "<" in a profile title.
+- Browser extension: a MakerWorld profile titled "Grip v2.1" or "P1/X1 plate" keeps its name and downloads as a 3MF file. It used to lose its extension, or be saved under a number.
+- Browser extension: the list of print profiles leads with the printer and shows the print time in hours and minutes.
+- A model imported from a MakerWorld or Creality Cloud print profile takes the page's title instead of the profile's settings, such as "0.2mm layer, 3 walls". When you import several profiles, each adds its own name to the title. Models already in your library keep their names.
 - Browser extension: opening the panel no longer flashes the connection form or a form that disappears once PrintStash says it already has the model. Reviewing the files no longer moves the fields below them, and **Escape** on the files or images page returns to the summary instead of closing the panel.
 - **Similar Models.** Opening the matches of a Model no longer fails after an update while an analysis started by the previous version is still pending.
 - **Elegoo Centauri Carbon and Carbon 2.** A lost start reply now keeps the printer reserved even after it becomes idle. Check the printer and resolve the outcome before retrying. This prevents a second start after a lost acknowledgement.

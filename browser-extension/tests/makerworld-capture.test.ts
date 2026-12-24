@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   MAKERWORLD_METADATA_ADAPTER_VERSION,
   MAKERWORLD_METADATA_FIXTURE_VERSION,
+  MAKERWORLD_MAX_FILES,
   MAKERWORLD_MAX_RESPONSE_BYTES,
   downloadMakerWorldCandidate,
   isAllowedMakerWorldDownloadUrl,
@@ -217,6 +218,79 @@ describe("MakerWorld bounded capture", () => {
     expect(JSON.stringify(result)).not.toContain("unrelated");
   });
 
+  /** The profiles both parsers read from one design, the shipped one through its validation. */
+  async function profilesOf(design: Record<string, unknown>) {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => response(design)),
+    );
+    const isolated = new Function(
+      `return (${requestMakerWorldMetadataInMainWorld.toString()})`,
+    )() as typeof requestMakerWorldMetadataInMainWorld;
+    const result = await isolated({
+      endpoint: "https://makerworld.com/api/v1/design-service/design/1574312",
+      sourceItemId: "1574312",
+      fixtureVersion: MAKERWORLD_METADATA_FIXTURE_VERSION,
+      maxResponseBytes: MAKERWORLD_MAX_RESPONSE_BYTES,
+    });
+    expect(result.code).toBeUndefined();
+    return validateMakerWorldMetadataDto(result.metadata, "1574312").files;
+  }
+
+  it.each([
+    ["Bambu P1/X1 w/ logo", "Bambu P1-X1 w- logo.3mf"],
+    ["Back\\slash", "Back-slash.3mf"],
+    ["sturdier grip v2.1", "sturdier grip v2.1.3mf"],
+    ["Holder.Logo.12x36", "Holder.Logo.12x36.3mf"],
+    ["only 3.5g", "only 3.5g.3mf"],
+    ["cube.3MF", "cube.3MF"],
+    [undefined, "1.3mf"],
+  ])("downloads the profile titled %j as %j", async (title, filename) => {
+    const design = { id: "1574312", instances: [{ id: "instance-1", title }] };
+    expect((await profilesOf(design))[0]?.filename).toBe(filename);
+    expect(parseMakerWorldMetadataResponse(design, "1574312").files[0]?.filename).toBe(filename);
+  });
+
+  it("reads a profile whose title, author or printer uses an angle bracket", async () => {
+    const [file] = await profilesOf({
+      id: "1574312",
+      instances: [
+        {
+          id: "instance-1",
+          title: "Prints in <3 hours",
+          instanceCreator: { name: "Ana <3" },
+          extention: { modelInfo: { compatibility: { devProductName: "<A1>" } } },
+          instanceFilaments: [{ type: "PLA <matte>" }],
+        },
+      ],
+    });
+    expect(file).toMatchObject({
+      filename: "Prints in -3 hours.3mf",
+      profile: {
+        name: "Prints in ‹3 hours",
+        author: "Ana ‹3",
+        printer: "‹A1>",
+        materials: ["PLA ‹matte›"],
+      },
+    });
+  });
+
+  it("lists more profiles than one import takes", async () => {
+    const instances = Array.from({ length: 95 }, (_, index) => ({
+      id: `instance-${index}`,
+      title: "0.2mm layer, 3 walls, 15% infill",
+    }));
+    expect(await profilesOf({ id: "1574312", instances })).toHaveLength(95);
+  });
+
+  it("reads the multi-megabyte listing of a popular design", async () => {
+    const files = await profilesOf({
+      id: "1574312",
+      instances: [{ id: "instance-1", title: "First", extention: "x".repeat(4 * 1024 * 1024) }],
+    });
+    expect(files).toMatchObject([{ id: "instance-1", filename: "First.3mf" }]);
+  });
+
   it.each(["filename", "fileName"])(
     "rejects a malicious explicit %s in both pure and serialized projections",
     async (field) => {
@@ -251,7 +325,7 @@ describe("MakerWorld bounded capture", () => {
         {
           data: {
             id: "1234",
-            instances: Array.from({ length: 65 }, (_, index) => ({
+            instances: Array.from({ length: MAKERWORLD_MAX_FILES + 1 }, (_, index) => ({
               id: `instance-${index}`,
               name: `${index}.3mf`,
             })),
