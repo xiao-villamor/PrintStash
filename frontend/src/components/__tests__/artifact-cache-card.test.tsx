@@ -52,12 +52,10 @@ describe("ArtifactCacheCard", () => {
       />,
     );
 
-    expect(screen.getByRole("status", { name: "Loading cache settings…" })).toBeVisible();
+    expect(screen.getByRole("status", { name: "Loading settings…" })).toBeVisible();
     finish(INITIAL);
-    expect(
-      await screen.findByRole("switch", { name: "Enable remote Artifact cache" }),
-    ).toBeVisible();
-    expect(screen.queryByRole("status", { name: "Loading cache settings…" })).toBeNull();
+    expect(await screen.findByRole("switch", { name: "Keep local copies" })).toBeVisible();
+    expect(screen.queryByRole("status", { name: "Loading settings…" })).toBeNull();
   });
 
   it("shows large cache limits in GB", async () => {
@@ -79,10 +77,10 @@ describe("ArtifactCacheCard", () => {
       />,
     );
 
-    await userEvent.click(await screen.findByRole("tab", { name: "Cache limits" }));
+    await userEvent.click(await screen.findByRole("tab", { name: "Limits" }));
 
-    expect(screen.getByRole("spinbutton", { name: "Maximum cache size (GB)" })).toHaveValue(10);
-    expect(screen.getByRole("spinbutton", { name: "Minimum free space (GB)" })).toHaveValue(1);
+    expect(screen.getByRole("spinbutton", { name: "Use at most (GB)" })).toHaveValue(10);
+    expect(screen.getByRole("spinbutton", { name: "Always leave free (GB)" })).toHaveValue(1);
   });
 
   it("converts an edited MB limit to bytes", async () => {
@@ -104,12 +102,12 @@ describe("ArtifactCacheCard", () => {
       />,
     );
     const user = userEvent.setup();
-    await user.click(await screen.findByRole("tab", { name: "Cache limits" }));
-    const limit = screen.getByRole("spinbutton", { name: "Maximum cache size (MB)" });
+    await user.click(await screen.findByRole("tab", { name: "Limits" }));
+    const limit = screen.getByRole("spinbutton", { name: "Use at most (MB)" });
 
     await user.clear(limit);
     await user.type(limit, "0.5");
-    await user.click(screen.getByRole("button", { name: "Save cache settings" }));
+    await user.click(screen.getByRole("button", { name: "Save settings" }));
 
     expect(savedBytes).toBe(512 * 1024);
   });
@@ -130,7 +128,7 @@ describe("ArtifactCacheCard", () => {
       />,
     );
 
-    await userEvent.click(await screen.findByRole("button", { name: "Save cache settings" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Save settings" }));
 
     expect(savedMaxBytes).toBe(1000);
   });
@@ -152,10 +150,8 @@ describe("ArtifactCacheCard", () => {
         }}
       />,
     );
-    await userEvent.click(
-      await screen.findByRole("switch", { name: "Enable remote Artifact cache" }),
-    );
-    await userEvent.click(screen.getByRole("button", { name: "Save cache settings" }));
+    await userEvent.click(await screen.findByRole("switch", { name: "Keep local copies" }));
+    await userEvent.click(screen.getByRole("button", { name: "Save settings" }));
     expect(persisted.policy.enabled).toBe(true);
     expect(await screen.findByText(/<1 MB cached/)).toBeVisible();
   });
@@ -171,8 +167,8 @@ describe("ArtifactCacheCard", () => {
         }}
       />,
     );
-    await userEvent.click(await screen.findByRole("button", { name: "Clear cached files" }));
-    expect(await screen.findByText(/<1 MB cached/)).toHaveTextContent("1 active reads");
+    await userEvent.click(await screen.findByRole("button", { name: "Delete local copies" }));
+    expect(await screen.findByText(/<1 MB cached/)).toHaveTextContent("1 in use now");
   });
 
   it("shows restart requirement after changing root", async () => {
@@ -187,7 +183,7 @@ describe("ArtifactCacheCard", () => {
       />,
     );
     expect(
-      await screen.findByText("Restart PrintStash to use the new cache folder."),
+      await screen.findByText("Restart PrintStash to use the new folder."),
     ).toBeInTheDocument();
   });
 
@@ -209,9 +205,7 @@ describe("ArtifactCacheCard", () => {
     const retry = await screen.findByRole("button", { name: "Retry" });
     failed = false;
     await userEvent.click(retry);
-    expect(
-      await screen.findByRole("switch", { name: "Enable remote Artifact cache" }),
-    ).toBeInTheDocument();
+    expect(await screen.findByRole("switch", { name: "Keep local copies" })).toBeInTheDocument();
   });
 
   it("reports a malformed cache response without breaking Settings", async () => {
@@ -228,7 +222,7 @@ describe("ArtifactCacheCard", () => {
     );
 
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      "Cache settings could not be loaded.",
+      "These settings could not be loaded.",
     );
   });
 });
@@ -261,15 +255,15 @@ describe("ArtifactCacheCard observability", () => {
       />,
     );
     expect(await screen.findByRole("tabpanel", { name: "Overview" })).toBeVisible();
-    await userEvent.click(screen.getByRole("tab", { name: "Cache limits" }));
-    expect(screen.getByText(/Policy source: Saved settings/)).toBeVisible();
+    await userEvent.click(screen.getByRole("tab", { name: "Limits" }));
+    expect(screen.getByText(/Set in: Saved settings/)).toBeVisible();
     await userEvent.click(screen.getByRole("tab", { name: "Activity" }));
     expect(screen.getByRole("tabpanel", { name: "Activity" })).toBeVisible();
     expect(screen.getByText("75%")).toBeInTheDocument();
-    expect(screen.getByText("Provider data saved").parentElement).toHaveTextContent("2 GB");
-    expect(screen.getByText("Publication failures")).toBeInTheDocument();
+    expect(screen.getByText("Download saved").parentElement).toHaveTextContent("2 GB");
+    expect(screen.getByText("Copies not saved")).toBeInTheDocument();
     expect(screen.getByText("5")).toBeInTheDocument();
-    expect(screen.getByText(/Last verification:/)).not.toHaveTextContent("No cached files");
+    expect(screen.getByText(/Last checked:/)).not.toHaveTextContent("No copy checked");
   });
 
   it("shows safe reclamation progress", async () => {
@@ -284,7 +278,7 @@ describe("ArtifactCacheCard observability", () => {
         }}
       />,
     );
-    expect(await screen.findByText(/<1 MB wait for active reads/)).toBeInTheDocument();
+    expect(await screen.findByText(/<1 MB wait until nothing is using them/)).toBeInTheDocument();
   });
 
   it("clears a transient polling failure after polling recovers", async () => {
@@ -328,8 +322,8 @@ describe("ArtifactCacheCard observability", () => {
         }}
       />,
     );
-    expect(await screen.findByText(/Cache needs attention/)).toHaveTextContent(
-      "Original Vault storage remains authoritative",
+    expect(await screen.findByText(/Local copies need attention/)).toHaveTextContent(
+      "Your original files are not affected",
     );
   });
 });
@@ -376,8 +370,8 @@ describe("Artifact cache ownership", () => {
         "PUT /api/v1/config/artifact-cache": json(saved),
       },
     });
-    await userEvent.click(await screen.findByRole("tab", { name: "Cache limits" }));
-    const input = screen.getByRole("spinbutton", { name: "Maximum cache size (MB)" });
+    await userEvent.click(await screen.findByRole("tab", { name: "Limits" }));
+    const input = screen.getByRole("spinbutton", { name: "Use at most (MB)" });
     await userEvent.clear(input);
     await userEvent.type(input, "20");
     view.route({
@@ -389,8 +383,8 @@ describe("Artifact cache ownership", () => {
     await act(async () => {
       void view.client.invalidateQueries();
     });
-    await userEvent.click(screen.getByRole("button", { name: "Save cache settings" }));
-    expect(await screen.findByText("Artifact cache settings updated.")).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "Save settings" }));
+    expect(await screen.findByText("Settings for local copies saved.")).toBeVisible();
     expect(signal?.aborted).toBe(true);
     await act(async () => pending.resolve(json(INITIAL)));
     expect(input).toHaveValue(20);
@@ -418,8 +412,8 @@ describe("Artifact cache ownership", () => {
         "GET /api/v1/config/artifact-cache": json(INITIAL),
       },
     });
-    await userEvent.click(await screen.findByRole("tab", { name: "Cache limits" }));
-    const input = screen.getByRole("spinbutton", { name: "Maximum cache size (MB)" });
+    await userEvent.click(await screen.findByRole("tab", { name: "Limits" }));
+    const input = screen.getByRole("spinbutton", { name: "Use at most (MB)" });
     await userEvent.clear(input);
     await userEvent.type(input, "20");
     view.route({
@@ -431,7 +425,7 @@ describe("Artifact cache ownership", () => {
       await view.client.invalidateQueries();
     });
     expect(input).toHaveValue(20);
-    expect(await screen.findByText(/2 active reads/)).toBeVisible();
+    expect(await screen.findByText(/2 in use now/)).toBeVisible();
   });
   it("preserves cache policy draft when clearing bytes", async () => {
     renderApp(<ArtifactCacheCard />, {
@@ -440,11 +434,11 @@ describe("Artifact cache ownership", () => {
         "POST /api/v1/config/artifact-cache/clear": json(anArtifactCache({ usage: { bytes: 0 } })),
       },
     });
-    await userEvent.click(await screen.findByRole("tab", { name: "Cache limits" }));
-    const input = screen.getByRole("spinbutton", { name: "Maximum cache size (MB)" });
+    await userEvent.click(await screen.findByRole("tab", { name: "Limits" }));
+    const input = screen.getByRole("spinbutton", { name: "Use at most (MB)" });
     await userEvent.clear(input);
     await userEvent.type(input, "20");
-    await userEvent.click(screen.getByRole("button", { name: "Clear cached files" }));
+    await userEvent.click(screen.getByRole("button", { name: "Delete local copies" }));
     expect(await screen.findByText(/0 MB cached/)).toBeVisible();
     expect(input).toHaveValue(20);
   });
@@ -457,13 +451,13 @@ describe("Artifact cache ownership", () => {
           "PUT /api/v1/config/artifact-cache": json({ detail: "edit_conflict" }, status),
         },
       });
-      await userEvent.click(await screen.findByRole("tab", { name: "Cache limits" }));
-      const input = screen.getByRole("spinbutton", { name: "Maximum cache size (MB)" });
+      await userEvent.click(await screen.findByRole("tab", { name: "Limits" }));
+      const input = screen.getByRole("spinbutton", { name: "Use at most (MB)" });
       await userEvent.clear(input);
       await userEvent.type(input, "20");
-      await userEvent.click(screen.getByRole("button", { name: "Save cache settings" }));
+      await userEvent.click(screen.getByRole("button", { name: "Save settings" }));
       expect(await screen.findByRole("button", { name: "Review current values" })).toBeVisible();
-      expect(screen.getByRole("button", { name: "Save cache settings" })).toBeDisabled();
+      expect(screen.getByRole("button", { name: "Save settings" })).toBeDisabled();
       expect(input).toHaveValue(20);
       view.route({
         "GET /api/v1/config/artifact-cache": json(
@@ -483,11 +477,11 @@ describe("Artifact cache ownership", () => {
         "PUT /api/v1/config/artifact-cache": json({ detail: "edit_conflict" }, 412),
       },
     });
-    await userEvent.click(await screen.findByRole("tab", { name: "Cache limits" }));
-    const size = screen.getByRole("spinbutton", { name: "Maximum cache size (MB)" });
+    await userEvent.click(await screen.findByRole("tab", { name: "Limits" }));
+    const size = screen.getByRole("spinbutton", { name: "Use at most (MB)" });
     await userEvent.clear(size);
     await userEvent.type(size, "20");
-    await userEvent.click(screen.getByRole("button", { name: "Save cache settings" }));
+    await userEvent.click(screen.getByRole("button", { name: "Save settings" }));
     const reviewed = anArtifactCache({
       edit_version: 2,
       policy: { ...INITIAL.policy, max_entries: 100 },
@@ -503,12 +497,12 @@ describe("Artifact cache ownership", () => {
     });
     await userEvent.click(await screen.findByRole("button", { name: "Review current values" }));
     await userEvent.click(await screen.findByRole("button", { name: "Save revised changes" }));
-    expect(await screen.findByText("Artifact cache settings updated.")).toBeVisible();
+    expect(await screen.findByText("Settings for local copies saved.")).toBeVisible();
     expect(JSON.parse(view.requestsWithMethod("PUT")[1]!.body)).toEqual({
       ...reviewed.policy,
       max_bytes: 20 * 1024 ** 2,
     });
-    expect(screen.getByRole("spinbutton", { name: "Maximum cached files" })).toHaveValue(100);
+    expect(screen.getByRole("spinbutton", { name: "Files to keep at most" })).toHaveValue(100);
   });
   it("forbids cache draft replay across restored epochs", async () => {
     const view = renderApp(<ArtifactCacheCard />, {
@@ -517,10 +511,8 @@ describe("Artifact cache ownership", () => {
         "PUT /api/v1/config/artifact-cache": json({ detail: "edit_conflict" }, 412),
       },
     });
-    await userEvent.click(
-      await screen.findByRole("switch", { name: "Enable remote Artifact cache" }),
-    );
-    await userEvent.click(screen.getByRole("button", { name: "Save cache settings" }));
+    await userEvent.click(await screen.findByRole("switch", { name: "Keep local copies" }));
+    await userEvent.click(screen.getByRole("button", { name: "Save settings" }));
     view.route({
       "GET /api/v1/config/artifact-cache": json(
         anArtifactCache({ edit_epoch: "11111111111111111111111111111111" }),
@@ -538,10 +530,10 @@ describe("Artifact cache ownership", () => {
         "POST /api/v1/config/artifact-cache/clear": () => response.promise,
       },
     });
-    await userEvent.click(await screen.findByRole("button", { name: "Clear cached files" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Delete local copies" }));
     await act(async () => clearLogin());
     await act(async () => response.resolve(json(anArtifactCache({ usage: { bytes: 0 } }))));
-    expect(screen.queryByText("Artifact cache settings updated.")).not.toBeInTheDocument();
+    expect(screen.queryByText("Settings for local copies saved.")).not.toBeInTheDocument();
     expect(
       view.client
         .getQueryCache()
@@ -553,12 +545,12 @@ describe("Artifact cache ownership", () => {
     const view = renderApp(<ArtifactCacheCard />, {
       routes: { "GET /api/v1/config/artifact-cache": json(INITIAL) },
     });
-    await screen.findByRole("button", { name: "Save cache settings" });
+    await screen.findByRole("button", { name: "Save settings" });
     view.route({ "GET /api/v1/config/artifact-cache": json({ detail: "denied" }, 403) });
     await act(async () => {
       await view.client.invalidateQueries();
     });
     expect(await screen.findByRole("button", { name: "Retry" })).toBeVisible();
-    expect(screen.queryByRole("button", { name: "Save cache settings" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Save settings" })).not.toBeInTheDocument();
   });
 });

@@ -5,9 +5,11 @@ import { getMcpConnection } from "@/lib/api/config";
 export const MCP_GUIDE = "https://www.printstash.org/en/docs/guides/mcp-clients/";
 export const CHATGPT_MCP_GUIDE = "https://developers.openai.com/api/docs/guides/custom-mcp-server";
 
+export const mcpConnectionKey = ["settings", "mcp"] as const;
+
 export function useMcpConnection(userId: number, enabled = true) {
   return useQuery({
-    queryKey: ["settings", "mcp", userId],
+    queryKey: [...mcpConnectionKey, userId],
     queryFn: ({ signal }) => getMcpConnection({ signal }),
     enabled,
     retry: false,

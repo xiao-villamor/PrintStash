@@ -277,13 +277,13 @@ describe("SettingsPanel", () => {
 
     it("keeps the migration plan open while visiting About", async () => {
       open("storage");
-      await userEvent.click(await screen.findByRole("button", { name: "Plan migration" }));
+      await userEvent.click(await screen.findByRole("button", { name: "Plan the move" }));
 
       visit("about");
       await title("About");
       visit("storage");
 
-      expect(await screen.findByRole("button", { name: "Plan migration" })).toHaveAttribute(
+      expect(await screen.findByRole("button", { name: "Plan the move" })).toHaveAttribute(
         "aria-expanded",
         "true",
       );
@@ -411,7 +411,7 @@ describe("SettingsPanel", () => {
 
     it("returns Storage to its first tab with the migration plan closed", async () => {
       open("storage");
-      await userEvent.click(await screen.findByRole("button", { name: "Plan migration" }));
+      await userEvent.click(await screen.findByRole("button", { name: "Plan the move" }));
       await userEvent.click(screen.getByRole("tab", { name: "Usage" }));
 
       await retire();
@@ -422,7 +422,7 @@ describe("SettingsPanel", () => {
           "true",
         ),
       );
-      expect(screen.getByRole("button", { name: "Plan migration" })).toHaveAttribute(
+      expect(screen.getByRole("button", { name: "Plan the move" })).toHaveAttribute(
         "aria-expanded",
         "false",
       );

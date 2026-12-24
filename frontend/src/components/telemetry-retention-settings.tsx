@@ -143,7 +143,7 @@ export function TelemetryRetentionSettingsCard() {
                     setModeDraft(value);
                 }}
               >
-                <option value="inherit">{uiText("Use deployment default")}</option>
+                <option value="inherit">{uiText("Use the server's default")}</option>
                 <option value="days">{uiText("telemetryRetention.fixedDays")}</option>
                 <option value="forever">{uiText("telemetryRetention.forever")}</option>
               </select>

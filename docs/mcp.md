@@ -76,13 +76,20 @@ on a supported workspace. [OpenAI setup guide](https://developers.openai.com/api
 
 ### Enable MCP on your server
 
-If you self-host PrintStash, serve the vault over HTTPS and set
-`VAULT_MCP_PUBLIC_URL` in the PrintStash server environment to the full endpoint,
-such as `https://vault.example.com/mcp`. For the basic Docker Compose file,
-add the variable under the PrintStash service's `environment` section and run
-`docker compose up -d` to apply it. The advanced Compose file reads it from
-`.env`. Reopen **MCP connection** after the service restarts and copy the URL.
+Assistants need PrintStash on an HTTPS address. Once you have one, an
+administrator turns them on without restarting anything:
+
+1. Open **Settings → API & assistants** and turn on **Let assistants connect**.
+2. Enter the `https://` address you open PrintStash with, such as
+   `https://vault.example.com`, and select **Turn on**.
+3. Copy the **Server address** shown there, which ends in `/mcp`.
+
+Turning the switch off disconnects every assistant and keeps the address for the
+next time. Changing the address makes connected assistants connect again.
 PrintStash handles OAuth for password and SSO accounts. [HTTPS and proxy setup](deployment.md#remote-mcp)
+
+To set it from the server instead, put the full endpoint in `VAULT_MCP_PUBLIC_URL`.
+A choice saved in Settings wins over the variable.
 
 ## Try it with your library
 

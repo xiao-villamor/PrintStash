@@ -57,6 +57,12 @@ export function renderSettings(options: RenderAppOptions = {}, ui = <SettingsPan
       "GET /api/v1/auth/api-keys": json([]),
       "GET /api/v1/browser-pairings": json([]),
       "GET /api/v1/config/mcp": json({ url: null }),
+      "GET /api/v1/config/mcp/access": json({
+        enabled: false,
+        address: null,
+        edit_epoch: "a".repeat(32),
+        edit_version: 1,
+      }),
       "GET /api/v1/admin/users": json([]),
       "GET /api/v1/admin/user-access": json({ printer_count: 0, users: [] }),
       ...collectionTreeRoutes([aCollection({ id: 5, name: "Parts" })]),

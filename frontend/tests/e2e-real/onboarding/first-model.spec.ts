@@ -143,11 +143,11 @@ test.describe("Browser onboarding", () => {
         fullPage: true,
       });
       await page.getByRole("button", { name: "Continue", exact: true }).press("Enter");
-      await expect(page.getByRole("heading", { name: "Record printer telemetry" })).toBeFocused();
+      await expect(page.getByRole("heading", { name: "Save printer readings" })).toBeFocused();
       await expect(
         page.getByRole("list", { name: "Setup progress" }).locator('[aria-current="step"]'),
       ).toHaveText(/Telemetry/);
-      const record = page.getByRole("switch", { name: "Record printer telemetry" });
+      const record = page.getByRole("switch", { name: "Save printer readings" });
       await expect(record).toHaveAttribute("aria-checked", "false");
       await record.press("Space");
       await expect(record).toHaveAttribute("aria-checked", "true");
@@ -232,7 +232,7 @@ test.describe("Browser onboarding", () => {
           .getByRole("navigation", { name: "Breadcrumbs" })
           .getByRole("link", { name: "Library" }),
       ).toHaveAttribute("href", "/");
-      await expect(page.getByRole("link", { name: "Record printer telemetry" })).toHaveAttribute(
+      await expect(page.getByRole("link", { name: "Save printer readings" })).toHaveAttribute(
         "href",
         "/setup-telemetry",
       );

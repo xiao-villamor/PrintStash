@@ -23,25 +23,30 @@ export function formatBytes(bytes: number | null | undefined): string {
   return `${formatNumber(value, { maximumFractionDigits: value >= 10 || exponent === 0 ? 0 : 1 })} ${units[exponent]}`;
 }
 
+/** An API timestamp as an instant; the ones without an offset are UTC. */
+export function instant(value: string): Date {
+  return parseApiInstant(value) ?? new Date(value);
+}
+
 export function formatDate(value: string | null | undefined): string {
   if (!value) return uiText("Never");
   return new Intl.DateTimeFormat(currentLocale(), {
     month: "short",
     day: "numeric",
     year: "numeric",
-  }).format(parseApiInstant(value) ?? new Date(value));
+  }).format(instant(value));
 }
 
 export function formatDateTime(value: string): string {
   return new Intl.DateTimeFormat(currentLocale(), {
     dateStyle: "medium",
     timeStyle: "short",
-  }).format(parseApiInstant(value) ?? new Date(value));
+  }).format(instant(value));
 }
 
 /** How long ago something happened, or its date once that is more useful. */
 export function formatAgo(value: string): string {
-  return timeAgo((parseApiInstant(value) ?? new Date(value)).toISOString());
+  return timeAgo(instant(value).toISOString());
 }
 
 /** When a browser last saved or looked something up here. */

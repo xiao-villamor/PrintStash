@@ -377,7 +377,7 @@ Administrators can assign, change or remove the outlet from the card's
 
 When analytics and telemetry are enabled, PrintStash records a sample at the
 chosen interval (every 30 seconds by default; 5, 15 or 60 seconds under
-**Settings → Maintenance → Printer telemetry sampling**) for each printer whose integration reports live status: Moonraker, Bambu LAN,
+**Settings → Maintenance → Printer readings**) for each printer whose integration reports live status: Moonraker, Bambu LAN,
 PrusaLink, OctoPrint and the Elegoo integrations. A sample keeps the printer
 state, the active print, nozzle, bed and chamber temperatures with their
 targets, progress, fan output and speed factor, as far as that integration

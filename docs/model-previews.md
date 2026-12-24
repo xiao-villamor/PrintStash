@@ -103,7 +103,7 @@ replacement, cancellation, and retry.
 
 ## Scheduling and reuse
 
-Views have their own control, **Multi-angle Model card views** in Settings →
+Views have their own control, **Extra angles on Model cards** in Settings →
 Background work (`VAULT_DERIVATIVES_PREVIEWS_ENABLED`). They follow covers, so
 they also need mesh processing enabled.
 

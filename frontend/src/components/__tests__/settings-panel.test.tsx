@@ -892,16 +892,18 @@ describe("SettingsPanel", () => {
   it("keeps backup controls out of the storage section", async () => {
     renderSettings({ at: "/settings?section=storage" });
 
-    const migration = await screen.findByRole("button", { name: "Plan migration" });
+    const migration = await screen.findByRole("button", { name: "Plan the move" });
     expect(migration).toBeVisible();
     // jsdom has no layout. The phone browser test checks the revealed form's position.
     migration.scrollIntoView = vi.fn<typeof migration.scrollIntoView>();
     await userEvent.click(migration);
     expect(migration).toHaveAttribute("aria-expanded", "true");
-    expect(await screen.findByRole("region", { name: "Move Vault storage" })).toBeVisible();
+    expect(
+      await screen.findByRole("region", { name: "Move your files to another place" }),
+    ).toBeVisible();
     expect(screen.queryByRole("button", { name: "Back up now" })).toBeNull();
     await userEvent.click(screen.getByRole("tab", { name: "Usage" }));
-    expect(screen.getByRole("heading", { name: "Storage insights" })).toBeVisible();
+    expect(screen.getByRole("heading", { name: "Space in use" })).toBeVisible();
   });
 
   it("keeps model matching out of maintenance", async () => {
@@ -1658,7 +1660,7 @@ describe("SettingsPanel", () => {
 
       await user.click(within(nav).getByRole("button", { name: "GPU & rendering" }));
 
-      expect(await screen.findByRole("radio", { name: /WebGL compatibility/ })).toBeChecked();
+      expect(await screen.findByRole("radio", { name: /Most compatible \(WebGL\)/ })).toBeChecked();
     });
 
     it("saves the renderer choice from the GPU section", async () => {

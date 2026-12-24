@@ -20,6 +20,7 @@ import { Link } from "@/lib/link";
 
 import { Button } from "@/components/ui/button";
 import { SettingsCard } from "@/components/settings-card";
+import { instant } from "@/components/settings/settings-format";
 import { ConfirmModal } from "@/components/ui/confirm-modal";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
@@ -36,7 +37,7 @@ import {
   storageInsightsKeys,
   storageInsightsOptions,
 } from "@/lib/queries/storage-insights";
-import { useI18n } from "@/lib/i18n";
+import { useI18n, type MessageKey } from "@/lib/i18n";
 import { useMediaQuery } from "@/lib/use-media-query";
 import { bytesByWhere, placeKind } from "@/lib/storage-locations";
 import { capacityState, freeBytes, storageUses } from "@/lib/storage-usage";
@@ -92,6 +93,19 @@ function PlacesSplit({ here, remote, locale }: { here: number; remote: number; l
       </div>
     </div>
   );
+}
+
+function volumeRole(role: string): MessageKey {
+  switch (role) {
+    case "vault":
+      return "Your files";
+    case "derivatives":
+      return "Generated files";
+    case "backups":
+      return "Backups";
+    default:
+      return "Temporary files";
+  }
 }
 
 export function StorageInventoryPanel() {
@@ -155,16 +169,15 @@ export function StorageInventoryPanel() {
       if (cleanupTarget === "cache") {
         const cleaned = await cleanupStorageCache();
         setResult(
-          t("{count} derived cache objects queued for verified cleanup.", {
+          t("{count} generated files will be deleted shortly.", {
             count: cleaned.enqueued,
           }),
         );
       } else {
         const cleaned = await cleanupStorageStaging();
         setResult(
-          t("{files} files removed; {leases} expired leases cleared.", {
-            files: cleaned.files_removed,
-            leases: cleaned.leases_removed,
+          t("{count} temporary files deleted.", {
+            count: cleaned.files_removed,
           }),
         );
       }
@@ -272,10 +285,12 @@ export function StorageInventoryPanel() {
     )
     .join(" ");
   const bucketLabels = new Map([
+    ["gcode", t("G-code files")],
     ["step", t("STEP files")],
     ["stl", t("STL files")],
     ["3mf", t("3MF files")],
     ["thumbnail", t("Preview images")],
+    ["artifact_derivative", t("Generated views and details")],
     ["stl_cache", t("Generated STL files")],
     ["staging", t("Temporary uploads")],
     ["backups", t("Backup copies")],
@@ -290,22 +305,22 @@ export function StorageInventoryPanel() {
 
   return (
     <SettingsCard
-      title={t("Storage insights")}
+      title={t("Space in use")}
       description={t("See what uses space and how your storage changes.")}
       action={
         <Button variant="outline" size="sm" disabled={busy} onClick={refresh}>
           <RefreshCw className="h-4 w-4" aria-hidden />
-          {t("Refresh measurement")}
+          {t("Measure again")}
         </Button>
       }
     >
       {error && (
         <div role="alert" className="border-b p-4 text-sm text-destructive">
-          {t("Storage insights could not be loaded. Retry the measurement.")}
+          {t("The space in use could not be loaded. Try again.")}
         </div>
       )}
       {!current && !error && (
-        <div role="status" aria-label={t("Loading storage insights…")} className="space-y-5 py-4">
+        <div role="status" aria-label={t("Loading space in use…")} className="space-y-5 py-4">
           <div className="grid grid-cols-2 gap-4 @min-[38rem]:grid-cols-3">
             {[0, 1, 2].map((item) => (
               <div key={item} className="space-y-3">
@@ -315,7 +330,7 @@ export function StorageInventoryPanel() {
             ))}
           </div>
           <Skeleton className="h-24 w-full" />
-          <span className="sr-only">{t("Loading storage insights…")}</span>
+          <span className="sr-only">{t("Loading space in use…")}</span>
         </div>
       )}
       {current && (
@@ -342,10 +357,10 @@ export function StorageInventoryPanel() {
                 className={`mt-1 text-xs ${capacityStatus === "blocked" ? "text-destructive" : capacityStatus === "available" ? "text-success" : "text-muted-foreground"}`}
               >
                 {capacityStatus === "blocked"
-                  ? t("New allocations blocked")
+                  ? t("No room for new files")
                   : capacityStatus === "available"
-                    ? t("Capacity available")
-                    : t("Capacity unknown")}
+                    ? t("Space available")
+                    : t("Free space unknown")}
               </p>
             </div>
             <div className="px-4 py-4">
@@ -362,7 +377,7 @@ export function StorageInventoryPanel() {
             <div className="flex items-start gap-2 border-b bg-muted/20 px-4 py-2.5 text-xs text-muted-foreground">
               <Info className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
               <p>
-                {t("Usage includes known sizes only. {count} objects have no recorded size.", {
+                {t("{count} files have no recorded size, so they are not counted.", {
                   count: current.unknown_object_count,
                 })}
               </p>
@@ -373,7 +388,7 @@ export function StorageInventoryPanel() {
               <Info className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
               <p>
                 {t(
-                  "Latest audit found {count} unattributed storage objects. They are observations, never cleanup authority.",
+                  "The last check found {count} files that no Model uses. PrintStash keeps them. You can review them in Maintenance.",
                   { count: current.latest_audit.unclaimed_object_count },
                 )}{" "}
                 {t("Known size: {size}. Unknown sizes: {count}.", {
@@ -452,11 +467,13 @@ export function StorageInventoryPanel() {
                   );
                 })}
               </ul>
-              <p className="mt-3 text-xs text-muted-foreground">
-                {t(
-                  "Library sources stay where they are. Their previews and catalog are kept in the vault.",
-                )}
-              </p>
+              {current.locations.some((place) => place.kind === "library") && (
+                <p className="mt-3 text-xs text-muted-foreground">
+                  {t(
+                    "Files in library folders stay where they are. PrintStash keeps only their images and details with its own files.",
+                  )}
+                </p>
+              )}
             </section>
           )}
           <div className="grid border-b @min-[42rem]:grid-cols-2">
@@ -502,9 +519,7 @@ export function StorageInventoryPanel() {
                   ))}
                 </div>
               ) : (
-                <p className="mt-4 text-sm text-muted-foreground">
-                  {t("No recorded library bytes.")}
-                </p>
+                <p className="mt-4 text-sm text-muted-foreground">{t("No files yet.")}</p>
               )}
               <p className="mt-3 text-xs text-muted-foreground">
                 {t("Based on recorded file sizes. Shared files may appear in more than one total.")}
@@ -529,18 +544,18 @@ export function StorageInventoryPanel() {
                     </strong>
                     <span className="text-xs text-muted-foreground">
                       {t("Since {date}", {
-                        date: new Date(firstSample.sampled_at).toLocaleDateString(locale),
+                        date: instant(firstSample.sampled_at).toLocaleDateString(locale),
                       })}
                     </span>
                   </p>
                   <figure className="mt-2">
                     <svg
                       role="img"
-                      aria-label={t("Recorded owned storage over time")}
+                      aria-label={t("Space used over time")}
                       viewBox="0 0 320 96"
                       className="h-24 w-full text-foreground"
                     >
-                      <title>{t("Recorded owned storage over time")}</title>
+                      <title>{t("Space used over time")}</title>
                       <line
                         x1="12"
                         y1="84"
@@ -570,8 +585,8 @@ export function StorageInventoryPanel() {
                       />
                     </svg>
                     <figcaption className="flex justify-between text-xs text-muted-foreground">
-                      <span>{new Date(firstSample.sampled_at).toLocaleDateString(locale)}</span>
-                      <span>{new Date(lastSample.sampled_at).toLocaleDateString(locale)}</span>
+                      <span>{instant(firstSample.sampled_at).toLocaleDateString(locale)}</span>
+                      <span>{instant(lastSample.sampled_at).toLocaleDateString(locale)}</span>
                     </figcaption>
                   </figure>
                 </div>
@@ -582,7 +597,7 @@ export function StorageInventoryPanel() {
               )}
               {report.forecast.days_remaining !== null && (
                 <p className="mt-3 text-xs text-muted-foreground">
-                  {t("Estimated {days} days of headroom at recent growth.", {
+                  {t("At the recent pace, the space lasts about {days} days.", {
                     days: Math.floor(report.forecast.days_remaining),
                   })}
                 </p>
@@ -620,38 +635,32 @@ export function StorageInventoryPanel() {
                       </div>
                     ))}
                   {current.buckets.every((bucket) => bucket.logical_bytes === 0) && (
-                    <p className="py-2 text-sm text-muted-foreground">
-                      {t("No recorded library bytes.")}
-                    </p>
+                    <p className="py-2 text-sm text-muted-foreground">{t("No files yet.")}</p>
                   )}
                 </div>
               </section>
               <section className="min-w-0 py-4 text-xs @min-[42rem]:ps-6">
                 <dl className="grid gap-3 @min-[36rem]:grid-cols-2">
                   <div>
-                    <dt className="text-muted-foreground">{t("Logical references")}</dt>
+                    <dt className="text-muted-foreground">
+                      {t("Counting shared files every time")}
+                    </dt>
                     <dd className="mt-1 font-medium tabular-nums">
                       {bytes(current.logical_bytes, locale)}
                     </dd>
                   </div>
                   <div>
-                    <dt className="text-muted-foreground">{t("External references")}</dt>
+                    <dt className="text-muted-foreground">{t("Read from library folders")}</dt>
                     <dd className="mt-1 font-medium tabular-nums">
                       {bytes(current.external_referenced_bytes, locale)}
                     </dd>
                   </div>
                 </dl>
                 <p className="mt-4 text-muted-foreground">
-                  {t("Provider measurement")}:{" "}
+                  {t("Last measured")}:{" "}
                   {current.provider_capacity.measured_at
-                    ? new Date(current.provider_capacity.measured_at).toLocaleString(locale)
+                    ? instant(current.provider_capacity.measured_at).toLocaleString(locale)
                     : t("Not yet measured")}
-                  .{" "}
-                  {t("Capacity evidence is {status} ({method}, {reliability}).", {
-                    status: current.provider_capacity.status,
-                    method: current.provider_capacity.method,
-                    reliability: current.provider_capacity.reliability,
-                  })}
                 </p>
                 <div className="mt-3 divide-y divide-border border-y">
                   {current.volumes.map((volume) => (
@@ -659,7 +668,7 @@ export function StorageInventoryPanel() {
                       key={volume.domain_id}
                       className="flex flex-wrap justify-between gap-2 py-2"
                     >
-                      <span className="capitalize">{volume.roles.join(" · ")}</span>
+                      <span>{volume.roles.map((role) => t(volumeRole(role))).join(" · ")}</span>
                       <span className="tabular-nums">
                         {t("Free space")}: {bytes(volume.free_bytes, locale)}
                       </span>
@@ -669,22 +678,20 @@ export function StorageInventoryPanel() {
                 <p className="mt-3 text-muted-foreground">
                   {report.forecast.days_remaining === null
                     ? t(
-                        "A forecast needs seven daily samples spanning at least seven days, stable positive growth, and known capacity.",
+                        "PrintStash can estimate how long the space lasts after a week of daily measurements, if usage grows steadily and the free space is known.",
                       )
-                    : t("Estimated {days} days of headroom at recent growth.", {
+                    : t("At the recent pace, the space lasts about {days} days.", {
                         days: Math.floor(report.forecast.days_remaining),
                       })}
                 </p>
-                <p className="mt-1 text-muted-foreground">
-                  {t(
-                    "{count} samples over {days} days · {confidence} confidence. Forecasts do not authorize writes.",
-                    {
+                {report.forecast.days_remaining !== null && (
+                  <p className="mt-1 text-muted-foreground">
+                    {t("Based on {count} measurements over {days} days.", {
                       count: report.forecast.sample_count,
                       days: Math.floor(report.forecast.window_days),
-                      confidence: report.forecast.confidence,
-                    },
-                  )}
-                </p>
+                    })}
+                  </p>
+                )}
               </section>
             </div>
           </section>
@@ -929,7 +936,9 @@ export function StorageInventoryPanel() {
                 <div className="mt-3 grid gap-5 @min-[36rem]:grid-cols-2">
                   {activity.active_reservations.length > 0 && (
                     <div>
-                      <h4 className="text-xs font-medium">{t("Active reservations")}</h4>
+                      <h4 className="text-xs font-medium">
+                        {t("Space set aside for work in progress")}
+                      </h4>
                       <ul className="mt-2 space-y-1 text-xs text-muted-foreground">
                         {activity.active_reservations.map((reservation, index) => (
                           <li
@@ -948,7 +957,9 @@ export function StorageInventoryPanel() {
                   )}
                   {activity.recent_denials.length > 0 && (
                     <div>
-                      <h4 className="text-xs font-medium">{t("Recent blocked operations")}</h4>
+                      <h4 className="text-xs font-medium">
+                        {t("Recently stopped for lack of space")}
+                      </h4>
                       <ul className="mt-2 space-y-1 text-xs text-muted-foreground">
                         {activity.recent_denials.map((denial, index) => (
                           <li key={`${denial.operation_kind}-${denial.occurred_at}-${index}`}>
@@ -1000,7 +1011,7 @@ export function StorageInventoryPanel() {
                             disabled={busy}
                             onClick={() => setCleanupTarget("staging")}
                           >
-                            {t("Clean up expired staging")}
+                            {t("Delete expired temporary files")}
                           </Button>
                         )}
                         {preview.owner === "cache" && (
@@ -1010,19 +1021,17 @@ export function StorageInventoryPanel() {
                             disabled={busy}
                             onClick={() => setCleanupTarget("cache")}
                           >
-                            {t("Clear derived cache")}
+                            {t("Delete generated cache files")}
                           </Button>
                         )}
                         {preview.owner === "trash" && (
                           <Button asChild variant="outline" size="sm">
-                            <Link href="/settings?section=trash">{t("Review eligible trash")}</Link>
+                            <Link href="/settings?section=trash">{t("Review the trash")}</Link>
                           </Button>
                         )}
                         {preview.owner === "backups" && (
                           <Button asChild variant="outline" size="sm">
-                            <Link href="/settings?section=backups">
-                              {t("Review retained backups")}
-                            </Link>
+                            <Link href="/settings?section=backups">{t("Review backups")}</Link>
                           </Button>
                         )}
                       </div>
@@ -1044,18 +1053,20 @@ export function StorageInventoryPanel() {
         onClose={() => setCleanupTarget(null)}
         onConfirm={() => void cleanup()}
         title={
-          cleanupTarget === "cache" ? t("Clear derived cache?") : t("Clean up expired staging?")
+          cleanupTarget === "cache"
+            ? t("Delete generated cache files?")
+            : t("Delete expired temporary files?")
         }
         description={
           cleanupTarget === "cache"
             ? t(
-                "Only rebuildable derived STL cache objects with verified ownership receipts are eligible. Thumbnails and original Artifacts are retained. This action is recorded in the audit log.",
+                "PrintStash creates these files again when it needs them. Your original files and images stay. This is recorded in the audit log.",
               )
             : t(
-                "Only expired staging with verified ownership is eligible. Uncertain files are retained. This action is recorded in the audit log.",
+                "Deletes what unfinished uploads and imports left behind. If PrintStash is not sure about a file, it keeps it. This is recorded in the audit log.",
               )
         }
-        confirmLabel={t("Clean up")}
+        confirmLabel={t("Delete")}
         busy={busy}
       />
     </SettingsCard>

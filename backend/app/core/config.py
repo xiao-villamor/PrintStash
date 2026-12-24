@@ -44,6 +44,12 @@ def overlay_snapshot() -> dict[str, object]:
         return dict(_overlay)
 
 
+def override_setting(name: str, value: object) -> None:
+    """Make a saved choice the effective value of a setting in this process."""
+    with _overlay_lock:
+        _overlay[name] = value
+
+
 # The secret shipped in .env.example and the compose defaults. Public knowledge,
 # therefore never usable: ``runtime_config.ensure_jwt_secret`` replaces it with a
 # generated one on first boot.

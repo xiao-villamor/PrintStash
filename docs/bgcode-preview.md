@@ -21,7 +21,7 @@ The build script verifies the source archive digest and packages license notices
 | `VAULT_TOOLPATH_MEMORY_MAX_MB` | 512 | Converter address-space MiB |
 
 Conversion runs in the background and stores the result for later viewing.
-Manage concurrency in **Settings → Background work → Worker settings**.
+Manage concurrency in **Settings → Background work → Speed**.
 ASCII G-code needs no conversion and is served directly from the Artifact.
 
 The browser parses in a cancelable Web Worker with a maximum of one million

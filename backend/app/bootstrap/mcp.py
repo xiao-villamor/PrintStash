@@ -56,6 +56,7 @@ from app.core.security import (
     McpPrinterOperation,
     delegated_mcp_identity,
 )
+from app.modules.administration.mcp_access import is_mcp_resource
 from app.modules.identity.mcp_oauth import (
     ADMIN_SCOPE,
     CONSENT_PATH,
@@ -135,15 +136,7 @@ class MCPSettings:
     def load(cls) -> MCPSettings | None:
         if not settings.mcp_public_url:
             return None
-        parsed = urlsplit(settings.mcp_public_url)
-        if (
-            parsed.scheme != "https"
-            or not parsed.hostname
-            or parsed.username is not None
-            or parsed.query
-            or parsed.fragment
-            or parsed.path != "/mcp"
-        ):
+        if not is_mcp_resource(settings.mcp_public_url):
             raise RuntimeError(
                 "VAULT_MCP_PUBLIC_URL must be an HTTPS URL ending in /mcp."
             )
