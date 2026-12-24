@@ -24,18 +24,8 @@ export function ApiSettings({
   const [draft, setDraft] = useState(NEW_KEY);
   const [creating, setCreating] = useState(false);
   const [revoking, setRevoking] = useState<number | null>(null);
-  if (!active) return null;
   return (
-    <div className="settings-grouped">
-      {creating && (
-        <CreateKeyDialog
-          apiKeys={apiKeys}
-          draft={draft}
-          onEdit={setDraft}
-          onClose={() => setCreating(false)}
-        />
-      )}
-      <KeyReadyDialog apiKeys={apiKeys} />
+    <>
       <ConfirmModal
         open={revoking !== null}
         onClose={() => setRevoking(null)}
@@ -49,8 +39,25 @@ export function ApiSettings({
         )}
         confirmLabel={uiText("Revoke API key")}
       />
-      <ApiKeysCard apiKeys={apiKeys} onCreate={() => setCreating(true)} onRevoke={setRevoking} />
-      <McpConnectionCard userId={userId} />
-    </div>
+      {active && (
+        <div className="settings-grouped">
+          {creating && (
+            <CreateKeyDialog
+              apiKeys={apiKeys}
+              draft={draft}
+              onEdit={setDraft}
+              onClose={() => setCreating(false)}
+            />
+          )}
+          <KeyReadyDialog apiKeys={apiKeys} />
+          <ApiKeysCard
+            apiKeys={apiKeys}
+            onCreate={() => setCreating(true)}
+            onRevoke={setRevoking}
+          />
+          <McpConnectionCard userId={userId} />
+        </div>
+      )}
+    </>
   );
 }

@@ -28,7 +28,6 @@ import { aApiKey, aUser } from "@/test-support/account";
 import { collectionTreeRoutes } from "@/test-support/collection-tree";
 import {
   aCollection,
-  aPrinter,
   aStorageConnection,
   aVaultConfig,
   vaultStats,
@@ -118,8 +117,9 @@ function open(section: SettingsSection, routes: RouteTable = {}, auth = adminSes
         "GET /api/v1/models/stats": json(vaultStats()),
         "GET /api/v1/auth/api-keys": json([KEY]),
         "GET /api/v1/admin/users": json([MEMBER]),
-        "GET /api/v1/printers": json([aPrinter({ id: 3, name: "Bench" })]),
-        "GET /api/v1/printers/3/permissions": json([]),
+        "GET /api/v1/admin/user-access": json({ printer_count: 0, users: [] }),
+        "GET /api/v1/browser-pairings": json([]),
+        "GET /api/v1/backups/runs": json([]),
         ...collectionTreeRoutes([aCollection({ id: 5, name: "Parts" })]),
         "GET /api/v1/maintenance/audits": json([]),
         "GET /api/v1/models/trash": json([TRASHED]),
@@ -139,7 +139,6 @@ function open(section: SettingsSection, routes: RouteTable = {}, auth = adminSes
           }),
         ]),
         "GET /api/v1/storage/providers": json([]),
-        "GET /api/v1/pricing-templates": json([]),
         ...routes,
       },
     },
@@ -147,6 +146,14 @@ function open(section: SettingsSection, routes: RouteTable = {}, auth = adminSes
 }
 
 const title = (name: string) => screen.findByRole("heading", { name, level: 1 });
+
+/** Resetting a password starts from the menu of the person's row. */
+async function askForPassword() {
+  await userEvent.click(
+    await ready(() => screen.findByRole("button", { name: `More actions for ${MEMBER.username}` })),
+  );
+  await userEvent.click(await screen.findByRole("menuitem", { name: "Reset password" }));
+}
 
 async function ready<T extends HTMLElement>(find: () => Promise<T>): Promise<T> {
   const field = await find();
@@ -177,12 +184,9 @@ afterEach(() => {
 describe("SettingsPanel", () => {
   describe("unfinished edits", () => {
     it.each([
-      { section: "backup", label: "Retention (days)", typed: "14" },
-      { section: "backup", label: "Daily time (UTC)", typed: "04:30" },
+      { section: "backup", label: "Keep local backups for", typed: "14" },
+      { section: "backup", label: "Time", typed: "04:30" },
       { section: "trash", label: "Keep deleted items for", typed: "12" },
-      { section: "pricing", label: "Default profit margin (%)", typed: "18" },
-      { section: "access", label: "Key name", typed: "Slicer key" },
-      { section: "access", label: "Expires at (optional)", typed: "2027-01-01T10:00" },
     ] as const)("keeps $label in $section while visiting About", async (row) => {
       const automatic = json({ ...CONFIG, automatic_backups_enabled: true });
       open(row.section, { "GET /api/v1/config": automatic });
@@ -233,9 +237,7 @@ describe("SettingsPanel", () => {
 
     it("keeps the typed replacement password while visiting About", async () => {
       open("access");
-      await userEvent.click(
-        await ready(() => screen.findByRole("button", { name: "Reset password" })),
-      );
+      await askForPassword();
       fireEvent.change(await screen.findByLabelText("New password"), {
         target: { value: "a-new-secret" },
       });
@@ -247,34 +249,17 @@ describe("SettingsPanel", () => {
       expect(await screen.findByLabelText("New password")).toHaveValue("a-new-secret");
     });
 
-    it.each(["Collection access", "Printer access"])(
-      "keeps the user chosen in %s while visiting About",
-      async (card) => {
-        open("access");
-        const choose = async () =>
-          within(await screen.findByRole("group", { name: card })).getByRole("combobox", {
-            name: "User",
-          });
-        await userEvent.selectOptions(await ready(choose), "9");
-
-        visit("about");
-        await title("About");
-        visit("access");
-
-        await waitFor(async () => expect(await choose()).toHaveValue("9"));
-      },
-    );
-
-    it("keeps ticked trash while visiting About", async () => {
-      open("trash");
-      const row = "Select deleted model Old bracket";
-      await userEvent.click(await screen.findByRole("checkbox", { name: row }));
+    it("keeps the described API key while visiting About", async () => {
+      open("api");
+      const start = () => ready(() => screen.findByRole("button", { name: "Create key" }));
+      await userEvent.click(await start());
+      fireEvent.change(await screen.findByLabelText("Name"), { target: { value: "Slicer key" } });
 
       visit("about");
       await title("About");
-      visit("trash");
+      visit("api");
 
-      expect(await screen.findByRole("checkbox", { name: row })).toBeChecked();
+      expect(await screen.findByLabelText("Name")).toHaveValue("Slicer key");
     });
 
     it("keeps the open storage tab while visiting About", async () => {
@@ -309,7 +294,7 @@ describe("SettingsPanel", () => {
   describe("open confirmations", () => {
     it.each([
       { section: "overview", action: "Restart PrintStash", dialog: "Restart PrintStash?" },
-      { section: "access", action: "Revoke API key", dialog: "Revoke this API key?" },
+      { section: "api", action: "Revoke Slicer", dialog: "Revoke this API key?" },
       { section: "backup", action: "Restore", dialog: "Restore backup?" },
       { section: "trash", action: "Delete", dialog: "Permanently delete?" },
       { section: "trash", action: "Review expired", dialog: "Review expired items?" },
@@ -354,7 +339,7 @@ describe("SettingsPanel", () => {
     const retire = () => act(async () => retirePrivateSessionScope());
 
     it.each([
-      { section: "backup", label: "Retention (days)", typed: "14" },
+      { section: "backup", label: "Keep local backups for", typed: "14" },
       { section: "trash", label: "Keep deleted items for", typed: "12" },
     ] as const)("drops the unsaved $label", async (row) => {
       open(row.section);
@@ -393,15 +378,14 @@ describe("SettingsPanel", () => {
 
     it("drops the typed replacement password", async () => {
       open("access");
-      const start = () => ready(() => screen.findByRole("button", { name: "Reset password" }));
-      await userEvent.click(await start());
+      await askForPassword();
       fireEvent.change(await screen.findByLabelText("New password"), {
         target: { value: "a-new-secret" },
       });
 
       await retire();
       await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-      await userEvent.click(await start());
+      await askForPassword();
 
       expect(await screen.findByLabelText("New password")).toHaveValue("");
     });
@@ -447,43 +431,50 @@ describe("SettingsPanel", () => {
   });
 
   describe("an issued key", () => {
-    it("reports the copied OrcaSlicer command after leaving Users & Access", async () => {
-      const user = userEvent.setup();
+    async function issueKey() {
+      open("api", { "POST /api/v1/auth/api-keys": json(MINTED_KEY) });
+      await userEvent.click(await ready(() => screen.findByRole("button", { name: "Create key" })));
+      const dialog = within(await screen.findByRole("dialog", { name: "Create API key" }));
+      await userEvent.type(dialog.getByLabelText("Name"), KEY.name);
+      await userEvent.click(dialog.getByRole("button", { name: "Create key" }));
+      return screen.findByText(MINTED_KEY.api_key);
+    }
+
+    it("reports the copy after leaving API & assistants", async () => {
       const copying = Promise.withResolvers<void>();
-      open("access", { "POST /api/v1/auth/api-keys": json(MINTED_KEY) });
-      await user.click(await ready(() => screen.findByRole("button", { name: "Generate" })));
+      userEvent.setup();
+      await issueKey();
       vi.spyOn(navigator.clipboard, "writeText").mockReturnValue(copying.promise);
-      await user.click(await screen.findByTitle("Copy OrcaSlicer post-processing command"));
+      await userEvent.click(screen.getByRole("button", { name: "Copy API key" }));
       visit("about");
       await title("About");
 
       await act(async () => copying.resolve());
 
-      expect(await screen.findByText("OrcaSlicer command copied.")).toBeVisible();
+      expect(await screen.findByText("API key copied.")).toBeVisible();
     });
 
     it("stays available after visiting another section", async () => {
-      open("access", { "POST /api/v1/auth/api-keys": json(MINTED_KEY) });
-      await userEvent.click(await ready(() => screen.findByRole("button", { name: "Generate" })));
-      await screen.findByText(MINTED_KEY.api_key);
+      await issueKey();
 
       visit("about");
       await title("About");
-      visit("access");
+      expect(screen.queryByText(MINTED_KEY.api_key)).toBeNull();
+      visit("api");
 
       expect(await screen.findByText(MINTED_KEY.api_key)).toBeVisible();
     });
 
-    it("holds back another key while the extension's is unclaimed", async () => {
+    it("holds back another key while a browser waits for its own", async () => {
       open("imports", { "POST /api/v1/auth/api-keys": json(MINTED_KEY) });
       await userEvent.click(
-        await ready(() => screen.findByRole("button", { name: "Set up extension" })),
+        await ready(() => screen.findByRole("button", { name: "Connect this browser" })),
       );
-      await screen.findByText("Setup prepared");
+      await screen.findByText("Waiting for the extension");
 
-      visit("access");
+      visit("api");
 
-      expect(await screen.findByRole("button", { name: "Generate" })).toBeDisabled();
+      expect(await screen.findByRole("button", { name: "Create key" })).toBeDisabled();
       expect(screen.queryByText(MINTED_KEY.api_key)).toBeNull();
     });
   });
@@ -512,8 +503,7 @@ describe("SettingsPanel", () => {
         section: "previews",
         find: () => screen.findByRole("switch", { name: "Recreate embedded covers" }),
       },
-      { section: "pricing", find: () => screen.findByLabelText("Default profit margin (%)") },
-      { section: "backup", find: () => screen.findByRole("button", { name: "Save retention" }) },
+      { section: "trash", find: () => screen.findByRole("button", { name: "Save retention" }) },
     ] as const)("holds back a change in $section", async ({ section, find }) => {
       open("design", conflict);
       await userEvent.selectOptions(
@@ -530,11 +520,11 @@ describe("SettingsPanel", () => {
 
     it("retries a retention edit from another section with the latest draft", async () => {
       let version = 1;
-      const app = open("backup", {
+      const app = open("trash", {
         ...conflict,
         "GET /api/v1/config": () => json({ ...CONFIG, edit_version: version++ }),
       });
-      const field = await ready(() => screen.findByLabelText("Retention (days)"));
+      const field = await ready(() => screen.findByLabelText("Keep deleted items for"));
       fireEvent.change(field, { target: { value: "14" } });
       await userEvent.click(screen.getByRole("button", { name: "Save retention" }));
       await screen.findByRole("button", { name: "Review latest version" });
@@ -543,7 +533,7 @@ describe("SettingsPanel", () => {
       await title("About");
       await userEvent.click(screen.getByRole("button", { name: "Review latest version" }));
       app.route({
-        "PUT /api/v1/config": json({ ...CONFIG, edit_version: 9, backup_retention_days: 15 }),
+        "PUT /api/v1/config": json({ ...CONFIG, edit_version: 9, trash_retention_days: 15 }),
       });
 
       await userEvent.click(
@@ -551,16 +541,16 @@ describe("SettingsPanel", () => {
       );
 
       await waitFor(() => expect(app.requestsWithMethod("PUT")).toHaveLength(2));
-      expect(JSON.parse(app.lastBody())).toEqual({ backup_retention_days: 15 });
+      expect(JSON.parse(app.lastBody())).toEqual({ trash_retention_days: 15 });
     });
 
     it("waits for a backup schedule still being saved", async () => {
       const saving = Promise.withResolvers<Response>();
       open("backup", { "PUT /api/v1/config": () => saving.promise });
       await userEvent.click(
-        await ready(() => screen.findByRole("switch", { name: "Enable automatic backups" })),
+        await ready(() => screen.findByRole("switch", { name: "Back up every day" })),
       );
-      await userEvent.click(screen.getByRole("button", { name: "Save backup settings" }));
+      await userEvent.click(screen.getByRole("button", { name: "Save changes" }));
 
       visit("design");
 
@@ -619,6 +609,9 @@ describe("SettingsPanel", () => {
       "/maintenance/audits",
       "/auth/api-keys",
       "/admin/users",
+      "/admin/user-access",
+      "/backups/runs",
+      "/browser-pairings",
       "/printers",
       "/system/compute",
       "/models/trash",
@@ -644,10 +637,10 @@ describe("SettingsPanel", () => {
           "/models/stats",
         ],
       },
-      { section: "access", expected: [...status, "/auth/api-keys", "/admin/users", "/printers"] },
-      { section: "backup", expected: [...status, ...catalog, "/config"] },
-      { section: "imports", expected: [...status, "/auth/api-keys"] },
-      { section: "pricing", expected: [...status, "/config"] },
+      { section: "access", expected: [...status, "/admin/user-access", "/admin/users"] },
+      { section: "api", expected: [...status, "/auth/api-keys"] },
+      { section: "backup", expected: [...status, ...catalog, "/backups/runs", "/config"] },
+      { section: "imports", expected: [...status, "/auth/api-keys", "/browser-pairings"] },
       { section: "design", expected: [...status, "/config"] },
       { section: "previews", expected: [...status, "/config"] },
       { section: "gpu", expected: [...status, "/system/compute"] },
@@ -674,8 +667,9 @@ describe("SettingsPanel", () => {
     it.each<{ section: SettingsSection; expected: string[] }>([
       { section: "overview", expected: ["/models/stats"] },
       { section: "access", expected: ["/auth/api-keys"] },
+      { section: "api", expected: ["/auth/api-keys"] },
       { section: "backup", expected: [] },
-      { section: "imports", expected: ["/auth/api-keys"] },
+      { section: "imports", expected: ["/auth/api-keys", "/browser-pairings"] },
       { section: "design", expected: [] },
       { section: "previews", expected: [] },
       { section: "gpu", expected: [] },
@@ -708,13 +702,13 @@ describe("SettingsPanel", () => {
     });
 
     it("keeps the API keys between the sections that show them", async () => {
-      const app = open("access");
-      await screen.findByRole("group", { name: `API key: ${KEY.name}` });
+      const app = open("api");
+      await screen.findByRole("row", { name: KEY.name });
 
       visit("imports");
-      await title("Imports");
-      visit("access");
-      await screen.findByRole("group", { name: `API key: ${KEY.name}` });
+      await title("Browser extension");
+      visit("api");
+      await screen.findByRole("row", { name: KEY.name });
 
       expect(reads(app).filter((url) => url === "/auth/api-keys")).toHaveLength(1);
     });
