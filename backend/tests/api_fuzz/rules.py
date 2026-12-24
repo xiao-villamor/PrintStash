@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import re
 from collections.abc import Iterator
 from dataclasses import dataclass
 from enum import StrEnum
@@ -110,7 +109,6 @@ _SHARED_TABLES = frozenset(
     }
 )
 _GATEWAY_ANSWERS = frozenset({502, 503, 504})
-_NAIVE_TIME = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?")
 
 
 class Rules:
@@ -202,16 +200,8 @@ def _outside_contract(exchange: Exchange) -> Iterator[Violation]:
     if str(response.status_code) not in published:
         yield Violation(Rule.CONTRACT, f"{response.status_code} is not published")
         return
-    path = exchange.operation.path
-    validate_original = (
-        send_refusal
-        or path == "/api/v1/documents"
-        or path.startswith("/api/v1/documents/")
-    )
     try:
-        exchange.operation.validate_response(
-            response if validate_original else _with_offsets(response)
-        )
+        exchange.operation.validate_response(response)
     except* AssertionError as failures:
         first: BaseException = failures
         while isinstance(first, BaseExceptionGroup):
@@ -222,38 +212,6 @@ def _outside_contract(exchange: Exchange) -> Iterator[Violation]:
             else " ".join(str(first).split())[:300]
         )
         yield Violation(Rule.CONTRACT, detail)
-
-
-def _with_offsets(response: httpx2.Response) -> httpx2.Response:
-    """The answer with the UTC offset its timestamps leave out.
-
-    The document publishes them as ``date-time``, which requires an offset, and
-    some legacy responses omit it. Group that finding across those responses.
-    """
-    if not response.headers.get("content-type", "").startswith("application/json"):
-        return response
-
-    def complete(value: Any) -> Any:
-        if isinstance(value, dict):
-            return {name: complete(item) for name, item in value.items()}
-        if isinstance(value, list):
-            return [complete(item) for item in value]
-        if isinstance(value, str) and _NAIVE_TIME.fullmatch(value):
-            return f"{value}Z"
-        return value
-
-    try:
-        body = response.json()
-    except ValueError:
-        return response
-    completed = httpx2.Response(
-        response.status_code,
-        headers={"content-type": response.headers["content-type"]},
-        content=json.dumps(complete(body)),
-        request=response.request,
-    )
-    completed.elapsed = response.elapsed
-    return completed
 
 
 def _refused_change(exchange: Exchange) -> Iterator[Violation]:

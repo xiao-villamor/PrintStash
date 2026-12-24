@@ -8,13 +8,13 @@ one model and nothing else.
 
 from __future__ import annotations
 
-from datetime import datetime
 from typing import Optional
 
 from printstash_core.mesh.preview_profile import PreviewLook
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.db.models import FileRevisionStatus
+from app.schemas.instants import UtcInstant
 from app.schemas.previews import ModelPreviewRead
 
 
@@ -29,12 +29,12 @@ class ShareLinkRead(BaseModel):
 
     id: int
     model_id: int
-    expires_at: datetime
-    revoked_at: Optional[datetime] = None
+    expires_at: UtcInstant
+    revoked_at: Optional[UtcInstant] = None
     allow_download: bool
     revision_file_ids: Optional[list[int]] = None
     access_count: int
-    created_at: datetime
+    created_at: UtcInstant
     is_active: bool
 
 

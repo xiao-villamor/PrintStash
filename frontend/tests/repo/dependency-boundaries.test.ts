@@ -459,6 +459,49 @@ describe("inspectDependencies", () => {
     expect(result.diagnostics).toEqual([{ code: "computed", from: "src/a.ts", line: 2, message }]);
   });
 
+  it.each([
+    'import.meta.glob<MessageCatalog>("./*.json", { import: "default" })',
+    'import.meta.glob(["./*.svg", `./images/*.png`], { eager: true })',
+  ])("allows resource globs: %s", (source) => {
+    const result = inspect({ "src/locales/registry.ts": source });
+
+    expect(result.edges).toEqual([]);
+    expect(result.diagnostics).toEqual([]);
+  });
+
+  it("ignores glob on an ordinary meta object", () => {
+    const result = inspect({
+      "src/a.ts": 'function load(meta: Loader) { return meta.glob("./features/books/*.ts"); }',
+    });
+
+    expect(result.diagnostics).toEqual([]);
+  });
+
+  it.each([
+    'import.meta.glob("./features/books/*.ts")',
+    'import.meta.glob<Book>("./**/*.tsx", { eager: true })',
+    'import.meta.glob(["./*.json", "./*.js"])',
+    'import.meta.glob(["./*.json", ...patterns])',
+    'import.meta.glob("./**/*")',
+    'import.meta.glob("./*.{ts,json}")',
+    "import.meta.glob(pattern)",
+    "import.meta.glob(`./${name}/*.json`)",
+    "import.meta.glob([])",
+    "import.meta.glob()",
+  ])("requires explicit modules for unverified globs: %s", (source) => {
+    const result = edge("src/a.ts", "src/features/books/private.ts", `\n${source}`);
+
+    expect(result.edges).toEqual([]);
+    expect(result.diagnostics).toEqual([
+      {
+        code: "computed",
+        from: "src/a.ts",
+        line: 2,
+        message: "Cannot verify import.meta.glob dependencies. Import modules explicitly.",
+      },
+    ]);
+  });
+
   it.each(["./missing", "@/missing"])("rejects unresolved first-party imports: %s", (specifier) => {
     const result = inspect({ "src/a.ts": `import "${specifier}";` });
 

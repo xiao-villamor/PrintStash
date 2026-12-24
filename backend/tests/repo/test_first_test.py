@@ -2,6 +2,7 @@
 
 import json
 import re
+import runpy
 import shlex
 import subprocess
 import sys
@@ -67,6 +68,21 @@ def lookup(root, *query):
         capture_output=True,
         env={"PATH": ""},
     )
+
+
+def workflow_rows():
+    section = (
+        (REPO_ROOT / "APP-MAP.md")
+        .read_text()
+        .split("### First tests by workflow", 1)[1]
+        .split("\n#", 1)[0]
+    )
+    rows = [line for line in section.splitlines() if "Start with [" in line]
+    assert len(rows) >= 24
+    return [
+        pytest.param(line, id=line.partition("**")[2].partition("**")[0] or line)
+        for line in rows
+    ]
 
 
 class TestFirstTest:
@@ -166,22 +182,22 @@ class TestFirstTest:
         assert result.returncode == 0, result.stderr
         assert result.stdout.splitlines()[-1].endswith(f" -k {test} -q")
 
-    def test_accepts_the_literal_workflow_headings(self):
-        text = (
-            (REPO_ROOT / "APP-MAP.md")
-            .read_text()
-            .split("### First tests by workflow", 1)[1]
-            .split("\n#", 1)[0]
-        )
-        pairs = re.findall(
-            r"(?m)^- \*\*(.+?)\*\* — \[\w+\]\(([^)]+)\)[^\[\n]*Start with \[[^\]]+\]\([^)]+\)\.$",
-            text,
-        )
-        assert len(pairs) >= 12
-        for heading, owner in pairs:
-            result = lookup(REPO_ROOT, heading)
-            assert result.returncode == 0, (heading, result.stderr)
-            assert owner in result.stdout.splitlines()[0]
+    @pytest.mark.parametrize("line", workflow_rows())
+    def test_accepts_the_literal_workflow_headings(self, line):
+        pair = runpy.run_path(str(REPO_ROOT / "scripts/first_test.py"))["PAIR"]
+        assert line.count("Start with [") == 1
+        match = pair.fullmatch(line)
+        assert match, line
+        heading, symbol, owner, name, test = match.groups()
+
+        result = lookup(REPO_ROOT, heading)
+
+        assert result.returncode == 0, (heading, result.stderr)
+        title, command = result.stdout.splitlines()
+        assert title == f"{heading} — {owner} ({symbol})"
+        args = shlex.split(command)
+        assert name in args
+        assert test.removeprefix(f"{args[1]}/") in args
 
     def test_locates_the_preview_settings_session_proof(self):
         result = lookup(

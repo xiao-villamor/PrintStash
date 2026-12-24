@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from datetime import datetime
 from enum import StrEnum
 from typing import Any, Literal, Optional
 
@@ -16,6 +15,7 @@ from app.db.models.types import (
     LaneName,
     WorkPriority,
 )
+from app.schemas.instants import UtcInstant
 
 JobStage = Literal[
     "resolving",
@@ -58,7 +58,7 @@ class JobFailedItem(BaseModel):
 class JobStagingSummary(BaseModel):
     retained_bytes: int = Field(ge=0)
     lease_count: int = Field(ge=1)
-    earliest_expiry: datetime
+    earliest_expiry: UtcInstant
     discard_available: bool
 
 
@@ -84,11 +84,11 @@ class JobStatus(BaseModel):
     file_id: Optional[int] = None
     error: Optional[str] = None
     retryable: bool = False
-    created_at: datetime
-    updated_at: datetime
-    started_at: Optional[datetime] = None
-    finished_at: Optional[datetime] = None
-    committed_at: Optional[datetime] = None
+    created_at: UtcInstant
+    updated_at: UtcInstant
+    started_at: Optional[UtcInstant] = None
+    finished_at: Optional[UtcInstant] = None
+    committed_at: Optional[UtcInstant] = None
     step: Optional[int] = None
     total_steps: Optional[int] = None
     label: Optional[str] = None
@@ -130,7 +130,7 @@ class DerivativeRead(BaseModel):
     state: DerivativeStatus
     attempts: int = 0
     failure_reason: Optional[str] = None
-    updated_at: Optional[datetime] = None
+    updated_at: Optional[UtcInstant] = None
     retryable: bool = False
 
 
@@ -158,8 +158,8 @@ class DefinitionRead(BaseModel):
     failed: int
     completed: int
     derivative_kinds: list[DerivativeKind]
-    next_due_at: Optional[datetime] = None
-    last_finished_at: Optional[datetime] = None
+    next_due_at: Optional[UtcInstant] = None
+    last_finished_at: Optional[UtcInstant] = None
 
 
 class ExecutorRead(BaseModel):
@@ -168,14 +168,14 @@ class ExecutorRead(BaseModel):
     hostname: str
     app_version: str
     lanes: list[LaneName]
-    started_at: datetime
-    heartbeat_at: datetime
+    started_at: UtcInstant
+    heartbeat_at: UtcInstant
     stale: bool
 
 
 class PreviewActivityFailure(BaseModel):
     reason: str
-    at: datetime
+    at: UtcInstant
 
 
 class PreviewActivity(BaseModel):

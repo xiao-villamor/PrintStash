@@ -437,6 +437,30 @@ def implicit_api_exports(
     return result
 
 
+def _transport_dependencies(dependencies: set[Dependency]) -> set[str]:
+    result: set[str] = set()
+    for dependency in dependencies:
+        if not dependency.source.startswith(("app.modules.", "app.runtime.")):
+            continue
+        target = dependency.target
+        if target in {"app", "starlette"} and dependency.symbol:
+            target = f"{target}.{dependency.symbol}"
+        if (
+            _within(target, "app.api")
+            or _within(target, "app.bootstrap")
+            or _within(target, "fastapi")
+            or target
+            in {
+                "starlette.requests",
+                "starlette.responses",
+                "starlette.exceptions",
+                "starlette.websockets",
+            }
+        ):
+            result.add(f"{dependency.source} -> {target}")
+    return result
+
+
 def inspect(root: Path) -> dict[str, list[str]]:
     paths = list((root / "app").rglob("*.py"))
     sources = {module_name(path, root): path.read_text() for path in paths}
@@ -469,25 +493,7 @@ def inspect(root: Path) -> dict[str, list[str]]:
                 or dependency.target.startswith("app.services.")
             }
         ),
-        "transport_dependencies": sorted(
-            {
-                dependency.key
-                for dependency in dependencies
-                if dependency.source.startswith(("app.modules.", "app.runtime."))
-                and (
-                    dependency.target.startswith(("app.api", "app.bootstrap"))
-                    or dependency.target == "fastapi"
-                    or dependency.target.startswith("fastapi.")
-                    or dependency.target
-                    in {
-                        "starlette.requests",
-                        "starlette.responses",
-                        "starlette.exceptions",
-                        "starlette.websockets",
-                    }
-                )
-            }
-        ),
+        "transport_dependencies": sorted(_transport_dependencies(dependencies)),
     }
 
 

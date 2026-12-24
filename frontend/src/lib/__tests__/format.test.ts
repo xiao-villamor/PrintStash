@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   formatBytes,
   formatNumber,
+  isEarlierApiInstant,
   parseApiInstant,
   parseDecimalInput,
   timeAgo,
@@ -23,6 +24,16 @@ describe("localized display", () => {
     "2026-01-01T08:53:06.123456+05:30",
   ])("parses the API instant %s as the same UTC time", (value) => {
     expect(parseApiInstant(value)?.toISOString()).toBe("2026-01-01T03:23:06.123Z");
+  });
+
+  it.each([
+    ["2026-01-01T10:00:00Z", "2026-01-01T10:00:00.000001", true],
+    ["2026-01-01 10:00:00.012345", "2026-01-01T12:00:00.012344+02:00", false],
+    ["2026-01-01T12:00:00.123+02:00", "2026-01-01T10:00:00.123000Z", false],
+    ["2026-01-01T00:00:00+02:00", "2025-12-31T23:00:00Z", true],
+    ["unknown", "2026-01-01T00:00:00Z", false],
+  ] as const)("orders API instants %s and %s", (left, right, earlier) => {
+    expect(isEarlierApiInstant(left, right)).toBe(earlier);
   });
 
   it.each([null, undefined, "", "2026-01-01", "2026-01-01T99:23:06", "unknown"])(

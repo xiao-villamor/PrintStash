@@ -460,6 +460,17 @@ class TestEscapes:
                 id="no-type-check",
             ),
             pytest.param(
+                "from typing import no_type_check as bypass\n@bypass\ndef one(): ...\n",
+                "ignore comments",
+                id="unchecked-function-alias",
+            ),
+            pytest.param(
+                "from typing_extensions import no_type_check as unchecked\n"
+                "@unchecked\nclass One: ...\n",
+                "ignore comments",
+                id="unchecked-class-alias",
+            ),
+            pytest.param(
                 "first: int = ''  # type: ignore[assignment]\n",
                 "ignore comments",
                 id="type-ignore",
@@ -491,6 +502,16 @@ class TestEscapes:
         "source",
         [
             pytest.param("from typing import Any\n", id="import"),
+            pytest.param(
+                "from typing import no_type_check as bypass\n"
+                "class Checked:\n    bypass = True\n"
+                "first = Checked.bypass\n",
+                id="unused-unchecked-alias",
+            ),
+            pytest.param(
+                "from helpers import no_type_check as mark\n@mark\ndef one(): ...\n",
+                id="unrelated-unchecked-alias",
+            ),
             pytest.param(
                 "from rhino3dm import Any, MeshType\nfirst = Any, MeshType.Any\n",
                 id="another-library",

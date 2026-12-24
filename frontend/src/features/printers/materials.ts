@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
 import { getPrinterMaterialState, updatePrinterManualMaterialState } from "@/lib/api/printers";
 import { inspectSpoolmanOwnership } from "@/lib/api/spoolman";
+import { isEarlierApiInstant } from "@/lib/format";
 import { onAuthChange } from "@/lib/auth-store";
 import { getSessionVersion, withSessionRequest } from "@/lib/session-transport";
 import type { ManualMaterialStateUpdate, PrinterMaterialStateRead } from "@/types";
@@ -55,7 +56,9 @@ export function usePrinterMaterials(id: number) {
         await client.cancelQueries({ queryKey: options.queryKey, exact: true });
         request.assertCurrent();
         client.setQueryData<PrinterMaterialStateRead>(options.queryKey, (previous) =>
-          previous?.updated_at && receipt.updated_at && previous.updated_at > receipt.updated_at
+          previous?.updated_at &&
+          receipt.updated_at &&
+          isEarlierApiInstant(receipt.updated_at, previous.updated_at)
             ? previous
             : receipt,
         );

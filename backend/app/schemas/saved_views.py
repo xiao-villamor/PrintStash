@@ -1,10 +1,10 @@
 from __future__ import annotations
 
-from datetime import datetime
 from typing import Annotated, Optional
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 
+from app.schemas.instants import UtcInstant
 from app.schemas.library_browse import LibraryView
 from app.schemas.models import ModelFilters, ModelSort
 
@@ -47,8 +47,8 @@ class SavedViewRead(BaseModel):
     id: int
     name: str
     filters: SavedViewFilters
-    created_at: datetime
-    updated_at: datetime
+    created_at: UtcInstant
+    updated_at: UtcInstant
 
 
 class ModelStarRead(BaseModel):

@@ -12,7 +12,7 @@ from sqlalchemy.orm import Bundle
 from sqlmodel import Session, col, select
 
 from app.core.errors import ErrorKind, OperationError
-from app.core.time import utcnow
+from app.core.time import ensure_utc, utcnow
 from app.db.models import (
     ArtifactMaterialRequirement,
     CompatibilityPolicy,
@@ -311,7 +311,8 @@ def _claim_manual_save(
         raise MaterialStateError("printer_not_found")
     statement = update(Printer).where(*live_printer)
     if expected is not None:
-        statement = statement.where(col(Printer.updated_at) == expected)
+        expected_utc = ensure_utc(expected).replace(tzinfo=None)
+        statement = statement.where(col(Printer.updated_at) == expected_utc)
     if target is not None:
         # Match the printer → configuration → actor order of spool operations.
         # The proof verifier locks and checks the live superuser.

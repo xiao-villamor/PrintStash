@@ -557,6 +557,29 @@ class TestVisualIndex:
 
 
 class TestVisualQuery:
+    def test_limits_visual_backlog_to_visible_meshes(
+        self,
+        db_session,
+        visual_setup,
+        advance_generation,
+        make_user,
+        make_collection,
+        make_model,
+        make_file,
+    ):
+        from app.modules.search.status import read
+
+        actor, encoder, _, _ = visual_setup
+        generation = generations.prepare(db_session, actor, proposal(encoder))
+        advance_generation(generation.id)
+        assert not read(db_session, actor).backlog
+
+        private = make_model(collection=make_collection("Private"))
+        make_file(private, file_type=FileType.STL, sha256="b" * 64)
+
+        assert read(db_session, actor).backlog
+        assert not read(db_session, make_user()).backlog
+
     @pytest.mark.parametrize("change", ["hash", "trash"])
     def test_model_query_rechecks_source_after_neighbor_search(
         self, db_session, visual_setup, advance_generation, client, monkeypatch, change

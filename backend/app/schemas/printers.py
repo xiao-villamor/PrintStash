@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from datetime import datetime
 from typing import Any, Literal, Optional
 
 from printstash_core.printers import MotionAxis, PrintArtifactFormat, TuningControl
@@ -18,6 +17,7 @@ from app.db.models import (
 )
 from app.schemas.editing import EditingBase
 from app.schemas.feed_assignments import FeedAssignmentRead, FeedSelection
+from app.schemas.instants import UtcInstant
 from app.schemas.materials import CompatibilityConfirmation
 from app.schemas.print_spools import SpoolPlanRequest
 from app.schemas.production_costing import JobProductionCost
@@ -112,8 +112,8 @@ class PrinterPermissionRead(BaseModel):
     username: str
     printer_id: int
     role: PrinterRole
-    created_at: datetime
-    updated_at: datetime
+    created_at: UtcInstant
+    updated_at: UtcInstant
 
 
 class PrinterCreate(BaseModel):
@@ -259,15 +259,15 @@ class PrinterRead(EditingBase):
     is_default: bool = False
     drain_mode: bool = False
     drain_reason: Optional[str] = None
-    drain_updated_at: Optional[datetime] = None
+    drain_updated_at: Optional[UtcInstant] = None
     provider_material_sync_enabled: bool = True
     operator_release_required: bool = False
     cost_profile_id: int | None = None
     status: PrinterStatus
-    last_seen_at: Optional[datetime] = None
+    last_seen_at: Optional[UtcInstant] = None
     last_error: Optional[str] = None
-    created_at: datetime
-    updated_at: datetime
+    created_at: UtcInstant
+    updated_at: UtcInstant
 
 
 class MoonrakerConfigRead(BaseModel):
@@ -449,7 +449,7 @@ class PrintJobRead(BaseModel):
     stock_held: bool = Field(default=False, exclude_if=lambda held: not held)
     feed_assignment: list[FeedAssignmentRead] = Field(default_factory=list)
     blocked_reason: Optional[str]
-    dispatch_claimed_at: Optional[datetime]
+    dispatch_claimed_at: Optional[UtcInstant]
     dispatch_attempts: int
     retryable: bool
     requested_by: Optional[int]
@@ -459,16 +459,16 @@ class PrintJobRead(BaseModel):
     target_group: Optional[str] = None
     compatibility_policy: CompatibilityPolicy = CompatibilityPolicy.SAFE
     material_override_by: Optional[int] = None
-    material_override_at: Optional[datetime] = None
+    material_override_at: Optional[UtcInstant] = None
     operator_gate_state: OperatorGateState = OperatorGateState.NOT_REQUIRED
     operator_decided_by: Optional[int] = None
-    operator_decided_at: Optional[datetime] = None
+    operator_decided_at: Optional[UtcInstant] = None
     spool_id: Optional[int]
     spool_name: Optional[str]
-    started_at: Optional[datetime]
-    finished_at: Optional[datetime]
-    created_at: datetime
-    updated_at: datetime
+    started_at: Optional[UtcInstant]
+    finished_at: Optional[UtcInstant]
+    created_at: UtcInstant
+    updated_at: UtcInstant
 
 
 class PrinterFileRead(BaseModel):
@@ -484,8 +484,8 @@ class PrinterFileRead(BaseModel):
     size_bytes: Optional[int] = None
     sha256: Optional[str] = None
     matched_by: str
-    modified_at: Optional[datetime] = None
-    last_seen_at: datetime
-    missing_since: Optional[datetime] = None
-    created_at: datetime
-    updated_at: datetime
+    modified_at: Optional[UtcInstant] = None
+    last_seen_at: UtcInstant
+    missing_since: Optional[UtcInstant] = None
+    created_at: UtcInstant
+    updated_at: UtcInstant

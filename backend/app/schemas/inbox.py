@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from datetime import datetime
 from typing import Any, Literal
 
 from pydantic import (
@@ -20,6 +19,7 @@ from app.db.models import (
     InboxReviewReason,
     InboxSourceKind,
 )
+from app.schemas.instants import UtcInstant
 
 
 class CaptureFieldDraft(BaseModel):
@@ -167,8 +167,8 @@ class InboxItemResultRead(BaseModel):
     provenance_source_id: int | None = None
     error_code: str | None = None
     retryable: bool
-    created_at: datetime
-    updated_at: datetime
+    created_at: UtcInstant
+    updated_at: UtcInstant
 
 
 class CaptureManifestFileRead(BaseModel):
@@ -260,9 +260,9 @@ class InboxItemRead(BaseModel):
     error_code: str | None = None
     retryable: bool
     attempt_count: int
-    created_at: datetime
-    updated_at: datetime
-    completed_at: datetime | None = None
+    created_at: UtcInstant
+    updated_at: UtcInstant
+    completed_at: UtcInstant | None = None
     completion: InboxItemCompletion | None = None
 
 
@@ -272,7 +272,7 @@ class CaptureUploadSlotsRead(BaseModel):
 
 
 class CaptureRecoveryRead(CaptureUploadSlotsRead):
-    expires_at: datetime | None
+    expires_at: UtcInstant | None
     recoverable: bool
 
 
@@ -280,7 +280,7 @@ class CaptureSourceStatusRead(BaseModel):
     id: int
     state: InboxItemState
     completion: InboxItemCompletion | None
-    updated_at: datetime
+    updated_at: UtcInstant
     resulting_model_id: int | None = None
     resulting_multipart_model_id: int | None = None
     collection_name: str | None
@@ -365,4 +365,4 @@ class InboxAttentionRead(BaseModel):
     id: int
     display_title: str | None
     state: Literal[InboxItemState.REVIEW, InboxItemState.FAILED]
-    updated_at: datetime
+    updated_at: UtcInstant

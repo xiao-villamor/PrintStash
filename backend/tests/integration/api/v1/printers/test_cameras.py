@@ -132,6 +132,7 @@ class TestPrinterCameras:
         assert created.status_code == 201
         read = client.get(base, headers=auth_headers)
         assert read.json()["cameras"][0]["has_credential"] is True
+        assert read.json()["cameras"][0]["updated_at"].endswith("Z")
         for secret in ("secret-query-token", "supersecret"):
             assert all(
                 secret not in value

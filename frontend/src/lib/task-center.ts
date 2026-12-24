@@ -2,6 +2,7 @@
 
 import { uploadedModelForJobs, type UploadedModelResult } from "@/lib/model-upload-result";
 
+import { isEarlierApiInstant, parseApiInstant } from "./format";
 import { getErrorMessage } from "./errors";
 import { getUser, isLoggedIn, onAuthChange } from "./auth-store";
 import { getSessionVersion, requireSessionVersion, withSessionRequest } from "./session-transport";
@@ -660,7 +661,7 @@ function applyJob(
     !isTerminal(job) &&
     existing?.serverUpdatedAt &&
     job.updated_at &&
-    Date.parse(job.updated_at) < Date.parse(existing.serverUpdatedAt)
+    isEarlierApiInstant(job.updated_at, existing.serverUpdatedAt)
   )
     return;
   const status =
@@ -957,19 +958,23 @@ async function readSnapshot(
     .filter((job) => job.kind === "backups.automatic" && isTerminal(job))
     .reduce<JobStatus | null>(
       (latest, job) =>
-        latest === null || Date.parse(job.updated_at) > Date.parse(latest.updated_at)
-          ? job
-          : latest,
+        latest === null || isEarlierApiInstant(latest.updated_at, job.updated_at) ? job : latest,
       null,
     );
+  const scheduledAt = parseApiInstant(latestScheduledTerminal?.updated_at);
   const recentScheduledTerminalId =
     latestScheduledTerminal !== null &&
-    Date.now() - Date.parse(latestScheduledTerminal.updated_at) <= SCHEDULED_BACKUP_NOTICE_MS
+    scheduledAt !== null &&
+    Date.now() - scheduledAt.getTime() <= SCHEDULED_BACKUP_NOTICE_MS
       ? latestScheduledTerminal.job_id
       : null;
   jobsEndedBeforePageOpened ??= new Set(
     response
-      .filter((job) => isTerminal(job) && Date.parse(job.updated_at) < pageOpenedAt)
+      .filter((job) => {
+        if (!isTerminal(job)) return false;
+        const endedAt = parseApiInstant(job.updated_at);
+        return endedAt !== null && endedAt.getTime() < pageOpenedAt;
+      })
       .map((job) => job.job_id),
   );
   const jobs = response.filter((job) => !dismissedJobIds.has(job.job_id));

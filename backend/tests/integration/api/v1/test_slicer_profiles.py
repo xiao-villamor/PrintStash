@@ -47,6 +47,7 @@ class TestListSlicerProfiles:
 
         assert result["next_before_id"] is None
         assert [item["file_id"] for item in result["items"]] == [captured_file.id]
+        assert result["items"][0]["uploaded_at"].endswith("Z")
 
     def test_keeps_the_ready_capture_during_reprocessing(
         self,

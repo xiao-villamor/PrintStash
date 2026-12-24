@@ -1286,7 +1286,8 @@ def update_queue_job(
         destination_priority=payload.priority,
     )
     if (
-        payload.expected_updated_at and job.updated_at != payload.expected_updated_at
+        payload.expected_updated_at is not None
+        and ensure_utc(job.updated_at) != payload.expected_updated_at
     ) or (implicit_printer_id is not None and job.printer_id != implicit_printer_id):
         raise FleetError("queue_job_changed")
     claimed = affected(

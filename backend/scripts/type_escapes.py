@@ -116,8 +116,22 @@ def _count_any(tree: ast.Module) -> int:
 
 
 def _count_ignores(source: str, tree: ast.Module) -> int:
+    aliases = {
+        item.asname
+        for node in ast.walk(tree)
+        if isinstance(node, ast.ImportFrom)
+        and node.level == 0
+        and node.module in TYPING
+        for item in node.names
+        if item.name == "no_type_check" and item.asname
+    }
     unchecked = sum(
         _last_name(node) == "no_type_check"
+        or (
+            isinstance(node, ast.Name)
+            and isinstance(node.ctx, ast.Load)
+            and node.id in aliases
+        )
         for node in ast.walk(tree)
         if isinstance(node, ast.expr)
     )

@@ -1524,6 +1524,92 @@ class TestRequireQueueJobRole:
 
 
 class TestPatchQueueJob:
+    @pytest.fixture
+    def queued_job(
+        self, client: TestClient, auth_headers, db_session: Session, make_printer
+    ) -> dict:
+        make_printer()
+        artifact = a_gcode_artifact(db_session, "Queue cube")
+        return client.post(
+            "/api/v1/fleet/queue",
+            headers=auth_headers,
+            json={"file_id": artifact.id, "strategy": "least_busy"},
+        ).json()
+
+    @pytest.mark.parametrize(
+        ("shift", "suffix"),
+        [(timedelta(), ""), (timedelta(), "Z"), (timedelta(hours=2), "+02:00")],
+        ids=["naive-utc", "utc", "offset"],
+    )
+    def test_accepts_returned_version_in_equivalent_timezones(
+        self,
+        client: TestClient,
+        auth_headers,
+        queued_job: dict,
+        shift: timedelta,
+        suffix: str,
+    ) -> None:
+        version = datetime.fromisoformat(queued_job["updated_at"]).replace(tzinfo=None)
+        expected = (version + shift).isoformat() + suffix
+
+        response = client.patch(
+            f"/api/v1/fleet/queue/{queued_job['id']}",
+            headers=auth_headers,
+            json={"priority": "rush", "expected_updated_at": expected},
+        )
+
+        assert response.status_code == 200, response.text
+        assert response.json()["priority"] == "rush"
+
+    @pytest.mark.parametrize(
+        ("shift", "suffix"),
+        [(timedelta(), "+02:00"), (timedelta(microseconds=1), "Z")],
+        ids=["same-wall-time", "one-microsecond"],
+    )
+    def test_rejects_different_instant_without_writing(
+        self,
+        client: TestClient,
+        auth_headers,
+        queued_job: dict,
+        shift: timedelta,
+        suffix: str,
+    ) -> None:
+        version = datetime.fromisoformat(queued_job["updated_at"]).replace(tzinfo=None)
+        expected = (version + shift).isoformat() + suffix
+
+        response = client.patch(
+            f"/api/v1/fleet/queue/{queued_job['id']}",
+            headers=auth_headers,
+            json={"priority": "rush", "expected_updated_at": expected},
+        )
+
+        assert response.status_code == 409, response.text
+        assert response.json()["detail"] == "queue_job_changed"
+        [saved] = client.get("/api/v1/fleet/queue", headers=auth_headers).json()
+        assert saved["priority"] == queued_job["priority"]
+        assert saved["updated_at"] == queued_job["updated_at"]
+
+    @pytest.mark.parametrize(
+        "expected", ["0001-01-01T00:00:00+01:00", "9999-12-31T23:59:59-01:00"]
+    )
+    def test_rejects_an_unrepresentable_version_without_writing(
+        self,
+        client: TestClient,
+        auth_headers,
+        queued_job: dict,
+        expected: str,
+    ) -> None:
+        response = client.patch(
+            f"/api/v1/fleet/queue/{queued_job['id']}",
+            headers=auth_headers,
+            json={"priority": "rush", "expected_updated_at": expected},
+        )
+
+        assert response.status_code == 422, response.text
+        [saved] = client.get("/api/v1/fleet/queue", headers=auth_headers).json()
+        assert saved["priority"] == queued_job["priority"]
+        assert saved["updated_at"] == queued_job["updated_at"]
+
     def test_patch_queue_job_404_for_missing_job(
         self, client: TestClient, auth_headers: dict[str, str]
     ) -> None:
@@ -3016,6 +3102,7 @@ class TestFleetOverview:
 
         assert response.status_code == 200
         assert [row["kind"] for row in response.json()["attention"]] == expected
+        assert response.json()["attention"][0]["updated_at"].endswith("Z")
         assert {row["printer"]["id"] for row in response.json()["attention"]} == {
             printer.id,
             errored.id,

@@ -10,11 +10,13 @@ sidebar, and this file is what goes red.
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
 
+from app.modules.library import saved_views
 from tests.integration.conftest import UserHeaders
 
 MAX_NAME = 128
@@ -43,6 +45,24 @@ def _create(client: TestClient, headers: dict[str, str], name: str, **filters: A
 
 
 class TestCreateSavedView:
+    def test_preserves_saved_view_instants(self, client, user_headers, monkeypatch):
+        headers = user_headers("view-clock")
+        created = _create(client, headers, "Before").json()
+        path = f"/api/v1/saved-views/{created['id']}"
+        instant = datetime(2031, 4, 8, 11, 0, 0, 123456, UTC)
+        monkeypatch.setattr(saved_views, "utcnow", lambda: instant)
+
+        updated = client.patch(path, headers=headers, json={"name": "After"})
+        assert updated.status_code == 200
+        read = client.get(path, headers=headers).json()
+        [listed] = client.get("/api/v1/saved-views", headers=headers).json()
+
+        assert datetime.fromisoformat(created["created_at"]).tzinfo == UTC
+        assert datetime.fromisoformat(created["updated_at"]).tzinfo == UTC
+        assert updated.json() == listed == read
+        assert read["created_at"] == created["created_at"]
+        assert datetime.fromisoformat(read["updated_at"]) == instant
+
     def test_rejects_retired_group_filters(
         self, client: TestClient, user_headers: UserHeaders
     ) -> None:

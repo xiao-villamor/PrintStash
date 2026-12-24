@@ -17,7 +17,9 @@ import sys
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
+from typing import Literal
 
 import pytest
 from fastapi import Depends, FastAPI, HTTPException
@@ -170,6 +172,63 @@ class TestPublishedOperations:
 
 
 class TestCampaign:
+    def test_judges_the_unmodified_payload(self, campaign_on) -> None:
+        application = FastAPI()
+
+        @application.get("/example/{row}", response_model=dict[str, datetime])
+        def missing_offset(row: int) -> JSONResponse:
+            return JSONResponse({"time": "2026-03-01T12:00:00"})
+
+        @application.get("/label", response_model=Literal["2026-03-01T12:00:00"])
+        def label() -> JSONResponse:
+            return JSONResponse("2026-03-01T12:00:00")
+
+        with campaign_on(application) as campaign:
+            report = campaign.explore(
+                [Role.ADMINISTRATOR],
+                campaign.labels(),
+                seed=SEED,
+                depth=Depth(0, 0),
+                seconds=SECONDS,
+            )
+
+        assert report.accepted == {"GET /example/{row}", "GET /label"}
+        assert [(f.request.operation, f.rule) for f in report.findings] == [
+            ("GET /example/{row}", Rule.CONTRACT)
+        ]
+
+    def test_rejects_missing_offsets_on_storage_responses(self, campaign_on) -> None:
+        application = FastAPI()
+
+        @application.get(
+            "/api/v1/saved-views", response_model=list[dict[str, datetime]]
+        )
+        def views() -> JSONResponse:
+            return JSONResponse([{"created_at": "2026-03-01T12:00:00.123456"}])
+
+        @application.get(
+            "/api/v1/artifact-uploads/{session_id}/plan",
+            response_model=dict[str, datetime],
+        )
+        def plan(session_id: str) -> JSONResponse:
+            return JSONResponse({"expires_at": "2026-03-01T12:00:00"})
+
+        with campaign_on(application) as campaign:
+            report = campaign.explore(
+                [Role.ADMINISTRATOR],
+                campaign.labels(),
+                seed=SEED,
+                depth=Depth(0, 0),
+                seconds=SECONDS,
+            )
+
+        assert {
+            (finding.request.operation, finding.rule) for finding in report.findings
+        } == {
+            ("GET /api/v1/saved-views", Rule.CONTRACT),
+            ("GET /api/v1/artifact-uploads/{session_id}/plan", Rule.CONTRACT),
+        }
+
     def test_accepts_document_responses(self, app, campaign_on) -> None:
         labels = ["POST /api/v1/documents", "GET /api/v1/documents"]
 

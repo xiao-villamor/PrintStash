@@ -162,24 +162,32 @@ def _continues_here(node: ast.AST) -> bool:
 
 
 def _worker_loop(node: ast.While) -> bool:
-    match node.test:
-        case (
-            ast.Constant(value=True)
-            | ast.UnaryOp(
-                op=ast.Not(),
-                operand=ast.Call(
-                    func=ast.Attribute(attr="is_set"), args=[], keywords=[]
-                ),
-            )
-        ):
-            for statement in node.body:
-                if isinstance(statement, (ast.Break, ast.Return, ast.Raise)):
-                    return False
-                if _continues_here(statement):
-                    return True
-            return True
+    condition = node.test
+    if isinstance(condition, ast.UnaryOp) and isinstance(condition.op, ast.Not):
+        condition = condition.operand
+        names = {"is_set", "is_stopping", "stopping", "should_stop"}
+    else:
+        names = {"running", "is_running", "should_run"}
+    if (
+        isinstance(condition, ast.Call)
+        and not condition.args
+        and not condition.keywords
+    ):
+        condition = condition.func
+    match condition:
+        case ast.Name(id=name) | ast.Attribute(attr=name):
+            if name not in names:
+                return False
+        case ast.Constant(value=True) if condition is node.test:
+            pass
         case _:
             return False
+    for statement in node.body:
+        if isinstance(statement, (ast.Break, ast.Return, ast.Raise)):
+            return False
+        if _continues_here(statement):
+            return True
+    return True
 
 
 class _SchedulerReferences(ast.NodeVisitor):
@@ -382,7 +390,7 @@ class TestBackgroundWorkBoundaries:
 
         assert not offenders, (
             "background work must be a job definition run by the JobEngine, not "
-            f"create_task/ensure_future/BackgroundTasks: {offenders}"
+            f"create_task/ensure_future/BackgroundTasks or to_thread worker loops: {offenders}"
         )
 
     def test_every_listed_owner_still_needs_its_exception(self) -> None:
@@ -575,6 +583,34 @@ class TestBackgroundWorkBoundaries:
                 "    while not stop.is_set(): await asyncio.to_thread(work)",
                 True,
                 id="worker-stop-event",
+            ),
+            pytest.param(
+                "import asyncio\n"
+                "async def worker():\n"
+                "    while running(): await asyncio.to_thread(drain)",
+                True,
+                id="worker-running-predicate",
+            ),
+            pytest.param(
+                "from asyncio import to_thread as offload\n"
+                "async def worker(service):\n"
+                "    while not service.is_stopping(): await offload(drain)",
+                True,
+                id="worker-stopping-predicate",
+            ),
+            pytest.param(
+                "import asyncio\n"
+                "async def route(reader):\n"
+                "    while reader.has_more(): await asyncio.to_thread(reader.advance)",
+                False,
+                id="request-reader-predicate",
+            ),
+            pytest.param(
+                "import asyncio\n"
+                "async def route():\n"
+                "    while running(): return await asyncio.to_thread(read)",
+                False,
+                id="request-predicate-with-return",
             ),
             pytest.param(
                 "import asyncio\n"

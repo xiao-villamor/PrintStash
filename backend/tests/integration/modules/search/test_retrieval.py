@@ -612,6 +612,55 @@ class TestSearch:
 
 
 class TestStructuredRetrieval:
+    def test_scopes_both_rankers_before_the_candidate_budget(
+        self,
+        db_session,
+        generation_setup,
+        healthy_embeddings,
+        advance_generation,
+        make_collection,
+        make_model,
+    ):
+        from dataclasses import replace
+
+        from app.db.models import SearchPassage
+        from app.modules.search import structured
+        from app.modules.search.access import visible_passage_ids
+        from app.modules.search.lexical_query import ordered_passages
+        from app.schemas.models import ModelFilters
+
+        actor, endpoint = generation_setup
+        make_model("Bracket")
+        collection = make_collection("Parts")
+        target = make_model("Wall bracket", collection=collection)
+        generation = generations.prepare(
+            db_session,
+            actor,
+            GenerationProposal(endpoint_id=endpoint.id, index_backend="numpy"),
+        )
+        advance_generation(generation.id)
+        filters = ModelFilters(collection=collection.path)
+        allowed = structured.passages(
+            visible_passage_ids(db_session, actor), db_session, actor, filters
+        )
+        lexical = db_session.exec(
+            ordered_passages(db_session, "bracket", allowed, limit=1)
+        ).one()
+        leg = semantic.registry(db_session, configuration.settings(db_session))[0]
+        dense = semantic.retrieve(
+            db_session,
+            actor.id,
+            actor.auth_version,
+            "bracket",
+            replace(leg, scan_limit=1),
+            types=(SubjectType.MODEL, SubjectType.DOCUMENT),
+            filters=filters,
+        )
+
+        assert db_session.get(SearchPassage, lexical.passage_id).subject_id == target.id
+        assert dense.passages == (lexical.passage_id,)
+        assert not dense.truncated
+
     def test_filters_semantic_candidates_before_scoring(
         self, db_session, hybrid_library, healthy_embeddings
     ):

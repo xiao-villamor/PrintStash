@@ -9,6 +9,7 @@ import asyncio
 import errno
 import hashlib
 import os
+from datetime import UTC, datetime
 from pathlib import Path
 
 import httpx
@@ -138,6 +139,29 @@ class _NativeUploadBackend:
 
 
 class TestArtifactUploads:
+    def test_returns_upload_instants(self, client, auth_headers, db_session, tmp_path):
+        use_local_storage(tmp_path)
+        payload = content.binary_stl()
+        created = client.post(
+            "/api/v1/artifact-uploads", json=_request(payload), headers=auth_headers
+        )
+        assert created.status_code == 201
+        receipt = created.json()
+        upload_id = receipt["id"]
+        path = f"/api/v1/artifact-uploads/{upload_id}"
+        plan = client.get(f"{path}/plan", headers=auth_headers).json()
+        part = _put_chunk(client, auth_headers, upload_id, payload).json()["session"]
+        stored = db_session.get(ArtifactUploadSession, upload_id)
+
+        assert stored is not None
+        assert plan["expires_at"] == receipt["expires_at"] == part["expires_at"]
+        assert part["created_at"] == receipt["created_at"]
+        assert datetime.fromisoformat(receipt["updated_at"]).tzinfo == UTC
+        for field in ("created_at", "updated_at", "expires_at"):
+            assert datetime.fromisoformat(part[field]) == getattr(
+                stored, field
+            ).replace(tzinfo=UTC)
+
     @pytest.mark.parametrize(
         ("collection", "enabled", "status", "detail", "reads"),
         [

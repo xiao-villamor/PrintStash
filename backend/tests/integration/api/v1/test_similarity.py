@@ -278,8 +278,8 @@ class TestPersistedResults:
         assert result == summary
         assert result["model_a_id"] == current_pair.model_a_id
         assert result["model_b_id"] == current_pair.model_b_id
-        assert result["created_at"] == current_pair.created_at.isoformat()
-        assert result["updated_at"] == current_pair.updated_at.isoformat()
+        assert result["created_at"] == current_pair.created_at.isoformat() + "Z"
+        assert result["updated_at"] == current_pair.updated_at.isoformat() + "Z"
         assert result["run_id"] is result["reviewer_id"] is None
         assert result["summary"] == item["evidence"] == proof
         assert result["primary_lineage_key"] == item["lineage_key"]
@@ -287,7 +287,7 @@ class TestPersistedResults:
         assert result["exact_equivalence"] is True
         assert "confirm_evidence" in result["allowed_actions"]
         assert item["candidate_id"] == current_pair.id
-        assert item["created_at"] == observation.created_at.isoformat()
+        assert item["created_at"] == observation.created_at.isoformat() + "Z"
         assert item["contained_side"] is None
         assert "evidence_json" not in item
 
@@ -587,12 +587,12 @@ class TestModelSimilar:
             "phase": "fingerprint",
             "checkpoint": {},
             "counters": {},
-            "cutoff": run.cutoff.isoformat(),
+            "cutoff": run.cutoff.isoformat() + "Z",
             "cancel_requested": False,
             "failure_code": None,
             "trigger": "manual",
             "peak_rss_bytes": None,
-            "created_at": run.created_at.isoformat(),
+            "created_at": run.created_at.isoformat() + "Z",
             "started_at": None,
             "finished_at": None,
         }
@@ -627,7 +627,7 @@ class TestModelSimilar:
         assert run["id"] == active.id
         assert run["state"] == "running"
         assert run["phase"] == "candidates"
-        assert run["started_at"] == active.started_at.isoformat()
+        assert run["started_at"] == active.started_at.isoformat() + "Z"
         assert run["counters"] == counters
         assert run["checkpoint"] == checkpoint
         assert "secret" not in response.text
@@ -965,12 +965,12 @@ class TestStartRun:
             "phase": "fingerprint",
             "checkpoint": {},
             "counters": {},
-            "cutoff": run.cutoff.isoformat(),
+            "cutoff": run.cutoff.isoformat() + "Z",
             "cancel_requested": False,
             "failure_code": None,
             "trigger": "manual",
             "peak_rss_bytes": None,
-            "created_at": run.created_at.isoformat(),
+            "created_at": run.created_at.isoformat() + "Z",
             "started_at": None,
             "finished_at": None,
         }
@@ -1124,14 +1124,14 @@ class TestReadRun:
             "phase": "candidates",
             "checkpoint": progress,
             "counters": counters,
-            "cutoff": run.cutoff.isoformat(),
+            "cutoff": run.cutoff.isoformat() + "Z",
             "cancel_requested": False,
             "failure_code": "analysis_failed",
             "trigger": "schedule",
             "peak_rss_bytes": 2**40,
-            "created_at": run.created_at.isoformat(),
-            "started_at": run.started_at.isoformat(),
-            "finished_at": run.finished_at.isoformat(),
+            "created_at": run.created_at.isoformat() + "Z",
+            "started_at": run.started_at.isoformat() + "Z",
+            "finished_at": run.finished_at.isoformat() + "Z",
         }
         assert listed.json()["items"] == [detail.json()]
 

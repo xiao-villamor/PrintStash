@@ -758,10 +758,79 @@ class TestArchitecture:
         assert consumers
         assert all(name.startswith("app.modules.inference.") for name in consumers)
 
+    @pytest.mark.parametrize("package", ["api", "bootstrap"])
+    def test_allows_transport_in_infrastructure(self, tmp_path, package):
+        write_modules(
+            tmp_path,
+            (
+                f"app/{package}/adapter.py",
+                "from starlette import requests\nfrom app import api, bootstrap",
+            ),
+        )
+
+        result = inspect(tmp_path)
+
+        assert result["transport_dependencies"] == []
+
+    def test_allows_non_transport_modules(self, tmp_path):
+        write_modules(
+            tmp_path,
+            (
+                "app/modules/library/commands.py",
+                "import app.apiary, app.bootstrap_tools, fastapi_utils\n"
+                "from app import apiary, bootstrap_tools\n"
+                "from starlette import datastructures, requests_extra",
+            ),
+        )
+
+        result = inspect(tmp_path)
+
+        assert result["transport_dependencies"] == []
+
+    @pytest.mark.parametrize(
+        ("source", "target"),
+        [
+            ("from starlette import requests", "starlette.requests"),
+            ("from starlette import responses as reply", "starlette.responses"),
+            (
+                "def run():\n    from starlette import exceptions",
+                "starlette.exceptions",
+            ),
+            (
+                "from typing import TYPE_CHECKING\n"
+                "if TYPE_CHECKING:\n    from starlette import websockets",
+                "starlette.websockets",
+            ),
+            ("from app import api as routes", "app.api"),
+            ("from app import bootstrap", "app.bootstrap"),
+        ],
+        ids=["requests", "alias", "deferred", "type-only", "api", "bootstrap"],
+    )
+    def test_rejects_transport_from_imports(self, tmp_path, source, target):
+        write_modules(tmp_path, ("app/runtime/worker.py", source))
+
+        result = inspect(tmp_path)
+
+        assert result["transport_dependencies"] == [f"app.runtime.worker -> {target}"]
+
     @pytest.mark.parametrize(
         "dependency",
-        ["fastapi", "fastapi.responses", "starlette.exceptions", "app.api.errors"],
-        ids=["framework", "response", "http-error", "inbound-adapter"],
+        [
+            "fastapi",
+            "fastapi.responses",
+            "starlette.exceptions",
+            "starlette.requests",
+            "app.api.errors",
+            "app.bootstrap",
+        ],
+        ids=[
+            "framework",
+            "response",
+            "http-error",
+            "request",
+            "inbound-adapter",
+            "bootstrap",
+        ],
     )
     def test_rejects_transport_imports_in_product_operations(
         self, tmp_path, dependency

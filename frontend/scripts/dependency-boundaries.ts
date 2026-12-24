@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join, posix } from "node:path";
 import { defineRule, type ESTree } from "@oxlint/plugins";
-import { parseSync, Visitor, type Expression } from "oxc-parser";
+import { parseSync, Visitor, type Argument, type Expression } from "oxc-parser";
 
 /** Paths are frontend-relative, including resolved workspace exports. */
 export interface WorkspacePackage {
@@ -535,6 +535,44 @@ function cycles(files: readonly string[], edges: readonly DependencyEdge[]): Dep
   return result;
 }
 
+function literalString(expression: Expression) {
+  if (
+    expression.type === "Literal" &&
+    (expression.raw?.startsWith('"') || expression.raw?.startsWith("'"))
+  )
+    return String(expression.value);
+  if (expression.type === "TemplateLiteral" && expression.expressions.length === 0)
+    return expression.quasis[0].value.cooked;
+  return null;
+}
+
+function importMetaMember(expression: Argument | undefined, name: "url" | "glob"): boolean {
+  return (
+    expression?.type === "MemberExpression" &&
+    !expression.computed &&
+    expression.property.type === "Identifier" &&
+    expression.property.name === name &&
+    expression.object.type === "MetaProperty" &&
+    expression.object.meta.name === "import" &&
+    expression.object.property.name === "meta"
+  );
+}
+
+function resourceGlob(argument: Argument | undefined): boolean {
+  const patterns = argument?.type === "ArrayExpression" ? argument.elements : [argument];
+  return (
+    patterns.length > 0 &&
+    patterns.every((pattern) => {
+      if (!pattern || pattern.type === "SpreadElement") return false;
+      const value = literalString(pattern);
+      return (
+        value != null &&
+        /^[\w./@*!-]+\.(?:json|css|svg|png|jpe?g|gif|webp|avif|woff2?|txt|md)$/i.test(value)
+      );
+    })
+  );
+}
+
 /** Fail closed on imports that cannot participate in the boundary proof. */
 export function inspectDependencies(
   project: DependencyProject,
@@ -562,13 +600,7 @@ export function inspectDependencies(
       symbols: string[],
     ) => {
       const line = lineAt(start);
-      const specifier =
-        expression.type === "Literal" &&
-        (expression.raw?.startsWith('"') || expression.raw?.startsWith("'"))
-          ? String(expression.value)
-          : expression.type === "TemplateLiteral" && expression.expressions.length === 0
-            ? expression.quasis[0].value.cooked
-            : null;
+      const specifier = literalString(expression);
       if (specifier === null || specifier === undefined) {
         diagnostics.push({
           code: "computed",
@@ -641,8 +673,15 @@ export function inspectDependencies(
           ]);
       },
       CallExpression(node) {
-        if (node.callee.type !== "Identifier" || node.callee.name !== "require") return;
         const argument = node.arguments[0];
+        if (importMetaMember(node.callee, "glob") && !resourceGlob(argument))
+          diagnostics.push({
+            code: "computed",
+            from,
+            line: lineAt(node.start),
+            message: "Cannot verify import.meta.glob dependencies. Import modules explicitly.",
+          });
+        if (node.callee.type !== "Identifier" || node.callee.name !== "require") return;
         if (argument && argument.type !== "SpreadElement")
           add(argument, node.start, "static", false, ["*"]);
       },
@@ -660,15 +699,7 @@ export function inspectDependencies(
         ) {
           const module = url.arguments[0],
             base = url.arguments[1];
-          const moduleRelative =
-            base?.type === "MemberExpression" &&
-            !base.computed &&
-            base.property.type === "Identifier" &&
-            base.property.name === "url" &&
-            base.object.type === "MetaProperty" &&
-            base.object.meta.name === "import" &&
-            base.object.property.name === "meta";
-          if (module && module.type !== "SpreadElement" && moduleRelative) {
+          if (module && module.type !== "SpreadElement" && importMetaMember(base, "url")) {
             add(module, node.start, "worker", false, ["*"]);
             return;
           }
