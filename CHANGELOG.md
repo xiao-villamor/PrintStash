@@ -67,6 +67,8 @@
 
 ### Fixed
 
+- **Backups** no longer offers your own backups as unknown files when the data folder is a relative path or a symbolic link.
+- **Run history**, notification deliveries and similar-model runs show your local time. They showed the server's UTC time as if it were yours.
 - Browser extension: double-clicking **Import** no longer cancels the import. **Cancel import** takes that button's place, and the second click used to land on it.
 - Browser extension: the highlight around **Import** and the other buttons is no longer cut off at the edge of the panel.
 - Browser extension: the review shows the whole **Collection** field above **Import** instead of cutting it in half. The rest of a longer form fades out at the edge.
