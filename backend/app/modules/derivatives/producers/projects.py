@@ -18,8 +18,10 @@ from .runs import Outcome, announced, begin, fail
 
 
 def _derive_plates(file_id: int, *, execution: JobExecution | None = None) -> Outcome:
-    """The plates a slicer project 3MF lays out, or ``skipped`` without any.
+    """The plates a slicer project 3MF declares, or ``skipped`` without any.
 
+    Plates that cannot be tied to the build are still ``ready``: they keep their
+    names and previews, have no region and record why.
     Rows from an earlier recipe or bytes never outlive the current outcome.
     """
     from app.modules.media import three_mf_plates
@@ -61,12 +63,20 @@ def _derive_plates(file_id: int, *, execution: JobExecution | None = None) -> Ou
                 session,
                 attempt,
                 now=utcnow(),
-                output={"plates": len(layout.plates)},
+                output={
+                    "plates": len(layout.plates),
+                    "placement_issue": layout.issue
+                    if isinstance(layout, three_mf_plates.UnplacedPlates)
+                    else None,
+                },
                 duration_ms=int((time.monotonic() - started) * 1000),
             )
             states = {DerivativeKind.PLATES: DerivativeState.READY}
         session.exec(delete(FilePlate).where(col(FilePlate.file_id) == file_id))
         for plate in layout.plates if layout is not None else ():
+            region = (
+                asdict(plate.region) if isinstance(plate, three_mf_plates.Plate) else {}
+            )
             session.add(
                 FilePlate(
                     file_id=file_id,
@@ -74,10 +84,7 @@ def _derive_plates(file_id: int, *, execution: JobExecution | None = None) -> Ou
                     name=plate.name,
                     object_count=plate.object_count,
                     image_member=plate.image_member,
-                    min_x=plate.region.min_x,
-                    min_y=plate.region.min_y,
-                    max_x=plate.region.max_x,
-                    max_y=plate.region.max_y,
+                    **region,
                 )
             )
         session.commit()

@@ -221,6 +221,9 @@ for published builds.
   Bambu LAN sends the archive and selected plate. Other providers receive the extracted toolpath. Supported Bambu configurations offer [explicit AMS feed assignments](provider-support.md#assign-feeds-to-a-sliced-plate). Existing sliced Revisions show unknown per-plate filament requirements until metadata regeneration finishes.
   Multi-plate revision-wide estimates and material requirements are left unknown
   because the plates can use different settings; single-plate metadata is parsed.
+- Unsliced Bambu Studio, OrcaSlicer and Creality Print projects show one plate at a
+  time in 3D only when the build confirms which objects are on each plate.
+  Otherwise Model detail shows the slicer's saved previews as not verified.
 
 - Libraries of up to 25,000 collections and 100,000 Models are supported.
   The Deep CI scale suite times the library reads at that size on a generated

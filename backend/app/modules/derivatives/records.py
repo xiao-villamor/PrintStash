@@ -755,6 +755,9 @@ def read(
         for g in groups_for(file)
         for kind in g.kinds
     }
+    final_failures = {
+        kind: g.final_failures for g in groups_for(file) for kind in g.kinds
+    }
     reads: list[DerivativeRead] = []
     for kind, recipe in sorted(recipes_for(file).items()):
         row = current.get(kind)
@@ -796,7 +799,8 @@ def read(
                 failure_reason=row.failure_reason,
                 updated_at=row.updated_at,
                 retryable=enabled[kind]
-                and row.state in {DerivativeState.FAILED, DerivativeState.CANCELLED},
+                and row.state in {DerivativeState.FAILED, DerivativeState.CANCELLED}
+                and row.failure_reason not in final_failures[kind],
             )
         )
     return reads

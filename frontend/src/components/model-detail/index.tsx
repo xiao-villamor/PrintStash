@@ -122,7 +122,7 @@ import { DetailTabLoading } from "./tab-loading";
 import { useDerivativeRefresh } from "./use-derivative-refresh";
 import { ViewerDimensions, ViewerToolbar } from "./viewer-toolbar";
 import { ModelCoverEditor } from "./cover-editor";
-import { PlatePicker } from "./plate-picker";
+import { PlatePicker, UnplacedPlates } from "./plate-picker";
 import { useFileReading } from "@/lib/queries/file-reading";
 import { useFilePlates, useGcodePlates } from "@/lib/queries/file-plates";
 import { matchSlicedPlate } from "./plate-mapping";
@@ -899,7 +899,8 @@ function ModelDetailPresentation({
     .join(" · ");
   const filePlates = useFilePlates(model.id, meshFile?.file_type === "3mf" ? meshFile.id : null);
   // A single plate is the whole build; only a multi-plate project offers a choice.
-  const plates = filePlates !== null && filePlates.plates.length > 1 ? filePlates.plates : [];
+  const projectPlates = filePlates !== null && filePlates.plates.length > 1 ? filePlates : null;
+  const plates = projectPlates?.placement_issue === null ? projectPlates.plates : [];
   // Keep the same row in place until the sliced picker is ready to take over.
   const pickerShown = plates.length > 1 && (viewerMode === "model" || !slicedPlatePickerReady);
   // The viewer's corner controls sit above the plate strip when it is shown.
@@ -1645,6 +1646,14 @@ function ModelDetailPresentation({
                   }}
                 />
               )}
+              {projectPlates &&
+                projectPlates.placement_issue !== null &&
+                viewerMode === "model" && (
+                  <UnplacedPlates
+                    plates={projectPlates.plates}
+                    issue={projectPlates.placement_issue}
+                  />
+                )}
             </div>
           </div>
 
@@ -1978,8 +1987,8 @@ function ModelDetailPresentation({
                         ) : null
                       }
                       sourcePlateCount={
-                        meshFile && plates.length > 1
-                          ? { fileId: meshFile.id, count: plates.length }
+                        meshFile && projectPlates
+                          ? { fileId: meshFile.id, count: projectPlates.plates.length }
                           : null
                       }
                       sourceFiles={sourceFiles}
