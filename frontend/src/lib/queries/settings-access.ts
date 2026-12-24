@@ -1,189 +1,205 @@
-/** Direct grants have one resource owner; choices and unsaved roles remain local. */
 import {
+  infiniteQueryOptions,
   queryOptions,
   useMutation,
-  useQueries,
   useQueryClient,
-  type QueryFilters,
+  type InfiniteData,
+  type QueryKey,
 } from "@tanstack/react-query";
 import {
-  listCollectionPermissions,
-  updateCollectionPermission,
+  grantUserCollections,
+  listUserCollections,
+  listUserPrinters,
+  readUserAccess,
+} from "@/lib/api/auth";
+import { setCameraGrant } from "@/lib/api/printer-cameras";
+import { deletePrinterPermission, updatePrinterPermission } from "@/lib/api/printers";
+import {
   deleteCollectionPermission,
   grantAllCollectionPermissions,
+  updateCollectionPermission,
 } from "@/lib/api/taxonomy";
-import {
-  listPrinterPermissions,
-  updatePrinterPermission,
-  deletePrinterPermission,
-} from "@/lib/api/printers";
-import { requireSessionVersion, getSessionVersion } from "@/lib/session-transport";
 import { parseApiError } from "@/lib/errors";
+import { getSessionVersion, requireSessionVersion } from "@/lib/session-transport";
 import type {
+  CameraRole,
+  CollectionGrantPage,
   CollectionRole,
-  CollectionPermissionRead,
   PrinterRole,
-  PrinterPermissionRead,
-  PrinterRead,
+  UserPrinterAccess,
 } from "@/types";
 
-const collectionAccessPrefix = (actorId: number | null) =>
-  ["collection-permissions", actorId] as const;
-
 export const accessKeys = {
-  collection: (actorId: number | null, id: number | null) =>
-    [...collectionAccessPrefix(actorId), id] as const,
-  printer: (actorId: number | null, id: number) => ["printer-permissions", actorId, id] as const,
+  counts: (actorId: number | null) => ["user-access", actorId, "counts"] as const,
+  collections: (actorId: number | null, userId: number) =>
+    ["user-access", actorId, "collections", userId] as const,
+  printers: (actorId: number | null, userId: number) =>
+    ["user-access", actorId, "printers", userId] as const,
 };
-export function collectionAccessOptions(actorId: number | null, id: number | null) {
+
+const PRIVATE_READ = { staleTime: 0, gcTime: 0, retry: false } as const;
+
+export function userAccessOptions(actorId: number | null) {
   return queryOptions({
-    queryKey: accessKeys.collection(actorId, id),
-    queryFn: ({ signal }) => {
-      if (actorId === null || id === null)
-        throw new Error("Collection access requires an authorized selection");
-      return listCollectionPermissions(id, { signal });
-    },
-    enabled: actorId !== null && id !== null,
-    staleTime: 0,
-    gcTime: 0,
-    retry: false,
+    queryKey: accessKeys.counts(actorId),
+    queryFn: ({ signal }) => readUserAccess({ signal }),
+    enabled: actorId !== null,
+    ...PRIVATE_READ,
   });
 }
-export function printerAccessOptions(actorId: number | null, id: number, enabled = true) {
-  return queryOptions({
-    queryKey: accessKeys.printer(actorId, id),
-    queryFn: ({ signal }) => {
-      if (actorId === null) throw new Error("Printer access requires an authorized reader");
-      return listPrinterPermissions(id, { signal });
-    },
-    enabled: actorId !== null && enabled,
-    staleTime: 0,
-    gcTime: 0,
-    retry: false,
+
+export function userCollectionsOptions(actorId: number | null, userId: number) {
+  return infiniteQueryOptions({
+    queryKey: accessKeys.collections(actorId, userId),
+    queryFn: ({ pageParam, signal }) => listUserCollections(userId, pageParam, { signal }),
+    // SAFETY: the first page has no cursor; later pages carry the server's string.
+    initialPageParam: null as string | null,
+    getNextPageParam: (page: CollectionGrantPage) => page.next_cursor,
+    enabled: actorId !== null,
+    ...PRIVATE_READ,
   });
 }
+
+export function userPrintersOptions(actorId: number | null, userId: number) {
+  return queryOptions({
+    queryKey: accessKeys.printers(actorId, userId),
+    queryFn: ({ signal }) => listUserPrinters(userId, { signal }),
+    enabled: actorId !== null,
+    ...PRIVATE_READ,
+  });
+}
+
 export function accessDenied(error: Error): boolean {
   return [401, 403, 404].includes(parseApiError(error).status);
 }
-/** Individual printer failures cannot erase another printer's acknowledged grants. */
-export function usePrinterAccess(
-  actorId: number | null,
-  printers: PrinterRead[],
-  enabled: boolean,
-) {
-  const reads = useQueries({
-    queries: printers.map((printer) => printerAccessOptions(actorId, printer.id, enabled)),
-  });
-  return reads.map((query, index) => ({ printer: printers[index], query }));
-}
+
 interface AccessGesture {
   actorId: number;
   session: number;
-  targetUserId: number;
+  userId: number;
 }
-export type CollectionAccessCommand = AccessGesture &
-  (
-    | { kind: "grant"; collectionId: number; role: CollectionRole; includeDescendants?: boolean }
-    | { kind: "grant-all"; role: CollectionRole }
-    | { kind: "revoke"; collectionId: number }
-  );
-function collectionAccessFilter(command: CollectionAccessCommand): QueryFilters {
-  return command.kind === "grant-all"
-    ? { queryKey: collectionAccessPrefix(command.actorId) }
-    : { queryKey: accessKeys.collection(command.actorId, command.collectionId), exact: true };
+
+export type AccessChange =
+  | {
+      kind: "add-collections";
+      collectionIds: number[];
+      role: CollectionRole;
+      includeDescendants: boolean;
+    }
+  | { kind: "add-every-collection"; role: CollectionRole }
+  | {
+      kind: "collection";
+      collectionId: number;
+      role: CollectionRole;
+      includeDescendants: boolean;
+    }
+  | { kind: "remove-collection"; collectionId: number }
+  | { kind: "printer"; printerId: number; role: PrinterRole | null }
+  | { kind: "camera"; printerId: number; role: CameraRole | null };
+
+export type AccessCommand = AccessGesture & { change: AccessChange };
+
+async function write(userId: number, change: AccessChange): Promise<void> {
+  switch (change.kind) {
+    case "add-collections":
+      await grantUserCollections(userId, {
+        collection_ids: change.collectionIds,
+        role: change.role,
+        include_descendants: change.includeDescendants,
+      });
+      return;
+    case "add-every-collection":
+      await grantAllCollectionPermissions(userId, change.role);
+      return;
+    case "collection":
+      await updateCollectionPermission(change.collectionId, userId, {
+        role: change.role,
+        include_descendants: change.includeDescendants,
+      });
+      return;
+    case "remove-collection":
+      await deleteCollectionPermission(change.collectionId, userId);
+      return;
+    case "printer":
+      if (change.role === null) await deletePrinterPermission(change.printerId, userId);
+      else await updatePrinterPermission(change.printerId, userId, change.role);
+      return;
+    case "camera":
+      await setCameraGrant(change.printerId, userId, change.role);
+      return;
+  }
 }
-export function useCollectionAccessCommand() {
+
+function affectedList({ actorId, userId, change }: AccessCommand): QueryKey {
+  return change.kind === "printer" || change.kind === "camera"
+    ? accessKeys.printers(actorId, userId)
+    : accessKeys.collections(actorId, userId);
+}
+
+function changedCollections(
+  data: InfiniteData<CollectionGrantPage>,
+  change: Extract<AccessChange, { kind: "collection" | "remove-collection" }>,
+): InfiniteData<CollectionGrantPage> {
+  return {
+    ...data,
+    pages: data.pages.map((page) => ({
+      ...page,
+      items: page.items.flatMap((item) =>
+        item.collection_id !== change.collectionId
+          ? [item]
+          : change.kind === "remove-collection"
+            ? []
+            : [{ ...item, role: change.role, include_descendants: change.includeDescendants }],
+      ),
+    })),
+  };
+}
+
+/**
+ * One change, written as soon as it is chosen.
+ *
+ * Several rows can be changing at once, so an acknowledged change edits only its
+ * own row of the cached list. The list is read again afterwards for what the
+ * server counts, such as the Models a grant opens.
+ */
+export function useAccessCommand() {
   const client = useQueryClient();
   return useMutation({
     retry: false,
-    onMutate: async (command: CollectionAccessCommand) => {
+    onMutate: async (command: AccessCommand) => {
       requireSessionVersion(command.session);
-      await client.cancelQueries(collectionAccessFilter(command));
-      requireSessionVersion(command.session);
-    },
-    mutationFn: async (
-      command: CollectionAccessCommand,
-    ): Promise<CollectionPermissionRead | null> => {
-      requireSessionVersion(command.session);
-      if (command.kind === "grant-all") {
-        await grantAllCollectionPermissions(command.targetUserId, command.role);
-        return null;
-      }
-      if (command.kind === "grant")
-        return updateCollectionPermission(command.collectionId, command.targetUserId, {
-          role: command.role,
-          include_descendants: command.includeDescendants,
-        });
-      await deleteCollectionPermission(command.collectionId, command.targetUserId);
-      return null;
-    },
-    onSuccess: async (row, command) => {
-      requireSessionVersion(command.session);
-      if (command.kind === "grant-all") {
-        await client.invalidateQueries(collectionAccessFilter(command));
-        return;
-      }
-      const key = accessKeys.collection(command.actorId, command.collectionId);
-      await client.cancelQueries({ queryKey: key, exact: true });
-      requireSessionVersion(command.session);
-      client.setQueryData<CollectionPermissionRead[]>(key, (rows) => {
-        requireSessionVersion(command.session);
-        if (!rows) return rows;
-        const remaining = rows.filter((item) => item.user_id !== command.targetUserId);
-        return row
-          ? [...remaining, row].sort((a, b) => a.username.localeCompare(b.username))
-          : remaining;
-      });
-    },
-    onError: (_error, command) => {
-      if (command.session === getSessionVersion())
-        void client.invalidateQueries(collectionAccessFilter(command));
-    },
-  });
-}
-export type PrinterAccessCommand = AccessGesture & { printerId: number } & (
-    | { kind: "grant"; role: PrinterRole }
-    | { kind: "revoke" }
-  );
-export function usePrinterAccessCommand() {
-  const client = useQueryClient();
-  return useMutation({
-    retry: false,
-    onMutate: async (command: PrinterAccessCommand) => {
-      requireSessionVersion(command.session);
-      await client.cancelQueries({
-        queryKey: accessKeys.printer(command.actorId, command.printerId),
-        exact: true,
-      });
+      await client.cancelQueries({ queryKey: affectedList(command) });
       requireSessionVersion(command.session);
     },
-    mutationFn: async (command: PrinterAccessCommand): Promise<PrinterPermissionRead | null> => {
-      requireSessionVersion(command.session);
-      if (command.kind === "grant")
-        return updatePrinterPermission(command.printerId, command.targetUserId, command.role);
-      await deletePrinterPermission(command.printerId, command.targetUserId);
-      return null;
+    mutationFn: async ({ session, userId, change }: AccessCommand) => {
+      requireSessionVersion(session);
+      await write(userId, change);
     },
-    onSuccess: async (row, command) => {
+    onSuccess: async (_result, command) => {
       requireSessionVersion(command.session);
-      const key = accessKeys.printer(command.actorId, command.printerId);
-      await client.cancelQueries({ queryKey: key, exact: true });
+      const { actorId, userId, change } = command;
+      await client.cancelQueries({ queryKey: affectedList(command) });
       requireSessionVersion(command.session);
-      client.setQueryData<PrinterPermissionRead[]>(key, (rows) => {
-        requireSessionVersion(command.session);
-        if (!rows) return rows;
-        const remaining = rows.filter((item) => item.user_id !== command.targetUserId);
-        return row
-          ? [...remaining, row].sort((a, b) => a.username.localeCompare(b.username))
-          : remaining;
-      });
+      if (change.kind === "collection" || change.kind === "remove-collection")
+        client.setQueryData<InfiniteData<CollectionGrantPage>>(
+          accessKeys.collections(actorId, userId),
+          (data) => data && changedCollections(data, change),
+        );
+      if (change.kind === "printer" || change.kind === "camera")
+        client.setQueryData<UserPrinterAccess[]>(accessKeys.printers(actorId, userId), (rows) =>
+          rows?.map((row) =>
+            row.printer_id !== change.printerId
+              ? row
+              : change.kind === "printer"
+                ? { ...row, role: change.role }
+                : { ...row, camera_role: change.role },
+          ),
+        );
     },
-    onError: (_error, command) => {
-      if (command.session === getSessionVersion())
-        void client.invalidateQueries({
-          queryKey: accessKeys.printer(command.actorId, command.printerId),
-          exact: true,
-        });
+    onSettled: (_result, _error, command) => {
+      if (command.session !== getSessionVersion()) return;
+      void client.invalidateQueries({ queryKey: affectedList(command) });
+      void client.invalidateQueries({ queryKey: accessKeys.counts(command.actorId) });
     },
   });
 }

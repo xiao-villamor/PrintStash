@@ -38,6 +38,7 @@ export const WRITES = {
     recordArtifactUploadPart: BUCKET,
     abortArtifactUpload: left("the files of the explorer are too small to cancel an upload"),
   },
+  auth: { grantUserCollections: by("grant") },
   captions: {
     patchCaption: left("the harness has no model that writes captions"),
   },

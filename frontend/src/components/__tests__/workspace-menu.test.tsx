@@ -55,12 +55,18 @@ describe("WorkspaceMenu", () => {
       "Settings",
       "LanguageEnglish",
       "Connect MCP",
+      "Getting started",
       "Docsprintstash.org",
       "Log out",
     ]);
   });
+  it("keeps the setup guide out of a member's menu", async () => {
+    renderMenu({ auth: memberSession() });
+    const menu = await openMenu();
+    expect(within(menu).queryByRole("menuitem", { name: "Getting started" })).toBeNull();
+  });
   describe("Connect MCP", () => {
-    const guide = "https://github.com/xiao-villamor/PrintStash/blob/main/docs/mcp.md";
+    const guide = "https://www.printstash.org/en/docs/guides/mcp-clients/";
 
     async function openMcpMenu() {
       const workspace = await openMenu();
@@ -141,7 +147,7 @@ describe("WorkspaceMenu", () => {
       const submenu = await openMcpMenu();
       const claude = within(submenu).getByRole("menuitem", { name: "Claude" });
       await waitFor(() => expect(claude).toHaveAccessibleDescription("Setup guide"));
-      expect(claude).toHaveAttribute("href", `${guide}#claude-web`);
+      expect(claude).toHaveAttribute("href", `${guide}#claude-on-the-web`);
     });
 
     it("waits for the MCP settings before offering the Claude link", async () => {

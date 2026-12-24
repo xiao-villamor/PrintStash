@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useAccountGuard } from "@/components/settings/use-account-guard";
 import { useAuth } from "@/lib/auth-context";
@@ -34,27 +34,59 @@ function useUserList(shown: boolean) {
   return { usersQuery, userCommand, users, usersBusy, blocked };
 }
 
+function useCreateUserForm() {
+  const [draft, setDraft] = useState(EMPTY_CREATE_USER);
+  const [passwordsShown, setPasswordsShown] = useState(false);
+  const [open, setOpen] = useState(false);
+  const validation = useFormValidation();
+  function close() {
+    setOpen(false);
+    setPasswordsShown(false);
+  }
+  useEffect(
+    () =>
+      onAuthChange(() => {
+        setDraft(EMPTY_CREATE_USER);
+        setPasswordsShown(false);
+        setOpen(false);
+      }),
+    [],
+  );
+  return {
+    draft,
+    setDraft,
+    passwordsShown,
+    setPasswordsShown,
+    validation,
+    open,
+    start: () => setOpen(true),
+    close,
+    finish(sent: typeof EMPTY_CREATE_USER) {
+      setDraft((current) => (current === sent ? EMPTY_CREATE_USER : current));
+      close();
+    },
+  };
+}
+
 /** The accounts of this Vault, with the changes to them that are still being written. */
-export function useUserAdministration(shown: boolean) {
+export function useUserAdministration(shown: boolean, onOpenUser: (id: number | null) => void) {
   const { user } = useAuth();
   const accountCurrent = useAccountGuard();
+  const shownNow = useRef(shown);
+  useEffect(() => {
+    shownNow.current = shown;
+  }, [shown]);
   const { usersQuery, userCommand, users, usersBusy, blocked } = useUserList(shown);
-  const [createUserDraft, setCreateUserDraft] = useState(EMPTY_CREATE_USER);
-  const [showNewUserPasswords, setShowNewUserPasswords] = useState(false);
-  const createUserValidation = useFormValidation();
+  const creation = useCreateUserForm();
   const [deleteUserTarget, setDeleteUserTarget] = useState<number | null>(null);
   const [deleteUserError, setDeleteUserError] = useState<string | null>(null);
-  const [createUserOpen, setCreateUserOpen] = useState(false);
   const [passwordTarget, setPasswordTarget] = useState<number | null>(null);
   const [passwordDrafts, setPasswordDrafts] = useState<Record<number, string>>({});
   useEffect(
     () =>
       onAuthChange(() => {
-        setCreateUserDraft(EMPTY_CREATE_USER);
-        setShowNewUserPasswords(false);
         setDeleteUserTarget(null);
         setDeleteUserError(null);
-        setCreateUserOpen(false);
         setPasswordDrafts({});
         setPasswordTarget(null);
       }),
@@ -63,23 +95,22 @@ export function useUserAdministration(shown: boolean) {
 
   async function createUser() {
     if (!user?.is_superuser || blocked) return;
-    const captured = createUserDraft;
+    const captured = creation.draft;
     const username = captured.username.trim();
     const password = captured.password;
     if (username.length < 3 || password.length < 8 || password !== captured.confirmation) return;
     const session = getSessionVersion();
     try {
-      await userCommand.mutateAsync({
+      const created = await userCommand.mutateAsync({
         kind: "create",
         userId: user.id,
         session,
         payload: { username, password, email: captured.email.trim() || null },
       });
       if (!accountCurrent(session)) return;
-      setCreateUserDraft((current) => (current === captured ? EMPTY_CREATE_USER : current));
-      setCreateUserOpen(false);
-      setShowNewUserPasswords(false);
-      toast.success(uiText("User created."));
+      creation.finish(captured);
+      toast.success(uiText("User created. Choose what they can open."));
+      if (created && shownNow.current) onOpenUser(created.id);
     } catch (error) {
       if (accountCurrent(session)) toast.error(error);
     }
@@ -132,34 +163,25 @@ export function useUserAdministration(shown: boolean) {
       await userCommand.mutateAsync({ kind: "remove", id, userId: user.id, session });
       if (!accountCurrent(session)) return;
       setDeleteUserTarget(null);
+      if (shownNow.current) onOpenUser(null);
       toast.success(uiText("User deleted."));
     } catch (error) {
       if (accountCurrent(session)) setDeleteUserError(userMessage(error));
     }
   }
 
-  function closeCreateUser() {
-    if (usersBusy === "create") return;
-    setCreateUserOpen(false);
-    setShowNewUserPasswords(false);
-  }
-
   return {
     query: usersQuery,
     users,
-    members: users.filter((row) => !row.is_superuser),
     busy: usersBusy,
+    blocked,
     patchUser,
     deactivateUser,
     creation: {
-      draft: createUserDraft,
-      setDraft: setCreateUserDraft,
-      passwordsShown: showNewUserPasswords,
-      setPasswordsShown: setShowNewUserPasswords,
-      validation: createUserValidation,
-      open: createUserOpen,
-      start: () => setCreateUserOpen(true),
-      close: closeCreateUser,
+      ...creation,
+      close: () => {
+        if (usersBusy !== "create") creation.close();
+      },
       submit: createUser,
     },
     deletion: {

@@ -76,8 +76,9 @@ collections cannot be grouped, because each of their pages is a different design
 ## Browser extension and supported sources
 
 The Chrome/Edge/Firefox importer lives in `browser-extension/`. Build and load it,
-then create a one-time pairing code in **Settings → Imports** and enter it with
-the Vault URL and a device name. It verifies the PrintStash service and
+then open **Settings → Browser extension**. Select **Connect this browser** and
+open the extension in the same tab, or create a one-time pairing code for another
+browser and enter it there with the Vault URL and a device name. It verifies the PrintStash service and
 authenticated user before exchanging the code for a browser-only credential,
 rechecks the connection when opened, and removes that credential and the Vault
 host permission on disconnect. Existing username/API-key setups remain a legacy
@@ -187,17 +188,17 @@ or safe to print. Use the slicer to inspect the complete project before printing
 
 ## Provider connections and browser pairing
 
-Provider connections are per user. In Settings, connect MyMiniFactory through
-its OAuth authorization flow, or enter Cults credentials for metadata lookups.
-Disconnecting removes that connection. OAuth states are short-lived and
-single-use; the provider application credentials are deployment configuration,
-not user records.
+The browser extension uses the session you already have in each site, so
+Settings no longer offers MyMiniFactory and Cults connections. Connections saved
+by an earlier version keep working. Remove one through the
+`/api/v1/provider-connections` API.
 
-To pair a browser, create a pairing code in Settings and claim it in the
-extension with a device name. Pairing codes expire after five minutes, are
-single-use, and lock after five failed exchange attempts. A user can have up to
-10 active paired browsers. Settings lists devices so they can be renamed or
-revoked; revocation stops that browser from using its pairing credential.
+To pair a browser, create a pairing code in **Settings → Browser extension** and
+claim it in the extension with a device name. Pairing codes expire after five
+minutes, are single-use, and lock after five failed exchange attempts. A user can
+have up to 10 active paired browsers. **Connected browsers** lists them so they
+can be renamed or disconnected. A disconnected browser can no longer use its
+pairing credential.
 
 ## Model Source and portable provenance
 

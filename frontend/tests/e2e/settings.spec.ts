@@ -106,8 +106,10 @@ test.describe("settings route", () => {
     await expect(toggle).toHaveAttribute("aria-expanded", "false");
 
     const index = page.getByRole("complementary", { name: "On this page" });
-    await index.getByRole("link", { name: "Data export" }).click();
-    await expect(page.getByRole("heading", { name: "Data export" })).toBeInViewport();
+    await index.getByRole("link", { name: "Move or export your library" }).click();
+    await expect(
+      page.getByRole("heading", { name: "Move or export your library" }),
+    ).toBeInViewport();
 
     const crumbs = page.getByRole("navigation", { name: "Breadcrumbs" });
     await expect(crumbs.locator("[aria-current=page]")).toHaveText("Overview");
@@ -131,37 +133,18 @@ test.describe("settings route", () => {
     await page.screenshot({ path: testInfo.outputPath("overview-scrollbar.png") });
   });
 
-  test("aligns the paired Overview groups", async ({ page }, testInfo) => {
+  test("aligns the Overview summary groups", async ({ page }, testInfo) => {
     await page.goto("/settings?section=overview");
     await collapseNavigationSidebar(page);
-    const overviewPairs = page.locator(".settings-overview-pair");
-    await expect(overviewPairs).toHaveCount(2);
-    const pairs = await overviewPairs.evaluateAll((groups) =>
-      groups.map((group) =>
-        Array.from(group.querySelectorAll(".settings-card")).map((card) => ({
-          box: card.querySelector(".settings-card-box")!.getBoundingClientRect().toJSON(),
-          titleY: card.querySelector("h3")!.getBoundingClientRect().y,
-          actionY: card.querySelector(".settings-card-foot button")?.getBoundingClientRect().y,
-        })),
-      ),
-    );
-    for (const [left, right] of pairs) {
-      expect(left.box.x).toBeLessThan(right.box.x);
-      expect(left.box.y).toBeCloseTo(right.box.y);
-      expect(left.titleY).toBeCloseTo(right.titleY);
-    }
-    const [migration, dataExport] = pairs[1];
-    expect(migration.box.height).toBeCloseTo(dataExport.box.height);
-    expect(migration.actionY).toBeCloseTo(dataExport.actionY!);
-
     const safety = page.getByRole("group", { name: "Data safety", exact: true });
-    const safetyRowHeights = await safety
-      .locator("dl > div")
-      .evaluateAll((rows) => rows.map((row) => row.getBoundingClientRect().height));
-    expect(safetyRowHeights).toHaveLength(3);
-    expect(Math.max(...safetyRowHeights)).toBeLessThan(80);
-
     const system = page.getByRole("group", { name: "System", exact: true });
+    await expect(safety.getByRole("button", { name: /^Last backup/ })).toBeVisible();
+    await expect(system.getByText("Library", { exact: true })).toBeVisible();
+    const boxOf = async (group: typeof safety) => (await group.boundingBox())!;
+    const [left, right] = [await boxOf(safety), await boxOf(system)];
+    expect(left.x + left.width).toBeLessThan(right.x);
+    expect(left.y).toBeCloseTo(right.y);
+
     const systemRows = await system.locator("dl > div").evaluateAll((rows) =>
       rows.map((row) => {
         const label = row.querySelector("dt")!.getBoundingClientRect();
@@ -169,12 +152,11 @@ test.describe("settings route", () => {
         return { labelX: label.x, labelY: label.y, valueY: value.y, gap: value.x - label.right };
       }),
     );
-    expect(systemRows).toHaveLength(6);
-    expect(systemRows[0].labelX).toBe(systemRows[1].labelX);
-    expect(systemRows[0].labelY).toBeLessThan(systemRows[1].labelY);
+    expect(systemRows).toHaveLength(4);
     for (const row of systemRows) {
-      expect(row.labelY).toBe(row.valueY);
-      expect(row.gap).toBeGreaterThanOrEqual(20);
+      expect(row.labelX).toBe(systemRows[0].labelX);
+      expect(row.labelY).toBeCloseTo(row.valueY, 0);
+      expect(row.gap).toBeGreaterThanOrEqual(16);
     }
 
     const metadata = page.getByRole("button", { name: "JSON", exact: true });
@@ -422,8 +404,8 @@ test.describe("settings route", () => {
     await expect(page.getByText("nexus3d-backups/legacy-2025.tar.gz")).toBeVisible();
     await expect(page.getByText(/SHA-256 a{16}/)).toBeVisible();
 
-    await page.getByRole("button", { name: "Adopt backup" }).click();
-    const dialog = page.getByRole("dialog", { name: "Adopt legacy cloud backup?" });
+    await page.getByRole("button", { name: "Add to your backups" }).click();
+    const dialog = page.getByRole("dialog", { name: "Add this cloud backup to your list?" });
     await expect(dialog).toContainText("nexus3d-backups/legacy-2025.tar.gz");
     await expect(dialog).toContainText("a".repeat(16));
 
@@ -437,11 +419,17 @@ test.describe("settings route", () => {
         url.searchParams.get("expected_archive_sha256") === "a".repeat(64)
       );
     });
-    await dialog.getByRole("button", { name: "Adopt backup" }).click();
+    await dialog.getByRole("button", { name: "Add to your backups" }).click();
     await request;
-    await expect(page.getByRole("button", { name: "Adopt backup" })).toHaveCount(0);
-    await expect(page.getByText("Provider: provider-legacy-…")).toBeVisible();
-    await expect(page.getByText("Exact key: nexus3d-backups/legacy-2025.tar.gz")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Add to your backups" })).toHaveCount(0);
+    await page
+      .getByRole("table", { name: "Your backups" })
+      .getByRole("button", { name: /^More actions for / })
+      .click();
+    await page.getByRole("menuitem", { name: "Details", exact: true }).click();
+    const details = page.getByRole("dialog");
+    await expect(details.getByText("nexus3d-backups/legacy-2025.tar.gz")).toBeVisible();
+    await expect(details.getByText(/^provider-legacy-/)).toBeVisible();
   });
 
   test("contains long backup metadata within the restore dialog", async ({ page }) => {
@@ -469,7 +457,7 @@ test.describe("settings route", () => {
     await page.getByRole("button", { name: "Restore", exact: true }).click();
 
     const dialog = page.getByRole("dialog", { name: "Restore backup?" });
-    const description = dialog.getByText(/^This replaces the current database/);
+    const description = dialog.getByText(/^PrintStash goes back to how it was on/);
     await expect(description).toBeVisible();
 
     const overflow = await dialog.evaluate((element) => element.scrollWidth - element.clientWidth);
@@ -523,30 +511,27 @@ test.describe("settings route", () => {
     await expect(page.getByText("backup verified", { exact: true })).toBeVisible();
   });
 
-  test("connects assistants from Access using the configured MCP URL", async ({
-    page,
-    context,
-  }) => {
+  test("connects assistants using the configured MCP URL", async ({ page, context }) => {
     const mcpUrl = "https://printstash.example.com/mcp";
     await context.grantPermissions(["clipboard-read", "clipboard-write"]);
     await page.route("**/api/v1/config/mcp", (route) => route.fulfill({ json: { url: mcpUrl } }));
-    await page.goto("/settings?section=access");
+    await page.goto("/settings?section=api");
     await collapseNavigationSidebar(page);
 
-    const mcp = page.getByRole("group", { name: "MCP connection" });
-    const addToClaude = mcp.getByRole("link", { name: "Add to Claude" });
+    const mcp = page.getByRole("group", { name: "AI assistants", exact: true });
+    const addToClaude = mcp.getByRole("link", { name: "Add to Claude: Claude", exact: true });
     await expect(addToClaude).toBeVisible();
     const claudeUrl = new URL((await addToClaude.getAttribute("href"))!);
     expect(claudeUrl.origin).toBe("https://claude.ai");
     expect(claudeUrl.searchParams.get("modal")).toBe("add-custom-connector");
     expect(claudeUrl.searchParams.get("connectorName")).toBe("PrintStash");
     expect(claudeUrl.searchParams.get("connectorUrl")).toBe(mcpUrl);
-    await expect(mcp).toContainText("Select Connect and approve access in PrintStash.");
-    await expect(mcp.getByRole("link", { name: "ChatGPT setup" })).toBeVisible();
-    await expect(mcp.getByRole("link", { name: "Setup guide" })).toHaveAttribute(
-      "href",
-      "https://github.com/xiao-villamor/PrintStash/blob/main/docs/mcp.md",
-    );
+    await expect(
+      mcp.getByRole("link", { name: "Setup guide: ChatGPT", exact: true }),
+    ).toBeVisible();
+    await expect(
+      mcp.getByRole("link", { name: "Setup guide: Claude Code and Codex", exact: true }),
+    ).toHaveAttribute("href", "https://www.printstash.org/en/docs/guides/mcp-clients/");
     await mcp.getByRole("button", { name: "Copy MCP URL" }).click();
     await expect(mcp.getByRole("status")).toHaveText("Copied");
     await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(mcpUrl);
@@ -568,40 +553,40 @@ test.describe("settings route", () => {
   test("a LAN MCP endpoint links to the workstation setup guide", async ({ page }) => {
     const url = "https://192.168.8.160:3472/mcp";
     await page.route("**/api/v1/config/mcp", (route) => route.fulfill({ json: { url } }));
-    await page.goto("/settings?section=access");
-    const mcp = page.getByRole("group", { name: "MCP connection" });
+    await page.goto("/settings?section=api");
+    const mcp = page.getByRole("group", { name: "AI assistants", exact: true });
     await expect(mcp).toContainText("Claude web requires a public HTTPS endpoint on port 443.");
-    await expect(mcp.getByRole("link", { name: "Add to Claude" })).toHaveCount(0);
-    await expect(mcp.getByRole("link", { name: "Setup guide" })).toBeVisible();
+    await expect(mcp.getByRole("link", { name: "Add to Claude: Claude", exact: true })).toHaveCount(
+      0,
+    );
+    await expect(
+      mcp.getByRole("link", { name: "Setup guide: Claude Code and Codex", exact: true }),
+    ).toBeVisible();
     await expect(mcp.locator("details, pre")).toHaveCount(0);
   });
 
   test("shows operator guidance when remote MCP is disabled", async ({ page }) => {
-    await page.goto("/settings?section=access");
-    const mcp = page.getByRole("group", { name: "MCP connection" });
-    await expect(mcp).toContainText("Remote MCP is disabled");
-    await expect(mcp.getByRole("link", { name: "Add to Claude" })).toHaveCount(0);
+    await page.goto("/settings?section=api");
+    const mcp = page.getByRole("group", { name: "AI assistants", exact: true });
+    await expect(mcp).toContainText("Set VAULT_MCP_PUBLIC_URL");
+    await expect(mcp.getByRole("link", { name: "Add to Claude: Claude", exact: true })).toHaveCount(
+      0,
+    );
   });
 
   test("settings prepares a one-time browser extension setup", async ({ page }) => {
-    await page.goto("/settings?section=access");
-
-    await expect(page.getByRole("button", { name: "Set up extension" })).toHaveCount(0);
+    await page.route("**/api/v1/browser-pairings", (route) =>
+      route.request().method() === "GET" ? route.fulfill({ json: [] }) : route.fallback(),
+    );
     await page.goto("/settings?section=imports");
-    await expect(page.getByRole("link", { name: "Install Chrome extension" })).toHaveAttribute(
+    await expect(page.getByRole("link", { name: "Add to Chrome" })).toHaveAttribute(
       "href",
       /^https:\/\/chromewebstore\.google\.com\//,
     );
-    await page.getByRole("button", { name: "Set up extension" }).click();
+    await page.getByRole("button", { name: "Connect this browser" }).click();
 
-    const extension = page.getByRole("group", { name: "Browser extension" });
-    await expect(extension.getByRole("status")).toContainText("Setup prepared");
-    await expect(page.getByRole("button", { name: "Set up extension" })).toHaveCount(0);
-    await expect(
-      page.getByText(
-        "Open the PrintStash extension on this tab to finish the verified connection.",
-      ),
-    ).toBeVisible();
+    await expect(page.getByText("Waiting for the extension")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Connect this browser" })).toHaveCount(0);
     const setup = await page.evaluate(() =>
       sessionStorage.getItem("printstash.browser-extension-setup:v1"),
     );
@@ -675,22 +660,23 @@ test.describe("settings route", () => {
   });
 
   test("settings creates a temporary browser pairing code", async ({ page }) => {
+    await page.route("**/api/v1/browser-pairings", (route) =>
+      route.request().method() === "GET" ? route.fulfill({ json: [] }) : route.fallback(),
+    );
     await page.goto("/settings?section=imports");
 
-    const pairing = page.getByRole("heading", { name: "Paired browsers" });
-    const providers = page.getByRole("heading", { name: "Provider connections" });
-    await expect(pairing).toBeVisible();
-    await expect(providers).toBeVisible();
-    expect((await pairing.boundingBox())!.y).toBeLessThan((await providers.boundingBox())!.y);
-    await expect(page.getByText("Staging capacity", { exact: true })).toHaveCount(0);
-    await page.getByRole("button", { name: "Create pairing code" }).click();
-    await expect(page.getByText("PAIR-1234")).toBeVisible();
-    await expect(page.getByText(/Expires at/)).toBeVisible();
+    await page.getByRole("button", { name: "Use a pairing code" }).click();
+
+    const dialog = page.getByRole("dialog", { name: "Connect another browser" });
+    await expect(dialog.getByText("PAIR-1234")).toBeVisible();
   });
 
   test("Imports offers the published Chrome extension", async ({ page }) => {
+    await page.route("**/api/v1/browser-pairings", (route) =>
+      route.request().method() === "GET" ? route.fulfill({ json: [] }) : route.fallback(),
+    );
     await page.goto("/settings?section=imports");
-    const install = page.getByRole("link", { name: "Install Chrome extension" });
+    const install = page.getByRole("link", { name: "Add to Chrome" });
     await expect(install).toBeVisible();
     await expect(install).toHaveAttribute(
       "href",

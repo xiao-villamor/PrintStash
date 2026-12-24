@@ -41,6 +41,17 @@ function useConnectionDrafts(shown: boolean) {
     : [];
   useEffect(() => onAuthChange(() => setBackupConnectionDrafts({})), []);
 
+  const changed = (backupConnectionRead.data ?? []).some((connection) => {
+    const changes = backupConnectionDrafts[connection.id]?.changes;
+    return (
+      changes !== undefined &&
+      ((changes.manual_backup_enabled ?? connection.manual_backup_enabled) !==
+        connection.manual_backup_enabled ||
+        (changes.automatic_backup_enabled ?? connection.automatic_backup_enabled) !==
+          connection.automatic_backup_enabled)
+    );
+  });
+
   function dropDraft(id: number, sent?: (typeof backupConnectionDrafts)[number]) {
     setBackupConnectionDrafts((current) => {
       if (sent && current[id] !== sent) return current;
@@ -53,6 +64,7 @@ function useConnectionDrafts(shown: boolean) {
     backupConnectionRead,
     backupConnections,
     backupConnectionDrafts,
+    changed,
     editDrafts: setBackupConnectionDrafts,
     dropDraft,
   };
@@ -75,6 +87,43 @@ function missingDestination(
   return null;
 }
 
+type SettledStep = (step: (stillCurrent: () => boolean) => Promise<void>) => void;
+
+function useSettledStep(): SettledStep {
+  const accountCurrent = useAccountGuard();
+  return (step) => {
+    const session = getSessionVersion();
+    void step(() => accountCurrent(session)).catch((error) => {
+      if (accountCurrent(session)) toast.error(error);
+    });
+  };
+}
+
+function connectionReview(
+  command: ReturnType<typeof useStorageConnectionCommand>,
+  dropDraft: (id: number) => void,
+  settle: SettledStep,
+) {
+  return {
+    state: command.review,
+    busy: command.isPending,
+    review: () =>
+      settle(async () => {
+        await command.reviewLatest();
+      }),
+    adopt: () =>
+      settle(async (stillCurrent) => {
+        const row = await command.adopt();
+        if (stillCurrent()) dropDraft(row.id);
+      }),
+    save: () =>
+      settle(async (stillCurrent) => {
+        const receipt = await command.saveRevised();
+        if (stillCurrent() && receipt.kind === "saved") dropDraft(receipt.connection.id);
+      }),
+  };
+}
+
 /**
  * Where manual and automatic backups go. The schedule lives in the vault
  * configuration and each remote destination in its storage connection, so one save
@@ -91,8 +140,15 @@ export function useBackupDestinations(
   const { t } = useI18n();
   const accountCurrent = useAccountGuard();
   const backupConnectionCommand = useStorageConnectionCommand();
-  const { backupConnectionRead, backupConnections, backupConnectionDrafts, editDrafts, dropDraft } =
-    useConnectionDrafts(shown);
+  const {
+    backupConnectionRead,
+    backupConnections,
+    backupConnectionDrafts,
+    changed,
+    editDrafts,
+    dropDraft,
+  } = useConnectionDrafts(shown);
+  const settle = useSettledStep();
   const [backupPolicyBusy, setBackupPolicyBusy] = useState(false);
 
   function setBackupConnectionSelection(
@@ -159,40 +215,40 @@ export function useBackupDestinations(
     }
   }
 
-  function settle(step: (stillCurrent: () => boolean) => Promise<void>) {
-    const session = getSessionVersion();
-    void step(() => accountCurrent(session)).catch((error) => {
-      if (accountCurrent(session)) toast.error(error);
-    });
+  function discard() {
+    backupPolicy.discard();
+    editDrafts({});
   }
 
+  const disabled =
+    !user?.is_superuser ||
+    backupPolicyBusy ||
+    backupConnectionCommand.blocked ||
+    sourcesLoading ||
+    unavailable ||
+    backupConnectionRead.isError ||
+    !backupConnectionRead.data;
   return {
     config,
     unavailable,
+    unsaved: {
+      schedule: backupPolicy.changed.schedule,
+      destinations: backupPolicy.changed.destinations || changed,
+    },
+    reviewing: backupPolicy.blocked || backupConnectionCommand.review.phase !== "idle",
+    saveDisabled:
+      disabled ||
+      backupPolicy.blocked ||
+      backupPolicy.retention.invalid ||
+      !backupPolicy.values?.automatic_backup_time_utc,
+    discard,
     policy: backupPolicy,
     failed: backupConnectionRead.isError,
     connections: backupConnections,
     select: setBackupConnectionSelection,
     save: saveBackupPolicy,
     saving: backupPolicyBusy,
-    connectionReview: {
-      state: backupConnectionCommand.review,
-      busy: backupConnectionCommand.isPending,
-      review: () =>
-        settle(async () => {
-          await backupConnectionCommand.reviewLatest();
-        }),
-      adopt: () =>
-        settle(async (stillCurrent) => {
-          const row = await backupConnectionCommand.adopt();
-          if (stillCurrent()) dropDraft(row.id);
-        }),
-      save: () =>
-        settle(async (stillCurrent) => {
-          const receipt = await backupConnectionCommand.saveRevised();
-          if (stillCurrent() && receipt.kind === "saved") dropDraft(receipt.connection.id);
-        }),
-    },
+    connectionReview: connectionReview(backupConnectionCommand, dropDraft, settle),
     reviewPolicy: () =>
       settle(async () => {
         await backupPolicy.reviewLatest();
@@ -208,14 +264,7 @@ export function useBackupDestinations(
       backupConnectionCommand.blocked ||
       unavailable ||
       sourcesLoading,
-    disabled:
-      !user?.is_superuser ||
-      backupPolicyBusy ||
-      backupConnectionCommand.blocked ||
-      sourcesLoading ||
-      unavailable ||
-      backupConnectionRead.isError ||
-      !backupConnectionRead.data,
+    disabled,
     refetch: backupConnectionRead.refetch,
   };
 }

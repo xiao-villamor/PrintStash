@@ -104,15 +104,15 @@ browse the full collection.
 
 ## Share your collections
 
-Open **Settings → Access → Collection access** and choose a user and a role.
-Select one collection to share a specific part of the library. Clear **Include
-sub-collections** to limit the grant to the selected collection. With the box
-checked, existing and future sub-collections inherit the role.
+Open **Settings → Users**, open a person and select **Add collections**. Choose one
+or more collections and what the person can do with them. Turn off **Include
+subcollections** to limit the grant to the chosen collections. With it on, existing
+and future subcollections inherit the role.
 
-To share the library in one step, check **Select all collections** and confirm the
-grant. This creates or updates the user's grant on each existing top-level
-collection. Any separate grants on sub-collections still apply, and new top-level
-collections need their own grant.
+To share the library in one step, check **All collections**. This creates or updates
+the person's grant on each existing top-level collection. Any separate grants on
+subcollections still apply, and new top-level collections need their own grant.
+Change or remove a grant from its menu on the same page.
 
 ## Forgotten password
 

@@ -405,10 +405,15 @@ export function SpoolmanConnectCard({
                   )}
                 </div>
                 <div className="settings-preference-row">
-                  <label className="text-sm font-medium" htmlFor={formId + "-api-key"}>
-                    {uiText("API key ")}
-                    <span className="settings-row-hint">{uiText("(optional)")}</span>
-                  </label>
+                  <div>
+                    <label className="text-sm font-medium" htmlFor={formId + "-api-key"}>
+                      {uiText("API key ")}
+                      <span className="settings-row-hint">{uiText("(optional)")}</span>
+                    </label>
+                    <p id={formId + "-api-key-help"} className="settings-row-hint">
+                      {uiText("Only if Spoolman sits behind an authenticating proxy")}
+                    </p>
+                  </div>
                   <input
                     id={formId + "-api-key"}
                     type="password"
@@ -419,7 +424,7 @@ export function SpoolmanConnectCard({
                       beginDraft();
                       setApiKey(e.target.value);
                     }}
-                    placeholder={uiText("Only if Spoolman sits behind an authenticating proxy")}
+                    aria-describedby={formId + "-api-key-help"}
                     className={INPUT_CLASS}
                   />
                 </div>

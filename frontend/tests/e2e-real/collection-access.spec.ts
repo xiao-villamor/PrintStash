@@ -1,14 +1,18 @@
-/** Collection grants load for the selected folder, even in a nested tree. */
+/** A person's collections are chosen on their page, and each choice is written at once. */
 import { authBundleFor, test, expect } from "./helpers";
-import { collapseNavigationSidebar } from "./util";
+import {
+  collapseNavigationSidebar,
+  collectionAccess,
+  openPersonAccess,
+  withdrawCollection,
+} from "./util";
 
 test.describe("collection access", () => {
-  test("grants access to a searched nested collection without loading every collection", async ({
-    page,
-  }) => {
+  test("administers a nested collection from the person's page", async ({ page }) => {
     const stamp = Date.now();
     const parentName = `access-parent-${stamp}`;
     const childName = `access-child-${stamp}`;
+    const path = `${parentName}/${childName}`;
     const username = `access-user-${stamp}`;
     let parentId: number | null = null;
     let childId: number | null = null;
@@ -32,66 +36,52 @@ test.describe("collection access", () => {
       userId = (await userResponse.json()).id;
 
       const wholeTreeRequests: string[] = [];
-      const permissionsReadIds: number[] = [];
       page.on("request", (request) => {
-        const pathname = new URL(request.url()).pathname;
-        if (pathname === "/api/v1/collections") wholeTreeRequests.push(request.url());
-        const match = pathname.match(/^\/api\/v1\/collections\/(\d+)\/permissions$/);
-        if (match && request.method() === "GET") permissionsReadIds.push(Number(match[1]));
+        if (new URL(request.url()).pathname === "/api/v1/collections")
+          wholeTreeRequests.push(request.url());
       });
-      await page.goto("/settings?section=access");
-      const card = page.getByRole("group", { name: "Collection access" });
-      await expect(card).toBeVisible();
-      await card
-        .getByRole("combobox")
-        .filter({ has: page.getByRole("option", { name: "Select user" }) })
-        .selectOption({ label: username });
-      await expect(card.getByText("Select a collection to review grants.")).toBeVisible();
-      expect(permissionsReadIds).toEqual([]);
+      const grants = async () =>
+        (await page.request.get(`/api/v1/collections/${childId}/permissions`)).json();
 
-      await card.getByRole("button", { name: "Select collection" }).click();
-      const picker = page.getByRole("dialog", { name: "Collection access", exact: true });
-      await picker.getByPlaceholder("Find destination").fill(childName);
-      await picker
-        .getByRole("option", { name: new RegExp(`^${parentName}/${childName} `) })
-        .click();
-      await expect(card.getByRole("button", { name: `${parentName}/${childName}` })).toBeVisible();
-      await expect.poll(() => permissionsReadIds).toEqual([childId]);
-      await card
-        .getByRole("combobox")
-        .filter({ has: page.getByRole("option", { name: "Admin", exact: true }) })
-        .selectOption({ label: "Edit" });
-      const scope = card.getByRole("checkbox", { name: "Include sub-collections" });
+      await openPersonAccess(page, username);
+      await collapseNavigationSidebar(page);
+      await expect(page.getByText(`${username} cannot open any collection yet.`)).toBeVisible();
+
+      await page.getByRole("button", { name: "Add collections", exact: true }).click();
+      const dialog = page.getByRole("dialog", {
+        name: `Add collections for ${username}`,
+        exact: true,
+      });
+      await dialog.getByRole("searchbox", { name: "Search collections" }).fill(childName);
+      await dialog.getByRole("checkbox", { name: path, exact: true }).check();
+      await dialog.getByRole("button", { name: "Access: View", exact: true }).click();
+      await page.getByRole("menuitemradio", { name: /^Edit/ }).click();
+      const scope = dialog.getByRole("switch", { name: "Include subcollections" });
       await expect(scope).toBeChecked();
       await scope.click();
-      await card.getByRole("button", { name: "Grant" }).click();
-      await expect(card.getByText("edit", { exact: true })).toBeVisible();
-      await expect(card.getByText("This collection only", { exact: false })).toBeVisible();
-
-      const grants = await (
-        await page.request.get(`/api/v1/collections/${childId}/permissions`)
-      ).json();
-      expect(grants).toContainEqual(
+      await dialog.getByRole("button", { name: "Add 1 collection", exact: true }).click();
+      await expect(dialog).toHaveCount(0);
+      const row = collectionAccess(page, path);
+      await expect(row).toBeVisible();
+      expect(await grants()).toContainEqual(
         expect.objectContaining({ user_id: userId, role: "edit", include_descendants: false }),
       );
-      await card
-        .getByRole("combobox")
-        .filter({ has: page.getByRole("option", { name: "Admin", exact: true }) })
-        .selectOption({ label: "Admin" });
-      await card.getByRole("button", { name: "Grant" }).click();
-      await expect(card.getByText("admin", { exact: true })).toBeVisible();
-      await card.getByRole("button", { name: "Remove collection access", exact: true }).click();
-      await expect(
-        card.getByRole("button", { name: "Remove collection access", exact: true }),
-      ).toHaveCount(0);
-      const remaining = await (
-        await page.request.get(`/api/v1/collections/${childId}/permissions`)
-      ).json();
-      expect(remaining).not.toContainEqual(expect.objectContaining({ user_id: userId }));
-      expect(permissionsReadIds).toEqual([childId]);
 
+      await row.getByRole("button", { name: `Access to ${childName}: Edit`, exact: true }).click();
+      await page.getByRole("menuitemradio", { name: /^Admin/ }).click();
+      await expect
+        .poll(grants)
+        .toContainEqual(
+          expect.objectContaining({ user_id: userId, role: "admin", include_descendants: false }),
+        );
+      await page.reload();
+      await expect(
+        row.getByRole("button", { name: `Access to ${childName}: Admin`, exact: true }),
+      ).toBeVisible();
+
+      await withdrawCollection(page, path);
+      await expect.poll(grants).not.toContainEqual(expect.objectContaining({ user_id: userId }));
       expect(wholeTreeRequests).toEqual([]);
-      expect(permissionsReadIds.every((id) => id === childId)).toBe(true);
     } finally {
       if (userId !== null) {
         expect((await page.request.delete(`/api/v1/admin/users/${userId}`)).status()).toBe(204);
@@ -105,7 +95,7 @@ test.describe("collection access", () => {
     }
   });
 
-  test("grants access to all collection trees in one write", async ({ page }) => {
+  test("opens every collection to a person in one step", async ({ page }) => {
     const stamp = Date.now();
     const rootName = `bulk-access-projects-${stamp}`;
     const childName = `bulk-access-parts-${stamp}`;
@@ -129,37 +119,33 @@ test.describe("collection access", () => {
       expect(user.status()).toBe(201);
       userId = (await user.json()).id;
 
-      await page.goto("/settings?section=access");
+      await openPersonAccess(page, username);
       await collapseNavigationSidebar(page);
-      const card = page.getByRole("group", { name: "Collection access" });
-      const userField = card
-        .getByRole("combobox")
-        .filter({ has: page.getByRole("option", { name: "Select user" }) });
-      await userField.selectOption({ label: username });
-      await card.getByRole("checkbox", { name: "Select all collections" }).press("Space");
-      await expect(card.getByRole("button", { name: "All collections" })).toBeDisabled();
-      await card.getByRole("button", { name: "Grant", exact: true }).click();
-      const confirmation = page.getByRole("dialog", { name: "Grant access to all collections?" });
-      await expect(confirmation).toBeVisible();
-      const grantPath = `/api/v1/collections/permissions/all/${userId}`;
+      await page.getByRole("button", { name: "Add collections", exact: true }).click();
+      const dialog = page.getByRole("dialog", {
+        name: `Add collections for ${username}`,
+        exact: true,
+      });
+      await dialog.getByRole("checkbox", { name: "All collections", exact: true }).press("Space");
+      await expect(dialog.getByRole("switch", { name: "Include subcollections" })).toBeDisabled();
       const [receipt] = await Promise.all([
         page.waitForResponse(
           (response) =>
-            new URL(response.url()).pathname === grantPath && response.request().method() === "PUT",
+            new URL(response.url()).pathname === `/api/v1/collections/permissions/all/${userId}` &&
+            response.request().method() === "PUT",
         ),
-        confirmation.getByRole("button", { name: "Grant access", exact: true }).click(),
+        dialog.getByRole("button", { name: "Add all collections", exact: true }).click(),
       ]);
       expect(receipt.status()).toBe(204);
-      await expect(page.getByText("Access granted to all collections.")).toBeVisible();
+      await expect(dialog).toHaveCount(0);
 
       await page.reload();
-      await userField.selectOption({ label: username });
-      await card.getByRole("button", { name: "Select collection" }).click();
-      const picker = page.getByRole("dialog", { name: "Collection access", exact: true });
-      await picker.getByPlaceholder("Find destination").fill(rootName);
-      await picker.getByRole("option", { name: new RegExp(`^${rootName} `) }).click();
-      await expect(card.getByText("view", { exact: true })).toBeVisible();
-      await expect(card.getByRole("checkbox", { name: "Include sub-collections" })).toBeChecked();
+      await expect(
+        collectionAccess(page, rootName).getByRole("button", {
+          name: `Access to ${rootName}: View`,
+          exact: true,
+        }),
+      ).toBeVisible();
 
       const { token } = await authBundleFor(username, password);
       const visible = await page.request.get("/api/v1/collections/search", {

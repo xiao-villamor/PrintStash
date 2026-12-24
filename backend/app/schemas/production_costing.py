@@ -38,6 +38,12 @@ class PricingTemplateCreate(PricingRates):
     name: Label
 
 
+class PricingTemplateUpdate(PricingTemplateCreate):
+    """New values, and the values the editor started from."""
+
+    expected: PricingTemplateCreate
+
+
 class PricingTemplateRead(PricingTemplateCreate):
     id: str
 

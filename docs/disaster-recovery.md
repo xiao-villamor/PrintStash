@@ -33,10 +33,11 @@ in the UI. Reusable remote connections can receive independent replicas on S3,
 WebDAV, SFTP or Google Drive. A failed destination does not discard successful
 copies or prevent another selected destination from receiving the archive.
 
-Under **Settings → Backup**, administrators can enable one automatic backup per
-UTC day, choose its time, and independently select each remote connection for
-manual and automatic replicas. Automatic backups are disabled by default. The
-local destination is independently selectable for each mode. At least one
+Under **Settings → Backups**, administrators can enable one automatic backup per
+UTC day, choose its time in their own time zone, and independently select each
+remote connection for manual and automatic replicas. Automatic backups are
+disabled by default. The local destination is independently selectable for each
+mode. At least one
 destination must be selected; remote-only backups do not retain a local archive.
 
 Connections can be edited under **Settings → Remote storage**. Blank stored
@@ -49,7 +50,7 @@ verifiable.
 
 Add those connections under **Settings → Remote storage** and allow **Backup
 replicas** (or both uses). Create, upload, retain, and restore archives under
-**Settings → Backup**. Backup archives use the reserved
+**Settings → Backups**. Backup archives use the reserved
 `printstash-backups` folder; do not select that path as a Library source. Remote
 restores are accepted only when the saved ownership receipt, provider profile,
 object identity, size, and SHA-256 still agree. Google Drive is beta: restore is
@@ -73,7 +74,7 @@ Job path for SQLite and PostgreSQL.
 
 ## Run History And Exact Replica Retry
 
-**Settings → Backup** shows each run as running, completed, partial or failed.
+**Settings → Backups → Run history** shows each run as running, completed, partial or failed.
 Completed means every selected destination committed its publication, including
 any connection that was invalid when the run began. A publication timestamp is
 not a verification timestamp: last verified success advances only after the
@@ -166,7 +167,7 @@ curl -X POST \
   http://localhost:8000/api/v1/backups
 ```
 
-Via UI: open **Settings → Backup**, then create a backup before upgrading.
+Via UI: open **Settings → Backups**, then create a backup before upgrading.
 
 Automatic GC approval has a stricter requirement than an ordinary recovery
 backup. Its witness must be no more than 24 hours old, fully verified,
@@ -196,14 +197,14 @@ curl \
 
    Older validated local, legacy S3, or OpenDAL archives that are not yet owned
    remain untouched until an administrator explicitly adopts the exact candidate
-   in **Settings → Backup**. Recreate the matching connection under **Remote
+   in **Settings → Backups**. Recreate the matching connection under **Remote
    storage** first if this is a fresh installation. PrintStash re-downloads the
    archive and verifies the exact connection identity and SHA-256 before adoption.
    Never infer a source from backup id alone.
 
    If the archive is on another machine or provider that is not configured as a
-   remote connection, download it yourself and use **Upload backup archive** in
-   **Settings → Backup**. Uploaded archives are size-bounded and fully validated
+   remote connection, download it yourself and use **Upload backup** in
+   **Settings → Backups**. Uploaded archives are size-bounded and fully validated
    before they are registered or offered for restore.
 
 6. Restore the chosen backup. Pass `source_ref` when the id is present in more

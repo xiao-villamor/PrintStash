@@ -884,6 +884,28 @@ class CollectionPermissionUpdate(CollectionPermissionBulkGrant):
     include_descendants: bool = True
 
 
+class CollectionGrantRead(BaseModel):
+    """A collection shared directly with one person, and how much it opens."""
+
+    collection_id: int
+    name: str
+    display_path: str
+    role: CollectionRole
+    include_descendants: bool
+    model_count: int
+
+
+class CollectionGrantPage(BaseModel):
+    """A page of one person's collections; ``next_cursor`` is ``None`` at the end."""
+
+    items: List[CollectionGrantRead]
+    next_cursor: Optional[str]
+
+
+class CollectionGrantCreate(CollectionPermissionUpdate):
+    collection_ids: List[int] = Field(min_length=1, max_length=500)
+
+
 class CollectionPermissionRead(BaseModel):
     user_id: int
     username: str

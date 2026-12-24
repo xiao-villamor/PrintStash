@@ -1,11 +1,10 @@
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import type { Intent } from "../../observer/world.ts";
-import type { Call, Desk } from "../act.ts";
+import type { Call, Desk, Press } from "../act.ts";
 import { button, clicking, openSettings } from "../controls.ts";
 import type { ActsOf } from "../domains.ts";
 import { documentIn } from "../documents/acts.ts";
 import { idOf } from "../library/desk.ts";
-import { escaped } from "../names.ts";
 import { setIn } from "../sets/acts.ts";
 import type { PeoplePlace, PeopleSteps } from "./steps.ts";
 
@@ -15,32 +14,66 @@ const REFUSALS = /answered (?:403|404)$/;
 const access = (): PeoplePlace => ({ page: "access" });
 const LABELS = { view: "View", edit: "Edit", admin: "Admin" };
 
-const accessCard = (page: Page) => page.getByRole("group", { name: "Collection access" });
-
-async function choosePerson(page: Page, person: string) {
-  const card = accessCard(page);
-  await card
-    .getByRole("combobox")
-    .filter({ has: page.getByRole("option", { name: "Select user" }) })
-    .selectOption({ label: person });
+async function openPerson(page: Page, person: string): Promise<Locator> {
+  const sections = page.getByRole("navigation", { name: "Settings sections" });
+  await button(sections, "Users").click();
+  await button(page, `Open ${person}`).click();
+  const card = page.getByRole("group", { name: "Collections", exact: true });
+  await enabled(card, "Add collections").waitFor();
   return card;
+}
+
+const rowOf = (card: Locator, collection: string) =>
+  card
+    .getByRole("listitem")
+    .filter({ has: card.page().getByText(collection.replaceAll("/", " / "), { exact: true }) });
+
+const enabled = (from: Locator, name: string | RegExp) =>
+  from.getByRole("button", { name, exact: true, disabled: false });
+
+const accessButton = (row: Locator) => row.getByRole("button", { name: /^Access to / });
+
+async function openAdding(page: Page, card: Locator, person: string): Promise<Locator> {
+  await button(card, "Add collections").click();
+  return page.getByRole("dialog", { name: `Add collections for ${person}`, exact: true });
 }
 
 async function chooseRole(page: Page, role: keyof typeof LABELS) {
-  await accessCard(page)
-    .getByRole("combobox")
-    .filter({ has: page.getByRole("option", { name: "Admin", exact: true }) })
-    .selectOption({ label: LABELS[role] });
+  await page.getByRole("menuitemradio", { name: new RegExp(`^${LABELS[role]}`) }).click();
 }
 
-async function chooseCollection(page: Page, person: string, collection: string) {
-  const card = await choosePerson(page, person);
-  await card.getByRole("checkbox", { name: "Select all collections" }).uncheck();
-  await card.locator("button[aria-haspopup=dialog]").click();
-  const picker = page.getByRole("dialog", { name: "Collection access", exact: true });
-  await picker.getByPlaceholder("Find destination").fill(collection.split("/").at(-1) ?? "");
-  await picker.getByRole("option", { name: new RegExp(`^${escaped(collection)} `) }).click();
-  return card;
+async function adding(
+  page: Page,
+  card: Locator,
+  { person, collection, role, deep }: PeopleSteps["grant"],
+  twice: boolean,
+): Promise<Press> {
+  const dialog = await openAdding(page, card, person);
+  const search = dialog.getByRole("searchbox", { name: "Search collections" });
+  await search.fill(collection.split("/").at(-1) ?? "");
+  await dialog.getByRole("checkbox", { name: collection, exact: true }).check();
+  await button(dialog, /^Access: /).click();
+  await chooseRole(page, role);
+  await dialog.getByRole("switch", { name: "Include subcollections" }).setChecked(deep);
+  return clicking(button(dialog, "Add 1 collection"), twice);
+}
+
+async function changing(
+  page: Page,
+  row: Locator,
+  { role, deep }: PeopleSteps["grant"],
+): Promise<Press> {
+  const access = accessButton(row);
+  await access.click();
+  const scope = page.getByRole("menuitemcheckbox", { name: "Include subcollections" });
+  const level = page.getByRole("menuitemradio", { name: new RegExp(`^${LABELS[role]}`) });
+  if ((await scope.isChecked()) !== deep) {
+    if (await level.isChecked()) return clicking(scope, false);
+    await scope.click();
+    await enabled(row, /^Access to /).waitFor();
+    await access.click();
+  }
+  return clicking(level, false);
 }
 
 /** The identity of somebody with an account. */
@@ -157,7 +190,7 @@ export const peopleActs: ActsOf<PeopleSteps> = {
     does: "look",
     weight: 2,
     leadsTo: access,
-    look: (page) => openSettings(page, "Users & Access"),
+    look: (page) => openSettings(page, "Users"),
   },
   grant: {
     does: "change",
@@ -172,11 +205,10 @@ export const peopleActs: ActsOf<PeopleSteps> = {
       grant: { collection, role, deep },
     }),
     changes: () => [],
-    prepare: async (page, { person, collection, role, deep }, { twice }) => {
-      const card = await chooseCollection(page, person, collection);
-      await card.getByRole("checkbox", { name: "Include sub-collections" }).setChecked(deep);
-      await chooseRole(page, role);
-      return clicking(button(card, "Grant"), twice);
+    prepare: async (page, step, { twice }) => {
+      const card = await openPerson(page, step.person);
+      const row = rowOf(card, step.collection);
+      return (await row.count()) ? changing(page, row, step) : adding(page, card, step, twice);
     },
     byColleague: async (desk, { person, collection, role, deep }) =>
       void (await desk.call(
@@ -193,12 +225,11 @@ export const peopleActs: ActsOf<PeopleSteps> = {
     asks: ({ person, role }) => ({ do: "grant-all", person, role }),
     changes: () => [],
     prepare: async (page, { person, role }, { twice }) => {
-      const card = await choosePerson(page, person);
-      await card.getByRole("checkbox", { name: "Select all collections" }).check();
+      const dialog = await openAdding(page, await openPerson(page, person), person);
+      await dialog.getByRole("checkbox", { name: "All collections", exact: true }).check();
+      await button(dialog, /^Access: /).click();
       await chooseRole(page, role);
-      await button(card, "Grant").click();
-      const sure = page.getByRole("dialog", { name: "Grant access to all collections?" });
-      return clicking(button(sure, "Grant access"), twice);
+      return clicking(button(dialog, "Add all collections"), twice);
     },
     byColleague: async ({ call }, { person, role }) =>
       void (await call(
@@ -217,8 +248,9 @@ export const peopleActs: ActsOf<PeopleSteps> = {
     asks: ({ person, collection }) => ({ do: "withdraw", person, collection }),
     changes: () => [],
     prepare: async (page, { person, collection }) => {
-      const card = await chooseCollection(page, person, collection);
-      return clicking(button(card, "Remove collection access"), false);
+      const card = await openPerson(page, person);
+      await accessButton(rowOf(card, collection)).click();
+      return clicking(page.getByRole("menuitem", { name: "Remove access", exact: true }), false);
     },
     byColleague: async (desk, { person, collection }) =>
       void (await desk.call("DELETE", await rightsPath(desk, person, collection))),

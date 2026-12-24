@@ -52,7 +52,7 @@ test.describe("restore into another installation", () => {
     await ingestModelFixture(targetPage, "replaced-model", "gcode");
     const uploaded = await uploadBackup(targetPage, archive);
     expect(uploaded.status()).toBe(201);
-    await restoreFromSettings(targetPage, (await uploaded.json()).backup_id);
+    await restoreFromSettings(targetPage, await uploaded.json());
     const lost = targetPage.getByRole("dialog", { name: "Backup restored. Enter these again" });
     await expect(lost.getByRole("listitem")).toHaveText(["Printer: Locked printer"]);
     await lost.getByRole("button", { name: "Continue", exact: true }).click();
@@ -79,7 +79,7 @@ test.describe("restore into another installation", () => {
 
     const uploaded = await uploadBackup(page, moved.archive);
     expect(uploaded.status()).toBe(201);
-    await restoreFromSettings(page, (await uploaded.json()).backup_id);
+    await restoreFromSettings(page, await uploaded.json());
 
     expect(await account(), "before the restart").toBe(401);
     await site.restart(target);
@@ -109,7 +109,7 @@ test.describe("restore into another installation", () => {
     const targetPage = await site.signIn(target, TARGET_ADMIN);
     const uploaded = await uploadBackup(targetPage, archive);
     expect(uploaded.status()).toBe(201);
-    await restoreFromSettings(targetPage, (await uploaded.json()).backup_id);
+    await restoreFromSettings(targetPage, await uploaded.json());
     await site.restart(target);
 
     const restored = await site.signIn(target, SOURCE_ADMIN);

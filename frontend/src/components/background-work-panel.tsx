@@ -172,6 +172,8 @@ function policyPurpose(name: string): string {
       return uiText("3D preview");
     case "derivatives.canonical_3mf":
       return uiText("Compact 3MF downloads");
+    case "derivatives.viewer_mesh":
+      return uiText("Compact 3D viewer meshes");
     case "derivatives.project_conversion":
       return uiText("Slicer project conversions");
     case "derivatives.mesh":
@@ -461,7 +463,7 @@ function BackgroundWorkView({
               { label: uiText("Running now"), value: running, icon: Activity },
               { label: uiText("Waiting to start"), value: waiting, icon: Layers },
               {
-                label: uiText("Recent failures"),
+                label: uiText("Failed previews and metadata"),
                 value: overview.failed_derivatives,
                 icon: AlertTriangle,
               },
@@ -589,7 +591,7 @@ function BackgroundWorkView({
           <SettingsCard
             title={uiText("Recent failures")}
             description={uiText(
-              "Preview or metadata failures across the library: {count}. Review and retry recent work here.",
+              "The latest failed work of any kind, backups included. Preview or metadata failures across the library: {count}.",
               { count: overview.failed_derivatives },
             )}
           >

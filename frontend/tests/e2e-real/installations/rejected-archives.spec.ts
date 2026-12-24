@@ -83,7 +83,7 @@ test.describe("archives an installation refuses", () => {
         .soft(await readNotices(page))
         .toEqual([{ type: "error", text: expect.stringMatching(reason) }]);
       await page.reload();
-      await expect.soft(page.getByText("No backups found.")).toBeVisible();
+      await expect.soft(page.getByText("No backups to restore", { exact: true })).toBeVisible();
       expect(await observeInstallation(page, target)).toEqual(before);
 
       const intact = await uploadBackup(page, moved.archive);

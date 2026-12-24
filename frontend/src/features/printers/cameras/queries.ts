@@ -6,7 +6,6 @@ import { listCameras, listFleetCameraPrinters } from "@/lib/api/printer-cameras"
 export const cameraKeys = {
   catalog: (printer: number | null) => ["printer-cameras", printer] as const,
   fleet: ["printer-cameras", "fleet"] as const,
-  grants: (printer: number) => ["printer-camera-grants", printer] as const,
   advertised: (printer: number) => ["advertised-cameras", printer] as const,
 };
 

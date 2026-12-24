@@ -69,14 +69,17 @@ export function TopBar() {
   const searchParams = useSearchParams();
   const pane = useCollectionsPane();
   const attachBreadcrumbs = pane?.attachBreadcrumbs;
-  const section = pathname === "/settings" ? settingsSection(searchParams.get("section")) : null;
-  const titleKey = section ? SETTINGS_SECTION_LABELS[section] : pageTitle(pathname);
-  const settingsBreadcrumb = section !== null && section !== "trash";
   const desktop = useMediaQuery("(min-width: 768px)");
   const wideBreadcrumbs = useMediaQuery("(min-width: 75rem) and (min-height: 36rem)");
   const mobileCollections = useMobileFilterDrawer();
   const router = useRouter();
   const { user } = useAuth();
+  const section =
+    pathname === "/settings"
+      ? settingsSection(searchParams.get("section"), user?.is_superuser ?? false)
+      : null;
+  const titleKey = section ? SETTINGS_SECTION_LABELS[section] : pageTitle(pathname);
+  const settingsBreadcrumb = section !== null && section !== "trash";
   const startup = useLibraryStartup();
   const modelMatch = /^\/models\/(\d+)\/?$/.exec(pathname);
   const parsedModelId = modelMatch ? Number(modelMatch[1]) : null;

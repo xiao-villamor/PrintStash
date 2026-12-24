@@ -4,10 +4,14 @@ import {
   ApiKeyOptions,
   ApiKeyRead,
   AuthProvidersRead,
+  CollectionGrantCreate,
+  CollectionGrantPage,
   LoginRequest,
   TokenResponse,
+  UserAccessOverview,
   UserCreate,
   UserPasswordUpdate,
+  UserPrinterAccess,
   UserRead,
   UserUpdate,
 } from "@/types";
@@ -50,6 +54,36 @@ export function listApiKeys(options: GetJsonOptions = {}): Promise<ApiKeyRead[]>
 
 export function listAdminUsers(options: GetJsonOptions = {}): Promise<UserRead[]> {
   return getJson<UserRead[]>("/api/v1/admin/users", { ...options });
+}
+
+export function readUserAccess(options: GetJsonOptions = {}): Promise<UserAccessOverview> {
+  return getJson<UserAccessOverview>("/api/v1/admin/user-access", { ...options });
+}
+
+export function listUserCollections(
+  id: number,
+  cursor: string | null,
+  options: GetJsonOptions = {},
+): Promise<CollectionGrantPage> {
+  const query = cursor === null ? "" : `?${new URLSearchParams({ cursor })}`;
+  return getJson<CollectionGrantPage>(`/api/v1/admin/users/${id}/collections${query}`, {
+    ...options,
+  });
+}
+
+export function grantUserCollections(id: number, payload: CollectionGrantCreate): Promise<void> {
+  return requestApi<void>(`/api/v1/admin/users/${id}/collections`, {
+    method: "POST",
+    headers: jsonHeaders(),
+    body: JSON.stringify(payload),
+  });
+}
+
+export function listUserPrinters(
+  id: number,
+  options: GetJsonOptions = {},
+): Promise<UserPrinterAccess[]> {
+  return getJson<UserPrinterAccess[]>(`/api/v1/admin/users/${id}/printers`, { ...options });
 }
 
 export function createAdminUser(payload: UserCreate): Promise<UserRead> {

@@ -22,7 +22,6 @@ import {
   deleteTag,
   getCollectionReadme,
   listCollectionChildren,
-  listCollectionPermissions,
   lookupCollection,
   lookupCollectionById,
   listTags,
@@ -236,16 +235,6 @@ describe("collection readme", () => {
 });
 
 describe("collection permissions", () => {
-  it("lists them fresh", async () => {
-    respondWith([]);
-
-    await listCollectionPermissions(1);
-
-    // Who can see a shelf is the answer most likely to have just changed.
-    expectRequest("/api/v1/collections/1/permissions");
-    expect(lastCall().init).toMatchObject({ cache: "no-store" });
-  });
-
   it("PUTs a role for one user", async () => {
     const permission = aCollectionPermission({ collection_id: 1, user_id: 7 });
     respondWith({ ...permission });
@@ -288,24 +277,5 @@ describe("tags", () => {
     await deleteTag(1);
 
     expectRequest("/api/v1/tags/1", "DELETE");
-  });
-});
-
-describe("permission caller cancellation", () => {
-  it("cancels an active permission read", async () => {
-    let signal: AbortSignal | null | undefined;
-    fetchMock.mockImplementation(
-      (_url, init) =>
-        new Promise<Response>((_resolve, reject) => {
-          signal = init?.signal;
-          signal?.addEventListener("abort", () => reject(signal?.reason), { once: true });
-        }),
-    );
-    const controller = new AbortController();
-    const pending = listCollectionPermissions(3, { signal: controller.signal });
-    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledOnce());
-    controller.abort();
-    await expect(pending).rejects.toMatchObject({ name: "AbortError" });
-    expect(signal?.aborted).toBe(true);
   });
 });

@@ -31,7 +31,7 @@ export type PreferenceIntent =
   | { kind: "recreate-embedded-covers" | "auto-mark"; value: boolean }
   | { kind: "currency"; value: string }
   | { kind: "pricing"; value: PricingRates }
-  | { kind: "backup-retention" | "trash-retention"; value: number; draft: string }
+  | { kind: "trash-retention"; value: number; draft: string }
   | { kind: "thumbnail-width"; value: NonNullable<VaultConfigUpdate["model_thumbnail_width"]> }
   | { kind: "thumbnail-supersample"; value: ThumbnailSupersample };
 type PendingPreference = { intent: PreferenceIntent; base: EditingBase };
@@ -60,8 +60,6 @@ function payload(intent: PreferenceIntent): VaultConfigUpdate {
       return { currency: intent.value };
     case "pricing":
       return { pricing_defaults: intent.value };
-    case "backup-retention":
-      return { backup_retention_days: intent.value };
     case "trash-retention":
       return { trash_retention_days: intent.value };
     case "thumbnail-width":
@@ -88,8 +86,6 @@ export function savedPreference(snapshot: VaultConfigRead, intent: PreferenceInt
         value2: percent(snapshot.pricing_defaults.tax_percent),
       });
     }
-    case "backup-retention":
-      return snapshot.backup_retention_days;
     case "trash-retention":
       return snapshot.trash_retention_days;
     case "thumbnail-width":

@@ -41,7 +41,7 @@ function useUnownedBackups(shown: boolean) {
     local: user?.is_superuser && !local.isError ? (local.data ?? []) : [],
     s3: user?.is_superuser && !s3.isError ? (s3.data ?? []) : [],
     remote: user?.is_superuser && !remote.isError ? (remote.data ?? []) : [],
-    failed: local.isError || s3.isError || remote.isError,
+    problem: local.error ?? s3.error ?? remote.error,
     loading: local.isFetching || s3.isFetching || remote.isFetching,
     refetch: () => [local.refetch(), s3.refetch(), remote.refetch()],
   };

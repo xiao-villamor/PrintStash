@@ -1,6 +1,6 @@
 /** Real account commands render authoritative state and preserve one-time credential intent. */
 import { test, expect } from "./helpers";
-import { collapseNavigationSidebar } from "./util";
+import { apiKeyRow, collapseNavigationSidebar, personRow, revokeApiKey } from "./util";
 import type { ApiKeyCreateResponse, ApiKeyRead, UserRead } from "../../src/types/auth";
 
 const API = `http://127.0.0.1:${process.env.PLAYWRIGHT_REAL_API_PORT ?? 8410}`;
@@ -44,7 +44,12 @@ test.describe("account administration", () => {
     expect(createRequests).toHaveLength(1);
     const account: UserRead = await created.json();
     expect(account.email).toBeNull();
-    const row = page.getByRole("group", { name: `User: ${username}`, exact: true });
+    await expect(page.getByRole("heading", { name: username, exact: true })).toBeVisible();
+    await page
+      .getByRole("navigation", { name: "Settings sections" })
+      .getByRole("button", { name: "Users", exact: true })
+      .click();
+    const row = personRow(page, username);
     await expect(row).toBeVisible();
     await expect(page.getByRole("dialog", { name: "Create user", exact: true })).toHaveCount(0);
     await page.getByRole("button", { name: "Create user", exact: true }).click();
@@ -66,7 +71,8 @@ test.describe("account administration", () => {
     const promoted: UserRead = await updated.json();
     expect(promoted.is_superuser).toBe(true);
     await expect(row.getByText("Admin", { exact: true })).toBeVisible();
-    await row.getByRole("button", { name: "Reset password", exact: true }).click();
+    await more.click();
+    await page.getByRole("menuitem", { name: "Reset password", exact: true }).click();
     const reset = page.getByRole("dialog", { name: "Reset password", exact: true });
     await reset.getByLabel("New password").fill("FakeUpdatedPassword123");
     const resetResponse = page.waitForResponse(
@@ -112,48 +118,32 @@ test.describe("account administration", () => {
     await expect(row).toHaveCount(0);
 
     const keyName = `e2e-account-key-${stamp}`;
-    await page.getByLabel("Key name").fill(keyName);
-    await page.getByLabel("Permissions", { exact: true }).selectOption("library_write");
-    const expires = "2099-12-01T10:00";
-    await page.getByLabel("Expires at (optional)").fill(expires);
-    const keyField = await page.getByLabel("Key name").boundingBox();
-    const generate = await page
-      .getByRole("button", { name: "Generate", exact: true })
-      .boundingBox();
-    if (!keyField || !generate) throw new Error("API key controls must be visible");
-    expect(
-      Math.abs(keyField.y + keyField.height - generate.y - generate.height),
-    ).toBeLessThanOrEqual(1);
+    await page.goto("/settings?section=api");
+    await page.getByRole("button", { name: "Create key", exact: true }).click();
+    const creation = page.getByRole("dialog", { name: "Create API key", exact: true });
+    await creation.getByLabel("Name", { exact: true }).fill(keyName);
+    await creation.getByRole("radio", { name: /^Read, upload and edit/ }).check();
+    await creation
+      .getByRole("radiogroup", { name: "Expires", exact: true })
+      .getByRole("radio", { name: "90 days", exact: true })
+      .click();
     const keyResponse = page.waitForResponse(
       (response) =>
         new URL(response.url()).pathname === "/api/v1/auth/api-keys" &&
         response.request().method() === "POST",
     );
-    await page.getByRole("button", { name: "Generate", exact: true }).click();
+    await creation.getByRole("button", { name: "Create key", exact: true }).click();
     const minted: ApiKeyCreateResponse = await (await keyResponse).json();
     expect(minted.access).toBe("library_write");
-    expect(Date.parse(minted.expires_at ?? "")).toBe(new Date(expires).getTime());
-    await expect(page.getByTitle("Copy API key", { exact: true })).toBeVisible();
-    await expect(page.getByRole("button", { name: "Generate", exact: true })).toBeDisabled();
-    const keyRow = page.getByRole("group", { name: `API key: ${keyName}`, exact: true });
-    await expect(keyRow).toBeVisible();
-    await page.getByRole("button", { name: "Dismiss this secret", exact: true }).click();
-    await expect(page.getByTitle("Copy API key", { exact: true })).toHaveCount(0);
+    const days = (Date.parse(minted.expires_at ?? "") - Date.now()) / 86_400_000;
+    expect(Math.round(days)).toBe(90);
+
+    const ready = page.getByRole("dialog", { name: `${keyName} is ready`, exact: true });
+    await expect(ready.getByRole("button", { name: "Copy API key", exact: true })).toBeVisible();
     await page.reload();
-    await expect(keyRow).toContainText("Read, upload and edit");
-    await expect(keyRow).toContainText("2099");
-    const revokeResponse = page.waitForResponse(
-      (response) =>
-        new URL(response.url()).pathname === `/api/v1/auth/api-keys/${minted.id}` &&
-        response.request().method() === "DELETE",
-    );
-    await keyRow.getByRole("button", { name: "Revoke API key", exact: true }).click();
-    await page
-      .getByRole("dialog", { name: "Revoke this API key?" })
-      .getByRole("button", { name: "Revoke API key", exact: true })
-      .click();
-    expect((await revokeResponse).status()).toBe(204);
-    await expect(keyRow).toHaveCount(0);
+    await expect(apiKeyRow(page, keyName)).toContainText("Read, upload and edit");
+    await expect(ready).toHaveCount(0);
+    await revokeApiKey(page, keyName);
     const keys: ApiKeyRead[] = await (await page.request.get(`${API}/api/v1/auth/api-keys`)).json();
     expect(keys.some((key) => key.id === minted.id)).toBe(false);
   });

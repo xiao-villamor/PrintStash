@@ -1,5 +1,11 @@
 /** A person sees a collection exactly while somebody lets them. */
-import { createUser, grantCollection, ingestModelFixture, openCollectionAccess } from "../util";
+import {
+  createUser,
+  grantCollection,
+  ingestModelFixture,
+  openPersonAccess,
+  withdrawCollection,
+} from "../util";
 import { expect, test } from "./workflow";
 
 test.describe("access", () => {
@@ -48,10 +54,8 @@ test.describe("access", () => {
     const [{ id }] = await workflow.read(theirs, "models");
 
     await workflow.step(page, "Withdraw the grant", async () => {
-      const access = await openCollectionAccess(page, shared, guest.username);
-      const remove = access.getByRole("button", { name: "Remove collection access", exact: true });
-      await remove.click();
-      await expect(remove).toHaveCount(0);
+      await openPersonAccess(page, guest.username);
+      await withdrawCollection(page, shared);
     });
     await workflow.step(theirs, "See nothing after the withdrawal", async () => {
       const names = await visible("models of the guest after the withdrawal");

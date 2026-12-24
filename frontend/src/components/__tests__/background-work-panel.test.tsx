@@ -749,6 +749,16 @@ describe("derivative controls", () => {
     );
   });
 
+  it("names the compact viewer meshes in the processing list", async () => {
+    const overview = aWorkOverview();
+    const [mesh] = overview.definitions;
+    renderPanel(
+      stubApi({ ...overview, definitions: [{ ...mesh, name: "derivatives.viewer_mesh" }] }),
+    );
+
+    expect(await screen.findByRole("switch", { name: "Compact 3D viewer meshes" })).toBeVisible();
+  });
+
   it("controls multi-angle previews apart from mesh covers", async () => {
     const user = userEvent.setup();
     const overview = aWorkOverview();

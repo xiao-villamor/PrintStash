@@ -5,8 +5,8 @@ vault's HTTPS URL in the client and sign in with your PrintStash account.
 
 ## Connect from PrintStash
 
-1. Sign in to your vault and open **Settings → Users & Access → MCP connection**.
-2. Select **Copy MCP URL**. The address should start with `https://` and end
+1. Sign in to your vault and open **Settings → API & assistants → AI assistants**.
+2. Copy the **Server address**. The address should start with `https://` and end
    with `/mcp`. If this section says MCP is disabled, follow [Enable MCP on your server](#enable-mcp-on-your-server).
 3. Pick your client and follow its steps below. When PrintStash opens in your
    browser, use your usual password or single sign-on, then select **Allow access**.

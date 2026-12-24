@@ -555,7 +555,7 @@ sends no further setup probe.
   operating cost defaults, and reloading custom overrides. Two editors per
   preset kind also recover a conflict while preserving the other editor's notes.
 
-- `provider-connections.spec.ts`: issue a pairing code, claim without an account session, resolve competing browser-name drafts through explicit review, then confirm revocation.
+- `browser-pairings.spec.ts`: issue a pairing code, claim it without an account session while the dialog waits, resolve competing browser-name drafts through explicit review, then disconnect the browser.
 
 - `collections.spec.ts`: ancestor heading/bulk renames through browser Back, reload and persisted Recent, retaining the Model and downloadable Artifact. Two tabs edit the same description and the same name: the later save is refused, its draft stays, and only a reviewed save replaces the first one.
 - `saved-views.spec.ts`: keyboard save and rename starts in the named field, replaces the selected name, and persists after reload.

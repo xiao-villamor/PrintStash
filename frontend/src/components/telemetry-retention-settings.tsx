@@ -131,7 +131,7 @@ export function TelemetryRetentionSettingsCard() {
                 })}
               </span>
             </label>
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2 justify-self-end">
               <select
                 id={modeId}
                 className={cn(SETTINGS_FIELD, "w-auto max-w-full")}

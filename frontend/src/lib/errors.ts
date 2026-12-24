@@ -137,6 +137,9 @@ export function parseApiError(cause: unknown): ApiError {
 /** Human-readable error messages keyed by server detail codes. */
 const ERROR_MESSAGES = {
   pricing_template_name_exists: "A pricing template with that name already exists.",
+  pricing_template_not_found: "This pricing template was deleted.",
+  pricing_template_changed:
+    "This template changed while you were editing it. Close it and open it again.",
   artifact_costing_unsupported: "Production costing is available for STL and G-code files.",
   edit_conflict: "This record changed before your changes were saved.",
   spool_selection_target_changed: "spoolman.selection.required",
@@ -321,11 +324,11 @@ const ERROR_MESSAGES = {
     "The selected cover is missing from the archive. Prepare and review the archive again.",
   // Collection import
   collection_import_failed:
-    "None of the collection's models could be imported. Check that the source is reachable, and for MakerWorld that the account is connected under Settings → Imports.",
+    "None of the collection's models could be imported. Check that the source is reachable. For MakerWorld, open each model and save it with the browser extension.",
   collection_resolve_failed:
     "Couldn't read that collection. Check the URL, or try importing models individually.",
   makerworld_collection_resolve_failed:
-    "Couldn't read that MakerWorld collection. Connect MakerWorld under Settings → Imports, or import models individually.",
+    "Couldn't read that MakerWorld collection. Open each model and save it with the browser extension.",
   printables_collection_resolve_failed:
     "Couldn't read that Printables collection. Check the URL, or import models individually.",
   // Taxonomy

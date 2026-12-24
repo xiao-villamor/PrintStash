@@ -7249,6 +7249,101 @@
         "title": "CollectionCreate",
         "type": "object"
       },
+      "CollectionGrantCreate": {
+        "additionalProperties": false,
+        "properties": {
+          "collection_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "maxItems": 500,
+            "minItems": 1,
+            "title": "Collection Ids",
+            "type": "array"
+          },
+          "include_descendants": {
+            "default": true,
+            "title": "Include Descendants",
+            "type": "boolean"
+          },
+          "role": {
+            "$ref": "#/components/schemas/CollectionRole"
+          }
+        },
+        "required": [
+          "role",
+          "collection_ids"
+        ],
+        "title": "CollectionGrantCreate",
+        "type": "object"
+      },
+      "CollectionGrantPage": {
+        "description": "A page of one person's collections; ``next_cursor`` is ``None`` at the end.",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/CollectionGrantRead"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "title": "CollectionGrantPage",
+        "type": "object"
+      },
+      "CollectionGrantRead": {
+        "description": "A collection shared directly with one person, and how much it opens.",
+        "properties": {
+          "collection_id": {
+            "title": "Collection Id",
+            "type": "integer"
+          },
+          "display_path": {
+            "title": "Display Path",
+            "type": "string"
+          },
+          "include_descendants": {
+            "title": "Include Descendants",
+            "type": "boolean"
+          },
+          "model_count": {
+            "title": "Model Count",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "role": {
+            "$ref": "#/components/schemas/CollectionRole"
+          }
+        },
+        "required": [
+          "collection_id",
+          "name",
+          "display_path",
+          "role",
+          "include_descendants",
+          "model_count"
+        ],
+        "title": "CollectionGrantRead",
+        "type": "object"
+      },
       "CollectionImageUpload": {
         "properties": {
           "url": {
@@ -25298,6 +25393,50 @@
         "title": "OAuthAuthorizeRead",
         "type": "object"
       },
+      "OIDCCheckOutcome": {
+        "enum": [
+          "ready",
+          "invalid_issuer",
+          "unreachable",
+          "issuer_mismatch",
+          "invalid_configuration"
+        ],
+        "title": "OIDCCheckOutcome",
+        "type": "string"
+      },
+      "OIDCCheckRead": {
+        "properties": {
+          "outcome": {
+            "$ref": "#/components/schemas/OIDCCheckOutcome"
+          }
+        },
+        "required": [
+          "outcome"
+        ],
+        "title": "OIDCCheckRead",
+        "type": "object"
+      },
+      "OIDCCheckRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "allow_insecure_http": {
+            "title": "Allow Insecure Http",
+            "type": "boolean"
+          },
+          "issuer_url": {
+            "maxLength": 512,
+            "minLength": 1,
+            "title": "Issuer Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "issuer_url",
+          "allow_insecure_http"
+        ],
+        "title": "OIDCCheckRequest",
+        "type": "object"
+      },
       "ObservationRead": {
         "properties": {
           "fresh_until": {
@@ -28049,6 +28188,41 @@
           "id"
         ],
         "title": "PricingTemplateRead",
+        "type": "object"
+      },
+      "PricingTemplateUpdate": {
+        "additionalProperties": false,
+        "description": "New values, and the values the editor started from.",
+        "properties": {
+          "expected": {
+            "$ref": "#/components/schemas/PricingTemplateCreate"
+          },
+          "margin_percent": {
+            "maximum": 99.99,
+            "minimum": 0.0,
+            "title": "Margin Percent",
+            "type": "number"
+          },
+          "name": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "tax_percent": {
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Tax Percent",
+            "type": "number"
+          }
+        },
+        "required": [
+          "margin_percent",
+          "tax_percent",
+          "name",
+          "expected"
+        ],
+        "title": "PricingTemplateUpdate",
         "type": "object"
       },
       "PrintArtifactFormat": {
@@ -43671,6 +43845,51 @@
         "title": "UseAvailability",
         "type": "object"
       },
+      "UserAccessCounts": {
+        "description": "How much one person was given; an administrator opens everything besides.",
+        "properties": {
+          "collections": {
+            "title": "Collections",
+            "type": "integer"
+          },
+          "printers": {
+            "title": "Printers",
+            "type": "integer"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "user_id",
+          "collections",
+          "printers"
+        ],
+        "title": "UserAccessCounts",
+        "type": "object"
+      },
+      "UserAccessOverview": {
+        "properties": {
+          "printer_count": {
+            "title": "Printer Count",
+            "type": "integer"
+          },
+          "users": {
+            "items": {
+              "$ref": "#/components/schemas/UserAccessCounts"
+            },
+            "title": "Users",
+            "type": "array"
+          }
+        },
+        "required": [
+          "printer_count",
+          "users"
+        ],
+        "title": "UserAccessOverview",
+        "type": "object"
+      },
       "UserCreate": {
         "additionalProperties": false,
         "properties": {
@@ -43720,6 +43939,59 @@
           "password"
         ],
         "title": "UserPasswordUpdate",
+        "type": "object"
+      },
+      "UserPrinterAccess": {
+        "description": "One printer as one person sees it; ``None`` is no grant at all.",
+        "properties": {
+          "camera_role": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CameraRole"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "group": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "printer_id": {
+            "title": "Printer Id",
+            "type": "integer"
+          },
+          "role": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PrinterRole"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "printer_id",
+          "name",
+          "group",
+          "role",
+          "camera_role"
+        ],
+        "title": "UserPrinterAccess",
         "type": "object"
       },
       "UserRead": {
@@ -46118,6 +46390,32 @@
         ]
       }
     },
+    "/api/v1/admin/user-access": {
+      "get": {
+        "operationId": "read_user_access_api_v1_admin_user_access_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserAccessOverview"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Count what each account was given",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
     "/api/v1/admin/users": {
       "get": {
         "operationId": "list_users_api_v1_admin_users_get",
@@ -46297,6 +46595,130 @@
         ]
       }
     },
+    "/api/v1/admin/users/{user_id}/collections": {
+      "get": {
+        "operationId": "list_user_collections_api_v1_admin_users__user_id__collections_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "title": "User Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 2048,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CollectionGrantPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "List the collections shared with one account",
+        "tags": [
+          "admin"
+        ]
+      },
+      "post": {
+        "operationId": "grant_user_collections_api_v1_admin_users__user_id__collections_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "title": "User Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CollectionGrantCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Share several collections with one account",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
     "/api/v1/admin/users/{user_id}/password": {
       "post": {
         "operationId": "reset_user_password_api_v1_admin_users__user_id__password_post",
@@ -46349,6 +46771,57 @@
           }
         ],
         "summary": "Reset User Password",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/v1/admin/users/{user_id}/printers": {
+      "get": {
+        "operationId": "list_user_printers_api_v1_admin_users__user_id__printers_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "title": "User Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/UserPrinterAccess"
+                  },
+                  "title": "Response List User Printers Api V1 Admin Users  User Id  Printers Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "List every printer with one account's access to it",
         "tags": [
           "admin"
         ]
@@ -53152,6 +53625,52 @@
           }
         ],
         "summary": "Update Mesh Workers",
+        "tags": [
+          "config"
+        ]
+      }
+    },
+    "/api/v1/config/oidc/check": {
+      "post": {
+        "operationId": "check_oidc_provider_api_v1_config_oidc_check_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OIDCCheckRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OIDCCheckRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Read a sign-in provider's public configuration without saving it",
         "tags": [
           "config"
         ]
@@ -71780,6 +72299,62 @@
           }
         ],
         "summary": "Delete Template",
+        "tags": [
+          "pricing-templates"
+        ]
+      },
+      "put": {
+        "description": "Replace a template, unless someone else changed it since it was read.",
+        "operationId": "update_template_api_v1_pricing_templates__template_id__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "template_id",
+            "required": true,
+            "schema": {
+              "title": "Template Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PricingTemplateUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PricingTemplateRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Update Template",
         "tags": [
           "pricing-templates"
         ]

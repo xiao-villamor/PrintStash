@@ -1,6 +1,6 @@
 import { requireEditingBase, requireEditingReceipt } from "@/lib/api/editing";
 import type { EditingBase } from "@/types/editing";
-import { getJson, requestApi, jsonHeaders, type GetJsonOptions } from "@/lib/api/request";
+import { getJson, getUrl, requestApi, jsonHeaders, type GetJsonOptions } from "@/lib/api/request";
 import {
   SetupRequest,
   SetupResponse,
@@ -14,7 +14,7 @@ import {
   StorageWriteState,
   StorageRootRole,
 } from "@/types";
-import type { PreviewLook } from "@/types/config";
+import type { OidcCheckRead, OidcCheckRequest, PreviewLook } from "@/types/config";
 
 export function getSetupStatus(options?: GetJsonOptions): Promise<SetupStatus> {
   return getJson<SetupStatus>("/api/v1/setup/status", options);
@@ -132,6 +132,20 @@ export function getLatestRelease(
   const query = refresh ? "?refresh=true" : "";
   return getJson<ReleaseStatus>(`/api/v1/health/releases/latest${query}`, {
     ...options,
+  });
+}
+
+/** Where a sign-in provider sends people back, as this browser reaches the API. */
+export function oidcCallbackUrl(): string {
+  return new URL(getUrl("/api/v1/auth/oidc/callback"), window.location.origin).href;
+}
+
+/** Reads a provider's public configuration; nothing is saved and nobody signs in. */
+export function checkOidcProvider(body: OidcCheckRequest): Promise<OidcCheckRead> {
+  return requestApi<OidcCheckRead>("/api/v1/config/oidc/check", {
+    method: "POST",
+    headers: jsonHeaders(),
+    body: JSON.stringify(body),
   });
 }
 

@@ -18,6 +18,11 @@ import {
   createBackupViaApi,
   seedExpiredStaging,
   uploadGcodeModel,
+  apiKeyRow,
+  backupRow,
+  chooseBackupAction,
+  createApiKey,
+  revokeApiKey,
 } from "./util";
 import { aSimilarityCandidate } from "../../src/test-support/similarity";
 import { anArtifactCache } from "../../src/test-support/factories";
@@ -983,28 +988,13 @@ test.describe("settings", () => {
 
   test("create and revoke an API key", async ({ page }) => {
     const keyName = `e2e-key-${Date.now()}`;
-    await page.goto("/settings");
-    await page.getByRole("button", { name: "Users & Access" }).click();
+    await createApiKey(page, keyName);
+    await expect(apiKeyRow(page, keyName)).toBeVisible();
 
-    // The key-name field is the input next to the Generate button (pre-filled).
-    const keyField = page.getByLabel("Key name");
-    await keyField.fill(keyName);
-    await page.getByRole("button", { name: "Generate" }).click();
-
-    // One-time secret is shown, and the key appears in the active list.
-    await expect(page.getByText("It will only be shown once.")).toBeVisible();
-    await expect(page.getByText(keyName)).toBeVisible();
-
-    await page.getByRole("button", { name: "Dismiss this secret", exact: true }).click();
-    const key = page.getByRole("group", { name: `API key: ${keyName}`, exact: true });
-    await key.getByRole("button", { name: "Revoke API key", exact: true }).click();
-    await page
-      .getByRole("dialog", { name: "Revoke this API key?", exact: true })
-      .getByRole("button", { name: "Revoke API key", exact: true })
-      .click();
-    await expect(key).toHaveCount(0);
+    await revokeApiKey(page, keyName);
     await page.reload();
-    await expect(key).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Create key", exact: true })).toBeEnabled();
+    await expect(apiKeyRow(page, keyName)).toHaveCount(0);
   });
 
   test("edits a metric from its sample value on the model card", async ({ page }, testInfo) => {
@@ -1096,16 +1086,20 @@ test.describe("settings", () => {
       page.waitForResponse(
         (r) => r.url().endsWith("/api/v1/backups") && r.request().method() === "POST",
       ),
-      page.getByRole("button", { name: "Backup now" }).click(),
+      page.getByRole("button", { name: "Back up now" }).click(),
     ]);
     const metadata = await backupFromAccepted(page, created);
     await expect(page.getByText(/Backup created/)).toBeVisible();
 
-    // The new backup shows up in the Restore-backup list with a Download action.
-    const backupRow = page.locator("div.grid").filter({ hasText: metadata.backup_id }).last();
-    await expect(backupRow.getByRole("button", { name: "Download" })).toBeVisible();
+    const row = backupRow(page, metadata);
+    await expect(row.getByRole("button", { name: "Restore", exact: true })).toBeVisible();
+    await chooseBackupAction(row, "Details");
+    const details = page.getByRole("dialog").filter({ hasText: metadata.backup_id });
+    await expect(details).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(details).toHaveCount(0);
 
-    await backupRow.getByRole("button", { name: "Delete backup" }).click();
+    await chooseBackupAction(row, "Delete backup");
     const deleted = page.waitForResponse(
       (response) =>
         response.url().includes(`/api/v1/backups/${metadata.backup_id}?`) &&
@@ -1116,7 +1110,10 @@ test.describe("settings", () => {
       .getByRole("button", { name: "Delete backup" })
       .click();
     expect((await deleted).ok()).toBeTruthy();
-    await expect(page.getByText(metadata.backup_id)).toHaveCount(0);
+    const remaining = await (await page.request.get("/api/v1/backups")).json();
+    expect(remaining).not.toContainEqual(
+      expect.objectContaining({ backup_id: metadata.backup_id }),
+    );
   });
 
   test("configure automatic backups with independent destinations", async ({ page }) => {
@@ -1147,8 +1144,10 @@ test.describe("settings", () => {
       expect(seeded.status()).toBe(200);
       await page.goto("/settings?section=backup");
       await expect(page.getByLabel(`Use ${connectionName} for manual backups`)).toBeVisible();
-      await page.getByLabel("Enable automatic backups").click();
-      await page.getByLabel("Daily time (UTC)").fill("04:30");
+      await page.getByRole("switch", { name: "Back up every day", exact: true }).click();
+      const daily = new Date();
+      daily.setHours(4, 30, 0, 0);
+      await page.getByLabel("Time", { exact: true }).fill("04:30");
       await page.getByLabel("Use local storage for manual backups").click();
       await page.getByLabel(`Use ${connectionName} for automatic backups`).click();
 
@@ -1162,7 +1161,7 @@ test.describe("settings", () => {
             response.url().endsWith(`/api/v1/storage-connections/${connection.id}`) &&
             response.request().method() === "PATCH",
         ),
-        page.getByRole("button", { name: "Save backup settings" }).click(),
+        page.getByRole("button", { name: "Save changes", exact: true }).click(),
       ]);
 
       expect(policyResponse.status()).toBe(200);
@@ -1180,7 +1179,7 @@ test.describe("settings", () => {
       const connections = await connectionsResponse.json();
       const saved = connections.find((item: { id: number }) => item.id === connection.id);
       expect(config.automatic_backups_enabled).toBe(true);
-      expect(config.automatic_backup_time_utc).toBe("04:30");
+      expect(config.automatic_backup_time_utc).toBe(daily.toISOString().slice(11, 16));
       expect(config.manual_local_backup_enabled).toBe(false);
       expect(config.automatic_local_backup_enabled).toBe(true);
       expect(saved.manual_backup_enabled).toBe(true);
@@ -1378,7 +1377,7 @@ test.describe("settings", () => {
       (response) =>
         response.url().endsWith("/api/v1/backups") && response.request().method() === "POST",
     );
-    await page.getByRole("button", { name: "Backup now" }).click();
+    await page.getByRole("button", { name: "Back up now" }).click();
     const metadata = await backupFromAccepted(page, await created);
     expect(metadata.source_ref).toBeTruthy();
     await expect(page.getByText(/Backup created/)).toBeVisible();
@@ -1390,7 +1389,7 @@ test.describe("settings", () => {
         request.url().includes("/download?") &&
         new URL(request.url()).searchParams.get("source_ref") === metadata.source_ref,
     );
-    await page.getByRole("button", { name: "Download" }).first().click();
+    await chooseBackupAction(backupRow(page, metadata), "Download");
     await download;
   });
 
@@ -1415,17 +1414,11 @@ test.describe("settings", () => {
     // System card: live health + storage backend from the real backend.
     await expect(page.getByText("Database", { exact: true })).toBeVisible();
     await expect(page.getByText("Connected", { exact: true })).toBeVisible();
-    await expect(page.getByText("Storage backend", { exact: true })).toBeVisible();
-    await expect(
-      page.getByRole("group", { name: "System", exact: true }).getByText("Local", { exact: true }),
-    ).toBeVisible();
+    const system = page.getByRole("group", { name: "System", exact: true });
+    await expect(system.getByText(/^Local\b/)).toBeVisible();
     // Stat cards render counts.
     await expect(page.getByText("Models", { exact: true })).toBeVisible();
-    await expect(
-      page
-        .getByRole("group", { name: "System", exact: true })
-        .getByText("Collections", { exact: true }),
-    ).toBeVisible();
+    await expect(system.getByText(/\d+ collections?, \d+ tags?/)).toBeVisible();
   });
 
   test("restart returns the supervised API to a healthy state", async ({ page }) => {

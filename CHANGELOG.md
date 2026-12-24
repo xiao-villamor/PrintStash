@@ -43,6 +43,14 @@
 
 ### Changed
 
+- **Settings** puts what you come to do first. Sections have plain names, related choices share one save bar, and the search opens the match.
+  - **Users** lists everyone with the collections and printers they can use. Open a person to add several collections at once and change what they can do with each collection, printer and camera. Every choice applies immediately.
+  - **API & assistants** holds API keys and assistant connections, also for members. Create a key in one dialog that explains each permission and copy it once.
+  - **Browser extension** starts with **Add to Chrome** and connects this browser in three steps. A pairing code connects another one, and the page shows when it arrives. The Provider connections and MakerWorld cards are gone; connections saved before keep working.
+  - **Backups** opens with the date of the last one, **Upload backup** and **Back up now**. The daily time uses your time zone, and restore, download and details are on each backup.
+  - **Single sign-on** shows the redirect URL to copy, checks your provider before you save and previews the sign-in button.
+- **Pricing** moved from Settings to **Profiles**. Each template shows its price for an example cost, and one of them is the default for new estimates.
+- The MCP setup links in **Connect MCP** and **AI assistants**, and the guide that connected assistants are given, now open the [web documentation](https://www.printstash.org/en/docs/guides/mcp-clients/) instead of the file on GitHub.
 - **Printer integrations** no longer carry a Beta label. Printer pages and **Diagnostics** list what each integration cannot do, and the [compatibility table](README.md#printer-compatibility) names the printers each one works with. The API drops `support_level` from printer capabilities and diagnostics; read `support_notes`, `notes` and `unsupported_actions` instead. Storage providers keep their own label.
 - The background engine uses DBOS 3.9.0 (was 3.7.0). On first start it updates the disposable engine database schema, and queued Jobs resume. Stop every API and worker process and restart them together on the same image. DBOS 3.7.0 is not guaranteed to read the migrated engine database: to roll back, stop every process and discard the engine state (the `-dbos` SQLite sibling with its `-wal` and `-shm` files, or the PostgreSQL `dbos` schema) before starting the previous image; Jobs are recorded in the application database and are submitted again. The image's SQLite queue notification patch is regenerated for 3.9.0.
 - The full image builds Apache OpenDAL 0.60.0 (Python binding 0.48.0) with Rust 1.100. Building the image yourself needs no new steps.
@@ -60,6 +68,8 @@
 ### Fixed
 
 - When you review a conflicting Model edit, an older reply can no longer replace a newer version. A tag created after you close the editor no longer appears in a new draft.
+- **Backups** no longer offers your own backups as unknown files when the data folder is a relative path or a symbolic link.
+- **Run history**, notification deliveries and similar-model runs show your local time. They showed the server's UTC time as if it were yours.
 - Browser extension: double-clicking **Import** no longer cancels the import. **Cancel import** takes that button's place, and the second click used to land on it.
 - Browser extension: the highlight around **Import** and the other buttons is no longer cut off at the edge of the panel.
 - Browser extension: the review shows the whole **Collection** field above **Import** instead of cutting it in half. The rest of a longer form fades out at the edge.
@@ -74,6 +84,7 @@
 - A model imported from a MakerWorld or Creality Cloud print profile takes the page's title instead of the profile's settings, such as "0.2mm layer, 3 walls". When you import several profiles, each adds its own name to the title. Models already in your library keep their names.
 - Browser extension: opening the panel no longer flashes the connection form or a form that disappears once PrintStash says it already has the model. Reviewing the files no longer moves the fields below them, and **Escape** on the files or images page returns to the summary instead of closing the panel.
 - **3MF plates.** Projects from Bambu Studio, OrcaSlicer and Creality Print whose objects stand away from their own origin or hang over a plate's edge now offer their plates. When PrintStash cannot confirm what is on each plate, it shows the slicer's saved previews as not verified and says what to check, instead of a generic failure. Unreadable plate or project data no longer offers a retry that cannot succeed. Existing 3MF files are read again in the background after the update, and their plates return as each one finishes. ([#901](https://github.com/xiao-villamor/PrintStash/issues/901))
+- **Moonraker printers.** Changing the active spool no longer marks a running print as failed or sends a failure notification. PrintStash now waits for the printer to report that it is idle; spool, temperature and history updates alone cannot end a print. ([#867](https://github.com/xiao-villamor/PrintStash/issues/867))
 - **Similar Models.** Opening the matches of a Model no longer fails after an update while an analysis started by the previous version is still pending.
 - **Elegoo Centauri Carbon and Carbon 2.** A lost start reply now keeps the printer reserved even after it becomes idle. Check the printer and resolve the outcome before retrying. This prevents a second start after a lost acknowledgement.
 - **OctoPrint and PrusaLink.** If the printer may have received a start command but its reply is lost, redirected or unreadable, PrintStash now keeps the printer reserved. Check the printer before resolving the outcome in the queue. Retrying an earlier transport failure could start the same print again.
