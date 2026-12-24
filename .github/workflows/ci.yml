@@ -221,6 +221,9 @@ jobs:
       - run: pnpm build
       # What a cold visit downloads before its first screen, against its budget.
       - run: pnpm budget:startup
+      - name: Build the web image
+        working-directory: .
+        run: docker buildx bake -f docker-bake.hcl frontend
       - run: pnpm --filter @printstash/ui test
       - run: pnpm --filter @printstash/domain test
 

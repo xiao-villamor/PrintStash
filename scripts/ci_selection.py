@@ -142,7 +142,7 @@ RULES: tuple[tuple[str, frozenset[str]], ...] = (
     ("ca_profile.xml", REPOSITORY),
     ("critical-capabilities.json", REPOSITORY),
     ("dev_start.sh", REPOSITORY),
-    ("docker-bake.hcl", REPOSITORY),
+    ("docker-bake.hcl", REPOSITORY | {"frontend"}),
     ("docker-compose*.yml", REPOSITORY),
     ("icon.svg", REPOSITORY),
     ("skills-lock.json", REPOSITORY),

@@ -1481,13 +1481,13 @@ class TestDeepSuite:
         builds = [
             step
             for step in job["steps"]
-            if step.get("uses", "").startswith("docker/build-push-action@")
+            if step.get("uses", "").startswith("docker/bake-action@")
         ]
         assert len(builds) == 1
         build = builds[0]
         assert build["id"] == "image"
-        assert build["with"]["context"] == "backend"
-        assert build["with"]["build-args"] == "PRINTSTASH_VARIANT=full"
+        assert build["with"]["targets"] == "api"
+        assert build["with"]["set"] == "api.tags=printstash:mesh-resources"
         checks = [
             step
             for step in job["steps"]
@@ -1596,11 +1596,11 @@ class TestDeepSuite:
         job = _workflow("deep-ci.yml")["jobs"]["analytics-runtime-images"]
         rows = job["strategy"]["matrix"]["include"]
 
-        assert {(row["arch"], row["variant"]) for row in rows} == {
-            ("amd64", "full"),
-            ("amd64", "lite"),
-            ("arm64", "full"),
-            ("arm64", "lite"),
+        assert {(row["arch"], row["target"], row["variant"]) for row in rows} == {
+            ("amd64", "api", "full"),
+            ("amd64", "api-lite", "lite"),
+            ("arm64", "api", "full"),
+            ("arm64", "api-lite", "lite"),
         }
         assert "--analytics-only" in _commands(job)
         assert not any(step.get("with", {}).get("push") for step in job["steps"])
@@ -2063,53 +2063,52 @@ class TestImageGraph:
             if step.get("id") == "bake"
         )
         assert bake["with"]["targets"] == "publish"
-        for target in ("api", "api-lite", "frontend", "unified"):
-            assert f"{target}.output=type=image" in bake["with"]["set"]
-        assert "push-by-digest=true" in bake["with"]["set"]
+        assert bake["env"]["DIGEST_ONLY"] == "true"
+        assert bake["env"]["CACHE_ARCH"] == "${{ matrix.arch }}"
 
     def test_promotes_only_smoked_digests(self) -> None:
         workflow = _workflow("container-publish.yml")
         steps = workflow["jobs"]["build"]["steps"]
+        bake = next(step for step in steps if step.get("id") == "bake")
         smoke = next(
             step for step in steps if step.get("name", "").startswith("Smoke every")
         )
-        # Bake metadata can exceed Linux's per-argument environment limit.
-        # The smoke process needs only four small, validated digests.
-        assert "METADATA" not in smoke["env"]
-        assert all(
-            f"{target}['containerimage.digest']" in smoke["env"][name]
-            for name, target in (
-                ("API_DIGEST", ".api"),
-                ("API_LITE_DIGEST", "['api-lite']"),
-                ("FRONTEND_DIGEST", ".frontend"),
-                ("UNIFIED_DIGEST", ".unified"),
-            )
-        )
-        assert "^sha256:[0-9a-f]{64}$" in smoke["run"]
+        assert bake["env"]["BUILDX_METADATA_PROVENANCE"] == "disabled"
+        assert smoke["env"]["METADATA"] == "${{ steps.bake.outputs.metadata }}"
+        assert "scripts/container_images.py verify" in smoke["run"]
         upload = next(
             step
             for step in steps
             if str(step.get("uses", "")).startswith("actions/upload-artifact@")
         )
         assert steps.index(smoke) < steps.index(upload)
-        for expected in (
-            "./scripts/test.sh image",
-            "test-unified-image.sh",
-            "frontend_container",
-            "--network-alias api",
-            "/api/v1/health",
-        ):
-            assert expected in smoke["run"]
         merge = workflow["jobs"]["merge"]
-        assert merge["needs"] == "build"
-        assert set(merge["strategy"]["matrix"]["image"]) == {
-            "printstash-api",
-            "printstash-api-lite",
-            "printstash-frontend",
-            "printstash",
-        }
+        assert merge["needs"] == ["plan", "build"]
         assert 'test "${#files[@]}" -eq 1' in _commands(merge)
         assert "docker buildx imagetools create" in _commands(merge)
+
+    def test_tags_the_images_the_bake_file_lists(self) -> None:
+        jobs = _workflow("container-publish.yml")["jobs"]
+
+        assert "scripts/container_images.py names" in _commands(jobs["plan"])
+        assert jobs["plan"]["outputs"] == {
+            "images": "${{ steps.images.outputs.names }}"
+        }
+        assert jobs["merge"]["strategy"]["matrix"]["image"] == (
+            "${{ fromJSON(needs.plan.outputs.images) }}"
+        )
+
+    def test_builds_the_web_image_of_a_pull_request(self) -> None:
+        commands = _commands(_workflow("ci.yml")["jobs"]["frontend"])
+
+        assert "docker buildx bake -f docker-bake.hcl frontend" in commands
+
+    def test_defines_every_built_image_in_the_bake_file(self) -> None:
+        for name in ("container-publish.yml", "deep-ci.yml", "ci.yml"):
+            source = (REPO_ROOT / ".github/workflows" / name).read_text()
+
+            assert "docker/build-push-action@" not in source, name
+            assert "PRINTSTASH_VARIANT" not in source, name
 
 
 def _split_package_gate(

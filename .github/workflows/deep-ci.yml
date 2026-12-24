@@ -50,14 +50,14 @@ jobs:
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Build the production backend image
         id: image
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        uses: docker/bake-action@59cb1203cd42bcefd40a1b6d73b589e48c86040e # v7.5.0
+        env:
+          CACHE_ARCH: ${{ matrix.arch }}
         with:
-          context: backend
-          load: true
-          tags: printstash:mesh-resources
-          build-args: PRINTSTASH_VARIANT=full
-          cache-from: type=gha,scope=mesh-resources-${{ matrix.arch }}
-          cache-to: type=gha,mode=max,scope=mesh-resources-${{ matrix.arch }}
+          source: .
+          files: docker-bake.hcl
+          targets: api
+          set: api.tags=printstash:mesh-resources
       # Each ceiling gets a fresh container from the same native image. Run the
       # second ceiling even if the first fails; either failure still fails the job.
       - name: Exercise production API and DBOS at 1 GiB
@@ -467,10 +467,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { arch: amd64, variant: full, runner: ubuntu-latest }
-          - { arch: amd64, variant: lite, runner: ubuntu-latest }
-          - { arch: arm64, variant: full, runner: ubuntu-24.04-arm }
-          - { arch: arm64, variant: lite, runner: ubuntu-24.04-arm }
+          - { arch: amd64, target: api, variant: full, runner: ubuntu-latest }
+          - { arch: amd64, target: api-lite, variant: lite, runner: ubuntu-latest }
+          - { arch: arm64, target: api, variant: full, runner: ubuntu-24.04-arm }
+          - { arch: arm64, target: api-lite, variant: lite, runner: ubuntu-24.04-arm }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -486,14 +486,14 @@ jobs:
         run: uv sync --extra dev --frozen
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Build the native runtime image
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        uses: docker/bake-action@59cb1203cd42bcefd40a1b6d73b589e48c86040e # v7.5.0
+        env:
+          CACHE_ARCH: ${{ matrix.arch }}
         with:
-          context: backend
-          load: true
-          tags: printstash:analytics-smoke
-          build-args: PRINTSTASH_VARIANT=${{ matrix.variant }}
-          cache-from: type=gha,scope=analytics-${{ matrix.variant }}-${{ matrix.arch }}
-          cache-to: type=gha,mode=max,scope=analytics-${{ matrix.variant }}-${{ matrix.arch }}
+          source: .
+          files: docker-bake.hcl
+          targets: ${{ matrix.target }}
+          set: ${{ matrix.target }}.tags=printstash:analytics-smoke
       - name: Verify the embedded projection starts
         working-directory: backend
         run: ./scripts/test.sh image --image printstash:analytics-smoke --variant ${{ matrix.variant }} --analytics-only
