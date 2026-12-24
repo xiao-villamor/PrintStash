@@ -545,7 +545,7 @@ test.describe("settings route", () => {
     await expect(mcp.getByRole("link", { name: "ChatGPT setup" })).toBeVisible();
     await expect(mcp.getByRole("link", { name: "Setup guide" })).toHaveAttribute(
       "href",
-      "https://github.com/xiao-villamor/PrintStash/blob/main/docs/mcp.md",
+      "https://www.printstash.org/en/docs/guides/mcp-clients/",
     );
     await mcp.getByRole("button", { name: "Copy MCP URL" }).click();
     await expect(mcp.getByRole("status")).toHaveText("Copied");

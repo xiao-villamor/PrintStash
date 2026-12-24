@@ -72,7 +72,7 @@ from app.schemas.models import ModelSort
 from app.schemas.multipart_models import MultipartGuideCreate
 
 SERVER_INSTRUCTIONS = """PrintStash is a library for 3D-printable models and design files.
-See https://github.com/xiao-villamor/PrintStash/blob/main/docs/mcp.md for setup and workflow examples.
+See https://www.printstash.org/en/docs/guides/mcp-clients/ for setup and workflow examples.
 
 - Use search_models for catalog text and find_models for purpose or outer dimensions. Inspect files with get_model, then request the original with get_download_link. Verify holes and clearance from the source before claiming a fit.
 - Use upload_model for exports up to 2 MiB or prepare_model_upload for a larger file. Wait for get_upload_status to report success before editing metadata, using link_variants, or grouping parts with create_project. Record where a design came from with update_model source_url.
