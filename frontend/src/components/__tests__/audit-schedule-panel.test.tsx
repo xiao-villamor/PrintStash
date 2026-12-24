@@ -278,12 +278,9 @@ describe("Audit schedules", () => {
     await user.click(within(form).getByRole("switch", { name: "Quick check Run automatically" }));
     await user.selectOptions(within(form).getByLabelText("Frequency"), "monthly");
     await user.click(within(form).getByText("Advanced settings"));
-    await user.selectOptions(
-      within(form).getByLabelText("Issue notification threshold"),
-      "critical",
-    );
-    await user.clear(within(form).getByLabelText("Overdue after (minutes)"));
-    await user.type(within(form).getByLabelText("Overdue after (minutes)"), "45");
+    await user.selectOptions(within(form).getByLabelText("Alert me about"), "critical");
+    await user.clear(within(form).getByLabelText("Call it overdue after (minutes)"));
+    await user.type(within(form).getByLabelText("Call it overdue after (minutes)"), "45");
     await user.click(within(form).getByRole("button", { name: "Save changes" }));
     await waitFor(() =>
       expect(view.requestsWithMethod("PUT")[0]?.body).toContain(
@@ -352,7 +349,7 @@ describe("Audit schedules", () => {
       },
     });
     const form = await screen.findByRole("form", { name: "Full check schedule" });
-    expect(within(form).getByText(/Full audits read all owned data/)).toBeVisible();
+    expect(within(form).getByText(/a full check reads every file and backup/)).toBeVisible();
   });
 
   it("keeps an unsuccessful save editable", async () => {
@@ -367,7 +364,9 @@ describe("Audit schedules", () => {
     const form = await screen.findByRole("form", { name: "Quick check schedule" });
     await user.click(within(form).getByRole("switch", { name: "Quick check Run automatically" }));
     await user.click(within(form).getByRole("button", { name: "Save changes" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent("Could not save audit schedule");
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Could not save the automatic checks",
+    );
     expect(within(form).getByRole("button", { name: "Save changes" })).toBeEnabled();
   });
 });

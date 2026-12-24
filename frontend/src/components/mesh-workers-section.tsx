@@ -1,5 +1,5 @@
 /**
- * Settings → Background work → Worker settings: how many model files the
+ * Settings → Background work → Speed: how many model files the
  * mesh pipeline processes at once. Automatic follows the machine's CPUs and
  * memory; an administrator may choose a count up to what memory fits.
  */

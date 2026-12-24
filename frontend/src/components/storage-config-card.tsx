@@ -274,7 +274,7 @@ export function StorageConfigCard({
       <Localized>
         <SettingsCard
           title={t("settings.currentStorage")}
-          description={t("Where PrintStash keeps your Vault files.")}
+          description={t("Where PrintStash keeps your files.")}
         >
           <div role="status" aria-label={t("settings.currentStorage")} className="space-y-4 py-4">
             <Skeleton className="h-5 w-48" />
@@ -348,7 +348,7 @@ export function StorageConfigCard({
     <Localized>
       <SettingsCard
         title={t("settings.currentStorage")}
-        description={t("Where PrintStash keeps your Vault files.")}
+        description={t("Where PrintStash keeps your files.")}
       >
         <div className="space-y-4 py-2">
           {readError && enabled && (

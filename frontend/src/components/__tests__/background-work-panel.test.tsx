@@ -290,8 +290,8 @@ describe("BackgroundWorkPanel", () => {
     const user = userEvent.setup();
     renderPanel(stubApi());
     await openAdvanced(user);
-    await user.click(await screen.findByText("Worker settings"));
-    await screen.findByLabelText("Concurrency for Native derivation");
+    await user.click(await screen.findByText("Speed"));
+    await screen.findByLabelText("Concurrency for 3D file processing");
 
     act(() => setLocale("de"));
 
@@ -388,9 +388,9 @@ describe("BackgroundWorkPanel", () => {
     renderPanel(stubApi());
 
     expect(
-      await screen.findByRole("heading", { name: "Preview and metadata processing" }),
+      await screen.findByRole("heading", { name: "What PrintStash prepares for your files" }),
     ).toBeVisible();
-    expect(screen.getByRole("heading", { name: "Checking a model's preview?" })).toBeVisible();
+    expect(screen.getByRole("heading", { name: "Looking for one Model?" })).toBeVisible();
     expect(screen.getByText(/Open the model and look in Files/)).toBeVisible();
     expect(screen.getByRole("link", { name: "Browse models" })).toHaveAttribute(
       "href",
@@ -402,7 +402,7 @@ describe("BackgroundWorkPanel", () => {
     renderApp(<BackgroundWorkPanel api={stubApi()} meshApi={meshApi} />, { locale: "es" });
 
     expect(
-      await screen.findByRole("heading", { name: "¿Buscas la vista previa de un modelo?" }),
+      await screen.findByRole("heading", { name: "¿Buscas un Modelo concreto?" }),
     ).toBeVisible();
     expect(screen.getByRole("link", { name: "Explorar modelos" })).toHaveAttribute(
       "href",
@@ -421,7 +421,7 @@ describe("BackgroundWorkPanel", () => {
 
     expect(await screen.findByText("Advanced controls")).toBeVisible();
     expect(screen.getByText("Advanced controls").closest("details")).toBeNull();
-    expect(screen.queryByLabelText("Concurrency for Native derivation")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Concurrency for 3D file processing")).not.toBeInTheDocument();
   });
 
   it("explains when no work has failed", async () => {
@@ -464,12 +464,12 @@ describe("BackgroundWorkPanel", () => {
     renderPanel(stubApi());
 
     await openAdvanced(user);
-    await user.click(await screen.findByRole("tab", { name: "Worker settings" }));
+    await user.click(await screen.findByRole("tab", { name: "Speed" }));
 
-    expect(screen.getByLabelText("Concurrency for Native derivation")).toHaveValue(1);
+    expect(screen.getByLabelText("Concurrency for 3D file processing")).toHaveValue(1);
     expect(screen.getByText("host")).toBeVisible();
     expect(screen.getByText("Healthy")).toBeVisible();
-    expect(screen.queryByRole("button", { name: "Derive missing" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Create missing" })).not.toBeInTheDocument();
   });
 
   it("offers the mesh job count among the worker settings", async () => {
@@ -477,9 +477,9 @@ describe("BackgroundWorkPanel", () => {
     renderPanel(stubApi());
 
     await openAdvanced(user);
-    await user.click(await screen.findByRole("tab", { name: "Worker settings" }));
+    await user.click(await screen.findByRole("tab", { name: "Speed" }));
 
-    expect(await screen.findByText("Mesh processing")).toBeVisible();
+    expect(await screen.findByRole("heading", { name: "3D files" })).toBeVisible();
     expect(await screen.findByLabelText("Models processed at once")).toHaveValue(3);
   });
 
@@ -499,8 +499,8 @@ describe("BackgroundWorkPanel", () => {
       const api = stubApi();
       renderPanel(api);
       await openAdvanced(user);
-      await user.click(await screen.findByRole("tab", { name: "Worker settings" }));
-      const input = screen.getByLabelText("Concurrency for Native derivation");
+      await user.click(await screen.findByRole("tab", { name: "Speed" }));
+      const input = screen.getByLabelText("Concurrency for 3D file processing");
 
       await user.clear(input);
       await user.type(input, "3");
@@ -523,7 +523,7 @@ describe("BackgroundWorkPanel", () => {
       renderPanel(api);
 
       await openAdvanced(user);
-      await user.click(await screen.findByRole("tab", { name: "Worker settings" }));
+      await user.click(await screen.findByRole("tab", { name: "Speed" }));
       await user.click(screen.getByRole("button", { name: "Reset" }));
 
       await waitFor(() =>
@@ -543,8 +543,8 @@ describe("BackgroundWorkPanel", () => {
       const user = userEvent.setup();
       renderPanel(stubApi());
       await openAdvanced(user);
-      await user.click(await screen.findByRole("tab", { name: "Worker settings" }));
-      const input = screen.getByLabelText("Concurrency for Native derivation");
+      await user.click(await screen.findByRole("tab", { name: "Speed" }));
+      const input = screen.getByLabelText("Concurrency for 3D file processing");
 
       await user.clear(input);
       await user.type(input, value);
@@ -591,7 +591,7 @@ describe("BackgroundWorkPanel", () => {
 
       await openAdvanced(user);
       const row = (await screen.findAllByText("thumbnail"))[0].closest("li")!;
-      await user.click(within(row).getByRole("button", { name: "Derive missing" }));
+      await user.click(within(row).getByRole("button", { name: "Create missing" }));
 
       await waitFor(() =>
         expect(api.regenerate).toHaveBeenCalledWith(
@@ -609,10 +609,10 @@ describe("BackgroundWorkPanel", () => {
 
       await openAdvanced(user);
       const row = (await screen.findAllByText("thumbnail"))[0].closest("li")!;
-      await user.click(within(row).getByRole("button", { name: "Regenerate all" }));
+      await user.click(within(row).getByRole("button", { name: "Create all again" }));
       expect(api.regenerate).not.toHaveBeenCalled();
       await user.click(
-        within(await screen.findByRole("dialog")).getByRole("button", { name: "Regenerate" }),
+        within(await screen.findByRole("dialog")).getByRole("button", { name: "Create all again" }),
       );
 
       await waitFor(() =>
@@ -654,9 +654,7 @@ describe("BackgroundWorkPanel", () => {
     it("counts failed derivatives across the library", async () => {
       renderPanel(stubApi(busyOverview()));
 
-      expect(
-        await screen.findByText(/Preview or metadata failures across the library: 3/),
-      ).toBeVisible();
+      expect(await screen.findByText(/could not be made in the whole library: 3/)).toBeVisible();
     });
   });
 
@@ -664,7 +662,7 @@ describe("BackgroundWorkPanel", () => {
     it("refreshes administrator maintenance independently", async () => {
       const api = stubApi();
       renderPanel(api);
-      await screen.findByRole("heading", { name: "Preview and metadata processing" });
+      await screen.findByRole("heading", { name: "What PrintStash prepares for your files" });
       await waitFor(() => expect(socket.onmessage).not.toBeNull());
 
       socket.onmessage?.({
@@ -683,7 +681,7 @@ describe("BackgroundWorkPanel", () => {
     it("stops listening when it leaves the page", async () => {
       const api = stubApi();
       const { unmount } = renderPanel(api);
-      await screen.findByRole("heading", { name: "Preview and metadata processing" });
+      await screen.findByRole("heading", { name: "What PrintStash prepares for your files" });
       await waitFor(() => expect(socket.onmessage).not.toBeNull());
 
       unmount();
@@ -724,7 +722,7 @@ describe("derivative controls", () => {
     renderPanel(api);
     await user.click(
       await screen.findByRole("switch", {
-        name: "Mesh metadata and preview images",
+        name: "3D files",
         checked: true,
       }),
     );
@@ -736,11 +734,14 @@ describe("derivative controls", () => {
     );
     await waitFor(() =>
       expect(
-        screen.getByRole("switch", { name: "Mesh metadata and preview images", checked: false }),
+        screen.getByRole("switch", {
+          name: "3D files",
+          checked: false,
+        }),
       ).toBeVisible(),
     );
-    expect(screen.getByRole("button", { name: "Use deployment default" })).toBeVisible();
-    await user.click(screen.getByRole("button", { name: "Use deployment default" }));
+    expect(screen.getByRole("button", { name: "Use the server's default" })).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Use the server's default" }));
     await waitFor(() =>
       expect(api.setPolicy).toHaveBeenCalledWith(
         { derivatives_mesh_enabled: null },
@@ -749,14 +750,40 @@ describe("derivative controls", () => {
     );
   });
 
-  it("names the compact viewer meshes in the processing list", async () => {
+  it("offers one switch for all the work that shares a setting", async () => {
     const overview = aWorkOverview();
     const [mesh] = overview.definitions;
     renderPanel(
-      stubApi({ ...overview, definitions: [{ ...mesh, name: "derivatives.viewer_mesh" }] }),
+      stubApi({
+        ...overview,
+        definitions: [mesh, { ...mesh, name: "derivatives.viewer_mesh" }],
+      }),
     );
 
-    expect(await screen.findByRole("switch", { name: "Compact 3D viewer meshes" })).toBeVisible();
+    expect(await screen.findAllByRole("switch")).toHaveLength(1);
+    expect(screen.getByRole("switch", { name: "3D files" })).toHaveAccessibleDescription(
+      /the 3D view of STL, 3MF, STEP/,
+    );
+  });
+
+  it("turns everything off with a single request", async () => {
+    const user = userEvent.setup();
+    const overview = aWorkOverview();
+    const [mesh] = overview.definitions;
+    const api = stubApi({
+      ...overview,
+      definitions: [mesh, { ...mesh, name: "derivatives.gcode" }],
+    });
+    renderPanel(api);
+
+    await user.click(await screen.findByRole("button", { name: "Turn all off" }));
+
+    await waitFor(() =>
+      expect(api.setPolicy).toHaveBeenCalledExactlyOnceWith(
+        { derivatives_mesh_enabled: false, derivatives_gcode_enabled: false },
+        expect.objectContaining({ signal: expect.any(AbortSignal) }),
+      ),
+    );
   });
 
   it("controls multi-angle previews apart from mesh covers", async () => {
@@ -778,7 +805,10 @@ describe("derivative controls", () => {
     const api = stubApi(withPreviews);
     renderPanel(api);
     await user.click(
-      await screen.findByRole("switch", { name: "Multi-angle Model card views", checked: true }),
+      await screen.findByRole("switch", {
+        name: "Extra angles on Model cards",
+        checked: true,
+      }),
     );
     await waitFor(() =>
       expect(api.setPolicy).toHaveBeenCalledWith(
@@ -787,7 +817,10 @@ describe("derivative controls", () => {
       ),
     );
     expect(
-      screen.getByRole("switch", { name: "Mesh metadata and preview images", checked: true }),
+      screen.getByRole("switch", {
+        name: "3D files",
+        checked: true,
+      }),
     ).toBeEnabled();
   });
 
@@ -801,14 +834,17 @@ describe("derivative controls", () => {
     renderPanel(api);
     await user.click(
       await screen.findByRole("switch", {
-        name: "Mesh metadata and preview images",
+        name: "3D files",
         checked: true,
       }),
     );
     await waitFor(() => expect(api.setPolicy).toHaveBeenCalled());
     await waitFor(() =>
       expect(
-        screen.getByRole("switch", { name: "Mesh metadata and preview images", checked: true }),
+        screen.getByRole("switch", {
+          name: "3D files",
+          checked: true,
+        }),
       ).toBeVisible(),
     );
     expect(api.overview).toHaveBeenCalledTimes(1);
@@ -817,7 +853,10 @@ describe("derivative controls", () => {
   it("refreshes on a policy notice", async () => {
     const api = stubApi();
     renderPanel(api);
-    await screen.findByRole("switch", { name: "Mesh metadata and preview images", checked: true });
+    await screen.findByRole("switch", {
+      name: "3D files",
+      checked: true,
+    });
     await waitFor(() => expect(socket.onmessage).not.toBeNull());
     const calls = vi.mocked(api.overview).mock.calls.length;
     socket.onmessage?.({ data: JSON.stringify({ type: "derivative_policy" }) });
@@ -835,7 +874,7 @@ describe("work query ownership", () => {
       </>,
     );
     expect(
-      await screen.findAllByRole("heading", { name: "Preview and metadata processing" }),
+      await screen.findAllByRole("heading", { name: "What PrintStash prepares for your files" }),
     ).toHaveLength(2);
     expect(api.overview).toHaveBeenCalledTimes(1);
     expect(api.jobs).toHaveBeenCalledTimes(1);
@@ -862,7 +901,7 @@ describe("work query ownership", () => {
     expect(api.overview).toHaveBeenCalledTimes(1);
     act(() => deliver(aWorkOverview()));
     expect(
-      await screen.findByRole("heading", { name: "Preview and metadata processing" }),
+      await screen.findByRole("heading", { name: "What PrintStash prepares for your files" }),
     ).toBeVisible();
   });
 
@@ -872,7 +911,7 @@ describe("work query ownership", () => {
     });
     renderPanel(api);
     expect(
-      await screen.findByRole("heading", { name: "Preview and metadata processing" }),
+      await screen.findByRole("heading", { name: "What PrintStash prepares for your files" }),
     ).toBeVisible();
     expect(screen.getByRole("alert")).toBeVisible();
   });
@@ -896,8 +935,8 @@ describe("work query ownership", () => {
     const api = stubApi();
     renderPanel(api);
     await openAdvanced(user);
-    await user.click(await screen.findByRole("tab", { name: "Worker settings" }));
-    const input = screen.getByLabelText("Concurrency for Native derivation");
+    await user.click(await screen.findByRole("tab", { name: "Speed" }));
+    const input = screen.getByLabelText("Concurrency for 3D file processing");
     await user.clear(input);
     await user.type(input, "7");
     const updated = aWorkOverview();
@@ -905,7 +944,7 @@ describe("work query ownership", () => {
     vi.mocked(api.overview).mockResolvedValue(updated);
     await user.click(screen.getByRole("button", { name: "Refresh" }));
     await waitFor(() => expect(api.overview).toHaveBeenCalledTimes(2));
-    expect(screen.getByLabelText("Concurrency for Native derivation")).toHaveValue(7);
+    expect(screen.getByLabelText("Concurrency for 3D file processing")).toHaveValue(7);
   });
 
   it("retires work presentation on account scope change", async () => {
@@ -923,13 +962,9 @@ describe("work query ownership", () => {
         ),
     });
     renderPanel(api);
-    expect(
-      await screen.findByText(/Preview or metadata failures across the library: 3/),
-    ).toBeVisible();
+    expect(await screen.findByText(/could not be made in the whole library: 3/)).toBeVisible();
     act(() => retirePrivateSessionScope());
-    expect(
-      screen.queryByText(/Preview or metadata failures across the library: 3/),
-    ).not.toBeInTheDocument();
+    expect(screen.queryByText(/could not be made in the whole library: 3/)).not.toBeInTheDocument();
     act(() => deliver(aWorkOverview()));
   });
 });
@@ -966,8 +1001,8 @@ describe("work lifetime", () => {
     });
     renderPanel(api);
     await openAdvanced(user);
-    await user.click(screen.getByRole("tab", { name: "Worker settings" }));
-    const input = screen.getByLabelText("Concurrency for Native derivation");
+    await user.click(screen.getByRole("tab", { name: "Speed" }));
+    const input = screen.getByLabelText("Concurrency for 3D file processing");
     await user.clear(input);
     await user.type(input, "3");
     await user.click(screen.getByRole("button", { name: "Save" }));
@@ -975,10 +1010,8 @@ describe("work lifetime", () => {
     await act(async () => {
       deliver(busyOverview());
     });
-    expect(
-      screen.queryByText(/Preview or metadata failures across the library: 3/),
-    ).not.toBeInTheDocument();
-    expect(screen.queryByText("Lane Native derivation updated")).not.toBeInTheDocument();
+    expect(screen.queryByText(/could not be made in the whole library: 3/)).not.toBeInTheDocument();
+    expect(screen.queryByText("Lane 3D file processing updated")).not.toBeInTheDocument();
   });
 
   it("aborts work mutation when its view leaves", async () => {
@@ -997,8 +1030,8 @@ describe("work lifetime", () => {
     });
     const view = renderPanel(api);
     await openAdvanced(user);
-    await user.click(screen.getByRole("tab", { name: "Worker settings" }));
-    const input = screen.getByLabelText("Concurrency for Native derivation");
+    await user.click(screen.getByRole("tab", { name: "Speed" }));
+    const input = screen.getByLabelText("Concurrency for 3D file processing");
     await user.clear(input);
     await user.type(input, "3");
     await user.click(screen.getByRole("button", { name: "Save" }));
@@ -1007,7 +1040,7 @@ describe("work lifetime", () => {
     await act(async () => {
       deliver(aWorkOverview());
     });
-    expect(screen.queryByText("Lane Native derivation updated")).not.toBeInTheDocument();
+    expect(screen.queryByText("Lane 3D file processing updated")).not.toBeInTheDocument();
   });
 
   it("keeps work data after denied writes", async () => {
@@ -1020,7 +1053,7 @@ describe("work lifetime", () => {
     renderPanel(api);
     await user.click(await screen.findByRole("button", { name: "Retry Mesh derivatives" }));
     await waitFor(() => expect(api.retry).toHaveBeenCalledTimes(1));
-    expect(screen.getByText(/Preview or metadata failures across the library: 3/)).toBeVisible();
+    expect(screen.getByText(/could not be made in the whole library: 3/)).toBeVisible();
   });
 });
 
@@ -1037,8 +1070,8 @@ describe("work drafts", () => {
     });
     renderPanel(api);
     await openAdvanced(user);
-    await user.click(screen.getByRole("tab", { name: "Worker settings" }));
-    const input = screen.getByLabelText("Concurrency for Native derivation");
+    await user.click(screen.getByRole("tab", { name: "Speed" }));
+    const input = screen.getByLabelText("Concurrency for 3D file processing");
     await user.clear(input);
     await user.type(input, "3");
     await user.click(screen.getByRole("button", { name: "Save" }));
@@ -1048,7 +1081,7 @@ describe("work drafts", () => {
     vi.mocked(api.overview).mockResolvedValue(later);
     await user.click(screen.getByRole("button", { name: "Refresh" }));
     await waitFor(() =>
-      expect(screen.getByLabelText("Concurrency for Native derivation")).toHaveValue(4),
+      expect(screen.getByLabelText("Concurrency for 3D file processing")).toHaveValue(4),
     );
   });
 
@@ -1067,8 +1100,8 @@ describe("work drafts", () => {
     });
     renderPanel(api);
     await openAdvanced(user);
-    await user.click(screen.getByRole("tab", { name: "Worker settings" }));
-    const input = screen.getByLabelText("Concurrency for Native derivation");
+    await user.click(screen.getByRole("tab", { name: "Speed" }));
+    const input = screen.getByLabelText("Concurrency for 3D file processing");
     await user.clear(input);
     await user.type(input, "3");
     await user.click(screen.getByRole("button", { name: "Save" }));
@@ -1079,7 +1112,7 @@ describe("work drafts", () => {
       deliver(saved);
     });
     await waitFor(() => expect(screen.getByRole("button", { name: "Save" })).toBeEnabled());
-    expect(screen.getByLabelText("Concurrency for Native derivation")).toHaveValue(7);
+    expect(screen.getByLabelText("Concurrency for 3D file processing")).toHaveValue(7);
   });
 
   it.each(["anonymous", "member"])("does not read administrator work for %s", async (role) => {
@@ -1091,7 +1124,7 @@ describe("work drafts", () => {
     expect(api.overview).not.toHaveBeenCalled();
     expect(api.jobs).not.toHaveBeenCalled();
     expect(
-      screen.queryByRole("heading", { name: "Preview and metadata processing" }),
+      screen.queryByRole("heading", { name: "What PrintStash prepares for your files" }),
     ).not.toBeInTheDocument();
   });
 
@@ -1156,7 +1189,7 @@ describe("work recovery authority", () => {
       expect(await screen.findByRole("alert")).toBeVisible();
       expect(screen.queryByText("Private admin job")).not.toBeInTheDocument();
       expect(
-        screen.queryByRole("heading", { name: "Preview and metadata processing" }),
+        screen.queryByRole("heading", { name: "What PrintStash prepares for your files" }),
       ).not.toBeInTheDocument();
     },
   );
@@ -1179,7 +1212,7 @@ describe("work recovery authority", () => {
       expect(await screen.findByRole("alert")).toBeVisible();
       expect(screen.getByText("Private admin job")).toBeVisible();
       expect(
-        screen.getByRole("heading", { name: "Preview and metadata processing" }),
+        screen.getByRole("heading", { name: "What PrintStash prepares for your files" }),
       ).toBeVisible();
     },
   );
@@ -1194,7 +1227,7 @@ describe("work recovery authority", () => {
     renderPanel(api);
 
     expect(
-      await screen.findByRole("heading", { name: "Preview and metadata processing" }),
+      await screen.findByRole("heading", { name: "What PrintStash prepares for your files" }),
     ).toBeVisible();
     expect(await screen.findByText("Could not load this list.")).toBeVisible();
     expect(screen.queryByText("Nothing is running or waiting right now.")).not.toBeInTheDocument();
@@ -1208,7 +1241,7 @@ describe("work recovery authority", () => {
     renderPanel(api);
 
     expect(
-      await screen.findByRole("heading", { name: "Preview and metadata processing" }),
+      await screen.findByRole("heading", { name: "What PrintStash prepares for your files" }),
     ).toBeVisible();
     expect(screen.getByText("Loading…")).toBeVisible();
     expect(screen.queryByText("Nothing is running or waiting right now.")).not.toBeInTheDocument();
@@ -1253,7 +1286,9 @@ describe("work authority recovery", () => {
     await user.click(screen.getByRole("button", { name: "Refresh" }));
 
     expect(await screen.findByText("Current admin job")).toBeVisible();
-    expect(screen.getByRole("heading", { name: "Preview and metadata processing" })).toBeVisible();
+    expect(
+      screen.getByRole("heading", { name: "What PrintStash prepares for your files" }),
+    ).toBeVisible();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 });

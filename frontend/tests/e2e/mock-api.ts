@@ -792,9 +792,9 @@ function storageProviders() {
       id: "local",
       label: "This machine",
       category: "this_machine",
-      description: "Local filesystem directories.",
+      description: "Folders on this server.",
       expected_tier: "verified",
-      expected_tier_note: "Verified on local filesystems with working hardlinks.",
+      expected_tier_note: "PrintStash can confirm that every file it saves here is complete.",
       consequences: [],
       documentation_url: "/docs/storage-providers.md#local",
       available: true,
@@ -2527,6 +2527,15 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
   }
   if (url.pathname === "/api/v1/config/mcp" && req.method === "GET") {
     sendJson(res, { url: null });
+    return;
+  }
+  if (url.pathname === "/api/v1/config/mcp/access" && req.method === "GET") {
+    sendJson(res, {
+      enabled: false,
+      address: null,
+      edit_epoch: "a".repeat(32),
+      edit_version: 1,
+    });
     return;
   }
 

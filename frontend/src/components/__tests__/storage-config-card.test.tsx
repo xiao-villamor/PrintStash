@@ -734,7 +734,9 @@ describe("Configured Vault migration entry", () => {
     expect(safety?.firstElementChild).toHaveClass("text-success");
     expect(screen.getByText("/data/files")).toBeVisible();
     expect(screen.getByText("/data/thumbs")).toBeVisible();
-    expect(screen.queryByText("Verified on local filesystems with working hardlinks.")).toBeNull();
+    expect(
+      screen.queryByText("PrintStash can confirm that every file it saves here is complete."),
+    ).toBeNull();
   });
   it("shows configured local paths when the provider has no path overrides", async () => {
     renderCard({
@@ -1141,9 +1143,9 @@ describe("Storage configuration ownership", () => {
       },
     );
     await screen.findByText("/data/files");
-    await userEvent.click(await screen.findByRole("button", { name: "Switch Vault storage" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Switch to the new place" }));
     await userEvent.click(
-      within(screen.getByRole("dialog")).getByRole("button", { name: "Switch Vault storage" }),
+      within(screen.getByRole("dialog")).getByRole("button", { name: "Switch to the new place" }),
     );
     expect(await screen.findByText("/active/files", { exact: true })).toBeVisible();
     expect(screen.queryByText("/data/files", { exact: true })).toBeNull();

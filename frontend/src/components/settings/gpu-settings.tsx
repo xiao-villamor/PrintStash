@@ -47,7 +47,9 @@ export function GpuSettings({ active, viewer }: { active: boolean; viewer: Viewe
       )}
       <SettingsCard
         title={uiText("3D rendering")}
-        description={uiText("Choose how 3D models are rendered in this browser.")}
+        description={uiText(
+          "How this browser draws 3D models. If models look wrong or do not appear, use the first option.",
+        )}
         action={<SettingsScope scope="browser" />}
       >
         <SettingsChoiceCards
@@ -61,18 +63,22 @@ export function GpuSettings({ active, viewer }: { active: boolean; viewer: Viewe
           options={[
             {
               value: "webgl",
-              label: uiText("WebGL compatibility"),
+              label: uiText("Most compatible (WebGL)"),
               detail: uiText("Works on every supported browser."),
             },
             {
               value: "auto",
               label: uiText("Automatic · experimental"),
-              detail: uiText("WebGPU requires HTTPS or localhost. Unavailable devices use WebGL."),
+              detail: uiText(
+                "Uses the newer WebGPU when this device has it, and WebGL otherwise. Needs HTTPS or localhost.",
+              ),
             },
             {
               value: "webgpu",
               label: uiText("WebGPU · experimental"),
-              detail: uiText("Fastest on recent GPUs. Unavailable devices use WebGL."),
+              detail: uiText(
+                "Fastest on recent graphics cards. Uses WebGL if this device lacks it.",
+              ),
             },
           ]}
         />

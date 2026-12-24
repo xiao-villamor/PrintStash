@@ -239,8 +239,8 @@ export function WorkspaceMenu({
       <div role="separator" className="mx-0.5 my-1 border-t border-border" />
       <div className={cn(mobile && "workspace-tools grid", mobile && isAdmin && "grid-cols-2")}>
         {userId !== null && <WorkspaceMcpMenu userId={userId} onNavigate={onNavigate} />}
+        {isAdmin && <div className="grid col-span-full">{destination(guide, false)}</div>}
         {mobile && isAdmin && destination(trash, false)}
-        {isAdmin && destination(guide, false)}
         <a
           href="https://www.printstash.org/docs/"
           role="menuitem"

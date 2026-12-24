@@ -422,6 +422,8 @@ const ERROR_MESSAGES = {
   insight_maintenance_exists: "This insight already has a maintenance window.",
   maintenance_window_invalid: "Choose a future start and an end after it.",
   server_error: "The server had a problem. Try again in a moment.",
+  mcp_address_invalid:
+    "Use an address that starts with https:// and has nothing after the host name.",
 } satisfies Record<string, string>;
 
 /** A server detail code the vault ships copy for. */
