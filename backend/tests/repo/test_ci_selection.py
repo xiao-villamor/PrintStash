@@ -322,6 +322,11 @@ class TestReaders:
             ("browser-harness", f"{E2E}helpers.ts", f"{E2E}helpers.ts"),
             (
                 "browser-smoke",
+                "frontend/scripts/playwright-*",
+                "frontend/scripts/playwright-installation.ts",
+            ),
+            (
+                "browser-smoke",
                 "frontend/scripts/startup-preload.ts",
                 "frontend/scripts/startup-preload.ts",
             ),

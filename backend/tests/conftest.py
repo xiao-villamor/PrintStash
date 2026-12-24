@@ -58,6 +58,7 @@ from tests._bounds import (  # noqa: E402
 from tests._bounds import (  # noqa: E402
     pytest_runtest_teardown as pytest_runtest_teardown,
 )
+from tests._scratch_capacity import preflight_scratch  # noqa: E402
 from tests._statements import StatementLog  # noqa: E402
 from tests._writer_collisions import COLLISIONS  # noqa: E402
 from tests.fixtures.native_extension import (  # noqa: E402
@@ -230,8 +231,11 @@ def _init_test_db(engine: Engine) -> None:
     SQLModel.metadata.create_all(engine)
 
 
-_init_test_db(_test_engine)
-_init_test_db(_threaded_engine)
+@pytest.hookimpl(tryfirst=True)
+def pytest_configure(config: pytest.Config) -> None:
+    preflight_scratch(config)
+    _init_test_db(_test_engine)
+    _init_test_db(_threaded_engine)
 
 
 def _all_table_names() -> list[str]:

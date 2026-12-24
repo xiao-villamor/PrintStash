@@ -18,6 +18,12 @@ when the user explicitly requests it, or for release verification.
 
 ## Run the selected lanes
 
+For a mapped workflow, start at the repository root with
+`python3 scripts/first_test.py library collection filter`. Substitute action
+words or a path from the [workflow map](../../../APP-MAP.md#first-tests-by-workflow).
+The command prints the owner and a first check. Use the affected callers to
+choose any additional checks.
+
 ```bash
 # from backend/
 uv sync --locked --extra dev  # once in a clean checkout
@@ -41,6 +47,12 @@ pnpm exec playwright test tests/e2e-real/thing.spec.ts --config=playwright.real.
 ```
 
 - `./scripts/test.sh --help` lists the other backend lanes.
+- If the scratch check reports insufficient space, follow its
+  [volume guidance](../../../CONTRIBUTING.md#focused-verification).
+  Always give `--basetemp` a new path because pytest clears it.
+- For repeated jsdom scroll warnings in a local run, use
+  `node scripts/vitest-compact.mjs <test file>` from `frontend/` with the same
+  Vitest selectors. Use the regular command for the full diagnostic sequence.
 - CI also refuses a new `Any` or type-ignore comment in `backend/app`. See the
   [type checks](../../../CONTRIBUTING.md#required-ty-check). Pyright alone exits 0
   on a configuration error, so run the script.

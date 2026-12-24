@@ -175,6 +175,7 @@ RULES: tuple[tuple[str, frozenset[str]], ...] = (
     ("frontend/scripts/viewer-representation-pilot*", WEB | {"browser-viewer"}),
     ("frontend/scripts/*-assets.ts", WEB | JOURNEYS | {"browser-viewer"}),
     ("frontend/scripts/startup-preload.ts", WEB | JOURNEYS | {"browser-viewer"}),
+    ("frontend/scripts/playwright-*", WEB | JOURNEYS),
     ("frontend/scripts/*", WEB),
     ("frontend/tools/*", WEB),
     ("frontend/src/*/__tests__/*", WEB),
