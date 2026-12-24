@@ -30,8 +30,7 @@ from app.schemas.models import (
 )
 
 from .filters import filtered_with_rank
-from .listing import _lazy_model_tags
-from .projections import _hydrate_list_rows
+from .projections import hydrate_list_rows, lazy_model_tags
 
 
 def _job_sort_stats():
@@ -223,7 +222,7 @@ def _page_rows(
     limit: int,
 ):
     return session.execute(
-        stmt.options(_lazy_model_tags()).add_columns(sort_value).limit(limit + 1)
+        stmt.options(lazy_model_tags()).add_columns(sort_value).limit(limit + 1)
     ).all()
 
 
@@ -267,7 +266,7 @@ def page_items(
             sort, last_value, last_model.id, total, filter_key
         )
     return ModelPageRead(
-        items=_hydrate_list_rows(session, user, models),
+        items=hydrate_list_rows(session, user, models),
         next_cursor=next_cursor,
         total=total,
     )

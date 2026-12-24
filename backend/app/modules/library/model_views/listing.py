@@ -5,8 +5,6 @@ from __future__ import annotations
 from typing import List, Literal, Optional
 
 from sqlalchemy import func
-from sqlalchemy.orm import class_mapper, lazyload
-from sqlalchemy.orm.interfaces import LoaderOption
 from sqlmodel import Session, col, select
 
 from app.db.models import (
@@ -22,11 +20,7 @@ from app.schemas.models import (
 
 from .access import accessible_live_model_ids_stmt
 from .filters import _filtered_stmt, filtered_with_rank
-from .projections import _hydrate_list_rows, collection_name_for
-
-
-def _lazy_model_tags() -> LoaderOption:
-    return lazyload(class_mapper(Model).get_property("tags").class_attribute)
+from .projections import collection_name_for, hydrate_list_rows, lazy_model_tags
 
 
 def read_items_by_ids(
@@ -39,7 +33,7 @@ def read_items_by_ids(
         return []
     rows = session.exec(
         select(Model)
-        .options(_lazy_model_tags())
+        .options(lazy_model_tags())
         .where(
             col(Model.id).in_(model_ids),
             col(Model.id).in_(
@@ -49,7 +43,7 @@ def read_items_by_ids(
             ),
         )
     ).all()
-    return _hydrate_list_rows(session, user, list(rows))
+    return hydrate_list_rows(session, user, list(rows))
 
 
 def list_items(
@@ -89,13 +83,13 @@ def list_items(
     # updated_at (e.g. a batch ZIP import) sort non-deterministically, so
     # pagination can repeat or skip rows across page boundaries.
     stmt = (
-        stmt.options(_lazy_model_tags())
+        stmt.options(lazy_model_tags())
         .order_by(col(Model.updated_at).desc(), col(Model.id).desc())
         .offset(offset)
         .limit(limit)
     )
     rows = session.exec(stmt).all()
-    return _hydrate_list_rows(session, user, list(rows))
+    return hydrate_list_rows(session, user, list(rows))
 
 
 def outliner_items(

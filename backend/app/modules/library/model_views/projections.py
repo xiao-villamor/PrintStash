@@ -10,6 +10,8 @@ from typing import Optional
 from printstash_core.mesh.measurements import encode_volume
 from pydantic import ValidationError
 from sqlalchemy import Select, bindparam, case, func, text
+from sqlalchemy.orm import class_mapper, lazyload
+from sqlalchemy.orm.interfaces import LoaderOption
 from sqlmodel import Session, select
 
 from app.core.time import ensure_utc
@@ -326,7 +328,11 @@ def mesh_facts(
     return mesh_file_ids, bounding_boxes
 
 
-def _hydrate_list_rows(
+def lazy_model_tags() -> LoaderOption:
+    return lazyload(class_mapper(Model).get_property("tags").class_attribute)
+
+
+def hydrate_list_rows(
     session: Session, user: User, rows: list[Model]
 ) -> list[ModelListItem]:
     """Compose one already-ordered Model page with bounded batch queries."""
