@@ -135,8 +135,10 @@ async def _post_token(
     return value
 
 
-async def discover(provider: OIDCProvider) -> dict[str, Any]:
-    """The provider's published endpoints, refused unless a sign-in could use them."""
+async def _discovery(provider: OIDCProvider | None = None) -> dict[str, Any]:
+    """Published endpoints a sign-in could use, from the saved provider by default."""
+    if provider is None:
+        provider = _configured_provider()
     issuer = provider.issuer()
     try:
         document = await _get_json(f"{issuer}/.well-known/openid-configuration")
@@ -154,14 +156,10 @@ async def discover(provider: OIDCProvider) -> dict[str, Any]:
     return document
 
 
-async def _discovery() -> dict[str, Any]:
-    return await discover(_configured_provider())
-
-
 async def check(provider: OIDCProvider) -> OIDCCheckOutcome:
     """Whether *provider* publishes a configuration a sign-in could use."""
     try:
-        await discover(provider)
+        await _discovery(provider)
     except OIDCError as exc:
         return _CHECK_OUTCOMES[exc.code]
     return OIDCCheckOutcome.READY
