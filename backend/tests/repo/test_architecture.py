@@ -707,6 +707,18 @@ class TestCommittedBoundaries:
 
         assert compare(before, after) == []
 
+    def test_rejects_another_modules_same_private_name(self, compare):
+        path = "app/modules/media/one.py"
+        owners = [
+            ("app/modules/media/two.py", "_state = {}\n"),
+            ("app/modules/media/three.py", "_state = {}\n"),
+        ]
+        before = [*owners, (path, "from .two import _state")]
+        after = [*owners, (path, "from .three import _state")]
+        assert compare(before, after) == [
+            "app.modules.media.one -> app.modules.media.three._state"
+        ]
+
     def test_does_not_trade_one_private_name_for_another(self, compare):
         path = "app/modules/media/one.py"
         other = "from app.core.config import _frozen\n"

@@ -325,12 +325,13 @@ def outside_private_uses(
 
 
 def new_private_uses(before: set[Dependency], after: set[Dependency]) -> list[str]:
-    """Uses the change adds, letting a use of the same name move between files."""
-    removed = Counter(dependency.symbol for dependency in before - after)
+    """A consumer may move without granting access to a different declaration."""
+    removed = Counter((d.target, d.symbol) for d in before - after)
     added = []
     for dependency in sorted(after - before):
-        if removed[dependency.symbol]:
-            removed[dependency.symbol] -= 1
+        declaration = dependency.target, dependency.symbol
+        if removed[declaration]:
+            removed[declaration] -= 1
         else:
             added.append(dependency.private_key)
     return added

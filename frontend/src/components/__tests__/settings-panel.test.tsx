@@ -2577,12 +2577,13 @@ describe("Model image recreation across sessions", () => {
   }
 
   async function readyToRecreate(views: boolean) {
-    const mode = await screen.findByRole("radio", {
+    const card = within(await screen.findByRole("group", { name: "Model preview images" }));
+    const mode = await card.findByRole("radio", {
       name: views ? "Angle views" : "One thumbnail",
     });
     await waitFor(() => expect(mode).toBeEnabled());
     await waitFor(() => expect(mode).toBeChecked());
-    return screen.getByRole("button", { name: "Recreate all images" });
+    return card.getByRole("button", { name: "Recreate all images" });
   }
 
   const signInAsAnotherAdmin = () =>

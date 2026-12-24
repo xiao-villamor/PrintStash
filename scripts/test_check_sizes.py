@@ -79,6 +79,15 @@ class GitSnapshots(unittest.TestCase):
         with contextlib.chdir(self.root), contextlib.redirect_stdout(output):
             return lint.check(*trees), output.getvalue()
 
+    def test_extension_preserves_the_existing_growth_limit(self):
+        path = "browser-extension/popup.ts"
+        previous = {path: lines(1600)}
+        status, message = self.compare(previous, {path: lines(1611)})
+        self.assertEqual(status, 1)
+        self.assertIn(f"{path}: file of 1611 lines, was 1600, may reach 1610", message)
+        reduced = {path: lines(1599), "browser-extension/popup.test.ts": lines(1800)}
+        self.assertEqual(self.compare(previous, reduced), (0, ""))
+
     def test_rejects_growth(self):
         for before, after, message in [
             ({}, {APP: lines(1501)}, f"{APP}: file of 1501 lines, new, may reach 1500"),

@@ -257,19 +257,33 @@ class _SchedulerReferences(ast.NodeVisitor):
             and self.names.get(expr.value.id) == "asyncio"
         )
 
+    def _thread_result(self, value: ast.expr) -> bool:
+        if isinstance(value, ast.Name):
+            return self.names.get(value.id) == "thread_result"
+        return isinstance(value, ast.Call) and self._is_to_thread(value.func)
+
     def visit_Assign(self, node: ast.Assign) -> None:
-        offload = self._is_to_thread(node.value)
+        binding = None
+        if self._is_to_thread(node.value):
+            binding = "to_thread"
+        elif self._thread_result(node.value):
+            binding = "thread_result"
         self.visit(node.value)
         for target in node.targets:
             self.visit(target)
-            if offload and isinstance(target, ast.Name):
-                self.names[target.id] = "to_thread"
+            if binding and isinstance(target, ast.Name):
+                self.names[target.id] = binding
 
     def visit_Await(self, node: ast.Await) -> None:
-        if self.in_worker_loop and isinstance(node.value, ast.Call):
-            for call in (node.value, *node.value.args):
-                if isinstance(call, ast.Call) and self._is_to_thread(call.func):
-                    self.found = True
+        value = node.value
+        if self.in_worker_loop and (
+            self._thread_result(value)
+            or (
+                isinstance(value, ast.Call)
+                and any(map(self._thread_result, value.args))
+            )
+        ):
+            self.found = True
         self.generic_visit(node)
 
     def visit_arguments(self, node: ast.arguments) -> None:
@@ -518,6 +532,42 @@ class TestBackgroundWorkBoundaries:
                 "    while True: await asyncio.gather(asyncio.to_thread(work))",
                 True,
                 id="worker-gather",
+            ),
+            pytest.param(
+                "import asyncio\n"
+                "async def worker():\n"
+                "    while True:\n"
+                "        pending = asyncio.to_thread(work)\n"
+                "        await pending",
+                True,
+                id="worker-pending-thread",
+            ),
+            pytest.param(
+                "from asyncio import to_thread as offload\n"
+                "async def worker():\n"
+                "    while True:\n"
+                "        pending = offload(work)\n"
+                "        await gather(pending)",
+                True,
+                id="worker-pending-gather",
+            ),
+            pytest.param(
+                "import asyncio\n"
+                "async def worker():\n"
+                "    while True:\n"
+                "        pending = asyncio.to_thread(work)\n"
+                "        pending = other()\n"
+                "        await pending",
+                False,
+                id="worker-pending-rebound",
+            ),
+            pytest.param(
+                "import asyncio\n"
+                "async def once():\n"
+                "    pending = asyncio.to_thread(work)\n"
+                "    return await pending",
+                False,
+                id="worker-pending-once",
             ),
             pytest.param(
                 "import asyncio\n"

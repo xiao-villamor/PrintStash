@@ -150,6 +150,33 @@ class TestFirstTest:
         assert result.returncode == 0, result.stderr
         assert result.stdout.splitlines()[-1].endswith(f" -k {test} -q")
 
+    def test_accepts_the_literal_workflow_headings(self):
+        text = (
+            (REPO_ROOT / "APP-MAP.md")
+            .read_text()
+            .split("### First tests by workflow", 1)[1]
+            .split("\n#", 1)[0]
+        )
+        pairs = re.findall(
+            r"(?m)^- \*\*(.+?)\*\* — \[\w+\]\(([^)]+)\)[^\[\n]*Start with \[[^\]]+\]\([^)]+\)\.$",
+            text,
+        )
+        assert len(pairs) >= 12
+        for heading, owner in pairs:
+            result = lookup(REPO_ROOT, heading)
+            assert result.returncode == 0, (heading, result.stderr)
+            assert owner in result.stdout.splitlines()[0]
+
+    def test_locates_the_preview_settings_session_proof(self):
+        result = lookup(
+            REPO_ROOT, "frontend/src/components/settings/previews-settings.tsx"
+        )
+        assert result.returncode == 0, result.stderr
+        assert result.stdout.splitlines()[-1] == (
+            "cd frontend && pnpm exec vitest run src/components/__tests__/settings-panel.test.tsx "
+            "-t 'Model image recreation across sessions'"
+        )
+
     def test_narrows_a_filename_by_action(self):
         result = lookup(REPO_ROOT, "document_creation.py lost reply")
 
@@ -161,6 +188,7 @@ class TestFirstTest:
         [
             ("", "No matching"),
             ("unknown action", "No matching"),
+            ("→", "No matching"),
             ("missing/document_creation.py", "No matching"),
             ("library", "Ambiguous"),
             ("lost reply", "Ambiguous"),

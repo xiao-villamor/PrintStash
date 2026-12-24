@@ -31,6 +31,9 @@ def mapped_test(query: str) -> tuple[str, str, str, str, str] | None:
     section = markdown.split("### First tests by workflow\n", 1)
     if len(section) != 2:
         raise ValueError("Missing First tests by workflow in APP-MAP.md")
+    terms = query.replace("→", " ").split()
+    if not terms:
+        return None
     matches = []
     for line in section[1].splitlines():
         if line.startswith("#"):
@@ -39,7 +42,7 @@ def mapped_test(query: str) -> tuple[str, str, str, str, str] | None:
             continue
         action, symbol, owner, name, test = pair.groups()
         vocabulary = words(f"{action} {symbol} {owner} {name}")
-        if all(matches_term(term, vocabulary, owner, test) for term in query.split()):
+        if all(matches_term(term, vocabulary, owner, test) for term in terms):
             matches.append((action, symbol, owner, name, test))
     if len(matches) > 1:
         raise ValueError("Ambiguous query: " + ", ".join(row[0] for row in matches))
