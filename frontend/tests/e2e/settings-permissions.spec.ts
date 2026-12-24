@@ -74,12 +74,6 @@ test.describe("Member Settings presentation", () => {
             page.getByRole("button", { name: definition.messages[action], exact: true }),
           ).toHaveCount(0);
       });
-        await expect(upload).toBeDisabled();
-        for (const action of ["Upload backup", "Back up now"] as const)
-          await expect(
-            page.getByRole("button", { name: definition.messages[action], exact: true }),
-          ).toBeDisabled();
-      });
 
       test("omits an unreported member version", async ({ page }) => {
         await page.goto("/settings?section=about");
