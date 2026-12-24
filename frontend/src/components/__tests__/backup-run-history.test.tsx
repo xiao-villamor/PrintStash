@@ -100,6 +100,17 @@ describe("Backup run history", () => {
     expect(app.requestsWithMethod("POST")).toHaveLength(0);
   });
 
+  it("reads a time without an offset as UTC", async () => {
+    vi.stubEnv("TZ", "America/Los_Angeles");
+    const run = partialRun();
+    run.created_at = "2026-12-24T03:38:55.123456";
+    renderApp(<BackupRunHistory onPublished={vi.fn<() => void>()} />, {
+      routes: { "GET /api/v1/backups/runs": json([run]) },
+    });
+
+    expect(await screen.findByText("Dec 23, 2026, 7:38 PM")).toBeVisible();
+  });
+
   it("keeps the surviving copy visible during partial failure", async () => {
     renderApp(<BackupRunHistory onPublished={vi.fn<() => void>()} />, {
       routes: { "GET /api/v1/backups/runs": json([partialRun()]) },
@@ -237,6 +248,7 @@ describe("Backup run history", () => {
 
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
   taskCenter.resetTasksForNewSetup();
 });
 

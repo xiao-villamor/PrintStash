@@ -48,7 +48,7 @@ function AssistantRow({
 }
 
 /** Where an assistant connects to this PrintStash, and how each one is set up. */
-export function McpConnectionCard({ userId }: { userId: number }) {
+export function McpConnectionCard({ userId, admin }: { userId: number; admin: boolean }) {
   useUiLocale();
   const connection = useMcpConnection(userId);
   const url = connection.data?.url;
@@ -86,7 +86,11 @@ export function McpConnectionCard({ userId }: { userId: number }) {
             </Button>
           }
         >
-          {uiText("Remote MCP is disabled. Your PrintStash administrator can enable it.")}
+          {admin
+            ? uiText(
+                "Assistants cannot connect yet. Set VAULT_MCP_PUBLIC_URL to your public HTTPS address ending in /mcp, then restart PrintStash.",
+              )
+            : uiText("Remote MCP is disabled. Your PrintStash administrator can enable it.")}
         </SettingsEmptyRow>
       ) : (
         <>

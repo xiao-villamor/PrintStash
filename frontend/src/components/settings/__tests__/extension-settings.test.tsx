@@ -102,6 +102,16 @@ describe("ExtensionSettings", () => {
       expect(screen.queryByText(MINTED.api_key)).toBeNull();
     });
 
+    it("does not claim the extension is installed", async () => {
+      renderExtension();
+
+      await connectHere();
+
+      const first = within(screen.getByText("Add the extension").closest("li")!);
+      expect(first.getByText("1")).toBeVisible();
+      expect(first.getByText(/^Not there yet\?/)).toBeVisible();
+    });
+
     it("takes the key back when the connection is cancelled", async () => {
       const app = renderExtension({ [`DELETE ${KEYS}/9`]: () => json(null, 204) });
       await connectHere();

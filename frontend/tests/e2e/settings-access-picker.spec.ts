@@ -60,6 +60,13 @@ test.describe("Collections of a person", () => {
           .click();
         const dialog = page.getByRole("dialog");
         await expect(dialog).toHaveCSS("opacity", "1");
+        const search = dialog.getByRole("searchbox");
+        const icon = (await search.locator("xpath=preceding-sibling::*[1]").boundingBox())!;
+        const field = (await search.boundingBox())!;
+        const textInset = await search.evaluate((input) =>
+          Number.parseFloat(getComputedStyle(input).paddingLeft),
+        );
+        expect(field.x + textInset).toBeGreaterThan(icon.x + icon.width);
         const last = dialog.getByRole("checkbox", { name: "Workshop 12", exact: true });
         await last.scrollIntoViewIfNeeded();
         await last.check();

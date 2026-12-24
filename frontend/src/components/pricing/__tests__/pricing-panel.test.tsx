@@ -95,6 +95,7 @@ describe("PricingPanel", () => {
       const cost = (await screen.findByText("At cost, no tax")).closest("[role=row]");
 
       expect(cost).toHaveTextContent("Default");
+      expect(cost).toHaveTextContent("Used until you make a template the default.");
     });
 
     it("marks the template that holds the default rates", async () => {
@@ -148,6 +149,9 @@ describe("PricingPanel", () => {
       const dialog = await describeTemplate("Workshop", "40", "10");
 
       expect(dialog.getByText(/^sells for/)).toHaveTextContent("11.00");
+      expect(dialog.getByLabelText("Profit margin (%)")).toHaveAccessibleDescription(
+        "Share of the price, not of the cost.",
+      );
     });
 
     it("joins the list after saving", async () => {

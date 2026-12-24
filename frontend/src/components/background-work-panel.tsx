@@ -463,7 +463,7 @@ function BackgroundWorkView({
               { label: uiText("Running now"), value: running, icon: Activity },
               { label: uiText("Waiting to start"), value: waiting, icon: Layers },
               {
-                label: uiText("Recent failures"),
+                label: uiText("Failed previews and metadata"),
                 value: overview.failed_derivatives,
                 icon: AlertTriangle,
               },
@@ -591,7 +591,7 @@ function BackgroundWorkView({
           <SettingsCard
             title={uiText("Recent failures")}
             description={uiText(
-              "Preview or metadata failures across the library: {count}. Review and retry recent work here.",
+              "The latest failed work of any kind, backups included. Preview or metadata failures across the library: {count}.",
               { count: overview.failed_derivatives },
             )}
           >

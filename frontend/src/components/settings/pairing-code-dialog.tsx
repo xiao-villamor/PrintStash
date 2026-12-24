@@ -1,5 +1,5 @@
 import { Copy } from "lucide-react";
-import { useEffect, useEffectEvent, useState } from "react";
+import { useEffect, useEffectEvent, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { WaitingStatus } from "@/components/settings/waiting-status";
 import { Button } from "@/components/ui/button";
@@ -17,9 +17,53 @@ import {
 } from "@/lib/queries/settings-browsers";
 import { getSessionVersion } from "@/lib/session-transport";
 import { toast } from "@/lib/toast";
+import { cn } from "@/lib/utils";
 import type { BrowserDeviceRead, BrowserPairingCreateRead } from "@/types";
 
 const PAIRING_POLL_MS = 3000;
+
+function HandoverRow({
+  label,
+  value,
+  copyLabel,
+  spent = false,
+  action,
+}: {
+  label: string;
+  value: string;
+  copyLabel: string;
+  spent?: boolean;
+  action?: ReactNode;
+}) {
+  return (
+    <div className="flex items-center gap-3 rounded-md border border-border bg-background p-3 ps-5">
+      <div className="min-w-0 flex-1">
+        <p className="text-field text-muted-foreground">{label}</p>
+        <code
+          className={cn("break-all", spent ? "text-muted-foreground line-through" : "select-all")}
+        >
+          {value}
+        </code>
+      </div>
+      {action || (
+        <Button
+          variant="outline"
+          size="sm"
+          aria-label={copyLabel}
+          onClick={() =>
+            void copyText(value).then(
+              () => toast.success(uiText("Copied")),
+              () => toast.error(uiText("Could not copy.")),
+            )
+          }
+        >
+          <Copy className="size-3.5" aria-hidden />
+          {uiText("Copy")}
+        </Button>
+      )}
+    </div>
+  );
+}
 
 /** A code for a browser that is not this one, live until a browser claims it. */
 export function PairingCodeDialog({
@@ -86,7 +130,7 @@ export function PairingCodeDialog({
       onClose={onClose}
       title={uiText("Connect another browser")}
       description={uiText(
-        "In the other browser, open the extension, enter this PrintStash address and paste the code.",
+        "In the other browser, open the extension, then enter this address and this code.",
       )}
       className="settings-dialog sm:max-w-130"
       footer={
@@ -115,36 +159,24 @@ export function PairingCodeDialog({
         </p>
       ) : (
         <div className="grid gap-3">
-          <div className="flex items-center gap-3 rounded-md border border-border bg-background p-3 ps-5">
-            <code
-              className={
-                expired
-                  ? "min-w-0 flex-1 break-all text-muted-foreground line-through"
-                  : "min-w-0 flex-1 select-all break-all"
-              }
-            >
-              {pairing.code}
-            </code>
-            {expired ? (
-              <Button variant="outline" size="sm" onClick={() => renew()}>
-                {uiText("New code")}
-              </Button>
-            ) : (
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() =>
-                  void copyText(pairing.code).then(
-                    () => toast.success(uiText("Copied")),
-                    () => toast.error(uiText("Could not copy.")),
-                  )
-                }
-              >
-                <Copy className="size-3.5" aria-hidden />
-                {uiText("Copy")}
-              </Button>
-            )}
-          </div>
+          <HandoverRow
+            label={uiText("Address")}
+            value={window.location.origin}
+            copyLabel={uiText("Copy address")}
+          />
+          <HandoverRow
+            label={uiText("Code")}
+            value={pairing.code}
+            copyLabel={uiText("Copy code")}
+            spent={expired}
+            action={
+              expired && (
+                <Button variant="outline" size="sm" onClick={() => renew()}>
+                  {uiText("New code")}
+                </Button>
+              )
+            }
+          />
           {expired ? (
             <p role="status" className="text-sm text-muted-foreground">
               {uiText("This code expired. Create a new one to continue.")}

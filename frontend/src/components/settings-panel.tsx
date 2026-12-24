@@ -365,6 +365,7 @@ function SettingsSections() {
                 key={user.id}
                 active={activeSection === "api"}
                 userId={user.id}
+                admin={superuser}
                 apiKeys={apiKeys}
               />
             )}

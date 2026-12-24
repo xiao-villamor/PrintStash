@@ -56,7 +56,9 @@ describe("ApiSettings", () => {
 
       await userEvent.click(await screen.findByRole("button", { name: "Revoke Slicer" }));
 
-      expect(await screen.findByRole("dialog", { name: "Revoke this API key?" })).toBeVisible();
+      expect(await screen.findByRole("dialog", { name: "Revoke this API key?" })).toHaveTextContent(
+        "Anything using Slicer stops working immediately.",
+      );
       expect(app.requestsWithMethod("DELETE")).toHaveLength(0);
     });
 
@@ -264,6 +266,24 @@ describe("ApiSettings", () => {
       expect(await screen.findByRole("alert")).toHaveTextContent("API keys could not be loaded.");
       expect(screen.queryByText(MINTED.api_key)).toBeNull();
       expect(screen.getByRole("button", { name: "Create key" })).toBeDisabled();
+    });
+  });
+
+  describe("assistants while remote MCP is off", () => {
+    it("tells an administrator how to turn it on", async () => {
+      renderKeys();
+
+      expect(
+        await screen.findByText(/Set VAULT_MCP_PUBLIC_URL to your public HTTPS/),
+      ).toBeVisible();
+      expect(screen.queryByText(/Your PrintStash administrator can enable it/)).toBeNull();
+    });
+
+    it("sends a member to the administrator", async () => {
+      renderSettings({ at: SECTION, auth: memberSession() });
+
+      expect(await screen.findByText(/Your PrintStash administrator can enable it/)).toBeVisible();
+      expect(screen.queryByText(/VAULT_MCP_PUBLIC_URL/)).toBeNull();
     });
   });
 });

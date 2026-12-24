@@ -167,11 +167,18 @@ export function PricingPanel({ admin }: { admin: boolean }) {
             </div>
             {unnamedDefault && (
               <div role="row" className="settings-table-row">
-                <span role="cell" className="flex flex-wrap items-center gap-2 font-medium">
-                  {unnamedDefault.margin_percent === 0 && unnamedDefault.tax_percent === 0
-                    ? uiText("At cost, no tax")
-                    : uiText("Rates without a name")}
-                  <DefaultBadge />
+                <span role="cell">
+                  <span className="flex flex-wrap items-center gap-2 font-medium">
+                    {unnamedDefault.margin_percent === 0 && unnamedDefault.tax_percent === 0
+                      ? uiText("At cost, no tax")
+                      : uiText("Rates without a name")}
+                    <DefaultBadge />
+                  </span>
+                  {admin && (
+                    <span className="text-field text-muted-foreground">
+                      {uiText("Used until you make a template the default.")}
+                    </span>
+                  )}
                 </span>
                 <RateCells rates={unnamedDefault} example={example} />
                 <span role="cell" />

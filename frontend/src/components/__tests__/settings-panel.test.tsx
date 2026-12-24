@@ -702,8 +702,8 @@ describe("SettingsPanel", () => {
       expect(await screen.findByRole("heading", { level: 1, name: "Users" })).toBeVisible();
     });
 
-    it("finds Pricing where it lives now", async () => {
-      const nav = await search("margin");
+    it.each(["margin", "profit"])("finds Pricing where it lives now by %s", async (word) => {
+      const nav = await search(word);
 
       await userEvent.click(nav.getByRole("button", { name: /^Pricing/ }));
 

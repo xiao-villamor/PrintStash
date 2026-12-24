@@ -1,6 +1,6 @@
-import { currentLocale } from "@/lib/locale";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { formatDateTime } from "@/components/settings/settings-format";
 import { Button } from "@/components/ui/button";
 import { backupRunsOptions, useBackupDestinationRetry } from "@/lib/queries/settings-backup-runs";
 import { useAuth } from "@/lib/auth-context";
@@ -90,7 +90,7 @@ export function BackupRunHistory({ onPublished }: { onPublished: () => void }) {
           <div className="flex flex-wrap items-baseline justify-between gap-2">
             <p className="text-sm font-medium">{runLabels[run.outcome]}</p>
             <time className="text-xs text-muted-foreground" dateTime={run.created_at}>
-              {new Date(run.created_at).toLocaleString(currentLocale())}
+              {formatDateTime(run.created_at)}
             </time>
           </div>
           <ul className="space-y-3">
@@ -102,7 +102,7 @@ export function BackupRunHistory({ onPublished }: { onPublished: () => void }) {
                   </p>
                   <p className="text-xs text-muted-foreground">
                     {destination.verified_at
-                      ? `${t("settings.backupLastVerified")}: ${new Date(destination.verified_at).toLocaleString(currentLocale())}`
+                      ? `${t("settings.backupLastVerified")}: ${formatDateTime(destination.verified_at)}`
                       : t("settings.backupNeverVerified")}
                   </p>
                   {run.outcome === "failed" && run.archive_sha256 === null ? (

@@ -4,12 +4,13 @@ import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { History, ScanSearch, SlidersHorizontal } from "lucide-react";
 
 import { CollectionPicker } from "@/components/collection-picker";
+import { formatDateTime } from "@/components/settings/settings-format";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Input, inputClasses } from "@/components/ui/input";
-import { currentLocale, uiText } from "@/lib/locale";
+import { uiText } from "@/lib/locale";
 import {
   similarityHistoryOptions,
   similarityModelChoicesOptions,
@@ -630,9 +631,7 @@ export function SimilaritySettingsPanel({
                           ? t("similarity.runCollections", { count: run.scope_ids.length })
                           : t("similarity.runSources", { count: run.scope_ids.length })}
                     {" · "}
-                    <time dateTime={run.created_at}>
-                      {new Date(run.created_at).toLocaleString(currentLocale())}
-                    </time>
+                    <time dateTime={run.created_at}>{formatDateTime(run.created_at)}</time>
                   </p>
                   <p className="text-xs text-muted-foreground">
                     {t("similarity.progress", {

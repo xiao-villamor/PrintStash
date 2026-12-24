@@ -434,9 +434,9 @@ describe("BackupSettings", () => {
           "POST /api/v1/backups/adopt-local": json(saved),
         },
       });
-      await userEvent.click(await screen.findByRole("button", { name: "Adopt backup" }));
+      await userEvent.click(await screen.findByRole("button", { name: "Add to your backups" }));
       await userEvent.click(
-        within(screen.getByRole("dialog")).getByRole("button", { name: "Adopt backup" }),
+        within(screen.getByRole("dialog")).getByRole("button", { name: "Add to your backups" }),
       );
       await waitFor(() =>
         expect(app.client.getQueryData(backupCatalogKeys.owned)).toEqual([saved]),
@@ -803,9 +803,8 @@ describe("BackupSettings", () => {
 
       const dialog = screen.getByRole("dialog");
       expect(dialog).toHaveTextContent("Delete this backup copy?");
-      expect(dialog).not.toHaveTextContent(
-        "This replaces the current database and stored files with the selected backup.",
-      );
+      expect(dialog).toHaveTextContent("in this place only: This machine");
+      expect(dialog).not.toHaveTextContent("PrintStash goes back");
     });
 
     it("labels an OpenDAL backup with its remote destination", async () => {
@@ -1002,9 +1001,9 @@ describe("BackupSettings", () => {
       });
 
       expect(await screen.findByText(/Recovery Drive.*GDRIVE/)).toBeVisible();
-      await user.click(screen.getByRole("button", { name: "Adopt backup" }));
-      const dialog = screen.getByRole("dialog", { name: "Adopt remote backup?" });
-      await user.click(within(dialog).getByRole("button", { name: "Adopt backup" }));
+      await user.click(screen.getByRole("button", { name: "Add to your backups" }));
+      const dialog = screen.getByRole("dialog", { name: "Add this remote backup to your list?" });
+      await user.click(within(dialog).getByRole("button", { name: "Add to your backups" }));
 
       await waitFor(() =>
         expect(
@@ -1046,12 +1045,12 @@ describe("BackupSettings", () => {
         },
       });
 
-      await user.click(await screen.findByRole("button", { name: "Adopt backup" }));
+      await user.click(await screen.findByRole("button", { name: "Add to your backups" }));
       const dialog = await screen.findByRole("dialog");
       expect(dialog).toHaveTextContent("nexus3d-backups/legacy.tar.gz");
       expect(dialog).toHaveTextContent("printstash-bucket/nexus3d-backups");
       expect(dialog).toHaveTextContent("a".repeat(16));
-      await user.click(within(dialog).getByRole("button", { name: "Adopt backup" }));
+      await user.click(within(dialog).getByRole("button", { name: "Add to your backups" }));
 
       await waitFor(() =>
         expect(
@@ -1092,11 +1091,11 @@ describe("BackupSettings", () => {
         },
       });
 
-      await user.click(await screen.findByRole("button", { name: "Adopt backup" }));
+      await user.click(await screen.findByRole("button", { name: "Add to your backups" }));
       expect(await screen.findByRole("dialog")).toHaveTextContent("nexus3d-backup-2025.tar.gz");
       expect(screen.getByRole("dialog")).toHaveTextContent(`(${files},`);
       await user.click(
-        within(screen.getByRole("dialog")).getByRole("button", { name: "Adopt backup" }),
+        within(screen.getByRole("dialog")).getByRole("button", { name: "Add to your backups" }),
       );
 
       await waitFor(() =>
@@ -1763,12 +1762,10 @@ describe("BackupSettings", () => {
 
       const dialog = await screen.findByRole("dialog");
       expect(dialog).toHaveTextContent(
-        "This replaces the current database and stored files with the selected backup.",
+        /PrintStash goes back to how it was on Jan 15, 2026, .+\. Everything added or changed since then is lost\./,
       );
-      expect(dialog).toHaveTextContent(
-        "Exact source: local · local-source · namespace vault-backups",
-      );
-      expect(dialog).toHaveTextContent("SHA-256 bbbbbbbbbbbbbbbb");
+      expect(dialog).toHaveTextContent("This machine (42 files, 1 KB)");
+      expect(dialog).not.toHaveTextContent("vault-backups");
     });
 
     it("downloads a backup off the server", async () => {

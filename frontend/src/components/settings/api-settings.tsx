@@ -14,16 +14,19 @@ import "./access-settings.css";
 export function ApiSettings({
   active,
   userId,
+  admin,
   apiKeys,
 }: {
   active: boolean;
   userId: number;
+  admin: boolean;
   apiKeys: ApiKeyIssuing;
 }) {
   useUiLocale();
   const [draft, setDraft] = useState(NEW_KEY);
   const [creating, setCreating] = useState(false);
   const [revoking, setRevoking] = useState<number | null>(null);
+  const revokingKey = apiKeys.keys.find((key) => key.id === revoking);
   return (
     <>
       <ConfirmModal
@@ -35,7 +38,8 @@ export function ApiSettings({
         }}
         title={uiText("Revoke this API key?")}
         description={uiText(
-          "Anything using this key stops working immediately. This cannot be undone.",
+          "Anything using {name} stops working immediately. This cannot be undone.",
+          { name: revokingKey?.name ?? "" },
         )}
         confirmLabel={uiText("Revoke API key")}
       />
@@ -55,7 +59,7 @@ export function ApiSettings({
             onCreate={() => setCreating(true)}
             onRevoke={setRevoking}
           />
-          <McpConnectionCard userId={userId} />
+          <McpConnectionCard userId={userId} admin={admin} />
         </div>
       )}
     </>

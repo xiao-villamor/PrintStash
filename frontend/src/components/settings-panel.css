@@ -170,12 +170,6 @@
   font-weight: 600;
 }
 
-.settings-step[data-state="done"] .settings-step-marker {
-  border-color: var(--foreground);
-  background: var(--foreground);
-  color: var(--background);
-}
-
 .settings-step[data-state="later"] {
   color: var(--muted-foreground);
 }
@@ -300,11 +294,18 @@
   input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]) {
   height: 36px;
   min-height: 36px;
-  padding: 7px 12px;
   border-radius: var(--radius);
   font-size: 14px;
   font-weight: 400;
   line-height: 20px;
+}
+
+:where(.settings-main, .settings-dialog) select,
+:where(.settings-main, .settings-dialog)
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not(
+    [type="search"]
+  ) {
+  padding: 7px 12px;
 }
 
 /* Localized option names can wrap in a base-select trigger. */

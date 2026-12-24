@@ -134,7 +134,12 @@ export function PricingTemplateDialog({
             />
           </FormField>
           <div className="grid grid-cols-2 gap-4">
-            <FormField label={uiText("Profit margin (%)")} htmlFor={`${id}-margin`}>
+            <FormField
+              label={uiText("Profit margin (%)")}
+              htmlFor={`${id}-margin`}
+              hint={uiText("Share of the price, not of the cost.")}
+              hintId={`${id}-margin-hint`}
+            >
               <Input
                 id={`${id}-margin`}
                 type="number"
@@ -142,6 +147,7 @@ export function PricingTemplateDialog({
                 max={99.99}
                 step="any"
                 required
+                aria-describedby={`${id}-margin-hint`}
                 value={margin}
                 onChange={(event) => setMargin(event.target.value)}
               />

@@ -404,8 +404,8 @@ test.describe("settings route", () => {
     await expect(page.getByText("nexus3d-backups/legacy-2025.tar.gz")).toBeVisible();
     await expect(page.getByText(/SHA-256 a{16}/)).toBeVisible();
 
-    await page.getByRole("button", { name: "Adopt backup" }).click();
-    const dialog = page.getByRole("dialog", { name: "Adopt legacy cloud backup?" });
+    await page.getByRole("button", { name: "Add to your backups" }).click();
+    const dialog = page.getByRole("dialog", { name: "Add this cloud backup to your list?" });
     await expect(dialog).toContainText("nexus3d-backups/legacy-2025.tar.gz");
     await expect(dialog).toContainText("a".repeat(16));
 
@@ -419,9 +419,9 @@ test.describe("settings route", () => {
         url.searchParams.get("expected_archive_sha256") === "a".repeat(64)
       );
     });
-    await dialog.getByRole("button", { name: "Adopt backup" }).click();
+    await dialog.getByRole("button", { name: "Add to your backups" }).click();
     await request;
-    await expect(page.getByRole("button", { name: "Adopt backup" })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Add to your backups" })).toHaveCount(0);
     await page
       .getByRole("table", { name: "Your backups" })
       .getByRole("button", { name: /^More actions for / })
@@ -457,7 +457,7 @@ test.describe("settings route", () => {
     await page.getByRole("button", { name: "Restore", exact: true }).click();
 
     const dialog = page.getByRole("dialog", { name: "Restore backup?" });
-    const description = dialog.getByText(/^This replaces the current database/);
+    const description = dialog.getByText(/^PrintStash goes back to how it was on/);
     await expect(description).toBeVisible();
 
     const overflow = await dialog.evaluate((element) => element.scrollWidth - element.clientWidth);
@@ -568,7 +568,7 @@ test.describe("settings route", () => {
   test("shows operator guidance when remote MCP is disabled", async ({ page }) => {
     await page.goto("/settings?section=api");
     const mcp = page.getByRole("group", { name: "AI assistants", exact: true });
-    await expect(mcp).toContainText("Remote MCP is disabled");
+    await expect(mcp).toContainText("Set VAULT_MCP_PUBLIC_URL");
     await expect(mcp.getByRole("link", { name: "Add to Claude: Claude", exact: true })).toHaveCount(
       0,
     );

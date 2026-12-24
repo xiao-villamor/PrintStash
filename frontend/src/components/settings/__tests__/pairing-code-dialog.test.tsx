@@ -165,11 +165,21 @@ describe("PairingCodeDialog", () => {
     expect(screen.queryByText("PAIR-1234")).toBeNull();
   });
 
+  it("copies the address the extension asks for", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTimeAsync });
+    renderDialog();
+    expect(await screen.findByText(window.location.origin)).toBeVisible();
+
+    await user.click(screen.getByRole("button", { name: "Copy address" }));
+
+    expect(await navigator.clipboard.readText()).toBe(window.location.origin);
+  });
+
   it("copies the code", async () => {
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTimeAsync });
     renderDialog();
 
-    await user.click(await screen.findByRole("button", { name: "Copy" }));
+    await user.click(await screen.findByRole("button", { name: "Copy code" }));
 
     expect(await navigator.clipboard.readText()).toBe("PAIR-1234");
   });
@@ -183,7 +193,7 @@ describe("PairingCodeDialog", () => {
     try {
       renderDialog();
 
-      await user.click(await screen.findByRole("button", { name: "Copy" }));
+      await user.click(await screen.findByRole("button", { name: "Copy code" }));
 
       await waitFor(() => expect(failure).toHaveBeenCalledWith("Could not copy."));
     } finally {

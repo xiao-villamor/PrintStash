@@ -1,4 +1,4 @@
-import { Check, Copy, ExternalLink, Link2 } from "lucide-react";
+import { Copy, ExternalLink, Link2 } from "lucide-react";
 import type { ReactNode } from "react";
 import { SettingsCard } from "@/components/settings-card";
 import type { ApiKeyIssuing } from "@/components/settings/use-api-key-issuing";
@@ -16,7 +16,7 @@ function Step({
   children,
 }: {
   number: number;
-  state: "now" | "done" | "later";
+  state: "now" | "later";
   title: string;
   detail: string;
   children?: ReactNode;
@@ -24,7 +24,7 @@ function Step({
   return (
     <li className="settings-step" data-state={state}>
       <span aria-hidden className="settings-step-marker">
-        {state === "done" ? <Check className="size-3.5" /> : number}
+        {number}
       </span>
       <div className="min-w-0">
         <p className="text-sm font-medium">{title}</p>
@@ -82,7 +82,7 @@ export function ExtensionSetupCard({
       <ol className="settings-list">
         <Step
           number={1}
-          state={receipt ? "done" : "now"}
+          state={receipt ? "later" : "now"}
           title={uiText("Add the extension")}
           detail={
             receipt
