@@ -14,10 +14,6 @@ const FIRST_GRANTS = [
 const hasBelow = ({ grants }: Person, path: string) =>
   grants.some(({ collection }) => collection.startsWith(`${path}/`));
 
-/**
- * Whether to include what is below. The page changes the role or the scope of what somebody has
- * already, one at a time, so a step asks for no more than one of them.
- */
 function scopeOf(
   { grants }: Person,
   { collection, role, serial }: { collection: string; role: Role; serial: number },

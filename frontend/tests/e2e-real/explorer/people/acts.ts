@@ -14,7 +14,6 @@ const REFUSALS = /answered (?:403|404)$/;
 const access = (): PeoplePlace => ({ page: "access" });
 const LABELS = { view: "View", edit: "Edit", admin: "Admin" };
 
-/** Open the page of a person from the list, so that it reads again what they may open. */
 async function openPerson(page: Page, person: string): Promise<Locator> {
   const sections = page.getByRole("navigation", { name: "Settings sections" });
   await button(sections, "Users").click();
@@ -29,7 +28,6 @@ const rowOf = (card: Locator, collection: string) =>
     .getByRole("listitem")
     .filter({ has: card.page().getByText(collection.replaceAll("/", " / "), { exact: true }) });
 
-/** A button that is ready to be pressed, once the page has read or saved what it needs. */
 const enabled = (from: Locator, name: string | RegExp) =>
   from.getByRole("button", { name, exact: true, disabled: false });
 
@@ -44,7 +42,6 @@ async function chooseRole(page: Page, role: keyof typeof LABELS) {
   await page.getByRole("menuitemradio", { name: new RegExp(`^${LABELS[role]}`) }).click();
 }
 
-/** Give a collection that the person does not have yet, in one write. */
 async function adding(
   page: Page,
   card: Locator,
@@ -61,10 +58,6 @@ async function adding(
   return clicking(button(dialog, "Add 1 collection"), twice);
 }
 
-/**
- * Change what the person has already. The menu writes one thing at a time, and closes after it,
- * so nothing is pressed twice.
- */
 async function changing(
   page: Page,
   row: Locator,

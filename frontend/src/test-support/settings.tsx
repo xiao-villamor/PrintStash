@@ -1,10 +1,3 @@
-/**
- * The Settings screen with every read it may make already answered.
- *
- * A Settings card is reached through its section, its URL and the state the panel
- * keeps between sections. Rendering the panel keeps those real, so a test names
- * only the section it opens and the answers that differ.
- */
 import { SettingsPanel } from "@/components/settings-panel";
 import { queryKeys } from "@/lib/query-client";
 import { collectionTreeRoutes } from "@/test-support/collection-tree";

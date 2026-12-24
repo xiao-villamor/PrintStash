@@ -1,4 +1,3 @@
-/** What one person can open and use, read and changed from that person's side. */
 import {
   infiniteQueryOptions,
   queryOptions,

@@ -25,7 +25,6 @@ export function useAccessChange(userId: number) {
   return {
     apply,
     busy: command.isPending,
-    /** What was just chosen, shown while the server confirms it. */
     pending: command.isPending ? command.variables.change : undefined,
   };
 }

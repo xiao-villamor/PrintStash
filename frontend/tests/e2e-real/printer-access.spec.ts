@@ -46,7 +46,6 @@ test.describe("printer access", () => {
         expect.objectContaining({ user_id: userId, printer_id: printerId, role: "print" }),
       );
 
-      // Cameras are their own grant, and the printer level does not carry them.
       expect(await cameraGrants()).toEqual([]);
       await access("Print").click();
       await cameras.getByRole("menuitemradio", { name: "Manage", exact: true }).click();

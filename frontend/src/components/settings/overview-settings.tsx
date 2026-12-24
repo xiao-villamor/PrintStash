@@ -102,7 +102,6 @@ function VaultTotals({ stats }: { stats: VaultStatsRead | null }) {
   );
 }
 
-/** One fact about the Vault that opens the section it comes from. */
 function FactLink({
   label,
   children,
@@ -321,7 +320,6 @@ function useLibraryTransfers() {
   return { exporting, archiveBusy, exportData, exportArchive, importArchive };
 }
 
-/** Text about an export on the left, the ways to run it on the right. */
 function TransferRow({
   title,
   detail,

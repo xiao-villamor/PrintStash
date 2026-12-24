@@ -18,7 +18,6 @@ import { uiText } from "@/lib/locale";
 import { backupSourceKey } from "@/lib/queries/settings-backup-catalog";
 import { backupRunsOptions } from "@/lib/queries/settings-backup-runs";
 
-/** What the run that made this backup says about its copies. */
 function BackupState({ run }: { run: BackupRun | undefined }) {
   const { t } = useI18n();
   if (!run) return <span className="text-muted-foreground">—</span>;

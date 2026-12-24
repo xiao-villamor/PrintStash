@@ -87,6 +87,43 @@ function missingDestination(
   return null;
 }
 
+type SettledStep = (step: (stillCurrent: () => boolean) => Promise<void>) => void;
+
+function useSettledStep(): SettledStep {
+  const accountCurrent = useAccountGuard();
+  return (step) => {
+    const session = getSessionVersion();
+    void step(() => accountCurrent(session)).catch((error) => {
+      if (accountCurrent(session)) toast.error(error);
+    });
+  };
+}
+
+function connectionReview(
+  command: ReturnType<typeof useStorageConnectionCommand>,
+  dropDraft: (id: number) => void,
+  settle: SettledStep,
+) {
+  return {
+    state: command.review,
+    busy: command.isPending,
+    review: () =>
+      settle(async () => {
+        await command.reviewLatest();
+      }),
+    adopt: () =>
+      settle(async (stillCurrent) => {
+        const row = await command.adopt();
+        if (stillCurrent()) dropDraft(row.id);
+      }),
+    save: () =>
+      settle(async (stillCurrent) => {
+        const receipt = await command.saveRevised();
+        if (stillCurrent() && receipt.kind === "saved") dropDraft(receipt.connection.id);
+      }),
+  };
+}
+
 /**
  * Where manual and automatic backups go. The schedule lives in the vault
  * configuration and each remote destination in its storage connection, so one save
@@ -111,6 +148,7 @@ export function useBackupDestinations(
     editDrafts,
     dropDraft,
   } = useConnectionDrafts(shown);
+  const settle = useSettledStep();
   const [backupPolicyBusy, setBackupPolicyBusy] = useState(false);
 
   function setBackupConnectionSelection(
@@ -177,13 +215,6 @@ export function useBackupDestinations(
     }
   }
 
-  function settle(step: (stillCurrent: () => boolean) => Promise<void>) {
-    const session = getSessionVersion();
-    void step(() => accountCurrent(session)).catch((error) => {
-      if (accountCurrent(session)) toast.error(error);
-    });
-  }
-
   function discard() {
     backupPolicy.discard();
     editDrafts({});
@@ -204,7 +235,6 @@ export function useBackupDestinations(
       schedule: backupPolicy.changed.schedule,
       destinations: backupPolicy.changed.destinations || changed,
     },
-    /** A review owns the decision until it is settled. */
     reviewing: backupPolicy.blocked || backupConnectionCommand.review.phase !== "idle",
     saveDisabled:
       disabled ||
@@ -218,24 +248,7 @@ export function useBackupDestinations(
     select: setBackupConnectionSelection,
     save: saveBackupPolicy,
     saving: backupPolicyBusy,
-    connectionReview: {
-      state: backupConnectionCommand.review,
-      busy: backupConnectionCommand.isPending,
-      review: () =>
-        settle(async () => {
-          await backupConnectionCommand.reviewLatest();
-        }),
-      adopt: () =>
-        settle(async (stillCurrent) => {
-          const row = await backupConnectionCommand.adopt();
-          if (stillCurrent()) dropDraft(row.id);
-        }),
-      save: () =>
-        settle(async (stillCurrent) => {
-          const receipt = await backupConnectionCommand.saveRevised();
-          if (stillCurrent() && receipt.kind === "saved") dropDraft(receipt.connection.id);
-        }),
-    },
+    connectionReview: connectionReview(backupConnectionCommand, dropDraft, settle),
     reviewPolicy: () =>
       settle(async () => {
         await backupPolicy.reviewLatest();

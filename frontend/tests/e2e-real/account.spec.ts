@@ -44,7 +44,6 @@ test.describe("account administration", () => {
     expect(createRequests).toHaveLength(1);
     const account: UserRead = await created.json();
     expect(account.email).toBeNull();
-    // A new account opens on its page, where what it can use is chosen.
     await expect(page.getByRole("heading", { name: username, exact: true })).toBeVisible();
     await page
       .getByRole("navigation", { name: "Settings sections" })
@@ -139,7 +138,6 @@ test.describe("account administration", () => {
     const days = (Date.parse(minted.expires_at ?? "") - Date.now()) / 86_400_000;
     expect(Math.round(days)).toBe(90);
 
-    // The secret is shown once, in a dialog that a reload does not bring back.
     const ready = page.getByRole("dialog", { name: `${keyName} is ready`, exact: true });
     await expect(ready.getByRole("button", { name: "Copy API key", exact: true })).toBeVisible();
     await page.reload();

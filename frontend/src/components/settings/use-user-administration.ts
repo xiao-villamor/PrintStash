@@ -34,6 +34,40 @@ function useUserList(shown: boolean) {
   return { usersQuery, userCommand, users, usersBusy, blocked };
 }
 
+function useCreateUserForm() {
+  const [draft, setDraft] = useState(EMPTY_CREATE_USER);
+  const [passwordsShown, setPasswordsShown] = useState(false);
+  const [open, setOpen] = useState(false);
+  const validation = useFormValidation();
+  function close() {
+    setOpen(false);
+    setPasswordsShown(false);
+  }
+  useEffect(
+    () =>
+      onAuthChange(() => {
+        setDraft(EMPTY_CREATE_USER);
+        setPasswordsShown(false);
+        setOpen(false);
+      }),
+    [],
+  );
+  return {
+    draft,
+    setDraft,
+    passwordsShown,
+    setPasswordsShown,
+    validation,
+    open,
+    start: () => setOpen(true),
+    close,
+    finish(sent: typeof EMPTY_CREATE_USER) {
+      setDraft((current) => (current === sent ? EMPTY_CREATE_USER : current));
+      close();
+    },
+  };
+}
+
 /** The accounts of this Vault, with the changes to them that are still being written. */
 export function useUserAdministration(shown: boolean, onOpenUser: (id: number | null) => void) {
   const { user } = useAuth();
@@ -43,22 +77,16 @@ export function useUserAdministration(shown: boolean, onOpenUser: (id: number | 
     shownNow.current = shown;
   }, [shown]);
   const { usersQuery, userCommand, users, usersBusy, blocked } = useUserList(shown);
-  const [createUserDraft, setCreateUserDraft] = useState(EMPTY_CREATE_USER);
-  const [showNewUserPasswords, setShowNewUserPasswords] = useState(false);
-  const createUserValidation = useFormValidation();
+  const creation = useCreateUserForm();
   const [deleteUserTarget, setDeleteUserTarget] = useState<number | null>(null);
   const [deleteUserError, setDeleteUserError] = useState<string | null>(null);
-  const [createUserOpen, setCreateUserOpen] = useState(false);
   const [passwordTarget, setPasswordTarget] = useState<number | null>(null);
   const [passwordDrafts, setPasswordDrafts] = useState<Record<number, string>>({});
   useEffect(
     () =>
       onAuthChange(() => {
-        setCreateUserDraft(EMPTY_CREATE_USER);
-        setShowNewUserPasswords(false);
         setDeleteUserTarget(null);
         setDeleteUserError(null);
-        setCreateUserOpen(false);
         setPasswordDrafts({});
         setPasswordTarget(null);
       }),
@@ -67,7 +95,7 @@ export function useUserAdministration(shown: boolean, onOpenUser: (id: number | 
 
   async function createUser() {
     if (!user?.is_superuser || blocked) return;
-    const captured = createUserDraft;
+    const captured = creation.draft;
     const username = captured.username.trim();
     const password = captured.password;
     if (username.length < 3 || password.length < 8 || password !== captured.confirmation) return;
@@ -80,9 +108,7 @@ export function useUserAdministration(shown: boolean, onOpenUser: (id: number | 
         payload: { username, password, email: captured.email.trim() || null },
       });
       if (!accountCurrent(session)) return;
-      setCreateUserDraft((current) => (current === captured ? EMPTY_CREATE_USER : current));
-      setCreateUserOpen(false);
-      setShowNewUserPasswords(false);
+      creation.finish(captured);
       toast.success(uiText("User created. Choose what they can open."));
       if (created && shownNow.current) onOpenUser(created.id);
     } catch (error) {
@@ -144,12 +170,6 @@ export function useUserAdministration(shown: boolean, onOpenUser: (id: number | 
     }
   }
 
-  function closeCreateUser() {
-    if (usersBusy === "create") return;
-    setCreateUserOpen(false);
-    setShowNewUserPasswords(false);
-  }
-
   return {
     query: usersQuery,
     users,
@@ -158,14 +178,10 @@ export function useUserAdministration(shown: boolean, onOpenUser: (id: number | 
     patchUser,
     deactivateUser,
     creation: {
-      draft: createUserDraft,
-      setDraft: setCreateUserDraft,
-      passwordsShown: showNewUserPasswords,
-      setPasswordsShown: setShowNewUserPasswords,
-      validation: createUserValidation,
-      open: createUserOpen,
-      start: () => setCreateUserOpen(true),
-      close: closeCreateUser,
+      ...creation,
+      close: () => {
+        if (usersBusy !== "create") creation.close();
+      },
       submit: createUser,
     },
     deletion: {

@@ -10,7 +10,6 @@ export function SettingsSaveBar({
   onDiscard,
   onSave,
 }: {
-  /** Says what changed, by the name of its group. */
   children: string;
   saving: boolean;
   disabled: boolean;

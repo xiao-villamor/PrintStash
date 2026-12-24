@@ -47,7 +47,6 @@ test.describe("collection access", () => {
       await collapseNavigationSidebar(page);
       await expect(page.getByText(`${username} cannot open any collection yet.`)).toBeVisible();
 
-      // Choose the nested collection by its full path, with its own level and scope.
       await page.getByRole("button", { name: "Add collections", exact: true }).click();
       const dialog = page.getByRole("dialog", {
         name: `Add collections for ${username}`,
@@ -68,7 +67,6 @@ test.describe("collection access", () => {
         expect.objectContaining({ user_id: userId, role: "edit", include_descendants: false }),
       );
 
-      // Changing the level is one choice on the row, and it survives a reload.
       await row.getByRole("button", { name: `Access to ${childName}: Edit`, exact: true }).click();
       await page.getByRole("menuitemradio", { name: /^Admin/ }).click();
       await expect

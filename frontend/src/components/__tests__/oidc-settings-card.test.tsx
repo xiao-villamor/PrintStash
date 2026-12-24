@@ -31,7 +31,6 @@ import type { VaultConfigRead, VaultConfigUpdate } from "@/types";
 
 const SIGN_IN = "Let people sign in with your provider";
 
-/** The save bar is there only while something differs from what is saved. */
 const saveButton = () => screen.queryByRole("button", { name: "Save changes" });
 
 type OidcConfig = Pick<
@@ -255,8 +254,6 @@ describe("OidcSettingsCard", () => {
 
   describe("enabling it", () => {
     it("waits for the issuer URL with the client ID", async () => {
-      // Turned on with nothing behind it, the login page gets an SSO button that
-      // leads nowhere.
       renderCard({ oidc_client_id: "printstash" });
       const signIn = await screen.findByRole("switch", { name: SIGN_IN });
       expect(signIn).toBeDisabled();

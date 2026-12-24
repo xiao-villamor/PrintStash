@@ -18,7 +18,6 @@ import {
   type BrowserPairingsTransport,
 } from "@/lib/queries/settings-browsers";
 
-/** The marketplaces with their own reader in the extension (browser-extension/providers.ts). */
 const SUPPORTED_SITES = [
   "MakerWorld",
   "Printables",

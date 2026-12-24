@@ -12,14 +12,11 @@ export function SettingsBanner({
   live = false,
   children,
 }: {
-  /** Absent while the state is not known yet. */
   icon?: LucideIcon;
   tone?: "success" | "warning";
-  /** Names the banner when it holds the state of the page. */
   label?: string;
   title: string;
   detail?: ReactNode;
-  /** The sentence changes while the page is open. */
   live?: boolean;
   children?: ReactNode;
 }) {

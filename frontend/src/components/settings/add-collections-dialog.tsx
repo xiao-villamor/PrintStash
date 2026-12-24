@@ -27,7 +27,6 @@ function ChoiceRow({
   disabled = false,
   onChange,
 }: {
-  /** Full path, so two collections with one name stay apart. */
   label: string;
   name: string;
   meta?: string;
@@ -59,6 +58,41 @@ function ChoiceRow({
 }
 
 /** Gives one person the same access to several collections in one step. */
+function SharedAccess({
+  role,
+  onRole,
+  includeDescendants,
+  onIncludeDescendants,
+}: {
+  role: CollectionRole;
+  onRole: (role: CollectionRole) => void;
+  includeDescendants: boolean;
+  onIncludeDescendants: ((include: boolean) => void) | null;
+}) {
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border px-6 py-3.5 text-sm">
+      <span className="flex items-center gap-2.5">
+        {uiText("They can")}
+        <AccessMenu
+          label={uiText("Access")}
+          value={role}
+          levels={collectionLevels()}
+          onChange={onRole}
+        />
+      </span>
+      <span className="flex items-center gap-2.5">
+        <span aria-hidden>{uiText("Include subcollections")}</span>
+        <Switch
+          checked={includeDescendants}
+          onChange={(include) => onIncludeDescendants?.(include)}
+          label={uiText("Include subcollections")}
+          disabled={onIncludeDescendants === null}
+        />
+      </span>
+    </div>
+  );
+}
+
 export function AddCollectionsDialog({
   person,
   grants,
@@ -217,26 +251,12 @@ export function AddCollectionsDialog({
           </div>
         )}
       </div>
-      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border px-6 py-3.5 text-sm">
-        <span className="flex items-center gap-2.5">
-          {uiText("They can")}
-          <AccessMenu
-            label={uiText("Access")}
-            value={role}
-            levels={collectionLevels()}
-            onChange={setRole}
-          />
-        </span>
-        <span className="flex items-center gap-2.5">
-          <span aria-hidden>{uiText("Include subcollections")}</span>
-          <Switch
-            checked={every || includeDescendants}
-            onChange={setIncludeDescendants}
-            label={uiText("Include subcollections")}
-            disabled={every}
-          />
-        </span>
-      </div>
+      <SharedAccess
+        role={role}
+        onRole={setRole}
+        includeDescendants={every || includeDescendants}
+        onIncludeDescendants={every ? null : setIncludeDescendants}
+      />
     </Modal>
   );
 }

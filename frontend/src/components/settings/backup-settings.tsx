@@ -19,7 +19,6 @@ import { useI18n } from "@/lib/i18n";
 import { uiText } from "@/lib/locale";
 import "./backup-settings.css";
 
-/** The backup leaves the key out on purpose, so losing the server loses it too. */
 function EncryptionKeyNotice() {
   const { t } = useI18n();
   return (

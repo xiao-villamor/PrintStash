@@ -11,7 +11,6 @@ export interface SettingsNavSection {
   id: string;
   label: string;
   icon: LucideIcon;
-  /** Other words for what this section holds; search answers to them too. */
   keywords: readonly string[];
 }
 
@@ -107,7 +106,6 @@ function searchText(value: string) {
   return value.trim().toLowerCase().normalize("NFD").replace(/\p{M}/gu, "");
 }
 
-/** Why a section answers a search: its name, or the keyword to show beside it. */
 function matchOf(needle: string, label: string, keywords: readonly string[]) {
   if (searchText(label).includes(needle)) return { found: true, keyword: null };
   const keyword = keywords.find((word) => searchText(word).includes(needle)) ?? null;
@@ -156,7 +154,6 @@ export function SettingsNav({
     ? shortcuts.filter((shortcut) => matchOf(needle, shortcut.label, shortcut.keywords).found)
     : [];
   const sections = filtered.flatMap((group) => group.sections);
-  // A section named like the search wins over one that only mentions it.
   const best = sections.find((section) => section.keyword === null) ?? sections[0];
   const openFirst = best ? () => onChange(best.id) : elsewhere[0]?.onOpen;
 

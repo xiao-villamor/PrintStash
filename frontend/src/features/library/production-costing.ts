@@ -92,7 +92,6 @@ export function usePricingTemplateCommands() {
         requireSessionVersion(session);
         return updatePricingTemplate(saved, template);
       },
-      // A refused change means the list on screen is old.
       onSettled: (_receipt, _error, { session }) => refreshTemplates(session),
     }),
     deleteTemplate: useMutation({

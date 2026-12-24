@@ -23,10 +23,8 @@ export function AccessMenu<T extends string>({
   value: T;
   levels: readonly AccessLevel<T>[];
   onChange: (value: T) => void;
-  /** Quiet the value when it means no access at all. */
   muted?: boolean;
   disabled?: boolean;
-  /** Further menu items after the levels; `close` dismisses the menu. */
   children?: (close: () => void) => ReactNode;
 }) {
   const [open, setOpen] = useState(false);

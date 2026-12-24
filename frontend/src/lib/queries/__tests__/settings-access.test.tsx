@@ -84,7 +84,6 @@ function rows(list: string) {
 
 const change = async () => userEvent.click(screen.getByRole("button", { name: "Change" }));
 
-/** Leaves the reads after an acknowledgement unanswered, so only the acknowledgement can show. */
 function holdReads(app: ReturnType<typeof renderAccess>) {
   const pending = () => new Promise<Response>(() => {});
   app.route({

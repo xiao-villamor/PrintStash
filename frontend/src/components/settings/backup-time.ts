@@ -1,10 +1,5 @@
 import { currentLocale } from "@/lib/locale";
 
-/**
- * The daily backup runs at a fixed UTC time, and a person sets it on their own clock.
- * Both directions use today's offset, so the shown time moves when the clocks change
- * and the time on the server does not.
- */
 const CLOCK = /^(\d{2}):(\d{2})$/;
 
 function shift(time: string, minutes: number): string {

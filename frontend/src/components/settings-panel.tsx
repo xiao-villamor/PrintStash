@@ -77,7 +77,6 @@ import {
 } from "@/lib/settings-sections";
 import { useContentReveal } from "@/lib/use-content-reveal";
 
-/** Trash has its own page; every other section is listed. */
 type ListedSection = Exclude<SettingsSection, "trash">;
 
 const SECTION_ICONS = {
@@ -102,7 +101,6 @@ const SECTION_ICONS = {
   about: Info,
 } satisfies Record<ListedSection, typeof Server>;
 
-/** Each message lists, separated by commas, what else a person may call the section. */
 const SECTION_KEYWORDS = {
   overview: "settings.keywords.overview",
   storage: "settings.keywords.storage",
@@ -134,7 +132,6 @@ const SETTINGS_GROUPS: { labelKey: MessageKey; ids: ListedSection[] }[] = [
   { labelKey: "System", ids: ["work", "about"] },
 ];
 
-/** The sections that read or write the Vault configuration document. */
 const CONFIGURED: readonly SettingsSection[] = [
   "overview",
   "design",
@@ -187,13 +184,6 @@ export function SettingsPanel() {
   return moved ? null : <SettingsSections />;
 }
 
-/**
- * Finds the open section and what more than one section shares.
- *
- * A section that keeps something for its next visit (an unsaved draft, an open
- * confirmation, work in progress) stays mounted and shows itself while `active`;
- * the others are mounted only while they are open.
- */
 function SettingsSections() {
   useUiLocale();
   const { user } = useAuth();

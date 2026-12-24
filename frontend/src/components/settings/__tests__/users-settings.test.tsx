@@ -316,7 +316,6 @@ describe("UsersSettings", () => {
     });
 
     it("disables an account rather than deleting it", async () => {
-      // A deleted account leaves the list; a disabled one keeps its access for later.
       const app = renderPeople();
       app.route({ "DELETE /api/v1/admin/users/2": () => json(null, 204) });
 

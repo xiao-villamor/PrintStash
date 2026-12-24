@@ -23,7 +23,6 @@ type OidcDraft = Pick<
   | "oidc_allow_insecure_http"
 >;
 
-/** What happens to the stored client secret on the next save. It is never read back. */
 type SecretChange = { kind: "keep" } | { kind: "enter"; value: string } | { kind: "remove" };
 
 type SaveProblem = "conflict" | "unconfirmed";

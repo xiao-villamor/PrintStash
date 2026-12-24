@@ -91,8 +91,6 @@ test.describe("SSO settings", () => {
     await expect(savedSecret).toBeVisible();
     expect(configReads).toHaveLength(initialConfigReads);
 
-    // Reload: settings persisted, and the secret field never comes back back:
-    // the page only says that one is saved.
     await page.reload();
     await expect(page.getByLabel("Issuer URL")).toHaveValue(
       "https://auth.example.test/application/o/printstash",

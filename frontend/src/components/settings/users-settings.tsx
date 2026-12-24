@@ -17,7 +17,6 @@ export function UsersSettings({
   onOpenUser,
 }: {
   active: boolean;
-  /** The person whose page is open, or null for the list. */
   userId: number | null;
   onOpenUser: (id: number | null) => void;
 }) {

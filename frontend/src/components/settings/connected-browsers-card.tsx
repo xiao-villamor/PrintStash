@@ -18,7 +18,6 @@ import {
 import { getSessionVersion } from "@/lib/session-transport";
 import type { ApiKeyRead, BrowserDeviceRead } from "@/types";
 
-/** A browser holds its access through a pairing or through its own key. */
 type Disconnecting =
   | { kind: "device"; device: BrowserDeviceRead }
   | { kind: "key"; key: ApiKeyRead };

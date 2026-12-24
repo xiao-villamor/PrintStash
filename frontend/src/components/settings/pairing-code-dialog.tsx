@@ -29,10 +29,8 @@ export function PairingCodeDialog({
   onConnectHere,
 }: {
   api?: BrowserPairingsTransport;
-  /** The browsers paired before this code existed. */
   known: readonly BrowserDeviceRead[];
   onClose: () => void;
-  /** Leave the code and connect the browser this page is open in. */
   onConnectHere?: () => void;
 }) {
   const { t } = useI18n();

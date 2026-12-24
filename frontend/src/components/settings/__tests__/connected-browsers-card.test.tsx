@@ -56,7 +56,6 @@ async function chooseAction(name: string, action: string) {
   await userEvent.click(await screen.findByRole("menuitem", { name: action }));
 }
 
-/** Opens the inline rename field of a connected browser and returns its input. */
 async function openRename(name: string) {
   await chooseAction(name, "Rename");
   return screen.getByLabelText(`Browser name for ${name}`);

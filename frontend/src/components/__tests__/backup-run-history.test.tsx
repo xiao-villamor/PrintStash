@@ -68,7 +68,6 @@ function partialRun(): BackupRun {
   };
 }
 
-/** The list card owns the refresh control and refetches the runs with the archives. */
 async function refreshRuns(app: ReturnType<typeof renderApp>) {
   await act(async () => {
     await app.client.invalidateQueries({ queryKey: ["backup-runs"] });

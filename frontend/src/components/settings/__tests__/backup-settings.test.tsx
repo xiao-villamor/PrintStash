@@ -26,7 +26,6 @@ import { json, memberSession, type RouteTable } from "@/test-support/render";
 import { IdleIntersectionObserver, VAULT_CONFIG, renderSettings } from "@/test-support/settings";
 import type { JobStatus } from "@/types";
 
-/** A row and its dialogs are named by the moment the backup was made. */
 const MADE_ON = /^Jan 15, 2026/;
 
 const saveBar = () => screen.queryByRole("region", { name: "Unsaved changes" });
@@ -100,11 +99,6 @@ describe("BackupSettings", () => {
       archive_sha256: "a".repeat(64),
     };
 
-    /**
-     * A manual backup is a Job: the POST only queues it, and the new backup is
-     * the Job's result. Ids are distinct per test because the Task Center keeps
-     * a terminal Job's outcome for the life of the module.
-     */
     function backupRoutes(
       jobId: string,
       job: Partial<JobStatus> = {},
@@ -249,7 +243,6 @@ describe("BackupSettings", () => {
       await chooseFromMenu("Delete backup");
       expect(screen.getByRole("dialog")).toBeVisible();
       app.route({ "GET /api/v1/backups/sources": json({ detail: "forbidden" }, 403) });
-      // A refresh can also originate from another observer while confirmation is open.
       await act(async () => {
         await app.client.invalidateQueries();
       });
@@ -893,7 +886,6 @@ describe("BackupSettings", () => {
     });
 
     describe.each(["en", "de"] as const)("backup sizes in %s", (locale) => {
-      // A partial catalog entry reaches the formatter even when the size is missing.
       it.each([
         { label: "missing bytes", bytes: undefined, en: "...", de: "..." },
         { label: "zero", bytes: 0, en: "0 B", de: "0 B" },
@@ -1117,8 +1109,6 @@ describe("BackupSettings", () => {
     });
 
     it("says which version of the app wrote each one", async () => {
-      // Restoring a backup written by a newer app is how a vault ends up with a
-      // schema its code cannot read.
       renderSettings({
         at: "/settings?section=backup",
         routes: { "GET /api/v1/backups/sources": json([BACKUP]) },
@@ -1320,7 +1310,6 @@ describe("BackupSettings", () => {
         source_ref: undefined,
         namespace: undefined,
       };
-      // The backup runs as a Job; its result is the new backup.
       const { requestsWithMethod } = renderSettings({
         at: "/settings?section=backup",
         routes: {
@@ -1360,8 +1349,6 @@ describe("BackupSettings", () => {
     });
 
     it("asks before restoring over the live vault", async () => {
-      // A restore replaces the database and every stored file; doing it on one
-      // click is unrecoverable.
       const user = userEvent.setup();
       const { requestsWithMethod } = renderSettings({
         at: "/settings?section=backup",
@@ -1765,8 +1752,6 @@ describe("BackupSettings", () => {
     });
 
     it("says what a restore is about to replace", async () => {
-      // It overwrites the database and every stored file; the sentence is the
-      // only warning between a click and that.
       const user = userEvent.setup();
       renderSettings({
         at: "/settings?section=backup",

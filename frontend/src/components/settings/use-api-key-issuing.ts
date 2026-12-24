@@ -19,17 +19,50 @@ import {
 } from "@/lib/queries/settings-account";
 import { getSessionVersion } from "@/lib/session-transport";
 import { toast } from "@/lib/toast";
-import type { ApiKeyOptions } from "@/types";
+import type { ApiKeyOptions, ApiKeyRead } from "@/types";
 
 export type ApiKeyIssuing = ReturnType<typeof useApiKeyIssuing>;
 
-/** The name of the key each prepared connection creates for the browser extension. */
 const EXTENSION_KEY_NAME = "Browser extension";
 const HANDOFF_POLL_MS = 3000;
 
 type ApiKeyRequest =
   | { extension: true }
   | { extension: false; name: string; options: ApiKeyOptions };
+
+function useExtensionHandoff({
+  handoff,
+  keyId,
+  refetch,
+  onConnected,
+  onExpired,
+}: {
+  handoff: BrowserExtensionSetup | null;
+  keyId: number | null;
+  refetch: () => Promise<{ data?: ApiKeyRead[] }>;
+  onConnected: () => void;
+  onExpired: () => void;
+}) {
+  const connected = useEffectEvent(onConnected);
+  const expired = useEffectEvent(onExpired);
+  useEffect(() => {
+    if (keyId === null) return;
+    let waiting = true;
+    const timer = window.setInterval(async () => {
+      const { data } = await refetch();
+      if (waiting && data?.some((key) => key.id === keyId && key.last_used_at)) connected();
+    }, HANDOFF_POLL_MS);
+    return () => {
+      waiting = false;
+      window.clearInterval(timer);
+    };
+  }, [keyId, refetch]);
+  useEffect(() => {
+    if (!handoff) return;
+    const timer = window.setTimeout(expired, handoff.expiresAt - Date.now());
+    return () => window.clearTimeout(timer);
+  }, [handoff]);
+}
 
 /**
  * The account's API keys and the one secret shown after issuing a key.
@@ -70,36 +103,6 @@ export function useApiKeyIssuing(shown: boolean) {
     setOwnedReceipt(null);
   }
 
-  const onExtensionConnected = useEffectEvent(() => {
-    dismissReceipt();
-    toast.success(uiText("This browser is connected. Open a Model page and save it."));
-  });
-  // The extension finishes in its own popup; its first use of the key is the only sign.
-  useEffect(() => {
-    if (handoffKeyId === null) return;
-    let waiting = true;
-    const timer = window.setInterval(async () => {
-      const { data } = await refetch();
-      if (waiting && data?.some((key) => key.id === handoffKeyId && key.last_used_at))
-        onExtensionConnected();
-    }, HANDOFF_POLL_MS);
-    return () => {
-      waiting = false;
-      window.clearInterval(timer);
-    };
-  }, [handoffKeyId, refetch]);
-
-  const onExtensionExpired = useEffectEvent(() => {
-    void cancelExtension();
-    toast.info(uiText("The connection expired. Connect this browser again when you are ready."));
-  });
-  useEffect(() => {
-    if (!handoff) return;
-    const timer = window.setTimeout(onExtensionExpired, handoff.expiresAt - Date.now());
-    return () => window.clearTimeout(timer);
-  }, [handoff]);
-
-  /** Drop a prepared connection together with the key nobody used. */
   async function cancelExtension() {
     if (!user || !receipt?.extension) return;
     const id = receipt.keyId;
@@ -111,6 +114,20 @@ export function useApiKeyIssuing(shown: boolean) {
       if (accountCurrent(session)) toast.error(error);
     }
   }
+
+  useExtensionHandoff({
+    handoff,
+    keyId: handoffKeyId,
+    refetch,
+    onConnected: () => {
+      dismissReceipt();
+      toast.success(uiText("This browser is connected. Open a Model page and save it."));
+    },
+    onExpired: () => {
+      void cancelExtension();
+      toast.info(uiText("The connection expired. Connect this browser again when you are ready."));
+    },
+  });
 
   async function issue(request: ApiKeyRequest): Promise<boolean> {
     if (!user || busy || receipt || query.isError || query.isPending) return false;
@@ -184,7 +201,6 @@ export function useApiKeyIssuing(shown: boolean) {
   return {
     query,
     keys,
-    /** Browsers that connected here with one click, each through its own key. */
     extensionKeys: keys.filter((key) => key.name === EXTENSION_KEY_NAME && key.last_used_at),
     busy,
     receipt,

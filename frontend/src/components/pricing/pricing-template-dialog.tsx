@@ -26,10 +26,8 @@ export function PricingTemplateDialog({
   onClose,
   onSaved,
 }: {
-  /** The template to change, or null for a new one. */
   template: PricingTemplate | null;
   isDefault: boolean;
-  /** The default cannot change right now, because its document is loading or in review. */
   defaultLocked: boolean;
   example: number | null;
   currency: string | null;

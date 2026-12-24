@@ -330,7 +330,6 @@ export function SettingsSegmented<T extends string>({
   options: readonly { value: T; label: string }[];
   onChange: (value: T) => void;
   disabled?: boolean;
-  /** Share the whole width between the options. */
   fill?: boolean;
 }) {
   return (

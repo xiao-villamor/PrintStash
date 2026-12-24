@@ -16,7 +16,6 @@ export function CopyField({
   detail: string;
   value: string;
   copyLabel: string;
-  /** Shown when the browser refuses the clipboard, with the value still selectable. */
   failed: string;
 }) {
   const [status, setStatus] = useState<{ value: string; copied: boolean } | null>(null);

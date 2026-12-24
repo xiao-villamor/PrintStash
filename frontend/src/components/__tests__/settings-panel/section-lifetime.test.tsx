@@ -147,7 +147,6 @@ function open(section: SettingsSection, routes: RouteTable = {}, auth = adminSes
 
 const title = (name: string) => screen.findByRole("heading", { name, level: 1 });
 
-/** Resetting a password starts from the menu of the person's row. */
 async function askForPassword() {
   await userEvent.click(
     await ready(() => screen.findByRole("button", { name: `More actions for ${MEMBER.username}` })),

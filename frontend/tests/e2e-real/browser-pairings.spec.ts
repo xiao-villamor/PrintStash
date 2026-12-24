@@ -4,7 +4,6 @@ import { test, expect } from "./helpers";
 import type { BrowserDeviceRead, BrowserPairingCreateRead } from "../../src/types/browser-pairings";
 const API = `http://127.0.0.1:${process.env.PLAYWRIGHT_REAL_API_PORT ?? 8410}`;
 
-/** The row of a browser that holds an access to this library. */
 const browserRow = (page: Page, name: string) =>
   page
     .getByRole("list", { name: "Connected browsers", exact: true })
@@ -45,7 +44,6 @@ test.describe("Connected browser settings", () => {
       const listing = await page.request.get(`${API}/api/v1/browser-pairings`);
       expect(await listing.text()).not.toContain(claim.credential);
 
-      // The dialog sees the browser arrive and closes by itself.
       await expect(page.getByRole("dialog", { name: "Connect another browser" })).toHaveCount(0);
       await expect(browserRow(page, name)).toBeVisible();
 

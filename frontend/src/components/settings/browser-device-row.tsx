@@ -73,7 +73,6 @@ export function BrowserDeviceRow({
   onRevoke: (device: BrowserDeviceRead) => void;
 }) {
   const { t } = useI18n();
-  // No copied server list: this snapshot exists only after a deliberate edit/adoption.
   const [draft, setDraft] = useState<{ base: BrowserDeviceRead; name: string } | null>(null);
   const [review, setReview] = useState<BrowserReview>({ phase: "idle" });
   const [error, setError] = useState<string | null>(null);

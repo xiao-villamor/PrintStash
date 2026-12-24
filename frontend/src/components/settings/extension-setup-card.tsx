@@ -35,7 +35,6 @@ function Step({
   );
 }
 
-/** The one-click connection could not be left for the extension: show its key instead. */
 function ManualKey({ secret, apiKeys }: { secret: string; apiKeys: ApiKeyIssuing }) {
   return (
     <>

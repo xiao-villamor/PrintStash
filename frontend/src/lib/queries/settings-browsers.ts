@@ -1,4 +1,3 @@
-/** The browsers paired with this account; a pairing code is never cached. */
 import { useEffect, useRef } from "react";
 import { queryOptions, useQueryClient } from "@tanstack/react-query";
 import * as browserApi from "@/lib/api/browser-pairings";
@@ -37,8 +36,6 @@ export function useBrowserDeviceCommands(api: BrowserPairingsTransport = browser
     };
   }, []);
 
-  // A pairing code is a secret, so it stays out of the mutation history, and an answer
-  // that arrives after the page is gone is dropped.
   async function run<T>(
     session: number,
     operation: (signal: AbortSignal, current: () => void) => Promise<T>,

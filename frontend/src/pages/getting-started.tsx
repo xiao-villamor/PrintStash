@@ -35,7 +35,6 @@ import { PageContainer } from "@/components/ui/page-container";
 import { PageHeader } from "@/components/ui/page-header";
 import { UploadModal } from "@/components/upload-modal";
 
-/** Models to look around with, for a library that has nothing of its own yet. */
 function SampleModels() {
   const { t } = useI18n();
   const [adding, setAdding] = useState(false);

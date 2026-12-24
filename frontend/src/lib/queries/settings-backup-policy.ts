@@ -22,7 +22,6 @@ type Draft = {
   base: EditingBase;
   snapshot: Policy;
   changes: Partial<Policy>;
-  /** The retention field as typed; it may not be a number of days yet. */
   retentionText?: string;
 };
 type Review =
@@ -46,6 +45,30 @@ function parseRetentionDays(value: string): number | null {
   const days = Number(value);
   return days <= MAX_RETENTION_DAYS ? days : null;
 }
+
+function draftView(config: VaultConfigRead | undefined, draft: Draft | null) {
+  const saved = draft?.snapshot ?? (config ? policy(config) : null);
+  const values = saved && { ...saved, ...draft?.changes };
+  const text = draft?.retentionText ?? String(values?.backup_retention_days ?? "");
+  const invalid = draft?.retentionText !== undefined && parseRetentionDays(text) === null;
+  const changed = (fields: readonly (keyof Policy)[]) =>
+    saved !== null && values !== null && fields.some((field) => saved[field] !== values[field]);
+  return {
+    values,
+    retention: { text, invalid },
+    changed: {
+      schedule:
+        invalid ||
+        changed([
+          "automatic_backups_enabled",
+          "automatic_backup_time_utc",
+          "backup_retention_days",
+        ]),
+      destinations: changed(["manual_local_backup_enabled", "automatic_local_backup_enabled"]),
+    },
+  };
+}
+
 export function useBackupPolicyDraft(config: VaultConfigRead | undefined) {
   const client = useQueryClient();
   const command = useVaultConfigCommand();
@@ -167,29 +190,10 @@ export function useBackupPolicyDraft(config: VaultConfigRead | undefined) {
     setDraft(null);
     setReview({ phase: "idle" });
   }
-  const saved = draft?.snapshot ?? (config ? policy(config) : null);
-  const values = saved && { ...saved, ...draft?.changes };
-  const retentionText = draft?.retentionText ?? String(values?.backup_retention_days ?? "");
-  const changed = (fields: readonly (keyof Policy)[]) =>
-    saved !== null && values !== null && fields.some((field) => saved[field] !== values[field]);
+  const view = draftView(config, draft);
   return {
-    values,
-    retention: {
-      text: retentionText,
-      invalid: draft?.retentionText !== undefined && parseRetentionDays(retentionText) === null,
-      edit: editRetention,
-    },
-    /** What differs from the saved policy, by the part of the page that shows it. */
-    changed: {
-      schedule:
-        changed([
-          "automatic_backups_enabled",
-          "automatic_backup_time_utc",
-          "backup_retention_days",
-        ]) ||
-        (draft?.retentionText !== undefined && parseRetentionDays(retentionText) === null),
-      destinations: changed(["manual_local_backup_enabled", "automatic_local_backup_enabled"]),
-    },
+    ...view,
+    retention: { ...view.retention, edit: editRetention },
     discard,
     begin,
     edit,

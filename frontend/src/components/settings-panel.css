@@ -28,7 +28,6 @@
   border-color: color-mix(in oklab, var(--destructive) 45%, var(--border));
 }
 
-/* Rows that fill the box carry its rule from edge to edge. */
 .settings-card-box
   > :is(.settings-preference-row, .settings-list-row, .settings-readonly-row, .settings-card-foot),
 .settings-card-box > .settings-list > .settings-list-row {
@@ -36,7 +35,6 @@
   padding-inline: 20px;
 }
 
-/* A row that opens more below itself, such as a review, is one item with one rule. */
 .settings-list > .settings-list-item {
   margin-inline: -20px;
   padding-inline: 20px;
@@ -52,7 +50,6 @@
   padding-bottom: 14px;
 }
 
-/* A table of records: a quiet head and one row for each record. */
 .settings-card-box:has(> .settings-table) {
   padding-block: 0;
   overflow: clip;
@@ -88,7 +85,6 @@
   min-width: 0;
 }
 
-/* Views of one card: the tabs sit on its first rule, with the card's action beside them. */
 .settings-card-tabs {
   display: flex;
   align-items: center;
@@ -103,7 +99,6 @@
   padding-block: 0;
 }
 
-/* The whole row opens the record; its own controls stay above that target. */
 .settings-table-link {
   position: relative;
 }
@@ -148,7 +143,6 @@
   }
 }
 
-/* Numbered steps: the marker, the step, and its one action. */
 .settings-step {
   display: grid;
   grid-template-columns: 1.75rem minmax(0, 1fr) auto;
@@ -205,7 +199,6 @@
   }
 }
 
-/* What the extension supports, as an even grid that fills its box. */
 .settings-supported {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -234,7 +227,6 @@
   overflow: clip;
 }
 
-/* One bar for every unsaved change of the page, kept in view while it scrolls. */
 .settings-save-bar {
   position: sticky;
   bottom: 0;

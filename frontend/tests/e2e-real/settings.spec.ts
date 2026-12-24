@@ -1145,7 +1145,6 @@ test.describe("settings", () => {
       await page.goto("/settings?section=backup");
       await expect(page.getByLabel(`Use ${connectionName} for manual backups`)).toBeVisible();
       await page.getByRole("switch", { name: "Back up every day", exact: true }).click();
-      // The page asks for the time of whoever reads it, and the server keeps UTC.
       const daily = new Date();
       daily.setHours(4, 30, 0, 0);
       await page.getByLabel("Time", { exact: true }).fill("04:30");
