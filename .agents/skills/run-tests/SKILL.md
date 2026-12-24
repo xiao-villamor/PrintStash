@@ -32,7 +32,7 @@ uv sync --locked --extra dev  # once in a clean checkout
 uv run ruff check app/ tests/
 uv run ruff format --check app/core app/db app/schemas packages/printstash-core/src
 uv run python scripts/check_pyright.py
-uv run python scripts/check_ty.py --required
+uv run --locked --extra dev --extra full --extra gpu python scripts/check_ty.py --required
 
 # from backend/packages/printstash-core/
 ./scripts/test.sh all <affected test paths> -q

@@ -95,7 +95,7 @@ cd backend
 uv run ruff check app/ tests/
 uv run ruff format <files you changed>
 uv run --locked python scripts/check_pyright.py
-uv run --locked python scripts/check_ty.py --required
+uv run --locked --extra dev --extra full --extra gpu python scripts/check_ty.py --required
 ```
 
 ### Backend dependencies
@@ -110,9 +110,10 @@ commit records existing pairs. Removing one protects that direction in later PRs
 ### Required ty check
 
 CI runs Pyright and ty. The ty check covers the modules listed in
-[backend/ty-required.json](backend/ty-required.json), and
-`uv run --locked python scripts/check_ty.py --required` runs the same check
-from `backend/`. Type errors, tool failures, missing paths and an empty list
+[backend/ty-required.json](backend/ty-required.json). Run the [same command](#checks)
+from `backend/`. The `gpu` extra supplies the Python imports for the WebGPU
+adapters. Type checking needs no GPU hardware.
+Type errors, tool failures, missing paths and an empty list
 fail it, and so do a coroutine nobody awaits and an argument Pydantic would
 drop. Other warnings appear in the output as `warning[rule]` without failing it.
 The check refuses to run under a `ty.toml`, or any `[tool.ty]` setting other than

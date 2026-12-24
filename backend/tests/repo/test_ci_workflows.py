@@ -377,7 +377,10 @@ class TestRequiredTypeCheck:
         )
 
         assert result.returncode == status, result.stderr
-        assert result.stdout == ("run --locked python scripts/check_ty.py --required\n")
+        assert result.stdout == (
+            "run --locked --extra dev --extra full --extra gpu "
+            "python scripts/check_ty.py --required\n"
+        )
 
     def test_core_is_checked_from_its_own_environment(self) -> None:
         for workflow in ("ci.yml", "deep-ci.yml"):
