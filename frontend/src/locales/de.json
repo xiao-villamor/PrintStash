@@ -2717,7 +2717,7 @@
   "settings.backupRetryTask": "Erneuter Backup-Versuch",
   "settings.backupNeverVerified": "Noch nicht verifiziert",
   "settings.backupLastVerified": "Zuletzt verifiziert",
-  "settings.backupPartialNotice": "Backup erstellt, aber nicht an allen Zielen gespeichert. Prüfe unten die Ergebnisse des Backup-Vorgangs.",
+  "settings.backupPartialNotice": "Backup erstellt, aber einige Kopien sind fehlgeschlagen. Öffne Verlauf, um sie erneut zu versuchen.",
   "settings.backupRunsLoadFailed": "Backup-Verlauf konnte nicht geladen werden.",
   "settings.backupRetryNewRequired": "Für einen erneuten Versuch fehlt eine verifizierte Kopie dieses Backups. Erstelle ein neues Backup.",
   "settings.backupRetryTargetChanged": "Dieses Ziel wurde geändert. Stelle die ursprüngliche Konfiguration wieder her oder erstelle ein neues Backup.",

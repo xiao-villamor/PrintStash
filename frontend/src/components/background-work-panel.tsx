@@ -172,6 +172,8 @@ function policyPurpose(name: string): string {
       return uiText("3D preview");
     case "derivatives.canonical_3mf":
       return uiText("Compact 3MF downloads");
+    case "derivatives.viewer_mesh":
+      return uiText("Compact 3D viewer meshes");
     case "derivatives.project_conversion":
       return uiText("Slicer project conversions");
     case "derivatives.mesh":

@@ -2707,7 +2707,7 @@
   "settings.backupRetryTask": "重试备份",
   "settings.backupNeverVerified": "尚未验证",
   "settings.backupLastVerified": "上次验证时间",
-  "settings.backupPartialNotice": "备份已创建，但部分目标写入失败。请查看下方的备份记录。",
+  "settings.backupPartialNotice": "备份已创建，但部分副本失败。请打开“运行历史”重试。",
   "settings.backupRunsLoadFailed": "无法加载备份记录。",
   "settings.backupRetryNewRequired": "此次备份没有可用于重试的已验证副本。请创建新备份。",
   "settings.backupRetryTargetChanged": "此目标已更改。请恢复其原始配置或创建新备份。",

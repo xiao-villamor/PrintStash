@@ -66,7 +66,16 @@ test.describe("partial backup recovery", () => {
       const failed = (meta.destination_results ?? []).find((result) => result.name === root);
       if (!failed) throw new Error(`no destination result for ${root}`);
       expect(failed.outcome).toBe("failed");
+      await expect(
+        page.getByRole("region", { name: /^Messages/ }).getByText("some copies failed"),
+      ).toBeVisible();
+      const opened = page.waitForResponse(
+        (response) =>
+          response.request().method() === "GET" &&
+          new URL(response.url()).pathname === "/api/v1/backups/runs",
+      );
       await page.getByRole("tab", { name: "Run history", exact: true }).click();
+      await opened;
       const article = page.getByRole("article", { name: `${meta.backup_id}: Partially completed` });
       await expect(article.getByText(`${root} · Failed`)).toBeVisible();
       await expect(article.getByText("Local backup · Published")).toBeVisible();

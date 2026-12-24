@@ -2717,7 +2717,7 @@
   "settings.backupRetryTask": "Backup retry",
   "settings.backupNeverVerified": "Not verified yet",
   "settings.backupLastVerified": "Last verified",
-  "settings.backupPartialNotice": "Backup created with destination failures. Review the run below.",
+  "settings.backupPartialNotice": "Backup created, but some copies failed. Open Run history to try them again.",
   "settings.backupRunsLoadFailed": "Backup runs could not be loaded.",
   "settings.backupRetryNewRequired": "This run has no verified source available for retry. Create a new backup.",
   "settings.backupRetryTargetChanged": "This destination changed. Restore its original configuration or create a new backup.",

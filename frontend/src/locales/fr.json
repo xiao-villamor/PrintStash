@@ -2717,7 +2717,7 @@
   "settings.backupRetryTask": "Nouvelle tentative de sauvegarde",
   "settings.backupNeverVerified": "Pas encore vérifiée",
   "settings.backupLastVerified": "Dernière vérification",
-  "settings.backupPartialNotice": "Sauvegarde créée avec des échecs de destination. Consultez l’exécution ci-dessous.",
+  "settings.backupPartialNotice": "Sauvegarde créée, mais certaines copies ont échoué. Ouvrez Historique des exécutions pour réessayer.",
   "settings.backupRunsLoadFailed": "Impossible de charger les exécutions de sauvegarde.",
   "settings.backupRetryNewRequired": "Aucune source vérifiée n’est disponible pour réessayer cette exécution. Créez une nouvelle sauvegarde.",
   "settings.backupRetryTargetChanged": "Cette destination a changé. Restaurez sa configuration d’origine ou créez une nouvelle sauvegarde.",

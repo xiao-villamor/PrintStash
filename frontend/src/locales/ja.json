@@ -2707,7 +2707,7 @@
   "settings.backupRetryTask": "バックアップを再試行",
   "settings.backupNeverVerified": "未検証",
   "settings.backupLastVerified": "最終検証",
-  "settings.backupPartialNotice": "保存先で失敗が発生しましたが、バックアップは作成されました。以下の実行記録を確認してください。",
+  "settings.backupPartialNotice": "バックアップを作成しましたが、一部のコピーに失敗しました。「実行履歴」を開いて再試行してください。",
   "settings.backupRunsLoadFailed": "バックアップ実行を読み込めませんでした。",
   "settings.backupRetryNewRequired": "この実行には再試行に使える検証済みソースがありません。新しいバックアップを作成してください。",
   "settings.backupRetryTargetChanged": "この保存先の設定が変更されています。元の設定に戻すか、新しいバックアップを作成してください。",
