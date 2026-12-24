@@ -65,6 +65,8 @@ from tests.fixtures.native_extension import (  # noqa: E402
     native_extension_dir as native_extension_dir,
 )
 
+pytest_plugins = ("tests._critical",)
+
 _TIER_MARKERS = {"contract": "contract", "e2e": "e2e"}
 _RESOURCE_DIRS = {"postgres": "postgres"}
 # Each resource marker names the service it needs. Containers are the only path

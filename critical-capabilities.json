@@ -9,7 +9,8 @@
         {
           "runtime": "pytest",
           "path": "backend/tests/repo/test_critical_capabilities.py",
-          "node": "TestCriticalCapabilityManifest::test_every_required_capability_names_a_marked_test"
+          "node": "TestCriticalCapabilityManifest::test_every_required_capability_names_a_marked_test",
+          "suites": ["repository"]
         }
       ]
     },
@@ -20,7 +21,8 @@
         {
           "runtime": "pytest",
           "path": "backend/tests/e2e/test_backup.py",
-          "node": "TestBackupRestore::test_backup_wipe_restore_round_trips_through_the_real_api"
+          "node": "TestBackupRestore::test_backup_wipe_restore_round_trips_through_the_real_api",
+          "suites": ["e2e-a"]
         }
       ]
     },
@@ -32,7 +34,8 @@
           "runtime": "playwright",
           "path": "frontend/tests/e2e-real/backup-recovery.spec.ts",
           "config": "playwright.real.config.ts",
-          "title": "@critical restores a purged model with its Artifact bytes"
+          "title": "@critical restores a purged model with its Artifact bytes",
+          "prSmoke": true
         }
       ]
     },
@@ -43,7 +46,8 @@
         {
           "runtime": "pytest",
           "path": "backend/tests/contract/modules/backups/backup/test_s3.py",
-          "node": "TestBackupS3::test_restore_downloads_s3_only_backup_before_restoring"
+          "node": "TestBackupS3::test_restore_downloads_s3_only_backup_before_restoring",
+          "suites": ["services-s3"]
         }
       ]
     },
@@ -54,7 +58,8 @@
         {
           "runtime": "pytest",
           "path": "backend/tests/e2e/test_remote_backup.py",
-          "node": "TestRemoteBackup::test_remote_only_backup_restores_through_the_public_api"
+          "node": "TestRemoteBackup::test_remote_only_backup_restores_through_the_public_api",
+          "suites": ["services-s3", "services-remote-storage"]
         }
       ]
     },
@@ -77,12 +82,14 @@
         {
           "runtime": "pytest",
           "path": "backend/tests/integration/modules/backups/backup/test_core.py",
-          "node": "TestRestoreDatabase::test_existing_swap_intent_with_inactive_marker_is_not_duplicated"
+          "node": "TestRestoreDatabase::test_existing_swap_intent_with_inactive_marker_is_not_duplicated",
+          "suites": ["integration-administration"]
         },
         {
           "runtime": "pytest",
           "path": "backend/tests/integration/modules/backups/backup/test_core.py",
-          "node": "TestRestoreDatabase::test_restore_retracts_a_vanished_publication_generation"
+          "node": "TestRestoreDatabase::test_restore_retracts_a_vanished_publication_generation",
+          "suites": ["integration-administration"]
         }
       ]
     },
@@ -94,7 +101,32 @@
           "runtime": "playwright",
           "path": "frontend/tests/e2e-real/models.spec.ts",
           "config": "playwright.real.config.ts",
-          "title": "@critical upload, edit, trash, restore, and purge a model"
+          "title": "@critical upload, edit, trash, restore, and purge a model",
+          "prSmoke": true
+        }
+      ]
+    },
+    {
+      "id": "backup-restored-queue",
+      "required": true,
+      "tests": [
+        {
+          "runtime": "pytest",
+          "path": "backend/tests/e2e/test_restored_queue.py",
+          "node": "TestRestoredQueue::test_prints_only_what_the_operator_releases",
+          "suites": ["e2e-b"]
+        }
+      ]
+    },
+    {
+      "id": "backup-restored-access",
+      "required": true,
+      "tests": [
+        {
+          "runtime": "pytest",
+          "path": "backend/tests/e2e/test_restored_access.py",
+          "node": "TestRestoredAccess::test_lets_in_only_what_still_worked",
+          "suites": ["e2e-b"]
         }
       ]
     },
@@ -105,7 +137,8 @@
         {
           "runtime": "pytest",
           "path": "backend/tests/e2e/test_ingest.py",
-          "node": "TestMetadata::test_a_repeated_gcode_upload_dedupes_by_content_hash"
+          "node": "TestMetadata::test_a_repeated_gcode_upload_dedupes_by_content_hash",
+          "suites": ["e2e-b"]
         },
         {
           "runtime": "playwright",
@@ -140,7 +173,8 @@
         {
           "runtime": "pytest",
           "path": "backend/tests/e2e/test_library_transfer.py",
-          "node": "TestLibraryTransfer::test_export_from_instance_a_import_into_instance_b_preserves_everything"
+          "node": "TestLibraryTransfer::test_export_from_instance_a_import_into_instance_b_preserves_everything",
+          "suites": ["e2e-a"]
         }
       ]
     },
@@ -151,7 +185,8 @@
         {
           "runtime": "pytest",
           "path": "backend/tests/e2e/test_trash_legacy_ownership.py",
-          "node": "TestTrash::test_trash_purges_a_pre_ledger_artifact_it_can_verify"
+          "node": "TestTrash::test_trash_purges_a_pre_ledger_artifact_it_can_verify",
+          "suites": ["e2e-b"]
         }
       ]
     },
@@ -162,7 +197,8 @@
         {
           "runtime": "pytest",
           "path": "backend/tests/integration/modules/sources/external_library/test_scan_real_folder.py",
-          "node": "TestScanLibrary::test_scan_real_world_folder"
+          "node": "TestScanLibrary::test_scan_real_world_folder",
+          "suites": ["integration-domains-b"]
         }
       ]
     },
@@ -173,12 +209,14 @@
         {
           "runtime": "pytest",
           "path": "backend/tests/contract/modules/storage/storage_opendal/test_real_provider.py",
-          "node": "TestRemoteLibrarySource::test_real_provider_content_is_materializable"
+          "node": "TestRemoteLibrarySource::test_real_provider_content_is_materializable",
+          "suites": ["services-remote-storage"]
         },
         {
           "runtime": "pytest",
           "path": "backend/tests/e2e/test_remote_library_scan.py",
-          "node": "TestRemoteLibraryScan::test_real_provider_scans_through_the_public_api"
+          "node": "TestRemoteLibraryScan::test_real_provider_scans_through_the_public_api",
+          "suites": ["services-s3", "services-remote-storage"]
         }
       ]
     },
@@ -189,7 +227,8 @@
         {
           "runtime": "pytest",
           "path": "backend/tests/e2e/test_e2e_webdav_storage.py",
-          "node": "TestArtifactUpload::test_artifact_upload_is_committed_through_webdav"
+          "node": "TestArtifactUpload::test_artifact_upload_is_committed_through_webdav",
+          "suites": ["e2e-a"]
         },
         {
           "runtime": "playwright",
@@ -206,7 +245,8 @@
         {
           "runtime": "pytest",
           "path": "backend/tests/integration/modules/media/geometry_analysis/test_calibration.py",
-          "node": "TestFrozenCorpus::test_meets_exact_class_precision"
+          "node": "TestFrozenCorpus::test_meets_exact_class_precision",
+          "suites": ["integration-library-media"]
         }
       ]
     },
@@ -217,7 +257,8 @@
         {
           "runtime": "pytest",
           "path": "backend/tests/integration/modules/media/geometry_analysis/test_calibration.py",
-          "node": "TestFrozenCorpus::test_meets_surface_class_recall"
+          "node": "TestFrozenCorpus::test_meets_surface_class_recall",
+          "suites": ["integration-library-media"]
         }
       ]
     },
@@ -228,7 +269,8 @@
         {
           "runtime": "pytest",
           "path": "backend/tests/integration/modules/media/geometry_analysis/test_calibration.py",
-          "node": "TestFrozenCorpus::test_rejects_false_exact_washers"
+          "node": "TestFrozenCorpus::test_rejects_false_exact_washers",
+          "suites": ["integration-library-media"]
         }
       ]
     },

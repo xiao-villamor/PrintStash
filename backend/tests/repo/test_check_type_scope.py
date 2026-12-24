@@ -46,6 +46,7 @@ def _register(repository: Path, registry: str, *entries: str) -> None:
 def repository(tmp_path: Path) -> Path:
     for file in (
         "backend/app/jobs.py",
+        "backend/app/legacy.py",
         "backend/app/work/one.py",
         "backend/app/work/two.py",
         f"{CORE}/src/core.py",
@@ -78,6 +79,64 @@ def _check(repository: Path, base: str = "base") -> subprocess.CompletedProcess[
 
 
 class TestMain:
+    @pytest.mark.parametrize("file", ["worker.py", "worker.pyi"])
+    def test_requires_coverage_for_new_app_files(self, repository, file):
+        _write(repository, file, "value: int = 1\n")
+
+        result = _check(repository)
+
+        assert result.returncode == 1, result.stdout + result.stderr
+        assert f"backend/app/{file}" in result.stdout
+        assert "pyrightconfig.json" in result.stdout
+        assert f"add app/{file} to include" in result.stdout
+        assert "ty-required.json" in result.stdout
+
+    @pytest.mark.parametrize(
+        ("file", "extra"),
+        [
+            pytest.param("work/three.py", (), id="pyright-directory"),
+            pytest.param("queue.py", ("app/queue.py",), id="ty-file"),
+        ],
+    )
+    def test_accepts_either_required_checker(self, repository, file, extra):
+        _write(repository, file, SOURCE)
+        _register(repository, "ty-required.json", "app/jobs.py", *extra)
+
+        result = _check(repository)
+
+        assert result.returncode == 0, result.stdout + result.stderr
+
+    @pytest.mark.parametrize("original", ["work/one.py", "legacy.py"])
+    def test_requires_coverage_at_the_destination(self, repository, original):
+        app = repository / "backend/app"
+        (app / original).rename(app / "moved.py")
+
+        result = _check(repository)
+
+        assert result.returncode == 1, result.stdout + result.stderr
+        assert "backend/app/moved.py" in result.stdout
+        assert "pyrightconfig.json" in result.stdout
+        assert (
+            "Restore coverage" in result.stdout or "add app/moved.py" in result.stdout
+        )
+
+    def test_pyright_rejects_an_incompatible_return_in_a_new_sibling(self, repository):
+        _write(repository, "work/three.py", 'def count() -> int:\n    return "three"\n')
+        scope = _check(repository)
+        assert scope.returncode == 0, scope.stdout + scope.stderr
+
+        result = subprocess.run(
+            [sys.executable, str(BACKEND_DIR / "scripts/check_pyright.py")],
+            cwd=repository / "backend",
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+
+        assert result.returncode == 1, result.stdout + result.stderr
+        assert "three.py:2:" in result.stdout
+        assert "(reportReturnType)" in result.stdout
+
     @pytest.mark.parametrize(
         ("registry", "kept", "lost"),
         [

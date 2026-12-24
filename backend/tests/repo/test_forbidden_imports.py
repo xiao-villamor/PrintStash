@@ -150,17 +150,99 @@ def _imported_roots(tree: ast.AST) -> set[str]:
     return roots
 
 
+ASYNCIO_SCHEDULERS = {"create_task", "ensure_future"}
+
+
+class _SchedulerReferences(ast.NodeVisitor):
+    def __init__(self) -> None:
+        self.names: set[str] = set()
+        self.found = False
+
+    def visit_ImportFrom(self, node: ast.ImportFrom) -> None:
+        for alias in node.names:
+            name = alias.asname or alias.name
+            if (
+                node.level == 0
+                and node.module in {"asyncio", "asyncio.tasks"}
+                and alias.name in ASYNCIO_SCHEDULERS
+            ):
+                self.names.add(name)
+            else:
+                self.names.discard(name)
+
+    def visit_Import(self, node: ast.Import) -> None:
+        for alias in node.names:
+            self.names.discard(alias.asname or alias.name.split(".", 1)[0])
+
+    def _visit_scope(
+        self, node: ast.FunctionDef | ast.AsyncFunctionDef | ast.Lambda | ast.ClassDef
+    ) -> None:
+        if not isinstance(node, ast.Lambda):
+            self.names.discard(node.name)
+        outer = self.names.copy()
+        self.generic_visit(node)
+        self.names = outer
+
+    visit_FunctionDef = visit_AsyncFunctionDef = visit_Lambda = visit_ClassDef = (
+        _visit_scope
+    )
+
+    def visit_arguments(self, node: ast.arguments) -> None:
+        for value in (*node.defaults, *node.kw_defaults):
+            if value is not None:
+                self.visit(value)
+        for arg in (
+            *node.posonlyargs,
+            *node.args,
+            node.vararg,
+            *node.kwonlyargs,
+            node.kwarg,
+        ):
+            if arg is not None:
+                self.visit(arg)
+
+    def visit_arg(self, node: ast.arg) -> None:
+        self.names.discard(node.arg)
+        self.generic_visit(node)
+
+    def visit_Name(self, node: ast.Name) -> None:
+        if node.id == "BackgroundTasks" or (
+            isinstance(node.ctx, ast.Load) and node.id in self.names
+        ):
+            self.found = True
+        if isinstance(node.ctx, ast.Store):
+            self.names.discard(node.id)
+
+    def visit_Attribute(self, node: ast.Attribute) -> None:
+        if node.attr in ASYNCIO_SCHEDULERS or node.attr == "add_task":
+            self.found = True
+        self.generic_visit(node)
+
+    def _comprehension(
+        self, node: ast.ListComp | ast.SetComp | ast.DictComp | ast.GeneratorExp
+    ) -> None:
+        outer = self.names.copy()
+        for generator in node.generators:
+            self.visit(generator.iter)
+            self.visit(generator.target)
+            for condition in generator.ifs:
+                self.visit(condition)
+        if isinstance(node, ast.DictComp):
+            self.visit(node.key)
+            self.visit(node.value)
+        else:
+            self.visit(node.elt)
+        self.names = outer
+
+    visit_ListComp = visit_SetComp = visit_DictComp = visit_GeneratorExp = (
+        _comprehension
+    )
+
+
 def _schedules_work(tree: ast.AST) -> bool:
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Attribute) and node.attr in {
-            "create_task",
-            "ensure_future",
-            "add_task",
-        }:
-            return True
-        if isinstance(node, ast.Name) and node.id == "BackgroundTasks":
-            return True
-    return False
+    references = _SchedulerReferences()
+    references.visit(tree)
+    return references.found
 
 
 class TestBackgroundWorkBoundaries:
@@ -203,7 +285,7 @@ class TestBackgroundWorkBoundaries:
 
         assert not offenders, (
             "background work must be a job definition run by the JobEngine, not "
-            f"create_task/BackgroundTasks: {offenders}"
+            f"create_task/ensure_future/BackgroundTasks: {offenders}"
         )
 
     def test_every_listed_owner_still_needs_its_exception(self) -> None:
@@ -221,13 +303,116 @@ class TestBackgroundWorkBoundaries:
     @pytest.mark.parametrize(
         ("source", "schedules"),
         [
-            ("asyncio.create_task(work())", True),
-            ("loop.ensure_future(work())", True),
-            ("def route(tasks: BackgroundTasks): tasks.add_task(work)", True),
-            ("asyncio.to_thread(work)", False),
-            ("nudge('derivatives.mesh')", False),
+            pytest.param("asyncio.create_task(work())", True, id="create-task"),
+            pytest.param("loop.ensure_future(work())", True, id="ensure-future"),
+            pytest.param(
+                "import asyncio as aio\naio.create_task(work())",
+                True,
+                id="qualified-alias",
+            ),
+            pytest.param(
+                "from asyncio import create_task\ncreate_task(work())",
+                True,
+                id="named-task",
+            ),
+            pytest.param(
+                "from asyncio import ensure_future\nensure_future(work())",
+                True,
+                id="named-future",
+            ),
+            pytest.param(
+                "from asyncio import create_task as spawn\n"
+                "async def route(): spawn(work())",
+                True,
+                id="renamed-task",
+            ),
+            pytest.param(
+                "def outer():\n"
+                "    from asyncio import ensure_future as spawn\n"
+                "    def inner(): spawn(work())",
+                True,
+                id="local-closure",
+            ),
+            pytest.param(
+                "from asyncio import create_task as spawn\n"
+                "def route(spawn): spawn(work())",
+                False,
+                id="parameter",
+            ),
+            pytest.param(
+                "from asyncio import ensure_future\n"
+                "def route():\n"
+                "    def ensure_future(value): return value\n"
+                "    ensure_future(work())",
+                False,
+                id="local-function",
+            ),
+            pytest.param(
+                "from asyncio import create_task\n"
+                "def route():\n"
+                "    create_task = record\n"
+                "    create_task(work())",
+                False,
+                id="local-assignment",
+            ),
+            pytest.param(
+                "from asyncio import create_task\n"
+                "def route():\n    from tracker import create_task\n    create_task(work())",
+                False,
+                id="unrelated-import",
+            ),
+            pytest.param(
+                "def route(tasks: BackgroundTasks): pass", True, id="background-tasks"
+            ),
+            pytest.param(
+                "def other():\n    from asyncio import create_task as spawn\n"
+                "def route(): spawn(work())",
+                False,
+                id="sibling-scope",
+            ),
+            pytest.param(
+                "from asyncio import create_task as spawn\nsubmit = spawn",
+                True,
+                id="bound-reference",
+            ),
+            pytest.param(
+                "from asyncio.tasks import create_task as spawn\nspawn(work())",
+                True,
+                id="asyncio-tasks",
+            ),
+            pytest.param(
+                "from asyncio import create_task as spawn\n"
+                "def route():\n    [spawn() for spawn in items]\n    spawn(work())",
+                True,
+                id="comprehension-does-not-leak",
+            ),
+            pytest.param(
+                "from asyncio import create_task as spawn\n"
+                "def route(): return [spawn() for spawn in items]",
+                False,
+                id="shadowed-inside-comprehension",
+            ),
+            pytest.param(
+                "from asyncio import create_task as spawn\n"
+                "def route(spawn=spawn): spawn(work())",
+                True,
+                id="parameter-default",
+            ),
+            pytest.param(
+                "from asyncio import ensure_future as spawn\n"
+                "def route(*, spawn=spawn): spawn(work())",
+                True,
+                id="keyword-default",
+            ),
+            pytest.param("tasks.add_task(work)", True, id="add-task"),
+            pytest.param("asyncio.to_thread(work)", False, id="to-thread"),
+            pytest.param(
+                "async def route(): await asyncio.to_thread(work)",
+                False,
+                id="awaited-thread",
+            ),
+            pytest.param("nudge('derivatives.mesh')", False, id="nudge"),
         ],
-        ids=["create-task", "ensure-future", "background-tasks", "to-thread", "nudge"],
     )
     def test_recognises_what_counts_as_scheduling_work(
         self, source: str, schedules: bool

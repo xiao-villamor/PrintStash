@@ -27,6 +27,8 @@ REQUIRED_CAPABILITY_IDS = {
     "backup-remote-only-api",
     "backup-remote-only-browser",
     "backup-restore-interruption",
+    "backup-restored-access",
+    "backup-restored-queue",
     "backup-s3-only-recovery",
     "critical-lane-governance",
     "library-scan-local",
@@ -81,6 +83,7 @@ class TestCriticalCapabilityManifest:
             "TestCriticalCapabilityManifest::"
             "test_every_required_capability_names_a_marked_test"
         ) in lane.read_text(encoding="utf-8")
+        assert './scripts/test.sh critical-release "$@"' in lane.read_text()
         capabilities = document["capabilities"]
         assert capabilities
         assert len({row["id"] for row in capabilities}) == len(capabilities)
@@ -89,6 +92,9 @@ class TestCriticalCapabilityManifest:
             (REPO_ROOT / "frontend/package.json").read_text(encoding="utf-8")
         )
         critical_browser_command = frontend_package["scripts"]["test:e2e:critical"]
+
+        assert "export PRINTSTASH_CRITICAL=release" in critical_browser_command
+        assert "pnpm test:e2e:critical" in lane.read_text()
 
         errors: list[str] = []
         for capability in capabilities:

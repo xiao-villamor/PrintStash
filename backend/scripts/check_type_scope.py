@@ -5,7 +5,7 @@
 A registry entry can be deleted and every checker stays green, having checked
 less. This compares each registry with the one at the base commit. A deleted
 module leaves with its entry, and a renamed one must be registered under its
-new name. Nothing here lists files by hand.
+new name. Every new application path must enter at least one required check.
 
 The settings answer to the same comparison: a mode, a rule or a boolean that
 reveals errors may become stricter, and never laxer.
@@ -24,9 +24,12 @@ from type_selection import PYTHON_SUFFIXES, SelectionError, read_entries, read_s
 from type_strictness import lowered
 
 APPLICATION = "backend/app"
-REGISTRIES = (
+APP_REGISTRIES = (
     "backend/pyrightconfig.json",
     "backend/ty-required.json",
+)
+REGISTRIES = (
+    *APP_REGISTRIES,
     "backend/packages/printstash-core/pyproject.toml",
 )
 
@@ -143,14 +146,24 @@ def main() -> None:
         root = Path(git(Path.cwd(), "rev-parse", "--show-toplevel").strip())
         before, after = tracked(root, base), tracked(root, "HEAD")
         moved = renames(root, base)
+        selected = {
+            registry: coverage(root, "HEAD", registry, after) for registry in REGISTRIES
+        }
         lost = [
             (registry, file)
             for registry in REGISTRIES
             for file in sorted(
                 {moved.get(old, old) for old in coverage(root, base, registry, before)}
-                & after - coverage(root, "HEAD", registry, after)
+                & after - selected[registry]
             )
         ]
+        uncovered = {
+            file
+            for file in after - before
+            if file.startswith(f"{APPLICATION}/")
+            and file.endswith(PYTHON_SUFFIXES)
+            and not any(file in selected[registry] for registry in APP_REGISTRIES)
+        }
         laxer = [
             (registry, change)
             for registry in REGISTRIES
@@ -164,6 +177,13 @@ def main() -> None:
         parser.error(str(error))
     for registry, file in lost:
         print(f"{registry} no longer covers {file}")
+        if file in moved.values():
+            print(f"Restore coverage for {file} in {registry} under its new name.")
+    for file in sorted(uncovered - {file for _, file in lost}):
+        print(
+            f"{file} is unchecked: add {file.removeprefix('backend/')} to include "
+            f"in {' or '.join(APP_REGISTRIES)}."
+        )
     for registry, change in laxer:
         print(f"{registry} lowers {change}: restore the earlier level")
     for line in escaped:
@@ -174,7 +194,7 @@ def main() -> None:
             "Protocol, a TypeVar or an array type. Fix what an ignore comment hides. "
             f"Removing as many elsewhere in {APPLICATION} passes too."
         )
-    sys.exit(bool(lost or laxer or escaped))
+    sys.exit(bool(lost or uncovered or laxer or escaped))
 
 
 if __name__ == "__main__":

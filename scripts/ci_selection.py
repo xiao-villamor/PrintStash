@@ -140,7 +140,7 @@ RULES: tuple[tuple[str, frozenset[str]], ...] = (
     (".mise.toml", REPOSITORY),
     (".node-version", REPOSITORY),
     ("ca_profile.xml", REPOSITORY),
-    ("critical-capabilities.json", REPOSITORY),
+    ("critical-capabilities.json", BACKEND | WEB | {"browser-smoke"}),
     ("dev_start.sh", REPOSITORY),
     ("docker-bake.hcl", REPOSITORY),
     ("docker-compose*.yml", REPOSITORY),

@@ -73,6 +73,9 @@ jobs:
           runner=(uv run --no-project --python 3.14 --with-requirements scripts/comment-requirements.txt python)
           "${runner[@]}" scripts/test_check_sizes.py
           "${runner[@]}" scripts/check_sizes.py --base HEAD^1
+      - name: Preserve merged Alembic revisions
+        if: matrix.suite == 'repository'
+        run: uv run --locked python scripts/check_migrations.py --base HEAD^1
       - name: Keep type-checked files checked
         if: matrix.suite == 'repository'
         run: uv run --locked python scripts/check_type_scope.py --base HEAD^1
@@ -115,7 +118,7 @@ jobs:
           fi
           unshare --user --map-root-user --pid --fork /usr/bin/true
       - name: Test backend once without external resources
-        run: ./scripts/test.sh pr ${{ matrix.paths }} -q --durations=20
+        run: ./scripts/test.sh pr ${{ matrix.paths }} -q --durations=20 --critical-suite=${{ matrix.suite }}
 
   printer-core:
     name: Printer core quick
@@ -291,6 +294,7 @@ jobs:
       - name: Verify model lifecycle and backup recovery
         working-directory: frontend
         env:
+          PRINTSTASH_CRITICAL: pr-smoke
           PLAYWRIGHT_HTML_OUTPUT_DIR: playwright-report/pr-smoke
         run: pnpm test:e2e:pr --fail-on-flaky-tests --output=test-results/pr-smoke
       - name: Allow installations their own mount namespace

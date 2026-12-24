@@ -314,7 +314,7 @@ jobs:
           PRINTSTASH_TEST_RESOURCE_EXPRESSION: ${{ matrix.markers }}
         run: >-
           ./scripts/test.sh ${{ matrix.lane }} ${{ matrix.paths }} -q
-          --cov --cov-report= --durations=20
+          --cov --cov-report= --durations=20 --critical-suite=${{ matrix.suite }}
       - name: Remove PID namespace qualification
         if: always()
         run: bash ../scripts/prepare-ci-pid-namespace.sh cleanup
@@ -652,7 +652,8 @@ jobs:
           case "$SUITE" in
             main)
               export PLAYWRIGHT_EXTERNAL_LIBRARY_ROOT="$(mktemp -d "${RUNNER_TEMP}/printstash-mounted.XXXXXX")"
-              pnpm exec playwright test --config=playwright.real.config.ts --shard="$SHARD" --fail-on-flaky-tests --global-timeout=1800000
+              export PRINTSTASH_CRITICAL_SHARD="$RUNNER_TEMP/critical-${{ matrix.shard }}.json"
+              PRINTSTASH_CRITICAL=shard pnpm exec playwright test --config=playwright.real.config.ts --shard="$SHARD" --fail-on-flaky-tests --global-timeout=1800000
               ;;
             onboarding)
               pnpm exec playwright test --config=playwright.onboarding.config.ts --fail-on-flaky-tests
@@ -666,10 +667,10 @@ jobs:
               pnpm exec playwright test --config=playwright.workflows.config.ts --fail-on-flaky-tests
               ;;
             storage)
-              pnpm exec playwright test --config=playwright.storage.config.ts --fail-on-flaky-tests
+              PRINTSTASH_CRITICAL=release pnpm exec playwright test --config=playwright.storage.config.ts --fail-on-flaky-tests
               pnpm exec playwright test --config=playwright.storage-presets.config.ts --fail-on-flaky-tests
               pnpm exec playwright test --config=playwright.delivery.config.ts --fail-on-flaky-tests
-              pnpm exec playwright test --config=playwright.critical-backup.config.ts --fail-on-flaky-tests
+              PRINTSTASH_CRITICAL=release pnpm exec playwright test --config=playwright.critical-backup.config.ts --fail-on-flaky-tests
               ;;
             sessions)
               pnpm exec playwright test --config=playwright.sessions.config.ts --fail-on-flaky-tests
@@ -679,6 +680,14 @@ jobs:
               ;;
             *) exit 2 ;;
           esac
+      - name: Save critical browser results
+        if: matrix.suite == 'main'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: critical-real-${{ matrix.shard }}
+          path: ${{ runner.temp }}/critical-${{ matrix.shard }}.json
+          retention-days: 1
+          if-no-files-found: error
       - name: Upload Playwright report
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -689,6 +698,25 @@ jobs:
             frontend/test-results/
           retention-days: 7
           if-no-files-found: ignore
+
+  browser-critical:
+    name: Critical browser results
+    needs: browser-real
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: critical-real-*
+          path: ${{ runner.temp }}/critical-results
+          merge-multiple: true
+      - run: node frontend/scripts/verify-critical-shards.ts "$RUNNER_TEMP"/critical-results/critical-*.json
 
   browser-extension:
     name: Browser extension

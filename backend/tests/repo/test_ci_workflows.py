@@ -397,11 +397,12 @@ class TestRequiredTypeCheck:
     @pytest.mark.parametrize(
         "script",
         [
+            "scripts/check_migrations.py",
             "scripts/check_type_scope.py",
             "scripts/architecture.py",
             "scripts/check_sizes.py",
         ],
-        ids=["type-scope", "private-names", "sizes"],
+        ids=["migrations", "type-scope", "private-names", "sizes"],
     )
     def test_ratchet_is_compared_with_the_commit_a_change_starts_from(
         self, script: str
@@ -726,6 +727,39 @@ class TestQuickGate:
         assert commands.count("pnpm --filter @printstash/domain test") == 1
         assert "pnpm test\n" not in commands
 
+    @pytest.mark.parametrize("workflow", ["ci.yml", "deep-ci.yml"])
+    def test_gates_the_backend_partition(self, workflow: str) -> None:
+        job = _workflow(workflow)["jobs"]["backend"]
+        [command] = [
+            step["run"]
+            for step in job["steps"]
+            if "./scripts/test.sh " in step.get("run", "")
+        ]
+
+        assert "--critical-suite=${{ matrix.suite }}" in command
+
+    def test_critical_partitions_exist(self) -> None:
+        manifest = json.loads((REPO_ROOT / "critical-capabilities.json").read_text())
+        rows = _workflow("deep-ci.yml")["jobs"]["backend"]["strategy"]["matrix"][
+            "include"
+        ]
+        suites = {row["suite"] for row in rows}
+        ordinary = {row["suite"] for row in _backend_rows()}
+        required = {
+            target["node"]: set(target["suites"])
+            for capability in manifest["capabilities"]
+            for target in capability["tests"]
+            if target["runtime"] == "pytest"
+        }
+
+        assert all(names and names <= suites for names in required.values()), required
+        assert {
+            name
+            for names in required.values()
+            for name in names
+            if not name.startswith("services-")
+        } <= ordinary
+
     def test_runs_backend_pr_lane_once(self) -> None:
         jobs = _workflow("ci.yml")["jobs"]
         commands = _commands(jobs["backend"])
@@ -939,6 +973,19 @@ class TestQuickGate:
             "frontend/test-results/",
         }
 
+    def test_requires_passing_browser_smokes(self) -> None:
+        steps = _workflow("ci.yml")["jobs"]["browser-smoke"]["steps"]
+        [step] = [s for s in steps if s.get("run", "").startswith("pnpm test:e2e:pr ")]
+        manifest = json.loads((REPO_ROOT / "critical-capabilities.json").read_text())
+
+        assert step["env"]["PRINTSTASH_CRITICAL"] == "pr-smoke"
+        assert {
+            capability["id"]
+            for capability in manifest["capabilities"]
+            for test in capability["tests"]
+            if test.get("prSmoke")
+        } == {"backup-browser-recovery", "model-lifecycle-browser"}
+
     def test_selects_pr_browser_smokes(self) -> None:
         package = json.loads((REPO_ROOT / "frontend/package.json").read_text())
         assert package["scripts"]["test:mesh"] == (
@@ -1073,6 +1120,36 @@ class TestDeepSuite:
         assert "workers: 1" in config
         assert "fullyParallel: false" in config
 
+    def test_deep_browser_requires_actual_pass(self):
+        jobs = _workflow("deep-ci.yml")["jobs"]
+        job = jobs["browser-real"]
+        run = next(
+            step
+            for step in job["steps"]
+            if step.get("name") == "Run isolated browser suite"
+        )
+
+        assert {
+            line.split("--config=")[1].split()[0]
+            for line in run["run"].splitlines()
+            if "PRINTSTASH_CRITICAL=" in line
+        } == {
+            "playwright.real.config.ts",
+            "playwright.storage.config.ts",
+            "playwright.critical-backup.config.ts",
+        }
+        [upload] = [
+            step
+            for step in job["steps"]
+            if step.get("name") == "Save critical browser results"
+        ]
+        assert upload["if"] == "matrix.suite == 'main'"
+        assert upload["with"]["if-no-files-found"] == "error"
+        assert upload["with"]["name"] == "critical-real-${{ matrix.shard }}"
+        assert "PRINTSTASH_CRITICAL_SHARD=" in run["run"]
+        assert jobs["browser-critical"]["needs"] == "browser-real"
+        assert "verify-critical-shards" in _commands(jobs["browser-critical"])
+
     def test_browser_shards_publish_distinct_reports(self):
         job = _workflow("deep-ci.yml")["jobs"]["browser-real"]
         rows = job["strategy"]["matrix"]["include"]
@@ -1143,7 +1220,7 @@ class TestDeepSuite:
         assert job["env"]["COVERAGE_FILE"] == ".coverage.${{ matrix.suite }}"
         assert test_step["run"] == (
             "./scripts/test.sh ${{ matrix.lane }} ${{ matrix.paths }} -q "
-            "--cov --cov-report= --durations=20"
+            "--cov --cov-report= --durations=20 --critical-suite=${{ matrix.suite }}"
         )
         assert "./scripts/test.sh coverage" not in str(jobs)
         assert not job.get("continue-on-error", False)
