@@ -20,6 +20,13 @@ class TestCapacityPolicy:
         )
         assert decision.outcome == "allow"
 
+    @pytest.mark.parametrize("required,outcome", [(0, "allow"), (1, "deny")])
+    def test_admits_only_zero_bytes_at_the_reserve(self, required, outcome):
+        decision = CapacityPolicy(10).evaluate(
+            required, available_bytes=100, reserved_bytes=90
+        )
+        assert decision.outcome == outcome
+
     def test_denies_one_byte_above_admissible_capacity(self):
         decision = CapacityPolicy(10).evaluate(
             51, available_bytes=100, reserved_bytes=40

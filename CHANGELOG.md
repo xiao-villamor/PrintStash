@@ -59,6 +59,7 @@
 
 ### Fixed
 
+- When you review a conflicting Model edit, an older reply can no longer replace a newer version. A tag created after you close the editor no longer appears in a new draft.
 - Browser extension: double-clicking **Import** no longer cancels the import. **Cancel import** takes that button's place, and the second click used to land on it.
 - Browser extension: the highlight around **Import** and the other buttons is no longer cut off at the edge of the panel.
 - Browser extension: the review shows the whole **Collection** field above **Import** instead of cutting it in half. The rest of a longer form fades out at the edge.

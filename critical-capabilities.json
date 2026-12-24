@@ -94,6 +94,19 @@
       ]
     },
     {
+      "id": "document-create-lost-reply",
+      "required": true,
+      "tests": [
+        {
+          "runtime": "playwright",
+          "path": "frontend/tests/e2e-real/documents.spec.ts",
+          "config": "playwright.real.config.ts",
+          "title": "@critical creates one document when the answer to the first save is lost",
+          "prSmoke": true
+        }
+      ]
+    },
+    {
       "id": "model-lifecycle-browser",
       "required": true,
       "tests": [

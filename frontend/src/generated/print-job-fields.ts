@@ -1,0 +1,38 @@
+export interface PrintJobFields {
+  id: number;
+  printer_id: number | null;
+  file_id: number;
+  model_id: number;
+  remote_filename: string;
+  state: "queued" | "uploading" | "started" | "printing" | "paused" | "completed" | "cancelled" | "failed";
+  progress: number;
+  source: string;
+  external_display_name: string | null;
+  external_task_id: string | null;
+  external_subtask_id: string | null;
+  external_project_id: string | null;
+  external_profile_id: string | null;
+  external_gcode_file: string | null;
+  external_plate_index: number | null;
+  plate_index: number | null;
+  external_current_layer: number | null;
+  external_total_layers: number | null;
+  external_nozzle_diameter: number | null;
+  artifact_evidence: string;
+  artifact_capture_error: string | null;
+  error: string | null;
+  routing_strategy: "manual" | "default" | "least_busy";
+  queue_position: number;
+  provider_job_id: string | null;
+  blocked_reason: string | null;
+  dispatch_claimed_at: string | null;
+  dispatch_attempts: number;
+  retryable: boolean;
+  requested_by: number | null;
+  spool_id: number | null;
+  spool_name: string | null;
+  started_at: string | null;
+  finished_at: string | null;
+  created_at: string;
+  updated_at: string;
+}

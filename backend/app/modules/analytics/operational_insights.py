@@ -31,7 +31,8 @@ from app.modules.analytics.insight_catalog import (
     SPOOL_JOB_LIMIT,
 )
 from app.modules.analytics.telemetry import TelemetryPrinterState
-from app.modules.media.sliced_gcode import is_container, plate_metadata
+from app.modules.derivatives.sliced_reads import plate_metadata
+from app.modules.media.sliced_gcode import is_container
 from app.modules.printing.spoolman import SpoolmanError, get_spoolman_client
 from app.modules.work.async_steps import run_async
 

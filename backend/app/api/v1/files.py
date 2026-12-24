@@ -45,18 +45,14 @@ from app.db.scopes import live
 from app.db.session import get_session
 from app.db.transactions import begin_write, read_snapshot, rollback_on_failure
 from app.modules.administration import runtime_config
-from app.modules.derivatives.sliced_reads import meshless_archives
+from app.modules.derivatives.sliced_reads import meshless_archives, plate_metadata
 from app.modules.identity import auth, rbac
 from app.modules.library import edit_preconditions
 from app.modules.library.model_views.thumbnails import thumbnail_version
 from app.modules.media import thumbnail
 from app.modules.media.preview_contracts import PreviewImageKind
 from app.modules.media.sliced_archive import read_archive_image
-from app.modules.media.sliced_gcode import (
-    is_container,
-    plate_filament_rows,
-    plate_metadata,
-)
+from app.modules.media.sliced_gcode import is_container, plate_filament_rows
 from app.modules.media.three_mf_preview import (
     EmbeddedGcodeError,
     list_embedded_gcode_plates,

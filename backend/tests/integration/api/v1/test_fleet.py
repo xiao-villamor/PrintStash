@@ -374,6 +374,36 @@ class TestCreateQueueJobRouting:
 class TestListQueueJobs:
     """Reading and reordering the queue."""
 
+    @pytest.mark.parametrize(
+        ("evidence", "exact"),
+        [
+            ("project_archived", True),
+            ("gcode_archived", True),
+            ("legacy_archived", False),
+        ],
+    )
+    def test_preserves_unassigned_job_evidence(
+        self,
+        client,
+        auth_headers,
+        make_print_job,
+        make_file,
+        make_model,
+        evidence,
+        exact,
+    ):
+        job = make_print_job(
+            make_file(make_model()), source="external", artifact_evidence=evidence
+        )
+        response = client.get("/api/v1/fleet/queue", headers=auth_headers)
+        assert response.status_code == 200
+        [row] = response.json()
+        assert row["id"] == job.id
+        assert row["printer_id"] is None
+        assert "stock_held" not in row
+        assert row["artifact_evidence"] == evidence
+        assert (row["reproducibility"]["level"] == "exact") is exact
+
     def test_keeps_a_total_queue_order_through_a_reorder_then_a_delete(
         self,
         client: TestClient,

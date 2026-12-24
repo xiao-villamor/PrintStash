@@ -984,7 +984,11 @@ class TestQuickGate:
             for capability in manifest["capabilities"]
             for test in capability["tests"]
             if test.get("prSmoke")
-        } == {"backup-browser-recovery", "model-lifecycle-browser"}
+        } == {
+            "backup-browser-recovery",
+            "model-lifecycle-browser",
+            "document-create-lost-reply",
+        }
 
     def test_selects_pr_browser_smokes(self) -> None:
         package = json.loads((REPO_ROOT / "frontend/package.json").read_text())
@@ -1006,6 +1010,7 @@ class TestQuickGate:
         assert tagged == {
             "models.spec.ts": 1,
             "backup-recovery.spec.ts": 1,
+            "documents.spec.ts": 1,
             "printer-cameras.spec.ts": 1,
             "library-inspector-send.spec.ts": 1,
             "harness/act.spec.ts": 1,
@@ -2052,10 +2057,15 @@ class TestPublicationGuards:
         assert module.main() == 1
         assert reason.format(workflow=workflow) in capsys.readouterr().err
 
-    def test_accepts_successful_main_result(self, monkeypatch, capsys) -> None:
+    @pytest.mark.parametrize("workflow", ["ci.yml", "deep-ci.yml"])
+    def test_accepts_successful_main_result(
+        self, monkeypatch, capsys, workflow
+    ) -> None:
         module = _verifier_module()
         sha = "a" * 40
-        document = {"workflow_runs": [_api_run(sha, "completed", "success")]}
+        document = {
+            "workflow_runs": [_api_run(sha, "completed", "success", workflow=workflow)]
+        }
         monkeypatch.setattr(
             module,
             "urlopen",
@@ -2063,17 +2073,18 @@ class TestPublicationGuards:
         )
         monkeypatch.setenv("GITHUB_REPOSITORY", "example/PrintStash")
         monkeypatch.setenv("GITHUB_TOKEN", "test-only")
-        monkeypatch.setattr(sys, "argv", ["verify-ci-run.py", "ci.yml", sha])
+        monkeypatch.setattr(sys, "argv", ["verify-ci-run.py", workflow, sha])
 
         assert module.main() == 0
-        assert "Verified ci.yml" in capsys.readouterr().out
+        assert f"Verified {workflow}" in capsys.readouterr().out
 
-    def test_does_not_reuse_green_result_from_another_commit(self) -> None:
+    @pytest.mark.parametrize("workflow", ["ci.yml", "deep-ci.yml"])
+    def test_does_not_reuse_green_result_from_another_commit(self, workflow) -> None:
         choose = _verifier_module().latest_main_run
         wanted = "a" * 40
-        other_commit = _api_run("b" * 40, "completed", "success")
+        other_commit = _api_run("b" * 40, "completed", "success", workflow=workflow)
         other_branch = {
-            **_api_run(wanted, "completed", "success"),
+            **_api_run(wanted, "completed", "success", workflow=workflow),
             "head_branch": "feature",
         }
 
@@ -2081,7 +2092,7 @@ class TestPublicationGuards:
             choose(
                 {"workflow_runs": [other_commit, other_branch]},
                 sha=wanted,
-                workflow="ci.yml",
+                workflow=workflow,
             )
             is None
         )

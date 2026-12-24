@@ -406,7 +406,7 @@ class TunePrinter(BaseModel):
 
 class PrintJobRead(BaseModel):
     id: int
-    printer_id: Optional[int] = None
+    printer_id: Optional[int]
     file_id: int
     model_id: int
     remote_filename: str
@@ -414,20 +414,20 @@ class PrintJobRead(BaseModel):
     progress: float
     actual_duration_s: int | None = None
     production_cost: JobProductionCost | None = None
-    source: str = "vault"
-    external_display_name: Optional[str] = None
-    external_task_id: Optional[str] = None
-    external_subtask_id: Optional[str] = None
-    external_project_id: Optional[str] = None
-    external_profile_id: Optional[str] = None
-    external_gcode_file: Optional[str] = None
-    external_plate_index: Optional[int] = None
-    plate_index: int | None = None
-    external_current_layer: Optional[int] = None
-    external_total_layers: Optional[int] = None
-    external_nozzle_diameter: Optional[float] = None
-    artifact_evidence: str = "vault"
-    artifact_capture_error: Optional[str] = None
+    source: str
+    external_display_name: Optional[str]
+    external_task_id: Optional[str]
+    external_subtask_id: Optional[str]
+    external_project_id: Optional[str]
+    external_profile_id: Optional[str]
+    external_gcode_file: Optional[str]
+    external_plate_index: Optional[int]
+    plate_index: int | None
+    external_current_layer: Optional[int]
+    external_total_layers: Optional[int]
+    external_nozzle_diameter: Optional[float]
+    artifact_evidence: str
+    artifact_capture_error: Optional[str]
     artifact_capture_error_code: Optional[str] = None
     artifact_capture_error_message: Optional[str] = None
     reproducibility_level: Literal["exact", "metadata", "basic"] = "basic"
@@ -440,19 +440,19 @@ class PrintJobRead(BaseModel):
     )
     download_url: Optional[str] = None
     toolpath_preview_url: Optional[str] = None
-    error: Optional[str] = None
-    routing_strategy: RoutingStrategy = RoutingStrategy.MANUAL
-    queue_position: int = 0
-    provider_job_id: Optional[str] = None
+    error: Optional[str]
+    routing_strategy: RoutingStrategy
+    queue_position: int
+    provider_job_id: Optional[str]
     hold_reason: str | None = None
     # Fleet can explain a pause without exposing the administrator's inventory.
     stock_held: bool = Field(default=False, exclude_if=lambda held: not held)
     feed_assignment: list[FeedAssignmentRead] = Field(default_factory=list)
-    blocked_reason: Optional[str] = None
-    dispatch_claimed_at: Optional[datetime] = None
-    dispatch_attempts: int = 0
-    retryable: bool = False
-    requested_by: Optional[int] = None
+    blocked_reason: Optional[str]
+    dispatch_claimed_at: Optional[datetime]
+    dispatch_attempts: int
+    retryable: bool
+    requested_by: Optional[int]
     batch_id: Optional[int] = None
     copy_index: Optional[int] = None
     priority: JobPriority = JobPriority.NORMAL
@@ -463,10 +463,10 @@ class PrintJobRead(BaseModel):
     operator_gate_state: OperatorGateState = OperatorGateState.NOT_REQUIRED
     operator_decided_by: Optional[int] = None
     operator_decided_at: Optional[datetime] = None
-    spool_id: Optional[int] = None
-    spool_name: Optional[str] = None
-    started_at: Optional[datetime] = None
-    finished_at: Optional[datetime] = None
+    spool_id: Optional[int]
+    spool_name: Optional[str]
+    started_at: Optional[datetime]
+    finished_at: Optional[datetime]
     created_at: datetime
     updated_at: datetime
 

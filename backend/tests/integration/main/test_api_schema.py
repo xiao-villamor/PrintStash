@@ -11,6 +11,7 @@ run is repeatable; a run that did not reach every operation fails as inconclusiv
 
 from __future__ import annotations
 
+import json
 import os
 import sys
 from collections.abc import Callable, Iterator
@@ -24,6 +25,7 @@ from fastapi.responses import JSONResponse
 
 from app.db.models import Collection
 from app.db.session import get_session_factory
+from app.schemas.printer_send_errors import SendDomainError, SendValidationError
 from tests.api_fuzz.campaign import Campaign, Network, Verdict
 from tests.api_fuzz.generation import Depth
 from tests.api_fuzz.installation import installed
@@ -154,7 +156,7 @@ class TestPublishedOperations:
                 expected = len(labels) * 0.4
 
         assert report.verdict is Verdict.CLEAN, str(report)
-        assert len(report.accepted) >= expected
+        assert len(report.accepted) >= expected, str(report)
 
     def test_the_operations_left_out_are_still_published(self, app: FastAPI) -> None:
         published = {
@@ -167,6 +169,66 @@ class TestPublishedOperations:
 
 
 class TestCampaign:
+    def test_replay_counts_an_accepted_operation(self, campaign_on) -> None:
+        label = "GET /sound/{row}"
+        stored = json.dumps(
+            {
+                "role": Role.ADMINISTRATOR,
+                "request": {
+                    "operation": label,
+                    "method": "GET",
+                    "url": "/sound/1",
+                    "headers": {},
+                    "body": "",
+                },
+            }
+        )
+
+        with campaign_on(_faulty()) as campaign:
+            report = campaign.replay(stored)
+
+        assert report.attempted == report.accepted == {label}
+        assert report.requests == 1
+
+    def test_send_refusals_do_not_prove_acceptance(self, app, campaign_on) -> None:
+        label = "POST /api/v1/printers/{printer_id}/send"
+
+        with campaign_on(app) as campaign:
+            report = campaign.explore(
+                [Role.ADMINISTRATOR],
+                [label],
+                seed=SEED,
+                depth=Depth(1, 0),
+                seconds=SECONDS,
+            )
+
+        assert report.verdict is Verdict.CLEAN, str(report)
+        assert report.attempted == {label}
+        assert report.accepted == set()
+        assert f"insufficient evidence of acceptance: {label}" in str(report)
+
+    def test_flags_a_malformed_send_refusal(self, campaign_on) -> None:
+        application = FastAPI()
+
+        @application.post(
+            "/api/v1/printers/{printer_id}/send",
+            responses={422: {"model": SendDomainError | SendValidationError}},
+        )
+        def send(printer_id: int) -> JSONResponse:
+            return JSONResponse({"detail": "private value"}, status_code=422)
+
+        with campaign_on(application) as campaign:
+            report = campaign.explore(
+                [Role.ADMINISTRATOR],
+                campaign.labels(),
+                seed=SEED,
+                depth=Depth(0, 0),
+                seconds=SECONDS,
+            )
+
+        assert [finding.rule for finding in report.findings] == [Rule.CONTRACT]
+        assert "private value" not in str(report)
+
     def test_reports_each_broken_rule_once(self, campaign_on) -> None:
         with campaign_on(_faulty()) as campaign:
             reports = [
@@ -187,6 +249,15 @@ class TestCampaign:
         ]
         assert sorted(found) == sorted(FAULTY_OPERATIONS)
 
+    def test_an_empty_campaign_is_inconclusive(self, campaign_on) -> None:
+        with campaign_on(_faulty()) as campaign:
+            report = campaign.explore(
+                [Role.ADMINISTRATOR], [], seed=SEED, depth=Depth(1, 0), seconds=SECONDS
+            )
+
+        assert report.verdict is Verdict.INCONCLUSIVE
+        assert report.attempted == set()
+
     def test_running_out_of_time_is_inconclusive(self, campaign_on) -> None:
         ticks = iter(range(1000))
         with campaign_on(_faulty(), clock=lambda: float(next(ticks))) as campaign:
@@ -199,6 +270,8 @@ class TestCampaign:
             )
 
         assert report.verdict is Verdict.INCONCLUSIVE
+        assert report.attempted == {"GET /sound/{row}"}
+        assert report.unreached == ["GET /sound/{row}", "GET /guarded"]
         assert "out of time before 2 operations" in str(report)
 
     def test_a_finding_replays_from_what_the_report_prints(self, campaign_on) -> None:

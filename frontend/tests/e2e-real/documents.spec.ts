@@ -540,42 +540,55 @@ test.describe("conditional Document edits", () => {
     }
   });
 
-  test("creates one document when the answer to the first save is lost", async ({ page }) => {
-    const name = `doc-once-${Date.now()}`;
-    const stored = async (): Promise<DocumentListItem[]> => {
-      const listed = await page.request.get(`/api/v1/documents?q=${name}`);
-      expect(listed.ok()).toBeTruthy();
-      return listed.json();
-    };
-    try {
-      await page.goto("/documents/new");
-      await collapseNavigationSidebar(page);
-      await page.getByRole("textbox", { name: "Document name" }).fill(name);
-      await page.getByPlaceholder(/Write markdown/).fill("Oil the parts");
-      await page.route(
-        "**/api/v1/documents",
-        async (route) => {
-          const response = await route.fetch();
-          expect(response.status()).toBe(201);
-          await route.abort("failed");
-        },
-        { times: 1 },
-      );
-      const save = page.getByRole("button", { name: "Save", exact: true });
+  test(
+    "@critical creates one document when the answer to the first save is lost",
+    { tag: "@pr-smoke" },
+    async ({ page }) => {
+      const name = `doc-once-${Date.now()}`;
+      const stored = async (): Promise<DocumentListItem[]> => {
+        const listed = await page.request.get(`/api/v1/documents?q=${name}`);
+        expect(listed.ok()).toBeTruthy();
+        return listed.json();
+      };
+      try {
+        await page.goto("/documents/new");
+        await collapseNavigationSidebar(page);
+        await page.getByRole("textbox", { name: "Document name" }).fill(name);
+        await page.getByPlaceholder(/Write markdown/).fill("Oil the parts");
+        const attempts: (string | null)[] = [];
+        await page.route(
+          "**/api/v1/documents",
+          async (route) => {
+            attempts.push(await route.request().headerValue("Idempotency-Key"));
+            if (attempts.length === 2) {
+              await route.continue();
+              return;
+            }
+            const response = await route.fetch();
+            expect(response.status()).toBe(201);
+            await route.abort("failed");
+          },
+          { times: 2 },
+        );
+        const save = page.getByRole("button", { name: "Save", exact: true });
 
-      await save.click();
-      await expect.poll(async () => (await stored()).length).toBe(1);
-      await expect(page).toHaveURL(/\/documents\/new$/);
-      await save.click();
+        await save.click();
+        await expect.poll(async () => (await stored()).length).toBe(1);
+        await expect(page).toHaveURL(/\/documents\/new$/);
+        await save.click();
 
-      await expect(page).toHaveURL(/\/documents\/\d+$/);
-      await expect(page.getByText("Oil the parts")).toBeVisible();
-      expect(await stored()).toHaveLength(1);
-    } finally {
-      for (const { id } of await stored())
-        expect((await page.request.delete(`/api/v1/documents/${id}`)).ok()).toBeTruthy();
-    }
-  });
+        await expect(page).toHaveURL(/\/documents\/\d+$/);
+        await expect(page.getByText("Oil the parts")).toBeVisible();
+        expect(attempts.length).toBe(2);
+        expect(Boolean(attempts[0]), "The first attempt must carry a key").toBe(true);
+        expect(attempts[0] === attempts[1], "The retry must reuse the original key").toBe(true);
+        expect((await stored()).length).toBe(1);
+      } finally {
+        for (const { id } of await stored())
+          expect((await page.request.delete(`/api/v1/documents/${id}`)).ok()).toBeTruthy();
+      }
+    },
+  );
 
   test("keeps a local draft after its collection grant is revoked", async ({ page, browser }) => {
     const stamp = Date.now();

@@ -3,11 +3,16 @@ import { spawnSync } from "node:child_process";
 import { copyFileSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { describe, expect, it, onTestFinished } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+
+const projects: string[] = [];
+afterAll(() => {
+  for (const root of projects) rmSync(root, { recursive: true, force: true });
+});
 
 function run(source: string, lane = "release") {
   const root = mkdtempSync(join(tmpdir(), "printstash-critical-"));
-  onTestFinished(() => rmSync(root, { recursive: true, force: true }));
+  projects.push(root);
   const cwd = join(root, "frontend");
   mkdirSync(join(cwd, "tests"), { recursive: true });
   symlinkSync(resolve("node_modules"), join(cwd, "node_modules"), "junction");
@@ -89,25 +94,28 @@ describe("critical browser results", () => {
 });
 
 describe("critical shard verification", () => {
+  let extra: ReturnType<typeof run>;
+  beforeAll(() => {
+    extra = run('test("@critical extra", () => {});', "shard");
+  });
+
   it("combines passing test identities across shards", () => {
     const first = run('test("@critical restore", () => {});', "shard");
-    const second = run('test("@critical extra", () => {});', "shard");
     const combined = spawnSync(
       process.execPath,
-      ["scripts/verify-critical-shards.ts", first.file, second.file],
+      ["scripts/verify-critical-shards.ts", first.file, extra.file],
       { cwd: first.cwd },
     );
-    expect([first.status, second.status, combined.status]).toEqual([0, 0, 0]);
+    expect([first.status, extra.status, combined.status]).toEqual([0, 0, 0]);
   });
 
   it("reports the case no shard ran", () => {
-    const first = run('test("@critical extra", () => {});', "shard");
     const combined = spawnSync(
       process.execPath,
-      ["scripts/verify-critical-shards.ts", first.file],
-      { cwd: first.cwd, encoding: "utf8" },
+      ["scripts/verify-critical-shards.ts", extra.file],
+      { cwd: extra.cwd, encoding: "utf8" },
     );
-    expect(first.status).toBe(0);
+    expect(extra.status).toBe(0);
     expect(combined.status).toBe(1);
     expect(combined.stderr).toContain("restore: frontend/tests/flow.spec.ts · @critical restore");
   });

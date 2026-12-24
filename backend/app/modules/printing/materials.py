@@ -32,8 +32,9 @@ from app.db.models import (
     User,
 )
 from app.db.transactions import begin_write, rollback_on_failure
+from app.modules.derivatives.sliced_reads import plate_metadata
 from app.modules.identity import printer_rbac
-from app.modules.media.sliced_gcode import plate_metadata, plate_requirements
+from app.modules.media.sliced_gcode import plate_requirements
 from app.modules.printing import print_spools, spoolman_editing
 from app.modules.printing.feed_fit import Feed, FeedFit, Need, fit_requirements
 from app.schemas.materials import (

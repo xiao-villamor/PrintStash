@@ -356,6 +356,32 @@ class TestMutualOwnerDependencies:
         assert entry.startswith(f"{expected} reverses ")
 
     @pytest.mark.parametrize(
+        ("wrapper", "kind"),
+        [
+            ("{}", "runtime"),
+            ("def read():\n    {}", "deferred"),
+            ("if TYPE_CHECKING:\n    {}", "type"),
+        ],
+    )
+    def test_rejects_media_imports_back_into_derivatives(self, tmp_path, wrapper, kind):
+        write_modules(
+            tmp_path,
+            (
+                "app/modules/derivatives/gcode.py",
+                "from app.modules.media import parser",
+            ),
+            (
+                "app/modules/media/plates.py",
+                wrapper.format("from app.modules.derivatives import sliced_reads"),
+            ),
+        )
+        [entry] = inspect(tmp_path)["mutual_owner_dependencies"]
+        assert entry.startswith(
+            "app.modules.media -> app.modules.derivatives reverses "
+        )
+        assert f"sliced_reads [{kind}]" in entry
+
+    @pytest.mark.parametrize(
         "dependent",
         [LIBRARY_UPLOADS, BACKUP_DELETION],
         ids=["library", "backups"],

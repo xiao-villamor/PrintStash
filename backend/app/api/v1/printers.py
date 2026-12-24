@@ -109,6 +109,7 @@ from app.modules.work import nudge
 from app.schemas.editing import EditPrecondition
 from app.schemas.feed_assignments import FeedAssignmentRead
 from app.schemas.materials import ManualMaterialStateUpdate, PrinterMaterialStateRead
+from app.schemas.printer_send_errors import SendDomainError, SendValidationError
 from app.schemas.printers import (
     ExtrudeFilament,
     HomeAxes,
@@ -927,6 +928,7 @@ def delete_printer_permission(
 
 @router.post(
     "/{printer_id}/send",
+    responses={422: {"model": SendDomainError | SendValidationError}},
     response_model=PrintJobRead,
     summary="Upload a vault file to the printer (optionally start the print)",
     description=(

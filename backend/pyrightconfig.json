@@ -195,6 +195,7 @@
     "app/runtime/preparation_runtime.py",
     "app/runtime/realtime.py",
     "app/schemas/jobs.py",
+    "app/schemas/printer_send_errors.py",
     "app/worker.py"
   ],
   "pythonVersion": "3.14",

@@ -385,6 +385,22 @@ class TestSelection:
             "backend:repository"
         }
 
+    @pytest.mark.parametrize(
+        ("path", "required"),
+        [
+            (
+                "frontend/pnpm-lock.yaml",
+                {"frontend", "frontend-tests", "browser-smoke"},
+            ),
+            ("browser-extension/pnpm-lock.yaml", {"browser-extension"}),
+            ("backend/rust/Cargo.lock", {"native-kernels"}),
+            ("backend/packages/printstash-3mf/Cargo.lock", {"native-kernels"}),
+        ],
+    )
+    def test_locked_dependencies_select_their_consumers(self, path, required):
+        assert (REPO_ROOT / path).is_file()
+        assert required <= selection.select([path])
+
     def test_a_locked_python_dependency_leaves_out_what_runs_no_python(self) -> None:
         assert _left_out("backend/uv.lock") == {
             "frontend",

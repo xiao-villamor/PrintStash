@@ -20,7 +20,8 @@ from app.db.models import (
 )
 from app.db.scopes import live
 from app.modules.administration import runtime_config
-from app.modules.media.sliced_gcode import is_container, plate_metadata
+from app.modules.derivatives.sliced_reads import plate_metadata
+from app.modules.media.sliced_gcode import is_container
 from app.modules.printing import materials
 from app.modules.printing.costing import cost_profiles, filament_rate_for_job
 from app.modules.printing.printer_provider import capabilities_for_provider

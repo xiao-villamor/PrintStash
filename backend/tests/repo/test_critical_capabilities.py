@@ -31,6 +31,7 @@ REQUIRED_CAPABILITY_IDS = {
     "backup-restored-queue",
     "backup-s3-only-recovery",
     "critical-lane-governance",
+    "document-create-lost-reply",
     "library-scan-local",
     "library-scan-remote",
     "model-gcode-ingestion",

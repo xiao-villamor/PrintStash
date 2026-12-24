@@ -72,17 +72,33 @@ class Report:
     seed: int
     findings: list[Finding] = field(default_factory=list)
     requests: int = 0
+    attempted: set[str] = field(default_factory=set)
     accepted: set[str] = field(default_factory=set)
     unreached: list[str] = field(default_factory=list)
+
+    def record(self, operation: str, status: int) -> None:
+        self.requests += 1
+        self.attempted.add(operation)
+        if status < 400:
+            self.accepted.add(operation)
 
     @property
     def verdict(self) -> Verdict:
         if self.findings:
             return Verdict.VIOLATED
-        return Verdict.INCONCLUSIVE if self.unreached else Verdict.CLEAN
+        if self.unreached or not self.attempted:
+            return Verdict.INCONCLUSIVE
+        return Verdict.CLEAN
 
     def __str__(self) -> str:
         lines = [f"{self.verdict}: {self.requests} requests, seed {self.seed}"]
+        lines.append(
+            f"{len(self.attempted)} operations attempted, {len(self.accepted)} accepted"
+        )
+        if refused := self.attempted - self.accepted:
+            lines.append(
+                "insufficient evidence of acceptance: " + ", ".join(sorted(refused))
+            )
         for finding in self.findings:
             lines.append(
                 f"\n{finding.request.operation} as {finding.role} {finding.rule}: "
@@ -90,8 +106,8 @@ class Report:
             )
         if self.unreached:
             lines.append(
-                f"\nout of time before {len(self.unreached)} operations, "
-                f"from {self.unreached[0]}"
+                f"\nout of time before {len(self.unreached)} operations completed: "
+                + ", ".join(self.unreached)
             )
         return "\n".join(lines)
 
@@ -189,23 +205,22 @@ class Campaign:
         document = json.loads(stored)
         role, request = Role(document["role"]), WireRequest(**document["request"])
         with self._client() as client:
-            _, violations = self._send(client, role, request)
-        return Report(
+            response, violations = self._send(client, role, request)
+        report = Report(
             seed=0,
-            requests=1,
             findings=[
                 Finding(rule, detail, role, request)
                 for rule, detail in violations.items()
             ],
         )
+        report.record(request.operation, response.status_code)
+        return report
 
     def _judge(
         self, client: TestClient, role: Role, request: WireRequest, report: Report
     ) -> None:
-        report.requests += 1
         response, violations = self._send(client, role, request)
-        if response.status_code < 400:
-            report.accepted.add(request.operation)
+        report.record(request.operation, response.status_code)
         for rule, detail in violations.items():
             known = {(f.rule, f.role, f.request.operation) for f in report.findings}
             if (rule, role, request.operation) in known:

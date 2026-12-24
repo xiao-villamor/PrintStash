@@ -39,6 +39,7 @@ from pathlib import Path
 ONE_WAY_OWNERS: Mapping[str, tuple[str, ...]] = {
     "app.db": ("app.modules",),
     "app.modules.identity": ("app.modules",),
+    "app.modules.media": ("app.modules.derivatives",),
     "app.modules.storage": ("app.modules.library", "app.modules.backups"),
     "app.core": ("app.modules.library", "app.modules.storage"),
 }

@@ -190,26 +190,32 @@ def _code(response: httpx2.Response) -> str | None:
 
 
 def _outside_contract(exchange: Exchange) -> Iterator[Violation]:
-    """Judge the accepted answers.
-
-    Refusals are not judged: the document publishes FastAPI's own 422 body for
-    every operation while the application answers ``request_validation_failed``
-    with a list of errors, so each one would be the same single finding.
-    """
+    """Judge accepted answers and the send route's explicit refusal contract."""
     response = exchange.response
-    if response.status_code >= 400:
+    send_refusal = (
+        response.status_code == 422
+        and exchange.operation.label == "POST /api/v1/printers/{printer_id}/send"
+    )
+    if response.status_code >= 400 and not send_refusal:
         return
     published = exchange.operation.definition.raw["responses"]
     if str(response.status_code) not in published:
         yield Violation(Rule.CONTRACT, f"{response.status_code} is not published")
         return
     try:
-        exchange.operation.validate_response(_with_offsets(response))
+        exchange.operation.validate_response(
+            response if send_refusal else _with_offsets(response)
+        )
     except* AssertionError as failures:
         first: BaseException = failures
         while isinstance(first, BaseExceptionGroup):
             first = first.exceptions[0]
-        yield Violation(Rule.CONTRACT, " ".join(str(first).split())[:300])
+        detail = (
+            "422 outside send schema"
+            if send_refusal
+            else " ".join(str(first).split())[:300]
+        )
+        yield Violation(Rule.CONTRACT, detail)
 
 
 def _with_offsets(response: httpx2.Response) -> httpx2.Response:

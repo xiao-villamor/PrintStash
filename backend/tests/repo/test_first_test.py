@@ -81,7 +81,7 @@ class TestFirstTest:
             ),
             (
                 "model detail edit unconfirmed",
-                "frontend/src/components/model-detail/index.tsx",
+                "frontend/src/components/model-detail/use-model-edit.ts",
                 "cd frontend && pnpm exec vitest run src/components/model-detail/__tests__/index.test.tsx -t 'keeps an unconfirmed draft blocked when review fails'",
             ),
             (
