@@ -362,27 +362,27 @@ test.describe("settings", () => {
       return route.fulfill({ json: cacheExample });
     });
     await page.goto("/settings?section=storage", { waitUntil: "domcontentloaded" });
-    const move = page.getByRole("region", { name: "Move Vault storage" });
-    const cache = page.getByRole("heading", { name: "Remote file cache" });
+    const move = page.getByRole("region", { name: "Move your files to another place" });
+    const cache = page.getByRole("heading", { name: "Local copies of remote files" });
     const cacheTabs = page
       .getByRole("tablist")
-      .filter({ has: page.getByRole("tab", { name: "Cache limits" }) });
+      .filter({ has: page.getByRole("tab", { name: "Limits" }) });
     const insightsCard = page
-      .getByRole("heading", { name: "Storage insights" })
+      .getByRole("heading", { name: "Space in use" })
       .locator('xpath=ancestor::*[contains(@class,"overflow-hidden")][1]');
-    await page.getByRole("button", { name: "Plan migration" }).click();
+    await page.getByRole("button", { name: "Plan the move" }).click();
     await expect(move).toBeVisible({
       timeout: 45_000,
     });
     await expect(page.locator(".settings-storage-summary dd")).toHaveCount(4);
-    await expect(move.getByRole("heading", { name: "Destination storage" })).toBeVisible();
+    await expect(move.getByRole("heading", { name: "New place" })).toBeVisible();
     await page.getByRole("tab", { name: "Usage", exact: true }).click();
     await expect(page.getByText("Files stored here")).toBeVisible({ timeout: 45_000 });
     await expect(page.getByText("Temporary files").locator("xpath=..")).toContainText("0 MB");
     await expect(page.getByRole("region", { name: "What uses space" })).toContainText("635 MB");
-    await expect(page.getByRole("img", { name: "Recorded owned storage over time" })).toBeVisible();
+    await expect(page.getByRole("img", { name: "Space used over time" })).toBeVisible();
     await expect(page.getByRole("region", { name: "Free up space" })).toContainText("69.3 MB");
-    await page.getByRole("tab", { name: "Remote cache", exact: true }).click();
+    await page.getByRole("tab", { name: "Local copies", exact: true }).click();
     await expect(cache).toBeVisible();
     for (const viewport of [
       { width: 1920, height: 1080 },
@@ -403,7 +403,7 @@ test.describe("settings", () => {
       await page.screenshot({ path: testInfo.outputPath(`storage-connection-${width}.png`) });
 
       await page.getByRole("tab", { name: "Usage", exact: true }).click();
-      await page.getByRole("heading", { name: "Storage insights" }).scrollIntoViewIfNeeded();
+      await page.getByRole("heading", { name: "Space in use" }).scrollIntoViewIfNeeded();
       await insightsCard.screenshot({ path: testInfo.outputPath(`storage-summary-${width}.png`) });
       if (width === 390) {
         await page.getByRole("region", { name: "What uses space" }).scrollIntoViewIfNeeded();
@@ -414,7 +414,7 @@ test.describe("settings", () => {
       await expect(page.getByRole("region", { name: "Recent storage activity" })).toContainText(
         "backup",
       );
-      await page.getByRole("heading", { name: "Storage insights" }).scrollIntoViewIfNeeded();
+      await page.getByRole("heading", { name: "Space in use" }).scrollIntoViewIfNeeded();
       await insightsCard.screenshot({ path: testInfo.outputPath(`storage-details-${width}.png`) });
       if (width === 390) {
         await page.getByRole("heading", { name: "Files by type" }).scrollIntoViewIfNeeded();
@@ -431,8 +431,8 @@ test.describe("settings", () => {
       await move.screenshot({ path: testInfo.outputPath(`move-s3-${width}.png`) });
       await move.getByRole("button", { name: "This machine" }).click();
 
-      await page.getByRole("tab", { name: "Remote cache", exact: true }).click();
-      await expect(page.getByRole("switch", { name: "Enable remote Artifact cache" })).toBeVisible({
+      await page.getByRole("tab", { name: "Local copies", exact: true }).click();
+      await expect(page.getByRole("switch", { name: "Keep local copies" })).toBeVisible({
         timeout: 30_000,
       });
       await cacheTabs.getByRole("tab", { name: "Overview" }).click();
@@ -440,19 +440,19 @@ test.describe("settings", () => {
       await cache.scrollIntoViewIfNeeded();
       await page.screenshot({ path: testInfo.outputPath(`cache-overview-${width}.png`) });
       await cacheTabs.getByRole("tab", { name: "Activity" }).click();
-      await page.getByRole("heading", { name: "Remote file cache" }).scrollIntoViewIfNeeded();
+      await page
+        .getByRole("heading", { name: "Local copies of remote files" })
+        .scrollIntoViewIfNeeded();
       const cacheActivity = page.getByRole("tabpanel", { name: "Activity", exact: true });
       await expect(cacheActivity).toBeVisible();
       await cacheActivity.screenshot({ path: testInfo.outputPath(`cache-activity-${width}.png`) });
-      await cacheTabs.getByRole("tab", { name: "Cache limits" }).click();
-      await expect(page.getByRole("spinbutton", { name: "Maximum cache size (GB)" })).toHaveValue(
-        "10",
-      );
+      await cacheTabs.getByRole("tab", { name: "Limits" }).click();
+      await expect(page.getByRole("spinbutton", { name: "Use at most (GB)" })).toHaveValue("10");
       await cache.scrollIntoViewIfNeeded();
       await page.screenshot({ path: testInfo.outputPath(`cache-limits-${width}.png`) });
       if (width === 390) {
         const cacheSafetyNote = page.getByText(
-          "Files in use stay available until their active reads finish. Clearing does not remove your Artifacts.",
+          "Copies in use are deleted when nothing needs them. Your original files stay.",
         );
         await cacheSafetyNote.scrollIntoViewIfNeeded();
         await expect(cacheSafetyNote).toBeVisible();
@@ -570,7 +570,7 @@ test.describe("settings", () => {
       await page.setViewportSize({ width, height: 900 });
       await page.goto("/settings?section=storage", { waitUntil: "domcontentloaded" });
       await page.getByRole("tab", { name: "Usage", exact: true }).click();
-      await expect(page.getByRole("heading", { name: "Storage insights" })).toBeVisible({
+      await expect(page.getByRole("heading", { name: "Space in use" })).toBeVisible({
         timeout: 45_000,
       });
       await expect(page.getByRole("button", { name: /Uncollected/ })).toBeVisible({
@@ -766,7 +766,7 @@ test.describe("settings", () => {
       await expect(form).toBeVisible({ timeout: 45_000 });
       await expect(full).toBeVisible({ timeout: 45_000 });
       const backupCard = page.getByRole("group", { name: "Check a backup", exact: true });
-      await expect(backupCard.getByRole("button", { name: "Verify" })).toBeVisible();
+      await expect(backupCard.getByRole("button", { name: "Check" })).toBeVisible();
       await expect(page.getByRole("heading", { name: "Similar models" })).toHaveCount(0);
       await page.getByRole("heading", { name: "Check your files now" }).scrollIntoViewIfNeeded();
       await page.screenshot({
@@ -779,7 +779,7 @@ test.describe("settings", () => {
       await expect(form.getByLabel("Time zone")).toBeVisible();
       await form.scrollIntoViewIfNeeded();
       await form.screenshot({ path: testInfo.outputPath(`maintenance-schedule-${width}.png`) });
-      await expect(form.getByLabel("Start delay maximum (seconds)")).toBeVisible();
+      await expect(form.getByLabel("Start up to this many seconds later")).toBeVisible();
       await form.screenshot({ path: testInfo.outputPath(`maintenance-advanced-${width}.png`) });
       await full.getByRole("switch", { name: "Full check Run automatically" }).click();
       await expect(full.getByLabel("Frequency")).toBeVisible();
@@ -1634,8 +1634,8 @@ test.describe("settings", () => {
     await expect(form).toBeVisible({ timeout: 45_000 });
     if ((await enabled.getAttribute("aria-checked")) !== "true") await enabled.click();
     await form.getByLabel("Frequency").selectOption("monthly");
-    await form.getByLabel("Issue notification threshold").selectOption("critical");
-    await form.getByLabel("Overdue after (minutes)").fill("45");
+    await form.getByLabel("Alert me about").selectOption("critical");
+    await form.getByLabel("Call it overdue after (minutes)").fill("45");
     const paused = form.getByRole("switch", { name: "Paused" });
     if ((await paused.getAttribute("aria-checked")) !== "true") await paused.click();
     await Promise.all([
@@ -1660,11 +1660,11 @@ test.describe("settings", () => {
       "true",
     );
     await expect(form.getByLabel("Frequency")).toHaveValue("monthly");
-    await expect(form.getByLabel("Issue notification threshold")).toHaveValue("critical");
-    await expect(form.getByLabel("Overdue after (minutes)")).toHaveValue("45");
+    await expect(form.getByLabel("Alert me about")).toHaveValue("critical");
+    await expect(form.getByLabel("Call it overdue after (minutes)")).toHaveValue("45");
     await form.getByLabel("Frequency").selectOption("weekly");
-    await form.getByLabel("Issue notification threshold").selectOption("warning");
-    await form.getByLabel("Overdue after (minutes)").fill("120");
+    await form.getByLabel("Alert me about").selectOption("warning");
+    await form.getByLabel("Call it overdue after (minutes)").fill("120");
     // Restore the safe default in the shared backend after proving persistence.
     await enabled.click();
     await Promise.all([
@@ -1683,30 +1683,28 @@ test.describe("settings", () => {
     try {
       await page.goto("/settings?section=storage");
       await page.getByRole("tab", { name: "Usage", exact: true }).click();
-      await expect(page.getByRole("heading", { name: "Storage insights" })).toBeVisible();
+      await expect(page.getByRole("heading", { name: "Space in use" })).toBeVisible();
       const [measurement] = await Promise.all([
         page.waitForResponse(
           (response) =>
             response.url().endsWith("/api/v1/storage/inventory/sample") &&
             response.request().method() === "POST",
         ),
-        page.getByRole("button", { name: "Refresh measurement" }).click(),
+        page.getByRole("button", { name: "Measure again" }).click(),
       ]);
       expect(measurement.status()).toBe(200);
       await page.getByText("Measurement details").click();
-      await expect(
-        page.getByText(/Provider measurement:.*Capacity evidence is known/),
-      ).toBeVisible();
+      await expect(page.getByText(/Last measured/)).toBeVisible();
       expect(existsSync(staged.path)).toBe(true);
-      await page.getByRole("button", { name: "Clean up expired staging", exact: true }).click();
+      await page
+        .getByRole("button", { name: "Delete expired temporary files", exact: true })
+        .click();
       const dialog = page.getByRole("dialog");
-      await expect(dialog).toContainText("Uncertain files are retained");
+      await expect(dialog).toContainText("If PrintStash is not sure about a file, it keeps it");
       // Opening the confirmation must not remove bytes.
       expect(existsSync(staged.path)).toBe(true);
-      await dialog.getByRole("button", { name: "Clean up", exact: true }).click();
-      await expect(
-        page.getByRole("status").filter({ hasText: "expired leases cleared" }),
-      ).toBeVisible();
+      await dialog.getByRole("button", { name: "Delete", exact: true }).click();
+      await expect(page.getByRole("status").filter({ hasText: "deleted." })).toBeVisible();
       await expect.poll(() => existsSync(staged.path)).toBe(false);
     } finally {
       const dismissed = await page.request.delete(`/api/v1/inbox/${staged.itemId}`);
@@ -1715,15 +1713,15 @@ test.describe("settings", () => {
   });
 });
 
-test.describe("Printer telemetry sampling", () => {
+test.describe("Printer readings", () => {
   test("the setup step's choice is what Settings shows after a reload", async ({ page }) => {
     const endpoint = "/api/v1/analytics/telemetry/sampling";
     const original = await (await page.request.get(endpoint)).json();
     try {
       await page.goto("/setup-telemetry");
-      await expect(page.getByRole("heading", { name: "Record printer telemetry" })).toBeVisible();
+      await expect(page.getByRole("heading", { name: "Save printer readings" })).toBeVisible();
       // The real-backend suite runs without analytics, so telemetry starts off.
-      const record = page.getByRole("switch", { name: "Record printer telemetry" });
+      const record = page.getByRole("switch", { name: "Save printer readings" });
       await expect(record).toHaveAttribute("aria-checked", "false");
       await expect(page.getByRole("radio", { name: /^60 seconds/ })).toBeDisabled();
       await record.click();
@@ -1733,16 +1731,16 @@ test.describe("Printer telemetry sampling", () => {
 
       await page.goto("/settings?section=maintenance");
       await collapseNavigationSidebar(page);
-      const card = page.getByRole("group", { name: "Printer telemetry sampling" });
+      const card = page.getByRole("group", { name: "Printer readings" });
       await expect(card.getByRole("radio", { name: /^60 seconds/ })).toBeChecked();
-      await expect(card.getByText("Current setting from: Settings")).toBeVisible();
+      await expect(card.getByText("Set in: Settings")).toBeVisible();
 
-      await card.getByRole("switch", { name: "Record printer telemetry" }).click();
+      await card.getByRole("switch", { name: "Save printer readings" }).click();
       await expect(card.getByRole("radio", { name: /^60 seconds/ })).toBeDisabled();
       await card.getByRole("button", { name: "Save", exact: true }).click();
       await expect(card.getByRole("button", { name: "Save", exact: true })).toBeDisabled();
       await page.reload();
-      await expect(card.getByRole("switch", { name: "Record printer telemetry" })).toHaveAttribute(
+      await expect(card.getByRole("switch", { name: "Save printer readings" })).toHaveAttribute(
         "aria-checked",
         "false",
       );
@@ -1760,7 +1758,7 @@ test.describe("Printer telemetry sampling", () => {
   });
 });
 
-test.describe("Printer telemetry retention", () => {
+test.describe("How long to keep printer readings", () => {
   test("confirms a shorter telemetry retention period before persisting it", async ({ page }) => {
     const endpoint = "/api/v1/analytics/telemetry/retention";
     const original = await (await page.request.get(endpoint)).json();
@@ -1768,13 +1766,13 @@ test.describe("Printer telemetry retention", () => {
       await page.goto("/settings?section=maintenance");
       await collapseNavigationSidebar(page);
 
-      const card = page.getByRole("group", { name: "Printer telemetry retention" });
+      const card = page.getByRole("group", { name: "How long to keep printer readings" });
       const selection = card.getByRole("combobox", { name: /Keep readings for/ });
       await selection.selectOption("days");
       await card.getByRole("spinbutton", { name: "days" }).fill("30");
       await card.getByRole("button", { name: "Save", exact: true }).click();
 
-      const dialog = page.getByRole("dialog", { name: "Shorten telemetry retention?" });
+      const dialog = page.getByRole("dialog", { name: "Keep readings for less time?" });
       await expect(dialog).toBeVisible();
       await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
       expect((await (await page.request.get(endpoint)).json()).selection).toEqual(
@@ -1782,7 +1780,7 @@ test.describe("Printer telemetry retention", () => {
       );
 
       await card.getByRole("button", { name: "Save", exact: true }).click();
-      await dialog.getByRole("button", { name: "Shorten retention", exact: true }).click();
+      await dialog.getByRole("button", { name: "Delete older readings", exact: true }).click();
       await expect(card.getByRole("status")).toContainText("30 days");
       await page.reload();
       await expect(card.getByRole("status")).toContainText("30 days");

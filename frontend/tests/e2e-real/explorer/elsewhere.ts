@@ -118,6 +118,7 @@ export const ELSEWHERE = {
     "saveAuditPolicy",
     "skipAuditSlot",
   ),
+  "mcp-access": of("settings", "mcpAccessApi"),
   "mesh-workers": of("settings", "meshWorkersApi"),
   "multipart-builds": of(
     "builds",

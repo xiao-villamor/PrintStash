@@ -112,7 +112,7 @@ describe("StorageWidget", () => {
       volumes: [{ ...report.inventory.volumes[0], status: "blocked" }],
     });
 
-    expect(await within(widget).findByText("New allocations blocked")).toBeVisible();
+    expect(await within(widget).findByText("No room for new files")).toBeVisible();
     expect(within(widget).queryByText(/free of/)).toBeNull();
   });
 

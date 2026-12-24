@@ -76,7 +76,7 @@ function StorageFigures({ inventory }: { inventory: StorageInventory }) {
             <span className="text-xs text-muted-foreground">{t("workshop.keptByPrintStash")}</span>
           </p>
           {state === "blocked" ? (
-            <span className="text-xs text-destructive">{t("New allocations blocked")}</span>
+            <span className="text-xs text-destructive">{t("No room for new files")}</span>
           ) : (
             free !== null && (
               <span className="text-xs text-muted-foreground tabular-nums">

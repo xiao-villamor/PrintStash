@@ -835,11 +835,11 @@ test.describe("with the tablet tree open", () => {
   test("keeps rebuild actions with their labels on tablets", async ({ page }) => {
     await openWithTabletTree(page, "/settings?section=work");
     await page.getByRole("tab", { name: "All work types" }).click();
-    const rebuild = page.getByRole("listitem").filter({ hasText: "Regenerate all" }).first();
+    const rebuild = page.getByRole("listitem").filter({ hasText: "Create all again" }).first();
     await expect(rebuild).toBeVisible();
     const label = rebuild.locator("span").first();
     expect(await label.evaluate((el) => el.clientWidth)).toBeGreaterThan(120);
-    const action = rebuild.getByRole("button", { name: "Regenerate all" });
+    const action = rebuild.getByRole("button", { name: "Create all again" });
     await action.scrollIntoViewIfNeeded();
     await expect(action).toBeInViewport({ ratio: 1 });
   });

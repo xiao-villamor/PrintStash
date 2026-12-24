@@ -12,12 +12,12 @@ import {
 } from "@/lib/queries/settings-maintenance";
 import { parseApiError } from "@/lib/errors";
 import { uiText } from "@/lib/locale";
-import { formatBytes } from "@/lib/format";
+import { formatBytes, parseApiInstant } from "@/lib/format";
 import { useI18n, type Locale } from "@/lib/i18n";
 import type { AuditPolicy } from "@/types/maintenance";
 
 function shownDate(value: string | null, locale: Locale): string {
-  return value ? new Date(value).toLocaleString(locale) : "—";
+  return value ? (parseApiInstant(value) ?? new Date(value)).toLocaleString(locale) : "—";
 }
 
 function PolicyForm({ initial, blocked }: { initial: AuditPolicy; blocked: boolean }) {

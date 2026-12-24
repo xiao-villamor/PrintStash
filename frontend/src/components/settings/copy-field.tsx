@@ -1,5 +1,5 @@
 import { Copy } from "lucide-react";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { copyText } from "@/lib/clipboard";
 import { uiText } from "@/lib/locale";
@@ -11,12 +11,14 @@ export function CopyField({
   value,
   copyLabel,
   failed,
+  action,
 }: {
   label: string;
   detail: string;
   value: string;
   copyLabel: string;
   failed: string;
+  action?: ReactNode;
 }) {
   const [status, setStatus] = useState<{ value: string; copied: boolean } | null>(null);
   const current = status?.value === value ? status : null;
@@ -49,6 +51,7 @@ export function CopyField({
           <Copy className="size-3.5" aria-hidden />
           {current?.copied ? uiText("Copied") : uiText("Copy")}
         </Button>
+        {action}
         <span role="status" className="sr-only">
           {current?.copied && uiText("Copied")}
         </span>

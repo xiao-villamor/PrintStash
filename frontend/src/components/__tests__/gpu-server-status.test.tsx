@@ -16,14 +16,18 @@ describe("GpuServerStatus", () => {
   it("shows the reachable device with its capabilities", async () => {
     renderApp(<Card />, { routes: { "GET /api/v1/system/compute": json(aComputeStatus()) } });
 
-    expect(await screen.findByText("GPU accessible from the API")).toBeInTheDocument();
+    expect(await screen.findByText("GPU found")).toBeInTheDocument();
     expect(screen.getByText("NVIDIA GeForce RTX 4070")).toBeInTheDocument();
     expect(screen.getByText("Vulkan")).toBeInTheDocument();
     expect(screen.getByText("0x10de / 0x2786")).toBeInTheDocument();
     expect(screen.getByText("256 MB of 1 GB in use")).toBeInTheDocument();
-    expect(screen.getByText("42 done · 1 queued · 3 CPU fallbacks")).toBeInTheDocument();
-    expect(screen.getByText("Rendering").parentElement).toHaveTextContent("Available");
-    expect(screen.getByText("Dense AI").parentElement).toHaveTextContent("Not qualified yet");
+    expect(
+      screen.getByText("42 done · 1 waiting · 3 done by the processor instead"),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Preview images").parentElement).toHaveTextContent("Available");
+    expect(screen.getByText("AI Search by meaning").parentElement).toHaveTextContent(
+      "Not tested on this GPU yet",
+    );
   });
 
   it("explains why no GPU is reachable", async () => {
@@ -42,9 +46,9 @@ describe("GpuServerStatus", () => {
       },
     });
 
-    expect(await screen.findByText("No GPU accessible from the API")).toBeInTheDocument();
+    expect(await screen.findByText("No GPU in use")).toBeInTheDocument();
     expect(
-      screen.getByText(/GPU runtime is not installed · Work runs on the CPU/),
+      screen.getByText(/does not include GPU support · The processor does this work instead/),
     ).toBeInTheDocument();
     expect(screen.queryByText("Device")).not.toBeInTheDocument();
   });
@@ -60,9 +64,11 @@ describe("GpuServerStatus", () => {
       },
     });
 
-    expect(await screen.findByText("GPU accessible from the API")).toBeInTheDocument();
+    expect(await screen.findByText("GPU found")).toBeInTheDocument();
     expect(screen.getByText("NVIDIA GeForce RTX 4070")).toBeInTheDocument();
-    expect(screen.getByText(/Not qualified yet · Work runs on the CPU/)).toBeInTheDocument();
+    expect(
+      screen.getByText(/Not tested on this GPU yet · The processor does this work instead/),
+    ).toBeInTheDocument();
   });
 
   it("reports a failed read instead of claiming there is no GPU", async () => {
@@ -73,6 +79,6 @@ describe("GpuServerStatus", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "Could not read the server's GPU status.",
     );
-    expect(screen.queryByText("No GPU accessible from the API")).not.toBeInTheDocument();
+    expect(screen.queryByText("No GPU in use")).not.toBeInTheDocument();
   });
 });

@@ -39,7 +39,7 @@ export function StorageSettings({ active, system }: { active: boolean; system: S
           ...(user?.is_superuser
             ? [
                 { key: "usage" as const, label: t("Usage") },
-                { key: "cache" as const, label: t("Remote cache") },
+                { key: "cache" as const, label: t("Local copies") },
               ]
             : []),
         ]}
@@ -60,7 +60,7 @@ export function StorageSettings({ active, system }: { active: boolean; system: S
                 aria-expanded={migrationOpen}
                 onClick={() => setMigrationOpen((open) => !open)}
               >
-                {t("Plan migration")}
+                {t("Plan the move")}
               </Button>
             }
           >

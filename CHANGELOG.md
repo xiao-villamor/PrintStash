@@ -48,6 +48,8 @@
   - **API & assistants** holds API keys and assistant connections, also for members. Create a key in one dialog that explains each permission and copy it once.
   - **Browser extension** starts with **Add to Chrome** and connects this browser in three steps. A pairing code connects another one, and the page shows when it arrives. The Provider connections and MakerWorld cards are gone; connections saved before keep working.
   - **Backups** opens with the date of the last one, **Upload backup** and **Back up now**. The daily time uses your time zone, and restore, download and details are on each backup.
+  - **AI assistants** has a switch, **Let assistants connect**, so an administrator turns MCP on or off and changes its address without editing a server variable or restarting. `VAULT_MCP_PUBLIC_URL` still works until a choice is saved. [Enable MCP on your server](docs/mcp.md#enable-mcp-on-your-server)
+  - **Storage**, **Maintenance**, **GPU & rendering** and **Background work** say in everyday words what each option does and what happens to your files. **Background work** has one switch for each choice instead of ten, where seven changed the same setting. The results of a check name the problem and are translated.
   - **Single sign-on** shows the redirect URL to copy, checks your provider before you save and previews the sign-in button.
 - **Pricing** moved from Settings to **Profiles**. Each template shows its price for an example cost, and one of them is the default for new estimates.
 - The MCP setup links in **Connect MCP** and **AI assistants**, and the guide that connected assistants are given, now open the [web documentation](https://www.printstash.org/en/docs/guides/mcp-clients/) instead of the file on GitHub.
@@ -68,7 +70,7 @@
 ### Fixed
 
 - **Backups** no longer offers your own backups as unknown files when the data folder is a relative path or a symbolic link.
-- **Run history**, notification deliveries and similar-model runs show your local time. They showed the server's UTC time as if it were yours.
+- **Run history**, notification deliveries, similar-model runs, file checks and storage measurements show your local time. They showed the server's UTC time as if it were yours.
 - Browser extension: double-clicking **Import** no longer cancels the import. **Cancel import** takes that button's place, and the second click used to land on it.
 - Browser extension: the highlight around **Import** and the other buttons is no longer cut off at the edge of the panel.
 - Browser extension: the review shows the whole **Collection** field above **Import** instead of cutting it in half. The rest of a longer form fades out at the edge.

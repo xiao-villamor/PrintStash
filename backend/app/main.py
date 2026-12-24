@@ -28,7 +28,7 @@ from app.api.vault_generation import VaultGenerationMiddleware
 from app.bootstrap.lifecycle import (
     lifespan,
 )
-from app.bootstrap.mcp import MCPSettings, build_remote_mcp
+from app.bootstrap.mcp_route import RemoteMcpRoute
 from app.core.body_limit import RequestBodyLimitMiddleware
 from app.core.config import settings
 from app.core.errors import OperationError
@@ -65,12 +65,8 @@ def _metric_enum_value(value: object) -> str:
 
 @asynccontextmanager
 async def app_lifespan(application: FastAPI):
-    async with lifespan(application):
-        if remote_mcp is None:
-            yield
-        else:
-            async with remote_mcp.router.lifespan_context(remote_mcp):
-                yield
+    async with lifespan(application), remote_mcp.run():
+        yield
 
 
 app = FastAPI(
@@ -390,9 +386,5 @@ def metrics_endpoint(request: Request) -> Response:
     )
 
 
-# Mount last so the SDK's discovery routes share the public site origin without
-# shadowing PrintStash API routes.
-mcp_config = MCPSettings.load()
-remote_mcp = build_remote_mcp(app, mcp_config) if mcp_config is not None else None
-if remote_mcp is not None:
-    app.mount("/", remote_mcp)
+remote_mcp = RemoteMcpRoute(app)
+app.router.routes.append(remote_mcp)

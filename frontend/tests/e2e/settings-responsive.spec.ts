@@ -56,10 +56,10 @@ test.describe("Pixel 9", () => {
 
   test("reveals the migration form from the storage action", async ({ page }) => {
     await page.goto("/settings?section=storage");
-    const plan = page.getByRole("button", { name: "Plan migration", exact: true });
+    const plan = page.getByRole("button", { name: "Plan the move", exact: true });
     await plan.evaluate((el) => el.scrollIntoView({ block: "end" }));
     await plan.tap();
-    await expect(page.getByRole("button", { name: "Refresh migration status" })).toBeInViewport({
+    await expect(page.getByRole("button", { name: "Refresh status" })).toBeInViewport({
       ratio: 1,
     });
   });

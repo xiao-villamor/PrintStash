@@ -268,22 +268,4 @@ describe("ApiSettings", () => {
       expect(screen.getByRole("button", { name: "Create key" })).toBeDisabled();
     });
   });
-
-  describe("assistants while remote MCP is off", () => {
-    it("tells an administrator how to turn it on", async () => {
-      renderKeys();
-
-      expect(
-        await screen.findByText(/Set VAULT_MCP_PUBLIC_URL to your public HTTPS/),
-      ).toBeVisible();
-      expect(screen.queryByText(/Your PrintStash administrator can enable it/)).toBeNull();
-    });
-
-    it("sends a member to the administrator", async () => {
-      renderSettings({ at: SECTION, auth: memberSession() });
-
-      expect(await screen.findByText(/Your PrintStash administrator can enable it/)).toBeVisible();
-      expect(screen.queryByText(/VAULT_MCP_PUBLIC_URL/)).toBeNull();
-    });
-  });
 });
