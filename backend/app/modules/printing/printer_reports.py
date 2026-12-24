@@ -79,6 +79,20 @@ def derive_printer_status(
     return "", PrinterStatus.UNKNOWN
 
 
+def names_job_state(
+    frame: dict[str, dict[str, object]], snapshot: dict[str, dict[str, object]]
+) -> bool:
+    """Whether a frame itself carries the state its merged snapshot derives.
+
+    Printers send only what changed, so a spool or temperature frame leaves
+    the derived state as old as the last report that named it.
+    """
+    source = (
+        "print_stats" if snapshot.get("print_stats", {}).get("state") else "webhooks"
+    )
+    return bool(frame.get(source, {}).get("state"))
+
+
 def reported_text(value: object) -> str | None:
     return str(value) if value is not None and value != "" else None
 
