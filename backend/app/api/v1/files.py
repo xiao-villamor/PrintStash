@@ -48,7 +48,6 @@ from app.modules.administration import runtime_config
 from app.modules.derivatives.sliced_reads import meshless_archives, plate_metadata
 from app.modules.identity import auth, rbac
 from app.modules.library import edit_preconditions
-from app.modules.library.model_views.thumbnails import thumbnail_version
 from app.modules.media import thumbnail
 from app.modules.media.preview_contracts import PreviewImageKind
 from app.modules.media.sliced_archive import read_archive_image
@@ -59,6 +58,7 @@ from app.modules.media.three_mf_preview import (
     read_embedded_gcode_path,
 )
 from app.modules.media.three_mf_profile import ProjectSlicer
+from app.modules.media.thumbnail_urls import thumbnail_version
 from app.modules.printing.expenses import budgets
 from app.modules.printing.production_costing import piece_costs
 from app.modules.storage.artifact_content import (
@@ -113,7 +113,7 @@ def _accessible_file(session: Session, file_id: int, user: User) -> File:
     # relationship or rich Model projection. Read it with the Artifact once.
     row = session.exec(
         select(File, Model.collection_id)
-        .join(Model, Model.id == File.model_id)
+        .join(Model, col(Model.id) == col(File.model_id))
         .where(File.id == file_id, live(File), live(Model))
     ).one_or_none()
     if row is None:

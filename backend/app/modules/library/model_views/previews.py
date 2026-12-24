@@ -31,7 +31,6 @@ from app.db.scopes import live
 from app.modules.derivatives import policy
 from app.modules.derivatives.kinds import MESH_TYPES, PREVIEWS_RECIPE
 from app.modules.derivatives.sliced_reads import meshless_archive_rows
-from app.modules.library.model_views.thumbnails import CoverSource
 from app.modules.media.mesh_contracts import ThumbnailStrategy
 from app.modules.media.preview_contracts import (
     PreviewImageKind,
@@ -42,6 +41,7 @@ from app.modules.media.preview_contracts import (
 )
 from app.modules.media.sliced_archive import ArchiveImage
 from app.modules.media.sliced_gcode import is_sliced_filename
+from app.modules.media.thumbnail_urls import CoverSource
 from app.schemas.previews import (
     REASONED_STATES,
     ArchiveImageRead,
@@ -317,7 +317,7 @@ def summaries(
     if root is None:
         for source, image in session.execute(
             queries.source_images, {"preview_model_ids": model_ids}
-        ).tuples():
+        ):
             version = hashlib.sha256(
                 f"{image.storage_key}:{image.updated_at.isoformat()}".encode()
             ).hexdigest()[:16]

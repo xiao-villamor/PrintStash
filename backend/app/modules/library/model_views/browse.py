@@ -65,6 +65,7 @@ from app.db.scopes import live
 from app.db.transactions import read_snapshot
 from app.modules.identity import rbac
 from app.modules.library import collection_covers, multipart_models
+from app.modules.media.thumbnail_urls import thumb_url
 from app.schemas.collection_covers import ImageCover, ModelsCover
 from app.schemas.library_browse import (
     BrowseKind,
@@ -86,7 +87,6 @@ from .filters import filtered_with_rank
 from .listing import read_items_by_ids
 from .pagination import _sort_value_and_statement
 from .projections import mesh_facts
-from .thumbnails import thumb_url
 
 
 class Position(BaseModel):

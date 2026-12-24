@@ -1,8 +1,12 @@
 """The workflow map must lead to a runnable first assertion without executing it."""
 
+import json
+import re
+import shlex
 import subprocess
 import sys
 import tomllib
+from pathlib import Path
 
 import pytest
 
@@ -203,4 +207,284 @@ class TestFirstTest:
         assert "error:" in result.stderr
         if symbol == "removed_owner":
             assert "Missing owner removed_owner" in result.stderr
+        assert not result.stdout
+
+
+@pytest.fixture
+def manifest_root(tmp_path):
+    script = tmp_path / "scripts/first_test.py"
+    script.parent.mkdir()
+    script.write_bytes((REPO_ROOT / "scripts/first_test.py").read_bytes())
+    (tmp_path / "APP-MAP.md").write_text("### First tests by workflow\n")
+    spec = tmp_path / "frontend/tests/e2e-real/example.spec.ts"
+    spec.parent.mkdir(parents=True)
+    spec.write_text("""test("@critical user's $(echo .*)", async () => {});""")
+    (tmp_path / "frontend/playwright.real.config.ts").write_text(
+        'export default defineConfig({ testDir: "./tests/e2e-real" });'
+    )
+    module = tmp_path / "backend/tests/e2e/test_example.py"
+    module.parent.mkdir(parents=True)
+    module.write_text(
+        "class TestExample:\n    @pytest.mark.critical\n    def test_it(self): pass"
+    )
+    return tmp_path
+
+
+def write_manifest(root, *targets):
+    document = {
+        "schema_version": 1,
+        "lane": "scripts/test-critical.sh",
+        "capabilities": [{"id": "sample", "required": True, "tests": targets}],
+    }
+    (root / "critical-capabilities.json").write_text(json.dumps(document))
+
+
+BROWSER = {
+    "runtime": "playwright",
+    "path": "frontend/tests/e2e-real/example.spec.ts",
+    "config": "playwright.real.config.ts",
+    "title": "@critical user's $(echo .*)",
+}
+API = {
+    "runtime": "pytest",
+    "path": "backend/tests/e2e/test_example.py",
+    "node": "TestExample::test_it",
+    "suites": ["e2e-a"],
+}
+
+
+class TestCriticalLookup:
+    @pytest.mark.parametrize(
+        "query,capability,path,config",
+        [
+            ("backup recovery", "backup-browser-recovery", "backup-recovery", "real"),
+            (
+                "backup-remote-only-browser",
+                "backup-remote-only-browser",
+                "critical/remote-backup",
+                "critical-backup",
+            ),
+            (
+                "remote-storage-lifecycle playwright",
+                "remote-storage-lifecycle",
+                "storage/storage-provider",
+                "storage",
+            ),
+        ],
+    )
+    def test_selects_browser_spec(self, query, capability, path, config):
+        result = lookup(REPO_ROOT, *query.split())
+
+        assert result.returncode == 0, result.stderr
+        heading, run = result.stdout.splitlines()
+        assert capability in heading
+        assert "ports" in heading
+        args = shlex.split(run)
+        assert args[:6] == ["cd", "frontend", "&&", "pnpm", "exec", "playwright"]
+        assert args[6] == "test"
+        assert f"--config=playwright.{config}.config.ts" in args
+        assert any(
+            re.search(arg, f"/tests/e2e-real/{path}.spec.ts")
+            for arg in args
+            if "spec" in arg
+        )
+        grep = args[args.index("--grep") + 1]
+        assert "@critical" in grep
+        if query == "backup recovery":
+            assert re.search(
+                grep,
+                "backup recovery @critical restores a purged model with its Artifact bytes @critical @pr-smoke",
+            )
+
+    @pytest.mark.parametrize(
+        "query", ["backup-local-api", "test_backup.py", "backup wipe restore"]
+    )
+    def test_selects_exact_e2e_node(self, query):
+        result = lookup(REPO_ROOT, query)
+
+        assert result.returncode == 0, result.stderr
+        assert result.stdout.splitlines()[-1] == (
+            "cd backend && ./scripts/test.sh e2e tests/e2e/test_backup.py::"
+            "TestBackupRestore::test_backup_wipe_restore_round_trips_through_the_real_api -q"
+        )
+
+    def test_exact_id_distinguishes_printer_e2e_from_mapped_words(self):
+        result = lookup(REPO_ROOT, "printer-lost-start-reply")
+
+        assert result.returncode == 0, result.stderr
+        assert (
+            "test.sh e2e tests/e2e/test_printer_lost_start_reply.py::TestLostStartReply::test_refuses_to_retry_a_queued_start"
+            in result.stdout
+        )
+
+    @pytest.mark.parametrize(
+        "query",
+        [
+            "backup-s3-only-recovery",
+            "backup-remote-only-api",
+            "library-scan-remote contract",
+        ],
+    )
+    def test_warns_about_service_resources(self, query):
+        result = lookup(REPO_ROOT, query)
+
+        assert result.returncode == 0, result.stderr
+        heading, run = result.stdout.splitlines()
+        assert "Docker" in heading
+        assert "services-" in heading
+        assert "./scripts/test.sh full-resources tests/" in run
+
+    @pytest.mark.parametrize(
+        "query,choices",
+        [
+            ("backup-restore-interruption", ["swap_intent", "vanished_publication"]),
+            ("model-gcode-ingestion", ["pytest", "playwright"]),
+            ("backup", ["backup-browser-recovery", "backup-s3-only-recovery"]),
+        ],
+    )
+    def test_suggests_specific_alternatives(self, query, choices):
+        result = lookup(REPO_ROOT, query)
+
+        assert result.returncode == 2
+        assert not result.stdout
+        assert "Ambiguous" in result.stderr
+        assert all(choice in result.stderr for choice in choices)
+
+    def test_narrows_same_file_by_node(self):
+        result = lookup(
+            REPO_ROOT,
+            "backup-restore-interruption",
+            "test_restore_retracts_a_vanished_publication_generation",
+        )
+
+        assert result.returncode == 0, result.stderr
+        assert (
+            "::TestRestoreDatabase::test_restore_retracts_a_vanished_publication_generation -q"
+            in result.stdout
+        )
+
+    def test_quotes_literal_title(self, manifest_root):
+        write_manifest(manifest_root, BROWSER)
+        result = lookup(manifest_root, "sample")
+
+        assert result.returncode == 0, result.stderr
+        args = shlex.split(result.stdout.splitlines()[-1])
+        grep = args[args.index("--grep") + 1]
+        assert re.search(grep, BROWSER["title"])
+        assert not re.search(grep, "@critical user's echo anything")
+
+    @pytest.mark.parametrize(
+        "target",
+        [
+            API | {"node": "TestWrong::test_it"},
+            API | {"node": "TestExample::test_it;echo"},
+            API | {"path": "backend/tests/e2e/../e2e/test_example.py"},
+            API | {"suites": "services-s3"},
+            API | {"runtime": "unknown"},
+            BROWSER | {"config": "../playwright.real.config.ts"},
+            BROWSER | {"config": "playwright.missing.config.ts"},
+            BROWSER | {"title": "@critical user"},
+            BROWSER | {"title": "@critical .*"},
+            BROWSER | {"title": "@critical bad\ncommand"},
+            BROWSER | {"path": "frontend/tests/e2e-real/missing.spec.ts"},
+            None,
+        ],
+    )
+    def test_rejects_broken_targets(self, manifest_root, target):
+        write_manifest(manifest_root, target)
+        result = lookup(manifest_root, "sample")
+
+        assert result.returncode == 2
+        assert "critical-capabilities.json" in result.stderr
+        assert "Traceback" not in result.stderr
+        assert not result.stdout
+
+    @pytest.mark.parametrize(
+        "raw", ["{", "null", '{"capabilities":[]}', '{"capabilities":[{}]}']
+    )
+    def test_rejects_malformed_manifest(self, manifest_root, raw):
+        (manifest_root / "critical-capabilities.json").write_text(raw)
+        result = lookup(manifest_root, "sample")
+
+        assert result.returncode == 2
+        assert "critical-capabilities.json" in result.stderr
+        assert "Traceback" not in result.stderr
+        assert not result.stdout
+
+    @pytest.mark.parametrize("target", [API, BROWSER])
+    def test_rejects_duplicate_targets(self, manifest_root, target):
+        write_manifest(manifest_root, target, target)
+        result = lookup(manifest_root, "sample")
+
+        assert result.returncode == 2
+        assert "Duplicate test" in result.stderr
+        assert not result.stdout
+
+    @pytest.mark.parametrize(
+        "source",
+        [
+            """// test("@critical user's $(echo .*)", async () => {});""",
+            """/*\ntest("@critical user's $(echo .*)", async () => {});\n*/""",
+            """test.describe("@critical user's $(echo .*)", () => {});""",
+        ],
+    )
+    def test_requires_a_test_declaration(self, manifest_root, source):
+        write_manifest(manifest_root, BROWSER)
+        (manifest_root / BROWSER["path"]).write_text(source)
+        result = lookup(manifest_root, "sample")
+
+        assert result.returncode == 2
+        assert "Playwright" in result.stderr
+        assert not result.stdout
+
+    @pytest.mark.parametrize(
+        "selection",
+        [
+            'testDir: "./tests/e2e-real/storage"',
+            'testDir: "./tests/e2e-real", testIgnore: ["critical/**/*.spec.ts"]',
+            'testDir: "./tests/e2e-real", testMatch: "**/another.spec.ts"',
+        ],
+    )
+    def test_rejects_an_excluded_browser_spec(self, manifest_root, selection):
+        spec = Path(BROWSER["path"])
+        nested = spec.parent / "critical" / spec.name
+        (manifest_root / nested.parent).mkdir()
+        (manifest_root / spec).rename(manifest_root / nested)
+        write_manifest(manifest_root, BROWSER | {"path": nested.as_posix()})
+        (manifest_root / "frontend" / BROWSER["config"]).write_text(
+            "export default defineConfig({" + selection + "});"
+        )
+        result = lookup(manifest_root, "sample")
+        assert result.returncode == 2
+        assert BROWSER["config"] in result.stderr
+        assert not result.stdout
+
+    def test_preserves_map_ambiguity_before_manifest_lookup(self, manifest_root):
+        (manifest_root / "APP-MAP.md").write_bytes(
+            (REPO_ROOT / "APP-MAP.md").read_bytes()
+        )
+        result = lookup(manifest_root, "lost reply")
+
+        assert result.returncode == 2
+        assert "Ambiguous" in result.stderr
+        assert "Lost start reply" in result.stderr
+        assert not result.stdout
+
+    def test_narrows_by_literal_title(self, manifest_root):
+        write_manifest(manifest_root, API, BROWSER)
+        result = lookup(manifest_root, "sample", BROWSER["title"])
+
+        assert result.returncode == 0, result.stderr
+        assert "pnpm exec playwright test" in result.stdout
+
+    def test_refuses_duplicate_capability_ids(self, manifest_root):
+        write_manifest(manifest_root, API)
+        manifest = manifest_root / "critical-capabilities.json"
+        document = json.loads(manifest.read_text())
+        document["capabilities"] *= 2
+        manifest.write_text(json.dumps(document))
+        result = lookup(manifest_root, "sample")
+
+        assert result.returncode == 2
+        assert "Duplicate capability" in result.stderr
         assert not result.stdout

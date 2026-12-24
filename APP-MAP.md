@@ -167,7 +167,7 @@ Each row starts with the visible action. For Library, Prepare print and the view
 
 ### First tests by workflow
 
-From the repository root, run `mise run test:first library collection filter` or `python3 scripts/first_test.py backend/app/modules/library/document_creation.py`. Use action words, a linked symbol or a repository path. The lookup prints a command only for a unique bullet pairing one owner with one named test after “Start with”. It never runs tests.
+Run `mise run test:first library collection filter` from the root, or pass a symbol or path such as `python3 scripts/first_test.py backend/app/modules/library/document_creation.py`. Each “Start with” pair links an owner and a named assertion. For critical browser and end-to-end tests, try `mise run test:first backup recovery` or a [capability ID](critical-capabilities.json) such as `backup-local-api`. Add a runtime or test name to narrow an ambiguous result. The lookup prints one command and its resource requirements without running it.
 
 Start with the component for a UI decision, the HTTP test for server behavior or the browser test for the full interaction. Browser tests below use the running backend unless marked as fixtures.
 

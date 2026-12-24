@@ -1,9 +1,11 @@
-"""Print a scoped test command from an explicit owner/test pair in APP-MAP."""
+"""Print a scoped test command from APP-MAP or the critical capability manifest."""
 
 import argparse
 import ast
+import json
 import re
 import shlex
+from dataclasses import dataclass
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -24,7 +26,7 @@ def matches_term(term: str, vocabulary: set[str], owner: str, test: str) -> bool
     return bool(tokens) and tokens <= vocabulary
 
 
-def lookup(query: str) -> tuple[str, str, str, str, str]:
+def mapped_test(query: str) -> tuple[str, str, str, str, str] | None:
     markdown = (ROOT / "APP-MAP.md").read_text(encoding="utf-8")
     section = markdown.split("### First tests by workflow\n", 1)
     if len(section) != 2:
@@ -37,15 +39,11 @@ def lookup(query: str) -> tuple[str, str, str, str, str]:
             continue
         action, symbol, owner, name, test = pair.groups()
         vocabulary = words(f"{action} {symbol} {owner} {name}")
-        if query and all(
-            matches_term(term, vocabulary, owner, test) for term in query.split()
-        ):
+        if all(matches_term(term, vocabulary, owner, test) for term in query.split()):
             matches.append((action, symbol, owner, name, test))
-    if not matches:
-        raise ValueError("No matching first test in APP-MAP.md")
     if len(matches) > 1:
         raise ValueError("Ambiguous query: " + ", ".join(row[0] for row in matches))
-    return matches[0]
+    return matches[0] if matches else None
 
 
 def source(path: str) -> str:
@@ -53,10 +51,11 @@ def source(path: str) -> str:
     if (
         not path.startswith(("backend/", "frontend/"))
         or not re.fullmatch(r"[\w./-]+", path)
+        or file.relative_to(ROOT).as_posix() != path
         or file.resolve() != file
         or not file.is_file()
     ):
-        raise ValueError(f"Invalid or missing APP-MAP target: {path}")
+        raise ValueError(f"Invalid or missing target: {path}")
     return file.read_text(encoding="utf-8")
 
 
@@ -102,22 +101,254 @@ def command(owner: str, name: str, test: str) -> str:
     raise ValueError(f"Unsupported test target: {test}")
 
 
+MANIFEST = "critical-capabilities.json"
+
+
+@dataclass(frozen=True)
+class CriticalTest:
+    capability: str
+    runtime: str
+    path: str
+    selector: str
+    requirements: str
+    run: str
+
+    def matches(self, terms: list[str]) -> bool:
+        vocabulary = words(
+            f"{self.capability} {self.runtime} {self.path} {self.selector}"
+        )
+        return all(
+            matches_term(term, vocabulary, self.path, self.selector) for term in terms
+        )
+
+
+def pytest_target(
+    capability: str, path: str, node: str, suites: list[str]
+) -> CriticalTest:
+    target = re.fullmatch(
+        r"backend/tests/(repo|unit|integration|contract|e2e)/(?:\w+/)*test_\w+\.py",
+        path,
+    )
+    if not target or not re.fullmatch(r"Test\w*::test_\w+", node):
+        raise ValueError(f"Invalid pytest target {path}::{node}")
+    if not suites or not all(
+        isinstance(s, str) and re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", s)
+        for s in suites
+    ):
+        raise ValueError(f"Invalid suites for {node}")
+    group, method = node.split("::")
+    module = ast.parse(source(path), filename=path)
+    methods = [
+        fn
+        for cls in module.body
+        if isinstance(cls, ast.ClassDef) and cls.name == group
+        for fn in cls.body
+        if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)) and fn.name == method
+    ]
+    if len(methods) != 1 or not any(
+        ast.unparse(d) == "pytest.mark.critical" for d in methods[0].decorator_list
+    ):
+        raise ValueError(f"Missing unique critical node {node} in {path}")
+    services = sorted(s for s in suites if s.startswith("services-"))
+    lane = {"repo": "pr", "unit": "fast", "integration": "fast"}.get(
+        target[1], target[1]
+    )
+    if services:
+        lane = "full-resources"
+    requirements = f"requires Docker for {', '.join(services)}" if services else ""
+    run = shlex.join(
+        ["./scripts/test.sh", lane, f"{path.removeprefix('backend/')}::{node}", "-q"]
+    )
+    return CriticalTest(
+        capability, "pytest", path, node, requirements, "cd backend && " + run
+    )
+
+
+def selects_spec(config: str, path: str) -> bool:
+    text = source("frontend/" + config)
+    text = re.sub(r"(?m)^\s*//.*$", "", text)
+    dirs = re.findall(r"""\btestDir:\s*["'](\./tests/[\w/-]+)["']""", text)
+    if len(dirs) != 1 or re.search(r"\btestMatch\s*:", text):
+        return False
+    directory = Path("frontend") / dirs[0]
+    if not Path(path).is_relative_to(directory):
+        return False
+    relative = Path(path).relative_to(directory)
+    if not re.search(r"\btestIgnore\s*:", text):
+        return True
+    ignores = re.findall(r"\btestIgnore\s*:\s*(\[[^\]]*\])", text)
+    if len(ignores) != 1:
+        return False
+    patterns = ast.literal_eval(ignores[0])
+    return all(
+        isinstance(pattern, str) and not relative.full_match(pattern)
+        for pattern in patterns
+    )
+
+
+def playwright_target(
+    capability: str, path: str, title: str, config: str
+) -> CriticalTest:
+    if not re.fullmatch(
+        r"frontend/tests/e2e-real/(?:[\w-]+/)*[\w-]+\.spec\.ts", path
+    ) or not re.fullmatch(r"playwright\.[\w-]+\.config\.ts", config):
+        raise ValueError(f"Invalid Playwright target for {capability}")
+    if not selects_spec(config, path):
+        raise ValueError(f"Cannot verify {path} is selected by {config}")
+    if (
+        not title.isprintable()
+        or not title.startswith("@critical ")
+        or not title.strip().removeprefix("@critical")
+    ):
+        raise ValueError(f"Invalid Playwright title for {capability}")
+    declaration = rf"""(?m)^[ \t]*test\(\s*(["']){re.escape(title)}\1\s*,"""
+    spec_source = re.sub(r"/\*.*?\*/", "", source(path), flags=re.DOTALL)
+    if len(re.findall(declaration, spec_source)) != 1:
+        raise ValueError(f"Missing unique Playwright test in {path}")
+    spec = path.removeprefix("frontend/").replace(".", r"\.") + "$"
+    grep = re.escape(title).replace(r"\ ", " ") + r"(?= @|$)"
+    run = shlex.join(
+        [
+            "pnpm",
+            "exec",
+            "playwright",
+            "test",
+            spec,
+            f"--config={config}",
+            "--grep",
+            grep,
+        ]
+    )
+    return CriticalTest(
+        capability,
+        "playwright",
+        path,
+        title,
+        "requires browser, backend and private ports",
+        "cd frontend && " + run,
+    )
+
+
+def critical_tests() -> list[CriticalTest]:
+    document = json.loads((ROOT / MANIFEST).read_text(encoding="utf-8"))
+    match document:
+        case {
+            "schema_version": 1,
+            "lane": "scripts/test-critical.sh",
+            "capabilities": [*rows],
+        } if rows and type(document["schema_version"]) is int:
+            pass
+        case _:
+            raise ValueError("Invalid manifest header")
+    tests = []
+    seen = set()
+    for row in rows:
+        match row:
+            case {"id": str(capability), "required": True, "tests": [*targets]} if (
+                targets and re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", capability)
+            ):
+                pass
+            case _:
+                raise ValueError("Invalid capability")
+        if capability in seen:
+            raise ValueError(f"Duplicate capability {capability}")
+        seen.add(capability)
+        for target in targets:
+            match target:
+                case {
+                    "runtime": "pytest",
+                    "path": str(path),
+                    "node": str(node),
+                    "suites": list(suites),
+                }:
+                    test = pytest_target(capability, path, node, suites)
+                case {
+                    "runtime": "playwright",
+                    "path": str(path),
+                    "title": str(title),
+                    "config": str(config),
+                }:
+                    test = playwright_target(capability, path, title, config)
+                case _:
+                    raise ValueError(f"Invalid test for {capability}")
+            if test in tests:
+                raise ValueError(f"Duplicate test for {capability}")
+            tests.append(test)
+    return tests
+
+
+def critical_lookup(query: str, *, exact_only: bool) -> CriticalTest | None:
+    try:
+        tests = critical_tests()
+    except (ValueError, SyntaxError, OSError, RuntimeError) as error:
+        raise ValueError(f"{MANIFEST}: {error}") from error
+    terms = query.split()
+    exact = [test for test in tests if test.capability == terms[0]]
+    if exact_only and not exact:
+        return None
+    if exact:
+        selector = query.removeprefix(terms[0]).strip()
+        matches = [test for test in exact if test.selector == selector]
+        if not matches:
+            matches = [test for test in exact if test.matches(terms[1:])]
+    else:
+        matches = [test for test in tests if test.matches(terms)]
+        stem = "-".join(terms).lower()
+        by_filename = [
+            test
+            for test in matches
+            if Path(test.path).name.removesuffix(".spec.ts") == stem
+        ]
+        if by_filename:
+            matches = by_filename
+    if not matches:
+        return None
+    if len(matches) > 1:
+        ids = sorted({test.capability for test in matches})
+        if len(ids) > 1:
+            raise ValueError("Ambiguous query. Try a capability ID: " + ", ".join(ids))
+        hints = sorted({test.runtime for test in matches})
+        if len(hints) != len(matches):
+            hints = sorted({Path(test.path).name for test in matches})
+        if len(hints) != len(matches):
+            hints = sorted(shlex.quote(test.selector) for test in matches)
+        raise ValueError(
+            f"Ambiguous query. After {ids[0]} add one of: " + ", ".join(hints)
+        )
+    return matches[0]
+
+
+def lookup(query: str) -> tuple[str, str]:
+    if not query:
+        raise ValueError("No matching first test for an empty query")
+    mapped = mapped_test(query)
+    if not mapped or re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)+", query):
+        critical = critical_lookup(query, exact_only=bool(mapped))
+        if critical:
+            note = f" ({critical.requirements})" if critical.requirements else ""
+            return f"{critical.capability} — {critical.path}{note}", critical.run
+    if not mapped:
+        raise ValueError(f"No matching first test in APP-MAP.md or {MANIFEST}")
+    action, symbol, owner, name, test = mapped
+    if not defines(owner, symbol):
+        raise ValueError(f"Missing owner {symbol} in {owner}")
+    return f"{action} — {owner} ({symbol})", command(owner, name, test)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "query", nargs="+", help="action words, symbol or repository path"
+        "query",
+        nargs="+",
+        help="action words, symbol, repository path or capability ID",
     )
     args = parser.parse_args()
     try:
-        action, symbol, owner, name, test = lookup(
-            " ".join(args.query).strip().removeprefix("./")
-        )
-        if not defines(owner, symbol):
-            raise ValueError(f"Missing owner {symbol} in {owner}")
-        run = command(owner, name, test)
+        query = " ".join(args.query).strip().removeprefix("./")
+        heading, run = lookup(query)
     except (OSError, ValueError) as error:
         parser.error(str(error))
-    print(f"{action} — {owner} ({symbol})\n{run}")
+    print(f"{heading}\n{run}")
 
 
 if __name__ == "__main__":

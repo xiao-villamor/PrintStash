@@ -1,28 +1,32 @@
 /** A green Playwright process must include a passing result for each required browser test. */
 import { spawnSync } from "node:child_process";
-import { copyFileSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import CriticalReporter, { type BrowserCase, browserTargets } from "../critical-reporter";
 
 const projects: string[] = [];
 afterAll(() => {
   for (const root of projects) rmSync(root, { recursive: true, force: true });
 });
 
-function run(source: string, lane = "release") {
+function run(source: string, lane: string) {
   const root = mkdtempSync(join(tmpdir(), "printstash-critical-"));
   projects.push(root);
   const cwd = join(root, "frontend");
   mkdirSync(join(cwd, "tests"), { recursive: true });
   symlinkSync(resolve("node_modules"), join(cwd, "node_modules"), "junction");
   copyFileSync(resolve("tests/critical-reporter.ts"), join(cwd, "tests/critical-reporter.ts"));
-  mkdirSync(join(cwd, "scripts"));
-  copyFileSync(
-    resolve("scripts/verify-critical-shards.ts"),
-    join(cwd, "scripts/verify-critical-shards.ts"),
-  );
-  const file = join(root, "shard.json");
   const config = "playwright.real.config.ts";
   const required = {
     runtime: "playwright",
@@ -65,65 +69,143 @@ function run(source: string, lane = "release") {
     ${source}
   `,
   );
+  const shard = join(root, "shard.json");
   const result = spawnSync(
     process.execPath,
     [resolve("node_modules/@playwright/test/cli.js"), "test", "--config", config],
     {
       cwd,
       encoding: "utf8",
-      env: { ...process.env, CI: "", PRINTSTASH_CRITICAL: lane, PRINTSTASH_CRITICAL_SHARD: file },
+      env: { ...process.env, CI: "", PRINTSTASH_CRITICAL: lane, PRINTSTASH_CRITICAL_SHARD: shard },
     },
   );
-  return { status: result.status, output: result.stdout + result.stderr, file, cwd };
+  return { status: result.status, output: result.stdout + result.stderr, shard };
 }
 
-describe("critical browser results", () => {
-  it("accepts a required pass alongside extra cases", () => {
-    const result = run('test("@critical restore", () => {}); test("@critical extra", () => {});');
-    expect(result.status).toBe(0);
-    expect(result.output).toContain("3 passed");
-  });
+describe("Playwright exit status", () => {
+  describe.each([
+    {
+      name: "release with extra cases",
+      lane: "release",
+      source: 'test("@critical restore", () => {}); test("@critical extra", () => {});',
+      status: 0,
+      diagnostic: "3 passed",
+    },
+    {
+      name: "PR with the mandatory smoke test",
+      lane: "pr-smoke",
+      source: 'test("@critical restore", () => {});',
+      status: 0,
+      diagnostic: "2 passed",
+    },
+    {
+      name: "PR with a near match only",
+      lane: "pr-smoke",
+      source: 'test("@critical restored", () => {});',
+      status: 1,
+      diagnostic: "restore: frontend/tests/flow.spec.ts · @critical restore",
+    },
+    {
+      name: "shard with one of two requirements",
+      lane: "shard",
+      source: 'test("@critical restore", () => {});',
+      status: 0,
+      diagnostic: "2 passed",
+    },
+  ])("$name", ({ lane, source, status, diagnostic }) => {
+    let result: ReturnType<typeof run>;
+    beforeAll(() => {
+      result = run(source, lane);
+    });
 
-  it("limits the PR check to mandatory smoke tests", () => {
-    const result = run('test("@critical restore", () => {});', "pr-smoke");
-    expect(result.status).toBe(0);
-    expect(result.output).toContain("2 passed");
+    it("propagates the required result", () => {
+      expect(result.status).toBe(status);
+    });
+
+    it("reports the observed tests", () => {
+      expect(result.output).toContain(diagnostic);
+      const evidence = existsSync(result.shard)
+        ? JSON.parse(readFileSync(result.shard, "utf8"))
+        : undefined;
+      expect(evidence).toEqual(
+        lane === "shard" ? ["restore: frontend/tests/flow.spec.ts · @critical restore"] : undefined,
+      );
+    });
+  });
+});
+
+const configFile = resolve("playwright.real.config.ts");
+const targets = browserTargets("playwright.real.config.ts");
+const smoke = browserTargets("playwright.real.config.ts", true);
+type Target = (typeof targets)[number];
+
+function observed(target: Target): BrowserCase {
+  return {
+    title: target.title,
+    location: { file: resolve("..", target.path) },
+    expectedStatus: "passed",
+    results: [{ status: "passed" }],
+  };
+}
+
+function report(tests: BrowserCase[], lane: string, file?: string) {
+  vi.stubEnv("PRINTSTASH_CRITICAL", lane);
+  vi.stubEnv("PRINTSTASH_CRITICAL_SHARD", file);
+  const reporter = new CriticalReporter();
+  reporter.onBegin({ configFile }, { allTests: () => tests });
+  return reporter.onEnd();
+}
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.restoreAllMocks();
+});
+
+describe("critical browser results", () => {
+  it("limits the PR check to mandatory smoke tests", async () => {
+    expect(smoke.length).toBeGreaterThan(0);
+    expect(smoke.length).toBeLessThan(targets.length);
+    await expect(report(smoke.map(observed), "pr-smoke")).resolves.toBeUndefined();
   });
 
   it.each([
-    { label: "renamed", source: 'test("@critical restored", () => {});' },
-    { label: "skipped", source: 'test.skip("@critical restore", () => {});' },
-  ])("rejects a $label requirement", ({ source }) => {
-    const result = run(source, "pr-smoke");
-    expect(result.output).toContain("restore: frontend/tests/flow.spec.ts");
-    expect(result.status).toBe(1);
+    { label: "renamed", change: { title: "renamed" } },
+    { label: "skipped", change: { expectedStatus: "skipped", results: [{ status: "skipped" }] } },
+    { label: "missing result", change: { results: [] } },
+    { label: "failed attempt", change: { results: [{ status: "failed" }, { status: "passed" }] } },
+  ] as const)("rejects a $label requirement", async ({ change }) => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const tests = smoke.map(observed);
+    tests[0] = { ...tests[0], ...change };
+    await expect(report(tests, "pr-smoke")).resolves.toEqual({ status: "failed" });
+    expect(error).toHaveBeenCalledWith(`Missing critical pass for ${smoke[0].label}`);
   });
 });
 
 describe("critical shard verification", () => {
-  let extra: ReturnType<typeof run>;
-  beforeAll(() => {
-    extra = run('test("@critical extra", () => {});', "shard");
+  function verify(...groups: string[]) {
+    return spawnSync(process.execPath, ["scripts/verify-critical-shards.ts", ...groups], {
+      encoding: "utf8",
+    });
+  }
+
+  async function shard(group: Target[]) {
+    const root = mkdtempSync(join(tmpdir(), "printstash-shard-"));
+    projects.push(root);
+    const file = join(root, "shard.json");
+    await expect(report(group.map(observed), "shard", file)).resolves.toBeUndefined();
+    return file;
+  }
+
+  it("combines passing test identities across shards", async () => {
+    const combined = verify(await shard(targets.slice(0, 1)), await shard(targets.slice(1)));
+    expect(combined.status).toBe(0);
+    expect(combined.stderr).toBe("");
   });
 
-  it("combines passing test identities across shards", () => {
-    const first = run('test("@critical restore", () => {});', "shard");
-    const combined = spawnSync(
-      process.execPath,
-      ["scripts/verify-critical-shards.ts", first.file, extra.file],
-      { cwd: first.cwd },
-    );
-    expect([first.status, extra.status, combined.status]).toEqual([0, 0, 0]);
-  });
-
-  it("reports the case no shard ran", () => {
-    const combined = spawnSync(
-      process.execPath,
-      ["scripts/verify-critical-shards.ts", extra.file],
-      { cwd: extra.cwd, encoding: "utf8" },
-    );
-    expect(extra.status).toBe(0);
+  it("reports the case no shard ran", async () => {
+    const combined = verify(await shard(targets.slice(1)));
     expect(combined.status).toBe(1);
-    expect(combined.stderr).toContain("restore: frontend/tests/flow.spec.ts · @critical restore");
+    expect(combined.stderr).toContain(`Missing critical pass for ${targets[0].label}`);
   });
 });

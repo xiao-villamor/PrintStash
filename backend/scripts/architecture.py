@@ -16,8 +16,8 @@ that may only shrink:
     uv run python scripts/architecture.py --base "$(git merge-base origin/main HEAD)"
     uv run python scripts/architecture.py --list-private
 
-The base commit is the record, so removing a use needs no bookkeeping. Private
-members reached through a value rather than an import are not seen.
+The base commit also records every mutual owner pair. New pairs fail even when
+neither owner has a named contract. Attribute access through values is not seen.
 """
 
 from __future__ import annotations
@@ -30,6 +30,7 @@ import sys
 from collections import Counter, defaultdict
 from collections.abc import Mapping, Set
 from dataclasses import dataclass
+from io import BytesIO
 from pathlib import Path
 
 # Owners that must never depend back on an owner within the listed scopes once
@@ -41,6 +42,7 @@ ONE_WAY_OWNERS: Mapping[str, tuple[str, ...]] = {
     "app.modules.identity": ("app.modules",),
     "app.modules.media": ("app.modules.derivatives",),
     "app.modules.notifications": ("app.modules.administration",),
+    "app.modules.printing": ("app.modules.library",),
     "app.modules.storage": ("app.modules.library", "app.modules.backups"),
     "app.core": ("app.modules.library", "app.modules.storage"),
 }
@@ -232,6 +234,18 @@ def _within(name: str, scope: str) -> bool:
     return name == scope or name.startswith(f"{scope}.")
 
 
+def _owner_edges(
+    dependencies: set[Dependency],
+) -> dict[tuple[str, str], list[Dependency]]:
+    edges: dict[tuple[str, str], list[Dependency]] = defaultdict(list)
+    for dependency in dependencies:
+        target = _owner_reference(dependency)
+        source = owner(dependency.source)
+        if target.startswith("app.") and target != source:
+            edges[source, target].append(dependency)
+    return edges
+
+
 def mutual_dependencies(
     dependencies: set[Dependency],
     files: Mapping[str, str],
@@ -242,12 +256,7 @@ def mutual_dependencies(
     The reverse edge shown is the strongest existing evidence: runtime before
     deferred before type-only.
     """
-    edges: dict[tuple[str, str], list[Dependency]] = defaultdict(list)
-    for dependency in dependencies:
-        target = _owner_reference(dependency)
-        source = owner(dependency.source)
-        if target.startswith("app.") and target != source:
-            edges[source, target].append(dependency)
+    edges = _owner_edges(dependencies)
 
     def describe(dependency: Dependency) -> str:
         reference = ".".join(filter(None, [dependency.target, dependency.symbol]))
@@ -333,31 +342,60 @@ def _git(root: Path, *arguments: str) -> str:
     ).stdout
 
 
-def private_uses_at(
-    root: Path, commit: str, only: set[str] | None = None
-) -> set[Dependency]:
-    """Read one commit; `only` limits which sources are parsed."""
-    listing = _git(root, "ls-tree", "-r", "-z", "--name-only", commit, "--", "app")
-    files = {name for name in listing.split("\0") if name.endswith(".py")}
-    modules = {module_name(root / file, root) for file in files}
+@dataclass(frozen=True)
+class Boundaries:
+    private: set[Dependency]
+    pairs: dict[tuple[str, str], str]
+
+
+def boundaries_at(root: Path, commit: str) -> Boundaries:
+    """Read committed Python blobs in one batch, without checking out either tree."""
+    listing = _git(root, "ls-tree", "-r", "-z", commit, "--", "app")
+    blobs = {}
+    for entry in listing.split("\0"):
+        if entry.endswith(".py"):
+            metadata, path = entry.split("\t", 1)
+            blobs[path] = metadata.split()[2]
+    batch = subprocess.run(
+        ["git", "cat-file", "--batch"],
+        cwd=root,
+        input="".join(f"{oid}\n" for oid in blobs.values()).encode(),
+        capture_output=True,
+        check=True,
+    )
+    stream = BytesIO(batch.stdout)
+    files = {}
     dependencies: set[Dependency] = set()
-    for file in sorted(files if only is None else files & only):
-        name = module_name(root / file, root)
-        source = _git(root, "show", f"{commit}:./{file}")
+    for path, oid in blobs.items():
+        header = stream.readline().split()
+        if header[:2] != [oid.encode(), b"blob"]:
+            raise ValueError(f"Cannot read {commit}:app source {path}")
+        source = stream.read(int(header[2])).decode()
+        if stream.read(1) != b"\n":
+            raise ValueError(f"Incomplete source for {path}")
+        name = module_name(root / path, root)
+        files[name] = path
         dependencies |= imports(
-            source, name, package=file.endswith("__init__.py"), filename=file
+            source, name, package=path.endswith("__init__.py"), filename=path
         )
-    return outside_private_uses(dependencies, modules)
+
+    edges = _owner_edges(dependencies)
+    pairs = {
+        (a, b): f"{files[min(edges[a, b]).source]} and {files[min(edges[b, a]).source]}"
+        for a, b in edges
+        if a < b and (b, a) in edges
+    }
+    return Boundaries(outside_private_uses(dependencies, files.keys()), pairs)
 
 
-def check_private_uses(root: Path, base: str, head: str) -> list[str]:
-    listing = _git(
-        root, "diff", "--relative", "--no-renames", "--name-only", "-z", base, head
-    )
-    changed = set(listing.split("\0"))
-    return new_private_uses(
-        private_uses_at(root, base, changed), private_uses_at(root, head, changed)
-    )
+def check_boundaries(root: Path, base: str, head: str) -> tuple[list[str], list[str]]:
+    before = boundaries_at(root, base)
+    after = boundaries_at(root, head)
+    added = sorted(after.pairs.keys() - before.pairs.keys())
+    return new_private_uses(before.private, after.private), [
+        f"{a} <-> {b}: {after.pairs[a, b]}. Keep the dependency one-way."
+        for a, b in added
+    ]
 
 
 def implicit_api_exports(
@@ -455,7 +493,7 @@ def inspect(root: Path) -> dict[str, list[str]]:
 def main() -> None:
     parser = argparse.ArgumentParser(description="Check application boundaries.")
     action = parser.add_mutually_exclusive_group()
-    action.add_argument("--base", help="reject private uses added since this commit")
+    action.add_argument("--base", help="reject new private uses and mutual owner pairs")
     action.add_argument(
         "--list-private", action="store_true", help="list today's private uses"
     )
@@ -465,18 +503,20 @@ def main() -> None:
     try:
         if arguments.list_private:
             uses = sorted(
-                item.private_key for item in private_uses_at(root, arguments.head)
+                item.private_key for item in boundaries_at(root, arguments.head).private
             )
             print(*uses, f"{len(uses)} private uses from outside their owner", sep="\n")
             return
         if arguments.base:
-            added = check_private_uses(root, arguments.base, arguments.head)
+            added, pairs = check_boundaries(root, arguments.base, arguments.head)
             for use in added:
                 print(
                     f"{use}: private to its module, or to the package that holds a "
                     "private module. Give it a public name there, or move this use in."
                 )
-            sys.exit(bool(added))
+            for pair in pairs:
+                print(pair)
+            sys.exit(bool(added or pairs))
     except subprocess.CalledProcessError as error:
         parser.error(
             f"{error.stderr.strip()}\nFetch the commit to compare with: "

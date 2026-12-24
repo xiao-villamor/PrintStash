@@ -20,6 +20,7 @@ from app.db.models import (
     CollectionPermission,
     CollectionRole,
     Model,
+    MultipartModel,
     User,
 )
 from app.db.scopes import live, trashed
@@ -146,6 +147,24 @@ def require_collection_role(
     if role is not None and role_allows(role, minimum):
         return role
     raise OperationError("collection_permission_denied", kind=ErrorKind.FORBIDDEN)
+
+
+def require_multipart_model(
+    session: Session,
+    user: User,
+    aggregate_id: int,
+    minimum: CollectionRole,
+    *,
+    include_trashed: bool = False,
+) -> MultipartModel:
+    statement = select(MultipartModel).where(MultipartModel.id == aggregate_id)
+    if not include_trashed:
+        statement = statement.where(live(MultipartModel))
+    aggregate = session.exec(statement).first()
+    if aggregate is None:
+        raise OperationError("multipart_model_not_found", kind=ErrorKind.NOT_FOUND)
+    require_collection_role(session, user, aggregate.collection_id, minimum)
+    return aggregate
 
 
 def accessible_collection_ids_stmt(

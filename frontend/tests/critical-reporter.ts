@@ -1,7 +1,7 @@
 import { writeFileSync } from "node:fs";
 import { basename, dirname, resolve } from "node:path";
 import type { ReporterDescription } from "@playwright/test";
-import type { FullConfig, Reporter, Suite, TestCase } from "@playwright/test/reporter";
+import type { FullConfig, Reporter, TestCase, TestResult } from "@playwright/test/reporter";
 import manifest from "../../critical-capabilities.json" with { type: "json" };
 
 export function browserReporters(): ReporterDescription[] {
@@ -30,7 +30,12 @@ export function browserTargets(config: string, smoke = false) {
   );
 }
 
-function passed(test: TestCase) {
+export type BrowserCase = Pick<TestCase, "title" | "expectedStatus"> & {
+  location: Pick<TestCase["location"], "file">;
+  results: readonly Pick<TestResult, "status">[];
+};
+
+function passed(test: BrowserCase) {
   return (
     test.expectedStatus === "passed" &&
     test.results.length > 0 &&
@@ -39,9 +44,9 @@ function passed(test: TestCase) {
 }
 
 export default class CriticalReporter implements Reporter {
-  private required = new Map<string, TestCase[]>();
+  private required = new Map<string, BrowserCase[]>();
 
-  onBegin(config: FullConfig, suite: Suite) {
+  onBegin(config: Pick<FullConfig, "configFile">, suite: { allTests(): BrowserCase[] }) {
     const file = config.configFile;
     if (!file) return;
     const tests = suite.allTests();

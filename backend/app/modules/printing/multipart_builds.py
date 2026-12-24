@@ -36,7 +36,6 @@ from app.db.models import (
 )
 from app.db.scopes import live
 from app.modules.identity import printer_rbac, rbac
-from app.modules.library import multipart_models
 from app.modules.printing import fleet, print_spools
 from app.schemas.fleet import BatchCreate
 from app.schemas.multipart_builds import (
@@ -213,7 +212,7 @@ def read(session: Session, user: User, build: MultipartBuild) -> BuildRead:
 
 
 def create(session: Session, user: User, payload: BuildCreate) -> MultipartBuild:
-    composition = multipart_models.require(
+    composition = rbac.require_multipart_model(
         session, user, payload.multipart_model_id, CollectionRole.EDIT
     )
     parts = session.exec(

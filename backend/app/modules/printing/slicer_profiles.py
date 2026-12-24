@@ -20,7 +20,7 @@ from app.db.models import (
     User,
 )
 from app.db.scopes import live
-from app.modules.library.model_views.access import accessible_live_model_ids_stmt
+from app.modules.identity.rbac import accessible_live_model_ids_stmt
 from app.schemas.slicer_profiles import (
     CapturedSettingsRead,
     SlicerProfilePage,

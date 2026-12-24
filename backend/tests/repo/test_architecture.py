@@ -13,7 +13,7 @@ import pytest
 
 from scripts.architecture import (
     ONE_WAY_OWNERS,
-    check_private_uses,
+    check_boundaries,
     cyclic_edges,
     graph_for,
     implicit_api_exports,
@@ -367,9 +367,10 @@ class TestMutualOwnerDependencies:
         ("provider", "consumer", "module", "reference"),
         [
             ("media", "derivatives", "parser", "sliced_reads"),
+            ("printing", "library", "costing", "multipart_models"),
             ("notifications", "administration", "notifications", "runtime_config"),
         ],
-        ids=["media", "notifications"],
+        ids=["media", "printing", "notifications"],
     )
     def test_rejects_reverse_module_imports(
         self, tmp_path, wrapper, kind, provider, consumer, module, reference
@@ -451,7 +452,7 @@ class TestMutualOwnerDependencies:
             f"reverse {dependent[0]} imports {evidence} [runtime]"
         )
 
-    def test_leaves_undeclared_owner_pairs_to_review(self, tmp_path):
+    def test_checks_only_declared_pairs_without_a_base(self, tmp_path):
         write_modules(
             tmp_path,
             ("app/modules/storage/inventory.py", "from app.modules.sources import x\n"),
@@ -621,7 +622,7 @@ class TestOutsidePrivateUses:
         assert {use.private_key for use in uses} == {"app.work.b -> app.work.a._state"}
 
 
-class TestCheckPrivateUses:
+class TestCommittedBoundaries:
     OWNER = ("app/core/config.py", "_overlay = _frozen = {}\n")
     USE = "from app.core.config import _overlay\n"
 
@@ -644,12 +645,39 @@ class TestCheckPrivateUses:
             git("add", "-A")
             return git("write-tree")
 
-        def run(before, after):
+        def run(before, after, *, mutual=False):
             base = snapshot(*before)
-            return check_private_uses(root, base, snapshot(*after))
+            private, pairs = check_boundaries(root, base, snapshot(*after))
+            return pairs if mutual else private
 
         git("init", "-q")
         return run
+
+    @pytest.mark.parametrize(
+        "reverse",
+        [
+            "from app.modules import alpha as client",
+            "def run():\n    from ..alpha import client",
+            "from typing import TYPE_CHECKING\nif TYPE_CHECKING:\n    import app.modules.alpha",
+        ],
+        ids=["alias", "deferred", "type"],
+    )
+    def test_rejects_a_new_pair_across_unrelated_files(self, compare, reverse):
+        before = [("app/modules/alpha/reader.py", "import app.modules.beta.storage")]
+        after = [*before, ("app/modules/beta/tasks.py", reverse)]
+        [error] = compare(before, after, mutual=True)
+        assert "app.modules.alpha <-> app.modules.beta" in error
+        assert "app/modules/alpha/reader.py" in error
+        assert "app/modules/beta/tasks.py" in error
+
+    def test_allows_existing_and_removed_pairs(self, compare):
+        before = [
+            ("app/modules/alpha/reader.py", "import app.modules.beta.storage"),
+            ("app/modules/beta/tasks.py", "import app.modules.alpha.client"),
+        ]
+        after = [*before, ("app/modules/alpha/extra.py", "import app.modules.beta")]
+        assert compare(before, after, mutual=True) == []
+        assert compare(before, before[:1], mutual=True) == []
 
     def test_reports_each_added_use(self, compare):
         before = [("app/modules/media/one.py", self.USE)]

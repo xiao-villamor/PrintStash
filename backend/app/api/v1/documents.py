@@ -59,7 +59,6 @@ from app.modules.library import (
     document_access,
     document_creation,
     document_uploads,
-    multipart_models,
 )
 from app.modules.library.edit_preconditions import EditKind, etag
 from app.modules.library.edit_preconditions import claim as claim_edit
@@ -230,7 +229,7 @@ def _guide_collection(
     if multipart_model_id is None:
         _require_collection_edit(session, user, collection_id)
         return collection_id, None
-    aggregate = multipart_models.require(
+    aggregate = rbac.require_multipart_model(
         session, user, multipart_model_id, CollectionRole.EDIT
     )
     if collection_id is not None and collection_id != aggregate.collection_id:

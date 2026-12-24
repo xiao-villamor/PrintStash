@@ -3,7 +3,7 @@
 import pytest
 from sqlmodel import select
 
-from app.db.models import FileType, PrintJob, PrintJobState
+from app.db.models import FileType, MultipartBuild, PrintJob, PrintJobState
 
 
 @pytest.fixture
@@ -329,6 +329,17 @@ class TestMultipartBuilds:
             f"/api/v1/multipart-builds/{build[0]['id']}", headers=user_headers()
         )
         assert response.status_code == 403
+
+    def test_create_requires_collection_access(
+        self, client, user_headers, composition, db_session
+    ):
+        response = client.post(
+            "/api/v1/multipart-builds",
+            headers=user_headers(),
+            json={"multipart_model_id": composition[0]["id"], "name": "Unauthorized"},
+        )
+        assert response.status_code == 403
+        assert db_session.exec(select(MultipartBuild)).all() == []
 
     def test_read_scope_cannot_create_a_build(self, client, user_headers, composition):
         response = client.post(

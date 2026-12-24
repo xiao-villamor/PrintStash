@@ -98,6 +98,15 @@ uv run --locked python scripts/check_pyright.py
 uv run --locked python scripts/check_ty.py --required
 ```
 
+### Backend dependencies
+
+Run `uv run python scripts/architecture.py` from `backend/` to check the
+working tree. After committing, run
+`uv run python scripts/architecture.py --base $(git merge-base origin/main HEAD)`.
+The PR check rejects new private imports and new pairs of application owners
+that import each other, including deferred and type-only imports. The base
+commit records existing pairs. Removing one protects that direction in later PRs.
+
 ### Required ty check
 
 CI runs Pyright and ty. The ty check covers the modules listed in

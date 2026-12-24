@@ -39,6 +39,7 @@ from app.modules.library import collection_tree
 from app.modules.library.volume_metadata import read_volume
 from app.modules.media.fingerprints import ALGORITHM_VERSION
 from app.modules.media.sliced_archive import SlicedGeometry
+from app.modules.media.thumbnail_urls import thumb_url
 from app.modules.printing.costing import (
     cost_profiles,
     match_cost_profile,
@@ -54,7 +55,6 @@ from app.schemas.models import (
 from app.schemas.orca import OrcaNativeContext
 
 from .extensions import similarity_summaries
-from .thumbnails import thumb_url
 from .viewer_meshes import viewer_mesh_urls
 
 # ---------------------------------------------------------------------------
@@ -182,18 +182,14 @@ def _model_tag_names(session: Session, model_ids: list[int]) -> dict[int, list[s
         # SQLite can retain a one-row ANALYZE estimate after the catalog grows,
         # preferring a full link scan even for one Model. The composite primary
         # key is the covering index for this lookup; pin that access path.
-        tag_links = (
-            session.execute(
-                text(
-                    "SELECT model_id, tag_id FROM model_tags "
-                    "INDEXED BY sqlite_autoindex_model_tags_1 "
-                    "WHERE model_id IN :model_ids"
-                ).bindparams(bindparam("model_ids", expanding=True)),
-                {"model_ids": model_ids},
-            )
-            .tuples()
-            .all()
-        )
+        tag_links = session.execute(
+            text(
+                "SELECT model_id, tag_id FROM model_tags "
+                "INDEXED BY sqlite_autoindex_model_tags_1 "
+                "WHERE model_id IN :model_ids"
+            ).bindparams(bindparam("model_ids", expanding=True)),
+            {"model_ids": model_ids},
+        ).all()
     else:
         tag_links = session.exec(
             select(ModelTagLink.model_id, ModelTagLink.tag_id).where(

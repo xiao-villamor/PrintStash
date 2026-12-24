@@ -153,44 +153,126 @@ def _imported_roots(tree: ast.AST) -> set[str]:
 ASYNCIO_SCHEDULERS = {"create_task", "ensure_future"}
 
 
+def _continues_here(node: ast.AST) -> bool:
+    if isinstance(node, ast.Continue):
+        return True
+    if isinstance(node, (ast.For, ast.AsyncFor, ast.While)):
+        return any(_continues_here(stmt) for stmt in node.orelse)
+    return any(_continues_here(child) for child in ast.iter_child_nodes(node))
+
+
+def _worker_loop(node: ast.While) -> bool:
+    match node.test:
+        case (
+            ast.Constant(value=True)
+            | ast.UnaryOp(
+                op=ast.Not(),
+                operand=ast.Call(
+                    func=ast.Attribute(attr="is_set"), args=[], keywords=[]
+                ),
+            )
+        ):
+            for statement in node.body:
+                if isinstance(statement, (ast.Break, ast.Return, ast.Raise)):
+                    return False
+                if _continues_here(statement):
+                    return True
+            return True
+        case _:
+            return False
+
+
 class _SchedulerReferences(ast.NodeVisitor):
     def __init__(self) -> None:
-        self.names: set[str] = set()
+        self.names: dict[str, str] = {}
+        self.class_outer: dict[str, str] | None = None
+        self.in_worker_loop = False
         self.found = False
 
     def visit_ImportFrom(self, node: ast.ImportFrom) -> None:
         for alias in node.names:
             name = alias.asname or alias.name
-            if (
-                node.level == 0
-                and node.module in {"asyncio", "asyncio.tasks"}
-                and alias.name in ASYNCIO_SCHEDULERS
+            self.names.pop(name, None)
+            if node.level == 0 and (
+                (
+                    node.module in {"asyncio", "asyncio.tasks"}
+                    and alias.name in ASYNCIO_SCHEDULERS
+                )
+                or (
+                    node.module in {"asyncio", "asyncio.threads"}
+                    and alias.name == "to_thread"
+                )
             ):
-                self.names.add(name)
-            else:
-                self.names.discard(name)
+                self.names[name] = alias.name
 
     def visit_Import(self, node: ast.Import) -> None:
         for alias in node.names:
-            self.names.discard(alias.asname or alias.name.split(".", 1)[0])
+            name = alias.asname or alias.name.split(".", 1)[0]
+            self.names.pop(name, None)
+            if alias.name in {"asyncio", "asyncio.threads"}:
+                self.names[name] = "asyncio"
+
+    def visit_ClassDef(self, node: ast.ClassDef) -> None:
+        outer, enclosing = self.names, self.class_outer
+        self.class_outer = outer if enclosing is None else enclosing
+        self.names = self.class_outer.copy()
+        self.generic_visit(node)
+        self.names, self.class_outer = outer, enclosing
+        self.names.pop(node.name, None)
 
     def _visit_scope(
-        self, node: ast.FunctionDef | ast.AsyncFunctionDef | ast.Lambda | ast.ClassDef
+        self, node: ast.FunctionDef | ast.AsyncFunctionDef | ast.Lambda
     ) -> None:
-        if not isinstance(node, ast.Lambda):
-            self.names.discard(node.name)
-        outer = self.names.copy()
-        self.generic_visit(node)
-        self.names = outer
-
-    visit_FunctionDef = visit_AsyncFunctionDef = visit_Lambda = visit_ClassDef = (
-        _visit_scope
-    )
-
-    def visit_arguments(self, node: ast.arguments) -> None:
-        for value in (*node.defaults, *node.kw_defaults):
+        outer, enclosing, loop = self.names, self.class_outer, self.in_worker_loop
+        for value in (*node.args.defaults, *node.args.kw_defaults):
             if value is not None:
                 self.visit(value)
+        if not isinstance(node, ast.Lambda):
+            outer.pop(node.name, None)
+        self.names = (outer if enclosing is None else enclosing).copy()
+        self.class_outer = None
+        self.in_worker_loop = False
+        self.generic_visit(node)
+        self.names, self.class_outer, self.in_worker_loop = outer, enclosing, loop
+
+    visit_FunctionDef = visit_AsyncFunctionDef = visit_Lambda = _visit_scope
+
+    def visit_While(self, node: ast.While) -> None:
+        self.visit(node.test)
+        outer = self.in_worker_loop
+        self.in_worker_loop = outer or _worker_loop(node)
+        for statement in node.body:
+            self.visit(statement)
+        self.in_worker_loop = outer
+        for statement in node.orelse:
+            self.visit(statement)
+
+    def _is_to_thread(self, expr: ast.expr) -> bool:
+        if isinstance(expr, ast.Name):
+            return self.names.get(expr.id) == "to_thread"
+        return (
+            isinstance(expr, ast.Attribute)
+            and expr.attr == "to_thread"
+            and isinstance(expr.value, ast.Name)
+            and self.names.get(expr.value.id) == "asyncio"
+        )
+
+    def visit_Assign(self, node: ast.Assign) -> None:
+        offload = self._is_to_thread(node.value)
+        self.visit(node.value)
+        for target in node.targets:
+            self.visit(target)
+            if offload and isinstance(target, ast.Name):
+                self.names[target.id] = "to_thread"
+
+    def visit_Await(self, node: ast.Await) -> None:
+        if self.in_worker_loop and isinstance(node.value, ast.Call):
+            for call in (node.value, *node.value.args):
+                if isinstance(call, ast.Call) and self._is_to_thread(call.func):
+                    self.found = True
+        self.generic_visit(node)
+
+    def visit_arguments(self, node: ast.arguments) -> None:
         for arg in (
             *node.posonlyargs,
             *node.args,
@@ -202,16 +284,17 @@ class _SchedulerReferences(ast.NodeVisitor):
                 self.visit(arg)
 
     def visit_arg(self, node: ast.arg) -> None:
-        self.names.discard(node.arg)
+        self.names.pop(node.arg, None)
         self.generic_visit(node)
 
     def visit_Name(self, node: ast.Name) -> None:
         if node.id == "BackgroundTasks" or (
-            isinstance(node.ctx, ast.Load) and node.id in self.names
+            isinstance(node.ctx, ast.Load)
+            and self.names.get(node.id) in ASYNCIO_SCHEDULERS
         ):
             self.found = True
         if isinstance(node.ctx, ast.Store):
-            self.names.discard(node.id)
+            self.names.pop(node.id, None)
 
     def visit_Attribute(self, node: ast.Attribute) -> None:
         if node.attr in ASYNCIO_SCHEDULERS or node.attr == "add_task":
@@ -410,6 +493,139 @@ class TestBackgroundWorkBoundaries:
                 "async def route(): await asyncio.to_thread(work)",
                 False,
                 id="awaited-thread",
+            ),
+            pytest.param(
+                "import asyncio\n"
+                "async def worker():\n"
+                "    while True:\n"
+                "        await asyncio.to_thread(process_next_job)",
+                True,
+                id="unbounded-thread-worker",
+            ),
+            pytest.param(
+                "import asyncio\n"
+                "async def worker():\n"
+                "    while True:\n"
+                "        await asyncio.to_thread(work)\n"
+                "        if more(): continue\n"
+                "        break",
+                True,
+                id="worker-can-continue",
+            ),
+            pytest.param(
+                "import asyncio\n"
+                "async def worker():\n"
+                "    while True: await asyncio.gather(asyncio.to_thread(work))",
+                True,
+                id="worker-gather",
+            ),
+            pytest.param(
+                "import asyncio\n"
+                "async def worker(stop):\n"
+                "    while not stop.is_set(): await asyncio.to_thread(work)",
+                True,
+                id="worker-stop-event",
+            ),
+            pytest.param(
+                "import asyncio\n"
+                "async def once(items):\n"
+                "    while True:\n"
+                "        for item in items:\n"
+                "            if item: continue\n"
+                "        return await asyncio.to_thread(work)",
+                False,
+                id="nested-continue-is-local",
+            ),
+            pytest.param(
+                "from asyncio import create_task as spawn\n"
+                "class Worker:\n"
+                "    spawn = True\n"
+                "    async def run(self): return spawn(work())",
+                True,
+                id="method-skips-class-binding",
+            ),
+            pytest.param(
+                "import asyncio as aio\n"
+                "async def worker():\n"
+                "    while True: await aio.to_thread(work)",
+                True,
+                id="thread-module-alias",
+            ),
+            pytest.param(
+                "from asyncio import to_thread as offload\n"
+                "async def worker():\n"
+                "    while True: await offload(work)",
+                True,
+                id="thread-import-alias",
+            ),
+            pytest.param(
+                "from asyncio import to_thread\n"
+                "async def worker():\n"
+                "    while True: await to_thread(work)",
+                True,
+                id="thread-direct-import",
+            ),
+            pytest.param(
+                "import asyncio\n"
+                "async def route(items):\n"
+                "    for item in items: await asyncio.to_thread(read, item)\n"
+                "    while items: await asyncio.to_thread(read, items.pop())",
+                False,
+                id="bounded-thread-calls",
+            ),
+            pytest.param(
+                "import asyncio\n"
+                "async def worker(asyncio):\n"
+                "    while True: await asyncio.to_thread(work)",
+                False,
+                id="shadowed-module",
+            ),
+            pytest.param(
+                "from asyncio import to_thread as offload\n"
+                "async def worker(offload):\n"
+                "    while True: await offload(work)",
+                False,
+                id="shadowed-thread-alias",
+            ),
+            pytest.param(
+                "import tracker as asyncio\n"
+                "async def worker():\n"
+                "    while True: await asyncio.to_thread(work)",
+                False,
+                id="unrelated-thread-method",
+            ),
+            pytest.param(
+                "import asyncio\n"
+                "async def route():\n"
+                "    while True:\n"
+                "        async def once(): await asyncio.to_thread(work)\n"
+                "        return once",
+                False,
+                id="nested-function-is-not-loop-body",
+            ),
+            pytest.param(
+                "class Worker:\n"
+                "    from asyncio import create_task as spawn\n"
+                "    async def run(self): return spawn(work())",
+                False,
+                id="class-import-is-not-method-binding",
+            ),
+            pytest.param(
+                "import asyncio\n"
+                "offload = asyncio.to_thread\n"
+                "async def worker():\n"
+                "    while True: await offload(work)",
+                True,
+                id="assigned-thread-alias",
+            ),
+            pytest.param(
+                "import asyncio\n"
+                "async def once():\n"
+                "    while True:\n"
+                "        await asyncio.to_thread(work)\n"
+                "        break",
+                False,
+                id="unconditional-loop-exit",
             ),
             pytest.param("nudge('derivatives.mesh')", False, id="nudge"),
         ],

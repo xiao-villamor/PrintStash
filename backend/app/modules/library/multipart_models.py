@@ -15,7 +15,6 @@ from sqlmodel import Session, col, select
 from sqlmodel.sql.expression import SelectOfScalar
 
 import app.modules.library.model_views.projections as models_projections
-from app.core.errors import ErrorKind, OperationError
 from app.db.models import (
     SENTINEL_MODEL_HASH,
     Collection,
@@ -356,24 +355,6 @@ def read(session: Session, user: User, aggregate: MultipartModel) -> MultipartMo
         parts=parts,
         guides=guides,
     )
-
-
-def require(
-    session: Session,
-    user: User,
-    aggregate_id: int,
-    minimum: CollectionRole,
-    *,
-    include_trashed: bool = False,
-) -> MultipartModel:
-    statement = select(MultipartModel).where(MultipartModel.id == aggregate_id)
-    if not include_trashed:
-        statement = statement.where(live(MultipartModel))
-    aggregate = session.exec(statement).first()
-    if aggregate is None:
-        raise OperationError("multipart_model_not_found", kind=ErrorKind.NOT_FOUND)
-    rbac.require_collection_role(session, user, aggregate.collection_id, minimum)
-    return aggregate
 
 
 def list_visible(

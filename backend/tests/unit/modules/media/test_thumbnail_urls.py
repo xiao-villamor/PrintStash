@@ -1,6 +1,6 @@
 """Shared thumbnail references remain stable for legacy and versioned assets."""
 
-from app.modules.library.model_views.thumbnails import thumb_url
+from app.modules.media.thumbnail_urls import thumb_url
 from tests.factories import detached_model
 
 
