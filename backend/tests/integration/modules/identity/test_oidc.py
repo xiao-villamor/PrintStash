@@ -507,6 +507,12 @@ class TestCheckProvider:
         assert self._check(client, bearer(member)).status_code == 403
         assert requested == []
 
+    def test_requires_a_session(self, client: TestClient, monkeypatch) -> None:
+        requested = self._publish(monkeypatch)
+
+        assert self._check(client, {}).status_code == 401
+        assert requested == []
+
 
 class TestBeginLogin:
     def test_begin_login_builds_a_pkce_authorization_url(self, monkeypatch) -> None:

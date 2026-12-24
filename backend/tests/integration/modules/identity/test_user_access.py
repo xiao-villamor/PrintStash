@@ -50,6 +50,14 @@ def _grants(session: Session, user: User) -> dict[int, tuple[CollectionRole, boo
 
 class TestAuthorization:
     @pytest.mark.parametrize(("method", "path"), ENDPOINTS)
+    def test_requires_a_session(
+        self, client: TestClient, method: str, path: str
+    ) -> None:
+        response = client.request(method, path.format(user=1))
+
+        assert response.status_code == 401
+
+    @pytest.mark.parametrize(("method", "path"), ENDPOINTS)
     def test_refuses_a_member(
         self,
         client: TestClient,
