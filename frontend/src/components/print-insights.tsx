@@ -1,3 +1,4 @@
+import { ChartBar } from "@/components/statistics/chart-bar";
 import { useEffect, useId, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
@@ -216,7 +217,7 @@ function GapBar({ cohort, reference }: { cohort: number; reference: number }) {
   const scale = Math.max(cohort, reference, 0.01) * 1.1;
   return (
     <div aria-hidden className="relative h-1.5 w-full rounded-full bg-muted">
-      <div
+      <ChartBar
         className="h-1.5 rounded-full bg-destructive"
         style={{ width: `${(cohort / scale) * 100}%` }}
       />

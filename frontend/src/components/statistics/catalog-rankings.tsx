@@ -1,6 +1,7 @@
 import { useQueries } from "@tanstack/react-query";
 import { useEffect, type ReactNode } from "react";
 
+import { Held } from "@/components/statistics/held";
 import { RankingTable } from "@/components/statistics/ranking-table";
 import { ErrorState } from "@/components/ui/error-state";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -76,15 +77,24 @@ export function CatalogRankings({
       />
     );
   const reports = reads.flatMap((read) => (read.data && "rows" in read.data ? [read.data] : []));
-  if (reports.length < REPORTS.length)
-    return (
-      <div className="grid gap-4 lg:grid-cols-2" aria-busy>
-        {REPORTS.map((metric) => (
-          <Skeleton key={metric} className="h-64" />
-        ))}
-      </div>
-    );
-  const [models, printers, materials, collections]: MetricReport[] = reports;
+  return (
+    <Held
+      waiting={reports.length < REPORTS.length}
+      placeholder={
+        <div className="grid gap-4 lg:grid-cols-2" aria-busy>
+          {REPORTS.map((metric) => (
+            <Skeleton key={metric} className="h-64" />
+          ))}
+        </div>
+      }
+    >
+      {() => <Rankings reports={reports} currency={currency} />}
+    </Held>
+  );
+}
+
+function Rankings({ reports, currency }: { reports: MetricReport[]; currency: string | null }) {
+  const [models, printers, materials, collections] = reports;
   const money = (value: number) =>
     currency ? formatCurrency(value, currency) : formatNumber(value, { maximumFractionDigits: 2 });
   const count = (value: number) => formatNumber(value);
