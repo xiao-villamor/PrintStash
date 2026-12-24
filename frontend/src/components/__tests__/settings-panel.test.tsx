@@ -25,24 +25,18 @@ import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { LostCredential } from "@/lib/api/backup";
 import { readPreviewPreferences } from "@/lib/preview-preferences";
 import { SettingsPanel } from "@/components/settings-panel";
 import { aUser } from "@/test-support/account";
-import { backupCatalogKeys } from "@/lib/queries/settings-backup-catalog";
-import { listTasks, syncImportJobs } from "@/lib/task-center";
-import { storageConnectionKeys } from "@/lib/queries/settings-storage";
 import { queryKeys } from "@/lib/query-client";
 import { setLocale } from "@/lib/locale";
-import { clearLogin, emitUnauthorized, isLoggedIn, storeLogin } from "@/lib/auth-store";
+import { clearLogin, storeLogin } from "@/lib/auth-store";
 import { AuthProvider } from "@/lib/auth-provider";
 import { getSessionVersion } from "@/lib/session-transport";
 import { workKeys } from "@/features/work/queries";
 import {
   aTrashedCollection,
   aTrashedMultipartModel,
-  aJob,
-  aStorageConnection,
   aWorkOverview,
 } from "@/test-support/factories";
 import { json, memberSession, type RouteTable } from "@/test-support/render";
@@ -52,7 +46,6 @@ import {
   VAULT_CONFIG,
   renderSettings,
 } from "@/test-support/settings";
-import type { JobStatus } from "@/types";
 
 const TRASHED_MODEL = {
   id: 7,

@@ -134,7 +134,7 @@ function BackupTable({
       </p>
     );
   if (catalog.backups.length === 0)
-    return archives.unowned.failed ? null : (
+    return archives.unowned.problem ? null : (
       <div className="px-4 py-8 text-center">
         <p className="text-sm font-medium">{uiText("No backups to restore")}</p>
         <p className="text-field text-muted-foreground">
@@ -217,11 +217,12 @@ export function BackupListCard({
       </div>
       {tab === "backups" ? (
         <>
-          {archives.unowned.failed && (
+          {archives.unowned.problem && (
             <ErrorState
               layout="inline"
               className="my-4"
               title={uiText("Some backup sources could not be loaded.")}
+              message={userMessage(archives.unowned.problem)}
               onRetry={() => archives.unowned.refetch()}
               retrying={archives.unowned.loading}
             />

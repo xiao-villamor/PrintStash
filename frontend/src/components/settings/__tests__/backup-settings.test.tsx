@@ -801,7 +801,6 @@ describe("BackupSettings", () => {
     });
 
     it("describes deletion without restore consequences", async () => {
-      const user = userEvent.setup();
       renderSettings({
         at: "/settings?section=backup",
         routes: { "GET /api/v1/backups/sources": json([BACKUP]) },
@@ -1787,7 +1786,6 @@ describe("BackupSettings", () => {
     });
 
     it("downloads a backup off the server", async () => {
-      const user = userEvent.setup();
       const { requests } = renderSettings({
         at: "/settings?section=backup",
         routes: {
