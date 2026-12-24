@@ -443,8 +443,6 @@ class TestImportPrintJobsFromPrinter:
                 FileRevisionStatus.FAILED
                 if i % 4 == 2
                 else FileRevisionStatus.NEEDS_TEST
-                if i % 4 == 3
-                else FileRevisionStatus.KNOWN_GOOD
                 for i in range(size)
             ]
             created = db_session.exec(

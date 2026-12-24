@@ -12502,7 +12502,14 @@
             "type": "integer"
           },
           "region": {
-            "$ref": "#/components/schemas/PlateRegionRead"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PlateRegionRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -12516,8 +12523,18 @@
         "type": "object"
       },
       "FilePlatesRead": {
-        "description": "The plates derivative of one 3MF Artifact.\n\n``plates`` is the layout once the derivative is ``ready``; in every other\nstate the layout is unknown (``pending``, ``failed``…) or absent\n(``skipped``: the package is not a slicer project) and the list is empty.",
+        "description": "The plates derivative of one 3MF Artifact.\n\n``plates`` is the layout once the derivative is ``ready``; in every other\nstate the layout is unknown (``pending``, ``failed``…) or absent\n(``skipped``: the package is not a slicer project) and the list is empty.\n``placement_issue`` says why ready plates have no region.",
         "properties": {
+          "placement_issue": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PlatePlacementIssue"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "plates": {
             "items": {
               "$ref": "#/components/schemas/FilePlateRead"
@@ -12531,6 +12548,7 @@
         },
         "required": [
           "state",
+          "placement_issue",
           "plates"
         ],
         "title": "FilePlatesRead",
@@ -27583,6 +27601,15 @@
         "title": "PlateFilamentRead",
         "type": "object"
       },
+      "PlatePlacementIssue": {
+        "description": "Why readable plates have no rectangle of the build.",
+        "enum": [
+          "plate_bed_unknown",
+          "plate_layout_mismatch"
+        ],
+        "title": "PlatePlacementIssue",
+        "type": "string"
+      },
       "PlateRegionRead": {
         "description": "A plate's rectangle of the build, in the package's millimetres.",
         "properties": {
@@ -29711,11 +29738,6 @@
           "can_upload": {
             "title": "Can Upload",
             "type": "boolean"
-          },
-          "support_level": {
-            "default": "stable",
-            "title": "Support Level",
-            "type": "string"
           },
           "support_notes": {
             "items": {
@@ -56482,7 +56504,7 @@
     },
     "/api/v1/files/{file_id}/plates": {
       "get": {
-        "description": "Each plate's number, name, object count, preview and rectangle of the build, as Bambu Studio and its forks lay a project's plates out. The list is empty until the `plates` derivative is `ready`; `skipped` means the package is not a slicer project.",
+        "description": "Each plate's number, name, object count, preview and rectangle of the build, as Bambu Studio and its forks lay a project's plates out. The list is empty until the `plates` derivative is `ready`; `skipped` means the package is not a slicer project. When `placement_issue` is set the plates could not be tied to the build: every `region` is null and the names and previews are only what the slicer saved.",
         "operationId": "file_plates_api_v1_files__file_id__plates_get",
         "parameters": [
           {
@@ -66298,7 +66320,7 @@
     },
     "/api/v1/models/{model_id}/gcode-revisions": {
       "post": {
-        "description": "Uploads a new sliced G-code artifact directly onto the target model. Manual revisions default to needs_test unless another status is provided.",
+        "description": "Uploads a new sliced G-code artifact directly onto the target model. Manual revisions default to needs_test unless another status is provided. A library API key or a connected assistant can only add a needs_test revision and cannot mark it recommended.",
         "operationId": "add_gcode_revision_api_v1_models__model_id__gcode_revisions_post",
         "parameters": [
           {
@@ -73472,7 +73494,7 @@
     },
     "/api/v1/printers/{printer_id}/diagnostics": {
       "get": {
-        "description": "Returns provider support level, configured capabilities, and live configuration/connectivity checks without exposing stored secrets. Bambu LAN is reported as beta/status-control-only until upload/send support is implemented.",
+        "description": "Returns the provider's capabilities, unsupported actions and notes, and live configuration/connectivity checks without exposing stored secrets.",
         "operationId": "printer_diagnostics_api_v1_printers__printer_id__diagnostics_get",
         "parameters": [
           {

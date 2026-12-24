@@ -205,7 +205,6 @@ class TestBambuPrinter:
         assert body["capabilities"]["can_upload"] is True
         assert body["capabilities"]["can_start"] is True
         assert body["capabilities"]["can_pause"] is True
-        assert body["capabilities"]["support_level"] == "beta"
         assert body["capabilities"]["can_list_files"] is True
 
     def test_create_bambu_missing_fields_422(self, client: TestClient, auth_headers):
@@ -1181,7 +1180,7 @@ class TestBambuPrinter:
             assert resp.status_code == 200
             assert resp.json() == {"ok": True}
 
-    def test_bambu_diagnostics_reports_beta_capabilities(
+    def test_bambu_diagnostics_reports_its_capabilities(
         self, client: TestClient, auth_headers, db_session: Session
     ):
         p = build_printer(
@@ -1205,7 +1204,6 @@ class TestBambuPrinter:
 
         assert resp.status_code == 200
         body = resp.json()
-        assert body["support_level"] == "beta"
         assert body["capabilities"]["can_upload"] is True
         assert body["capabilities"]["can_start"] is True
         assert body["capabilities"]["can_list_files"] is True
@@ -1279,7 +1277,6 @@ class TestPrusaLinkPrinter:
         assert body["has_prusalink_password"] is True
         assert body["has_prusalink_api_key"] is False
         assert "prusalink_password" not in body
-        assert body["capabilities"]["support_level"] == "beta"
         row = db_session.exec(select(Printer).where(Printer.name == "Prusa MK4")).one()
         assert row.prusalink_password == "secret"
 
@@ -1335,7 +1332,6 @@ class TestPrusaLinkPrinter:
         body = resp.json()
         assert body["provider"] == "moonraker"
         assert body["provider_variant"] == "elegoo_neptune4"
-        assert body["capabilities"]["support_level"] == "stable"
 
 
 class TestOctoPrintPrinter:
@@ -1358,7 +1354,6 @@ class TestOctoPrintPrinter:
         assert body["octoprint_url"] == "http://octopi.local"
         assert body["has_octoprint_api_key"] is True
         assert "octoprint_api_key" not in body
-        assert body["capabilities"]["support_level"] == "beta"
         row = db_session.exec(select(Printer).where(Printer.name == "OctoPi")).one()
         assert row.octoprint_api_key == "secret-key"
 

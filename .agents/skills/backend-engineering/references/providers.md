@@ -1,7 +1,7 @@
 # Printer providers
 
 Moonraker/Klipper-first; every other provider must make unsupported actions
-explicit. Support levels and per-provider behavior/safety rules:
+explicit. Per-provider behavior/safety rules:
 `docs/provider-support.md` (canonical — keep it updated with the code).
 
 ## Architecture
@@ -43,8 +43,7 @@ For a new wire protocol:
 - [ ] Diagnostics work without leaking secrets:
       `GET /api/v1/printers/{id}/diagnostics`.
 - [ ] Frontend: add-printer flow preset asking only the credentials this
-      provider needs; UI disables unsupported actions from capability flags;
-      label as **beta** until hardware-validated.
+      provider needs; UI disables unsupported actions from capability flags.
 - [ ] Docs: section in `docs/provider-support.md` (behavior, safety rules,
       not-supported list, smoke test) + `docs/known-limitations.md` note;
       changelog entry.
@@ -55,8 +54,9 @@ For a new wire protocol:
   (Bambu additionally requires the printer to be idle).
 - A start never replaces a print that is running or paused. Every start asks
   `require_ready_to_start` in `app/modules/printing/dispatch_readiness.py`.
-- New providers ship as **beta** until someone runs the smoke test on real
-  hardware and logs it in the Hardware Validation Log
+- Printer providers carry no maturity label. State concrete limits and which
+  models are hardware-validated. Validation means someone ran the smoke test
+  on real hardware and logged it in the Hardware Validation Log
   (`docs/provider-support.md`) — mocked-transport tests don't count as
   hardware validation, and the log is never pre-filled.
 - Don't send vendor firmware updates or maintenance macros.

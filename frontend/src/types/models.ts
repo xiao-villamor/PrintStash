@@ -717,22 +717,32 @@ export interface PlateRegion {
   max_y: number;
 }
 
-/** One plate of a slicer project 3MF: the backend's `FilePlateRead`. */
-export interface FilePlate {
+/** What the slicer saved about one plate of a project 3MF. */
+export interface DeclaredFilePlate {
   number: number;
   /** The slicer leaves a plate unnamed until the user names it. */
   name: string | null;
   object_count: number;
   /** Only a plate whose slicer saved a preview has one. */
   image_url: string | null;
+}
+
+/** A plate whose objects the build confirms: the backend's `FilePlateRead`. */
+export interface FilePlate extends DeclaredFilePlate {
   region: PlateRegion;
 }
 
-/** A 3MF's plates; empty until the `plates` derivative is `ready`. */
-export interface FilePlates {
-  state: DerivativeState;
-  plates: FilePlate[];
+/** A plate the build does not confirm, so no part of it can be shown alone. */
+export interface UnplacedFilePlate extends DeclaredFilePlate {
+  region: null;
 }
+
+export type PlatePlacementIssue = "plate_layout_mismatch" | "plate_bed_unknown";
+
+/** A 3MF's plates; empty until the `plates` derivative is `ready`. */
+export type FilePlates =
+  | { state: DerivativeState; placement_issue: null; plates: FilePlate[] }
+  | { state: "ready"; placement_issue: PlatePlacementIssue; plates: UnplacedFilePlate[] };
 
 export interface DerivativeRead {
   kind: DerivativeKind;

@@ -824,8 +824,6 @@ def import_runs(
                 assert run.file_id is not None and run.model_id is not None
                 recorded_job.file_id = run.file_id
                 recorded_job.model_id = run.model_id
-                if recorded_job.state is PrintJobState.COMPLETED:
-                    newly_completed_file_ids.add(run.file_id)
             recorded_runs[recorded_job.id] = (recorded_job, reported, end_observed)
             if (
                 recorded_job.spool_selection_target is not None
@@ -882,8 +880,6 @@ def import_runs(
             job.filament_g_effective, job.cost = print_results.completion_cost(
                 job, md, profiles
             )
-            if run.file_id is not None:
-                newly_completed_file_ids.add(run.file_id)
         new_jobs.append((job, reported))
         results[run.index] = RunImport(reported, run.file_id, imported=True)
 

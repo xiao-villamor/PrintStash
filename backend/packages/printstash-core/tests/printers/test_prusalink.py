@@ -1476,9 +1476,6 @@ class TestSubscribeSnapshots:
 
 
 class TestCapabilities:
-    def test_declares_itself_beta(self) -> None:
-        assert PRUSALINK_CAPABILITIES.support_level == "beta"
-
     def test_satisfies_the_neutral_printer_protocol(self) -> None:
         client = PrusaLinkFactory().build(
             PrusaLinkConfig("http://prusa.local", "api_key", api_key=API_KEY)

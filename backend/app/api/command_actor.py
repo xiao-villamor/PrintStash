@@ -29,6 +29,7 @@ from app.core.time import utcnow
 from app.db.models import ApiKey, User
 from app.db.session import get_session_factory
 from app.modules.identity import auth
+from app.modules.identity.mcp_upload import UploadCredential
 
 
 @dataclass(frozen=True)
@@ -104,6 +105,17 @@ def require_command_writer(
     if payload is None or payload.get("scope") not in {"write", "admin"}:
         raise HTTPException(status_code=401, detail="insufficient_scope")
     return actor
+
+
+def upload_ticket_actor(grant: UploadCredential) -> CommandActor:
+    return require_command_writer(
+        {
+            "sub": grant.sub,
+            "auth_version": grant.auth_version,
+            "exp": grant.exp,
+            "scope": "write",
+        }
+    )
 
 
 def require_capture_actor(

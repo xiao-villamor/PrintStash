@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import base64
-import binascii
 import json
 import time
 from dataclasses import dataclass
@@ -45,6 +43,12 @@ from app.api.v1.storage_connections import (
 )
 from app.bootstrap.mcp_printers import register_printer_tools
 from app.bootstrap.mcp_prompts import PrintStashMCPServer, register_library_prompts
+from app.bootstrap.mcp_uploads import (
+    CollectionDestination,
+    ModelId,
+    ModelName,
+    register_upload_tools,
+)
 from app.core.config import settings
 from app.core.security import (
     ApiKeyOperation,
@@ -64,7 +68,6 @@ from app.modules.identity.mcp_oauth import (
     UPLOAD_SCOPE,
     PrintStashOAuth,
 )
-from app.modules.identity.mcp_upload import UPLOAD_TICKET_HEADER, issue_upload_ticket
 from app.schemas.models import ModelSort
 from app.schemas.multipart_models import MultipartGuideCreate
 
@@ -72,7 +75,8 @@ SERVER_INSTRUCTIONS = """PrintStash is a library for 3D-printable models and des
 See https://github.com/xiao-villamor/PrintStash/blob/main/docs/mcp.md for setup and workflow examples.
 
 - Use search_models for catalog text and find_models for purpose or outer dimensions. Inspect files with get_model, then request the original with get_download_link. Verify holes and clearance from the source before claiming a fit.
-- Use upload_model for exports up to 2 MiB or prepare_model_upload for a larger file. Wait for get_upload_status to report success before editing metadata, using link_variants, or grouping parts with create_project.
+- Use upload_model for exports up to 2 MiB or prepare_model_upload for a larger file. Wait for get_upload_status to report success before editing metadata, using link_variants, or grouping parts with create_project. Record where a design came from with update_model source_url.
+- After slicing a Model, add the G-code with upload_revision, or prepare_revision_upload above 2 MiB. The revision needs a test print. Only a person can mark it known good in PrintStash.
 - To reorganize a library, inspect its collections and tags before proposing a structure. Use preview_batch_change for bulk moves or tag edits, show the affected models, then call apply_batch_change after the user confirms.
 - Use list_storage_connections to find an existing connection before attaching a remote library. Use check_printstash_update to compare versions and consult the deployment guide for the operator's upgrade steps. Applying an upgrade requires authorized deployment access.
 - Use list_printers and list_print_queue to identify the printer and print Job. Enqueue only a sliced revision and reuse the request UUID if the response is lost. For live control, use the active Job ID and confirm the requested action with the user.
@@ -92,8 +96,6 @@ PRINTER_OPERATIONS = {
     PRINTER_CONTROL_SCOPE: McpPrinterOperation.CONTROL,
 }
 READ_ONLY = ToolAnnotations(readOnlyHint=True)
-ModelId = Annotated[int, Field(gt=0, le=2**63 - 1)]
-ModelName = Annotated[str, Field(min_length=1, max_length=255)]
 
 
 class DimensionRange(BaseModel):
@@ -272,13 +274,19 @@ def build_remote_mcp(api: FastAPI, config: MCPSettings) -> Starlette:
         etag: Annotated[str, Field(min_length=1, max_length=256)],
         name: ModelName | None = None,
         description: Annotated[str, Field(max_length=4096)] | None = None,
+        source_url: Annotated[str, Field(max_length=2048)] | None = None,
         collection: Annotated[str, Field(min_length=1, max_length=512)] | None = None,
         tags: Annotated[list[str], Field(max_length=100)] | None = None,
     ) -> dict[str, Any]:
-        """Edit a Model or move it to a collection using the current ETag."""
+        """Edit a Model or move it to a collection using the current ETag.
+
+        source_url is the http or https page the design came from. Send an empty
+        string to clear it.
+        """
         fields = {
             "name": name,
             "description": description,
+            "source_url": source_url,
             "collection": collection,
             "tags": tags,
         }
@@ -292,68 +300,6 @@ def build_remote_mcp(api: FastAPI, config: MCPSettings) -> Starlette:
             headers={"If-Match": etag, "X-PrintStash-Edit-Contract": "conditional-v1"},
         )
         return {**response.json(), "etag": response.headers["etag"]}
-
-    @server.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False))
-    async def upload_model(
-        filename: ModelName,
-        content_base64: Annotated[str, Field(min_length=4, max_length=2_800_000)],
-        collection: Annotated[str, Field(min_length=1, max_length=512)],
-        name: ModelName,
-    ) -> dict[str, Any]:
-        """Queue a small exported model (up to 2 MiB). Supply bytes from the client."""
-        if "/" in filename or "\\" in filename:
-            raise ToolError("Provide a filename without directories.")
-        try:
-            data = base64.b64decode(content_base64, validate=True)
-        except binascii.Error, ValueError:
-            raise ToolError("The model content must be valid base64.") from None
-        if len(data) > 2 * 1024 * 1024:
-            raise ToolError("The remote tool accepts files up to 2 MiB.")
-        response = await request(
-            "POST",
-            "ingest/model",
-            data={"collection": collection, "model_name": name},
-            files={"file": (filename, data, "application/octet-stream")},
-        )
-        return response.json()
-
-    @server.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False))
-    async def prepare_model_upload(
-        collection: Annotated[str, Field(min_length=1, max_length=512)],
-    ) -> dict[str, Any]:
-        """Get a two-minute credential for multipart upload from the client's file system.
-
-        POST multipart/form-data with the returned headers, the file in the
-        file field, and the returned collection. An optional model_name field
-        sets the title. Keep the upload credential out of chat and command logs.
-        """
-        token = current_token()
-        principal = _identity(token)
-        if ApiKeyOperation.UPLOAD not in principal.operations:
-            raise ToolError("The OAuth connection requires printstash:upload.")
-        destination = await lookup_collection(collection)
-        if destination["effective_role"] not in {"edit", "admin"}:
-            raise ToolError("The destination collection is read-only.")
-        ticket = issue_upload_ticket(
-            principal.user_id,
-            principal.auth_version,
-            destination["id"],
-            principal.expires_at,
-            config.resource,
-        )
-        return {
-            "url": config.resource.removesuffix("/mcp") + "/api/v1/ingest/model",
-            "method": "POST",
-            "headers": {UPLOAD_TICKET_HEADER: ticket},
-            "collection": destination["path"],
-        }
-
-    @server.tool(annotations=READ_ONLY)
-    async def get_upload_status(
-        job_id: Annotated[str, Field(pattern=r"^[a-f0-9]{32}$")],
-    ) -> dict[str, Any]:
-        """Check the result of an upload from the current account."""
-        return (await request("GET", f"jobs/{job_id}")).json()
 
     @server.tool(annotations=READ_ONLY)
     async def find_models(
@@ -433,9 +379,17 @@ def build_remote_mcp(api: FastAPI, config: MCPSettings) -> Starlette:
         response = await request("GET", f"similarity/runs/{run_id}")
         return response.json()
 
-    async def lookup_collection(path: str) -> dict[str, Any]:
+    async def lookup_collection(path: str) -> CollectionDestination:
         response = await request("GET", "collections/lookup", params={"path": path})
         return response.json()["collection"]
+
+    register_upload_tools(
+        server,
+        request,
+        lambda: _identity(current_token()),
+        lookup_collection,
+        config.resource,
+    )
 
     @server.tool(annotations=READ_ONLY)
     async def preview_batch_change(

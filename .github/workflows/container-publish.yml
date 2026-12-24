@@ -72,7 +72,7 @@ jobs:
             api-lite.cache-from=type=gha,scope=printstash-lite-${{ matrix.arch }}
             unified.cache-to=type=gha,scope=printstash-${{ matrix.arch }},mode=max,ignore-error=true
             api-lite.cache-to=type=gha,scope=printstash-lite-${{ matrix.arch }},mode=max,ignore-error=true
-      - uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -171,7 +171,7 @@ jobs:
       matrix:
         image: [printstash-api, printstash-api-lite, printstash-frontend, printstash]
     steps:
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: digests-*
           path: ${{ runner.temp }}/digests

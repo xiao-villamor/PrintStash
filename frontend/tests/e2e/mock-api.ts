@@ -169,7 +169,6 @@ const initialPrinter = aPrinter({
     can_send_gcode: true,
     can_measure_consumption: true,
     can_import_history: true,
-    support_level: "stable",
     support_notes: [],
     unsupported_actions: [],
     accepted_print_formats: ["gcode_text"],
@@ -233,7 +232,6 @@ const printerProfiles = [
 const printerDiagnostics = {
   printer_id: printer.id,
   provider: printer.provider,
-  support_level: "stable",
   capabilities: {
     can_start: true,
     can_pause: true,

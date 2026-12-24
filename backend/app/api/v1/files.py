@@ -551,7 +551,9 @@ def file_project_profile(
         "Each plate's number, name, object count, preview and rectangle of the "
         "build, as Bambu Studio and its forks lay a project's plates out. The "
         "list is empty until the `plates` derivative is `ready`; `skipped` means "
-        "the package is not a slicer project."
+        "the package is not a slicer project. When `placement_issue` is set the "
+        "plates could not be tied to the build: every `region` is null and the "
+        "names and previews are only what the slicer saved."
     ),
 )
 def file_plates(
@@ -969,7 +971,10 @@ def retry_file_derivative(
     for group in groups_for(file):
         if kind in group.kinds:
             policy.require_enabled(session, group.definition)
-    if not records.reset(session, file, {kind: recipes[kind]}):
+    retryable = any(
+        read.kind is kind and read.retryable for read in records.read(session, file)
+    )
+    if not retryable or not records.reset(session, file, {kind: recipes[kind]}):
         raise HTTPException(status_code=409, detail="derivative_not_retryable")
     session.commit()
     for definition in definitions_for_kind(kind):

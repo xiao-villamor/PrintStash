@@ -71,11 +71,6 @@ export function PrinterHeading({
             <span className="inline-flex flex-wrap items-center gap-2">
               <PrinterStatusBadge status={printer.status} />
               {providerLabel(printer)} · {connectionLabel(printer, telemetry.state)}
-              {printer.capabilities.support_level === "beta" && (
-                <span className="inline-flex rounded-full bg-foreground/10 px-2 py-0.5 text-2xs font-medium text-foreground/80">
-                  {uiText("Beta")}
-                </span>
-              )}
             </span>
           }
           actions={

@@ -10,7 +10,7 @@ dependencies = [
     "anyio>=4.15.1,<5",
     "boto3>=1.43,<2",
     "botocore>=1.43,<2",
-    "croniter>=7,<8",
+    "croniter>=7,<9",
     "fastapi>=0.141,<1",
     # SQLAlchemy needs greenlet for every asyncio path, but declares it only for
     # platform_machine in (AMD64, WIN32, aarch64, amd64, ppc64le, win32, x86_64).
@@ -52,7 +52,7 @@ dependencies = [
     "uvicorn[standard]>=0.52,<1",
     "watchfiles>=1.2,<2",
     "pycentauri==0.9.1",
-    "dbos>=3.5,<4",
+    "dbos>=3.9,<4",
     "jsonschema>=4.26,<5",
 ]
 
@@ -72,7 +72,7 @@ full = [
     "sqlite-vec==0.1.9",
     "onnx>=1.22,<2",
     "onnxruntime>=1.32,<2",
-    "tokenizers>=0.23,<0.24",
+    "tokenizers>=1.0,<1.1",
     "asyncssh>=2.21,<3",
     "cascadio>=0.1.1,<0.2",
     "cadquery-ocp-novtk==8.0.1.1.0",
@@ -123,14 +123,14 @@ ai = [
     "sqlite-vec==0.1.9",
     "onnx>=1.22,<2",
     "onnxruntime>=1.32,<2",
-    "tokenizers>=0.23,<0.24",
+    "tokenizers>=1.0,<1.1",
 ]
 gpu-render = [
     "wgpu>=0.33,<0.34",
 ]
 gpu = [
     "onnx>=1.22,<2",
-    "tokenizers>=0.23,<0.24",
+    "tokenizers>=1.0,<1.1",
     "wgpu>=0.33,<0.34",
     "onnxruntime>=1.32,<2",
     "onnxruntime-ep-webgpu>=0.6,<0.7",

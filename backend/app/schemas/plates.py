@@ -6,6 +6,7 @@ from typing import Optional
 
 from pydantic import BaseModel, Field, model_validator
 
+from app.modules.media.three_mf_plates import PlatePlacementIssue
 from app.schemas.feed_assignments import PlateFilamentRead
 from app.schemas.jobs import DerivativeStatus
 
@@ -26,7 +27,7 @@ class FilePlateRead(BaseModel):
     object_count: int
     # Only a plate whose slicer saved a preview has one.
     image_url: Optional[str]
-    region: PlateRegionRead
+    region: Optional[PlateRegionRead]
 
 
 class FilePlatesRead(BaseModel):
@@ -35,15 +36,28 @@ class FilePlatesRead(BaseModel):
     ``plates`` is the layout once the derivative is ``ready``; in every other
     state the layout is unknown (``pending``, ``failed``…) or absent
     (``skipped``: the package is not a slicer project) and the list is empty.
+    ``placement_issue`` says why ready plates have no region.
     """
 
     state: DerivativeStatus
+    placement_issue: Optional[PlatePlacementIssue]
     plates: list[FilePlateRead]
 
     @model_validator(mode="after")
     def plates_only_when_ready(self) -> FilePlatesRead:
         if (self.state is DerivativeStatus.READY) != bool(self.plates):
             raise ValueError("plates_require_a_ready_layout")
+        return self
+
+    @model_validator(mode="after")
+    def regions_unless_an_issue_is_named(self) -> FilePlatesRead:
+        if self.placement_issue is not None and not self.plates:
+            raise ValueError("placement_issue_requires_plates")
+        if any(
+            (plate.region is None) != (self.placement_issue is not None)
+            for plate in self.plates
+        ):
+            raise ValueError("plate_regions_contradict_the_placement_issue")
         return self
 
 

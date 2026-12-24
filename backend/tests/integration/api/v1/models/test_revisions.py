@@ -22,11 +22,12 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlmodel import Session
+from sqlmodel import Session, select
 
 from app.core.time import utcnow
-from app.db.models import FileType, LibrarySourceKind, Model
+from app.db.models import ApiKeyAccess, File, FileType, LibrarySourceKind, Model
 from app.db.session import get_session_factory, override_session_factory
+from app.modules.identity.auth import create_api_key
 from app.modules.storage import storage
 from tests.factories import build_external_library, build_file
 from tests.fakes.thread_sessions import ThreadBoundSessionFactory
@@ -49,6 +50,16 @@ def _large_gcode(min_bytes: int = 1_200_000) -> bytes:
 @pytest.fixture
 def model(make_model) -> Model:
     return make_model("Bracket")
+
+
+@pytest.fixture
+def key_headers(db_session, make_user):
+    def build(access: ApiKeyAccess) -> dict[str, str]:
+        owner = make_user(superuser=True)
+        _, raw_key = create_api_key(db_session, owner.id, "Script", access=access)
+        return {"Authorization": f"Bearer {raw_key}"}
+
+    return build
 
 
 @pytest.fixture
@@ -129,6 +140,75 @@ class TestAddGcodeRevision:
             assert factory.active_count == 0
         finally:
             override_session_factory(previous)
+
+    @pytest.mark.parametrize(
+        "access", [ApiKeyAccess.LIBRARY_UPLOAD, ApiKeyAccess.LIBRARY_WRITE]
+    )
+    def test_library_key_adds_a_revision_that_needs_a_test(
+        self, client, key_headers, model, local_storage, access
+    ):
+        response = client.post(
+            f"/api/v1/models/{model.id}/gcode-revisions",
+            headers=key_headers(access),
+            files={"file": ("tuned.gcode", GCODE, "text/plain")},
+        )
+
+        assert response.status_code == 200, response.text
+        (revision,) = _gcode_files(response.json())
+        assert revision["revision_status"] == "needs_test"
+
+    @pytest.mark.parametrize(
+        "outcome",
+        [
+            pytest.param({"revision_status": "known_good"}, id="known-good"),
+            pytest.param({"revision_status": "failed"}, id="failed"),
+            pytest.param({"is_recommended": "true"}, id="recommended"),
+        ],
+    )
+    def test_library_key_cannot_record_an_outcome(
+        self, client, key_headers, model, local_storage, db_session, outcome
+    ):
+        response = client.post(
+            f"/api/v1/models/{model.id}/gcode-revisions",
+            headers=key_headers(ApiKeyAccess.LIBRARY_WRITE),
+            files={"file": ("tuned.gcode", GCODE, "text/plain")},
+            data=outcome,
+        )
+
+        assert response.status_code == 403
+        assert response.json()["detail"] == "revision_outcome_denied"
+        assert (
+            db_session.exec(select(File).where(File.model_id == model.id)).all() == []
+        )
+
+    @pytest.mark.parametrize(
+        "access", [ApiKeyAccess.LIBRARY_READ, ApiKeyAccess.LIBRARY_EDIT]
+    )
+    def test_refuses_a_library_key_without_upload_access(
+        self, client, key_headers, model, access
+    ):
+        response = client.post(
+            f"/api/v1/models/{model.id}/gcode-revisions",
+            headers=key_headers(access),
+            files={"file": ("tuned.gcode", GCODE, "text/plain")},
+        )
+
+        assert response.status_code == 403
+        assert response.json()["detail"] == "api_key_permission_denied"
+
+    def test_signed_in_user_records_an_outcome(
+        self, client, auth_headers, model, local_storage
+    ):
+        response = client.post(
+            f"/api/v1/models/{model.id}/gcode-revisions",
+            headers=auth_headers,
+            files={"file": ("tuned.gcode", GCODE, "text/plain")},
+            data={"revision_status": "known_good", "is_recommended": "true"},
+        )
+
+        assert response.status_code == 200, response.text
+        (revision,) = _gcode_files(response.json())
+        assert revision["revision_status"] == "known_good"
 
     def test_adds_the_revision_to_the_model(
         self, client: TestClient, auth_headers, model: Model, local_storage

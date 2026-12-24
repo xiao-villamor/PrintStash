@@ -65,7 +65,6 @@ ELEGOO_CENTAURI_CAPABILITIES = ProviderCapabilities(
             Capability.PRINT_HISTORY,
         }
     ),
-    support_level="beta",
     accepted_print_formats=frozenset({PrintArtifactFormat.GCODE_TEXT}),
     support_notes=(
         "Centauri Carbon uses local SDCP; Carbon 2 uses local authenticated MQTT.",

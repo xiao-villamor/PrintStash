@@ -6,7 +6,7 @@ manufacturing platform.
 
 This page follows development on `main`. See the [0.17.1 changelog](../CHANGELOG.md#0171)
 for the current release and [GitHub Releases](https://github.com/xiao-villamor/PrintStash/releases)
-for published builds. Anything marked beta here remains beta.
+for published builds.
 
 ## Printer Providers
 
@@ -28,7 +28,7 @@ for published builds. Anything marked beta here remains beta.
   permissions. Moonraker offers no atomic compare-and-swap or existing-file-only
   upload, so a concurrent edit or removal from another client can race a save
   after the revision check. Review the readback when an upload is unconfirmed.
-- Bambu LAN support is beta. It supports local status, upload of plain-text
+- Bambu LAN supports local status, upload of plain-text
   Vault G-code and sliced projects, explicit plate starts, and pause/resume/cancel controls.
 - Bambu LAN browsing outside `/cache`, remote deletion, manual motion and tuning
   controls, and measured filament consumption are not implemented.
@@ -40,14 +40,14 @@ for published builds. Anything marked beta here remains beta.
   deleting a Multipart Model removes only the grouping.
   Members that are trashed or inaccessible remain visible as unavailable in the
   grouping until they are restored or replaced.
-- PrusaLink local FDM support is beta. Digest and legacy API-key authentication,
+- For local FDM printers over PrusaLink, Digest and legacy API-key authentication,
   Raspberry Pi and Buddy/Core One storage discovery, status, streamed plain-text
   G-code and validated `.bgcode` upload/start, file inventory/deletion, and
   pause/resume/cancel are implemented. BGCODE v1 toolpaths can be previewed within the
   [conversion limits](bgcode-preview.md). Prusa Connect cloud, SLA printers, raw G-code controls, and measured filament
   consumption are not.
 - Elegoo Neptune 4, 4 Pro, 4 Plus, and 4 Max use Moonraker. Centauri Carbon and
-  Carbon 2 have beta local status/control support, beta chunked HTTP
+  Carbon 2 have local status/control support, chunked HTTP
   upload, and print history read while the printer is not printing, but no
   file inventory or deletion. Neptune 2/3, OrangeStorm, and SLA models are not
   covered.
@@ -221,6 +221,9 @@ for published builds. Anything marked beta here remains beta.
   Bambu LAN sends the archive and selected plate. Other providers receive the extracted toolpath. Supported Bambu configurations offer [explicit AMS feed assignments](provider-support.md#assign-feeds-to-a-sliced-plate). Existing sliced Revisions show unknown per-plate filament requirements until metadata regeneration finishes.
   Multi-plate revision-wide estimates and material requirements are left unknown
   because the plates can use different settings; single-plate metadata is parsed.
+- Unsliced Bambu Studio, OrcaSlicer and Creality Print projects show one plate at a
+  time in 3D only when the build confirms which objects are on each plate.
+  Otherwise Model detail shows the slicer's saved previews as not verified.
 
 - Libraries of up to 25,000 collections and 100,000 Models are supported.
   The Deep CI scale suite times the library reads at that size on a generated

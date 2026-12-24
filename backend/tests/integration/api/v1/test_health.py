@@ -301,7 +301,7 @@ class TestHealthDetails:
 
         assert body["metrics"] == body["components"]["database"]["counts"]
 
-    def test_reports_provider_support_levels(
+    def test_reports_provider_capabilities(
         self, client: TestClient, auth_headers: dict[str, str]
     ) -> None:
         body = client.get("/api/v1/health/details", headers=auth_headers).json()
@@ -312,7 +312,7 @@ class TestHealthDetails:
         }
         assert set(summaries) == {p.value for p in PrinterProvider}
         for provider, summary in summaries.items():
-            assert summary["support_level"], f"{provider} has no support level"
+            assert summary["capabilities"]["can_live_status"], provider
             assert "unsupported_actions" in summary, provider
 
     def test_flips_to_degraded_when_a_component_fails(

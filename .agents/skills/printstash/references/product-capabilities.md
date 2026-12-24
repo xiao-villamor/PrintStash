@@ -32,7 +32,7 @@ The native registrations below are grouped by user intent. Tool availability als
 | Intent | Registered tools |
 | --- | --- |
 | Discover and inspect | `search_models`, `search_collections`, `get_model`, `find_models`, `find_similar_models`, `refresh_similar_models`, `get_similarity_status` |
-| Transfer and edit | `get_download_link`, `upload_model`, `prepare_model_upload`, `get_upload_status`, `update_model`, `preview_batch_change`, `apply_batch_change` |
+| Transfer and edit | `get_download_link`, `upload_model`, `prepare_model_upload`, `upload_revision`, `prepare_revision_upload`, `get_upload_status`, `update_model`, `preview_batch_change`, `apply_batch_change` |
 | Compose | `link_variants`, `create_project` |
 | Inspect production | `list_printers`, `get_printer_status`, `get_print_statistics`, `get_artifact_cost`, `get_print_options`, `list_print_queue` |
 | Operate queues and active jobs | `enqueue_print`, `update_queued_print`, `remove_queued_print`, `retry_print`, `control_print` |

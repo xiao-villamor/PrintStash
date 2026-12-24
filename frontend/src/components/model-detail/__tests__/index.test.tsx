@@ -786,7 +786,11 @@ describe("ModelDetail", () => {
           files: [aFile({ file_type: "3mf", original_filename: "sliced.gcode.3mf" })],
         }),
         routes: {
-          "GET /api/v1/files/10/plates": json({ state: "skipped", plates: [] }),
+          "GET /api/v1/files/10/plates": json({
+            state: "skipped",
+            placement_issue: null,
+            plates: [],
+          }),
           "GET /api/v1/files/10/gcode-plates": json({ plates: [1] }),
         },
       });
@@ -822,6 +826,7 @@ describe("ModelDetail", () => {
           "GET /api/v1/files/10/stl": json({ state: "queued" }, 202),
           "GET /api/v1/files/10/plates": json({
             state: "ready",
+            placement_issue: null,
             plates: [aFilePlate(), aFilePlate({ number: 2, name: "Wall mount" })],
           }),
         },
@@ -840,6 +845,7 @@ describe("ModelDetail", () => {
           "GET /api/v1/files/10/stl": json({ state: "queued" }, 202),
           "GET /api/v1/files/10/plates": json({
             state: "ready",
+            placement_issue: null,
             plates: [aFilePlate(), aFilePlate({ number: 2, name: "Wall mount" })],
           }),
         },
@@ -850,12 +856,38 @@ describe("ModelDetail", () => {
       expect(screen.getByText(/rack\.3mf · Plate 02/)).toBeVisible();
     });
 
+    it("shows the slicer's previews without a choice when plates are not confirmed", async () => {
+      renderDetail({
+        model: aModel({ files: [aFile({ file_type: "3mf", original_filename: "rack.3mf" })] }),
+        routes: {
+          "GET /api/v1/files/10/stl": json({ state: "queued" }, 202),
+          "GET /api/v1/files/10/plates": json({
+            state: "ready",
+            placement_issue: "plate_layout_mismatch",
+            plates: [
+              { ...aFilePlate(), region: null },
+              { ...aFilePlate({ number: 2, name: "Wall mount" }), region: null },
+            ],
+          }),
+        },
+      });
+
+      const previews = await screen.findByRole("region", { name: /Slicer previews, not verified/ });
+
+      expect(within(previews).getByText("Wall mount")).toBeVisible();
+      expect(screen.queryByRole("button", { name: /Plate 02/ })).not.toBeInTheDocument();
+    });
+
     it("offers no plate choice for a single-plate 3MF", async () => {
       const view = renderDetail({
         model: aModel({ files: [aFile({ file_type: "3mf", original_filename: "part.3mf" })] }),
         routes: {
           "GET /api/v1/files/10/stl": json({ state: "queued" }, 202),
-          "GET /api/v1/files/10/plates": json({ state: "ready", plates: [aFilePlate()] }),
+          "GET /api/v1/files/10/plates": json({
+            state: "ready",
+            placement_issue: null,
+            plates: [aFilePlate()],
+          }),
         },
       });
       await waitFor(() =>

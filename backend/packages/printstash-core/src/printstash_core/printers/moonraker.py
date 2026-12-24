@@ -163,7 +163,6 @@ def _gcode_decimal(value: float) -> str:
 MOONRAKER_CAPABILITIES = ProviderCapabilities(
     supported=frozenset(Capability),
     accepted_print_formats=frozenset({PrintArtifactFormat.GCODE_TEXT}),
-    support_level="stable",
 )
 
 
