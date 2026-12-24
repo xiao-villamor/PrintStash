@@ -325,6 +325,50 @@ def grant_all_collection_trees(
         session.commit()
 
 
+def grant_collections(
+    session: Session,
+    user_id: int,
+    collection_ids: Iterable[int],
+    role: CollectionRole,
+    *,
+    include_descendants: bool,
+) -> None:
+    """Give one person the same access to several live collections, or to none."""
+    wanted = set(collection_ids)
+    with rollback_on_failure(session):
+        begin_write(session)
+        found = set(
+            session.exec(
+                select(col(Collection.id)).where(
+                    live(Collection), col(Collection.id).in_(wanted)
+                )
+            ).all()
+        )
+        if found != wanted:
+            raise OperationError("collection_not_found", kind=ErrorKind.NOT_FOUND)
+        existing = {
+            grant.collection_id: grant
+            for grant in session.exec(
+                select(CollectionPermission).where(
+                    CollectionPermission.user_id == user_id,
+                    col(CollectionPermission.collection_id).in_(wanted),
+                )
+            ).all()
+        }
+        for collection_id in sorted(wanted):
+            grant = existing.get(collection_id)
+            if grant is None:
+                grant = CollectionPermission(
+                    user_id=user_id, collection_id=collection_id, role=role
+                )
+            else:
+                grant.role = role
+                grant.updated_at = utcnow()
+            grant.include_descendants = include_descendants
+            session.add(grant)
+        session.commit()
+
+
 def accessible_collection_ids(
     session: Session,
     user: User,
