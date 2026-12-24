@@ -47,7 +47,7 @@ export function AccessMenu<T extends string>({
           disabled={disabled}
           onClick={() => setOpen((shown) => !shown)}
           className={cn(
-            "inline-flex h-8 min-w-31 items-center justify-between gap-2 rounded-md border border-transparent bg-muted pe-2.5 ps-3 text-field font-medium transition-[color,background-color,border-color] duration-press hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 aria-expanded:border-input aria-expanded:bg-accent",
+            "inline-flex h-8 min-w-31 items-center justify-between gap-2 rounded-md border border-transparent bg-muted pe-2.5 ps-3 text-field font-medium transition-[color,background-color,border-color] duration-press hover:bg-popover-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 aria-expanded:border-input aria-expanded:bg-accent",
             muted && "text-muted-foreground",
           )}
         >

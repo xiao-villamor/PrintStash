@@ -240,7 +240,7 @@
   border: 1px solid var(--input);
   border-radius: var(--radius-popover);
   background: var(--popover);
-  box-shadow: 0 10px 30px rgb(0 0 0 / 0.35);
+  box-shadow: 0 10px 30px var(--dialog-shadow);
   font-size: 14px;
   line-height: 20px;
 }

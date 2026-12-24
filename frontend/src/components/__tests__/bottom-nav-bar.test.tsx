@@ -294,6 +294,7 @@ describe("BottomNavBar", () => {
         "Language: English",
         "Connect MCP",
         "Trash",
+        "Getting started",
         "Docs",
         "Log out",
       ]);
