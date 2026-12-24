@@ -70,6 +70,7 @@
 
 ### Fixed
 
+- If the GPU runs out of memory while preparing a preview, the next attempt at the same resolution now rebuilds the incomplete buffers.
 - Printers with the same name now keep a consistent order. The printer dashboard counts active jobs in the database without loading the complete job history.
 - Restoring a local backup now preserves archive and cache receipt times without relying on Python’s deprecated SQLite date adapter.
 

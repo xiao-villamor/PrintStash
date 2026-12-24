@@ -27,10 +27,14 @@ function runGate(
   appPercent: number,
   {
     omitted,
+    relativePaths = [],
+    extra,
     includeExcluded,
     edit,
   }: {
     omitted?: string;
+    relativePaths?: string[];
+    extra?: { suite: string; path: string };
     includeExcluded?: boolean;
     edit?: (prefix: string, total: Entry, files: Entry[]) => void;
   } = {},
@@ -72,12 +76,17 @@ function runGate(
       );
       if (prefix + path === omitted) continue;
       const entry = coverage(types ? 0 : 100, percent);
-      files[source] = entry;
+      files[relativePaths.includes(path) ? path : source] = entry;
       count += entry.statements.total;
+    }
+    if (extra?.suite === prefix) {
+      files[extra.path] = coverage(100, 100);
+      count += 100;
     }
     if (includeExcluded) {
       const excluded = [
         "src/example.test.ts",
+        "src/lib/stale.test.ts",
         "src/nested/example.spec.tsx",
         "src/nested/__tests__/helper.ts",
         "src/example.d.ts",
@@ -113,6 +122,47 @@ describe("coverage floors", () => {
     const result = runGate(100, { includeExcluded: true });
 
     expect(result.status).toBe(0);
+  });
+
+  test("accepts mixed absolute and suite-relative paths", () => {
+    const result = runGate(100, { relativePaths: ["src/lib/b.ts", "src/types.ts", "src/a.ts"] });
+
+    expect(result.status).toBe(0);
+  });
+
+  test.each([
+    ["app", "", "src/lib/b.ts", "duplicate"],
+    ["app", "", "src/lib/deleted.ts", "unexpected"],
+    ["app", "", "src/lib/stale.test.ts", "unexpected"],
+    ["app", "", "src/lib/./b.ts", "unexpected"],
+    ["@printstash/domain", "packages/domain/", "src/a.ts", "duplicate"],
+    ["@printstash/domain", "packages/domain/", "src/deleted.ts", "unexpected"],
+    ["@printstash/ui", "packages/ui/", "src/main.tsx", "duplicate"],
+    ["@printstash/ui", "packages/ui/", "src/example.d.ts", "unexpected"],
+  ])("%s rejects %s%s as %s coverage", (suite, target, path, reason) => {
+    const result = runGate(100, {
+      includeExcluded: true,
+      extra: { suite: target, path },
+      edit(prefix, total, files) {
+        if (prefix || target) return;
+        files[0].statements = coverage(100, 86).statements;
+        total.statements = { total: 600, covered: 586, skipped: 0, pct: 97.66 };
+      },
+    });
+
+    expect(result.status).toBe(1);
+    expect(result.output).toContain(`${suite}: ${reason} coverage for ${path}. Re-run`);
+  });
+
+  test("reports both sides of a file substitution", () => {
+    const result = runGate(100, {
+      omitted: "src/lib/a.ts",
+      extra: { suite: "", path: "src/lib/deleted.ts" },
+    });
+
+    expect(result.status).toBe(1);
+    expect(result.output).toContain("app: missing coverage for src/lib/a.ts");
+    expect(result.output).toContain("app: unexpected coverage for src/lib/deleted.ts");
   });
 
   test.each([
@@ -209,18 +259,24 @@ describe("coverage floors", () => {
     expect(result.output).toContain("statements  99.40%");
   });
 
-  test("checks the most specific area despite a passing suite", () => {
-    const result = runGate(100, {
-      edit(prefix, total, files) {
-        if (prefix) return;
-        files[0].statements = coverage(100, 87).statements;
-        total.statements = coverage(500, 97.4).statements;
-      },
-    });
+  test.each([
+    [86, 97.2, "93.00"],
+    [87, 97.4, "93.50"],
+  ])(
+    "checks the most specific area despite a passing suite at %i covered statements",
+    (covered, suitePercent, areaPercent) => {
+      const result = runGate(100, {
+        edit(prefix, total, files) {
+          if (prefix) return;
+          files[0].statements = coverage(100, covered).statements;
+          total.statements = coverage(500, suitePercent).statements;
+        },
+      });
 
-    expect(result.status).toBe(1);
-    expect(result.output).toContain("app src/lib/ statements: 93.50% < 94% floor");
-  });
+      expect(result.status).toBe(1);
+      expect(result.output).toContain(`app src/lib/ statements: ${areaPercent}% < 94% floor`);
+    },
+  );
 
   test("coverage regression fails", () => {
     const result = runGate(80);

@@ -89,7 +89,7 @@ const improvements = [];
 
 /** Newest mtime under a directory tree, for the staleness check. */
 const sourceInventory = (suiteDir, suite) => {
-  const eligible = [];
+  const eligible = new Set();
   const exclude = ["src/**/*.{test,spec}.{ts,tsx}", "src/**/__tests__/**", "src/**/*.d.ts"];
   if (suite.name === "app") exclude.push("src/generated/**", "src/test-support/**", "src/main.tsx");
   let newest = 0;
@@ -101,7 +101,7 @@ const sourceInventory = (suiteDir, suite) => {
       else if (/\.(ts|tsx)$/.test(entry.name)) {
         newest = Math.max(newest, statSync(child).mtimeMs);
         const file = relative(suiteDir, child);
-        if (!exclude.some((pattern) => matchesGlob(file, pattern))) eligible.push(file);
+        if (!exclude.some((pattern) => matchesGlob(file, pattern))) eligible.add(file);
       }
     }
   };
@@ -190,13 +190,20 @@ for (const suite of SUITES) {
     );
   }
 
-  const missing = eligible.filter(
-    (file) => !Object.hasOwn(report, join(suiteDir, file)) && !Object.hasOwn(report, file),
-  );
-  if (missing.length > 0) {
-    failures.push(
-      `${suite.name}: missing coverage for ${missing.sort().join(", ")}. Re-run \`${suite.command}\`.`,
-    );
+  const seen = new Set();
+  const inventoryProblems = [];
+  for (const [file] of files) {
+    if (!eligible.has(file)) inventoryProblems.push(`unexpected coverage for ${file}`);
+    else if (seen.has(file)) inventoryProblems.push(`duplicate coverage for ${file}`);
+    else seen.add(file);
+  }
+  const missing = [...eligible].filter((file) => !seen.has(file));
+  if (missing.length > 0)
+    inventoryProblems.push(`missing coverage for ${missing.sort().join(", ")}`);
+  if (inventoryProblems.length > 0) {
+    for (const problem of inventoryProblems) {
+      failures.push(`${suite.name}: ${problem}. Re-run \`${suite.command}\`.`);
+    }
     continue;
   }
 

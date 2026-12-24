@@ -213,6 +213,7 @@
     "app/modules/media/gpu_compact.py",
     "app/modules/media/gpu_geometry.py",
     "app/modules/media/gpu_normals.py",
+    "app/modules/media/gpu_postprocess.py",
     "app/modules/media/gpu_render_layout.py",
     "app/modules/media/gpu_views.py",
     "app/modules/media/mesh_contracts.py",
