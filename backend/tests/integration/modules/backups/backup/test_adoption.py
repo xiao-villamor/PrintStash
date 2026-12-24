@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 
+from app.core.config import _overlay
 from app.core.errors import ErrorKind, OperationError
 from app.db.models import OwnedStorageObject, StorageObjectState
 from app.modules.backups.backup import (
@@ -157,6 +158,26 @@ class TestLocalAdoption:
             adoption.adopt_local_backup(archive.name)
 
         assert live_receipts(backup_env) == receipts
+
+    @pytest.mark.parametrize("spelling", ["relative", "symlink"])
+    def test_discovery_never_offers_an_owned_archive_under_another_path(
+        self, backup_env, monkeypatch, tmp_path, spelling
+    ):
+        real = backup_env.backup_dir
+        real.mkdir(parents=True, exist_ok=True)
+        if spelling == "relative":
+            monkeypatch.chdir(real.parent)
+            configured = Path(real.name)
+        else:
+            configured = tmp_path / "linked-backups"
+            configured.symlink_to(real, target_is_directory=True)
+        monkeypatch.setitem(_overlay, "backup_dir", configured)
+        seed_model_with_blob(backup_env, name="Owned", content=b"solid owned")
+
+        created = creation.create_backup()
+
+        assert [meta.id for meta in catalogue.list_backups()] == [created.id]
+        assert adoption.discover_unowned_local_backups() == []
 
     @pytest.mark.parametrize("damage", DAMAGE.values(), ids=DAMAGE.keys())
     def test_discovery_never_offers_a_damaged_archive(self, backup_env, damage):
