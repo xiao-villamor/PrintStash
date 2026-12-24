@@ -109,7 +109,47 @@ const sourceInventory = (suiteDir, suite) => {
   return { newest, eligible };
 };
 
-const pct = (entry, metric) => entry[metric].pct;
+function validMetric(value) {
+  const { total, covered, pct, skipped = 0 } = value ?? {};
+  if (
+    !Number.isSafeInteger(total) ||
+    !Number.isSafeInteger(covered) ||
+    !Number.isSafeInteger(skipped) ||
+    covered < 0 ||
+    covered > total ||
+    skipped < 0 ||
+    skipped > total
+  )
+    return false;
+  return pct === (total === 0 ? 100 : Math.floor((100_000 * covered) / total / 10) / 100);
+}
+
+function reportProblem(total, files) {
+  for (const metric of METRICS) {
+    const summary = total?.[metric];
+    if (!validMetric(summary)) return `invalid ${metric} for total`;
+    if (summary.total === 0) return `no measurable ${metric}`;
+
+    let count = 0;
+    let covered = 0;
+    let skipped = 0;
+    for (const [path, entry] of files) {
+      const value = entry?.[metric];
+      if (!validMetric(value)) return `invalid ${metric} for ${path}`;
+      count += value.total;
+      covered += value.covered;
+      skipped += value.skipped ?? 0;
+    }
+    if (
+      count !== summary.total ||
+      covered !== summary.covered ||
+      skipped !== (summary.skipped ?? 0)
+    ) {
+      return `${metric} total does not match files`;
+    }
+  }
+  return null;
+}
 
 for (const suite of SUITES) {
   const path = join(ROOT, suite.summary);
@@ -126,7 +166,13 @@ for (const suite of SUITES) {
   const total = report.total;
   delete report.total;
 
-  const files = Object.entries(report);
+  const suiteDir = join(ROOT, suite.summary.replace(/coverage\/coverage-summary\.json$/, ""));
+  const suitePrefix = suiteDir.endsWith("/") ? suiteDir : `${suiteDir}/`;
+
+  const files = Object.entries(report).map(([file, entry]) => [
+    file.startsWith(suitePrefix) ? file.slice(suitePrefix.length) : file,
+    entry,
+  ]);
   if (files.length === 0) {
     failures.push(
       `${suite.name}: the report contains no files. An \`include\` that matches ` +
@@ -134,9 +180,6 @@ for (const suite of SUITES) {
     );
     continue;
   }
-
-  const suiteDir = join(ROOT, suite.summary.replace(/coverage\/coverage-summary\.json$/, ""));
-  const suitePrefix = suiteDir.endsWith("/") ? suiteDir : `${suiteDir}/`;
 
   const reportAge = statSync(path).mtimeMs;
   const { newest, eligible } = sourceInventory(suiteDir, suite);
@@ -157,12 +200,18 @@ for (const suite of SUITES) {
     continue;
   }
 
+  const problem = reportProblem(total, files);
+  if (problem) {
+    failures.push(`${suite.name}: ${problem}`);
+    continue;
+  }
+
   const totalStatements = total.statements.total;
   const slack = slackFor(totalStatements);
 
   for (const metric of METRICS) {
     const floor = suite.total[metric];
-    const measured = pct(total, metric);
+    const measured = total[metric].pct;
     if (measured < floor) {
       failures.push(
         `${suite.name} total ${metric}: ${measured.toFixed(2)}% < ${floor}% floor. ` +
@@ -181,10 +230,7 @@ for (const suite of SUITES) {
   const buckets = new Map(
     areas.map((area) => [area.prefix, { statements: [0, 0], branches: [0, 0] }]),
   );
-  for (const [absolute, entry] of files) {
-    const relative = absolute.startsWith(suitePrefix)
-      ? absolute.slice(suitePrefix.length)
-      : absolute;
+  for (const [relative, entry] of files) {
     const area = areas.find((candidate) => relative.startsWith(candidate.prefix));
     if (!area) {
       failures.push(
@@ -224,7 +270,7 @@ for (const suite of SUITES) {
 
   const width = Math.max(...METRICS.map((metric) => metric.length));
   const line = METRICS.map(
-    (metric) => `${metric.padEnd(width)} ${pct(total, metric).toFixed(2).padStart(6)}%`,
+    (metric) => `${metric.padEnd(width)} ${total[metric].pct.toFixed(2).padStart(6)}%`,
   ).join("   ");
   console.log(`${suite.name.padEnd(20)} ${line}`);
 }

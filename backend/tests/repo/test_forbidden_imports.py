@@ -247,13 +247,25 @@ class _DeleteFilters(_ScopedReferences):
             return "<null>"
         return self.reference(value)
 
+    def compares_with_null(self, left: ast.expr, right: ast.expr) -> bool:
+        return (self.deleted_at(left) and self.is_null(right)) or (
+            self.deleted_at(right) and self.is_null(left)
+        )
+
     def visit_Call(self, node: ast.Call) -> None:
         if (
             isinstance(node.func, ast.Attribute)
-            and node.func.attr in {"is_", "is_not", "isnot"}
+            and node.func.attr
+            in {
+                "is_",
+                "is_not",
+                "isnot",
+                "is_distinct_from",
+                "is_not_distinct_from",
+                "isnot_distinct_from",
+            }
             and len(node.args) == 1
-            and self.deleted_at(node.func.value)
-            and self.is_null(node.args[0])
+            and self.compares_with_null(node.func.value, node.args[0])
         ):
             self.lines.append(node.lineno)
         self.generic_visit(node)
@@ -263,9 +275,7 @@ class _DeleteFilters(_ScopedReferences):
             case ast.Compare(
                 left=left, ops=[ast.Eq() | ast.NotEq()], comparators=[right]
             ):
-                if (self.deleted_at(left) and self.is_null(right)) or (
-                    self.deleted_at(right) and self.is_null(left)
-                ):
+                if self.compares_with_null(left, right):
                     self.lines.append(node.lineno)
         self.generic_visit(node)
 
@@ -304,6 +314,11 @@ class TestSoftDeleteScopes:
             "renamed.is_not(sa.sql.null())",
             "missing() == Model.deleted_at",
             "Model.deleted_at != absent",
+            "col(PrintJob.deleted_at).is_not_distinct_from(None)",
+            "renamed.isnot_distinct_from(absent)",
+            "sa.null().is_distinct_from(column(Model.deleted_at))",
+            "empty().is_not_distinct_from(renamed)",
+            "col(Model.deleted_at).is_distinct_from(sa.null())",
             "deleted_at.is_(None)",
             "deleted_at == None",
             "renamed.is_not(None)",
@@ -342,6 +357,9 @@ class TestSoftDeleteScopes:
             "def a(): field = col(User.deleted_at)\ndef b(field): field.is_(None)",
             "trashed(job)",
             "record.deleted_at is None",
+            "Model.created_at.is_not_distinct_from(None)",
+            "Model.deleted_at.is_distinct_from(timestamp)",
+            "from other import null\nnull().is_not_distinct_from(Model.deleted_at)",
             "col(Model.deleted_at) <= cutoff",
             "col(Model.created_at).is_(None)",
             "col(Model.deleted_at).is_(other)",
@@ -415,7 +433,16 @@ def _worker_loop(node: ast.While) -> bool:
     condition = node.test
     if isinstance(condition, ast.UnaryOp) and isinstance(condition.op, ast.Not):
         condition = condition.operand
-        names = {"is_set", "is_stopping", "stopping", "should_stop"}
+        names = {
+            "is_set",
+            "is_stopping",
+            "stopping",
+            "should_stop",
+            "stopped",
+            "is_stopped",
+            "closed",
+            "is_closed",
+        }
     else:
         names = {"running", "is_running", "should_run"}
     if (
@@ -426,7 +453,7 @@ def _worker_loop(node: ast.While) -> bool:
         condition = condition.func
     match condition:
         case ast.Name(id=name) | ast.Attribute(attr=name):
-            if name not in names:
+            if name.lstrip("_") not in names:
                 return False
         case ast.Constant(value=True) if condition is node.test:
             pass
@@ -797,6 +824,34 @@ class TestBackgroundWorkBoundaries:
                 "    while not service.is_stopping(): await offload(drain)",
                 True,
                 id="worker-stopping-predicate",
+            ),
+            pytest.param(
+                "import asyncio\n"
+                "async def worker(self):\n"
+                "    while not self._stopping: await asyncio.to_thread(self.take_next_job)",
+                True,
+                id="worker-flag-_stopping",
+            ),
+            pytest.param(
+                "import asyncio\n"
+                "async def worker(self):\n"
+                "    while not self.stopped: await asyncio.to_thread(self.take_next_job)",
+                True,
+                id="worker-flag-stopped",
+            ),
+            pytest.param(
+                "import asyncio\n"
+                "async def worker(self):\n"
+                "    while not self.closed: await asyncio.to_thread(self.take_next_job)",
+                True,
+                id="worker-flag-closed",
+            ),
+            pytest.param(
+                "import asyncio\n"
+                "async def worker(self):\n"
+                "    while not self.queue.empty(): await asyncio.to_thread(self.take_next_job)",
+                False,
+                id="worker-flag-queue.empty",
             ),
             pytest.param(
                 "import asyncio\n"

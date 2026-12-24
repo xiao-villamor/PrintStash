@@ -28,6 +28,7 @@ from printstash_core.printers import (
     StartRefusal,
 )
 from printstash_core.printers.contracts import ProjectPrintClient
+from sqlalchemy import func
 from sqlalchemy.orm import lazyload
 from sqlmodel import Session, col, select
 
@@ -64,8 +65,10 @@ from app.db.models import (
     PrintJobState,
     User,
 )
+from app.db.models.printing import ACTIVE_PRINT_STATE_PREDICATE
 from app.db.scopes import live
 from app.db.session import get_session, get_session_factory
+from app.db.stored_ids import stored_id
 from app.db.transactions import begin_write
 from app.modules.identity import printer_rbac, rbac, ws_tickets
 from app.modules.identity.auth import (
@@ -235,7 +238,7 @@ def _to_read(p: Printer, role: PrinterRole = PrinterRole.ADMIN) -> PrinterRead:
     caps = capabilities_for_provider(p.provider)
     can_admin = printer_rbac.role_allows(role, PrinterRole.ADMIN)
     return PrinterRead(
-        id=p.id,  # type: ignore[arg-type]
+        id=stored_id(p),
         name=p.name,
         edit_version=p.edit_version,
         edit_epoch=p.edit_epoch,
@@ -261,7 +264,7 @@ def _to_read(p: Printer, role: PrinterRole = PrinterRole.ADMIN) -> PrinterRead:
         model_name=p.model_name,
         detected_model=p.detected_model,
         cost_profile_id=p.cost_profile_id,
-        capabilities=PrinterCapabilities(**caps.as_api_dict()),
+        capabilities=PrinterCapabilities.model_validate(caps.as_api_dict()),
         access={
             "role": role,
             "can_view": True,
@@ -293,7 +296,7 @@ def _to_printer_file_read(
     model_row: Model | None = None,
 ) -> PrinterFileRead:
     return PrinterFileRead(
-        id=row.id,  # type: ignore[arg-type]
+        id=stored_id(row),
         printer_id=row.printer_id,
         printer_name=printer_name,
         file_id=row.file_id,
@@ -401,18 +404,21 @@ def list_printers(
     current_user: User = Depends(require_user),
     session: Session = Depends(get_session),
 ) -> List[PrinterRead]:
-    stmt = select(Printer).order_by(Printer.name)
-    stmt = stmt.where(live(Printer))  # type: ignore[union-attr]
+    stmt = (
+        select(Printer)
+        .where(live(Printer))
+        .order_by(col(Printer.name), col(Printer.id))
+    )
     if group is not None:
         stmt = stmt.where(Printer.group == group)
     printers = list(session.exec(stmt).all())
     roles = printer_rbac.effective_roles_for_printers(
-        session, current_user, [int(p.id) for p in printers]
+        session, current_user, [stored_id(p) for p in printers]
     )
     return [
         _to_read(p, role)
         for p in printers
-        if (role := roles.get(int(p.id))) is not None
+        if (role := roles.get(stored_id(p))) is not None
     ]
 
 
@@ -431,7 +437,7 @@ def farm_dashboard(
     visible_ids = printer_rbac.accessible_printer_ids(session, current_user)
     printers = (
         session.exec(
-            select(Printer).where(Printer.id.in_(visible_ids), live(Printer))  # type: ignore[union-attr]
+            select(Printer).where(col(Printer.id).in_(visible_ids), live(Printer))
         ).all()
         if visible_ids
         else []
@@ -448,26 +454,17 @@ def farm_dashboard(
         group_counts[g][s] = group_counts[g].get(s, 0) + 1
 
     active_jobs = session.exec(
-        select(PrintJob).where(
-            PrintJob.printer_id.in_(visible_ids),  # type: ignore[union-attr]
+        select(func.count(col(PrintJob.id))).where(
+            col(PrintJob.printer_id).in_(visible_ids),
             live(PrintJob),
-            PrintJob.state.in_(
-                [
-                    PrintJobState.QUEUED,
-                    PrintJobState.STARTED,
-                    PrintJobState.PRINTING,
-                    PrintJobState.PAUSED,
-                    PrintJobState.UPLOADING,
-                ]
-            ),
-            live(PrintJob),
+            ACTIVE_PRINT_STATE_PREDICATE,
         )
-    ).all()
+    ).one()
 
     return {
         "total_printers": len(printers),
         "status_counts": status_counts,
-        "active_jobs": len(active_jobs),
+        "active_jobs": active_jobs,
         "groups": [
             {"name": name, "count": sum(counts.values()), "status_counts": counts}
             for name, counts in sorted(group_counts.items())
@@ -830,13 +827,13 @@ def list_printer_permissions(
     )
     rows = session.exec(
         select(PrinterPermission, User)
-        .join(User, User.id == PrinterPermission.user_id)
+        .join(User, col(User.id) == col(PrinterPermission.user_id))
         .where(PrinterPermission.printer_id == printer_id)
         .order_by(User.username)
     ).all()
     return [
         PrinterPermissionRead(
-            id=permission.id,  # type: ignore[arg-type]
+            id=stored_id(permission),
             user_id=permission.user_id,
             username=user.username,
             printer_id=permission.printer_id,
@@ -883,7 +880,7 @@ def upsert_printer_permission(
     session.commit()
     session.refresh(permission)
     return PrinterPermissionRead(
-        id=permission.id,  # type: ignore[arg-type]
+        id=stored_id(permission),
         user_id=permission.user_id,
         username=target.username,
         printer_id=permission.printer_id,
@@ -1570,7 +1567,7 @@ async def delete_file_on_printer(
         select(PrinterFile).where(
             PrinterFile.id == printer_file_id,
             PrinterFile.printer_id == printer_id,
-            PrinterFile.missing_since.is_(None),  # type: ignore[union-attr]
+            col(PrinterFile.missing_since).is_(None),
         )
     ).first()
     if row is None:
@@ -1625,17 +1622,17 @@ def list_jobs(
     file_types = {
         file.id: file.file_type
         for file in session.exec(
-            select(File).where(File.id.in_({job.file_id for job in rows}))  # type: ignore[attr-defined]
+            select(File).where(col(File.id).in_({job.file_id for job in rows}))
         ).all()
     }
     assignments = feed_assignments.selections_for_jobs(
-        session, {int(job.id) for job in rows if job.plate_index is not None}
+        session, {stored_id(job) for job in rows if job.plate_index is not None}
     )
     return [
         PrintJobRead(
             feed_assignment=[
                 FeedAssignmentRead(**row.model_dump())
-                for row in assignments.get(int(j.id), [])
+                for row in assignments.get(stored_id(j), [])
             ],
             **j.model_dump(
                 exclude={
@@ -1703,7 +1700,7 @@ async def printer_ws(
     await websocket.accept()
     access = SocketAccess(
         websocket,
-        partial(asyncio.to_thread, _may_watch, identity, printer_id),
+        lambda: asyncio.to_thread(_may_watch, identity, printer_id),
         confirmed_at=confirmed_at,
     )
     try:

@@ -144,6 +144,7 @@ gpu-pilot = [
 ]
 
 [tool.pytest.ini_options]
+asyncio_default_fixture_loop_scope = "function"
 # -ra surfaces every skip and xfail reason in the summary, so a resource-gated subset
 # that silently stopped running is visible rather than invisible.
 addopts = "--capture=sys --strict-markers -ra"

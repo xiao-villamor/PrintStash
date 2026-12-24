@@ -135,96 +135,63 @@ def _sync_restored_ownership(
                     secrets.token_hex(32),
                 ),
             )
-        connection.execute(
-            """
-            UPDATE owned_storage_objects SET state = 'retiring', next_recovery_at = NULL
-            WHERE backend = ? AND namespace = ? AND key = ?
-              AND provider_ref IS ?
-            """,
-            (
-                archive_ownership.backend,
-                archive_ownership.namespace,
-                archive_ownership.key,
-                archive_ownership.provider_ref,
-            ),
-        )
-        connection.execute(
-            """
-            INSERT INTO owned_storage_objects (
-                backend, namespace, key, provider_ref, object_kind, state, token,
-                size_bytes, sha256, etag, version_id, device, inode, ctime_ns,
-                committed_at, created_at, last_error, publication_generation
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            (
-                archive_ownership.backend,
-                archive_ownership.namespace,
-                archive_ownership.key,
-                archive_ownership.provider_ref,
-                archive_ownership.object_kind,
-                archive_ownership.state.value,
-                archive_ownership.token,
-                archive_ownership.size_bytes,
-                archive_ownership.sha256,
-                archive_ownership.etag,
-                archive_ownership.version_id,
-                archive_ownership.device,
-                archive_ownership.inode,
-                archive_ownership.ctime_ns,
-                archive_ownership.committed_at,
-                archive_ownership.created_at,
-                archive_ownership.last_error,
-                archive_ownership.publication_generation,
-            ),
-        )
+        _replace_restore_receipt(connection, archive_ownership)
         if cache_ownership is not None:
             # The cache is a rebuildable derivative, but while this restore is
             # unresolved it is still an exact source locator.  Carrying its
             # receipt into the staged DB makes terminal cleanup work after the
             # database swap instead of orphaning the private cache file.
-            connection.execute(
-                """
-                UPDATE owned_storage_objects SET state = 'retiring', next_recovery_at = NULL
-                WHERE backend = ? AND namespace = ? AND key = ?
-                  AND provider_ref IS ?
-                """,
-                (
-                    cache_ownership.backend,
-                    cache_ownership.namespace,
-                    cache_ownership.key,
-                    cache_ownership.provider_ref,
-                ),
-            )
-            connection.execute(
-                """
-                INSERT INTO owned_storage_objects (
-                    backend, namespace, key, provider_ref, object_kind, state, token,
-                    size_bytes, sha256, etag, version_id, device, inode, ctime_ns,
-                    committed_at, created_at, last_error, publication_generation
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    cache_ownership.backend,
-                    cache_ownership.namespace,
-                    cache_ownership.key,
-                    cache_ownership.provider_ref,
-                    cache_ownership.object_kind,
-                    cache_ownership.state.value,
-                    cache_ownership.token,
-                    cache_ownership.size_bytes,
-                    cache_ownership.sha256,
-                    cache_ownership.etag,
-                    cache_ownership.version_id,
-                    cache_ownership.device,
-                    cache_ownership.inode,
-                    cache_ownership.ctime_ns,
-                    cache_ownership.committed_at,
-                    cache_ownership.created_at,
-                    cache_ownership.last_error,
-                    cache_ownership.publication_generation,
-                ),
-            )
+            _replace_restore_receipt(connection, cache_ownership)
         connection.commit()
+
+
+def _replace_restore_receipt(
+    connection: sqlite3.Connection, ownership: OwnedStorageObject
+) -> None:
+    connection.execute(
+        """
+        UPDATE owned_storage_objects SET state = 'retiring', next_recovery_at = NULL
+        WHERE backend = ? AND namespace = ? AND key = ?
+          AND provider_ref IS ?
+        """,
+        (
+            ownership.backend,
+            ownership.namespace,
+            ownership.key,
+            ownership.provider_ref,
+        ),
+    )
+    connection.execute(
+        """
+        INSERT INTO owned_storage_objects (
+            backend, namespace, key, provider_ref, object_kind, state, token,
+            size_bytes, sha256, etag, version_id, device, inode, ctime_ns,
+            committed_at, created_at, last_error, publication_generation
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            ownership.backend,
+            ownership.namespace,
+            ownership.key,
+            ownership.provider_ref,
+            ownership.object_kind,
+            ownership.state.value,
+            ownership.token,
+            ownership.size_bytes,
+            ownership.sha256,
+            ownership.etag,
+            ownership.version_id,
+            ownership.device,
+            ownership.inode,
+            ownership.ctime_ns,
+            ownership.committed_at.isoformat(sep=" ")
+            if ownership.committed_at is not None
+            else None,
+            ownership.created_at.isoformat(sep=" "),
+            ownership.last_error,
+            ownership.publication_generation,
+        ),
+    )
 
 
 def _sync_restored_storage_identity(database_path: Path) -> None:

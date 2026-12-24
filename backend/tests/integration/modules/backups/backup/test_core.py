@@ -21,7 +21,7 @@ import sqlite3
 import tarfile
 import threading
 import time
-from datetime import timedelta
+from datetime import datetime, timedelta
 from functools import partial
 from pathlib import Path
 from typing import Callable, Iterator
@@ -67,6 +67,7 @@ from app.db.models import (
     RestoreMarker,
     StorageDeleteIntent,
     StorageObjectState,
+    SystemConfig,
 )
 from app.modules.backups import backup_destination
 from app.modules.backups.backup import restore_staging as backup_restore_staging
@@ -81,6 +82,7 @@ from tests.factories import (
     build_print_job,
     build_printer,
     build_provenance_source,
+    build_system_config,
     build_user,
     store_owned_bytes,
 )
@@ -531,6 +533,27 @@ def _auth_headers(env: BackupEnv) -> dict[str, str]:
 # The `s3` marker tells conftest.py these need a real endpoint; it starts one
 # container per run and stops the session if Docker is not available.
 requires_s3 = pytest.mark.s3
+
+
+@pytest.fixture
+def restore_receipts(
+    backup_env: BackupEnv,
+) -> tuple[OwnedStorageObject, OwnedStorageObject]:
+    with backup_env.new_session() as session:
+        archive = build_owned_storage_object(
+            session,
+            key="archive.tar.gz",
+            object_kind="backup",
+            created_at=datetime(2025, 1, 2, 3, 4, 5, 123400),
+        )
+        session.expunge(archive)
+        cache = build_owned_storage_object(
+            session,
+            key="cache.tar.gz",
+            object_kind="backup-cloud-cache",
+            committed_at=datetime(2025, 1, 2, 4, 5, 7),
+        )
+    return archive, cache
 
 
 @pytest.fixture
@@ -3439,6 +3462,79 @@ class TestStageRestoreArchive:
 
 
 class TestRestoreDatabase:
+    @pytest.mark.filterwarnings(
+        r"error::DeprecationWarning:app\.modules\.backups\.backup\.restore_blobs"
+    )
+    def test_restore_preserves_sqlite_receipt_timestamps(
+        self,
+        backup_env: BackupEnv,
+        restore_receipts: tuple[OwnedStorageObject, OwnedStorageObject],
+    ) -> None:
+        archive, cache = restore_receipts
+        archive.committed_at = datetime.fromisoformat("2025-01-02T03:04:06+00:00")
+        cache.created_at = datetime.fromisoformat("2025-01-02T04:05:06.000001+05:30")
+
+        backup_restore_blobs.bind_restored_database(
+            backup_env.db_file, [], archive_ownership=archive, cache_ownership=cache
+        )
+
+        with backup_env.new_session() as session:
+            rows = (
+                session.connection()
+                .exec_driver_sql(
+                    "SELECT key, created_at, committed_at FROM owned_storage_objects "
+                    "WHERE state = 'committed' ORDER BY key"
+                )
+                .all()
+            )
+        assert rows == [
+            (
+                "archive.tar.gz",
+                "2025-01-02 03:04:05.123400",
+                "2025-01-02 03:04:06+00:00",
+            ),
+            ("cache.tar.gz", "2025-01-02 04:05:06.000001+05:30", "2025-01-02 04:05:07"),
+        ]
+
+    def test_restore_binds_receipts_to_current_storage_identity(
+        self,
+        backup_env: BackupEnv,
+        restore_receipts: tuple[OwnedStorageObject, OwnedStorageObject],
+    ) -> None:
+        archive, cache = restore_receipts
+        with backup_env.new_session() as session:
+            build_system_config(session, storage_identity="b" * 64)
+
+        backup_restore_blobs.bind_restored_database(
+            backup_env.db_file, [], archive_ownership=archive, cache_ownership=cache
+        )
+
+        with backup_env.new_session() as session:
+            config = session.exec(select(SystemConfig)).one()
+            assert config.storage_identity == _overlay["storage_identity"]
+
+    def test_invalid_cache_receipt_rolls_back_archive_replacement(
+        self,
+        backup_env: BackupEnv,
+        restore_receipts: tuple[OwnedStorageObject, OwnedStorageObject],
+    ) -> None:
+        archive, cache = restore_receipts
+        cache.publication_generation = ""
+
+        with pytest.raises(
+            sqlite3.IntegrityError, match="publication_generation_present"
+        ):
+            backup_restore_blobs.bind_restored_database(
+                backup_env.db_file, [], archive_ownership=archive, cache_ownership=cache
+            )
+
+        with backup_env.new_session() as session:
+            rows = session.exec(select(OwnedStorageObject)).all()
+            assert {(row.id, row.state) for row in rows} == {
+                (archive.id, StorageObjectState.COMMITTED),
+                (cache.id, StorageObjectState.COMMITTED),
+            }
+
     def test_sync_restored_ownership_preserves_exact_provider_identity(
         self, backup_env: BackupEnv
     ) -> None:
@@ -3552,6 +3648,7 @@ class TestRestoreDatabase:
             archive_row = next(row for row in rows if row.key == archive.key)
             assert archive_row.provider_ref == archive.provider_ref
             assert archive_row.object_kind == "backup"
+            assert archive_row.committed_at is None
 
     def test_start_only_journal_does_not_promote_a_matching_stale_marker(
         self, backup_env: BackupEnv, monkeypatch: pytest.MonkeyPatch

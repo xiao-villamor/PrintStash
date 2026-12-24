@@ -455,7 +455,9 @@ commit IDs you reviewed. This optional check reads GitHub metadata and the
 patch without checking out PR code. It recognizes only a one-line English
 Library label correction or consumption of the New collection URL flag.
 It checks independent approval on the head, review threads, merge state,
-the CI workflow and its PR gate, then rereads the PR for changes.
+the CI workflow and its PR gate, then rereads the PR for changes. The
+complete set of checks must come from one workflow run. Every selected job
+must pass and only the jobs excluded by the Library selection may be skipped.
 
 Any other scope, stale result or incomplete evidence requires manual review.
 A candidate still needs independent regression and security checks. The

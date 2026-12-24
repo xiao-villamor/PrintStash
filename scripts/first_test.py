@@ -70,39 +70,68 @@ def python_module(path: str) -> ast.Module:
         raise ValueError(f"Cannot parse {path} with this Python version") from exc
 
 
+def disabled_mark(mark: ast.expr) -> bool:
+    if isinstance(mark, (ast.List, ast.Tuple)):
+        return any(map(disabled_mark, mark.elts))
+    name = mark.func if isinstance(mark, ast.Call) else mark
+    return ast.unparse(name) in {
+        "pytest.mark.skip",
+        "pytest.mark.skipif",
+        "pytest.mark.xfail",
+    }
+
+
 def disabled(scope: ast.Module | ast.ClassDef) -> bool:
-    return any(
-        isinstance(node, ast.Assign)
-        and any(isinstance(t, ast.Name) and t.id == "__test__" for t in node.targets)
-        and isinstance(node.value, ast.Constant)
-        and not node.value.value
-        for node in scope.body
-    )
+    if isinstance(scope, ast.ClassDef) and any(
+        map(disabled_mark, scope.decorator_list)
+    ):
+        return True
+    for node in scope.body:
+        if not isinstance(node, ast.Assign):
+            continue
+        names = {t.id for t in node.targets if isinstance(t, ast.Name)}
+        if (
+            "__test__" in names
+            and isinstance(node.value, ast.Constant)
+            and not node.value.value
+        ):
+            return True
+        if "pytestmark" in names and disabled_mark(node.value):
+            return True
+    return False
 
 
-def pytest_functions(
+def pytest_function(
     path: str, name: str, group: str | None = None
-) -> list[ast.FunctionDef | ast.AsyncFunctionDef]:
+) -> tuple[str, ast.FunctionDef | ast.AsyncFunctionDef] | None:
     module = python_module(path)
     if disabled(module):
-        return []
-    candidates = list(module.body) if group is None else []
+        return None
+    scopes = [("", module.body)] if group is None else []
+    classes = set()
     for node in module.body:
         if not isinstance(node, ast.ClassDef) or not node.name.startswith("Test"):
             continue
         if group is not None and group != node.name:
             continue
+        if node.name in classes:
+            return None
+        classes.add(node.name)
         if disabled(node) or any(
             isinstance(child, ast.FunctionDef) and child.name in {"__init__", "__new__"}
             for child in node.body
         ):
             continue
-        candidates.extend(node.body)
-    return [
-        fn
-        for fn in candidates
+        scopes.append((f"{node.name}::", node.body))
+    matches = [
+        (prefix + fn.name, fn)
+        for prefix, body in scopes
+        for fn in body
         if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)) and fn.name == name
     ]
+    if len(matches) != 1 or any(map(disabled_mark, matches[0][1].decorator_list)):
+        return None
+    return matches[0]
 
 
 _JS_TEXT = re.compile(
@@ -200,13 +229,12 @@ def command(owner: str, name: str, test: str) -> str:
     if owner.startswith("backend/app/") and re.fullmatch(
         r"backend/tests/(unit|integration)/[\w/]+/test_\w+\.py", test
     ):
-        if (
-            not re.fullmatch(r"test_\w+", name)
-            or len(pytest_functions(test, name)) != 1
-        ):
+        method = pytest_function(test, name)
+        if not re.fullmatch(r"test_\w+", name) or method is None:
             raise ValueError(f"Missing unique test {name} in {test}")
+        node, _ = method
         target = test.removeprefix("backend/")
-        return f"cd backend && ./scripts/test.sh fast {target} -k {name} -q"
+        return f"cd backend && ./scripts/test.sh fast {target}::{node} -q"
     package = re.fullmatch(
         r"(frontend(?:/packages/[\w-]+)?)/(src/[\w/-]+\.test\.tsx?)", test
     )
@@ -258,9 +286,9 @@ def pytest_target(
     ):
         raise ValueError(f"Invalid suites for {node}")
     group, method = node.split("::")
-    methods = pytest_functions(path, method, group)
-    if len(methods) != 1 or not any(
-        ast.unparse(d) == "pytest.mark.critical" for d in methods[0].decorator_list
+    match = pytest_function(path, method, group)
+    if match is None or not any(
+        ast.unparse(d) == "pytest.mark.critical" for d in match[1].decorator_list
     ):
         raise ValueError(f"Missing unique critical node {node} in {path}")
     services = sorted(s for s in suites if s.startswith("services-"))
@@ -440,9 +468,14 @@ def lookup(query: str) -> tuple[str, str]:
     if not query:
         raise ValueError("No matching first test for an empty query")
     mapped = mapped_test(query)
-    if not mapped or re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)+", query):
-        critical = critical_lookup(query, exact_only=bool(mapped))
+    single_word = query.isalnum() and (ROOT / MANIFEST).is_file()
+    if not mapped or single_word or re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)+", query):
+        critical = critical_lookup(query, exact_only=bool(mapped) and not single_word)
         if critical:
+            if mapped and single_word and query != critical.capability:
+                raise ValueError(
+                    f"Ambiguous query: {mapped[0]} or {critical.capability}"
+                )
             note = f" ({critical.requirements})" if critical.requirements else ""
             return f"{critical.capability} — {critical.path}{note}", critical.run
     if not mapped:

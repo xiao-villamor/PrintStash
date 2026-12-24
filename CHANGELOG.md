@@ -70,6 +70,9 @@
 
 ### Fixed
 
+- Printers with the same name now keep a consistent order. The printer dashboard counts active jobs in the database without loading the complete job history.
+- Restoring a local backup now preserves archive and cache receipt times without relying on Python’s deprecated SQLite date adapter.
+
 - **Printer service history.** Maintenance totals now count each displayed printer once, even when its service windows overlap. A retired printer no longer inflates the total. Equal timestamps have a stable order in the maintenance log and schedule.
 - **Service dates and manual prints.** New and edited maintenance records and newly logged prints keep the correct instant when the submitted time includes a UTC offset. Older records stay unchanged because their original offsets were lost. A maintenance category or note must contain more than whitespace.
 - **Document names.** Creating or renaming a Markdown document with only whitespace now returns 422. A rejected edit leaves the name and body intact.

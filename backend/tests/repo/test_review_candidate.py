@@ -5,6 +5,7 @@ import os
 import runpy
 import subprocess
 import sys
+from copy import deepcopy
 from pathlib import Path
 
 import pytest
@@ -31,6 +32,7 @@ def gate():
         "checkSuite": {
             "app": {"databaseId": 15368},
             "workflowRun": {
+                "databaseId": 456,
                 "event": "pull_request",
                 "workflow": {"databaseId": WORKFLOW},
             },
@@ -46,9 +48,29 @@ def pr(gate):
         "authorAssociation": "OWNER",
         "commit": {"oid": HEAD},
     }
+    checks = [
+        {**deepcopy(gate), "name": name, "conclusion": conclusion}
+        for name, conclusion in [
+            ("Select jobs", "SUCCESS"),
+            ("Backend quick (repository)", "SUCCESS"),
+            ("Printer core quick", "SKIPPED"),
+            ("Native kernels", "SKIPPED"),
+            ("Frontend checks and packages", "SUCCESS"),
+            ("Frontend tests (1/2)", "SUCCESS"),
+            ("Frontend tests (2/2)", "SUCCESS"),
+            ("Real-browser smoke", "SUCCESS"),
+            ("Viewer in a real browser", "SUCCESS"),
+            ("Installation harness", "SKIPPED"),
+            ("Restore between installations", "SUCCESS"),
+            ("Browser extension", "SKIPPED"),
+        ]
+    ]
     commit = {
         "oid": HEAD,
-        "statusCheckRollup": {"state": "SUCCESS", "contexts": connection(gate)},
+        "statusCheckRollup": {
+            "state": "SUCCESS",
+            "contexts": connection(*checks, gate),
+        },
     }
     return dict(
         state="OPEN",
@@ -70,11 +92,71 @@ def pr(gate):
 
 
 @pytest.fixture
-def policy():
+def policy(monkeypatch):
+    monkeypatch.syspath_prepend(str(SCRIPT.parent))
     return runpy.run_path(str(SCRIPT))
 
 
 class TestCandidateReview:
+    def test_accepts_the_complete_scoped_workflow(self, policy, pr):
+        checks = pr["commits"]["nodes"][0]["commit"]["statusCheckRollup"]["contexts"]
+        checks["nodes"].reverse()
+        assert policy["ready"](pr, BASE, HEAD, WORKFLOW)
+
+    @pytest.mark.parametrize(
+        "change",
+        [
+            "gate-only",
+            "missing",
+            "extra",
+            "duplicate",
+            "other-run",
+            "other-workflow",
+            "untrusted",
+            "missing-run",
+            "selected-skip",
+            "not-selected-failure",
+            "partial",
+            "pending",
+        ],
+    )
+    def test_requires_the_exact_check_set(self, policy, pr, change):
+        contexts = pr["commits"]["nodes"][0]["commit"]["statusCheckRollup"]["contexts"]
+        nodes = contexts["nodes"]
+        shard = next(c for c in nodes if c["name"] == "Frontend tests (2/2)")
+        run = shard["checkSuite"]["workflowRun"]
+        if change == "gate-only":
+            contexts["nodes"] = nodes[-1:]
+        elif change == "missing":
+            nodes.remove(shard)
+        elif change == "extra":
+            nodes.append({**shard, "name": "unknown"})
+        elif change == "duplicate":
+            nodes.append(shard)
+        elif change == "other-run":
+            run["databaseId"] += 1
+        elif change == "other-workflow":
+            run["workflow"]["databaseId"] += 1
+        elif change == "untrusted":
+            shard["checkSuite"]["app"]["databaseId"] += 1
+        elif change == "missing-run":
+            run["databaseId"] = None
+        elif change == "selected-skip":
+            shard["conclusion"] = "SKIPPED"
+        elif change == "not-selected-failure":
+            next(c for c in nodes if c["name"] == "Native kernels")["conclusion"] = (
+                "FAILURE"
+            )
+        elif change == "partial":
+            contexts["pageInfo"]["hasNextPage"] = True
+            with pytest.raises(ValueError, match="partial result"):
+                policy["ready"](pr, BASE, HEAD, WORKFLOW)
+            return
+        else:
+            shard["status"] = "IN_PROGRESS"
+
+        assert not policy["ready"](pr, BASE, HEAD, WORKFLOW)
+
     @pytest.mark.parametrize(
         "change",
         [

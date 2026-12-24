@@ -122,17 +122,17 @@ class TestFirstTest:
             (
                 "Library collection filter",
                 "backend/app/modules/library/model_views/browse.py",
-                "cd backend && ./scripts/test.sh fast tests/integration/api/v1/models/test_browse.py -k test_filters_collection_before_pagination -q",
+                "cd backend && ./scripts/test.sh fast tests/integration/api/v1/models/test_browse.py::TestBrowseModels::test_filters_collection_before_pagination -q",
             ),
             (
                 "storage quota",
                 "backend/app/modules/storage/capacity_policy.py",
-                "cd backend && ./scripts/test.sh fast tests/unit/modules/storage/test_capacity_policy.py -k test_allows_exact_remaining_capacity -q",
+                "cd backend && ./scripts/test.sh fast tests/unit/modules/storage/test_capacity_policy.py::TestCapacityPolicy::test_allows_exact_remaining_capacity -q",
             ),
             (
                 "saved views",
                 "backend/app/api/v1/saved_views.py",
-                "cd backend && ./scripts/test.sh fast tests/integration/api/v1/test_saved_views.py -k test_persists_the_view_for_the_caller -q",
+                "cd backend && ./scripts/test.sh fast tests/integration/api/v1/test_saved_views.py::TestCreateSavedView::test_persists_the_view_for_the_caller -q",
             ),
             (
                 "model detail edit unconfirmed",
@@ -152,27 +152,27 @@ class TestFirstTest:
             (
                 "lost start reply",
                 "backend/app/modules/printing/printer_jobs.py",
-                "cd backend && ./scripts/test.sh fast tests/integration/api/v1/printers/test_dispatch_sequences.py -k test_dispatch_sequence -q",
+                "cd backend && ./scripts/test.sh fast tests/integration/api/v1/printers/test_dispatch_sequences.py::TestDispatchSequences::test_dispatch_sequence -q",
             ),
             (
                 "printer readiness",
                 "backend/app/modules/printing/dispatch_readiness.py",
-                "cd backend && ./scripts/test.sh fast tests/integration/modules/printing/test_dispatch_readiness.py -k test_http_refuses_a_busy_printer -q",
+                "cd backend && ./scripts/test.sh fast tests/integration/modules/printing/test_dispatch_readiness.py::TestDispatchReadiness::test_http_refuses_a_busy_printer -q",
             ),
             (
                 "bed release",
                 "backend/app/modules/printing/fleet.py",
-                "cd backend && ./scripts/test.sh fast tests/integration/modules/printing/fleet/test_operator_decision.py -k test_releases_the_gate_when_the_operator_says_the_machine_is_ready -q",
+                "cd backend && ./scripts/test.sh fast tests/integration/modules/printing/fleet/test_operator_decision.py::TestOperatorDecision::test_releases_the_gate_when_the_operator_says_the_machine_is_ready -q",
             ),
             (
                 "notification delivery",
                 "backend/app/modules/notifications/notifications.py",
-                "cd backend && ./scripts/test.sh fast tests/integration/modules/notifications/test_notifications.py -k test_an_enqueued_event_is_delivered_once_its_transaction_commits -q",
+                "cd backend && ./scripts/test.sh fast tests/integration/modules/notifications/test_notifications.py::TestDeliveryJob::test_an_enqueued_event_is_delivered_once_its_transaction_commits -q",
             ),
             (
                 "backend/app/modules/library/document_creation.py",
                 "backend/app/modules/library/document_creation.py",
-                "cd backend && ./scripts/test.sh fast tests/integration/api/v1/test_documents.py -k test_returns_the_document_it_already_created -q",
+                "cd backend && ./scripts/test.sh fast tests/integration/api/v1/test_documents.py::TestRepeatedCreateRequest::test_returns_the_document_it_already_created -q",
             ),
         ],
     )
@@ -219,7 +219,7 @@ class TestFirstTest:
         result = lookup(REPO_ROOT, query)
 
         assert result.returncode == 0, result.stderr
-        assert result.stdout.splitlines()[-1].endswith(f" -k {test} -q")
+        assert result.stdout.splitlines()[-1].endswith(f"::{test} -q")
 
     @pytest.mark.parametrize("line", workflow_rows())
     def test_accepts_the_literal_workflow_headings(self, line):
@@ -235,8 +235,14 @@ class TestFirstTest:
         title, command = result.stdout.splitlines()
         assert title == f"{heading} — {owner} ({symbol})"
         args = shlex.split(command)
-        assert name in args
-        assert test.removeprefix(f"{args[1]}/") in args
+        path = test.removeprefix(f"{args[1]}/")
+        if args[1] == "backend":
+            assert args[4] == "fast"
+            assert args[5].split("::")[0] == path
+            assert args[5].split("::")[-1] == name
+        else:
+            assert name in args
+            assert path in args
 
     def test_locates_the_preview_settings_session_proof(self):
         result = lookup(
@@ -248,11 +254,54 @@ class TestFirstTest:
             "-t 'Model image recreation across sessions'"
         )
 
+    @pytest.mark.parametrize(
+        ("marker", "body"),
+        [
+            ("skip", "@{mark}\nclass TestGroup:\n    def test_it(self): pass"),
+            ("skip(reason='disabled')", "@{mark}\ndef test_it(): pass"),
+            ("skipif(True, reason='disabled')", "@{mark}\nasync def test_it(): pass"),
+            ("xfail(run=False)", "@{mark}\ndef test_it(): pass"),
+            ("skip", "def test_it(): pass\n@{mark}\ndef test_it(): pass"),
+            (
+                "skip",
+                "class TestGroup:\n    def test_it(self): pass\n"
+                "    @{mark}\n    def test_it(self): pass",
+            ),
+            (
+                "skip",
+                "class TestGroup:\n    def test_it(self): pass\n"
+                "@{mark}\nclass TestGroup:\n    def test_it(self): pass",
+            ),
+            ("skip", "pytestmark = {mark}\ndef test_it(): pass"),
+        ],
+    )
+    def test_rejects_disabled_python_tests(self, manifest_root, marker, body):
+        (manifest_root / "APP-MAP.md").write_text(
+            "### First tests by workflow\n"
+            "- **Example** — [example](backend/app/example.py). "
+            "Start with [test_it](backend/tests/unit/example/test_example.py).\n"
+        )
+        owner = manifest_root / "backend/app/example.py"
+        owner.parent.mkdir()
+        owner.write_text("def example(): pass")
+        target = manifest_root / "backend/tests/unit/example/test_example.py"
+        target.parent.mkdir(parents=True)
+        target.write_text("import pytest\n" + body.format(mark=f"pytest.mark.{marker}"))
+
+        result = lookup(manifest_root, "example")
+
+        assert result.returncode == 2
+        assert "test_it" in result.stderr
+        assert not result.stdout
+
     def test_narrows_a_filename_by_action(self):
         result = lookup(REPO_ROOT, "document_creation.py lost reply")
 
         assert result.returncode == 0, result.stderr
-        assert "-k test_returns_the_document_it_already_created" in result.stdout
+        assert (
+            "::TestRepeatedCreateRequest::test_returns_the_document_it_already_created"
+            in result.stdout
+        )
 
     @pytest.mark.parametrize(
         "query,error",

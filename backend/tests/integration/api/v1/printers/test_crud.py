@@ -26,6 +26,7 @@ from app.db.models import (
     PrinterStatus,
 )
 from app.db.transactions import begin_write
+from tests._statements import StatementLog
 from tests.factories import build_printer, build_printer_profile
 
 
@@ -39,6 +40,26 @@ def _use_threaded_db(threaded_hub_db: None) -> None:
 
 
 class TestListPrinters:
+    def test_breaks_name_ties_by_printer_id(
+        self,
+        client: TestClient,
+        auth_headers,
+        db_session: Session,
+        sql_statements: StatementLog,
+    ):
+        build_printer(db_session, "Delta", id=9)
+        build_printer(db_session, "Delta", id=3)
+        build_printer(db_session, "Alpha", id=7)
+        with sql_statements.recording():
+            response = client.get("/api/v1/printers", headers=auth_headers)
+
+        assert response.status_code == 200
+        assert [printer["id"] for printer in response.json()] == [7, 3, 9]
+        assert any(
+            "ORDER BY printers.name, printers.id" in stmt.sql
+            for stmt in sql_statements.statements
+        )
+
     def test_list_empty(self, client: TestClient, auth_headers):
         resp = client.get("/api/v1/printers", headers=auth_headers)
         assert resp.status_code == 200

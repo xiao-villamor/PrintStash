@@ -143,6 +143,36 @@ class TestListCollections:
         roles = {c["path"]: c["effective_role"] for c in resp.json()}
         assert roles == {"functional": "edit", "functional/brackets": "edit"}, resp.text
 
+    def test_counts_each_visible_collection_by_identity(
+        self,
+        client: TestClient,
+        make_collection: MakeCollection,
+        make_model: MakeModel,
+        make_user: MakeUser,
+        grant_role: GrantRole,
+        headers_for: HeadersFor,
+    ) -> None:
+        viewer = make_user("leaf-viewer")
+        parent = make_collection("Visible")
+        leaf = make_collection("Parts", parent=parent)
+        private = make_collection("Parts", parent=make_collection("Private"))
+        grant_role(viewer, parent, CollectionRole.VIEW)
+        make_model("Root part", collection=parent)
+        make_model("Leaf part", collection=leaf)
+        make_model("Discarded", collection=leaf, trashed=True)
+        make_model("Other part", collection=private)
+
+        response = client.get("/api/v1/collections", headers=headers_for(viewer))
+
+        assert response.status_code == 200
+        assert [
+            (row["id"], row["path"], row["parent_id"], row["model_count"])
+            for row in response.json()
+        ] == [
+            (parent.id, "visible", None, 2),
+            (leaf.id, "visible/parts", parent.id, 1),
+        ]
+
     def test_runs_the_same_statements_however_many_collections_it_lists(
         self,
         client: TestClient,

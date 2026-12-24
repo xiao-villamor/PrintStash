@@ -460,6 +460,15 @@ class TestArtifactUploadProbe:
             error_code="artifact_upload_cleanup_unproven",
         )
 
+        make_artifact_upload(
+            owner, state=ArtifactUploadState.CREATED, updated_at=utcnow()
+        )
+        make_artifact_upload(
+            owner,
+            state=ArtifactUploadState.FAILED,
+            updated_at=utcnow() - timedelta(hours=1),
+        )
+
         out = health_mod._artifact_uploads_probe()
 
         assert out == {
@@ -480,13 +489,14 @@ class TestProviderProbe:
         self, db_session: Session
     ) -> None:
         db_session.add(_printer("Ender"))
+        db_session.add(_printer("Other", status=PrinterStatus.OFFLINE))
         db_session.commit()
 
         out = health_mod._provider_probe()
 
         assert out["ok"] is True
-        assert out["configured"][PrinterProvider.MOONRAKER.value] == 1
-        assert out["status_counts"][PrinterStatus.READY.value] == 1
+        assert out["configured"] == {PrinterProvider.MOONRAKER.value: 2}
+        assert out["status_counts"] == {"ready": 1, "offline": 1}
 
     def test_ignores_a_trashed_printer(self, db_session: Session) -> None:
         db_session.add(_printer("Trashed", deleted_at=utcnow()))
@@ -507,10 +517,12 @@ class TestFleetSchedulerProbe:
         db_session.refresh(printer)
         gcode = db_session.exec(select(File).where(File.model_id == model.id)).one()
         build_print_job(db_session, gcode, printer=printer)
+        build_print_job(db_session, gcode, printer=printer, state=PrintJobState.FAILED)
 
         out = health_mod._fleet_scheduler_probe()
 
         assert out["counts"][PrintJobState.QUEUED.value] == 1
+        assert out["counts"][PrintJobState.FAILED.value] == 1
 
     def test_zero_fills_every_state(self, db_session: Session) -> None:
         out = health_mod._fleet_scheduler_probe()

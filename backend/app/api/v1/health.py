@@ -6,7 +6,7 @@ from importlib.util import find_spec
 from pathlib import Path
 
 from fastapi import APIRouter, Depends
-from sqlalchemy import func, text
+from sqlalchemy import func
 from sqlalchemy.engine.url import make_url
 from sqlmodel import col, select
 
@@ -72,12 +72,12 @@ def _database_probe() -> dict:
     try:
         url = make_url(settings.db_url)
         with get_session_factory().session() as session:
-            session.exec(text("SELECT 1"))
+            session.exec(select(1))
             counts = {
-                "models": session.exec(select(func.count(Model.id))).one(),
-                "files": session.exec(select(func.count(File.id))).one(),
-                "printers": session.exec(select(func.count(Printer.id))).one(),
-                "print_jobs": session.exec(select(func.count(PrintJob.id))).one(),
+                "models": session.exec(select(func.count(col(Model.id)))).one(),
+                "files": session.exec(select(func.count(col(File.id)))).one(),
+                "printers": session.exec(select(func.count(col(Printer.id)))).one(),
+                "print_jobs": session.exec(select(func.count(col(PrintJob.id)))).one(),
             }
         return {
             "ok": True,
@@ -105,13 +105,13 @@ def _artifact_uploads_probe() -> dict:
         )
         with get_session_factory().session() as session:
             stuck = session.exec(
-                select(func.count(ArtifactUploadSession.id)).where(
-                    ArtifactUploadSession.state.in_(active_states),
+                select(func.count(col(ArtifactUploadSession.id))).where(
+                    col(ArtifactUploadSession.state).in_(active_states),
                     ArtifactUploadSession.updated_at <= stale_before,
                 )
             ).one()
             cleanup_failures = session.exec(
-                select(func.count(ArtifactUploadSession.id)).where(
+                select(func.count(col(ArtifactUploadSession.id))).where(
                     ArtifactUploadSession.state == ArtifactUploadState.FAILED,
                     ArtifactUploadSession.error_code
                     == "artifact_upload_cleanup_unproven",
@@ -206,11 +206,13 @@ def _capacity_probe() -> dict:
                 .limit(1)
             ).first()
             active = int(
-                session.exec(select(func.count(CapacityReservation.operation_id))).one()
+                session.exec(
+                    select(func.count(col(CapacityReservation.operation_id)))
+                ).one()
             )
             recent_denials = int(
                 session.exec(
-                    select(func.count(CapacityAdmissionEvent.id)).where(
+                    select(func.count(col(CapacityAdmissionEvent.id))).where(
                         CapacityAdmissionEvent.occurred_at
                         >= utcnow() - timedelta(days=1)
                     )
@@ -276,7 +278,7 @@ def _provider_probe() -> dict:
     try:
         with get_session_factory().session() as session:
             rows = session.exec(
-                select(Printer.provider, Printer.status).where(live(Printer))
+                select(col(Printer.provider), col(Printer.status)).where(live(Printer))
             ).all()
         provider_counts: dict[str, int] = {}
         status_counts: dict[str, int] = {}
@@ -327,7 +329,9 @@ def _fleet_scheduler_probe() -> dict:
     try:
         with get_session_factory().session() as session:
             rows = session.exec(
-                select(PrintJob.state, func.count(PrintJob.id)).group_by(PrintJob.state)
+                select(col(PrintJob.state), func.count(col(PrintJob.id))).group_by(
+                    PrintJob.state
+                )
             ).all()
         counts = {state.value: count for state, count in rows}
         for state in PrintJobState:

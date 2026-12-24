@@ -23,6 +23,7 @@ from app.db.models import (
 )
 from app.db.scopes import live
 from app.db.session import get_session
+from app.db.stored_ids import stored_id
 from app.modules.backups import gc_planner
 from app.modules.identity import rbac, user_access
 from app.modules.identity.admission import serialize_account_changes
@@ -413,7 +414,7 @@ def list_audit(
 
 def _gc_read(session: Session, run: GcRun) -> dict:
     items = session.exec(
-        select(GcItem).where(GcItem.run_id == run.id).order_by(GcItem.id.asc())  # type: ignore[attr-defined]
+        select(GcItem).where(GcItem.run_id == run.id).order_by(col(GcItem.id).asc())
     ).all()
     body = run.model_dump(mode="json")
     body["items"] = [item.model_dump(mode="json") for item in items]
@@ -453,7 +454,7 @@ def run_gc(
 def read_active_gc_plan(session: Session = Depends(get_session)) -> dict | None:
     """Return the durable active plan so UI reloads cannot lose the interlock."""
     run = session.exec(
-        select(GcRun).where(GcRun.active_slot == 1).order_by(GcRun.id.desc())  # type: ignore[attr-defined]
+        select(GcRun).where(GcRun.active_slot == 1).order_by(col(GcRun.id).desc())
     ).first()
     return None if run is None else _gc_read(session, run)
 
@@ -474,7 +475,7 @@ def approve_gc_plan(
     admin: User = Depends(require_superuser),
 ) -> dict:
     try:
-        run = gc_planner.approve_plan(session, run_id, request.digest, int(admin.id))
+        run = gc_planner.approve_plan(session, run_id, request.digest, stored_id(admin))
     except gc_planner.GcSafetyError as exc:
         raise _gc_error(exc) from exc
     return _gc_read(session, run)

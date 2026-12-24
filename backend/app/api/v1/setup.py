@@ -25,6 +25,7 @@ from app.core.security import require_auth, require_superuser
 from app.core.session_cookie import set_session_cookie
 from app.db.models import SystemConfig, User
 from app.db.session import get_session
+from app.db.stored_ids import stored_id
 from app.modules.administration import (
     runtime_config,
     setup_bootstrap,
@@ -255,15 +256,16 @@ def complete_setup(
         session.rollback()
         raise
     user = ownership.user
+    user_id = stored_id(user)
     token = create_access_token(
-        user.id, user.username, scope="admin", auth_version=user.auth_version
+        user_id, user.username, scope="admin", auth_version=user.auth_version
     )
     setup_session.clear(response, request)
     set_session_cookie(response, token)
     response.headers["Cache-Control"] = "no-store"
     return SetupResponse(
         configured=True,
-        user_id=user.id,
+        user_id=user_id,
         username=user.username,
         storage_backend=str(settings.storage_backend),
         storage_provider=(body.storage_provider or str(settings.storage_backend)),

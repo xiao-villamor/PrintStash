@@ -45,6 +45,7 @@ from tests.factories import (
     build_user,
     store_owned_bytes,
 )
+from tests.factories.library_scale import build_library_at_scale
 from tests.factories.printers import build_print_job
 
 
@@ -983,6 +984,23 @@ class TestRunGc:
         assert resp.json()["rows"] == 0
         assert db_session.get(Model, model.id) is not None
 
+    def test_active_plan_lists_items_by_ascending_id(
+        self, client: TestClient, db_session: Session
+    ) -> None:
+        headers = _headers(build_user(db_session, "gc-order", superuser=True))
+        build_library_at_scale(db_session, collections=1, models=198)
+        expired = utcnow() - timedelta(days=365)
+        build_model(db_session, "First", trashed=expired)
+        build_model(db_session, "Second", trashed=expired)
+        created = client.post("/api/v1/admin/gc", headers=headers)
+        assert created.status_code == 200, created.text
+
+        recovered = client.get("/api/v1/admin/gc", headers=headers)
+
+        assert recovered.status_code == 200, recovered.text
+        first, second = recovered.json()["items"]
+        assert first["id"] < second["id"]
+
     def test_active_plan_can_be_recovered_after_a_page_reload(
         self, client: TestClient, db_session: Session
     ) -> None:
@@ -1052,11 +1070,13 @@ class TestRunGc:
         persisted = client.get(f"/api/v1/admin/gc/{run.id}", headers=_headers(admin))
         assert persisted.status_code == 200, persisted.text
         assert persisted.json()["digest"] == created["digest"]
-        monkeypatch.setattr(
-            admin_api.gc_planner,
-            "approve_plan",
-            lambda _session, run_id, digest, actor_id: run,
-        )
+        approver = build_user(db_session, "gc-approver", superuser=True)
+
+        def approve_plan(_session, run_id, digest, actor_id):
+            assert actor_id == approver.id
+            return run
+
+        monkeypatch.setattr(admin_api.gc_planner, "approve_plan", approve_plan)
         monkeypatch.setattr(
             admin_api.gc_planner,
             "abort_plan",
@@ -1070,7 +1090,7 @@ class TestRunGc:
 
         approved = client.post(
             f"/api/v1/admin/gc/{run.id}/approve",
-            headers=_headers(admin),
+            headers=_headers(approver),
             json={"digest": run.digest},
         )
         aborted = client.post(
