@@ -647,9 +647,7 @@ describe("MakerWorld MAIN-world seams", () => {
   });
 
   it("directs a challenged MakerWorld download to manual recovery", () => {
-    expect(makerWorldFailureMessage("challenge")).toContain(
-      "did not authorize the automatic download",
-    );
+    expect(makerWorldFailureMessage("challenge")).toContain("asking you to confirm you are human");
     expect(makerWorldFailureMessage("challenge")).toContain("Download the selected 3MF");
     expect(makerWorldFailureMessage("challenge")).toContain("attach it below");
   });

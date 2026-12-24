@@ -5665,7 +5665,7 @@ describe("popup browser adapters", () => {
     expect(element("#manual-file-panel").hidden).toBe(false);
     expect(element("#status-title").textContent?.trim()).toBe("Automatic download blocked");
     expect(element("#status-message").textContent).toBe(
-      "MakerWorld did not authorize the automatic download. Download the selected 3MF from MakerWorld, then attach it below.",
+      "MakerWorld is asking you to confirm you are human. Download the selected 3MF on its page, answer the check there, then attach it below.",
     );
     expect(element("#status-message").textContent).not.toContain("user_file_required");
     expect(element("#status-code").textContent).toBe("makerworld_links_failed · challenge");

@@ -1058,7 +1058,7 @@ export function makerWorldFailureMessage(code: MakerWorldFailureCode | undefined
     case "auth_required":
       return "Sign in to MakerWorld and check for files again, or attach a downloaded file here.";
     case "challenge":
-      return "MakerWorld did not authorize the automatic download. Download the selected 3MF from MakerWorld, then attach it below.";
+      return "MakerWorld is asking you to confirm you are human. Download the selected 3MF on its page, answer the check there, then attach it below.";
     case "response_too_large":
     case "response_too_deep":
     case "too_many_files":

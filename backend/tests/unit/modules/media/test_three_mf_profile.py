@@ -94,6 +94,27 @@ class TestReadProfile:
         with pytest.raises(ProfileError, match="project_profile_malformed"):
             read_profile(package(tmp_path, {}, duplicate=True))
 
+    def test_rejects_parts_whose_names_differ_only_in_case(self, tmp_path):
+        path = package(tmp_path, {"layer_height": "0.2"})
+        with zipfile.ZipFile(path, "a") as archive:
+            archive.writestr("metadata/Project_Settings.config", "{}")
+
+        with pytest.raises(ProfileError, match="project_profile_malformed"):
+            read_profile(path)
+
+    def test_reads_a_project_whose_attached_pictures_differ_only_in_case(
+        self, tmp_path
+    ):
+        path = package(tmp_path, {"layer_height": "0.2"})
+        with zipfile.ZipFile(path, "a") as archive:
+            archive.writestr("Auxiliaries/Profile Pictures/X2D.webp", b"front")
+            archive.writestr("Auxiliaries/Profile Pictures/x2d.webp", b"back")
+
+        result = read_profile(path)
+
+        assert result is not None
+        assert result.layer_height_mm == 0.2
+
     def test_rejects_duplicate_json_keys(self, tmp_path):
         with pytest.raises(ProfileError, match="project_profile_malformed"):
             read_profile(

@@ -24,6 +24,7 @@ from app.modules.media import three_mf_package as package
 
 PROJECT_SETTINGS = package.PROJECT_SETTINGS
 SLICE_INFO = "Metadata/slice_info.config"
+_ATTACHMENTS = "auxiliaries/"
 MAX_BYTES = 2 * 1024 * 1024
 MAX_ITEMS = 64
 MAX_TEXT = 512
@@ -379,7 +380,12 @@ def _package(
             if len(entries) > package.MAX_ENTRIES:
                 raise ProfileError(ProfileFailure.LIMITS)
             names = {entry.filename: entry for entry in entries}
-            if len({name.casefold() for name in names}) != len(entries):
+            parts = [
+                name
+                for name in (entry.filename.casefold() for entry in entries)
+                if not name.startswith(_ATTACHMENTS)
+            ]
+            if len(set(parts)) != len(parts):
                 raise ProfileError(ProfileFailure.MALFORMED)
             yield archive, names
     except _MALFORMED:
