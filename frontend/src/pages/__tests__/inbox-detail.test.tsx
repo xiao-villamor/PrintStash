@@ -276,7 +276,15 @@ describe("InboxDetailPage", () => {
       manifest: {
         schema_version: 3,
         kind: "model_files",
-        source: { provider: "makerworld", fields: {} },
+        source: {
+          provider: "makerworld",
+          canonical_url: "https://makerworld.com/en/models/1",
+          source_item_id: "1",
+          source_revision: null,
+          adapter_version: "makerworld-design-service-v1",
+          tags: [],
+          fields: {},
+        },
         files: ["keycaps", "base"].map((id) => ({
           id,
           name: `${id}.3mf`,
@@ -285,7 +293,7 @@ describe("InboxDetailPage", () => {
         })),
         selected_ids: ["keycaps", "base"],
         profiles: { keycaps: profile("keycaps"), base: profile("base") },
-      } as unknown as InboxItem["manifest"],
+      },
     };
     const piecesOption = () =>
       screen.queryByRole("checkbox", { name: "These print profiles are different pieces" });
