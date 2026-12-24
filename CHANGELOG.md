@@ -70,6 +70,7 @@
 
 ### Fixed
 
+- Building the images from a checkout works again. `docker buildx bake` builds the single container, and [deployment](docs/deployment.md#images-from-a-fork-or-a-local-build) shows how to build every image for your own registry.
 - **Statistics → Time series** keeps days without prints on the axis, so the chart runs to the end of the chosen range.
 - The **Library** panel on Home draws the columns of earlier weeks, which were invisible.
 - **Backups** no longer offers your own backups as unknown files when the data folder is a relative path or a symbolic link.

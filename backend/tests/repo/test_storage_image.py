@@ -94,15 +94,9 @@ class TestStorageImage:
             for step in steps
             if step.get("name") == "Smoke every final image before exporting digests"
         )
-        assert "'api printstash-api full'" in smoke["run"]
-        assert "'api-lite printstash-api-lite lite'" in smoke["run"]
-        assert smoke["run"].index('docker pull "$reference"') < smoke["run"].index(
-            "./scripts/test.sh image"
-        )
-        assert '--image "$reference" --variant "$variant"' in smoke["run"]
+        assert "scripts/container_images.py verify" in smoke["run"]
         assert steps.index(smoke) < next(
             index
             for index, step in enumerate(steps)
             if step.get("uses", "").startswith("actions/upload-artifact@")
         )
-        assert any("test-unified-image.sh" in step.get("run", "") for step in steps)

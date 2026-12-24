@@ -3,7 +3,7 @@
 # binary is static, so the same pinned release runs inside this image.
 FROM alexxit/go2rtc:1.9.15@sha256:e098de5c2f8040dc3d4784ed2d5cfdac3b0979f9349afe587ef6a670a14b9f4d AS camera-gateway
 
-FROM api-image
+FROM dependencies-image AS system
 
 # FFmpeg serves the gateway's transcodes and H.264 snapshots. The VA-API
 # drivers, plus Intel's media and Quick Sync runtimes on amd64, take effect only
@@ -25,6 +25,8 @@ COPY --from=camera-gateway /usr/local/bin/go2rtc /usr/local/bin/go2rtc
 # Fail the build, not the first start, if a pinned release cannot run here.
 RUN /usr/local/bin/go2rtc -version
 COPY --chmod=0444 go2rtc.yaml /etc/printstash/go2rtc.yaml
+
+FROM api-image
 
 COPY --from=frontend-image /usr/share/nginx/html /usr/share/nginx/html
 COPY --from=frontend-image /etc/nginx/templates/default.conf.template /app/nginx-server.template
