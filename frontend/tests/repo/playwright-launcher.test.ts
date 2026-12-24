@@ -51,6 +51,7 @@ async function sandbox(entry = "start-backend.sh") {
 import os, sys
 from pathlib import Path
 Path("../started").touch()
+Path("../interval").write_text(os.environ.get("VAULT_ANALYTICS_TELEMETRY_INTERVAL", ""))
 root = Path(os.environ["VAULT_DATA_ROOT"])
 assert not os.environ.get("VAULT_DB_URL")
 assert not os.environ.get("VAULT_STORAGE_BACKEND")
@@ -148,6 +149,18 @@ describe("start-backend.sh", () => {
     expect(existsSync(b.root)).toBe(false);
   });
 
+  it.each([
+    ["duckdb:///analytics.duckdb", "5s"],
+    ["duckdb:///foreign.duckdb", ""],
+    [undefined, ""],
+  ])("restricts the test sampling interval for %s", async (url, expected) => {
+    const { env, run, home } = await sandbox();
+    env.VAULT_ANALYTICS_URL = url;
+    env.VAULT_ANALYTICS_TELEMETRY_INTERVAL = "5s";
+    expect(await run()).toBe(17);
+    expect(readFileSync(join(home, "interval"), "utf8")).toBe(expected);
+  });
+
   it("cleans a caller's fresh root after migration failure", async () => {
     const { data, run } = await sandbox();
 
@@ -211,6 +224,7 @@ assert root == Path(os.environ["VAULT_DATA_ROOT"])
 assert not os.environ.get("VAULT_DB_URL")
 assert (root / "files").is_dir()
 Path("../started").touch()
+Path("../interval").write_text(os.environ.get("VAULT_ANALYTICS_TELEMETRY_INTERVAL", ""))
 `,
     );
 

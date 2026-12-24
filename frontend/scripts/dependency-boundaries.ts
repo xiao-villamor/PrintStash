@@ -1,5 +1,6 @@
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join, posix } from "node:path";
+import { defineRule, type ESTree } from "@oxlint/plugins";
 import { parseSync, Visitor, type Expression } from "oxc-parser";
 
 /** Paths are frontend-relative, including resolved workspace exports. */
@@ -138,13 +139,6 @@ const UI_FRAMEWORK_PACKAGES: ReadonlySet<string> = new Set([
   "sonner",
 ]);
 
-/**
- * A worker has no document, so its runtime graph cannot load React, DOM UI
- * packages, components, or modules that read the page. The client reads such
- * values and posts them as data. three's geometry and loaders need no document.
- * The graph sees imports only: a direct `window` or `document` access without
- * an import fails at run time, not here.
- */
 const WORKER_INCOMPATIBLE_PACKAGES: ReadonlySet<string> = new Set(
   [...UI_FRAMEWORK_PACKAGES].filter((name) => name !== "three" && name !== "three-stdlib"),
 );
@@ -366,12 +360,100 @@ function boundary(edge: DependencyEdge, packages: readonly WorkspacePackage[]): 
     return "Shared contracts cannot depend on application implementation";
   return null;
 }
+
+function browserBranch(
+  test: ESTree.Node,
+  globals: ReadonlySet<ESTree.Node>,
+  truthy: boolean,
+): boolean {
+  if (test.type !== "BinaryExpression") return false;
+  const { operator } = test;
+  const [probe, value] =
+    test.left.type === "Literal" ? [test.right, test.left] : [test.left, test.right];
+  if (
+    probe.type !== "UnaryExpression" ||
+    probe.operator !== "typeof" ||
+    !globals.has(probe.argument) ||
+    value.type !== "Literal"
+  )
+    return false;
+  if (operator === "===" || operator === "==")
+    return truthy ? value.value === "object" : value.value === "undefined";
+  if (operator === "!==" || operator === "!=")
+    return truthy ? value.value === "undefined" : value.value === "object";
+  return false;
+}
+
+function portableRead(node: ESTree.Node, globals: ReadonlySet<ESTree.Node>): boolean {
+  if (node.parent?.type === "UnaryExpression" && node.parent.operator === "typeof") return true;
+  for (let child = node; child.parent; child = child.parent) {
+    const parent = child.parent;
+    if (parent.type === "TSTypeQuery" || parent.type === "TSTypeReference") return true;
+    if (
+      (parent.type === "IfStatement" || parent.type === "ConditionalExpression") &&
+      child !== parent.test &&
+      browserBranch(parent.test, globals, child === parent.consequent)
+    )
+      return true;
+    if (
+      parent.type === "LogicalExpression" &&
+      child === parent.right &&
+      parent.operator !== "??" &&
+      browserBranch(parent.left, globals, parent.operator === "&&")
+    )
+      return true;
+    if (parent.type === "BlockStatement" && child.type !== "FunctionDeclaration") {
+      for (const statement of parent.body) {
+        if (statement === child) break;
+        if (statement.type !== "IfStatement" || !browserBranch(statement.test, globals, false))
+          continue;
+        const branch = statement.consequent;
+        const exit = branch.type === "BlockStatement" ? branch.body.at(-1) : branch;
+        if (exit?.type === "ReturnStatement" || exit?.type === "ThrowStatement") return true;
+      }
+    }
+  }
+  return false;
+}
+
+export const workerGlobals = defineRule({
+  create(context) {
+    return {
+      Program() {
+        const reads = new Map<ESTree.Node, string>();
+        for (const reference of context.sourceCode.scopeManager.globalScope!.through) {
+          const node = reference.identifier;
+          if (node.type !== "Identifier" || !reference.isRead()) continue;
+          if (node.name === "window" || node.name === "document") reads.set(node, node.name);
+          const member = node.parent;
+          if (
+            node.name !== "globalThis" ||
+            member?.type !== "MemberExpression" ||
+            member.object !== node
+          )
+            continue;
+          const key = member.property;
+          const name = member.computed
+            ? key.type === "Literal" && key.value
+            : key.type === "Identifier" && key.name;
+          if (name === "window" || name === "document") reads.set(member, name);
+        }
+        const globals = new Set(reads.keys());
+        for (const [node, name] of reads)
+          if (!portableRead(node, globals))
+            context.report({ node, message: `Workers cannot read ${name}` });
+      },
+    };
+  },
+});
+
 /**
  * Walk each worker's runtime imports from its entry and report the first
  * main-thread module on every path. Type-only edges are erased, and a nested
  * worker is its own entry.
  */
-function workerRealmViolations(edges: readonly DependencyEdge[]): DependencyDiagnostic[] {
+function inspectWorkerRealm(edges: readonly DependencyEdge[], files: ReadonlyMap<string, string>) {
+  const workerFiles = new Set<string>();
   const runtime = new Map<string, DependencyEdge[]>();
   for (const edge of edges)
     if (!edge.typeOnly && edge.kind !== "worker")
@@ -384,7 +466,8 @@ function workerRealmViolations(edges: readonly DependencyEdge[]): DependencyDiag
   for (const entry of entries) {
     const paths = new Map<string, string[]>([[entry, [entry]]]);
     const queue = [entry];
-    for (const file of queue)
+    for (const file of queue) {
+      if (files.has(file)) workerFiles.add(file);
       for (const edge of runtime.get(file) ?? []) {
         const path = [...paths.get(file)!, edge.target];
         if (mainThreadOnly(edge.target)) {
@@ -401,8 +484,9 @@ function workerRealmViolations(edges: readonly DependencyEdge[]): DependencyDiag
           queue.push(edge.target);
         }
       }
+    }
   }
-  return diagnostics;
+  return { workerFiles, diagnostics };
 }
 export interface DependencyCycle {
   members: string[];
@@ -619,7 +703,8 @@ export function inspectDependencies(
         message: `${violation}: ${edge.target}`,
       });
   }
-  diagnostics.push(...workerRealmViolations(edges));
+  const workers = inspectWorkerRealm(edges, project.files);
+  diagnostics.push(...workers.diagnostics);
   for (const exception of exceptions)
     if (!used.has(exception))
       diagnostics.push({
@@ -647,5 +732,5 @@ export function inspectDependencies(
       line: 1,
       message: group.members.join(" -> "),
     });
-  return { files, edges, diagnostics, runtimeCycles, allCycles };
+  return { files, edges, diagnostics, runtimeCycles, allCycles, workerFiles: workers.workerFiles };
 }

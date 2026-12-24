@@ -40,6 +40,7 @@
     "app/api/v1/printer_cameras.py",
     "app/api/v1/printer_config_files.py",
     "app/api/v1/printer_inspection.py",
+    "app/api/v1/saved_views.py",
     "app/api/v1/search.py",
     "app/api/v1/shipments.py",
     "app/api/v1/similarity.py",

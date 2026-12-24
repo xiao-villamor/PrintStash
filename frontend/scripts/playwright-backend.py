@@ -74,6 +74,8 @@ def launch(api, root, check_owner, *, delivery):
         "VAULT_ANALYTICS_URL",
         "VAULT_ANALYTICS_TELEMETRY_ENABLED",
     }
+    if ENV.get("VAULT_ANALYTICS_URL") == "duckdb:///analytics.duckdb":
+        allowed.add("VAULT_ANALYTICS_TELEMETRY_INTERVAL")
     if ENV.get("VAULT_SETUP_MODE") == "environment":
         allowed.update(
             {

@@ -70,6 +70,8 @@
 
 ### Fixed
 
+- **Resumable uploads.** Cancelling an upload during finalization or ingestion now returns a conflict and leaves the staged files available to the active operation.
+- **Saved views** reject names made entirely of spaces. A rejected rename leaves the original name and filters intact.
 - **Printer history** now records chamber temperatures reported by Bambu LAN and Elegoo Centauri printers, including 0 °C. Earlier gaps remain empty.
 - **Printer progress.** Missing or invalid progress from Bambu LAN, Elegoo Centauri, OctoPrint and PrusaLink leaves a gap in history. An unreadable OctoPrint percentage no longer interrupts readings from other printers.
 - **Documents.** The list now shows the correct time since your last edit in any time zone, even when an older server omits the UTC offset.

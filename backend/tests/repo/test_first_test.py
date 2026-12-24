@@ -84,6 +84,11 @@ class TestFirstTest:
                 "cd backend && ./scripts/test.sh fast tests/unit/modules/storage/test_capacity_policy.py -k test_allows_exact_remaining_capacity -q",
             ),
             (
+                "saved views",
+                "backend/app/api/v1/saved_views.py",
+                "cd backend && ./scripts/test.sh fast tests/integration/api/v1/test_saved_views.py -k test_persists_the_view_for_the_caller -q",
+            ),
+            (
                 "model detail edit unconfirmed",
                 "frontend/src/components/model-detail/use-model-edit.ts",
                 "cd frontend && pnpm exec vitest run src/components/model-detail/__tests__/index.test.tsx -t 'keeps an unconfirmed draft blocked when review fails'",
@@ -137,6 +142,13 @@ class TestFirstTest:
         ("query", "test"),
         [
             ("markdown document retry", "test_returns_the_document_it_already_created"),
+            (
+                "backend/app/api/v1/saved_views.py",
+                "test_persists_the_view_for_the_caller",
+            ),
+            ("upload abort", "test_abort_preserves_staging_during_ingestion"),
+            ("upload target", "test_finalize_rechecks_ingest_target"),
+            ("upload transition", "test_upload_protocol"),
             ("printer busy start", "test_http_refuses_a_busy_printer"),
             (
                 "printer chamber history",
@@ -211,6 +223,11 @@ class TestFirstTest:
             ("missing.py", "example"),
             ("backend/tests/unit/example/test_missing.py", "example"),
             ("backend/tests/unit/example/test_stale.py", "example"),
+            ("backend/tests/unit/example/test_doc.py", "example"),
+            ("backend/tests/unit/example/test_nested.py", "example"),
+            ("backend/tests/unit/example/test_helper.py", "example"),
+            ("backend/tests/unit/example/test_disabled.py", "example"),
+            ("backend/tests/unit/example/test_init.py", "example"),
             ("backend/tests/unit/example/test_current.py", "removed_owner"),
             ("../outside.py", "example"),
             ("broken(", "example"),
@@ -226,6 +243,19 @@ class TestFirstTest:
         stale = tmp_path / "backend/tests/unit/example/test_stale.py"
         stale.parent.mkdir(parents=True)
         stale.write_text("def test_other(): pass")
+        stale.with_name("test_doc.py").write_text('"""\ndef test_example(): pass\n"""')
+        stale.with_name("test_nested.py").write_text(
+            "def helper():\n    def test_example(): pass"
+        )
+        stale.with_name("test_helper.py").write_text(
+            "class Helper:\n    def test_example(self): pass"
+        )
+        stale.with_name("test_disabled.py").write_text(
+            "class TestDisabled:\n    __test__ = False\n    def test_example(self): pass"
+        )
+        stale.with_name("test_init.py").write_text(
+            "class TestInit:\n    def __init__(self): pass\n    def test_example(self): pass"
+        )
         stale.with_name("test_current.py").write_text("def test_example(): pass")
         (tmp_path / "APP-MAP.md").write_text(
             "### First tests by workflow\n"

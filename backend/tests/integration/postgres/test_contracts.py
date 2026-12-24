@@ -42,11 +42,13 @@ from app.db.models import (
     User,
 )
 from app.db.session import create_async_engine_for_db
+from app.db.stored_ids import stored_id
 from app.db.url import normalize_database_url
 from app.modules.identity.auth import create_refresh_token, rotate_refresh_token
 from app.modules.identity.printer_rbac import effective_printer_role
 from app.modules.identity.rbac import effective_collection_role
-from app.modules.library import provenance
+from app.modules.library import provenance, saved_views
+from app.schemas.saved_views import SavedViewCreate, SavedViewFilters, SavedViewUpdate
 from tests.containers import postgres_url
 from tests.factories import (
     build_collection,
@@ -236,6 +238,25 @@ class TestBootstrap:
 
 
 class TestCrud:
+    def test_saved_view_conflicts_leave_the_session_usable(
+        self, postgres_engine
+    ) -> None:
+        with Session(postgres_engine) as session:
+            owner = stored_id(build_user(session, "pg-views"))
+            first = SavedViewCreate(name="One", filters=SavedViewFilters())
+            second = SavedViewCreate(name="Two", filters=SavedViewFilters())
+            saved_views.create(session, owner, first)
+            view = saved_views.create(session, owner, second)
+
+            with pytest.raises(saved_views.SavedViewConflict):
+                saved_views.update(
+                    session, owner, view.id, SavedViewUpdate(name=" One ")
+                )
+            with pytest.raises(IntegrityError):
+                saved_views.create(session, -1, first)
+
+            assert saved_views.get_for_user(session, owner, view.id) == view
+
     def test_the_core_contracts_hold_on_postgres(self, postgres_engine) -> None:
         with Session(postgres_engine) as session:
             user = build_user(session, "pg-user")

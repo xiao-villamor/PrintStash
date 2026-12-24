@@ -42,18 +42,18 @@ from app.api.command_actor import (
     upload_ticket_actor,
 )
 from app.api.command_execution import bounded_command
+from app.api.v1.ingest_target import require_ingest_target
 from app.core.config import settings
 from app.core.errors import OperationError
 from app.core.logging import get_logger
 from app.core.security import ApiKeyOperation, allow_scoped_api_key, get_token_payload
 from app.db.models import (
     SUFFIX_TO_FILE_TYPE,
-    CollectionRole,
     FileRevisionStatus,
     IngestRequestKind,
     User,
 )
-from app.modules.identity import mcp_upload, rbac
+from app.modules.identity import mcp_upload
 from app.modules.ingestion import (
     archive_formats,
     importer,
@@ -62,7 +62,6 @@ from app.modules.ingestion import (
     staging_leases,
 )
 from app.modules.ingestion import background as ingest_background
-from app.modules.library import taxonomy
 from app.modules.storage import storage
 from app.modules.work import service as work_service
 from app.schemas.ingest import (
@@ -96,45 +95,6 @@ def authorize_model_upload(
     if grant is None:
         raise HTTPException(status_code=401, detail="invalid_mcp_upload_ticket")
     return ModelUploadActor(upload_ticket_actor(grant), grant.collection_id)
-
-
-def _require_ingest_collection(
-    session: Session,
-    user: User,
-    collection: str | None,
-    expected_collection_id: int | None = None,
-) -> None:
-    if not collection or not collection.strip():
-        if expected_collection_id is not None or not user.is_superuser:
-            raise HTTPException(status_code=403, detail="collection_required")
-        return
-    row = taxonomy.find_collection(session, collection)
-    if expected_collection_id is not None and (
-        row is None or row.id != expected_collection_id
-    ):
-        raise HTTPException(status_code=403, detail="collection_permission_denied")
-    if row is None:
-        if not user.is_superuser:
-            raise HTTPException(
-                status_code=403,
-                detail="collection_permission_denied",
-            )
-        return
-    rbac.require_collection_role(session, user, row.id, CollectionRole.EDIT)
-
-
-def _validate_target_library(session: Session, library_id: int | None) -> None:
-    """Reject a write-back target unless mirroring is on and the library exists."""
-    if library_id is None:
-        return
-    from app.db.models import ExternalLibrary
-    from app.modules.administration.runtime_config import external_libraries_enabled
-
-    if not external_libraries_enabled(session):
-        raise HTTPException(status_code=400, detail="external_libraries_disabled")
-    library = session.get(ExternalLibrary, library_id)
-    if library is None or not library.enabled:
-        raise HTTPException(status_code=400, detail="library_not_found")
 
 
 def _stage_upload(upload: UploadFile, suffix: str) -> tuple[Path, int, str]:
@@ -354,8 +314,9 @@ def ingest_orca(
                 "is_recommended": is_recommended,
             }
         )
-        _require_ingest_collection(session, current_user, collection)
-        _validate_target_library(session, target_library_id)
+        require_ingest_target(
+            session, current_user, collection, target_library_id=target_library_id
+        )
 
         staged, staged_size, staged_hash = _stage_upload(file, suffix)
         return _accept_staged(
@@ -416,12 +377,13 @@ def ingest_model(
         suffix = Path(original_filename).suffix.lower()
         if suffix not in ingest_background.SOURCE_SUFFIXES:
             raise HTTPException(status_code=400, detail="unsupported_file_type")
-        if authorization.collection_id is not None and target_library_id is not None:
-            raise HTTPException(status_code=403, detail="mcp_upload_target_denied")
-        _require_ingest_collection(
-            session, current_user, collection, authorization.collection_id
+        require_ingest_target(
+            session,
+            current_user,
+            collection,
+            target_library_id=target_library_id,
+            expected_collection_id=authorization.collection_id,
         )
-        _validate_target_library(session, target_library_id)
 
         staged, staged_size, staged_hash = _stage_upload(file, suffix)
         return _accept_staged(
@@ -464,7 +426,7 @@ def ingest_url(
             importer.validate_public_url(req.url.strip())
         except importer.ImportError_ as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
-        _require_ingest_collection(session, current_user, req.collection)
+        require_ingest_target(session, current_user, req.collection)
 
         assert current_user.id is not None
         request = requests.create(
@@ -552,7 +514,7 @@ def select_archive_entries(
         )
         if not req.names and not req.entry_ids:
             raise HTTPException(status_code=400, detail="no_entries_selected")
-        _require_ingest_collection(session, current_user, req.collection)
+        require_ingest_target(session, current_user, req.collection)
         entries = list(manifest.get("entries", []))
         selected_names = list(req.names)
         if req.entry_ids:
@@ -649,7 +611,7 @@ def select_model_files(
         chosen = [f for f in manifest.get("files", []) if f.get("file_id") in wanted]
         if not chosen:
             raise HTTPException(status_code=400, detail="no_files_selected")
-        _require_ingest_collection(session, current_user, req.collection)
+        require_ingest_target(session, current_user, req.collection)
 
         assert current_user.id is not None
         request = requests.create(
@@ -709,7 +671,7 @@ def select_collection_members(
             if req.collection
             else str(manifest.get("target_collection") or "")
         )
-        _require_ingest_collection(session, current_user, req.collection)
+        require_ingest_target(session, current_user, req.collection)
 
         assert current_user.id is not None
         request = requests.create(

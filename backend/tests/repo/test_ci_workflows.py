@@ -7,10 +7,11 @@ import json
 import os
 import re
 import runpy
+import shlex
 import subprocess
 import sys
 import tomllib
-from collections import defaultdict
+from collections import Counter, defaultdict
 from fnmatch import fnmatch
 from glob import glob
 from io import BytesIO
@@ -1111,6 +1112,7 @@ class TestDeepSuite:
                 "storage",
                 "sessions",
                 "printing",
+                "analytics",
             )
         ]
         step = next(
@@ -1127,6 +1129,48 @@ class TestDeepSuite:
         config = (REPO_ROOT / "frontend/playwright.real.config.ts").read_text()
         assert "workers: 1" in config
         assert "fullyParallel: false" in config
+
+    def test_runs_every_local_browser_configuration(self):
+        package = json.loads((REPO_ROOT / "frontend/package.json").read_text())
+        local = package["scripts"]["test:e2e:real"]
+        expected = Counter()
+        for invocation in local.split("&&"):
+            command = " ".join(shlex.split(invocation))
+            match = re.fullmatch(
+                r"(?:(\w+=\S+) )?playwright test (?:--config[= ]|-c )([\w.-]+)", command
+            )
+            assert match, f"Unaccounted browser invocation: {invocation}"
+            expected[match.groups()] += 1
+        job = _workflow("deep-ci.yml")["jobs"]["browser-real"]
+        suites = {row["suite"] for row in job["strategy"]["matrix"]["include"]}
+        run = next(
+            step["run"]
+            for step in job["steps"]
+            if step.get("name") == "Run isolated browser suite"
+        )
+        commands = re.findall(r"(?ms)^ +([\w-]+)\)\n(.*?)^ +;;", run)
+        actual = Counter()
+        for suite, body in commands:
+            if suite not in suites:
+                continue
+            for line in body.splitlines():
+                if "pnpm exec playwright test" not in line:
+                    continue
+                command = " ".join(shlex.split(line))
+                match = re.fullmatch(
+                    r"(?:(\w+=\S+) )?pnpm exec playwright test (?:--config[= ]|-c )([\w.-]+)"
+                    r"(?: --shard=\$SHARD)? --fail-on-flaky-tests(?: --global-timeout=\d+)?",
+                    command,
+                )
+                assert match, f"Unaccounted browser invocation in {suite}: {line}"
+                mode, config = match.groups()
+                actual[
+                    None if mode and mode.startswith("PRINTSTASH_CRITICAL=") else mode,
+                    config,
+                ] += 1
+
+        assert not expected - actual, expected - actual
+        assert {key: actual[key] for key in expected} == expected
 
     def test_deep_browser_requires_actual_pass(self):
         jobs = _workflow("deep-ci.yml")["jobs"]

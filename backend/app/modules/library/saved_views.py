@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, col, select
@@ -59,20 +60,38 @@ def get_for_user(session: Session, user_id: int, view_id: int) -> SavedViewRead 
     return _read(row) if row and not uses_retired_filter(row.filters_json) else None
 
 
-def create(session: Session, user_id: int, payload: SavedViewCreate) -> SavedViewRead:
-    row = SavedView(
-        user_id=user_id,
-        name=payload.name.strip(),
-        filters_json=payload.filters.model_dump_json(exclude_none=True),
-    )
+def _duplicate_name(error: IntegrityError) -> bool:
+    cause = error.orig
+    if isinstance(cause, sqlite3.IntegrityError):
+        return (
+            cause.sqlite_errorcode == sqlite3.SQLITE_CONSTRAINT_UNIQUE
+            and str(cause)
+            == "UNIQUE constraint failed: saved_views.user_id, saved_views.name"
+        )
+    diagnostic = getattr(cause, "diag", None)
+    return getattr(diagnostic, "constraint_name", None) == "uq_saved_views_user_name"
+
+
+def _save(session: Session, row: SavedView) -> SavedViewRead:
     session.add(row)
     try:
         session.commit()
     except IntegrityError as exc:
         session.rollback()
+        if not _duplicate_name(exc):
+            raise
         raise SavedViewConflict from exc
     session.refresh(row)
     return _read(row)
+
+
+def create(session: Session, user_id: int, payload: SavedViewCreate) -> SavedViewRead:
+    row = SavedView(
+        user_id=user_id,
+        name=payload.name,
+        filters_json=payload.filters.model_dump_json(exclude_none=True),
+    )
+    return _save(session, row)
 
 
 def update(
@@ -84,18 +103,11 @@ def update(
     if row is None or uses_retired_filter(row.filters_json):
         return None
     if payload.name is not None:
-        row.name = payload.name.strip()
+        row.name = payload.name
     if payload.filters is not None:
         row.filters_json = payload.filters.model_dump_json(exclude_none=True)
     row.updated_at = utcnow()
-    session.add(row)
-    try:
-        session.commit()
-    except IntegrityError as exc:
-        session.rollback()
-        raise SavedViewConflict from exc
-    session.refresh(row)
-    return _read(row)
+    return _save(session, row)
 
 
 def delete(session: Session, user_id: int, view_id: int) -> bool:

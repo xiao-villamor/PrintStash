@@ -62,13 +62,51 @@ def source(path: str) -> str:
     return file.read_text(encoding="utf-8")
 
 
+def python_module(path: str) -> ast.Module:
+    try:
+        return ast.parse(source(path), filename=path)
+    except SyntaxError as exc:
+        raise ValueError(f"Cannot parse {path} with this Python version") from exc
+
+
+def disabled(scope: ast.Module | ast.ClassDef) -> bool:
+    return any(
+        isinstance(node, ast.Assign)
+        and any(isinstance(t, ast.Name) and t.id == "__test__" for t in node.targets)
+        and isinstance(node.value, ast.Constant)
+        and not node.value.value
+        for node in scope.body
+    )
+
+
+def pytest_functions(
+    path: str, name: str, group: str | None = None
+) -> list[ast.FunctionDef | ast.AsyncFunctionDef]:
+    module = python_module(path)
+    if disabled(module):
+        return []
+    candidates = list(module.body) if group is None else []
+    for node in module.body:
+        if not isinstance(node, ast.ClassDef) or not node.name.startswith("Test"):
+            continue
+        if group is not None and group != node.name:
+            continue
+        if disabled(node) or any(
+            isinstance(child, ast.FunctionDef) and child.name in {"__init__", "__new__"}
+            for child in node.body
+        ):
+            continue
+        candidates.extend(node.body)
+    return [
+        fn
+        for fn in candidates
+        if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)) and fn.name == name
+    ]
+
+
 def defines(owner: str, symbol: str) -> bool:
-    text = source(owner)
     if owner.endswith(".py"):
-        try:
-            module = ast.parse(text, filename=owner)
-        except SyntaxError as exc:
-            raise ValueError(f"Cannot parse {owner} with this Python version") from exc
+        module = python_module(owner)
         return any(
             isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef))
             and node.name == symbol
@@ -77,7 +115,7 @@ def defines(owner: str, symbol: str) -> bool:
     return bool(
         re.search(
             rf"(?m)^[ \t]*(?:export )?(?:async )?(?:function|class|const) {re.escape(symbol)}\b",
-            text,
+            source(owner),
         )
     )
 
@@ -86,10 +124,11 @@ def command(owner: str, name: str, test: str) -> str:
     if owner.startswith("backend/app/") and re.fullmatch(
         r"backend/tests/(unit|integration)/[\w/]+/test_\w+\.py", test
     ):
-        if not re.fullmatch(r"test_\w+", name) or not re.search(
-            rf"(?m)^\s*(?:async )?def {name}\(", source(test)
+        if (
+            not re.fullmatch(r"test_\w+", name)
+            or len(pytest_functions(test, name)) != 1
         ):
-            raise ValueError(f"Missing test {name} in {test}")
+            raise ValueError(f"Missing unique test {name} in {test}")
         target = test.removeprefix("backend/")
         return f"cd backend && ./scripts/test.sh fast {target} -k {name} -q"
     package = re.fullmatch(
@@ -140,14 +179,7 @@ def pytest_target(
     ):
         raise ValueError(f"Invalid suites for {node}")
     group, method = node.split("::")
-    module = ast.parse(source(path), filename=path)
-    methods = [
-        fn
-        for cls in module.body
-        if isinstance(cls, ast.ClassDef) and cls.name == group
-        for fn in cls.body
-        if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)) and fn.name == method
-    ]
+    methods = pytest_functions(path, method, group)
     if len(methods) != 1 or not any(
         ast.unparse(d) == "pytest.mark.critical" for d in methods[0].decorator_list
     ):

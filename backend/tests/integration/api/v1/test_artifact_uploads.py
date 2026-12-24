@@ -34,6 +34,7 @@ from app.db.models import (
     FileType,
     Model,
 )
+from app.modules.administration import runtime_config
 from app.modules.ingestion.artifact_uploads import (
     ArtifactUploadError,
     SqlArtifactUploadManager,
@@ -137,6 +138,150 @@ class _NativeUploadBackend:
 
 
 class TestArtifactUploads:
+    @pytest.mark.parametrize(
+        ("collection", "enabled", "status", "detail", "reads"),
+        [
+            ("  ", False, 403, "collection_required", []),
+            (
+                "unknown",
+                False,
+                403,
+                "collection_permission_denied",
+                ["collections", "collections"],
+            ),
+            (
+                "restricted",
+                False,
+                403,
+                "collection_permission_denied",
+                ["collections", "grants"],
+            ),
+            (
+                "allowed",
+                False,
+                400,
+                "external_libraries_disabled",
+                ["collections", "grants", "system_config"],
+            ),
+            (
+                "allowed",
+                True,
+                400,
+                "library_not_found",
+                ["collections", "grants", "system_config", "external_libraries"],
+            ),
+        ],
+    )
+    def test_upload_checks_collection_before_library(
+        self,
+        client,
+        db_session,
+        make_user,
+        make_collection,
+        grant_role,
+        headers_for,
+        sql_statements,
+        collection,
+        enabled,
+        status,
+        detail,
+        reads,
+    ):
+        editor = make_user()
+        grant_role(editor, make_collection("Restricted"), CollectionRole.VIEW)
+        grant_role(editor, make_collection("Allowed"), CollectionRole.EDIT)
+        runtime_config.set_external_libraries_enabled(db_session, enabled)
+        headers = headers_for(editor)
+        request = _request(b"x") | {"collection": collection, "target_library_id": 999}
+
+        with sql_statements.recording():
+            response = client.post(
+                "/api/v1/artifact-uploads", json=request, headers=headers
+            )
+
+        assert (response.status_code, response.json()["detail"]) == (status, detail)
+        assert not db_session.exec(select(ArtifactUploadSession)).all()
+        assert [
+            "grants" if "JOIN collection_permissions" in statement.sql else table
+            for statement in sql_statements.statements
+            for table in ("collections", "system_config", "external_libraries")
+            if f"FROM {table} " in statement.sql
+        ] == reads
+
+    @pytest.mark.parametrize("collection", [None, "  ", "brand/new"])
+    def test_upload_accepts_superuser_collection_fallback(
+        self,
+        client,
+        auth_headers,
+        collection,
+        sql_statements,
+    ):
+        with sql_statements.recording():
+            response = client.post(
+                "/api/v1/artifact-uploads",
+                headers=auth_headers,
+                json=_request(b"x") | {"collection": collection},
+            )
+        assert response.status_code == 201, response.text
+        assert not any(
+            "FROM external_libraries" in s.sql for s in sql_statements.statements
+        )
+
+    @pytest.mark.parametrize(
+        ("revoked", "status", "detail"),
+        [
+            ("collection", 403, "collection_permission_denied"),
+            ("library", 400, "library_not_found"),
+        ],
+    )
+    def test_finalize_rechecks_ingest_target(
+        self,
+        client,
+        db_session,
+        tmp_path,
+        make_user,
+        make_collection,
+        grant_role,
+        headers_for,
+        make_external_library,
+        revoked,
+        status,
+        detail,
+    ):
+        use_local_storage(tmp_path)
+        runtime_config.set_external_libraries_enabled(db_session, True)
+        library = make_external_library(tmp_path / "nas")
+        editor = make_user()
+        collection = make_collection("Allowed")
+        grant = grant_role(editor, collection, CollectionRole.EDIT)
+        headers = headers_for(editor)
+        payload = content.gcode()
+        request = _request(payload) | {
+            "purpose": "gcode",
+            "filename": "part.gcode",
+            "collection": collection.path,
+            "target_library_id": library.id,
+        }
+        created = client.post("/api/v1/artifact-uploads", json=request, headers=headers)
+        assert created.status_code == 201, created.text
+        upload_id = created.json()["id"]
+        assert _put_chunk(client, headers, upload_id, payload).status_code == 200
+        if revoked == "collection":
+            db_session.delete(grant)
+        else:
+            library.enabled = False
+        db_session.commit()
+
+        response = client.post(
+            f"/api/v1/artifact-uploads/{upload_id}/finalize", headers=headers
+        )
+
+        assert (response.status_code, response.json()["detail"]) == (status, detail)
+        pending = db_session.get(ArtifactUploadSession, upload_id)
+        assert pending is not None
+        assert pending.state == ArtifactUploadState.UPLOADING
+        assert pending.job_id is None
+
     def test_preserves_active_upload_verification_during_recovery(
         self, client, auth_headers, tmp_path, monkeypatch
     ):
@@ -597,6 +742,12 @@ class TestArtifactUploads:
         assert (
             finalized.json()["verified_sha256"] == hashlib.sha256(payload).hexdigest()
         )
+
+        path = f"/api/v1/artifact-uploads/{upload_id}"
+        cancellation = client.delete(path, headers=auth_headers)
+        assert cancellation.status_code == 409
+        assert cancellation.json()["detail"] == "artifact_upload_state_conflict"
+        assert client.get(path, headers=auth_headers).json() == finalized.json()
 
         rows = db_session.exec(
             select(ArtifactUploadPart).where(ArtifactUploadPart.session_id == upload_id)

@@ -609,6 +609,9 @@ jobs:
           - suite: printing
             shard: 1
             shards: 1
+          - suite: analytics
+            shard: 1
+            shards: 1
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -677,6 +680,9 @@ jobs:
               ;;
             printing)
               pnpm exec playwright test --config=playwright.printing.config.ts --fail-on-flaky-tests
+              ;;
+            analytics)
+              pnpm exec playwright test --config=playwright.analytics.config.ts --fail-on-flaky-tests
               ;;
             *) exit 2 ;;
           esac
