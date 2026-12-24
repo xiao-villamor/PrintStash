@@ -79,7 +79,7 @@ class Report:
     def record(self, operation: str, status: int) -> None:
         self.requests += 1
         self.attempted.add(operation)
-        if status < 400:
+        if 200 <= status < 300:
             self.accepted.add(operation)
 
     @property

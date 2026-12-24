@@ -29,7 +29,7 @@ from app.db.models import Collection
 from app.db.session import get_session_factory
 from app.schemas.documents import DocumentListItem, DocumentRead
 from app.schemas.printer_send_errors import SendDomainError, SendValidationError
-from tests.api_fuzz.campaign import Campaign, Network, Verdict
+from tests.api_fuzz.campaign import Campaign, Network, Report, Verdict
 from tests.api_fuzz.generation import Depth
 from tests.api_fuzz.installation import installed
 from tests.api_fuzz.rows import HIDDEN
@@ -41,6 +41,20 @@ SEED = 1120
 SECONDS = 170
 SHARES = 4
 ROLES = (Role.ADMINISTRATOR, Role.OPERATOR, Role.VIEWER, Role.ANONYMOUS)
+REQUIRED_SUCCESSES = {
+    "GET /api/v1/artifact-uploads/{session_id}/plan",
+    "GET /api/v1/documents",
+    "POST /api/v1/documents",
+    "GET /api/v1/documents/{document_id}",
+    "PUT /api/v1/documents/{document_id}",
+    "GET /api/v1/fleet/overview",
+    "GET /api/v1/fleet/queue",
+    "PATCH /api/v1/fleet/queue/{job_id}",
+    "GET /api/v1/printers/{printer_id}/material-state",
+    "PUT /api/v1/printers/{printer_id}/material-state/manual",
+    "GET /api/v1/saved-views",
+    "POST /api/v1/saved-views",
+}
 FAULTY_OPERATIONS = {
     (Role.ADMINISTRATOR, "POST /error", Rule.SERVER_ERROR),
     (Role.ADMINISTRATOR, "GET /contract", Rule.CONTRACT),
@@ -139,6 +153,12 @@ class Stored:
         return "stored-request"
 
 
+def _assert_exercised(report: Report, labels: list[str]) -> None:
+    missing = REQUIRED_SUCCESSES.intersection(labels) - report.accepted
+    assert not missing, "Missing 2xx response for " + ", ".join(sorted(missing))
+    assert len(report.accepted) >= len(labels) * 0.4, str(report)
+
+
 class TestPublishedOperations:
     @pytest.mark.parametrize(
         "work",
@@ -150,16 +170,18 @@ class TestPublishedOperations:
     ) -> None:
         with campaign_on(app) as campaign:
             if isinstance(work, Stored):
-                report, expected = campaign.replay(work.request), 0.0
-            else:
-                labels = campaign.labels()[work.index :: SHARES]
-                report = campaign.explore(
-                    ROLES, labels, seed=SEED, depth=Depth(1, 0), seconds=SECONDS
-                )
-                expected = len(labels) * 0.4
+                report = campaign.replay(work.request)
+                assert report.verdict is Verdict.CLEAN, str(report)
+                return
+            eligible = campaign.labels()
+            assert REQUIRED_SUCCESSES <= set(eligible)
+            labels = eligible[work.index :: SHARES]
+            report = campaign.explore(
+                ROLES, labels, seed=SEED, depth=Depth(1, 0), seconds=SECONDS
+            )
 
         assert report.verdict is Verdict.CLEAN, str(report)
-        assert len(report.accepted) >= expected, str(report)
+        _assert_exercised(report, labels)
 
     def test_the_operations_left_out_are_still_published(self, app: FastAPI) -> None:
         published = {
@@ -172,6 +194,22 @@ class TestPublishedOperations:
 
 
 class TestCampaign:
+    @pytest.mark.parametrize("status", [100, 301, 304, 403, 422])
+    def test_requires_a_successful_body_path_despite_the_aggregate(
+        self, status: int
+    ) -> None:
+        required = "POST /api/v1/saved-views"
+        report = Report(seed=SEED)
+        report.record("GET /api/v1/saved-views", 200)
+        report.record(required, status)
+
+        assert report.accepted == {"GET /api/v1/saved-views"}
+        with pytest.raises(AssertionError, match=required):
+            _assert_exercised(report, ["GET /api/v1/saved-views", required])
+
+        report.record(required, 201)
+        _assert_exercised(report, ["GET /api/v1/saved-views", required])
+
     def test_judges_the_unmodified_payload(self, campaign_on) -> None:
         application = FastAPI()
 

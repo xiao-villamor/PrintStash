@@ -23,10 +23,13 @@ from sqlmodel import Session, select
 import app.modules.ingestion.provider_metadata_cache as provider_metadata_cache
 from app.core.time import utcnow
 from app.db.models import BrowserDevice, CaptureProvider, ProviderConnection, User
+from app.db.session import SQLiteSessionFactory
+from app.modules.ingestion import import_resolvers
 from app.modules.ingestion import provider_connections as service
 from app.modules.ingestion.capture_provider_connections import (
     MyMiniFactoryTokens,
     ProviderConnectionError,
+    ProviderIdentity,
     ProviderModelMetadata,
 )
 from tests.factories import build_user
@@ -522,3 +525,47 @@ class TestTokenExpiryArithmetic:
         # starting a competing transaction on the same row.
         assert client.refresh_calls == ["old-refresh", "new-refresh"]
         assert client.metadata_tokens == ["new-access", "new-access"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("rejected", [False, True])
+async def test_caches_a_successful_rotation(
+    db_session: Session,
+    connect,
+    mmf_configured,
+    monkeypatch: pytest.MonkeyPatch,
+    rejected: bool,
+) -> None:
+    owner = connect(expires_in=timedelta(seconds=600 if rejected else -1)).id
+    assert owner is not None
+    provider_metadata_cache.invalidate_provider_metadata_cache(owner, "myminifactory")
+    url = "https://www.myminifactory.com/object/123"
+    context = import_resolvers.ProviderResolutionContext(
+        owner, SQLiteSessionFactory(db_session.get_bind().engine)
+    )
+
+    class Client(_Client):
+        async def model_metadata(self, model_id: str, tokens: MyMiniFactoryTokens):
+            item = await super().model_metadata(model_id, tokens)
+            return ProviderModelMetadata(
+                item.model_id,
+                item.title,
+                None,
+                None,
+                None,
+                identity=ProviderIdentity(provider_id=model_id, canonical_url=url),
+            )
+
+    client = Client(
+        refreshed=MyMiniFactoryTokens("new-access", "new-refresh", 3600),
+        metadata_failures=int(rejected),
+    )
+    monkeypatch.setattr(service, "get_mmf_client", lambda: client)
+    for _ in range(2):
+        result = await import_resolvers.resolve_connected_provider_capture(url, context)
+        assert result is not None
+        assert result.source.fields["title"].value == "Model"
+    assert client.refresh_calls == ["old-refresh"]
+    assert client.metadata_tokens == (["old-access"] if rejected else []) + [
+        "new-access"
+    ]

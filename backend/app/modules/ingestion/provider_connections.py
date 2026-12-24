@@ -6,6 +6,7 @@ import hashlib
 import hmac
 import secrets
 from collections.abc import Awaitable, Callable
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from typing import Protocol, TypeVar
 from urllib.parse import urlencode
@@ -15,7 +16,7 @@ from sqlalchemy.orm.attributes import set_committed_value
 from sqlmodel import Session, col, select
 
 from app.core.config import settings
-from app.core.time import utcnow
+from app.core.time import ensure_utc, utcnow
 from app.db.models import (
     BrowserDevice,
     BrowserPairingCode,
@@ -105,9 +106,13 @@ def _expired(value: datetime) -> bool:
 
 
 def has_active_provider_connection(
-    session: Session, user_id: int, provider: CaptureProvider
+    session: Session,
+    user_id: int,
+    provider: CaptureProvider,
+    *,
+    expected_update: datetime | None = None,
 ) -> bool:
-    """Return whether credentials still exist for this user/provider pair."""
+    """Check that the requested revision of the connection is still active."""
     # Lightweight resolver fakes used by callers that do not exercise the DB
     # seam do not expose ``exec``; production Session instances always do.
     if not isinstance(session, Session):  # pragma: no cover - compatibility seam
@@ -121,13 +126,15 @@ def has_active_provider_connection(
     if row is None:
         _invalidate_provider_metadata_cache(user_id, provider)
         return False
+    if expected_update is not None and ensure_utc(row.updated_at) != expected_update:
+        return False
     if provider == CaptureProvider.CULTS:
         return bool(row.credential_secret and "\n" in row.credential_secret)
     return bool(row.access_token and row.refresh_token)
 
 
 def _invalidate_provider_metadata_cache(
-    user_id: int, provider: CaptureProvider
+    user_id: int, provider: CaptureProvider, *, rotated_at: datetime | None = None
 ) -> None:
     """Invalidate resolver metadata without creating a module import cycle."""
     try:
@@ -136,7 +143,7 @@ def _invalidate_provider_metadata_cache(
         )
     except ImportError:  # pragma: no cover - import-time cycle protection
         return
-    invalidate_provider_metadata_cache(user_id, provider.value)
+    invalidate_provider_metadata_cache(user_id, provider.value, rotated_at=rotated_at)
 
 
 def begin_oauth(session: Session, user_id: int, redirect_uri: str) -> str:
@@ -244,24 +251,26 @@ async def fetch_mmf_model_metadata(
     A successful rotation is committed by the provider service after metadata
     succeeds; failed refreshes/retries roll back the rotation savepoint.
     """
-    return await _fetch_mmf_with_fresh_tokens(
+    metadata, revision = await _fetch_mmf_with_fresh_tokens(
         session,
         user_id,
         lambda client, tokens: client.model_metadata(model_id, tokens),
         invalid_connection_code="provider_connection_invalid",
     )
+    return replace(metadata, connection_updated_at=revision)
 
 
 async def fetch_mmf_file_download_url(
     session: Session, user_id: int, file_id: str
 ) -> str:
     """Resolve a transient signed URL without persisting it on the connection."""
-    return await _fetch_mmf_with_fresh_tokens(
+    url, _ = await _fetch_mmf_with_fresh_tokens(
         session,
         user_id,
         lambda client, tokens: client.file_download_url(file_id, tokens),
         invalid_connection_code="provider_not_connected",
     )
+    return url
 
 
 async def _fetch_mmf_with_fresh_tokens(
@@ -270,7 +279,7 @@ async def _fetch_mmf_with_fresh_tokens(
     fetch: Callable[[MyMiniFactoryClient, MyMiniFactoryTokens], Awaitable[_MMFResult]],
     *,
     invalid_connection_code: str,
-) -> _MMFResult:
+) -> tuple[_MMFResult, datetime]:
     """Fetch through MMF, refreshing an expiring or rejected user token once.
 
     A token rotation is an isolated provider-service transaction: a successful
@@ -294,6 +303,7 @@ async def _fetch_mmf_with_fresh_tokens(
     if not connection.access_token or not connection.refresh_token:
         raise ProviderConnectionError(invalid_connection_code)
 
+    revision = ensure_utc(connection.updated_at)
     client = get_mmf_client()
     tokens = MyMiniFactoryTokens(
         connection.access_token,
@@ -362,9 +372,12 @@ async def _fetch_mmf_with_fresh_tokens(
             # Commit only the dedicated provider session after the request
             # succeeds.  Reflect the durable values in an already-loaded outer
             # object without making that object dirty or committing its work.
-            rotation_session.commit()
             assert rotation_connection is not None
-            _invalidate_provider_metadata_cache(user_id, CaptureProvider.MYMINIFACTORY)
+            revision = ensure_utc(rotation_connection.updated_at)
+            rotation_session.commit()
+            _invalidate_provider_metadata_cache(
+                user_id, CaptureProvider.MYMINIFACTORY, rotated_at=revision
+            )
             for field in (
                 "access_token",
                 "refresh_token",
@@ -376,7 +389,7 @@ async def _fetch_mmf_with_fresh_tokens(
                 )
             rotation_session.close()
             rotation_session = None
-        return result
+        return result, revision
     except Exception:
         if rotation_session is not None:
             rotation_session.rollback()
@@ -459,9 +472,11 @@ async def fetch_cults_model_metadata(
     if row is None or not row.credential_secret or "\n" not in row.credential_secret:
         raise ProviderConnectionError("provider_not_connected")
     username, password = row.credential_secret.split("\n", 1)
-    return await CultsMetadataClient(ProviderTransport()).creation_metadata(
+    revision = ensure_utc(row.updated_at)
+    metadata = await CultsMetadataClient(ProviderTransport()).creation_metadata(
         slug, CultsCredentials(username, password)
     )
+    return replace(metadata, connection_updated_at=revision)
 
 
 async def validate_and_connect_cults(

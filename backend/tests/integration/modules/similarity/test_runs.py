@@ -19,6 +19,36 @@ def administrator(db_session, make_user):
 
 
 class TestRuns:
+    @pytest.mark.parametrize("ids", ["{}", "null", "["])
+    def test_rejects_malformed_stored_ids(
+        self, db_session, administrator, make_similarity_run, ids
+    ):
+        run = make_similarity_run(administrator, scope_ids_json=ids)
+        with pytest.raises(OperationError, match="similarity_scope_invalid"):
+            runs.require(db_session, administrator, run.id)
+
+    @pytest.mark.parametrize("ids", ['["1"]', "[true]", "[0]", "[9223372036854775808]"])
+    def test_rejects_malformed_query_ids(
+        self, db_session, administrator, make_similarity_run, ids
+    ):
+        run = make_similarity_run(administrator, scope="models", scope_ids_json=ids)
+        with pytest.raises(OperationError, match="similarity_scope_invalid"):
+            runs.source_query(db_session, run, administrator)
+
+    def test_rejects_unknown_stored_scope(
+        self, db_session, administrator, make_similarity_run
+    ):
+        run = make_similarity_run(administrator, scope="unknown")
+        with pytest.raises(OperationError, match="similarity_scope_invalid"):
+            runs.require(db_session, administrator, run.id)
+
+    def test_rejects_unknown_source_query_scope(
+        self, db_session, administrator, make_similarity_run
+    ):
+        run = make_similarity_run(administrator, scope="unknown")
+        with pytest.raises(OperationError, match="similarity_scope_invalid"):
+            runs.source_query(db_session, run, administrator)
+
     def test_claims_one_run_per_normalized_scope(
         self, db_session, administrator, make_model
     ):
@@ -231,6 +261,29 @@ class TestRuns:
 
 
 class TestCollectionScopes:
+    @pytest.mark.parametrize("include_live", [False, True])
+    def test_stops_when_a_selected_collection_disappears(
+        self,
+        db_session,
+        administrator,
+        make_collection,
+        make_model,
+        make_file,
+        make_similarity_run,
+        include_live,
+    ):
+        other = make_collection(path="unrelated")
+        make_file(make_model(collection=other), file_type=FileType.STL)
+        ids = [other.id + 1]
+        if include_live:
+            ids.append(other.id)
+        run = make_similarity_run(
+            administrator, scope="collections", scope_ids_json=json.dumps(ids)
+        )
+        with pytest.raises(OperationError, match="similarity_scope_unavailable"):
+            source = runs.source_query(db_session, run, administrator)
+            assert not db_session.exec(source).all()
+
     def test_includes_descendants_without_sql_wildcard_leakage(
         self, db_session, administrator, make_collection, make_model, make_file
     ):

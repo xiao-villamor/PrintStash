@@ -12,6 +12,7 @@ import json
 from datetime import timedelta
 from typing import Literal
 
+from pydantic import TypeAdapter, ValidationError
 from sqlalchemy import update
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, col, or_, select
@@ -35,27 +36,56 @@ from app.modules.similarity.fingerprints import encode_json, live_source_predica
 from app.modules.similarity.retrieval import editable_models
 
 Scope = Literal["library", "collections", "models", "sources"]
+_SCOPE: TypeAdapter[Scope] = TypeAdapter(Scope)
 TERMINAL = ("completed", "cancelled", "failed")
 REUSE_ATTEMPTS = 3
+
+
+def _checked_scope(value: str, ids: object) -> tuple[Scope, tuple[int, ...]]:
+    try:
+        scope = _SCOPE.validate_python(value)
+    except ValidationError as exc:
+        raise OperationError("similarity_scope_invalid") from exc
+    if (
+        not isinstance(ids, list)
+        or len(ids) > 1000
+        or any(type(item) is not int or not 1 <= item < 2**63 for item in ids)
+    ):
+        raise OperationError("similarity_scope_invalid")
+    if scope == "library":
+        if ids:
+            raise OperationError("similarity_scope_invalid")
+    elif not ids:
+        raise OperationError("similarity_scope_empty")
+    return scope, tuple(sorted(set(ids)))
+
+
+def _stored_scope(run: SimilarityRun) -> tuple[Scope, tuple[int, ...]]:
+    try:
+        ids = json.loads(run.scope_ids_json)
+    except ValueError as exc:
+        raise OperationError("similarity_scope_invalid") from exc
+    return _checked_scope(run.scope, ids)
+
+
+def revalidate_scope(session: Session, actor: User, run: SimilarityRun) -> None:
+    _require_access(session, actor, *_stored_scope(run))
 
 
 def normalize_scope(
     session: Session, actor: User, scope: Scope, ids: list[int]
 ) -> tuple[int, ...]:
-    if scope not in ("library", "collections", "models", "sources"):
-        raise OperationError("similarity_scope_invalid")
-    if len(ids) > 1000 or any(
-        type(value) is not int or not 1 <= value < 2**63 for value in ids
-    ):
-        raise OperationError("similarity_scope_invalid")
-    normalized = tuple(sorted(set(ids)))
+    scope, normalized = _checked_scope(scope, ids)
+    _require_access(session, actor, scope, normalized)
+    return normalized
+
+
+def _require_access(
+    session: Session, actor: User, scope: Scope, normalized: tuple[int, ...]
+) -> None:
     if scope == "library":
-        if normalized:
-            raise OperationError("similarity_scope_invalid")
         if not actor.is_superuser:
             raise OperationError("admin_required", kind=ErrorKind.FORBIDDEN)
-    elif not normalized:
-        raise OperationError("similarity_scope_empty")
     elif scope == "sources":
         if not actor.is_superuser:
             raise OperationError("admin_required", kind=ErrorKind.FORBIDDEN)
@@ -87,7 +117,6 @@ def normalize_scope(
             raise OperationError(
                 "similarity_scope_unavailable", kind=ErrorKind.NOT_FOUND
             )
-    return normalized
 
 
 def active_scope_key(actor: User, scope: Scope, normalized: tuple[int, ...]) -> str:
@@ -188,7 +217,7 @@ def require(session: Session, actor: User, run_id: int) -> SimilarityRun:
     run = session.get(SimilarityRun, run_id)
     if run is None or not (actor.is_superuser or run.actor_id == actor.id):
         raise OperationError("similarity_run_not_found", kind=ErrorKind.NOT_FOUND)
-    normalize_scope(session, actor, run.scope, json.loads(run.scope_ids_json))
+    revalidate_scope(session, actor, run)
     return run
 
 
@@ -282,6 +311,7 @@ def checkpoint(
 
 def source_query(session: Session, run: SimilarityRun, actor: User):
     """A cutoff and stable id cursor exclude new arrivals until the next run."""
+    scope, ids = _stored_scope(run)
     query = (
         select(File)
         .join(Model, col(Model.id) == File.model_id)
@@ -304,15 +334,18 @@ def source_query(session: Session, run: SimilarityRun, actor: User):
             editable_models(session, actor),
         )
     )
-    ids = json.loads(run.scope_ids_json)
-    if run.scope == "models":
+    if scope == "models":
         query = query.where(col(Model.id).in_(ids))
-    elif run.scope == "sources":
+    elif scope == "sources":
         query = query.where(col(File.external_library_id).in_(ids))
-    elif run.scope == "collections":
+    elif scope == "collections":
         paths = session.exec(
             select(Collection.path).where(col(Collection.id).in_(ids), live(Collection))
         ).all()
+        if len(paths) != len(ids):
+            raise OperationError(
+                "similarity_scope_unavailable", kind=ErrorKind.NOT_FOUND
+            )
         clauses = []
         for path in paths:
             escaped = path.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")

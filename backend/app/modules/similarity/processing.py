@@ -80,9 +80,7 @@ class SimilarityProcessor:
                 )
                 return True
             try:
-                runs.normalize_scope(
-                    session, actor, run.scope, json.loads(run.scope_ids_json)
-                )
+                runs.revalidate_scope(session, actor, run)
             except OperationError:
                 runs.checkpoint(
                     session,
@@ -391,9 +389,7 @@ class SimilarityProcessor:
                 return False
             config = SimilaritySettings.model_validate_json(run.settings_json)
             try:
-                runs.normalize_scope(
-                    session, actor, run.scope, json.loads(run.scope_ids_json)
-                )
+                runs.revalidate_scope(session, actor, run)
                 with self._retain_storage():
                     return self._verify_next(session, run, actor, config)
             except OperationError:
