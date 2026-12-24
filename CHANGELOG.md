@@ -43,7 +43,14 @@
 
 ### Changed
 
-- The MCP setup links in **Connect MCP** and **MCP connection**, and the guide that connected assistants are given, now open the [web documentation](https://www.printstash.org/en/docs/guides/mcp-clients/) instead of the file on GitHub.
+- **Settings** puts what you come to do first. Sections have plain names, related choices share one save bar, and the search opens the match.
+  - **Users** lists everyone with the collections and printers they can use. Open a person to add several collections at once and change what they can do with each collection, printer and camera. Every choice applies immediately.
+  - **API & assistants** holds API keys and assistant connections, also for members. Create a key in one dialog that explains each permission and copy it once.
+  - **Browser extension** starts with **Add to Chrome** and connects this browser in three steps. A pairing code connects another one, and the page shows when it arrives. The Provider connections and MakerWorld cards are gone; connections saved before keep working.
+  - **Backups** opens with the date of the last one, **Upload backup** and **Back up now**. The daily time uses your time zone, and restore, download and details are on each backup.
+  - **Single sign-on** shows the redirect URL to copy, checks your provider before you save and previews the sign-in button.
+- **Pricing** moved from Settings to **Profiles**. Each template shows its price for an example cost, and one of them is the default for new estimates.
+- The MCP setup links in **Connect MCP** and **AI assistants**, and the guide that connected assistants are given, now open the [web documentation](https://www.printstash.org/en/docs/guides/mcp-clients/) instead of the file on GitHub.
 - **Printer integrations** no longer carry a Beta label. Printer pages and **Diagnostics** list what each integration cannot do, and the [compatibility table](README.md#printer-compatibility) names the printers each one works with. The API drops `support_level` from printer capabilities and diagnostics; read `support_notes`, `notes` and `unsupported_actions` instead. Storage providers keep their own label.
 - The background engine uses DBOS 3.9.0 (was 3.7.0). On first start it updates the disposable engine database schema, and queued Jobs resume. Stop every API and worker process and restart them together on the same image. DBOS 3.7.0 is not guaranteed to read the migrated engine database: to roll back, stop every process and discard the engine state (the `-dbos` SQLite sibling with its `-wal` and `-shm` files, or the PostgreSQL `dbos` schema) before starting the previous image; Jobs are recorded in the application database and are submitted again. The image's SQLite queue notification patch is regenerated for 3.9.0.
 - The full image builds Apache OpenDAL 0.60.0 (Python binding 0.48.0) with Rust 1.100. Building the image yourself needs no new steps.

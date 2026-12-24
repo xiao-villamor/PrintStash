@@ -9,6 +9,8 @@
  */
 import { test, expect, authBundleFor, authedContext } from "./helpers";
 import {
+  createUser,
+  grantCollection,
   openModelPage,
   createCollectionViaVault,
   ingestModelFixture,
@@ -184,41 +186,8 @@ test.describe("batch actions", () => {
     await createCollectionViaVault(page, col);
     await ingestModelFixture(page, model, "gcode", { collection: col });
 
-    await page.goto("/settings");
-    await page.getByRole("button", { name: "Users & Access" }).click();
-    await page.getByRole("button", { name: "Create user", exact: true }).click();
-    await page.getByLabel("Username").fill(viewer);
-    await page.getByLabel("Initial password").fill(password);
-    await page.getByLabel("Confirm password", { exact: true }).fill(password);
-    await page.getByRole("button", { name: "Create", exact: true }).click();
-    await expect(page.getByRole("paragraph").filter({ hasText: viewer })).toBeVisible();
-
-    await page.goto("/settings?section=access");
-    const accessCard = page.getByRole("group", { name: "Collection access" });
-    await accessCard
-      .getByRole("combobox")
-      .filter({ has: page.getByRole("option", { name: "Select user" }) })
-      .selectOption({ label: viewer });
-    await accessCard.getByRole("button", { name: "Select collection" }).click();
-    await page
-      .getByRole("dialog", { name: "Collection access", exact: true })
-      .getByPlaceholder("Find destination")
-      .fill(col);
-    await page
-      .getByRole("dialog", { name: "Collection access", exact: true })
-      .getByRole("option", { name: new RegExp(`^${col} `) })
-      .click();
-    await accessCard
-      .getByRole("combobox")
-      .filter({ has: page.getByRole("option", { name: "Admin", exact: true }) })
-      .selectOption({ label: "View" });
-    await Promise.all([
-      page.waitForResponse(
-        (r) =>
-          /\/collections\/\d+\/permissions\/\d+/.test(r.url()) && r.request().method() === "PUT",
-      ),
-      accessCard.getByRole("button", { name: "Grant" }).click(),
-    ]);
+    await createUser(page, { username: viewer, password });
+    await grantCollection(page, col, viewer, "View");
 
     const bundle = await authBundleFor(viewer, password);
     const { context, page: viewerPage } = await authedContext(browser, bundle);

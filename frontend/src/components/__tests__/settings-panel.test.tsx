@@ -30,6 +30,7 @@ import { SettingsPanel } from "@/components/settings-panel";
 import { aUser } from "@/test-support/account";
 import { queryKeys } from "@/lib/query-client";
 import { setLocale } from "@/lib/locale";
+import { usePathname, useSearchParams } from "@/lib/navigation";
 import { clearLogin, storeLogin } from "@/lib/auth-store";
 import { AuthProvider } from "@/lib/auth-provider";
 import { getSessionVersion } from "@/lib/session-transport";
@@ -79,6 +80,12 @@ beforeEach(() => {
 afterEach(() => {
   vi.unstubAllGlobals();
 });
+
+function Address() {
+  const pathname = usePathname();
+  const params = useSearchParams();
+  return <span data-testid="address">{`${pathname}?${params.toString()}`}</span>;
+}
 
 describe("SettingsPanel", () => {
   describe("Spoolman consumption review", () => {
@@ -606,6 +613,7 @@ describe("SettingsPanel", () => {
 
     it.each([
       "access",
+      "api",
       "storage",
       "backup",
       "remote-storage",
@@ -618,7 +626,6 @@ describe("SettingsPanel", () => {
       "energy",
       "design",
       "previews",
-      "pricing",
       "gpu",
       "about",
     ])("opens the %s section from the URL", async (section) => {
@@ -627,6 +634,28 @@ describe("SettingsPanel", () => {
       // Every section has to render something rather than throwing: this page is
       // where an operator looks when the deployment is already unwell.
       expect(await screen.findByRole("navigation", { name: "Settings sections" })).toBeVisible();
+    });
+
+    it("sends an old Pricing address to Profiles", async () => {
+      renderSettings(
+        { at: "/settings?section=pricing" },
+        <>
+          <SettingsPanel />
+          <Address />
+        </>,
+      );
+
+      await waitFor(() =>
+        expect(screen.getByTestId("address")).toHaveTextContent("/profiles?tab=pricing"),
+      );
+    });
+
+    it("sends a member's old Users & Access address to their API keys", async () => {
+      renderSettings({ at: "/settings?section=access", auth: memberSession() });
+
+      expect(
+        await screen.findByRole("heading", { level: 1, name: "API & assistants" }),
+      ).toBeVisible();
     });
 
     it("falls back to the overview for a section nobody ships", async () => {
@@ -644,6 +673,47 @@ describe("SettingsPanel", () => {
       await user.click(within(nav).getByRole("button", { name: "Appearance" }));
 
       expect(await screen.findByRole("heading", { name: "Appearance" })).toBeVisible();
+    });
+  });
+
+  describe("searching the settings", () => {
+    async function search(text: string) {
+      renderSettings(
+        {},
+        <>
+          <SettingsPanel />
+          <Address />
+        </>,
+      );
+      const nav = await screen.findByRole("navigation", { name: "Settings sections" });
+      await userEvent.type(within(nav).getByRole("searchbox", { name: "Search settings" }), text);
+      return within(nav);
+    }
+
+    it("shows the word that made a section match", async () => {
+      const nav = await search("chrome");
+
+      expect(nav.getByRole("button", { name: /^Browser extension/ })).toHaveTextContent("Chrome");
+    });
+
+    it("opens the match on Enter", async () => {
+      await search("permissions{Enter}");
+
+      expect(await screen.findByRole("heading", { level: 1, name: "Users" })).toBeVisible();
+    });
+
+    it("finds Pricing where it lives now", async () => {
+      const nav = await search("margin");
+
+      await userEvent.click(nav.getByRole("button", { name: /^Pricing/ }));
+
+      expect(screen.getByTestId("address")).toHaveTextContent("/profiles?tab=pricing");
+    });
+
+    it("says when nothing matches", async () => {
+      const nav = await search("zzz");
+
+      expect(nav.getByText("No settings match")).toBeVisible();
     });
   });
 

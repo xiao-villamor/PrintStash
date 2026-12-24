@@ -20,7 +20,7 @@ export function SettingsSaveBar({
   return (
     <div role="region" aria-label={uiText("Unsaved changes")} className="settings-save-bar">
       <SettingsStatus tone="warning">{children}</SettingsStatus>
-      <div className="flex gap-2">
+      <div className="flex max-w-full flex-wrap gap-2">
         <Button variant="ghost" size="sm" disabled={saving} onClick={onDiscard}>
           {uiText("Discard")}
         </Button>

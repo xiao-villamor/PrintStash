@@ -77,7 +77,7 @@ test.describe("a print queued before the backup", () => {
     const targetPage = await site.signIn(target, TARGET_ADMIN);
     const uploaded = await uploadBackup(targetPage, archive);
     expect(uploaded.status()).toBe(201);
-    await restoreFromSettings(targetPage, (await uploaded.json()).backup_id);
+    await restoreFromSettings(targetPage, await uploaded.json());
     const swapped = await site.signIn(target, SOURCE_ADMIN);
     await savePrinter(swapped, printer_id);
     await expectSilence(swapped, printer_id, source.home, "before the restart");

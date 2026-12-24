@@ -285,6 +285,18 @@ browser or Vault scope, `SettingsNotice` for a consequence and
 `SettingsEmptyRow` for an empty list. Keep safety warnings and recovery actions
 visible above routine configuration.
 
+Order a section by what people come to do. Put its state and main action first in
+`SettingsBanner`, then the lists, then routine and advanced options. A page that
+saves several fields together uses one `SettingsSaveBar`, shown only while
+something differs, and never a save button per card. Dialogs and lists that write
+one thing at once have no save bar.
+
+Show lists of people, keys, backups and destinations as `settings-table` with a
+labelled header row. Below 48rem each row stacks. Choose access where it is shown,
+with `AccessMenu`, which explains each level and writes the choice immediately.
+Show a sequence that a person follows, such as connecting the browser extension,
+as numbered `settings-step` items and mark the finished ones.
+
 ## Motion
 
 Route navigation never animates. Keep the shell stationary. Never add a

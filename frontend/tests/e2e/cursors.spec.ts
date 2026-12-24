@@ -8,7 +8,7 @@ useMockApi();
 
 async function cursorFixture(page: Page) {
   await page.goto("/settings?section=imports");
-  await expect(page.getByRole("heading", { name: "MakerWorld browser import" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Works with" })).toBeVisible();
   await page.evaluate(() => {
     const panel = document.createElement("section");
     panel.setAttribute("aria-label", "Cursor policy fixture");

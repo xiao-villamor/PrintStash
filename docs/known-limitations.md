@@ -410,7 +410,7 @@ for published builds.
   grants, and OIDC group-to-printer mapping are not implemented. API keys use
   their owning user's current grants.
 
-- OIDC is optional and configured under Settings → SSO or with environment
+- OIDC is optional and configured under Settings → Single sign-on or with environment
   variables. Saved client secrets are encrypted at rest. Local login remains
   available; PrintStash does not synchronize IdP passwords or provide an IdP.
 - JIT provisioning maps only configured group names to superuser access. It does

@@ -9,6 +9,7 @@ import {
   completedJob,
   gcodeFor,
   uploadGcodeModel,
+  backupRow,
 } from "../util";
 
 const webdavPort = Number(process.env.PLAYWRIGHT_CRITICAL_BACKUP_WEBDAV_PORT ?? 8776);
@@ -53,7 +54,7 @@ test.describe("partial backup recovery", () => {
       });
       expect(selected.ok()).toBeTruthy();
       await page.goto("/settings?section=backup");
-      const backupNow = page.getByRole("button", { name: "Backup now" });
+      const backupNow = page.getByRole("button", { name: "Back up now" });
       await expect(backupNow).toBeEnabled();
       const created = page.waitForResponse(
         (response) =>
@@ -65,6 +66,7 @@ test.describe("partial backup recovery", () => {
       const failed = (meta.destination_results ?? []).find((result) => result.name === root);
       if (!failed) throw new Error(`no destination result for ${root}`);
       expect(failed.outcome).toBe("failed");
+      await page.getByRole("tab", { name: "Run history", exact: true }).click();
       const article = page.getByRole("article", { name: `${meta.backup_id}: Partially completed` });
       await expect(article.getByText(`${root} · Failed`)).toBeVisible();
       await expect(article.getByText("Local backup · Published")).toBeVisible();
@@ -241,7 +243,7 @@ test.describe("remote-only backup recovery", () => {
 
     await page.goto("/settings?section=backup");
     await page.getByLabel("Use local storage for manual backups").uncheck();
-    await page.getByRole("button", { name: "Save backup settings" }).click();
+    await page.getByRole("button", { name: "Save changes", exact: true }).click();
 
     const modelName = `remote-browser-recovery-${Date.now()}`;
     const expectedBytes = Buffer.from(gcodeFor(modelName));
@@ -255,7 +257,7 @@ test.describe("remote-only backup recovery", () => {
       (response) =>
         response.url().endsWith("/api/v1/backups") && response.request().method() === "POST",
     );
-    await page.getByRole("button", { name: "Backup now" }).click();
+    await page.getByRole("button", { name: "Back up now" }).click();
     const metadata = await backupFromAccepted(page, await created);
     expect(metadata.location).toBe("opendal:webdav");
     await expect
@@ -287,11 +289,7 @@ test.describe("remote-only backup recovery", () => {
         response.url().includes(`/api/v1/backups/${metadata.backup_id}/restore`) &&
         response.request().method() === "POST",
     );
-    const backupRow = page
-      .locator("div.grid")
-      .filter({ has: page.getByText(metadata.backup_id, { exact: true }) })
-      .last();
-    await backupRow.getByRole("button", { name: "Restore", exact: true }).click();
+    await backupRow(page, metadata).getByRole("button", { name: "Restore", exact: true }).click();
     await page
       .getByRole("dialog", { name: "Restore backup?" })
       .getByRole("button", { name: "Restore", exact: true })

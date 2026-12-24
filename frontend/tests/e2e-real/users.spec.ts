@@ -7,20 +7,14 @@
  * invisible from the admin screen.
  */
 import { test, expect, authBundleFor } from "./helpers";
+import { createUser, personRow } from "./util";
 
 test.describe("users and access", () => {
   test("admin can promote, disable, and reset a user", async ({ page }) => {
     const username = `e2e-mgmt-${Date.now()}`;
-    await page.goto("/settings");
-    await page.getByRole("button", { name: "Users & Access" }).click();
-    await page.getByRole("button", { name: "Create user", exact: true }).click();
-    await page.getByLabel("Username").fill(username);
-    await page.getByLabel("Initial password").fill("initpass123");
-    await page.getByLabel("Confirm password", { exact: true }).fill("initpass123");
-    await page.getByRole("button", { name: "Create", exact: true }).click();
+    await createUser(page, { username, password: "initpass123" });
 
-    const row = page.getByRole("group", { name: `User: ${username}`, exact: true });
-    await expect(row).toBeVisible();
+    const row = personRow(page, username);
     async function chooseUserAction(name: string) {
       await row.getByRole("button", { name: `More actions for ${username}`, exact: true }).click();
       await page.getByRole("menuitem", { name, exact: true }).click();
@@ -39,7 +33,7 @@ test.describe("users and access", () => {
     await expect(row.getByText("Disabled", { exact: true })).toHaveCount(0);
 
     // Reset the password; the new one then authenticates against the real backend.
-    await row.getByRole("button", { name: "Reset password", exact: true }).click();
+    await chooseUserAction("Reset password");
     const reset = page.getByRole("dialog", { name: "Reset password", exact: true });
     await reset.getByLabel("New password").fill("newpass4567");
     await reset.getByRole("button", { name: "Reset password", exact: true }).click();

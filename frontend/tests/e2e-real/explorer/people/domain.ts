@@ -14,6 +14,19 @@ const FIRST_GRANTS = [
 const hasBelow = ({ grants }: Person, path: string) =>
   grants.some(({ collection }) => collection.startsWith(`${path}/`));
 
+/**
+ * Whether to include what is below. The page changes the role or the scope of what somebody has
+ * already, one at a time, so a step asks for no more than one of them.
+ */
+function scopeOf(
+  { grants }: Person,
+  { collection, role, serial }: { collection: string; role: Role; serial: number },
+): boolean {
+  const held = grants.find((grant) => grant.collection === collection);
+  if (!held) return serial % 2 === 0;
+  return held.role === role ? !held.deep : held.deep;
+}
+
 function rights({ whole, serial }: Situation): PeopleStep[] {
   const { people = [], collections } = whole;
   const role = ROLES[serial % ROLES.length];
@@ -25,7 +38,7 @@ function rights({ whole, serial }: Situation): PeopleStep[] {
         person: name,
         collection,
         role,
-        deep: serial % 2 === 0 || hasBelow(person, collection),
+        deep: hasBelow(person, collection) || scopeOf(person, { collection, role, serial }),
       })),
       ...(collections.length ? [{ act: "grant-all" as const, person: name, role }] : []),
       ...grants.map(({ collection }) => ({ act: "withdraw" as const, person: name, collection })),

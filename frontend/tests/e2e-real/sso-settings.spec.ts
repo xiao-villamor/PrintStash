@@ -21,25 +21,25 @@ test.describe("SSO settings", () => {
     const theirs = `other-sso-${Date.now()}`;
     try {
       await page.goto("/settings?section=sso");
-      await page.getByLabel("Login button label").fill(mine);
+      await page.getByLabel("Button name").fill(mine);
       await other.goto("/settings?section=sso");
-      await other.getByLabel("Login button label").fill(theirs);
+      await other.getByLabel("Button name").fill(theirs);
       const [accepted] = await Promise.all([
         other.waitForResponse(
           (r) => r.url().includes("/api/v1/config") && r.request().method() === "PUT",
         ),
-        other.getByRole("button", { name: "Save SSO settings" }).click(),
+        other.getByRole("button", { name: "Save changes", exact: true }).click(),
       ]);
       expect(accepted.status()).toBe(200);
       const [conflict] = await Promise.all([
         page.waitForResponse(
           (r) => r.url().includes("/api/v1/config") && r.request().method() === "PUT",
         ),
-        page.getByRole("button", { name: "Save SSO settings" }).click(),
+        page.getByRole("button", { name: "Save changes", exact: true }).click(),
       ]);
       expect(conflict.status()).toBe(412);
-      await expect(page.getByLabel("Login button label")).toHaveValue(mine);
-      await expect(page.getByRole("button", { name: "Save SSO settings" })).toBeDisabled();
+      await expect(page.getByLabel("Button name")).toHaveValue(mine);
+      await expect(page.getByRole("button", { name: "Save changes", exact: true })).toHaveCount(0);
       await page.getByRole("button", { name: "Review latest version" }).click();
       await expect(
         page.getByRole("region", { name: "Latest saved version" }).getByText(theirs),
@@ -52,7 +52,7 @@ test.describe("SSO settings", () => {
       ]);
       expect(revised.status()).toBe(200);
       await page.reload();
-      await expect(page.getByLabel("Login button label")).toHaveValue(mine);
+      await expect(page.getByLabel("Button name")).toHaveValue(mine);
     } finally {
       await other.close();
     }
@@ -69,38 +69,37 @@ test.describe("SSO settings", () => {
         configReads.push(request.url());
     });
     await page.goto("/settings?section=sso");
-    await expect(page.getByRole("heading", { name: "OpenID Connect" })).toBeVisible();
+    const signIn = page.getByRole("switch", { name: "Let people sign in with your provider" });
+    await expect(signIn).toBeDisabled();
     const initialConfigReads = configReads.length;
     expect(initialConfigReads).toBeGreaterThan(0);
 
     await page.getByLabel("Issuer URL").fill("https://auth.example.test/application/o/printstash");
     await page.getByLabel("Client ID").fill("printstash-e2e");
     await page.getByLabel("Client secret", { exact: true }).fill("super-secret-value");
-    await page.getByLabel("Login button label").fill(displayName);
-    await page.getByRole("switch", { name: "Enable SSO login" }).click();
+    await page.getByLabel("Button name").fill(displayName);
+    await signIn.click();
 
     await Promise.all([
       page.waitForResponse(
         (r) => r.url().includes("/api/v1/config") && r.request().method() === "PUT",
       ),
-      page.getByRole("button", { name: "Save SSO settings" }).click(),
+      page.getByRole("button", { name: "Save changes", exact: true }).click(),
     ]);
 
-    await expect(page.getByLabel("Client secret", { exact: true })).toHaveValue("");
+    const savedSecret = page.getByRole("button", { name: "Replace client secret", exact: true });
+    await expect(savedSecret).toBeVisible();
     expect(configReads).toHaveLength(initialConfigReads);
 
-    // Reload: settings persisted, and the secret field never comes back prefilled
-    // with the real value — only a "configured" placeholder.
+    // Reload: settings persisted, and the secret field never comes back back:
+    // the page only says that one is saved.
     await page.reload();
     await expect(page.getByLabel("Issuer URL")).toHaveValue(
       "https://auth.example.test/application/o/printstash",
     );
     await expect(page.getByLabel("Client ID")).toHaveValue("printstash-e2e");
-    await expect(page.getByLabel("Client secret", { exact: true })).toHaveValue("");
-    await expect(page.getByLabel("Client secret", { exact: true })).toHaveAttribute(
-      "placeholder",
-      "Configured — enter to replace",
-    );
+    await expect(savedSecret).toBeVisible();
+    await expect(page.getByLabel("Client secret", { exact: true })).toHaveCount(0);
     const html = await page.content();
     expect(html).not.toContain("super-secret-value");
 
@@ -124,17 +123,17 @@ test.describe("SSO settings", () => {
     // Cleanup: disable SSO so the shared DB doesn't drift for later runs and the
     // login page for other specs stays local-only.
     await page.goto("/settings?section=sso");
-    await page.getByRole("switch", { name: "Enable SSO login" }).click();
-    await page.getByRole("switch", { name: "Clear stored client secret", exact: true }).click();
+    await signIn.click();
+    await page.getByRole("button", { name: "Remove client secret", exact: true }).click();
     await Promise.all([
       page.waitForResponse(
         (r) => r.url().includes("/api/v1/config") && r.request().method() === "PUT",
       ),
-      page.getByRole("button", { name: "Save SSO settings" }).click(),
+      page.getByRole("button", { name: "Save changes", exact: true }).click(),
     ]);
     await expect(page.getByLabel("Client secret", { exact: true })).toHaveAttribute(
       "placeholder",
-      "Optional for public clients",
+      "Leave empty for a public client",
     );
   });
 });

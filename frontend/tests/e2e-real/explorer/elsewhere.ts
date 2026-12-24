@@ -42,6 +42,7 @@ export const ELSEWHERE = {
     "completeSetup",
     "enrollStorageRoot",
     "updateVaultConfig",
+    "checkOidcProvider",
     "addSampleCollection",
     "chooseSetupSamples",
   ),
@@ -145,6 +146,7 @@ export const ELSEWHERE = {
     "costs",
     "saveProductionCost",
     "createPricingTemplate",
+    "updatePricingTemplate",
     "deletePricingTemplate",
   ),
   "browser-pairings": of(

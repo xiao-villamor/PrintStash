@@ -1,12 +1,22 @@
 /** Pairing and competing browser-name edits use the real account-scoped API. */
+import type { Page } from "@playwright/test";
 import { test, expect } from "./helpers";
-import type {
-  BrowserDeviceRead,
-  BrowserPairingCreateRead,
-} from "../../src/types/provider-connections";
+import type { BrowserDeviceRead, BrowserPairingCreateRead } from "../../src/types/browser-pairings";
 const API = `http://127.0.0.1:${process.env.PLAYWRIGHT_REAL_API_PORT ?? 8410}`;
 
-test.describe("Paired browser settings", () => {
+/** The row of a browser that holds an access to this library. */
+const browserRow = (page: Page, name: string) =>
+  page
+    .getByRole("list", { name: "Connected browsers", exact: true })
+    .getByRole("listitem")
+    .filter({ has: page.getByText(name, { exact: true }) });
+
+async function chooseBrowserAction(page: Page, name: string, action: "Rename" | "Disconnect") {
+  await page.getByRole("button", { name: `More actions for ${name}`, exact: true }).click();
+  await page.getByRole("menuitem", { name: action, exact: true }).click();
+}
+
+test.describe("Connected browser settings", () => {
   test("detects competing edits in real browsers", async ({ page, context, browser }) => {
     const name = `paired-${Date.now()}`;
     const second = await context.newPage();
@@ -20,7 +30,9 @@ test.describe("Paired browser settings", () => {
           response.url().endsWith("/api/v1/browser-pairings") &&
           response.request().method() === "POST",
       );
-      await page.getByRole("button", { name: "Create pairing code" }).click();
+      await page
+        .getByRole("button", { name: /^(?:Use a pairing code|Connect a browser)$/ })
+        .click();
       const pairing: BrowserPairingCreateRead = await (await issued).json();
       await expect(page.getByText(pairing.code, { exact: true })).toBeVisible();
       const claimed = await extension.request.post(`${API}/api/v1/browser-pairings/claim`, {
@@ -33,11 +45,14 @@ test.describe("Paired browser settings", () => {
       const listing = await page.request.get(`${API}/api/v1/browser-pairings`);
       expect(await listing.text()).not.toContain(claim.credential);
 
+      // The dialog sees the browser arrive and closes by itself.
+      await expect(page.getByRole("dialog", { name: "Connect another browser" })).toHaveCount(0);
+      await expect(browserRow(page, name)).toBeVisible();
+
       // Both editors type from one version before the first confirmation.
-      await page.reload();
       await second.goto("/settings?section=imports");
-      await page.getByRole("button", { name: `Rename ${name}`, exact: true }).click();
-      await second.getByRole("button", { name: `Rename ${name}`, exact: true }).click();
+      await chooseBrowserAction(page, name, "Rename");
+      await chooseBrowserAction(second, name, "Rename");
       const firstInput = page.getByRole("textbox", { name: `Browser name for ${name}` });
       const secondInput = second.getByRole("textbox", { name: `Browser name for ${name}` });
       await firstInput.fill(`${name}-winner`);
@@ -64,24 +79,19 @@ test.describe("Paired browser settings", () => {
       );
       await second.getByRole("button", { name: "Save revised changes" }).click();
       expect((await revised).status()).toBe(200);
-      await expect(
-        second.getByRole("button", { name: `Rename ${name}-revised`, exact: true }),
-      ).toBeVisible();
+      await expect(browserRow(second, `${name}-revised`)).toBeVisible();
       const persisted: BrowserDeviceRead[] = await (
         await page.request.get(`${API}/api/v1/browser-pairings`)
       ).json();
       expect(persisted.find((row) => row.id === device?.id)?.name).toBe(`${name}-revised`);
 
       // Revocation still requires confirmation and reconciles the server record.
-      await second.getByRole("button", { name: `Revoke ${name}-revised`, exact: true }).click();
+      await chooseBrowserAction(second, `${name}-revised`, "Disconnect");
       await second
-        .getByRole("dialog")
-        .getByRole("button", { name: "Revoke browser", exact: true })
+        .getByRole("dialog", { name: `Disconnect ${name}-revised?`, exact: true })
+        .getByRole("button", { name: "Disconnect", exact: true })
         .click();
-      await expect(second.getByText("Revoked", { exact: true })).toBeVisible();
-      await expect(
-        second.getByRole("button", { name: `Rename ${name}-revised`, exact: true }),
-      ).toHaveCount(0);
+      await expect(browserRow(second, `${name}-revised`)).toHaveCount(0);
     } finally {
       if (device) await page.request.delete(`${API}/api/v1/browser-pairings/${device.id}`);
       await second.close();

@@ -13,6 +13,8 @@ import {
   modelCard,
   openModelPage,
   uploadGcodeModel,
+  backupRow,
+  chooseBackupAction,
 } from "../util";
 import type { Installation } from "../harness/installation";
 import type { Archive } from "./archive";
@@ -100,15 +102,9 @@ export async function expectLibrary(page: Page, library: Library): Promise<void>
 
 export async function openBackups(page: Page): Promise<void> {
   await page.goto("/settings?section=backup");
-  await expect(page.getByRole("button", { name: "Backup now" })).toBeEnabled();
+  await expect(page.getByRole("button", { name: "Back up now" })).toBeEnabled();
   await collapseNavigationSidebar(page);
 }
-
-const backupRow = (page: Page, backupId: string) =>
-  page
-    .locator("div.grid")
-    .filter({ has: page.getByText(backupId, { exact: true }) })
-    .last();
 
 /** Create a backup in Settings and take the archive away through the browser. */
 export async function downloadNewBackup(page: Page): Promise<Archive> {
@@ -117,14 +113,14 @@ export async function downloadNewBackup(page: Page): Promise<Archive> {
     (response) =>
       response.url().endsWith("/api/v1/backups") && response.request().method() === "POST",
   );
-  await page.getByRole("button", { name: "Backup now" }).click();
-  const { backup_id, archive_sha256 } = await backupFromAccepted(page, await created);
+  await page.getByRole("button", { name: "Back up now" }).click();
+  const backup = await backupFromAccepted(page, await created);
   const [download] = await Promise.all([
     page.waitForEvent("download"),
-    backupRow(page, backup_id).getByRole("button", { name: "Download", exact: true }).click(),
+    chooseBackupAction(backupRow(page, backup), "Download"),
   ]);
   const bytes = await readFile(await download.path());
-  expect(createHash("sha256").update(bytes).digest("hex")).toBe(archive_sha256);
+  expect(createHash("sha256").update(bytes).digest("hex")).toBe(backup.archive_sha256);
   return { name: download.suggestedFilename(), bytes };
 }
 
@@ -144,15 +140,18 @@ export async function uploadBackup(page: Page, archive: Archive) {
 
 const RESTORE_TIMEOUT_MS = 60_000;
 
-export async function restoreFromSettings(page: Page, backupId: string): Promise<void> {
+export async function restoreFromSettings(
+  page: Page,
+  backup: { backup_id: string; created_at: string },
+): Promise<void> {
   const restored = page.waitForResponse(
     (response) =>
-      new URL(response.url()).pathname === `/api/v1/backups/${backupId}/restore` &&
+      new URL(response.url()).pathname === `/api/v1/backups/${backup.backup_id}/restore` &&
       response.request().method() === "POST",
     { timeout: RESTORE_TIMEOUT_MS },
   );
   const requested = performance.now();
-  await backupRow(page, backupId).getByRole("button", { name: "Restore", exact: true }).click();
+  await backupRow(page, backup).getByRole("button", { name: "Restore", exact: true }).click();
   await page
     .getByRole("dialog", { name: "Restore backup?" })
     .getByRole("button", { name: "Restore", exact: true })

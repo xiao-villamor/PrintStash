@@ -1,9 +1,9 @@
-/** Direct printer grants keep acknowledged roles while User selection stays local. */
+/** Printer and camera levels are chosen on a person's page, and each is its own grant. */
 import { test, expect } from "./helpers";
-import { collapseNavigationSidebar } from "./util";
+import { collapseNavigationSidebar, openPersonAccess } from "./util";
 
 test.describe("printer access", () => {
-  test("administers printer grants against authoritative state", async ({ page }) => {
+  test("administers printer grants from the person's page", async ({ page }) => {
     const stamp = Date.now();
     const username = `printer-access-user-${stamp}`;
     const name = `printer-access-${stamp}`;
@@ -24,80 +24,46 @@ test.describe("printer access", () => {
       });
       expect(printer.status()).toBe(201);
       printerId = (await printer.json()).id;
-      const reads: string[] = [];
-      page.on("request", (request) => {
-        if (
-          request.method() === "GET" &&
-          new URL(request.url()).pathname === `/api/v1/printers/${printerId}/permissions`
-        )
-          reads.push(request.url());
-      });
-      await page.goto("/settings?section=access");
+      const grants = async () =>
+        (await page.request.get(`/api/v1/printers/${printerId}/permissions`)).json();
+      const cameraGrants = async () =>
+        (await page.request.get(`/api/v1/printers/${printerId}/camera-permissions`)).json();
+
+      await openPersonAccess(page, username);
       await collapseNavigationSidebar(page);
-      const card = page.getByRole("group", { name: "Printer access" });
-      await expect(card.getByRole("option", { name: username, exact: true })).toHaveCount(1);
-      await card
-        .getByRole("combobox", { name: "User", exact: true })
-        .selectOption({ label: username });
-      await card
-        .getByRole("combobox", { name: "Printer", exact: true })
-        .selectOption({ label: name });
-      await card
-        .getByRole("combobox", { name: "Role", exact: true })
-        .selectOption({ label: "Print" });
-      await card.getByRole("button", { name: "Save", exact: true }).click();
-      await expect(card.getByText("print", { exact: true })).toBeVisible();
-      const grants = await (
-        await page.request.get(`/api/v1/printers/${printerId}/permissions`)
-      ).json();
-      expect(grants).toContainEqual(
+      const row = page
+        .getByRole("list", { name: "Printers", exact: true })
+        .getByRole("listitem")
+        .filter({ has: page.getByText(name, { exact: true }) });
+      const access = (level: string) =>
+        row.getByRole("button", { name: `Access to ${name}: ${level}`, exact: true });
+      const cameras = page.getByRole("group", { name: "Cameras", exact: true });
+
+      await access("No access").click();
+      await page.getByRole("menuitemradio", { name: /^Print/ }).click();
+      await expect(access("Print")).toBeEnabled();
+      expect(await grants()).toContainEqual(
         expect.objectContaining({ user_id: userId, printer_id: printerId, role: "print" }),
       );
-      await card
-        .getByRole("combobox", { name: "Role", exact: true })
-        .selectOption({ label: "Control" });
-      await card.getByRole("button", { name: "Save", exact: true }).click();
-      await expect(card.getByText("control", { exact: true })).toBeVisible();
-      await card.getByRole("button", { name: "Remove printer access", exact: true }).click();
-      await expect(
-        card.getByRole("button", { name: "Remove printer access", exact: true }),
-      ).toHaveCount(0);
-      const remaining = await (
-        await page.request.get(`/api/v1/printers/${printerId}/permissions`)
-      ).json();
-      expect(remaining).not.toContainEqual(expect.objectContaining({ user_id: userId }));
-      expect(reads).toHaveLength(1);
 
-      // Camera access is its own grant, chosen and then saved like the printer role.
-      const cameraAccess = card.getByRole("group", { name: "Camera access", exact: true });
-      const saveCamera = cameraAccess.getByRole("button", {
-        name: "Save camera access",
-        exact: true,
-      });
-      await expect(cameraAccess.getByRole("radio", { name: "No camera access" })).toBeChecked();
-      await expect(saveCamera).toBeDisabled();
-      await cameraAccess.getByRole("radio", { name: "Manage cameras", exact: true }).check();
-      await saveCamera.click();
-      await expect(saveCamera).toBeDisabled();
-      await expect
-        .poll(
-          async () =>
-            await (
-              await page.request.get(`/api/v1/printers/${printerId}/camera-permissions`)
-            ).json(),
-        )
-        .toContainEqual({ user_id: userId, role: "manage" });
-      await cameraAccess.getByRole("radio", { name: "No camera access", exact: true }).check();
-      await saveCamera.click();
-      await expect(saveCamera).toBeDisabled();
-      await expect
-        .poll(
-          async () =>
-            await (
-              await page.request.get(`/api/v1/printers/${printerId}/camera-permissions`)
-            ).json(),
-        )
-        .toEqual([]);
+      // Cameras are their own grant, and the printer level does not carry them.
+      expect(await cameraGrants()).toEqual([]);
+      await access("Print").click();
+      await cameras.getByRole("menuitemradio", { name: "Manage", exact: true }).click();
+      await expect(row.getByText("Manage cameras", { exact: true })).toBeVisible();
+      await expect.poll(cameraGrants).toContainEqual({ user_id: userId, role: "manage" });
+
+      await page.reload();
+      await expect(access("Print")).toBeVisible();
+      await expect(row.getByText("Manage cameras", { exact: true })).toBeVisible();
+
+      await access("Print").click();
+      await cameras.getByRole("menuitemradio", { name: "No access", exact: true }).click();
+      await expect.poll(cameraGrants).toEqual([]);
+      await access("Print").click();
+      await page.getByRole("menuitemradio", { name: /^No access Hidden/ }).click();
+      await expect(access("No access")).toBeEnabled();
+      await expect.poll(grants).not.toContainEqual(expect.objectContaining({ user_id: userId }));
     } finally {
       if (printerId !== null)
         expect((await page.request.delete(`/api/v1/printers/${printerId}`)).status()).toBe(204);
