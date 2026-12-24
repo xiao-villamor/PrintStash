@@ -16,6 +16,32 @@ import { getSessionVersion } from "@/lib/session-transport";
 import { toast } from "@/lib/toast";
 import type { PricingRates, PricingTemplate } from "@/types/production-costing";
 
+function ExamplePrice({
+  cost,
+  rates,
+  currency,
+}: {
+  cost: number;
+  rates: PricingRates | null;
+  currency: string | null;
+}) {
+  return (
+    <p
+      role="status"
+      className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-background px-4 py-3.5 text-field"
+    >
+      <span className="text-muted-foreground">
+        {uiText("A print that costs you {cost}", { cost: formatMoney(cost, currency) })}
+      </span>
+      <span className="font-semibold">
+        {uiText("sells for {price}", {
+          price: formatMoney(rates && priceFor(cost, rates).final_price, currency),
+        })}
+      </span>
+    </p>
+  );
+}
+
 /** Names a margin and a tax, with the price they make of the example cost. */
 export function PricingTemplateDialog({
   template,
@@ -134,21 +160,7 @@ export function PricingTemplateDialog({
             </FormField>
           </div>
         </FieldErrors>
-        {example !== null && (
-          <p
-            role="status"
-            className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-background px-4 py-3.5 text-field"
-          >
-            <span className="text-muted-foreground">
-              {uiText("A print that costs you {cost}", { cost: formatMoney(example, currency) })}
-            </span>
-            <span className="font-semibold">
-              {uiText("sells for {price}", {
-                price: formatMoney(rates && priceFor(example, rates).final_price, currency),
-              })}
-            </span>
-          </p>
-        )}
+        {example !== null && <ExamplePrice cost={example} rates={rates} currency={currency} />}
         <div className="flex items-center justify-between gap-4">
           <div>
             <p className="text-sm">{uiText("Use for new estimates")}</p>

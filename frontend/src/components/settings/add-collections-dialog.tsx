@@ -57,7 +57,6 @@ function ChoiceRow({
   );
 }
 
-/** Gives one person the same access to several collections in one step. */
 function SharedAccess({
   role,
   onRole,
@@ -93,6 +92,7 @@ function SharedAccess({
   );
 }
 
+/** Gives one person the same access to several collections in one step. */
 export function AddCollectionsDialog({
   person,
   grants,
