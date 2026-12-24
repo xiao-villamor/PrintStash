@@ -1,4 +1,4 @@
-import { ChartBar } from "@/components/ui/chart";
+import { ChartBar } from "@/components/statistics/chart-bar";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { X } from "lucide-react";

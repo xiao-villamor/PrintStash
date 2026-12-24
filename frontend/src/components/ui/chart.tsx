@@ -1,7 +1,4 @@
-import type { CSSProperties, ReactNode } from "react";
-
-import { useChartEntrance } from "@/lib/use-chart-entrance";
-import { cn } from "@/lib/utils";
+import type { ReactNode } from "react";
 
 /** The gradient under a single series; `id` comes from `chartId`. */
 export function ChartFill({ id, color }: { id: string; color: string }) {
@@ -62,19 +59,6 @@ export function ChartHatch({ id, color }: { id: string; color: string }) {
         <rect width="2.5" height="6" fill={color} fillOpacity={0.85} />
       </pattern>
     </defs>
-  );
-}
-
-/** A plain bar on a track of its own, growing from its start edge when first drawn. */
-export function ChartBar({ className, style }: { className: string; style: CSSProperties }) {
-  const entrance = useChartEntrance("chart-grow");
-  return (
-    <span
-      aria-hidden
-      className={cn("block origin-left rtl:origin-right", className, entrance.className)}
-      style={style}
-      onAnimationEnd={entrance.onAnimationEnd}
-    />
   );
 }
 

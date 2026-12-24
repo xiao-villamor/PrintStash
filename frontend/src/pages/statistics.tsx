@@ -32,7 +32,8 @@ import { OverviewDashboard } from "@/components/statistics/overview-dashboard";
 import { useSearchParams, useRouter, usePathname } from "@/lib/navigation";
 import { PrinterPrintHistory } from "@/components/printer-print-history";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { ChartBar, ChartFill, ChartTooltipCard, ChartTooltipRow } from "@/components/ui/chart";
+import { ChartBar } from "@/components/statistics/chart-bar";
+import { ChartFill, ChartTooltipCard, ChartTooltipRow } from "@/components/ui/chart";
 import {
   activeDot,
   CHART_BAR_CURSOR,

@@ -1,4 +1,4 @@
-import { ChartBar } from "@/components/ui/chart";
+import { ChartBar } from "@/components/statistics/chart-bar";
 import { useEffect, useId, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 

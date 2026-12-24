@@ -214,8 +214,8 @@ Change the shared owners for Statistics, cost reports and printer telemetry.
   Use round ticks from zero, a fitted gutter and a unit on the top tick.
   Keep baseline corners square. Label peak and latest columns only.
 - `src/components/ui/chart.tsx` owns `ChartFill` for one series,
-  `ChartColumnFill` for columns, `ChartHatch` for a running bucket, `ChartBar`, `SeriesKey`, `ChartLegend`, `ChartTooltipCard` and
-  `ChartTooltipRow`. Keep overlapping series as lines. Give each a named key,
+  `ChartColumnFill` for columns, `ChartHatch` for a running bucket,
+  `SeriesKey`, `ChartLegend`, `ChartTooltipCard` and `ChartTooltipRow`. Keep overlapping series as lines. Give each a named key,
   latest reading and tooltip row. Identify totals so far. A missing period
   breaks the line. Never bridge it or substitute zero.
 - `src/components/statistics/plot.tsx` owns the axes, cursor, keyboard reading
