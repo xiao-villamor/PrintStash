@@ -220,6 +220,28 @@ vendored files and Alembic revisions. Python docstrings are strings.
 Review exceptions and parser limitations when using
 [the cleanup skill](.agents/skills/delete-comment/SKILL.md).
 
+## Focused verification
+
+From the repository root, `mise run test:first library collection filter`
+prints the owner and the first test command for a
+[mapped workflow](APP-MAP.md#first-tests-by-workflow). Replace the example
+with action words, a symbol or a linked path. An ambiguous or unknown query
+exits with status 2. Run the printed command from the root.
+
+When jsdom repeatedly reports an unimplemented `Window.scrollTo`, run
+`node scripts/vitest-compact.mjs <test file>` from `frontend/` with the usual
+Vitest selectors. This keeps the first notice, counts exact repeats on
+stderr and returns the runner's exit status. Use `pnpm exec vitest run` for
+the original output.
+
+Before starting workers, pytest checks the temporary volume against the
+storage reserve for integration and contract files, storage cases and
+end-to-end runs. Individual integration and contract node IDs outside
+storage can still run on a small volume, as can `--collect-only`. The
+diagnostic names the relevant setting. For the default temporary volume,
+set `TMPDIR` to a writable directory with enough room. For `--basetemp`,
+use a fresh path because pytest clears that directory.
+
 ## Performance experiments
 
 The default development, build, and test commands remain the authoritative

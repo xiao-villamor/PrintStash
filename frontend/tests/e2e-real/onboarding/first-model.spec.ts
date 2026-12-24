@@ -1,5 +1,7 @@
 /* A fresh installation reaches its first Models using only browser controls. */
 import { mkdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { seedEnvironment } from "../../../scripts/playwright-installation";
 import { test, expect, type Locator, type Page } from "@playwright/test";
 import { brandMarkOutline } from "../../../src/components/brand-geometry";
 import { collapseNavigationSidebar, gcodeFor } from "../util";
@@ -82,8 +84,8 @@ test.describe("Browser onboarding", () => {
       : "reaches its first Model entirely through browser controls",
     async ({ page }, testInfo) => {
       test.setTimeout(240_000);
-      const sourcePath = `/tmp/printstash-onboarding-${process.env.PLAYWRIGHT_ONBOARDING_API_PORT ?? "8431"}/existing-models`;
-      await mkdir(sourcePath, { recursive: true });
+      const sourcePath = join(seedEnvironment(process.env).VAULT_DATA_ROOT, "existing-models");
+      await mkdir(sourcePath);
       await writeFile(
         `${sourcePath}/Connected model.stl`,
         "solid connected\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 1 0 0\nvertex 0 1 0\nendloop\nendfacet\nendsolid connected\n",

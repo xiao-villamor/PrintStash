@@ -20,12 +20,16 @@ purging a Model and restoring it through Settings, then compares the recovered
 Artifact bytes. Historical release archives are checked separately by the
 [backup compatibility script](../../../scripts/check-backup-compatibility.sh).
 
-`playwright.real.config.ts` boots the application plus its printer emulator:
+`playwright.real.config.ts` chooses three free loopback ports for the API,
+Vite and the Moonraker/Spoolman emulator. You can pin them with
+`PLAYWRIGHT_REAL_API_PORT`, `PLAYWRIGHT_REAL_PORT` and
+`PLAYWRIGHT_MOCK_PRINTER_PORT`. Occupied ports stop the run.
 
-- `scripts/start-backend.sh` — wipes state, runs Alembic, launches uvicorn on
-  `:8410` against a temp DB under `.data/` (gitignored).
-- Vite on `:3310` with `VITE_API_URL` pointed at that backend.
-- The standalone Moonraker/Spoolman emulator used by fleet scenarios.
+`scripts/start-backend.sh` creates a private directory, runs Alembic and
+starts uvicorn. Restarts within a run keep the database. Shutdown removes
+the directory only while it still belongs to that run. Use a checkout
+without `backend/.env`. Leave `PLAYWRIGHT_REAL_DATA_DIR` unset or supply
+a new absolute path under an existing parent without symlinks.
 
 To start, reset, inspect and clean a disposable installation from a command or a spec,
 use the [installation harness](harness/README.md).

@@ -7,6 +7,7 @@ import {
   type TestInfo,
 } from "@playwright/test";
 import { execFile } from "node:child_process";
+import { seedEnvironment } from "../../scripts/playwright-installation";
 import { writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { promisify } from "node:util";
@@ -311,21 +312,10 @@ export async function signInAfterRestore(page: Page): Promise<void> {
 /** Seed time-expired bytes in this suite's disposable database, never the live library. */
 export async function seedExpiredStaging(): Promise<{ itemId: number; path: string }> {
   const backend = resolve("../backend");
-  const root = resolve(process.env.PLAYWRIGHT_REAL_DATA_DIR ?? "tests/e2e-real/.data");
-  // The same single root the backend launcher uses, so the seed reaches its
-  // database and staging; per-directory overrides would point elsewhere.
-  const {
-    VAULT_DB_URL: _db,
-    VAULT_DATA_DIR: _files,
-    VAULT_THUMB_DIR: _thumbs,
-    VAULT_STAGING_DIR: _staging,
-    VAULT_BACKUP_DIR: _backups,
-    ...inherited
-  } = process.env;
   const { stdout } = await promisify(execFile)(
     resolve(backend, ".venv/bin/python"),
     ["-m", "tests.fakes.storage_cleanup_seed"],
-    { cwd: backend, env: { ...inherited, VAULT_DATA_ROOT: root } },
+    { cwd: backend, env: seedEnvironment(process.env) },
   );
   return JSON.parse(stdout);
 }

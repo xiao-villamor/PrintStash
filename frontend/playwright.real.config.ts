@@ -1,3 +1,4 @@
+import { backendShutdown, realInstallation, selectPorts } from "./scripts/playwright-installation";
 import { defineConfig } from "@playwright/test";
 import { DESKTOP_CHROMIUM } from "./tests/playwright-desktop";
 
@@ -5,12 +6,15 @@ import { DESKTOP_CHROMIUM } from "./tests/playwright-desktop";
 // SQLite DB (see tests/e2e-real/scripts/start-backend.sh) through a real Vite
 // dev server. Unlike playwright.config.ts (mock API), these tests exercise real
 // persistence — create/delete really hits the database.
-const port = Number(process.env.PLAYWRIGHT_REAL_PORT ?? 3310);
-const apiPort = Number(process.env.PLAYWRIGHT_REAL_API_PORT ?? 8410);
+Object.assign(process.env, await selectPorts(process.env, true));
+const port = Number(process.env.PLAYWRIGHT_REAL_PORT);
+const apiPort = Number(process.env.PLAYWRIGHT_REAL_API_PORT);
 const apiBase = `http://127.0.0.1:${apiPort}`;
 // Standalone Moonraker + Spoolman emulator (backend/tests/fakes/mock_printer.py)
 // for fleet.spec.ts — a real, live printer with no physical hardware involved.
-const mockPrinterPort = Number(process.env.PLAYWRIGHT_MOCK_PRINTER_PORT ?? 7530);
+const mockPrinterPort = Number(process.env.PLAYWRIGHT_MOCK_PRINTER_PORT);
+
+const installation = realInstallation(apiPort, port, [mockPrinterPort]);
 
 export default defineConfig({
   testDir: "./tests/e2e-real",
@@ -57,25 +61,26 @@ export default defineConfig({
   },
   webServer: [
     {
-      command: "bash tests/e2e-real/scripts/start-backend.sh",
+      command: "exec bash tests/e2e-real/scripts/start-backend.sh",
+      gracefulShutdown: backendShutdown,
       url: `${apiBase}/api/v1/health`,
-      reuseExistingServer: !process.env.CI,
+      reuseExistingServer: false,
       timeout: 240_000,
       env: {
-        PLAYWRIGHT_REAL_API_PORT: String(apiPort),
+        ...installation,
         VAULT_SETUP_MODE: "trusted_network",
       },
     },
     {
       command: `VITE_API_URL=${apiBase} ./node_modules/.bin/vite --port ${port} --strictPort --host 127.0.0.1`,
       url: `http://127.0.0.1:${port}`,
-      reuseExistingServer: !process.env.CI,
+      reuseExistingServer: false,
       timeout: 120_000,
     },
     {
       command: "bash tests/e2e-real/scripts/start-mock-printer.sh",
       url: `http://127.0.0.1:${mockPrinterPort}/printer/info`,
-      reuseExistingServer: !process.env.CI,
+      reuseExistingServer: false,
       timeout: 60_000,
       env: { PLAYWRIGHT_MOCK_PRINTER_PORT: String(mockPrinterPort) },
     },

@@ -5,7 +5,7 @@ the runtime-specific how.
 
 | Suite | Dir | Config | Backend | Job |
 | --- | --- | --- | --- | --- |
-| **Real** | `frontend/tests/e2e-real/` | `playwright.real.config.ts` | real uvicorn on a throwaway SQLite (`scripts/start-backend.sh`), Vite, standalone mock printer on `:7530` | the **one e2e test per headline UI capability** AGENTS.md requires; anything with persistence |
+| **Real** | `frontend/tests/e2e-real/` | `playwright.real.config.ts` | real uvicorn on a throwaway SQLite (`scripts/start-backend.sh`), Vite, standalone mock printer on a free port | the **one e2e test per headline UI capability** AGENTS.md requires; anything with persistence |
 | **Mock-API** | `frontend/tests/e2e/` | `playwright.config.ts` | `mock-api.ts` (node `http` server) | route smoke: every page renders with no console/page errors; PWA |
 | **Performance** | `frontend/tests/performance/` | `playwright.performance.config.ts` | `mock-api.ts` against a **production build** served by `vite preview` | records the timings a human compares between releases; asserts nothing that can fail on a slow machine |
 
@@ -46,11 +46,9 @@ number. The matrix's other rows live in the unit layer.
   fixture arrives authenticated as the seeded admin (real JWT installed as the
   HttpOnly cookie + `printstash.user` in localStorage). For a second identity
   use `authBundleFor(username, password)` / `authedContext(browser, ...)`.
-- **Serial on one DB** (`fullyParallel: false`, `workers: 1`); state is wiped
-  per *launch*, not per test. So every name a spec writes is per-run unique
-  (`` `e2e-model-${Date.now()}` ``) and the spec deletes what it created —
-  otherwise the next local run fails on a duplicate, and later specs see your
-  leftovers.
+- **Serial on one DB** (`fullyParallel: false`, `workers: 1`). Each launch
+  creates a fresh installation. Tests within it share state. Use a unique
+  name (`` `e2e-model-${Date.now()}` ``) and delete records the spec creates.
 - Reuse `util.ts`: `uploadModel(page, name, { tag, collection })`,
   `modelCard(page, name)`, `clickModelAction(page, "Edit details" | "Share" |
   "Delete model")`, `createCollectionViaVault`. `gcodeFor(name)` / `stlFor(name)`
@@ -80,22 +78,21 @@ Run: `cd frontend && pnpm test:e2e:real` (needs `backend/.venv` or `uv`).
 
 ### Run the real suite beside other work
 
-Outside CI the suite reuses any server that already answers on its ports, even one
-from another checkout. Give a run its own ports:
+The real suite chooses free ports and refuses occupied overrides even
+outside CI. To pin the ports, choose three distinct free ones.
 
 ```bash
 PLAYWRIGHT_REAL_PORT=3391 PLAYWRIGHT_REAL_API_PORT=8491 \
 PLAYWRIGHT_MOCK_PRINTER_PORT=7591 VAULT_BGCODE_EXECUTABLE=/bin/false \
-pnpm exec playwright test tests/e2e-real/thing.spec.ts --config=playwright.real.config.ts
+pnpm exec playwright test tests/e2e-real/library-roundtrip.spec.ts --config=playwright.real.config.ts --retries=0
 ```
 
-- Check that the ports are free first, or set `CI=1`, which refuses reuse and
-  also turns on one retry.
 - `VAULT_BGCODE_EXECUTABLE` stops the launcher from building the binary G-code
   converter with Docker. With `/bin/false`, flows that convert `.bgcode` are not
   covered: report them as not run.
-- The launcher deletes `PLAYWRIGHT_REAL_DATA_DIR` before it starts. The default is
-  a directory of this checkout.
+- Leave `PLAYWRIGHT_REAL_DATA_DIR` unset for a unique temporary directory.
+  An override must be a new absolute path under an existing, writable
+  parent without symlinks. Use a checkout without `backend/.env`.
 - The emulator keeps its print history between specs of one launch, and the
   history sync imports it. Assert on the jobs the spec started
   (`source` is `vault`), not on a count.
