@@ -302,10 +302,15 @@ class TestNormalizeStatus:
         # running backwards or past its end.
         assert status["virtual_sdcard"] == {"progress": progress}
 
-    def test_omits_progress_when_the_percentage_is_not_a_number(self) -> None:
-        status = make_client()._normalize_status({"print": {"mc_percent": "N/A"}})
+    @pytest.mark.parametrize(
+        "value", ["N/A", "NaN", "-inf", float("inf"), True, 10**400]
+    )
+    def test_clears_progress_when_the_percentage_is_not_a_number(
+        self, value: object
+    ) -> None:
+        status = make_client()._normalize_status({"print": {"mc_percent": value}})
 
-        assert "virtual_sdcard" not in status
+        assert status["virtual_sdcard"] == {"progress": None}
 
     def test_reports_the_nozzle_as_a_tool(self) -> None:
         status = make_client()._normalize_status({"print": {"nozzle_diameter": "0.4"}})

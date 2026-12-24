@@ -15,7 +15,7 @@ from pathlib import Path
 from printstash_core.inference import EmbeddingError
 from printstash_core.inference import EmbeddingSpace as Space
 from printstash_core.inference.context import InferenceContext
-from sqlmodel import Session, select
+from sqlmodel import Session, col, select
 
 from app.core.config import settings
 from app.db.models import EmbeddingSpace, IndexGeneration
@@ -106,7 +106,7 @@ def inspect(directory: Path) -> CachedModel:
         size = sum(path.stat().st_size for path in paths) + path.stat().st_size
         if size > 1536 * 1024**2:
             raise EmbeddingError("embedding_asset_budget")
-    except (KeyError, TypeError, ValueError, RecursionError, OSError):
+    except KeyError, TypeError, ValueError, RecursionError, OSError:
         raise EmbeddingError("embedding_manifest_invalid") from None
     return CachedModel(directory, manifest, size)
 
@@ -159,13 +159,13 @@ def referenced(session: Session, model: CachedModel) -> bool:
         return config.sparse_expansion_enabled and config.sparse_model_id == model.id
     rows = session.exec(
         select(EmbeddingSpace.config_json)
-        .join(IndexGeneration, IndexGeneration.space_id == EmbeddingSpace.id)
+        .join(IndexGeneration, col(IndexGeneration.space_id) == col(EmbeddingSpace.id))
         .where(EmbeddingSpace.provider == "onnx_cpu")
     ).all()
     for value in rows:
         try:
             validate_space(model.manifest, Space(**json.loads(value)))
-        except (EmbeddingError, TypeError, ValueError):
+        except EmbeddingError, TypeError, ValueError:
             continue
         return True
     return False

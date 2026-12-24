@@ -576,7 +576,22 @@ class TestNormalizeStatus:
         assert status["virtual_sdcard"] == {"progress": 0.6}
 
     @pytest.mark.parametrize(
-        ("reported", "progress"), [(-10, 0.0), (140, 1.0), (None, 0.0), ("n/a", 0.0)]
+        "value", [None, "n/a", "NaN", "-inf", float("inf"), True, 10**400]
+    )
+    def test_omits_unusable_progress(self, value: object) -> None:
+        status = PrusaLinkClient._normalize_status({}, {"progress": value})
+
+        assert status["virtual_sdcard"] == {"progress": None}
+
+    def test_preserves_zero_before_alternate_progress(self) -> None:
+        status = PrusaLinkClient._normalize_status(
+            {}, {"progress": 0, "progress_percent": 60}
+        )
+
+        assert status["virtual_sdcard"] == {"progress": 0.0}
+
+    @pytest.mark.parametrize(
+        ("reported", "progress"), [(-10, 0.0), (140, 1.0), (0, 0.0), ("25", 0.25)]
     )
     def test_clamps_progress_into_the_unit_range(
         self, reported: object, progress: float

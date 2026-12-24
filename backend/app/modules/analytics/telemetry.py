@@ -80,7 +80,7 @@ def from_snapshot(
             state = TelemetryPrinterState.IDLE
     nozzle = snapshot.extruder
     bed = snapshot.bed
-    chamber = snapshot.temperatures.get("chamber")
+    chamber = snapshot.chamber
     return TelemetrySample(
         printer_id,
         sampled_at,

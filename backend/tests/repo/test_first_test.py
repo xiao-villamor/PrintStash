@@ -139,6 +139,10 @@ class TestFirstTest:
             ("markdown document retry", "test_returns_the_document_it_already_created"),
             ("printer busy start", "test_http_refuses_a_busy_printer"),
             (
+                "printer chamber history",
+                "test_preserves_chamber_temperature_in_history",
+            ),
+            (
                 "notification commit",
                 "test_an_enqueued_event_is_delivered_once_its_transaction_commits",
             ),

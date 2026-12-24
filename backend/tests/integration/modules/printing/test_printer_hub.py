@@ -61,9 +61,11 @@ from app.modules.printing import (
 )
 from app.modules.printing import jobs as printing_jobs
 from app.modules.printing import printer_hub as printer_hub_module
+from app.modules.printing.bambu_adapter import BambuLanProvider
 from app.modules.printing.material_reports import record_material_report
 from app.modules.printing.printer_hub import PrinterHub
 from app.modules.printing.printer_provider import ProviderError
+from app.modules.printing.prusalink import PrusaLinkClient
 from app.modules.printing.run_reconciliation import ReconciledJob
 from app.modules.work import nudge
 from app.modules.work.sources import mark_idle
@@ -409,6 +411,83 @@ class TestPrinterHubHandleStatus:
         snap = hub.snapshots.get(1, {})
         assert snap["print_stats"]["state"] == "printing"
         assert snap["virtual_sdcard"]["progress"] == 0.25
+
+    @pytest.mark.asyncio
+    async def test_forgets_progress_when_a_new_print_lacks_it(self, printer, hub):
+        hub.snapshots[printer.id] = {
+            "print_stats": {"state": "printing", "filename": "old.gcode"},
+            "virtual_sdcard": {"progress": 0.8},
+        }
+        status = PrusaLinkClient._normalize_status(
+            {}, {"state": "printing", "filename": "new.gcode"}
+        )
+
+        await hub._handle_status(printer.id, status, provider=PrinterProvider.PRUSALINK)
+
+        snapshot = hub.snapshots[printer.id]
+        assert snapshot["print_stats"]["filename"] == "new.gcode"
+        assert snapshot["virtual_sdcard"]["progress"] is None
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("report", "expected"),
+        [
+            pytest.param({"msg": 0, "gcode_file": "old.gcode"}, None, id="full"),
+            pytest.param({"msg": 1, "gcode_file": "new.gcode"}, None, id="new-file"),
+            pytest.param({"msg": 1, "mc_percent": True}, None, id="boolean"),
+            pytest.param({"msg": 1, "gcode_file": "old.gcode"}, 0.8, id="same-file"),
+            pytest.param({"msg": 1, "bed_temper": 50}, 0.8, id="delta"),
+            pytest.param(
+                {"msg": 0, "gcode_file": "new.gcode", "mc_percent": 0}, 0.0, id="zero"
+            ),
+        ],
+    )
+    async def test_distinguishes_full_bambu_reports_from_updates(
+        self, printer, hub, report, expected
+    ):
+        hub.snapshots[printer.id] = {
+            "print_stats": {"state": "printing", "filename": "old.gcode"},
+            "virtual_sdcard": {"progress": 0.8},
+        }
+        client = BambuLanProvider("printer.invalid", "TEST-SERIAL", "test-code")
+        status = client._normalize_status(
+            {"print": {"command": "push_status", "gcode_state": "RUNNING", **report}}
+        )
+        await hub._handle_status(printer.id, status, provider=PrinterProvider.BAMBU_LAN)
+
+        assert hub.snapshots[printer.id]["virtual_sdcard"]["progress"] == expected
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("state", "fields"),
+        [
+            ("complete", {}),
+            ("standby", {}),
+            ("printing", {"external_task_id": "next"}),
+        ],
+    )
+    async def test_resets_bambu_progress_for_a_repeated_filename(
+        self, printer, hub, state, fields
+    ):
+        hub.snapshots[printer.id] = {
+            "print_stats": {
+                "state": state,
+                "filename": "part.gcode",
+                "external_task_id": "old",
+            },
+            "virtual_sdcard": {"progress": 1.0},
+        }
+        incoming = {
+            "print_stats": {"state": "printing", "filename": "part.gcode", **fields}
+        }
+        sink = AsyncMock()
+        await hub.attach(printer.id, sink)
+        await hub._handle_status(
+            printer.id, incoming, provider=PrinterProvider.BAMBU_LAN
+        )
+
+        assert hub.snapshots[printer.id]["virtual_sdcard"]["progress"] is None
+        assert sink.await_args.args[0]["data"]["virtual_sdcard"] == {"progress": None}
 
     def test_handle_status_updates_existing(self, printer: Printer, hub):
         hub.snapshots[1] = {

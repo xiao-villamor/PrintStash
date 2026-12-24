@@ -70,6 +70,8 @@
 
 ### Fixed
 
+- **Printer history** now records chamber temperatures reported by Bambu LAN and Elegoo Centauri printers, including 0 °C. Earlier gaps remain empty.
+- **Printer progress.** Missing or invalid progress from Bambu LAN, Elegoo Centauri, OctoPrint and PrusaLink leaves a gap in history. An unreadable OctoPrint percentage no longer interrupts readings from other printers.
 - **Documents.** The list now shows the correct time since your last edit in any time zone, even when an older server omits the UTC offset.
 - When you review a conflicting Model edit, an older reply can no longer replace a newer version. A tag created after you close the editor no longer appears in a new draft.
 - **Statistics → Time series** keeps days without prints on the axis, so the chart runs to the end of the chosen range.

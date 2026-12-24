@@ -23,6 +23,7 @@ from .models import (
     ProviderError,
     ProviderId,
     PrusaLinkConfig,
+    progress_fraction,
 )
 
 
@@ -300,16 +301,16 @@ class PrusaLinkClient:
         run_id = _run_id(job_data.get("id"))
         if raw_state == "attention" and (filename or run_id):
             raw_state = "paused"
-        progress_data = job_data.get("progress")
-        if isinstance(progress_data, dict):
-            progress_value = progress_data.get("completion", 0)
-        else:
-            progress_value = progress_data or job_data.get("progress_percent", 0)
-        try:
-            progress = float(progress_value or 0)
-        except TypeError, ValueError:
-            progress = 0.0
-        progress = 1.0 if raw_state in {"finished", "complete"} else progress / 100.0
+        progress_value = job_data.get("progress")
+        if isinstance(progress_value, dict):
+            progress_value = progress_value.get("completion")
+        if progress_value is None:
+            progress_value = job_data.get("progress_percent")
+        progress = (
+            1.0
+            if raw_state in {"finished", "complete"}
+            else progress_fraction(progress_value)
+        )
         raw_telemetry = printer.get("telemetry")
         telemetry: dict[str, Any] = (
             raw_telemetry if isinstance(raw_telemetry, dict) else {}
@@ -333,7 +334,7 @@ class PrusaLinkClient:
                 # printer's EEPROM: it survives reboots and changes per run.
                 "run_id": run_id,
             },
-            "virtual_sdcard": {"progress": max(0.0, min(1.0, progress))},
+            "virtual_sdcard": {"progress": progress},
             "heater_bed": {"temperature": bed_actual, "target": bed_target},
             "extruder": {
                 "temperature": nozzle_actual,

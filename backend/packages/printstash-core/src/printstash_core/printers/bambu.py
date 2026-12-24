@@ -6,7 +6,6 @@ import asyncio
 import errno
 import json
 import logging
-import math
 import socket
 import ssl
 import threading
@@ -28,6 +27,7 @@ from .bambu_feeds import (
 from .catalog import PROVIDER_DEFINITIONS
 from .contracts import PrinterClient, SnapshotCallback
 from .models import (
+    CHAMBER_SENSOR,
     BambuConfig,
     Capability,
     PrinterConfig,
@@ -35,6 +35,8 @@ from .models import (
     ProviderError,
     ProviderId,
     StartRefusal,
+    progress_fraction,
+    telemetry_number,
 )
 
 LegacyStatusCallback = Callable[[dict[str, Any]], Awaitable[None]]
@@ -56,16 +58,6 @@ def _cache_component(name: str) -> bool:
         and "/" not in name
         and "\\" not in name
     )
-
-
-def _telemetry_number(value: object) -> float | None:
-    if isinstance(value, bool) or not isinstance(value, (str, int, float)):
-        return None
-    try:
-        number = float(value)
-    except ValueError, OverflowError:
-        return None
-    return number if math.isfinite(number) else None
 
 
 # MQTT connects by LAN address while the leaf certificate identifies the
@@ -807,7 +799,7 @@ class BambuClient:
         if filename:
             print_stats["filename"] = str(filename)
         if "mc_remaining_time" in print_report:
-            minutes = _telemetry_number(print_report["mc_remaining_time"])
+            minutes = telemetry_number(print_report["mc_remaining_time"])
             print_stats["remaining_minutes"] = (
                 int(minutes)
                 if minutes is not None and minutes >= 0 and minutes.is_integer()
@@ -815,30 +807,26 @@ class BambuClient:
             )
         if isinstance(print_report.get("sdcard"), bool):
             status["bambu_storage"] = {"card_present": print_report["sdcard"]}
-        chamber = _telemetry_number(print_report.get("chamber_temper"))
+        chamber = telemetry_number(print_report.get("chamber_temper"))
         if chamber is not None:
-            status["temperature_sensor chamber"] = {"temperature": chamber}
+            status[CHAMBER_SENSOR] = {"temperature": chamber}
         if "print_error" in print_report:
             print_stats["message"] = print_report.get("print_error") or ""
         if print_stats:
             status["print_stats"] = print_stats
-        if print_report.get("mc_percent") is not None:
-            try:
-                progress = float(print_report["mc_percent"]) / 100.0
-            except TypeError, ValueError:
-                pass
-            else:
-                status["virtual_sdcard"] = {"progress": max(0.0, min(1.0, progress))}
+        percent = print_report.get("mc_percent")
+        if percent is not None or self._is_full_status(report):
+            status["virtual_sdcard"] = {"progress": progress_fraction(percent)}
 
         for heater, fields in _TEMPERATURE_FIELDS.items():
             readings = {
                 field: number
                 for field, source in fields.items()
-                if (number := _telemetry_number(print_report.get(source))) is not None
+                if (number := telemetry_number(print_report.get(source))) is not None
             }
             if readings:
                 status[heater] = readings
-        fan_level = _telemetry_number(print_report.get(_PART_FAN_FIELD))
+        fan_level = telemetry_number(print_report.get(_PART_FAN_FIELD))
         if fan_level is not None and 0 <= fan_level <= 15:
             status["fan"] = {"speed": fan_level / 15}
 
@@ -859,14 +847,14 @@ class BambuClient:
         # The printer's own start of the current run (epoch seconds). Unlike
         # task_id, which is 0 for plain G-code started on the LAN, it differs
         # between two runs of the same file.
-        started = _telemetry_number(print_report.get("gcode_start_time"))
+        started = telemetry_number(print_report.get("gcode_start_time"))
         if started is not None and started > 0 and started.is_integer():
             print_stats["run_started_at"] = int(started)
         for source, target in (
             ("layer_num", "external_current_layer"),
             ("total_layer_num", "external_total_layers"),
         ):
-            count = _telemetry_number(print_report.get(source))
+            count = telemetry_number(print_report.get(source))
             if count is not None and count >= 0 and count.is_integer():
                 print_stats[target] = int(count)
         if print_stats:

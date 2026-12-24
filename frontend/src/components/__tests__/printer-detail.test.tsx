@@ -2409,6 +2409,24 @@ describe("PrinterDetailPage", () => {
       expect(await screen.findAllByText(/bracket\.gcode/)).not.toHaveLength(0);
     });
 
+    it("clears an unavailable percentage without losing a real zero", async () => {
+      renderPrinter();
+      const job = within(await screen.findByRole("region", { name: "Current job" }));
+      await pushSnapshot({
+        print_stats: { state: "printing", filename: "bracket.gcode" },
+        virtual_sdcard: { progress: 0.8 },
+      });
+      const progress = job.getByText("Progress").parentElement;
+      expect(progress).toHaveTextContent("80%");
+      await pushUpdate({ print_stats: { print_duration: 20 } });
+      expect(progress).toHaveTextContent("80%");
+      await pushUpdate({ virtual_sdcard: { progress: null } });
+      expect(progress).toHaveTextContent("—");
+      expect(job.queryByText("80%")).not.toBeInTheDocument();
+      await pushUpdate({ virtual_sdcard: { progress: 0 } });
+      expect(progress).toHaveTextContent("0%");
+    });
+
     it("distinguishes elapsed time from print time across sparse Klipper reports", async () => {
       renderPrinter();
       const job = within(await screen.findByRole("region", { name: "Current job" }));

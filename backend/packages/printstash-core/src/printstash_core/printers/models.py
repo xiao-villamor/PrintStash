@@ -9,6 +9,8 @@ from math import isfinite
 from types import MappingProxyType
 from typing import Any, ClassVar, TypeAlias, cast
 
+CHAMBER_SENSOR = "temperature_sensor chamber"
+
 
 class ProviderId(StrEnum):
     """Stable identifiers for supported printer protocols."""
@@ -577,6 +579,10 @@ class PrinterSnapshot:
         return self.temperatures.get("heater_bed")
 
     @property
+    def chamber(self) -> TemperatureSnapshot | None:
+        return self.temperatures.get(CHAMBER_SENSOR, self.temperatures.get("chamber"))
+
+    @property
     def extruder(self) -> TemperatureSnapshot | None:
         return self.temperatures.get("extruder")
 
@@ -880,6 +886,23 @@ class PrinterSnapshot:
                 for row in self.material_tools
             ]
         return status
+
+
+def telemetry_number(value: object) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (str, int, float)):
+        return None
+    try:
+        number = float(value)
+    except ValueError, OverflowError:
+        return None
+    return number if isfinite(number) else None
+
+
+def progress_fraction(value: object) -> float | None:
+    percent = telemetry_number(value)
+    if percent is None:
+        return None
+    return max(0.0, min(1.0, percent / 100.0))
 
 
 def _optional_str(value: object) -> str | None:

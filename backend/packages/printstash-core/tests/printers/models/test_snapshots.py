@@ -222,6 +222,7 @@ class TestFromLegacyPayload:
         # Chamber and other auxiliary sensors are named per printer, so the
         # section key is data rather than a known field.
         assert snapshot.temperatures["temperature_sensor chamber"].temperature == 31.0
+        assert snapshot.chamber is snapshot.temperatures["temperature_sensor chamber"]
 
     def test_drops_a_position_containing_something_that_is_not_a_number(self) -> None:
         snapshot = PrinterSnapshot.from_legacy_payload(

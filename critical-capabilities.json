@@ -192,6 +192,21 @@
       ]
     },
     {
+      "id": "printer-chamber-history",
+      "required": true,
+      "tests": [
+        {
+          "runtime": "pytest",
+          "path": "backend/tests/integration/modules/analytics/test_telemetry_jobs.py",
+          "node": "TestSamplePrinters::test_preserves_chamber_temperature_in_history",
+          "suites": ["integration-administration"],
+          "required_variants": {
+            "integration-administration": {"provider": ["bambu", "centauri"]}
+          }
+        }
+      ]
+    },
+    {
       "id": "printer-lost-start-reply",
       "required": true,
       "tests": [

@@ -39,6 +39,7 @@ REQUIRED_CAPABILITY_IDS = {
     "model-mesh-ingestion",
     "model-organization",
     "printer-lost-start-reply",
+    "printer-chamber-history",
     "remote-storage-lifecycle",
     "trash-purge",
 }
@@ -137,6 +138,12 @@ class TestCriticalCapabilityManifest:
             if target["runtime"] == "pytest"
             for suite in target["suites"]
         }
+        chamber = targets[
+            "printer-chamber-history",
+            "TestSamplePrinters::test_preserves_chamber_temperature_in_history",
+            "integration-administration",
+        ]
+        assert set(chamber["provider"]) >= {"bambu", "centauri"}
         remote = targets[
             "library-scan-remote",
             "TestRemoteLibrarySource::test_real_provider_content_is_materializable",

@@ -198,6 +198,21 @@ class TestQuerySnapshot:
 
 
 class TestNormalizeStatus:
+    @pytest.mark.parametrize(
+        "value", [None, "bad", "NaN", "-inf", float("inf"), True, 10**400]
+    )
+    def test_rejects_unusable_completion(self, value: object) -> None:
+        status = OctoPrintClient._normalize_status(
+            {},
+            {
+                "job": {"file": {"name": "part.gcode"}},
+                "progress": {"completion": value},
+            },
+        )
+
+        assert status["print_stats"]["state"] == "standby"
+        assert status["virtual_sdcard"] == {"progress": None}
+
     def test_falls_back_to_the_files_path_when_it_has_no_name(self) -> None:
         status = OctoPrintClient._normalize_status(
             {}, {"job": {"file": {"path": "folder/cube.gcode"}}}

@@ -350,7 +350,7 @@ export interface PrinterSnapshot {
     message?: string;
   };
   virtual_sdcard?: {
-    progress?: number;
+    progress?: number | null;
     file_position?: number;
     file_size?: number;
   };

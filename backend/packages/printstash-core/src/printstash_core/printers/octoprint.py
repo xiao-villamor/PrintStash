@@ -31,6 +31,7 @@ from .models import (
     ProviderCapabilities,
     ProviderError,
     ProviderId,
+    progress_fraction,
 )
 
 
@@ -282,7 +283,7 @@ class OctoPrintClient:
         )
         raw_file = job_data.get("file")
         file_data: dict[str, Any] = raw_file if isinstance(raw_file, dict) else {}
-        completion = progress.get("completion")
+        completion = progress_fraction(progress.get("completion"))
 
         if flags.get("paused") or flags.get("pausing"):
             state = "paused"
@@ -292,11 +293,7 @@ class OctoPrintClient:
             state = "printing"
         elif flags.get("error") or flags.get("closedOrError"):
             state = "error"
-        elif (
-            completion is not None
-            and float(completion) >= 99.9
-            and file_data.get("name")
-        ):
+        elif completion is not None and completion >= 0.999 and file_data.get("name"):
             state = "complete"
         else:
             state = "standby"
@@ -317,9 +314,7 @@ class OctoPrintClient:
                 "message": printer_state.get("text") or "",
                 "print_duration": progress.get("printTime"),
             },
-            "virtual_sdcard": {
-                "progress": max(0.0, min(1.0, float(completion or 0) / 100.0))
-            },
+            "virtual_sdcard": {"progress": completion},
             "heater_bed": {
                 "temperature": bed.get("actual"),
                 "target": bed.get("target"),

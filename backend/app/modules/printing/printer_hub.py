@@ -117,6 +117,23 @@ def _merge_frame(
         reset_moonraker_measurements(
             snapshot.setdefault("print_stats", {}), changes["print_stats"]
         )
+    if provider is PrinterProvider.BAMBU_LAN and "print_stats" in changes:
+        previous = snapshot.get("print_stats", {})
+        incoming = changes["print_stats"]
+        started = (
+            incoming.get("state") in ("printing", "paused")
+            and previous.get("state") in NO_ACTIVE_JOB_STATES | TERMINAL_REPORT_STATES
+        )
+        if started or any(
+            key in incoming
+            and previous.get(key) is not None
+            and incoming[key] != previous[key]
+            for key in LIVE_RUN_KEYS
+        ):
+            changes["virtual_sdcard"] = {
+                "progress": None,
+                **changes.get("virtual_sdcard", {}),
+            }
     for name, fields in changes.items():
         snapshot.setdefault(name, {}).update(fields)
     return changes
