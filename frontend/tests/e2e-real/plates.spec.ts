@@ -11,7 +11,6 @@ import { resolve } from "node:path";
 import type { Page } from "@playwright/test";
 import { test, expect } from "./helpers";
 
-/** Upload one two-plate project, built with `arguments_`, and return its Model. */
 async function uploadProject(page: Page, name: string, arguments_ = ""): Promise<number> {
   const backend = resolve("../backend");
   const project = execFileSync(
