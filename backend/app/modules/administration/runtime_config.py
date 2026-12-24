@@ -435,11 +435,13 @@ def activate_config(config: SystemConfig) -> None:
 def _apply_runtime_fields(config: SystemConfig) -> None:
     _merge_config_overlay(config)
     from app.modules.administration.artifact_cache_config import apply_cache_overlay
+    from app.modules.administration.mcp_access import apply_mcp_overlay
     from app.modules.administration.mesh_workers_config import (
         apply_mesh_workers_overlay,
     )
 
     apply_cache_overlay(config)
+    apply_mcp_overlay(config)
     apply_mesh_workers_overlay(config)
 
 
