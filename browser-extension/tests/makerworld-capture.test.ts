@@ -218,7 +218,7 @@ describe("MakerWorld bounded capture", () => {
     expect(JSON.stringify(result)).not.toContain("unrelated");
   });
 
-  async function profilesOf(design: Record<string, unknown>) {
+  async function metadataOf(design: Record<string, unknown>) {
     vi.stubGlobal(
       "fetch",
       vi.fn(async () => response(design)),
@@ -233,8 +233,10 @@ describe("MakerWorld bounded capture", () => {
       maxResponseBytes: MAKERWORLD_MAX_RESPONSE_BYTES,
     });
     expect(result.code).toBeUndefined();
-    return validateMakerWorldMetadataDto(result.metadata, "1574312").files;
+    return validateMakerWorldMetadataDto(result.metadata, "1574312");
   }
+
+  const profilesOf = async (design: Record<string, unknown>) => (await metadataOf(design)).files;
 
   it.each([
     ["Bambu P1/X1 w/ logo", "Bambu P1-X1 w- logo.3mf"],
@@ -272,6 +274,60 @@ describe("MakerWorld bounded capture", () => {
         materials: ["PLA ‹matte›"],
       },
     });
+  });
+
+  describe("a design MakerWorld translates", () => {
+    const design = {
+      id: "1574312",
+      title: "褶皱丝绸大花瓶",
+      titleTranslated: "Crinkled Silk Large Vase",
+      summary: "<p>非常美丽的花瓶</p>",
+      summaryTranslated: "<p>A very beautiful vase</p>",
+      instances: [
+        { id: "instance-1", title: "大 138mm", titleTranslated: "Large 138mm" },
+        { id: "instance-2", title: "Small", titleTranslated: "" },
+      ],
+    };
+
+    it("is captured in the language the page shows", async () => {
+      vi.stubGlobal("document", { title: "Crinkled Silk Large Vase - MakerWorld" });
+      const { source, files } = await metadataOf(design);
+      expect(source).toMatchObject({
+        title: "Crinkled Silk Large Vase",
+        description: "A very beautiful vase",
+      });
+      expect(files).toMatchObject([
+        { filename: "Large 138mm.3mf", profile: { name: "Large 138mm" } },
+        { filename: "Small.3mf", profile: { name: "Small" } },
+      ]);
+    });
+
+    it("keeps the original when the page shows the original", async () => {
+      vi.stubGlobal("document", { title: "褶皱丝绸大花瓶 - MakerWorld" });
+      const { source, files } = await metadataOf(design);
+      expect(source).toMatchObject({ title: "褶皱丝绸大花瓶", description: "非常美丽的花瓶" });
+      expect(files[0]).toMatchObject({ filename: "大 138mm.3mf", profile: { name: "大 138mm" } });
+    });
+  });
+
+  it("captures the design's description as text without MakerWorld's boost box", async () => {
+    const { source } = await metadataOf({
+      id: "1574312",
+      summary:
+        "<boostme><boosttitle>Boost Me</boosttitle></boostme><h2>Assembly</h2><ul><li>4 &#34;M3&#34; screws</li><li>Glue</li></ul>",
+      instances: [{ id: "instance-1" }],
+    });
+    expect(source.description).toBe('Assembly\n4 "M3" screws\nGlue');
+  });
+
+  it("captures the files of a design whose description is too long to keep", async () => {
+    const { source, files } = await metadataOf({
+      id: "1574312",
+      summary: "x".repeat(1024 * 1024 + 1),
+      instances: [{ id: "instance-1" }],
+    });
+    expect(source.description).toBeUndefined();
+    expect(files).toHaveLength(1);
   });
 
   it("lists more profiles than one import takes", async () => {

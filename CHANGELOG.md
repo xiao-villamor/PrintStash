@@ -65,6 +65,9 @@
 - Browser extension: when a site's files can't be read, the message points to **Choose file** in the same panel instead of Pending Imports.
 - Browser extension: popular MakerWorld designs import. The extension used to refuse a listing over 512 KB or with more than 64 profiles, and one with "<" in a profile title.
 - Browser extension: a MakerWorld profile titled "Grip v2.1" or "P1/X1 plate" keeps its name and downloads as a 3MF file. It used to lose its extension, or be saved under a number.
+- Browser extension: a design MakerWorld shows translated is saved with the title and profile names you see on the page, not the original ones.
+- Browser extension: MakerWorld imports keep the design's description, with its assembly and printing notes, like the other sites do.
+- 3MF project settings are read from MakerWorld files with a long description. PrintStash used to say it could not tell which slicer saved them. Files already in your library are read again in the background after the update.
 - Browser extension: the list of print profiles leads with the printer and shows the print time in hours and minutes.
 - A model imported from a MakerWorld or Creality Cloud print profile takes the page's title instead of the profile's settings, such as "0.2mm layer, 3 walls". When you import several profiles, each adds its own name to the title. Models already in your library keep their names.
 - Browser extension: opening the panel no longer flashes the connection form or a form that disappears once PrintStash says it already has the model. Reviewing the files no longer moves the fields below them, and **Escape** on the files or images page returns to the summary instead of closing the panel.

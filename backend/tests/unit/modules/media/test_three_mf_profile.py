@@ -10,6 +10,7 @@ import zipfile
 import pytest
 
 from app.modules.media.three_mf_profile import (
+    MAX_MODEL_HEAD_BYTES,
     OtherSlicer,
     ProfileError,
     ProjectSlicer,
@@ -517,6 +518,23 @@ class TestSlicerAmbiguity:
         )
 
         assert saved_by(tmp_path, model) is None
+
+    def test_reads_the_slicer_behind_a_long_description(self, tmp_path):
+        model = model_naming("BambuStudio-02.04.00.70").replace(
+            "<resources/>",
+            f'<metadata name="Description">{"&lt;p&gt;" * 40_000}</metadata><resources/>',
+        )
+
+        assert saved_by(tmp_path, model) is ProjectSlicer.BAMBU_STUDIO
+
+    def test_refuses_metadata_beyond_the_header_limit(self, tmp_path):
+        model = model_naming("BambuStudio-02.04.00.70").replace(
+            "<resources/>",
+            f'<metadata name="Description">{"x" * MAX_MODEL_HEAD_BYTES}</metadata>',
+        )
+
+        with pytest.raises(ProfileError, match="slicer_identity_ambiguous"):
+            saved_by(tmp_path, model)
 
     def test_refuses_malformed_markup(self, tmp_path):
         with pytest.raises(ProfileError, match="malformed"):

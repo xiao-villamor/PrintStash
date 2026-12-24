@@ -1,3 +1,4 @@
+import { htmlText } from "./html-text.ts";
 import { downloadProgress, type ByteProgress } from "./transfer-progress.ts";
 import { validateCaptureProfile, type CaptureProfile } from "./print-profile.ts";
 /**
@@ -486,7 +487,6 @@ export function validateMakerWorldMetadataDto(
   if (!sourceRecord) throw new Error("MakerWorld metadata response changed.");
   const sourceLimits: Record<string, number> = {
     title: 512,
-    description: 64 * 1024,
     instructions: 128 * 1024,
     creatorName: 512,
     creatorId: 255,
@@ -498,6 +498,13 @@ export function validateMakerWorldMetadataDto(
   for (const [key, maximum] of Object.entries(sourceLimits)) {
     const text = boundedText(sourceRecord[key], maximum);
     if (text) source[key as Exclude<keyof BrowserSourceMetadata, "tags">] = text;
+  }
+  if (typeof sourceRecord.description === "string") {
+    const description = htmlText(
+      sourceRecord.description.replace(/<boostme>[\s\S]*?<\/boostme>/gi, ""),
+      64 * 1024,
+    );
+    if (description) source.description = description;
   }
   return {
     fixtureVersion: MAKERWORLD_METADATA_FIXTURE_VERSION,
@@ -800,6 +807,11 @@ export async function requestMakerWorldMetadataInMainWorld(args: {
     const entries = instances.length > 0 ? instances : defaultId ? [{ id: defaultId }] : [];
     if (!entries.length) return { ok: false, code: "contract_changed" };
     if (entries.length > maxFiles) return { ok: false, code: "too_many_files" };
+    const translated =
+      typeof data.titleTranslated !== "string" ||
+      globalThis.document?.title.includes(data.titleTranslated) === true;
+    const shown = (item: { [key: string]: unknown }, field: string): unknown =>
+      (translated && item[`${field}Translated`]) || item[field];
     const files: MakerWorldPackageFile[] = [];
     const seen = new Set<string>();
     for (const [index, entry] of entries.entries()) {
@@ -810,7 +822,7 @@ export async function requestMakerWorldMetadataInMainWorld(args: {
         ? filename(
             explicitFilename !== undefined && explicitFilename !== null
               ? explicitFilename
-              : (instance.name ?? instance.title),
+              : (instance.name ?? shown(instance, "title")),
             index,
             explicitFilename !== undefined && explicitFilename !== null,
           )
@@ -827,7 +839,7 @@ export async function requestMakerWorldMetadataInMainWorld(args: {
       const printer = fact(asRecord(info?.compatibility)?.devProductName, 512);
       const profile: CaptureProfile = {
         id: instanceId,
-        name: fact(instance.title ?? instance.name, 512) ?? fileName,
+        name: fact(shown(instance, "title") ?? instance.name, 512) ?? fileName,
         origin: "provider",
         ...(author ? { author } : {}),
         ...(printer ? { printer } : {}),
@@ -869,8 +881,10 @@ export async function requestMakerWorldMetadataInMainWorld(args: {
     const licenseValue = data.license;
     const license = asRecord(licenseValue);
     const source: BrowserSourceMetadata = {};
-    const title = text(data.name ?? data.title, 512);
-    const description = text(data.description, 64 * 1024);
+    const title = text(data.name ?? shown(data, "title"), 512);
+    const summary = shown(data, "summary");
+    const description =
+      typeof summary === "string" && summary.length <= 1024 * 1024 ? summary : undefined;
     const instructions = text(data.instructions, 128 * 1024);
     const creator = asRecord(data.designCreator);
     const creatorName = creator
