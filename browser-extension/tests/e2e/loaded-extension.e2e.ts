@@ -79,7 +79,6 @@ interface CaptureWrite {
   grouping?: string;
 }
 
-/** A PrintStash that finishes every import it receives, and records what it was sent. */
 async function startCaptureVault() {
   const writes: CaptureWrite[] = [];
   const server = createServer(async (request, response) => {
