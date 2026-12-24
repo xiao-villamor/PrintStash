@@ -12,8 +12,8 @@ row "Access", and [Authentication and permissions](../../../../APP-MAP.md#8-auth
 
 | Layer | Code |
 | --- | --- |
-| Browser | [`useCollectionAccessCommand`](../../../../frontend/src/lib/queries/settings-access.ts) |
-| Route | [`upsert_collection_permission`, `delete_collection_permission`](../../../../backend/app/api/v1/taxonomy.py), [`create_user`](../../../../backend/app/api/v1/admin.py) |
+| Browser | [`useAccessCommand`](../../../../frontend/src/lib/queries/settings-access.ts) |
+| Route | [`create_user`, `grant_user_collections`](../../../../backend/app/api/v1/admin.py), [`delete_collection_permission`](../../../../backend/app/api/v1/taxonomy.py) |
 | Decision | [`accessible_collection_ids_stmt`, `apply_model_access`](../../../../backend/app/modules/identity/rbac.py) for lists, [`detail`](../../../../backend/app/modules/library/model_views/detail.py) for one Model |
 
 ## Healthy
@@ -33,7 +33,7 @@ Compare what the API returned to the second user, in `facts`, with their screens
 
 | Sign | Look at |
 | --- | --- |
-| The grant or its withdrawal has no effect: two consecutive lists are equal | `upsert_collection_permission` or `delete_collection_permission`, and the `/permissions/` request in `problems` |
+| The grant or its withdrawal has no effect: two consecutive lists are equal | `grant_user_collections` or `delete_collection_permission`, and the `/collections` or `/permissions/` request in `problems` |
 | The list shows too much otherwise | `accessible_collection_ids_stmt` and `apply_model_access` |
 | The list is right but the direct read answers 200 | `detail`, which must check the role |
 | The API is right and the page is not | [`page_items`](../../../../backend/app/modules/library/model_views/browse.py): it answers the page, not `facts`. Then [`useLibraryBrowse`](../../../../frontend/src/features/library/browse.ts). |
