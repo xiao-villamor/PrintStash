@@ -60,6 +60,9 @@ from tests._bounds import (  # noqa: E402
 )
 from tests._scratch_capacity import preflight_scratch  # noqa: E402
 from tests._statements import StatementLog  # noqa: E402
+from tests._workers import (  # noqa: E402
+    pytest_xdist_auto_num_workers as pytest_xdist_auto_num_workers,
+)
 from tests._writer_collisions import COLLISIONS  # noqa: E402
 from tests.fixtures.native_extension import (  # noqa: E402
     native_extension_dir as native_extension_dir,

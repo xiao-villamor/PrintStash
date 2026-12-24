@@ -35,6 +35,10 @@ tests ran. Treat the change as unverified and run `pnpm exec vitest run
 <test-file>` with a concrete path. Use explicit paths when the selection
 is too broad or misses an affected test.
 
+Pass one file or a few to a backend lane without `-n`. The lane then runs in one
+process or a few workers, and leaves the other cores to the sessions beside yours.
+`-n auto` on a direct `pytest` call does the same.
+
 Expand from the first assertion according to what can break.
 
 - For a shared contract, test the producer and affected consumers. For example,
