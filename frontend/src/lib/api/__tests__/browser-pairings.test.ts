@@ -1,28 +1,17 @@
 /**
- * The provider-connections API client: linked accounts and paired browsers.
+ * The browser-pairings API client: which browsers can save to this library.
  *
- * Everything readable here is read `fresh`, and for once the reason is not staleness in
- * the ordinary sense. These lists answer "what currently has access to my library" — which
- * accounts are linked, which browsers are paired — and a cached answer after a disconnect
- * or a revoke shows somebody access they no longer have, or hides access they do.
- *
- * The two routers are deliberately separate: provider connections are credentials the
- * *user* holds for someone else's service, while browser pairings are credentials someone
- * else's browser holds for *this* library. Mixing their paths would be a permissions
- * mistake, not just a 404.
+ * The list answers "what currently has access", so it is read `fresh`: a cached answer
+ * after a revoke shows access that is already gone.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
-  authorizeMyMiniFactory,
-  connectCults,
   createBrowserPairing,
-  disconnectProvider,
   listBrowserDevices,
-  listProviderConnections,
   renameBrowserDevice,
   revokeBrowserDevice,
-} from "@/lib/api/provider-connections";
+} from "@/lib/api/browser-pairings";
 
 import { expectRequest, fetchMock, lastBody, lastCall, respondWith } from "./_wire";
 
@@ -35,57 +24,6 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals();
-});
-
-describe("listProviderConnections", () => {
-  it("lists which providers are linked", async () => {
-    respondWith([{ provider: "cults", connected: false, updated_at: null }]);
-
-    await listProviderConnections();
-
-    expectRequest("/api/v1/provider-connections");
-  });
-
-  it("never serves a cached answer", async () => {
-    respondWith([]);
-
-    await listProviderConnections();
-
-    // A cached list after a disconnect shows access that is already gone.
-    expect(lastCall().init).toMatchObject({ cache: "no-store" });
-  });
-});
-
-describe("authorizeMyMiniFactory", () => {
-  it("asks for the URL to send the browser to", async () => {
-    respondWith({ authorization_url: "https://www.myminifactory.com/oauth" });
-
-    const { authorization_url } = await authorizeMyMiniFactory();
-
-    expect(authorization_url).toContain("myminifactory");
-    expectRequest("/api/v1/provider-connections/myminifactory/authorize", "POST");
-  });
-});
-
-describe("connectCults", () => {
-  it("POSTs the credentials the user typed", async () => {
-    respondWith({ provider: "cults", connected: true });
-
-    await connectCults({ username: "alice", password: "secret" });
-
-    expectRequest("/api/v1/provider-connections/cults/connect", "POST");
-    expect(lastBody()).toEqual({ username: "alice", password: "secret" });
-  });
-});
-
-describe("disconnectProvider", () => {
-  it("DELETEs the named provider's connection", async () => {
-    respondWith(null, 204);
-
-    await disconnectProvider("cults");
-
-    expectRequest("/api/v1/provider-connections/cults/disconnect", "DELETE");
-  });
 });
 
 describe("createBrowserPairing", () => {

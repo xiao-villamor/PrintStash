@@ -147,11 +147,8 @@ export const ELSEWHERE = {
     "createPricingTemplate",
     "deletePricingTemplate",
   ),
-  "provider-connections": of(
+  "browser-pairings": of(
     "pending imports",
-    "authorizeMyMiniFactory",
-    "connectCults",
-    "disconnectProvider",
     "createBrowserPairing",
     "renameBrowserDevice",
     "revokeBrowserDevice",

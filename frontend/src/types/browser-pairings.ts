@@ -1,23 +1,5 @@
 import type { EditingBase } from "./editing";
 
-export type CaptureProvider = "myminifactory" | "cults";
-
-/** A connection status deliberately excludes any provider credential. */
-export interface ProviderConnectionRead {
-  provider: CaptureProvider;
-  connected: boolean;
-  updated_at: string | null;
-}
-
-export interface OAuthAuthorizeRead {
-  authorization_url: string;
-}
-
-export interface CultsConnectRequest {
-  username: string;
-  password: string;
-}
-
 /** A one-time pairing code. Keep it in memory only; it is never a device credential. */
 export interface BrowserPairingCreateRead {
   code: string;

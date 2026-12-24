@@ -1,77 +1,56 @@
-import { Loader2 } from "lucide-react";
-import { BackupRunHistory } from "@/components/backup-run-history";
+import { KeyRound } from "lucide-react";
+import { BackupDestinationsCard } from "@/components/settings/backup-destinations-card";
 import { BackupDialogs } from "@/components/settings/backup-dialogs";
-import { BackupRestoreCard } from "@/components/settings/backup-restore-card";
-import { BackupRetentionCard } from "@/components/settings/backup-retention-card";
+import { BackupListCard } from "@/components/settings/backup-list-card";
 import { BackupReviews } from "@/components/settings/backup-reviews";
 import { BackupScheduleCard } from "@/components/settings/backup-schedule-card";
-import { useBackupArchives, type BackupArchives } from "@/components/settings/use-backup-archives";
+import { BackupStatusCard } from "@/components/settings/backup-status-card";
+import { SettingsSaveBar } from "@/components/settings/settings-save-bar";
+import { UnownedBackups } from "@/components/settings/unowned-backups";
+import { useBackupArchives } from "@/components/settings/use-backup-archives";
 import type { BackupCatalog } from "@/components/settings/use-backup-catalog";
-import { useBackupDestinations } from "@/components/settings/use-backup-destinations";
-import type { VaultPreferences } from "@/components/settings/use-vault-preferences";
-import { SettingsCard } from "@/components/settings-card";
 import {
-  SETTINGS_BUTTON as BTN_SECONDARY,
-  SETTINGS_BUTTON_PRIMARY as BTN_PRIMARY,
-} from "@/components/settings-controls";
+  useBackupDestinations,
+  type BackupDestinations,
+} from "@/components/settings/use-backup-destinations";
+import type { VaultPreferences } from "@/components/settings/use-vault-preferences";
 import { useAuth } from "@/lib/auth-context";
 import { useI18n } from "@/lib/i18n";
 import { uiText } from "@/lib/locale";
-import { cn } from "@/lib/utils";
+import "./backup-settings.css";
 
-function ManualBackupCard({ archives }: { archives: BackupArchives }) {
-  const { user } = useAuth();
+/** The backup leaves the key out on purpose, so losing the server loses it too. */
+function EncryptionKeyNotice() {
   const { t } = useI18n();
   return (
-    <SettingsCard
-      title={uiText("Manual backup")}
-      description={t("settings.backupManualDescription")}
-      stackActionOnMobile
-      action={
-        <div className="flex flex-wrap gap-2">
-          <label
-            className={cn(
-              BTN_SECONDARY,
-              "cursor-action",
-              (!user?.is_superuser || archives.uploading) && "pointer-events-none opacity-50",
-            )}
-          >
-            {archives.uploading && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-            {archives.uploading ? t("settings.backupUploading") : t("settings.backupUploadAction")}
-            <input
-              type="file"
-              className="sr-only"
-              aria-label={t("settings.backupUploadTitle")}
-              accept=".tar.gz,application/gzip"
-              disabled={!user?.is_superuser || archives.uploading}
-              onChange={(event) => {
-                const file = event.target.files?.[0];
-                event.target.value = "";
-                if (file) void archives.upload(file);
-              }}
-            />
-          </label>
-          <button
-            type="button"
-            onClick={archives.create}
-            disabled={!user?.is_superuser || archives.creating}
-            className={BTN_PRIMARY}
-          >
-            {archives.creating ? (
-              <>
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                {uiText(" Backing up…")}
-              </>
-            ) : (
-              uiText(" Backup now")
-            )}
-          </button>
-        </div>
-      }
+    <div className="flex items-center gap-3 rounded-lg border border-border bg-card px-5 py-4">
+      <KeyRound className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+      <div className="min-w-0">
+        <p className="text-sm font-medium">{uiText("Keep your encryption key somewhere else")}</p>
+        <p className="text-field text-muted-foreground">
+          {t("backup.keyNotice", { file: "db/.printstash-secrets-key" })}
+        </p>
+      </div>
+    </div>
+  );
+}
+
+function BackupSaveBar({ destinations }: { destinations: BackupDestinations }) {
+  const { unsaved } = destinations;
+  if (destinations.reviewing || !(unsaved.schedule || unsaved.destinations)) return null;
+  return (
+    <SettingsSaveBar
+      saving={destinations.saving}
+      disabled={destinations.saveDisabled}
+      onDiscard={destinations.discard}
+      onSave={() => void destinations.save()}
     >
-      <p className="settings-footnote pr-5">{t("settings.backupUploadDescription")}</p>
-      <p className="settings-footnote pr-5">{t("settings.backupKeyNotice")}</p>
-    </SettingsCard>
+      {unsaved.schedule && unsaved.destinations
+        ? uiText("Unsaved changes in Daily backups and Where backups go")
+        : unsaved.schedule
+          ? uiText("Unsaved changes in Daily backups")
+          : uiText("Unsaved changes in Where backups go")}
+    </SettingsSaveBar>
   );
 }
 
@@ -85,10 +64,12 @@ export function BackupSettings({
   active,
   preferences,
   catalog,
+  onAddStorage,
 }: {
   active: boolean;
   preferences: VaultPreferences;
   catalog: BackupCatalog;
+  onAddStorage: () => void;
 }) {
   const { user } = useAuth();
   const { t } = useI18n();
@@ -121,13 +102,13 @@ export function BackupSettings({
               {uiText("Could not load backup settings.")}
             </p>
           )}
-          <ManualBackupCard archives={archives} />
+          <BackupStatusCard archives={archives} />
           <BackupScheduleCard destinations={destinations} />
-          <BackupRetentionCard preferences={preferences} />
-          {user?.is_superuser && (
-            <BackupRunHistory onPublished={() => void catalog.read.refetch()} />
-          )}
-          <BackupRestoreCard archives={archives} onRefresh={refresh} />
+          <BackupDestinationsCard destinations={destinations} onAddStorage={onAddStorage} />
+          <BackupListCard archives={archives} onRefresh={refresh} />
+          <UnownedBackups archives={archives} />
+          <EncryptionKeyNotice />
+          <BackupSaveBar destinations={destinations} />
         </div>
       )}
     </>

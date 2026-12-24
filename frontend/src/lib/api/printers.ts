@@ -102,15 +102,6 @@ export function deletePrinter(id: number): Promise<void> {
   return sendAction(`/api/v1/printers/${id}`, "DELETE");
 }
 
-export function listPrinterPermissions(
-  id: number,
-  options: GetJsonOptions = {},
-): Promise<PrinterPermissionRead[]> {
-  return getJson<PrinterPermissionRead[]>(`/api/v1/printers/${id}/permissions`, {
-    ...options,
-  });
-}
-
 export function updatePrinterPermission(
   printerId: number,
   userId: number,

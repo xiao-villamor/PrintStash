@@ -137,6 +137,9 @@ export function parseApiError(cause: unknown): ApiError {
 /** Human-readable error messages keyed by server detail codes. */
 const ERROR_MESSAGES = {
   pricing_template_name_exists: "A pricing template with that name already exists.",
+  pricing_template_not_found: "This pricing template was deleted.",
+  pricing_template_changed:
+    "This template changed while you were editing it. Close it and open it again.",
   artifact_costing_unsupported: "Production costing is available for STL and G-code files.",
   edit_conflict: "This record changed before your changes were saved.",
   spool_selection_target_changed: "spoolman.selection.required",

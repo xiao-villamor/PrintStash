@@ -51,7 +51,15 @@ export function BackupReviews({
                   )}
                 </dd>
                 <dt>{t("settings.backupAutomaticTime")}</dt>
-                <dd>{backupPolicy.review.snapshot.automatic_backup_time_utc}</dd>
+                <dd>
+                  {uiText("{value1} UTC", {
+                    value1: backupPolicy.review.snapshot.automatic_backup_time_utc,
+                  })}
+                </dd>
+                <dt>{uiText("Keep local backups for")}</dt>
+                <dd>
+                  {t("access.days", { count: backupPolicy.review.snapshot.backup_retention_days })}
+                </dd>
                 <dt>{t("settings.backupLocalManual")}</dt>
                 <dd>
                   {uiText(

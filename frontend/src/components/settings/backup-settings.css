@@ -1,0 +1,7 @@
+.settings-table[data-table="backup-destinations"] {
+  --settings-table-columns: minmax(0, 1fr) 7.5rem 7.5rem;
+}
+
+.settings-table[data-table="backups"] {
+  --settings-table-columns: 12.5rem minmax(8rem, 1fr) 6.875rem 6.25rem 13.75rem 8.5rem;
+}

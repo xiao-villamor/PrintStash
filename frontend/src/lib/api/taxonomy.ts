@@ -190,15 +190,6 @@ export function uploadCollectionImage(id: number, file: File): Promise<{ url: st
   return sendForm<{ url: string }>(`/api/v1/collections/${id}/images`, form);
 }
 
-export function listCollectionPermissions(
-  id: number,
-  options: GetJsonOptions = {},
-): Promise<CollectionPermissionRead[]> {
-  return getJson<CollectionPermissionRead[]>(`/api/v1/collections/${id}/permissions`, {
-    ...options,
-  });
-}
-
 export function updateCollectionPermission(
   collectionId: number,
   userId: number,

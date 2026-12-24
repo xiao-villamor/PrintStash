@@ -1,4 +1,4 @@
-import { formatNumber, parseApiInstant } from "@/lib/format";
+import { formatNumber, parseApiInstant, timeAgo } from "@/lib/format";
 import { currentLocale, uiText } from "@/lib/locale";
 
 /**
@@ -37,4 +37,16 @@ export function formatDateTime(value: string): string {
     dateStyle: "medium",
     timeStyle: "short",
   }).format(parseApiInstant(value) ?? new Date(value));
+}
+
+/** How long ago something happened, or its date once that is more useful. */
+export function formatAgo(value: string): string {
+  return timeAgo((parseApiInstant(value) ?? new Date(value)).toISOString());
+}
+
+/** When a browser last saved or looked something up here. */
+export function browserLastUsed(lastUsedAt: string | null): string {
+  return lastUsedAt
+    ? uiText("Last used {value1}", { value1: formatAgo(lastUsedAt) })
+    : uiText("Not used yet");
 }

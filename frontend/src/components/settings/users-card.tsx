@@ -1,227 +1,177 @@
-import { CreateUserDialog } from "@/components/settings/create-user-dialog";
+import { useQuery } from "@tanstack/react-query";
+import { ChevronRight, Plus } from "lucide-react";
 import { formatDate } from "@/components/settings/settings-format";
 import type { UserAdministration } from "@/components/settings/use-user-administration";
-import { SettingsCard, SettingsRowMenu } from "@/components/settings-card";
-import { SETTINGS_BUTTON as BTN_SECONDARY } from "@/components/settings-controls";
+import { UserMenu } from "@/components/settings/user-dialogs";
+import { UserAvatar, UserStatus } from "@/components/settings/user-identity";
+import { SettingsCard } from "@/components/settings-card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { ConfirmModal } from "@/components/ui/confirm-modal";
-import { Input } from "@/components/ui/input";
+import { ErrorState } from "@/components/ui/error-state";
 import { useAuth } from "@/lib/auth-context";
-import { useI18n, useUiLocale } from "@/lib/i18n";
+import { userMessage } from "@/lib/errors";
+import { useI18n } from "@/lib/i18n";
 import { uiText } from "@/lib/locale";
+import { userAccessOptions } from "@/lib/queries/settings-access";
 import { cn } from "@/lib/utils";
+import type { UserAccessOverview, UserRead } from "@/types";
 
-type UserRow = UserAdministration["users"][number];
-
-function UserSummary({ row }: { row: UserRow }) {
-  useUiLocale();
-  const { user } = useAuth();
+function AccessCells({ row, access }: { row: UserRead; access: UserAccessOverview | undefined }) {
+  const { t } = useI18n();
+  if (row.is_superuser)
+    return (
+      <>
+        <span role="cell">{uiText("Everything")}</span>
+        <span role="cell">{uiText("Everything")}</span>
+      </>
+    );
+  const counts = access?.users.find((item) => item.user_id === row.id);
+  if (!access || !counts)
+    return (
+      <>
+        <span role="cell" />
+        <span role="cell" />
+      </>
+    );
   return (
     <>
-      <div className="flex min-w-0 items-center gap-3">
-        <span
-          aria-hidden
-          className="flex size-8 shrink-0 items-center justify-center rounded-full bg-foreground/10 text-sm font-semibold uppercase"
-        >
-          {row.username.slice(0, 1)}
-        </span>
-        <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-2">
-            <p className="settings-list-title wrap-anywhere">{row.username}</p>
-            {row.id === user?.id && <Badge variant="secondary">{uiText("You")}</Badge>}
-          </div>
-          <p className="settings-list-meta wrap-anywhere">{row.email || uiText("No email")}</p>
-        </div>
-      </div>
-      <div className="flex items-center gap-2 text-sm">
-        <span
-          aria-hidden
-          className={cn(
-            "size-1.5 shrink-0 rounded-full",
-            !row.is_active
-              ? "bg-destructive"
-              : row.is_superuser
-                ? "bg-primary"
-                : "bg-muted-foreground/50",
-          )}
-        />
-        {!row.is_active
-          ? uiText("Disabled")
-          : row.is_superuser
-            ? uiText("Admin")
-            : uiText("Member")}
-      </div>
-      <p className="text-sm text-muted-foreground">{formatDate(row.created_at)}</p>
+      <span role="cell" className={cn(counts.collections === 0 && "text-muted-foreground")}>
+        {counts.collections === 0
+          ? uiText("None")
+          : t("access.collections", { count: counts.collections })}
+      </span>
+      <span role="cell" className={cn(counts.printers === 0 && "text-muted-foreground")}>
+        {counts.printers === 0
+          ? uiText("None")
+          : t("access.printersOf", { count: access.printer_count, held: counts.printers })}
+      </span>
     </>
   );
 }
 
-function UserActions({ row, accounts }: { row: UserRow; accounts: UserAdministration }) {
-  useUiLocale();
+function PersonRow({
+  row,
+  accounts,
+  access,
+  onOpen,
+}: {
+  row: UserRead;
+  accounts: UserAdministration;
+  access: UserAccessOverview | undefined;
+  onOpen: (id: number) => void;
+}) {
+  const { t } = useI18n();
   const { user } = useAuth();
-  const { query, busy } = accounts;
   return (
-    <div className="flex flex-wrap items-center justify-end gap-1.5">
-      <button
-        type="button"
-        disabled={busy !== null || query.isError || query.isPending}
-        onClick={() => accounts.password.ask(row.id)}
-        className={BTN_SECONDARY}
-      >
-        {uiText("Reset password")}
-      </button>
-      <SettingsRowMenu
-        label={uiText("More actions for {value1}", {
-          value1: row.username,
-        })}
-        disabled={busy !== null || query.isError || query.isPending}
-        items={[
-          {
-            label: row.is_superuser ? uiText("Remove admin") : uiText("Make admin"),
-            onSelect: () => accounts.patchUser(row.id, { is_superuser: !row.is_superuser }),
-          },
-          {
-            label: row.is_active ? uiText("Disable") : uiText("Enable"),
-            danger: row.is_active,
-            onSelect: () =>
-              row.is_active
-                ? accounts.deactivateUser(row.id)
-                : accounts.patchUser(row.id, { is_active: true }),
-          },
-          ...(row.id === user?.id
-            ? []
-            : [
-                {
-                  label: uiText("Delete user…"),
-                  danger: true,
-                  onSelect: () => accounts.deletion.ask(row.id),
-                },
-              ]),
-        ]}
-      />
+    <div role="row" aria-label={row.username} className="settings-table-row settings-table-link">
+      <div role="cell" className="flex min-w-0 items-center gap-3">
+        <UserAvatar name={row.username} />
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => onOpen(row.id)}
+              aria-label={t("access.openPerson", { name: row.username })}
+              className="settings-table-open text-start font-semibold wrap-anywhere"
+            >
+              {row.username}
+            </button>
+            {row.id === user?.id && <Badge variant="secondary">{uiText("You")}</Badge>}
+          </div>
+          <p className="text-field text-muted-foreground wrap-anywhere">
+            {row.email || uiText("No email")}
+          </p>
+        </div>
+      </div>
+      <span role="cell">
+        <UserStatus row={row} />
+      </span>
+      <AccessCells row={row} access={access} />
+      <span role="cell" className="text-muted-foreground">
+        {formatDate(row.created_at)}
+      </span>
+      <div role="cell" className="flex items-center justify-end gap-1">
+        <UserMenu row={row} accounts={accounts} withPassword />
+        <ChevronRight className="size-4 text-muted-foreground" aria-hidden />
+      </div>
     </div>
   );
 }
 
-function UserDialogs({ row, accounts }: { row: UserRow; accounts: UserAdministration }) {
-  useUiLocale();
-  const { query, busy, deletion, password } = accounts;
-  return (
-    <>
-      <ConfirmModal
-        open={deletion.target === row.id}
-        onClose={() => {
-          if (busy !== row.id) deletion.close();
-        }}
-        onConfirm={() => void deletion.confirm(row.id)}
-        busy={busy === row.id}
-        confirmDisabled={!query.isSuccess || busy !== null}
-        title={uiText("Delete user")}
-        description={uiText(
-          "{value1} will lose access and disappear from the user list. Their activity history will be kept.",
-          { value1: row.username },
-        )}
-        confirmLabel={uiText("Delete user")}
-      >
-        {deletion.target === row.id && deletion.error && (
-          <p role="alert" className="text-sm text-destructive">
-            {deletion.error}
-          </p>
-        )}
-      </ConfirmModal>
-      <ConfirmModal
-        open={password.target === row.id}
-        onClose={password.close}
-        onConfirm={() => void password.confirm(row.id)}
-        variant="default"
-        busy={busy === row.id}
-        title={uiText("Reset password")}
-        description={uiText("Set a new password for {value1}.", {
-          value1: row.username,
-        })}
-        confirmLabel={uiText("Reset password")}
-        confirmDisabled={
-          busy !== null ||
-          query.isError ||
-          query.isPending ||
-          (password.drafts[row.id]?.trim().length ?? 0) < 8
-        }
-      >
-        <label className="grid gap-2 text-sm font-medium">
-          {uiText("New password")}
-          <Input
-            value={password.drafts[row.id] ?? ""}
-            onChange={(event) => password.edit(row.id, event.target.value)}
-            type="password"
-            autoComplete="new-password"
-          />
-        </label>
-      </ConfirmModal>
-    </>
-  );
-}
-
-export function UsersCard({ accounts }: { accounts: UserAdministration }) {
+/** Everyone who can sign in, with how much each of them can reach. */
+export function UsersCard({
+  accounts,
+  onOpen,
+}: {
+  accounts: UserAdministration;
+  onOpen: (id: number) => void;
+}) {
   const { t } = useI18n();
+  const { user } = useAuth();
   const { query, users } = accounts;
+  const access = useQuery(userAccessOptions(user?.is_superuser ? user.id : null));
   return (
     <SettingsCard
-      title={uiText("Users")}
-      description={uiText("Manage accounts, administrator access, and passwords.")}
+      title={query.isSuccess ? t("access.people", { count: users.length }) : uiText("Users")}
       action={
         <Button size="sm" onClick={accounts.creation.start} disabled={query.isError}>
+          <Plus className="size-4" aria-hidden />
           {t("Create user")}
         </Button>
       }
     >
-      <div className="space-y-4 py-4">
-        <CreateUserDialog accounts={accounts} />
-
-        <div className="space-y-2">
-          {query.isError && (
-            <div role="alert" className="flex items-center gap-2 text-sm">
-              <p>{t("settings.accountUsersFailed")}</p>
-              <Button size="sm" variant="outline" onClick={() => void query.refetch()}>
-                {t("Retry")}
-              </Button>
-            </div>
-          )}
-          {query.isPending ? (
-            <p role="status">{t("Loading…")}</p>
-          ) : query.isError && users.length === 0 ? null : users.length === 0 ? (
-            <p className="text-sm text-muted-foreground">{uiText("No users.")}</p>
-          ) : (
-            <div className="settings-users-table">
-              <div
-                aria-hidden
-                data-user-columns
-                className="items-center pb-3 text-sm text-muted-foreground"
-              >
-                <span>{uiText("User")}</span>
-                <span>{uiText("Role")}</span>
-                <span>{uiText("Created")}</span>
-                <span />
-              </div>
-              {users.map((row) => (
-                <div
-                  key={row.id}
-                  role="group"
-                  aria-label={`${uiText("User")}: ${row.username}`}
-                  data-user-columns
-                  className="border-t border-border py-3"
-                >
-                  <div data-user-columns className="items-center">
-                    <UserSummary row={row} />
-                    <UserActions row={row} accounts={accounts} />
-                  </div>
-                  <UserDialogs row={row} accounts={accounts} />
-                </div>
-              ))}
-            </div>
-          )}
+      {query.isError && (
+        <ErrorState
+          layout="inline"
+          className="my-4"
+          title={t("settings.accountUsersFailed")}
+          message={userMessage(query.error)}
+          onRetry={() => void query.refetch()}
+          retrying={query.isFetching}
+        />
+      )}
+      {access.isError && !query.isError && (
+        <ErrorState
+          layout="inline"
+          className="my-4"
+          title={uiText("What each person can open could not be loaded.")}
+          message={userMessage(access.error)}
+          onRetry={() => void access.refetch()}
+          retrying={access.isFetching}
+        />
+      )}
+      {query.isPending ? (
+        <p role="status" className="py-4 text-sm text-muted-foreground">
+          {t("Loading…")}
+        </p>
+      ) : users.length === 0 ? null : (
+        <div
+          role="table"
+          aria-label={uiText("Users")}
+          className="settings-table"
+          data-table="users"
+        >
+          <div role="row" className="settings-table-head">
+            <span role="columnheader">{uiText("Person")}</span>
+            <span role="columnheader">{uiText("Role")}</span>
+            <span role="columnheader">{uiText("Collections")}</span>
+            <span role="columnheader">{uiText("Printers")}</span>
+            <span role="columnheader">{uiText("Created")}</span>
+            <span role="columnheader">
+              <span className="sr-only">{uiText("Actions")}</span>
+            </span>
+          </div>
+          {users.map((row) => (
+            <PersonRow
+              key={row.id}
+              row={row}
+              accounts={accounts}
+              access={access.data}
+              onOpen={onOpen}
+            />
+          ))}
         </div>
-      </div>
+      )}
     </SettingsCard>
   );
 }

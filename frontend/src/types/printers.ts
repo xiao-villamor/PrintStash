@@ -51,6 +51,7 @@ export type JobPriority = "low" | "normal" | "rush";
 export type CompatibilityPolicy = "safe" | "allow_mismatch";
 export type CompatibilityVerdict = "compatible" | "mismatch" | "unknown";
 export type PrinterRole = "view" | "print" | "control" | "admin";
+export type CameraRole = "view" | "manage";
 
 export interface PrinterAccess {
   role: PrinterRole;

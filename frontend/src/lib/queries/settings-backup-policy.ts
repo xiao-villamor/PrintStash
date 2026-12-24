@@ -16,8 +16,15 @@ type Policy = Pick<
   | "automatic_backup_time_utc"
   | "manual_local_backup_enabled"
   | "automatic_local_backup_enabled"
+  | "backup_retention_days"
 >;
-type Draft = { base: EditingBase; snapshot: Policy; changes: Partial<Policy> };
+type Draft = {
+  base: EditingBase;
+  snapshot: Policy;
+  changes: Partial<Policy>;
+  /** The retention field as typed; it may not be a number of days yet. */
+  retentionText?: string;
+};
 type Review =
   | { phase: "idle" }
   | { phase: "required" | "loading"; problem: "conflict" | "unconfirmed" }
@@ -28,7 +35,16 @@ function policy(row: VaultConfigRead): Policy {
     automatic_backup_time_utc: row.automatic_backup_time_utc,
     manual_local_backup_enabled: row.manual_local_backup_enabled,
     automatic_local_backup_enabled: row.automatic_local_backup_enabled,
+    backup_retention_days: row.backup_retention_days,
   };
+}
+
+const MAX_RETENTION_DAYS = 365;
+
+function parseRetentionDays(value: string): number | null {
+  if (!/^\d+$/.test(value)) return null;
+  const days = Number(value);
+  return days <= MAX_RETENTION_DAYS ? days : null;
 }
 export function useBackupPolicyDraft(config: VaultConfigRead | undefined) {
   const client = useQueryClient();
@@ -68,6 +84,23 @@ export function useBackupPolicyDraft(config: VaultConfigRead | undefined) {
       const source = previous ?? captured;
       return { ...source, changes: { ...source.changes, [field]: value } };
     });
+  }
+  function editRetention(text: string) {
+    const captured = initial();
+    const days = parseRetentionDays(text);
+    setDraft((previous) => {
+      const source = previous ?? captured;
+      return {
+        ...source,
+        retentionText: text,
+        changes:
+          days === null ? source.changes : { ...source.changes, backup_retention_days: days },
+      };
+    });
+  }
+  function discard() {
+    setDraft(null);
+    setReview({ phase: "idle" });
   }
   function candidate(revised = false): Policy {
     const source = draft ?? initial();
@@ -134,8 +167,30 @@ export function useBackupPolicyDraft(config: VaultConfigRead | undefined) {
     setDraft(null);
     setReview({ phase: "idle" });
   }
+  const saved = draft?.snapshot ?? (config ? policy(config) : null);
+  const values = saved && { ...saved, ...draft?.changes };
+  const retentionText = draft?.retentionText ?? String(values?.backup_retention_days ?? "");
+  const changed = (fields: readonly (keyof Policy)[]) =>
+    saved !== null && values !== null && fields.some((field) => saved[field] !== values[field]);
   return {
-    values: draft ? { ...draft.snapshot, ...draft.changes } : config ? policy(config) : null,
+    values,
+    retention: {
+      text: retentionText,
+      invalid: draft?.retentionText !== undefined && parseRetentionDays(retentionText) === null,
+      edit: editRetention,
+    },
+    /** What differs from the saved policy, by the part of the page that shows it. */
+    changed: {
+      schedule:
+        changed([
+          "automatic_backups_enabled",
+          "automatic_backup_time_utc",
+          "backup_retention_days",
+        ]) ||
+        (draft?.retentionText !== undefined && parseRetentionDays(retentionText) === null),
+      destinations: changed(["manual_local_backup_enabled", "automatic_local_backup_enabled"]),
+    },
+    discard,
     begin,
     edit,
     candidate,

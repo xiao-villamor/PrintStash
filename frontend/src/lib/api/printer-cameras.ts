@@ -1,4 +1,5 @@
 import { expectOk, getJson, jsonHeaders, requestApi, sendJson } from "@/lib/api/request";
+import type { CameraRole } from "@/types";
 
 export type CameraKind =
   | "http_snapshot"
@@ -6,7 +7,6 @@ export type CameraKind =
   | "moonraker_webcam"
   | "bambu_chamber"
   | "gateway";
-export type CameraRole = "view" | "manage";
 export type CameraTranscode = "none" | "mjpeg" | "h264";
 export type CameraHardware = "none" | "auto" | "vaapi" | "cuda" | "v4l2m2m" | "qsv";
 
@@ -88,10 +88,6 @@ export function editCamera(printer: number, id: string, body: CameraUpdate) {
 
 export function removeCamera(printer: number, id: string) {
   return requestApi<void>(`${cameraPath(printer)}/${id}`, { method: "DELETE" });
-}
-
-export function listCameraGrants(printer: number, signal?: AbortSignal) {
-  return cameraList<{ user_id: number; role: CameraRole }>(permissionPath(printer), signal);
 }
 
 export function setCameraGrant(printer: number, user: number, role: CameraRole | null) {

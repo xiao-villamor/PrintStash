@@ -10,6 +10,7 @@ import {
   Eye,
   FolderOpen,
   Loader2,
+  Plus,
   Upload,
 } from "lucide-react";
 import { Printer3D } from "@/components/ui/printer-3d";
@@ -26,11 +27,46 @@ import {
 import { listTasks, subscribeTasks, taskDetail, type TaskItem } from "@/lib/task-center";
 import { SetupFolder } from "@/components/setup-folder";
 import { SetupStorageChoice } from "@/components/setup-storage-choice";
+import { addSampleCollection } from "@/lib/api/config";
 import { ApiError } from "@/lib/errors";
+import { toast } from "@/lib/toast";
 import { Button } from "@/components/ui/button";
 import { PageContainer } from "@/components/ui/page-container";
 import { PageHeader } from "@/components/ui/page-header";
 import { UploadModal } from "@/components/upload-modal";
+
+/** Models to look around with, for a library that has nothing of its own yet. */
+function SampleModels() {
+  const { t } = useI18n();
+  const [adding, setAdding] = useState(false);
+  async function add() {
+    setAdding(true);
+    try {
+      const { job_id } = await addSampleCollection();
+      toast.success(t(job_id ? "Sample collection queued" : "Sample collection already exists"));
+    } catch (error) {
+      toast.error(error);
+    } finally {
+      setAdding(false);
+    }
+  }
+  return (
+    <button
+      type="button"
+      disabled={adding}
+      className="flex items-center gap-3 py-3 text-start text-foreground hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:text-muted-foreground"
+      onClick={() => void add()}
+    >
+      <Box className="h-4 w-4 text-muted-foreground" aria-hidden />
+      <span className="flex-1">{t("setup.sampleModels")}</span>
+      {adding ? (
+        <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" aria-hidden />
+      ) : (
+        <Plus className="h-4 w-4 text-muted-foreground" aria-hidden />
+      )}
+    </button>
+  );
+}
 
 export default function GettingStartedPage() {
   const { user, loading } = useAuth();
@@ -352,6 +388,7 @@ export default function GettingStartedPage() {
             <aside className="space-y-4 rounded-lg border border-border bg-card p-4 text-sm">
               <h2 className="font-semibold">{t("setup.nextOptional")}</h2>
               <nav className="flex flex-col divide-y divide-border">
+                <SampleModels />
                 <Link
                   className="flex items-center gap-3 py-3 text-foreground hover:text-primary"
                   href="/settings?section=backup"

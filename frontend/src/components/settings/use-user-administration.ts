@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useAccountGuard } from "@/components/settings/use-account-guard";
 import { useAuth } from "@/lib/auth-context";
@@ -35,9 +35,13 @@ function useUserList(shown: boolean) {
 }
 
 /** The accounts of this Vault, with the changes to them that are still being written. */
-export function useUserAdministration(shown: boolean) {
+export function useUserAdministration(shown: boolean, onOpenUser: (id: number | null) => void) {
   const { user } = useAuth();
   const accountCurrent = useAccountGuard();
+  const shownNow = useRef(shown);
+  useEffect(() => {
+    shownNow.current = shown;
+  }, [shown]);
   const { usersQuery, userCommand, users, usersBusy, blocked } = useUserList(shown);
   const [createUserDraft, setCreateUserDraft] = useState(EMPTY_CREATE_USER);
   const [showNewUserPasswords, setShowNewUserPasswords] = useState(false);
@@ -69,7 +73,7 @@ export function useUserAdministration(shown: boolean) {
     if (username.length < 3 || password.length < 8 || password !== captured.confirmation) return;
     const session = getSessionVersion();
     try {
-      await userCommand.mutateAsync({
+      const created = await userCommand.mutateAsync({
         kind: "create",
         userId: user.id,
         session,
@@ -79,7 +83,8 @@ export function useUserAdministration(shown: boolean) {
       setCreateUserDraft((current) => (current === captured ? EMPTY_CREATE_USER : current));
       setCreateUserOpen(false);
       setShowNewUserPasswords(false);
-      toast.success(uiText("User created."));
+      toast.success(uiText("User created. Choose what they can open."));
+      if (created && shownNow.current) onOpenUser(created.id);
     } catch (error) {
       if (accountCurrent(session)) toast.error(error);
     }
@@ -132,6 +137,7 @@ export function useUserAdministration(shown: boolean) {
       await userCommand.mutateAsync({ kind: "remove", id, userId: user.id, session });
       if (!accountCurrent(session)) return;
       setDeleteUserTarget(null);
+      if (shownNow.current) onOpenUser(null);
       toast.success(uiText("User deleted."));
     } catch (error) {
       if (accountCurrent(session)) setDeleteUserError(userMessage(error));
@@ -147,8 +153,8 @@ export function useUserAdministration(shown: boolean) {
   return {
     query: usersQuery,
     users,
-    members: users.filter((row) => !row.is_superuser),
     busy: usersBusy,
+    blocked,
     patchUser,
     deactivateUser,
     creation: {

@@ -5,7 +5,6 @@
 
 .settings-grouped,
 .settings-inline-groups,
-.settings-imports,
 .settings-maintenance,
 .settings-notifications,
 .settings-storage-pane:not([hidden]) {
@@ -27,6 +26,225 @@
 
 .settings-card-box[data-tone="danger"] {
   border-color: color-mix(in oklab, var(--destructive) 45%, var(--border));
+}
+
+/* Rows that fill the box carry its rule from edge to edge. */
+.settings-card-box
+  > :is(.settings-preference-row, .settings-list-row, .settings-readonly-row, .settings-card-foot),
+.settings-card-box > .settings-list > .settings-list-row {
+  margin-inline: -20px;
+  padding-inline: 20px;
+}
+
+/* A row that opens more below itself, such as a review, is one item with one rule. */
+.settings-list > .settings-list-item {
+  margin-inline: -20px;
+  padding-inline: 20px;
+  border-bottom: 1px solid var(--border);
+}
+
+.settings-list > .settings-list-item:last-child,
+.settings-list-item > .settings-list-row {
+  border-bottom: 0;
+}
+
+.settings-list-item > .settings-list-row ~ * {
+  padding-bottom: 14px;
+}
+
+/* A table of records: a quiet head and one row for each record. */
+.settings-card-box:has(> .settings-table) {
+  padding-block: 0;
+  overflow: clip;
+}
+
+.settings-table {
+  margin-inline: -20px;
+  font-size: 14px;
+  line-height: 20px;
+}
+
+.settings-table-head,
+.settings-table-row {
+  display: grid;
+  grid-template-columns: var(--settings-table-columns);
+  align-items: center;
+  column-gap: 24px;
+  padding: 12px 20px;
+  border-bottom: 1px solid var(--border);
+}
+
+.settings-table-head {
+  color: var(--muted-foreground);
+  font-size: 13px;
+  line-height: 18px;
+}
+
+.settings-table-row:last-child {
+  border-bottom: 0;
+}
+
+.settings-table-row > * {
+  min-width: 0;
+}
+
+/* Views of one card: the tabs sit on its first rule, with the card's action beside them. */
+.settings-card-tabs {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-inline: -20px;
+  padding: 4px 14px 0 20px;
+  border-bottom: 1px solid var(--border);
+}
+
+.settings-card-box:has(> .settings-card-tabs) {
+  padding-block: 0;
+}
+
+/* The whole row opens the record; its own controls stay above that target. */
+.settings-table-link {
+  position: relative;
+}
+
+.settings-table-open::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+
+.settings-table-open:focus-visible {
+  outline: none;
+}
+
+.settings-table-link:has(> * .settings-table-open:focus-visible) {
+  box-shadow: inset 0 0 0 2px var(--ring);
+}
+
+.settings-table-link [data-menu-trigger] {
+  position: relative;
+  z-index: 1;
+}
+
+@media (hover: hover) {
+  .settings-table-link:hover {
+    background: var(--popover-hover);
+  }
+}
+
+@container (max-width: 48rem) {
+  .settings-table-head {
+    display: none;
+  }
+
+  .settings-table-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 6px 16px;
+  }
+
+  .settings-table-row > :first-child {
+    grid-column: 1 / -1;
+  }
+}
+
+/* Numbered steps: the marker, the step, and its one action. */
+.settings-step {
+  display: grid;
+  grid-template-columns: 1.75rem minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px 16px;
+  min-height: 78px;
+  margin-inline: -20px;
+  padding: 14px 20px;
+  border-bottom: 1px solid var(--border);
+}
+
+.settings-step:last-child {
+  border-bottom: 0;
+}
+
+.settings-step-marker {
+  display: flex;
+  width: 28px;
+  height: 28px;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--input);
+  border-radius: 9999px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.settings-step[data-state="done"] .settings-step-marker {
+  border-color: var(--foreground);
+  background: var(--foreground);
+  color: var(--background);
+}
+
+.settings-step[data-state="later"] {
+  color: var(--muted-foreground);
+}
+
+.settings-step-action {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px 12px;
+}
+
+@container (max-width: 40rem) {
+  .settings-step {
+    grid-template-columns: 1.75rem minmax(0, 1fr);
+  }
+
+  .settings-step-action {
+    grid-column: 2;
+    justify-content: flex-start;
+  }
+}
+
+/* What the extension supports, as an even grid that fills its box. */
+.settings-supported {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr));
+  gap: 1px;
+  margin: -4px -20px;
+  background: var(--border);
+}
+
+.settings-supported > li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 20px;
+  background: var(--card);
+  font-size: 14px;
+  line-height: 20px;
+}
+
+.settings-card-box:has(> .settings-supported) {
+  overflow: clip;
+}
+
+/* One bar for every unsaved change of the page, kept in view while it scrolls. */
+.settings-save-bar {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  padding: 10px 10px 10px 16px;
+  border: 1px solid var(--input);
+  border-radius: var(--radius-popover);
+  background: var(--popover);
+  box-shadow: 0 10px 30px rgb(0 0 0 / 0.35);
+  font-size: 14px;
+  line-height: 20px;
 }
 
 .settings-card-foot {
@@ -174,6 +392,14 @@
   border-radius: 50%;
   flex: none;
   background: var(--muted-foreground);
+}
+
+.settings-status[data-tone="success"]::before {
+  background: var(--success);
+}
+
+.settings-status[data-tone="waiting"]::before {
+  background: var(--primary);
 }
 
 .settings-status[data-tone="warning"]::before {
