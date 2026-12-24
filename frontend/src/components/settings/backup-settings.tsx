@@ -1,4 +1,4 @@
-import { KeyRound } from "lucide-react";
+import { KeyRound, ShieldCheck } from "lucide-react";
 import { BackupDestinationsCard } from "@/components/settings/backup-destinations-card";
 import { BackupDialogs } from "@/components/settings/backup-dialogs";
 import { BackupListCard } from "@/components/settings/backup-list-card";
@@ -82,13 +82,11 @@ export function BackupSettings({
   return (
     <>
       <BackupDialogs archives={archives} />
-      {active && (
+      {active && !user?.is_superuser && (
+        <SettingsBanner icon={ShieldCheck} title={t("settings.backupAdministratorRequired")} />
+      )}
+      {active && user?.is_superuser && (
         <div className="settings-grouped">
-          {!user?.is_superuser && (
-            <p className="text-sm text-muted-foreground">
-              {t("settings.backupAdministratorRequired")}
-            </p>
-          )}
           <BackupReviews destinations={destinations} configRead={preferences.read} />
           {(preferences.read.isError || destinations.failed) && (
             <p role="alert" className="text-sm text-destructive">

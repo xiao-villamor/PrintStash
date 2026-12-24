@@ -1360,12 +1360,13 @@ describe("BackupSettings", () => {
       expect(requestsWithMethod("POST").some((call) => call.url.includes("restore"))).toBe(false);
     });
 
-    it("tells a non-admin they cannot see the backups", async () => {
+    it("tells a member who manages backups instead of showing controls", async () => {
       renderSettings({ at: "/settings?section=backup", auth: memberSession() });
 
       expect(await screen.findByText("Only an administrator can manage backups.")).toBeVisible();
-      expect(screen.getByLabelText("Upload backup archive")).toBeDisabled();
-      expect(screen.getByRole("button", { name: "Back up now" })).toBeDisabled();
+      expect(screen.queryByText("Loading…")).toBeNull();
+      expect(screen.queryByRole("group", { name: "Your backups" })).toBeNull();
+      expect(screen.queryByRole("button", { name: "Back up now" })).toBeNull();
     });
   });
 
