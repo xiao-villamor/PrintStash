@@ -493,6 +493,95 @@ class TestRemoteMcp:
             "get_print_statistics",
         }
 
+    async def test_lists_printer_upload_annotations(self, remote):
+        read = {"readOnlyHint": True}
+        upload = {"readOnlyHint": False, "destructiveHint": False}
+        destructive = {"readOnlyHint": False, "destructiveHint": True}
+        expected = {
+            "list_printers": read,
+            "get_printer_status": read,
+            "get_print_statistics": read,
+            "get_artifact_cost": read,
+            "get_print_options": read,
+            "list_print_queue": read,
+            "enqueue_print": {**destructive, "idempotentHint": True},
+            "update_queued_print": destructive,
+            "remove_queued_print": destructive,
+            "retry_print": destructive,
+            "control_print": destructive,
+            "upload_model": upload,
+            "prepare_model_upload": upload,
+            "upload_revision": upload,
+            "prepare_revision_upload": upload,
+            "get_upload_status": read,
+        }
+
+        response = await call(remote, "tools/list", bearer="valid")
+
+        assert response.status_code == 200, response.text
+        tools = {tool["name"]: tool for tool in response.json()["result"]["tools"]}
+        assert {name: tools[name]["annotations"] for name in expected} == expected
+
+    @pytest.mark.parametrize(
+        ("names", "annotations"),
+        [
+            pytest.param(
+                (
+                    "search_models",
+                    "search_collections",
+                    "get_model",
+                    "get_download_link",
+                    "find_models",
+                    "find_similar_models",
+                    "get_similarity_status",
+                    "preview_batch_change",
+                    "check_printstash_update",
+                    "get_vault_settings",
+                    "list_storage_connections",
+                    "list_external_libraries",
+                    "list_library_locations",
+                ),
+                {"readOnlyHint": True},
+                id="read-only",
+            ),
+            pytest.param(
+                ("update_model",),
+                {"readOnlyHint": False},
+                id="unspecified-destructiveness",
+            ),
+            pytest.param(
+                ("apply_batch_change",),
+                {"readOnlyHint": False, "destructiveHint": True},
+                id="destructive",
+            ),
+            pytest.param(
+                (
+                    "refresh_similar_models",
+                    "link_variants",
+                    "create_project",
+                    "update_vault_settings",
+                    "create_storage_connection",
+                    "probe_storage_connection",
+                    "update_storage_connection",
+                    "connect_external_library",
+                    "update_external_library",
+                    "scan_external_library",
+                ),
+                {"readOnlyHint": False, "destructiveHint": False},
+                id="non-destructive",
+            ),
+        ],
+    )
+    async def test_preserves_tool_annotation_semantics(
+        self, remote, names, annotations
+    ):
+        response = await call(remote, "tools/list", bearer="valid")
+
+        assert response.status_code == 200
+        tools = {tool["name"]: tool for tool in response.json()["result"]["tools"]}
+        for name in names:
+            assert tools[name]["annotations"] == annotations, name
+
     async def test_discovery_includes_workflow_instructions(self, remote):
         response = await call(remote, "server/discover", bearer="read-only")
 

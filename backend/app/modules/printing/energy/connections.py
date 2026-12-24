@@ -19,6 +19,7 @@ from app.db.models.energy import (
     EnergyWork,
     Quantity,
 )
+from app.db.scopes import live
 from app.db.transactions import begin_write
 from app.modules.work import service
 from app.modules.work.submission import nudge_after_commit
@@ -44,7 +45,7 @@ def require_admin(session: Session, actor: User) -> int:
             User.id == actor.id,
             User.is_superuser,
             User.is_active,
-            col(User.deleted_at).is_(None),
+            live(User),
         )
         .with_for_update()
     ).first()

@@ -41,7 +41,17 @@ SEED = 1120
 SECONDS = 170
 SHARES = 4
 ROLES = (Role.ADMINISTRATOR, Role.OPERATOR, Role.VIEWER, Role.ANONYMOUS)
+LIBRARY_READERS = frozenset({Role.ADMINISTRATOR, Role.OPERATOR, Role.VIEWER})
+REQUIRED_ROLES = {
+    "GET /api/v1/health": {Role.ANONYMOUS},
+    "GET /api/v1/auth/providers": {Role.ANONYMOUS},
+    "GET /api/v1/collections": LIBRARY_READERS,
+    "GET /api/v1/models/browse": LIBRARY_READERS,
+    "GET /api/v1/models/{model_id}": LIBRARY_READERS,
+    "PATCH /api/v1/models/{model_id}": {Role.ADMINISTRATOR, Role.OPERATOR},
+}
 REQUIRED_SUCCESSES = {
+    *REQUIRED_ROLES,
     "GET /api/v1/artifact-uploads/{session_id}/plan",
     "GET /api/v1/documents",
     "POST /api/v1/documents",
@@ -156,6 +166,11 @@ class Stored:
 def _assert_exercised(report: Report, labels: list[str]) -> None:
     missing = REQUIRED_SUCCESSES.intersection(labels) - report.accepted
     assert not missing, "Missing 2xx response for " + ", ".join(sorted(missing))
+    for label in sorted(REQUIRED_ROLES.keys() & set(labels)):
+        refused = REQUIRED_ROLES[label] - report.accepted_roles[label]
+        assert not refused, (
+            f"Missing 2xx response for {label} as {', '.join(sorted(refused))}"
+        )
     assert len(report.accepted) >= len(labels) * 0.4, str(report)
 
 
@@ -194,20 +209,53 @@ class TestPublishedOperations:
 
 
 class TestCampaign:
+    def test_requires_an_accepted_library_browse(self) -> None:
+        browse = "GET /api/v1/models/browse"
+        report = Report(seed=SEED)
+        report.record("GET /api/v1/saved-views", 200, Role.ADMINISTRATOR)
+        report.record(browse, 403, Role.VIEWER)
+
+        with pytest.raises(AssertionError, match=browse):
+            _assert_exercised(report, ["GET /api/v1/saved-views", browse])
+
+    @pytest.mark.parametrize(
+        ("operation", "role"),
+        [
+            ("GET /api/v1/models/browse", Role.VIEWER),
+            ("GET /api/v1/models/{model_id}", Role.OPERATOR),
+            ("GET /api/v1/collections", Role.VIEWER),
+            ("PATCH /api/v1/models/{model_id}", Role.OPERATOR),
+            ("GET /api/v1/health", Role.ANONYMOUS),
+            ("GET /api/v1/auth/providers", Role.ANONYMOUS),
+        ],
+    )
+    def test_requires_an_accepted_response_for_the_role(
+        self, operation: str, role: Role
+    ) -> None:
+        report = Report(seed=SEED)
+        for reader in ROLES:
+            report.record(operation, 403 if reader == role else 200, reader)
+
+        with pytest.raises(AssertionError, match=f"{operation} as {role}"):
+            _assert_exercised(report, [operation])
+
+        report.record(operation, 200, role)
+        _assert_exercised(report, [operation])
+
     @pytest.mark.parametrize("status", [100, 301, 304, 403, 422])
     def test_requires_a_successful_body_path_despite_the_aggregate(
         self, status: int
     ) -> None:
         required = "POST /api/v1/saved-views"
         report = Report(seed=SEED)
-        report.record("GET /api/v1/saved-views", 200)
-        report.record(required, status)
+        report.record("GET /api/v1/saved-views", 200, Role.ADMINISTRATOR)
+        report.record(required, status, Role.ADMINISTRATOR)
 
         assert report.accepted == {"GET /api/v1/saved-views"}
         with pytest.raises(AssertionError, match=required):
             _assert_exercised(report, ["GET /api/v1/saved-views", required])
 
-        report.record(required, 201)
+        report.record(required, 201, Role.ADMINISTRATOR)
         _assert_exercised(report, ["GET /api/v1/saved-views", required])
 
     def test_judges_the_unmodified_payload(self, campaign_on) -> None:
@@ -390,6 +438,7 @@ class TestCampaign:
             report = campaign.replay(stored)
 
         assert report.attempted == report.accepted == {label}
+        assert report.accepted_roles == {label: {Role.ADMINISTRATOR}}
         assert report.requests == 1
 
     def test_send_refusals_do_not_prove_acceptance(self, app, campaign_on) -> None:

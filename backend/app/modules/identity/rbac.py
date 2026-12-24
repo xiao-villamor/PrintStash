@@ -311,7 +311,7 @@ def grant_all_collection_trees(
         .outerjoin(parent, col(parent.id) == Collection.parent_id)
         .where(
             live(Collection),
-            or_(col(parent.id).is_(None), col(parent.deleted_at).is_not(None)),
+            or_(col(parent.id).is_(None), trashed(parent)),
         )
     )
     statement = insert(table).from_select(

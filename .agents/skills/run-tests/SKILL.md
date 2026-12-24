@@ -53,7 +53,8 @@ pnpm exec playwright test tests/e2e-real/thing.spec.ts --config=playwright.real.
 - For repeated jsdom scroll warnings in a local run, use
   `node scripts/vitest-compact.mjs <test file>` from `frontend/` with the same
   Vitest selectors. Use the regular command for the full diagnostic sequence.
-- CI also refuses a new `Any` or type-ignore comment in `backend/app`. See the
+- CI rejects increases in either total for `backend/app`, counting uses of
+  `Any` and type-ignore comments separately. See the
   [type checks](../../../CONTRIBUTING.md#required-ty-check). Pyright alone exits 0
   on a configuration error, so run the script.
 - An unresolved `opendal` import in the type check means the environment lacks an

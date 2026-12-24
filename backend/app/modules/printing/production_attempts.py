@@ -29,6 +29,7 @@ from app.db.models.production_attempts import (
     ProductionAttemptSource,
 )
 from app.db.models.types import DISPATCH_OUTCOME_UNKNOWN, PROVIDER_JOB_DISAPPEARED
+from app.db.scopes import trashed
 from app.db.transactions import begin_write
 from app.modules.administration.audit import insert_audited_rows
 from app.modules.printing import spool_receipts, spool_reservations
@@ -483,9 +484,7 @@ def finished_outside_history() -> ColumnElement[bool]:
     """Finished executions whose PrintJob was purged or deleted from history."""
     job = aliased(PrintJob)
     deleted = (
-        select(job.id)
-        .where(job.id == ProductionAttempt.job_id, col(job.deleted_at).is_not(None))
-        .exists()
+        select(job.id).where(job.id == ProductionAttempt.job_id, trashed(job)).exists()
     )
     return col(ProductionAttempt.state).in_(TERMINAL) & (
         col(ProductionAttempt.job_id).is_(None) | deleted

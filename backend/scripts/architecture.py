@@ -44,7 +44,7 @@ ONE_WAY_OWNERS: Mapping[str, tuple[str, ...]] = {
     "app.modules.notifications": ("app.modules.administration",),
     "app.modules.printing": ("app.modules.library",),
     "app.modules.storage": ("app.modules.library", "app.modules.backups"),
-    "app.core": ("app.modules.library", "app.modules.storage"),
+    "app.core": ("app.api", "app.modules.library", "app.modules.storage"),
 }
 _KIND_STRENGTH = {"runtime": 0, "deferred": 1, "type": 2}
 

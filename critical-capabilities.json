@@ -121,6 +121,7 @@
     },
     {
       "id": "backup-restored-queue",
+      "action": "restore queue",
       "required": true,
       "tests": [
         {

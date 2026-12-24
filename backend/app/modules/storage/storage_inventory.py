@@ -42,7 +42,7 @@ from app.db.models import (
     VaultAuditRun,
     VaultAuditRunState,
 )
-from app.db.scopes import live
+from app.db.scopes import live, trashed
 from app.modules.identity.rbac import accessible_live_model_ids_stmt
 from app.modules.storage.capacity import CapacityResource
 from app.modules.storage.capacity_policy import CapacityPolicy
@@ -325,7 +325,7 @@ def cleanup_opportunities(session: Session) -> list[dict]:
             )
             .join(File, col(File.model_id) == col(Model.id))
             .where(
-                col(Model.deleted_at).is_not(None),
+                trashed(Model),
                 Model.deleted_at <= trash_cutoff,  # pyright: ignore[reportOptionalOperand]
             )
         ).one()

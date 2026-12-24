@@ -19,10 +19,10 @@ from sqlmodel import Session, select
 
 from app.api import setup_session
 from app.api.admission import RequestLimit
-from app.api.session_cookie import set_session_cookie
 from app.core.config import settings
 from app.core.logging import get_logger
 from app.core.security import require_auth, require_superuser
+from app.core.session_cookie import set_session_cookie
 from app.db.models import SystemConfig, User
 from app.db.session import get_session
 from app.modules.administration import (

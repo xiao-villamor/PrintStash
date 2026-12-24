@@ -5,7 +5,7 @@ import ast
 import json
 import re
 import shlex
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -193,10 +193,11 @@ class CriticalTest:
     selector: str
     requirements: str
     run: str
+    action: str = ""
 
     def matches(self, terms: list[str]) -> bool:
         vocabulary = words(
-            f"{self.capability} {self.runtime} {self.path} {self.selector}"
+            f"{self.capability} {self.runtime} {self.path} {self.selector} {self.action}"
         )
         return all(
             matches_term(term, vocabulary, self.path, self.selector) for term in terms
@@ -327,6 +328,9 @@ def critical_tests() -> list[CriticalTest]:
         if capability in seen:
             raise ValueError(f"Duplicate capability {capability}")
         seen.add(capability)
+        action = row.get("action", "")
+        if not isinstance(action, str) or not re.fullmatch(r"[a-z0-9 ]*", action):
+            raise ValueError(f"Invalid action for {capability}")
         for target in targets:
             match target:
                 case {
@@ -345,6 +349,7 @@ def critical_tests() -> list[CriticalTest]:
                     test = playwright_target(capability, path, title, config)
                 case _:
                     raise ValueError(f"Invalid test for {capability}")
+            test = replace(test, action=action)
             if test in tests:
                 raise ValueError(f"Duplicate test for {capability}")
             tests.append(test)

@@ -7,7 +7,6 @@
     "app/api/errors.py",
     "app/api/live_access.py",
     "app/api/mcp_oauth_pages.py",
-    "app/api/session_cookie.py",
     "app/api/setup_session.py",
     "app/api/v1/auth.py",
     "app/api/v1/external_libraries.py",

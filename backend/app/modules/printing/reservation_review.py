@@ -459,7 +459,7 @@ def _queue_rows(session: Session, printer_id: int | None) -> list[PrintJob]:
             live(PrintJob),
             live(File),
             live(Model),
-            col(Printer.deleted_at).is_(None),
+            live(Printer),
         )
         .order_by(*queue_page.queue_order())
     )

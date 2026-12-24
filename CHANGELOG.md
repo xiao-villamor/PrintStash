@@ -71,6 +71,7 @@
 ### Fixed
 
 - **Document names.** Creating or renaming a Markdown document with only whitespace now returns 422. A rejected edit leaves the name and body intact.
+- **Collection moves.** A destination made of slashes and spaces is rejected before any changes are saved, both for individual Models and for batch moves. An empty destination still moves Models to the root.
 - **API clients.** OpenAPI describes validation errors, including the reduced details returned by sensitive settings, and conflicts when creating a print batch.
 - **Resumable uploads.** Cancelling an upload during finalization or ingestion now returns a conflict and leaves the staged files available to the active operation.
 - **Saved views** reject names made entirely of spaces. A rejected rename leaves the original name and filters intact.

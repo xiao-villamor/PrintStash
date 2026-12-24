@@ -342,6 +342,29 @@ class TestImports:
 
 
 class TestMutualOwnerDependencies:
+    @pytest.mark.parametrize(
+        ("statement", "kind"),
+        [
+            ("from app.api.session_cookie import extract_access_token", "runtime"),
+            ("def read(): from app.api import session_cookie", "deferred"),
+            ("if TYPE_CHECKING: from app import api", "type"),
+        ],
+    )
+    def test_keeps_session_transport_below_api(self, tmp_path, statement, kind):
+        write_modules(
+            tmp_path,
+            (
+                "app/api/login.py",
+                "from app.core.session_cookie import set_session_cookie",
+            ),
+            ("app/core/security.py", statement),
+        )
+
+        [entry] = inspect(tmp_path)["mutual_owner_dependencies"]
+
+        assert entry.startswith("app.core -> app.api reverses app.api -> app.core")
+        assert f"[{kind}]" in entry
+
     def test_allows_a_one_way_owner_to_serve_its_dependents(self, tmp_path):
         write_modules(
             tmp_path,

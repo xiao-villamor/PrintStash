@@ -22,7 +22,6 @@ from app.api.errors import (
     operation_error_response,
     storage_access_response,
 )
-from app.api.session_cookie import extract_access_token
 from app.api.v1 import api_router
 from app.api.validation import PrintStashAPI, redacts_validation
 from app.api.vault_generation import VaultGenerationMiddleware
@@ -47,6 +46,7 @@ from app.core.metrics import (
 )
 from app.core.metrics import registry as _metrics_registry
 from app.core.request_timing import capture_sql_timing
+from app.core.session_cookie import extract_access_token
 from app.db.session import get_session_factory
 from app.modules.administration.audit import (
     clear_audit_context,

@@ -26,7 +26,7 @@ from app.db.models import (
     ProvenanceCapture,
     User,
 )
-from app.db.scopes import live
+from app.db.scopes import live, trashed
 from app.modules.derivatives import records as derivative_records
 from app.modules.identity import rbac
 from app.modules.library import collection_tree, provenance
@@ -181,7 +181,7 @@ def detail(session: Session, model_id: int, user: User) -> ModelRead | None:
         select(File)
         .where(
             col(File.model_id) == model_id,
-            col(File.deleted_at).is_not(None),
+            trashed(File),
             col(File.file_type) != FileType.GCODE,
             col(File.is_external).is_(False),
         )

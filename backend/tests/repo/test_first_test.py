@@ -447,6 +447,31 @@ class TestCriticalLookup:
             "TestBackupRestore::test_backup_wipe_restore_round_trips_through_the_real_api -q"
         )
 
+    @pytest.mark.parametrize(
+        "query", ["restore queue", "restored queue", "backup-restored-queue"]
+    )
+    def test_selects_the_queue_release_proof(self, query):
+        result = lookup(REPO_ROOT, query)
+
+        assert result.returncode == 0, result.stderr
+        assert result.stdout.splitlines()[-1] == (
+            "cd backend && ./scripts/test.sh e2e tests/e2e/test_restored_queue.py::"
+            "TestRestoredQueue::test_prints_only_what_the_operator_releases -q"
+        )
+
+    @pytest.mark.parametrize("action", [None, 42, "restore;something"])
+    def test_rejects_malformed_actions(self, manifest_root, action):
+        write_manifest(manifest_root, API)
+        manifest = manifest_root / "critical-capabilities.json"
+        document = json.loads(manifest.read_text())
+        document["capabilities"][0]["action"] = action
+        manifest.write_text(json.dumps(document))
+
+        result = lookup(manifest_root, "sample")
+        assert result.returncode == 2
+        assert "Invalid action for sample" in result.stderr
+        assert not result.stdout
+
     def test_exact_id_distinguishes_printer_e2e_from_mapped_words(self):
         result = lookup(REPO_ROOT, "printer-lost-start-reply")
 

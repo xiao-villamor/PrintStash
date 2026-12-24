@@ -31,6 +31,7 @@ from app.db.models import (
     SystemConfig,
     User,
 )
+from app.db.scopes import live
 from app.db.transactions import begin_write, rollback_on_failure
 from app.modules.derivatives.sliced_reads import plate_metadata
 from app.modules.identity import printer_rbac
@@ -137,7 +138,7 @@ def read_material_state(session: Session, printer_id: int) -> PrinterMaterialSta
             .outerjoin(
                 PrinterMaterialSlot, col(PrinterMaterialSlot.id) == references.c.slot_id
             )
-            .where(col(Printer.id) == printer_id, col(Printer.deleted_at).is_(None))
+            .where(col(Printer.id) == printer_id, live(Printer))
         ).all()
     if not snapshot:
         raise MaterialStateError("printer_not_found")
@@ -273,7 +274,7 @@ def _require_manual_save_authority(
             col(User.id) == actor.id,
             col(User.auth_version) == actor.auth_version,
             col(User.is_active).is_(True),
-            col(User.deleted_at).is_(None),
+            live(User),
         )
         .with_for_update(read=True)
     ).one_or_none()
@@ -301,7 +302,7 @@ def _claim_manual_save(
     target: str | None,
 ) -> datetime:
     begin_write(session, immediate=True)
-    live_printer = (col(Printer.id) == printer_id, col(Printer.deleted_at).is_(None))
+    live_printer = (col(Printer.id) == printer_id, live(Printer))
     # NO KEY UPDATE lets an enqueue holding the same User insert its printer
     # FK while this save waits for the User.
     claimed_printer = session.exec(
@@ -352,7 +353,7 @@ def _claim_manual_save(
                 col(User.auth_version) == actor.auth_version,
                 col(User.is_active).is_(True),
                 col(User.is_superuser).is_(True),
-                col(User.deleted_at).is_(None),
+                live(User),
             )
             .exists(),
         )

@@ -97,6 +97,76 @@ class TestImportBoundaries:
         assert metadata["project"]["dependencies"] == []
 
 
+def _manual_delete_filters(source: str) -> list[int]:
+    if "deleted_at" not in source:
+        return []
+    tree = ast.parse(source)
+    wrappers = {"col"} | {
+        alias.asname or alias.name
+        for node in ast.walk(tree)
+        if isinstance(node, ast.ImportFrom) and node.module == "sqlmodel"
+        for alias in node.names
+        if alias.name == "col"
+    }
+
+    def deleted_at(expr: ast.expr) -> bool:
+        if isinstance(expr, ast.Call) and len(expr.args) == 1:
+            func = expr.func
+            if (isinstance(func, ast.Name) and func.id in wrappers) or (
+                isinstance(func, ast.Attribute) and func.attr == "col"
+            ):
+                expr = expr.args[0]
+        if isinstance(expr, ast.Name):
+            return expr.id == "deleted_at" or expr.id in aliases
+        return isinstance(expr, ast.Attribute) and expr.attr == "deleted_at"
+
+    aliases: set[str] = set()
+    lines = []
+
+    def inspect(node: ast.AST) -> None:
+        nonlocal aliases
+        if isinstance(
+            node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)
+        ):
+            outer, aliases = aliases, set()
+            for child in ast.iter_child_nodes(node):
+                inspect(child)
+            aliases = outer
+            return
+        match node:
+            case (
+                ast.Assign(targets=[ast.Name(id=name)], value=value)
+                | ast.AnnAssign(target=ast.Name(id=name), value=value)
+            ) if value is not None:
+                if deleted_at(value):
+                    aliases.add(name)
+                else:
+                    aliases.discard(name)
+            case ast.Call(
+                func=ast.Attribute(value=column, attr="is_" | "is_not" | "isnot"),
+                args=[ast.Constant(value=None)],
+            ) if deleted_at(column):
+                lines.append(node.lineno)
+            case ast.Compare(
+                left=left, ops=[ast.Eq() | ast.NotEq()], comparators=[right]
+            ):
+                if (
+                    isinstance(right, ast.Constant)
+                    and right.value is None
+                    and deleted_at(left)
+                ) or (
+                    isinstance(left, ast.Constant)
+                    and left.value is None
+                    and deleted_at(right)
+                ):
+                    lines.append(node.lineno)
+        for child in ast.iter_child_nodes(node):
+            inspect(child)
+
+    inspect(tree)
+    return sorted(lines)
+
+
 class TestSoftDeleteScopes:
     """Soft-delete filtering goes through `app.db.scopes`, never spelled out by hand.
 
@@ -109,15 +179,55 @@ class TestSoftDeleteScopes:
     they were written, which is exactly why a guard is worth more than a review.
     """
 
+    @pytest.mark.parametrize(
+        "expression",
+        [
+            "User.deleted_at.is_(None)",
+            "col(Printer.deleted_at).is_(None)",
+            "sqlmodel.col(job.deleted_at).is_not(None)",
+            "column(File.deleted_at).isnot(None)",
+            "Model.deleted_at == None",
+            "deleted_at.is_(None)",
+            "deleted_at == None",
+            "renamed.is_not(None)",
+            "None != col(Model.deleted_at)",
+            "col(\n Model.deleted_at\n).is_( None )",
+        ],
+    )
+    def test_detects_handwritten_scope(self, expression: str) -> None:
+        source = (
+            "from sqlmodel import col as column\n"
+            "deleted_at = col(Model.deleted_at)\n"
+            "renamed = column(File.deleted_at)\n"
+            f"query.where({expression})"
+        )
+        assert _manual_delete_filters(source) == [4]
+
+    @pytest.mark.parametrize(
+        "expression",
+        [
+            "live(User)",
+            "field = col(User.deleted_at)\nfield = col(User.id)\nfield.is_(None)",
+            "def a(): field = col(User.deleted_at)\ndef b(field): field.is_(None)",
+            "trashed(job)",
+            "record.deleted_at is None",
+            "col(Model.deleted_at) <= cutoff",
+            "col(Model.created_at).is_(None)",
+            "col(Model.deleted_at).is_(other)",
+            "# Model.deleted_at.is_(None)",
+            "'col(User.deleted_at).is_(None)'",
+        ],
+    )
+    def test_allows_other_predicates(self, expression: str) -> None:
+        assert _manual_delete_filters(expression) == []
+
     def test_no_production_module_filters_soft_deletes_by_hand(self) -> None:
-        offenders = []
-        for module in sorted((BACKEND_DIR / "app").rglob("*.py")):
-            if module.name == "scopes.py":
-                continue
-            source = module.read_text(encoding="utf-8")
-            for pattern in ("deleted_at.is_(None)", "deleted_at == None"):
-                if pattern in source:
-                    offenders.append(f"{module.relative_to(BACKEND_DIR)} ({pattern})")
+        offenders = [
+            f"{module.relative_to(BACKEND_DIR)}:{line}"
+            for module in sorted(APP_ROOT.rglob("*.py"))
+            if module != APP_ROOT / "db/scopes.py"
+            for line in _manual_delete_filters(module.read_text(encoding="utf-8"))
+        ]
 
         assert not offenders, (
             "these modules filter soft-deleted rows by hand: "

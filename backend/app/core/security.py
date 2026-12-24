@@ -12,7 +12,7 @@ from fastapi.security.base import SecurityBase
 from sqlmodel import Session
 from starlette.requests import HTTPConnection
 
-from app.api.session_cookie import extract_access_token
+from app.core.session_cookie import extract_access_token
 from app.db.models import ApiKey, ApiKeyAccess, User
 from app.db.session import get_session, get_session_factory
 from app.modules.identity.auth import (

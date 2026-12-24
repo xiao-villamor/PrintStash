@@ -73,14 +73,18 @@ class Report:
     findings: list[Finding] = field(default_factory=list)
     requests: int = 0
     attempted: set[str] = field(default_factory=set)
-    accepted: set[str] = field(default_factory=set)
+    accepted_roles: dict[str, set[Role]] = field(default_factory=dict)
     unreached: list[str] = field(default_factory=list)
 
-    def record(self, operation: str, status: int) -> None:
+    @property
+    def accepted(self) -> set[str]:
+        return set(self.accepted_roles)
+
+    def record(self, operation: str, status: int, role: Role) -> None:
         self.requests += 1
         self.attempted.add(operation)
         if 200 <= status < 300:
-            self.accepted.add(operation)
+            self.accepted_roles.setdefault(operation, set()).add(role)
 
     @property
     def verdict(self) -> Verdict:
@@ -213,14 +217,14 @@ class Campaign:
                 for rule, detail in violations.items()
             ],
         )
-        report.record(request.operation, response.status_code)
+        report.record(request.operation, response.status_code, role)
         return report
 
     def _judge(
         self, client: TestClient, role: Role, request: WireRequest, report: Report
     ) -> None:
         response, violations = self._send(client, role, request)
-        report.record(request.operation, response.status_code)
+        report.record(request.operation, response.status_code, role)
         for rule, detail in violations.items():
             known = {(f.rule, f.role, f.request.operation) for f in report.findings}
             if (rule, role, request.operation) in known:

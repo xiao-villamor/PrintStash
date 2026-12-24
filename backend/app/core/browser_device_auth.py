@@ -11,8 +11,8 @@ import hashlib
 from fastapi import Depends, HTTPException, Request, status
 from sqlmodel import Session, select
 
-from app.api.session_cookie import extract_access_token
 from app.core.security import oauth2_scheme
+from app.core.session_cookie import extract_access_token
 from app.core.time import utcnow
 from app.db.models import BrowserDevice, User
 from app.db.session import get_session

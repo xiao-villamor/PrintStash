@@ -27,6 +27,7 @@ from app.db.models import (
 )
 from app.db.projections import content_changed
 from app.db.scopes import live
+from app.db.stored_ids import stored_id
 from app.db.transactions import begin_write, rollback_on_failure
 from app.modules.identity import rbac
 from app.modules.library import (
@@ -80,8 +81,6 @@ def _require_model_role(
     return model
 
 
-
-
 def star_model(
     model_id: int, current_user: User, session: Session, *, commit: bool = True
 ) -> ModelStarRead:
@@ -93,11 +92,12 @@ def star_model(
         _require_model_role(session, current_user, model_id, CollectionRole.VIEW)
         existing = session.exec(
             select(ModelStar).where(
-                ModelStar.user_id == current_user.id, ModelStar.model_id == model_id
+                col(ModelStar.user_id) == current_user.id,
+                col(ModelStar.model_id) == model_id,
             )
         ).first()
         if existing is None:
-            session.add(ModelStar(user_id=current_user.id, model_id=model_id))
+            session.add(ModelStar(user_id=stored_id(current_user), model_id=model_id))
             if commit:
                 session.commit()
             else:
@@ -114,7 +114,8 @@ def unstar_model(model_id: int, current_user: User, session: Session) -> ModelSt
         _require_model_role(session, current_user, model_id, CollectionRole.VIEW)
         session.exec(
             delete(ModelStar).where(
-                ModelStar.user_id == current_user.id, ModelStar.model_id == model_id
+                col(ModelStar.user_id) == current_user.id,
+                col(ModelStar.model_id) == model_id,
             )
         )
         session.commit()
@@ -143,9 +144,7 @@ def _partition_editable_models(
     collection set is computed once. Failure reasons match the single-model
     endpoint so the client sees the same ``reason`` strings.
     """
-    rows = session.exec(
-        select(Model).where(Model.id.in_(ids), live(Model))  # type: ignore[union-attr]
-    ).all()
+    rows = session.exec(select(Model).where(col(Model.id).in_(ids), live(Model))).all()
     by_id = {m.id: m for m in rows}
     # Superuser short-circuits inside accessible_collection_ids (returns every
     # collection), so a single call covers both roles.
@@ -200,7 +199,7 @@ def _claim_batch_models(
     claimed = []
     failed = []
     for row in rows:
-        row_id = row.id
+        row_id = stored_id(row)
         try:
             with session.begin_nested():
                 claim_edit(
@@ -247,6 +246,13 @@ def _edit_batch_result(
     )
 
 
+def _resolve_named_destination(session: Session, path: str) -> Collection:
+    destination = taxonomy.resolve_or_create_collection_in_transaction(session, path)
+    if destination is None:
+        raise OperationError("invalid_collection_name")
+    return destination
+
+
 def batch_move_models(
     payload: ModelBatchMove,
     current_user: User,
@@ -287,6 +293,12 @@ def batch_move_models(
         editable = _require_all_editable_models(
             session, current_user, payload.model_ids
         )
+        if (
+            not dest_is_root
+            and existing_dest is None
+            and not taxonomy.has_collection_name(payload.collection)
+        ):
+            raise OperationError("invalid_collection_name")
         editable, failed = _claim_batch_models(
             session, current_user, editable, payload.expected_versions
         )
@@ -304,18 +316,17 @@ def batch_move_models(
         elif existing_dest is not None:
             dest_id = existing_dest.id
         else:
-            cat = taxonomy.resolve_or_create_collection_in_transaction(
-                session, payload.collection
+            dest_id = stored_id(_resolve_named_destination(session, payload.collection))
+            _require_collection_role(
+                session, current_user, dest_id, CollectionRole.EDIT
             )
-            _require_collection_role(session, current_user, cat.id, CollectionRole.EDIT)
-            dest_id = cat.id
 
         succeeded: List[int] = []
         for m in editable:
             m.collection_id = dest_id
             m.updated_at = utcnow()
             session.add(m)
-            succeeded.append(m.id)  # type: ignore[arg-type]
+            succeeded.append(stored_id(m))
 
         content_changed(session, "model", succeeded)
         # Read trigger-produced versions while this transaction still owns
@@ -377,7 +388,7 @@ def batch_tag_models(
 
         succeeded: List[int] = []
         for m in editable:
-            model_id = m.id
+            model_id = stored_id(m)
             if add_tags:
                 existing = set(
                     session.exec(
@@ -391,9 +402,9 @@ def batch_tag_models(
                         session.add(ModelTagLink(model_id=model_id, tag_id=t.id))
             if remove_tag_ids:
                 session.exec(
-                    delete(ModelTagLink).where(  # type: ignore[call-overload]
-                        ModelTagLink.model_id == model_id,
-                        ModelTagLink.tag_id.in_(remove_tag_ids),  # type: ignore[attr-defined]
+                    delete(ModelTagLink).where(
+                        col(ModelTagLink.model_id) == model_id,
+                        col(ModelTagLink.tag_id).in_(remove_tag_ids),
                     )
                 )
             m.updated_at = utcnow()
@@ -419,7 +430,7 @@ def batch_set_revision_labels(
             )
         file_ids = _dedupe_ids(payload.file_ids)
         rows = session.exec(
-            select(File).where(File.id.in_(file_ids), live(File))  # type: ignore[union-attr]
+            select(File).where(col(File.id).in_(file_ids), live(File))
         ).all()
         by_id = {row.id: row for row in rows}
         ordered: List[File] = []
@@ -467,7 +478,7 @@ def batch_delete_models(
         soft_delete_models(session, editable)
         session.commit()
         return ModelBatchResult(
-            succeeded_ids=[m.id for m in editable],  # type: ignore[misc]
+            succeeded_ids=[stored_id(m) for m in editable],
             failed=[],
             succeeded_count=len(editable),
             failed_count=0,
@@ -511,20 +522,17 @@ def update_model(
                         raise OperationError(
                             "collection_permission_denied", kind=ErrorKind.FORBIDDEN
                         )
-                    cat = taxonomy.resolve_or_create_collection_in_transaction(
-                        session, payload.collection
-                    )
-                if cat is not None:
-                    _require_collection_role(
-                        session,
-                        current_user,
-                        cat.id,
-                        CollectionRole.EDIT,
-                    )
-                    m.collection_id = cat.id
+                    cat = _resolve_named_destination(session, payload.collection)
+                dest_id = stored_id(cat)
+                _require_collection_role(
+                    session, current_user, dest_id, CollectionRole.EDIT
+                )
+                m.collection_id = dest_id
 
         if payload.tags is not None:
-            session.exec(delete(ModelTagLink).where(ModelTagLink.model_id == model_id))  # type: ignore[call-overload]
+            session.exec(
+                delete(ModelTagLink).where(col(ModelTagLink.model_id) == model_id)
+            )
             if payload.tags:
                 new_tags = taxonomy.resolve_or_create_tags_in_transaction(
                     session, payload.tags
@@ -620,7 +628,7 @@ def replace_file_tags(
         ):
             raise OperationError("file_not_found", kind=ErrorKind.NOT_FOUND)
 
-        session.exec(delete(FileTagLink).where(FileTagLink.file_id == file_id))
+        session.exec(delete(FileTagLink).where(col(FileTagLink.file_id) == file_id))
         tags = taxonomy.resolve_or_create_tags_in_transaction(session, payload.tags)
         for tag in tags:
             session.add(FileTagLink(file_id=file_id, tag_id=tag.id))
