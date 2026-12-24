@@ -218,7 +218,6 @@ describe("MakerWorld bounded capture", () => {
     expect(JSON.stringify(result)).not.toContain("unrelated");
   });
 
-  /** The profiles both parsers read from one design, the shipped one through its validation. */
   async function profilesOf(design: Record<string, unknown>) {
     vi.stubGlobal(
       "fetch",

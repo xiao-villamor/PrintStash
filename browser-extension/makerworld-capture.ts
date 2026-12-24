@@ -720,7 +720,6 @@ export async function requestMakerWorldMetadataInMainWorld(args: {
     const supplied = text(value, 255);
     if (explicit && !supplied) return undefined;
     if (!supplied) return `${index + 1}.3mf`;
-    // A title is prose ("Grip v2.1 w/ logo"), and every MakerWorld profile downloads as 3MF.
     const title = supplied.replace(/[\\/<]/g, "-");
     const result = explicit ? supplied : /\.3mf$/i.test(title) ? title : `${title}.3mf`;
     if (
@@ -733,7 +732,6 @@ export async function requestMakerWorldMetadataInMainWorld(args: {
       return explicit ? undefined : `${index + 1}.3mf`;
     return result;
   };
-  // Profile facts are shown as written elsewhere, where "<" is refused as markup.
   const fact = (value: unknown, maximum: number): string | undefined =>
     text(value, maximum)?.replace(/</g, "‹");
   const size = (value: unknown): number | undefined => {
