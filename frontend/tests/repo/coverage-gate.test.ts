@@ -12,11 +12,15 @@ afterEach(() => {
 });
 
 function coverage(total: number, percent: number) {
+  return coverageCounts(total, (total * percent) / 100);
+}
+
+function coverageCounts(total: number, covered: number) {
   const metric = {
     total,
-    covered: (total * percent) / 100,
+    covered,
     skipped: 0,
-    pct: total === 0 ? 100 : percent,
+    pct: total === 0 ? 100 : Math.floor((10000 * covered) / total) / 100,
   };
   return { statements: metric, branches: { ...metric } };
 }
@@ -29,11 +33,13 @@ function runGate(
     omitted,
     relativePaths = [],
     extra,
+    additional = [],
     includeExcluded,
     edit,
   }: {
     omitted?: string;
     relativePaths?: string[];
+    additional?: { suite: string; path: string; entry: Entry }[];
     extra?: { suite: string; path: string };
     includeExcluded?: boolean;
     edit?: (prefix: string, total: Entry, files: Entry[]) => void;
@@ -57,7 +63,7 @@ function runGate(
         "src/types.ts",
       ],
     ],
-    ["packages/domain/", 100, ["src/a.ts", "src/generated/b.ts"]],
+    ["packages/domain/", 100, ["src/a.ts", "src/b.ts"]],
     ["packages/ui/", 100, ["src/a.ts", "src/main.tsx"]],
   ] as const;
   for (const [prefix, percent, sources] of suites) {
@@ -65,24 +71,28 @@ function runGate(
     const reportPath = join(suiteRoot, "coverage/coverage-summary.json");
     mkdirSync(dirname(reportPath), { recursive: true });
     const files: Record<string, Entry> = {};
-    let count = 0;
-    for (const path of sources) {
+    const entries = new Map<string, Entry>(
+      sources.map((path) => [path, coverage(path === "src/types.ts" ? 0 : 100, percent)]),
+    );
+    for (const item of additional) {
+      if (item.suite === prefix) entries.set(item.path, item.entry);
+    }
+    if (omitted?.startsWith(prefix + "src/")) {
+      const path = omitted.slice(prefix.length);
+      if (!entries.has(path)) entries.set(path, coverage(100, percent));
+    }
+    for (const [path, entry] of entries) {
       const source = join(suiteRoot, path);
       mkdirSync(dirname(source), { recursive: true });
-      const types = path === "src/types.ts";
+      const types = entry.statements.total === 0;
       writeFileSync(
         source,
         types ? "export type Example = boolean;" : "export const example = true;",
       );
       if (prefix + path === omitted) continue;
-      const entry = coverage(types ? 0 : 100, percent);
       files[relativePaths.includes(path) ? path : source] = entry;
-      count += entry.statements.total;
     }
-    if (extra?.suite === prefix) {
-      files[extra.path] = coverage(100, 100);
-      count += 100;
-    }
+    if (extra?.suite === prefix) files[extra.path] = coverage(100, 100);
     if (includeExcluded) {
       const excluded = [
         "src/example.test.ts",
@@ -100,7 +110,10 @@ function runGate(
         writeFileSync(source, "");
       }
     }
-    const total = coverage(count, percent);
+    const metrics = Object.values(files).map((file) => file.statements);
+    const count = metrics.reduce((sum, metric) => sum + metric.total, 0);
+    const covered = metrics.reduce((sum, metric) => sum + metric.covered, 0);
+    const total = coverageCounts(count, covered);
     edit?.(prefix, total, Object.values(files));
     writeFileSync(reportPath, JSON.stringify({ total, ...files }));
   }
@@ -118,13 +131,57 @@ describe("coverage floors", () => {
     expect(result.output).toContain("coverage improvements to review during maintenance");
   });
 
+  test("accepts classified source trees", () => {
+    const result = runGate(100, {
+      additional: [
+        ...["features", "locales", "routes", "types", "workers", "lib", "components", "pages"].map(
+          (dir) => ({ suite: "", path: `src/${dir}/nested/file.ts`, entry: coverage(100, 100) }),
+        ),
+        ...["components", "lib"].map((dir) => ({
+          suite: "packages/ui/",
+          path: `src/${dir}/nested/file.ts`,
+          entry: coverage(100, 100),
+        })),
+      ],
+    });
+
+    expect(result.status).toBe(0);
+  });
+
+  test("includes classified directories in the root floor", () => {
+    const result = runGate(100, {
+      additional: [{ suite: "", path: "src/features/nested/file.ts", entry: coverage(20, 0) }],
+    });
+
+    expect(result.status).toBe(1);
+    expect(result.output).toContain("app src/ branches: 83.33% < 89.2% floor");
+  });
+
+  test.each([
+    ["app", "", "src/lib-new/nested/file.ts", 0],
+    ["app", "", "src/features-new/file.ts", 100],
+    ["@printstash/domain", "packages/domain/", "src/generated/file.ts", 0],
+    ["@printstash/ui", "packages/ui/", "src/features/file.ts", 0],
+  ] as const)(
+    "%s rejects unclassified %s%s despite passing totals",
+    (suite, target, path, percent) => {
+      const result = runGate(100, {
+        additional: [{ suite: target, path, entry: coverage(1, percent) }],
+      });
+
+      expect(result.status).toBe(1);
+      expect(result.output).toContain(`${suite}: unclassified coverage area for ${path}`);
+      expect(result.output).toContain("coverage gate: 1 problem(s)");
+    },
+  );
+
   test("accepts configured exclusions", () => {
     const result = runGate(100, { includeExcluded: true });
 
     expect(result.status).toBe(0);
   });
 
-  test("accepts mixed absolute and suite-relative paths", () => {
+  test("accepts mixed path formats for distinct files", () => {
     const result = runGate(100, { relativePaths: ["src/lib/b.ts", "src/types.ts", "src/a.ts"] });
 
     expect(result.status).toBe(0);

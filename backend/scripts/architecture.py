@@ -92,6 +92,7 @@ def imports(
         def __init__(self) -> None:
             self.aliases: Aliases = {}
             self.class_parent: Aliases | None = None
+            self.breaks: list[list[Aliases]] = []
             self.depth = 0
 
         def visit_annotation(self, node: ast.AST) -> None:
@@ -190,16 +191,69 @@ def imports(
             self.aliases = outer
             for child in node.orelse:
                 self.visit(child)
+            self.merge_aliases(taken, type_only=type_only)
+
+        def merge_aliases(self, taken: Aliases, *, type_only: bool = False) -> None:
             if taken == self.aliases:
                 return
             for key, bindings in taken.items():
                 if type_only:
                     bindings = frozenset(
                         (module, False)
-                        for module, _ in bindings - outer.get(key, frozenset())
+                        for module, _ in bindings - self.aliases.get(key, frozenset())
                     )
                 if bindings:
                     self.aliases[key] = self.aliases.get(key, frozenset()) | bindings
+
+        def visit_For(self, node: ast.For | ast.AsyncFor | ast.While) -> None:
+            self.visit(node.test if isinstance(node, ast.While) else node.iter)
+            before = self.aliases.copy()
+            if not isinstance(node, ast.While):
+                self.visit(node.target)
+                for binding in ast.walk(node.target):
+                    if isinstance(binding, ast.Name) and isinstance(
+                        binding.ctx, ast.Store
+                    ):
+                        self.aliases.pop(binding.id, None)
+            self.breaks.append([])
+            for child in node.body:
+                self.visit(child)
+            exits = self.breaks.pop()
+            self.merge_aliases(before)
+            for child in node.orelse:
+                self.visit(child)
+            for bindings in exits:
+                self.merge_aliases(bindings)
+
+        def visit_Break(self, node: ast.Break) -> None:
+            if self.breaks:
+                self.breaks[-1].append(self.aliases.copy())
+
+        visit_AsyncFor = visit_For
+        visit_While = visit_For
+
+        def visit_Try(self, node: ast.Try | ast.TryStar) -> None:
+            interrupted = self.aliases.copy()
+            for child in node.body:
+                self.visit(child)
+                for key, bindings in self.aliases.items():
+                    interrupted[key] = interrupted.get(key, frozenset()) | bindings
+            for child in node.orelse:
+                self.visit(child)
+            for handler in node.handlers:
+                completed = self.aliases
+                self.aliases = interrupted.copy()
+                if handler.type is not None:
+                    self.visit(handler.type)
+                if handler.name is not None:
+                    self.aliases.pop(handler.name, None)
+                for child in handler.body:
+                    self.visit(child)
+                self.merge_aliases(completed)
+            for child in node.finalbody:
+                self.visit(child)
+
+        visit_TryStar = visit_Try
 
         def visit_Import(self, node: ast.Import) -> None:
             for alias in node.names:

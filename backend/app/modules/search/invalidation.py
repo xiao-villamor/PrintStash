@@ -12,8 +12,8 @@ def invalidate_passage(session: Session, passage_id: int) -> int:
     while True:
         rows = session.exec(
             select(PassageVector.id, PassageVector.generation_id)
-            .where(PassageVector.passage_id == passage_id)
-            .order_by(PassageVector.id)
+            .where(col(PassageVector.passage_id) == passage_id)
+            .order_by(col(PassageVector.id))
             .limit(128)
         ).all()
         if not rows:
@@ -29,6 +29,8 @@ def invalidate_passage(session: Session, passage_id: int) -> int:
         )
         removed += len(rows)
     session.exec(
-        delete(SearchIndexFailure).where(SearchIndexFailure.passage_id == passage_id)
+        delete(SearchIndexFailure).where(
+            col(SearchIndexFailure.passage_id) == passage_id
+        )
     )
     return removed

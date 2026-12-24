@@ -1,11 +1,13 @@
 /** A browser operator can verify the physical printer shown by each configured camera. */
 import { execFile } from "node:child_process";
-import { mkdir } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { mkdir, readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
 import type { Locator, Page } from "@playwright/test";
 import { DESKTOP_CHROMIUM } from "../playwright-desktop";
+import { cameraAddressPending } from "./camera-network";
 import { authBundleFor, authedContext, expect, test as base } from "./helpers";
 import { collapseNavigationSidebar } from "./util";
 
@@ -87,6 +89,20 @@ const test = base.extend<Record<never, never>, { source: string }>({
           .poll(async () => (await fetch(`${source}/health`).catch(() => null))?.status)
           .toBe(204);
 
+        const addresses = "/proc/net/if_inet6";
+        if (existsSync(addresses)) {
+          const { stdout: link } = await docker("docker", [
+            "exec",
+            id.trim(),
+            "cat",
+            "/sys/class/net/eth0/iflink",
+          ]);
+          const peer = Number(link.trim());
+          expect(peer, "Docker camera peer interface index").toBeGreaterThan(0);
+          await expect
+            .poll(async () => cameraAddressPending(peer, await readFile(addresses, "utf8")))
+            .toBe(false);
+        }
         await provide(source);
       } finally {
         await docker("docker", ["rm", "-f", id.trim()]);

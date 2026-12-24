@@ -58,7 +58,12 @@ const SUITES = [
       { prefix: "src/pages/", statements: 88.8, branches: 82.2 },
       // Root-level wiring: the router shell and the layout. Rendered by every
       // Playwright spec, unit-tested by nothing.
-      { prefix: "src/", statements: 55.3, branches: 89.2 },
+      {
+        prefix: "src/",
+        directories: ["features", "locales", "routes", "types", "workers"],
+        statements: 55.3,
+        branches: 89.2,
+      },
     ],
   },
   {
@@ -66,7 +71,7 @@ const SUITES = [
     summary: "packages/domain/coverage/coverage-summary.json",
     command: "pnpm --filter @printstash/domain test:coverage",
     total: { statements: 94.5, branches: 91.7 },
-    areas: [{ prefix: "src/", statements: 94.5, branches: 91.7 }],
+    areas: [{ prefix: "src/", directories: [], statements: 94.5, branches: 91.7 }],
   },
   {
     // The primitives DESIGN.md requires every component to compose. Being the
@@ -79,7 +84,9 @@ const SUITES = [
     summary: "packages/ui/coverage/coverage-summary.json",
     command: "pnpm --filter @printstash/ui test:coverage",
     total: { statements: 98.5, branches: 97.0 },
-    areas: [{ prefix: "src/", statements: 98.5, branches: 97.0 }],
+    areas: [
+      { prefix: "src/", directories: ["components", "lib"], statements: 98.5, branches: 97.0 },
+    ],
   },
 ];
 
@@ -238,12 +245,16 @@ for (const suite of SUITES) {
     areas.map((area) => [area.prefix, { statements: [0, 0], branches: [0, 0] }]),
   );
   for (const [relative, entry] of files) {
-    const area = areas.find((candidate) => relative.startsWith(candidate.prefix));
+    const area = areas.find((candidate) => {
+      if (!relative.startsWith(candidate.prefix)) return false;
+      if (candidate.prefix !== "src/") return true;
+      const [name, child] = relative.slice(candidate.prefix.length).split("/", 2);
+      return child === undefined || candidate.directories.includes(name);
+    });
     if (!area) {
       failures.push(
-        `${suite.name}: ${relative} falls under no area in scripts/coverage-gate.mjs. ` +
-          `Give it a floor — averaging it into a neighbouring area is how a new ` +
-          `directory arrives untested and nobody notices.`,
+        `${suite.name}: unclassified coverage area for ${relative}. ` +
+          `Declare a floor or list the directory in the src/ aggregate in scripts/coverage-gate.mjs.`,
       );
       continue;
     }

@@ -167,7 +167,7 @@ Each row starts with the visible action. For Library, Prepare print and the view
 
 ### First tests by workflow
 
-Run `mise run test:first library collection filter` from the root, or pass a symbol or path such as `python3 scripts/first_test.py backend/app/modules/library/document_creation.py`. Each “Start with” pair links an owner and a named assertion. For critical browser and end-to-end tests, try `mise run test:first backup recovery` or a [capability ID](critical-capabilities.json) such as `backup-local-api`. Add a runtime or test name to narrow an ambiguous result. The lookup prints one command and its resource requirements without running it. Python targets use exact pytest node IDs, including the class when applicable. Explicit skip and expected-failure markers disqualify a target.
+Run `mise run test:first library collection filter` from the root, or pass a symbol or path such as `python3 scripts/first_test.py backend/app/modules/library/document_creation.py`. Each “Start with” pair links an owner and a named assertion. For critical browser and end-to-end tests, try `mise run test:first backup recovery` or a [capability ID](critical-capabilities.json) such as `backup-local-api`. Add a runtime or test name to narrow an ambiguous result. The lookup prints one command and its resource requirements without running it. Python targets use exact pytest node IDs, including the class when applicable. Explicit skip and expected-failure markers disqualify a target. To execute every mapped first test and check actual passes, run `mise run test:map`.
 
 Start with the component for a UI decision, the HTTP test for server behavior or the browser test for the full interaction. Browser tests below use the running backend unless marked as fixtures.
 
@@ -187,6 +187,7 @@ Start with the component for a UI decision, the HTTP test for server behavior or
 - **Cancel a New collection link** — [Seeded exploration](frontend/tests/e2e-real/exploration/library.spec.ts) checks that [Library URL handling](frontend/src/features/library/url.ts) preserves the filtered destination without replaying the dialog. See [desktop replay](frontend/tests/e2e-real/README.md#seeded-library-exploration).
 - **Settings → Previews → Recreate all images** — [PreviewsSettings](frontend/src/components/settings/previews-settings.tsx) selects thumbnail alone or previews followed by thumbnail. Start with [Model image recreation across sessions](frontend/src/components/__tests__/settings-panel.test.tsx).
 - **Previews → GPU allocation retry** — [Postprocessor](backend/app/modules/media/gpu_postprocess.py) reuses the buffers for a resolution only after all six allocations succeed. Start with [test_retries_failed_filter_upload](backend/tests/unit/modules/media/test_gpu_postprocess.py).
+- **Background work → lost execution** — [run_pass](backend/app/modules/work/reconciler.py) resubmits an interrupted Job with a new execution identity. Start with [test_resubmits_an_execution_the_engine_lost](backend/tests/integration/modules/work/test_reconciler.py).
 - **Background work → ordered regeneration** — [useWorkMutation](frontend/src/features/work/queries.ts) keeps both requests in the initiating session and refreshes Background work after accepted changes. Start with [ordered regeneration](frontend/src/features/work/__tests__/queries.test.tsx).
 - **Regeneration API** — [Work API](frontend/src/lib/api/work.ts) calls [POST /admin/work/derivatives/{kind}/regenerate](backend/app/api/v1/work.py).
 - **Settings → Appearance** — [AppearanceSettings](frontend/src/components/settings/appearance-settings.tsx) saves model card metrics and metadata visibility in this browser. Start with [puts the metric the user chose into its slot](frontend/src/components/__tests__/settings-panel.test.tsx).
@@ -261,6 +262,7 @@ Start with the component for a UI decision, the HTTP test for server behavior or
 - **Screenshot** — `STLViewer` calls [the mesh renderer](frontend/src/lib/mesh-renderer.ts) to read pixels, then encodes a PNG. The [pending capture tests](frontend/tests/browser/components/stl-viewer.spec.ts) replace one preview during encoding and check that its screenshot is rejected while the other preview stays usable.
 - **Browser** — [saved filament color in the 3D viewer](frontend/tests/e2e-real/viewer-stl.spec.ts) checks pixels from an uploaded 3MF.
 
+- **Search → hidden multipart models** — [visible_subjects](backend/app/modules/search/access.py) excludes a trashed assembly even for an administrator. Start with [test_trashed_set_is_not_a_visible_search_subject](backend/tests/integration/modules/search/test_access.py).
 - **Similar models → Find similar** — [query_model](backend/app/modules/similarity/service.py) returns a page, the next cursor and the run to follow. Start with [test_query_cursor_continues_model_page](backend/tests/integration/api/v1/test_similarity.py).
 
   [The queue](frontend/src/components/similarity-queue.tsx) calls [useSimilarityCommands](frontend/src/lib/queries/similarity.ts) → [findModelSimilar](frontend/src/lib/api/similarity.ts) → `POST /api/v1/models/{model_id}/similar/query`. Pass the cursor to `GET /api/v1/models/{model_id}/similar` for the next page.
@@ -279,6 +281,7 @@ Start with the component for a UI decision, the HTTP test for server behavior or
 
 **Print result → spool.** [spool_consumption](backend/app/modules/printing/spool_consumption.py) claims each physical print once before Spoolman is told. [TestSpoolConsumption](backend/tests/integration/modules/printing/printer_hub/test_spool_consumption.py) checks that a print registered twice deducts once.
 
+- **Artifact → lost commit acknowledgement** — [persist_artifact](backend/app/modules/ingestion/ingestion.py) checks the persisted file and its metadata in a fresh session. Start with [test_commit_ack_loss_resolves_from_a_fresh_session](backend/tests/integration/modules/ingestion/ingestion/test_ingestion_atomicity.py).
 - **Upload → resume** — [resumeArtifactUpload](frontend/src/lib/artifact-upload.ts) fetches a fresh plan and sends only missing parts. Start with [resumes from a fresh plan without repeating received parts](frontend/src/lib/__tests__/artifact-upload.test.ts).
 
   [ArtifactUpload plans](backend/app/modules/ingestion/artifact_uploads/manager.py) track received parts. See [test_resumes_an_out_of_order_upload_from_the_saved_plan](backend/tests/integration/api/v1/test_artifact_uploads.py) for server recovery.

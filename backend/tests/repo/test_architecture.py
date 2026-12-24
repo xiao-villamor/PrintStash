@@ -262,6 +262,122 @@ class TestImports:
             d.target.rsplit(".", 1)[-1] for d in dependencies if d.symbol == "_client"
         } == expected
 
+    @pytest.mark.parametrize(
+        "loop",
+        [
+            "for storage in locals_: storage._shadow()",
+            "for _, *storage in locals_: storage._shadow()",
+            "async for storage in locals_: storage._shadow()",
+            "for item in locals_: storage = item",
+            "while ready: storage = local",
+        ],
+        ids=["target", "unpacked", "async", "body", "while"],
+    )
+    def test_tracks_loop_bindings(self, loop):
+        source = (
+            "async def f(locals_):\n"
+            "    from app.modules.storage import capacity as storage\n"
+            f"    {loop}\n"
+            "    else: storage._empty()\n"
+            "    storage._Ledger\n"
+        )
+
+        dependencies = imports(source, "app.modules.library.commands")
+
+        assert {d.symbol for d in dependencies if d.symbol.startswith("_")} == {
+            "_empty",
+            "_Ledger",
+        }
+
+    @pytest.mark.parametrize(
+        "body, expected",
+        [
+            ("for item in items: break\nelse: storage = local", {"_Ledger"}),
+            ("for item in items: run()\nelse: storage = local", set()),
+            (
+                "for item in items:\n    for sub in item: break\nelse: storage = local",
+                set(),
+            ),
+            (
+                "try:\n    from app.modules.storage import capacity as storage\n"
+                "    run()\nexcept ValueError: saved = storage\n"
+                "saved._Ledger",
+                {"_Ledger"},
+            ),
+        ],
+    )
+    def test_tracks_alternative_exits(self, body, expected):
+        if body.startswith("for"):
+            body = f"from app.modules.storage import capacity as storage\n{body}\nstorage._Ledger"
+        dependencies = imports(body, "app.modules.library.commands")
+
+        assert {d.symbol for d in dependencies if d.symbol == "_Ledger"} == expected
+
+    @pytest.mark.parametrize(
+        "branches, expected",
+        [
+            ("try: run()\nexcept Exception: storage = local", {"_Ledger"}),
+            ("try: storage = load()\nexcept Exception: pass", {"_Ledger"}),
+            (
+                "try: run()\nexcept ValueError: storage = local\n"
+                "except TypeError: storage._handler()\nelse: storage._success()",
+                {"_handler", "_success", "_Ledger"},
+            ),
+            (
+                "try: run()\nexcept Exception: storage = local\n"
+                "finally:\n    storage._cleanup()\n    storage = local",
+                {"_cleanup"},
+            ),
+            ("try: storage = load()\nexcept Exception: storage = local", set()),
+            (
+                "try: run()\nexcept Exception: storage = local\nelse: storage = local",
+                set(),
+            ),
+            (
+                "try: run()\nexcept Exception as storage: storage._shadow()",
+                {"_Ledger"},
+            ),
+            ("try: run()\nexcept* Exception: storage = local", {"_Ledger"}),
+        ],
+        ids=[
+            "success",
+            "failure",
+            "siblings",
+            "finally",
+            "both",
+            "else",
+            "name",
+            "group",
+        ],
+    )
+    def test_tracks_try_bindings(self, branches, expected):
+        source = (
+            "from app.modules.storage import capacity as storage\n"
+            f"{branches}\n"
+            "storage._Ledger"
+        )
+
+        dependencies = imports(source, "app.modules.library.commands")
+
+        assert {d.symbol for d in dependencies if d.symbol.startswith("_")} == expected
+
+    def test_preserves_type_only_branches(self):
+        source = (
+            "if TYPE_CHECKING:\n"
+            "    from app.modules.storage import capacity as storage\n"
+            "    try: run()\n"
+            "    except Exception: storage = local\n"
+            "    for storage in locals_: storage._shadow()\n"
+            "state: storage._Ledger\n"
+            "storage._runtime()"
+        )
+
+        dependencies = imports(source, "app.modules.library.commands")
+
+        assert {
+            (d.symbol, d.kind) for d in dependencies if d.symbol.startswith("_")
+        } == {("_Ledger", "type")}
+
     def test_preserves_outer_module_binding(self):
         source = (
             "from app.modules.storage import backend as store\n"

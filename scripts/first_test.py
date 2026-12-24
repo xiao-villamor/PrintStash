@@ -27,24 +27,30 @@ def matches_term(term: str, vocabulary: set[str], owner: str, test: str) -> bool
     return bool(tokens) and tokens <= vocabulary
 
 
-def mapped_test(query: str) -> tuple[str, str, str, str, str] | None:
+def workflow_pairs() -> Iterator[tuple[str, str, str, str, str]]:
     markdown = (ROOT / "APP-MAP.md").read_text(encoding="utf-8")
     section = markdown.split("### First tests by workflow\n", 1)
     if len(section) != 2:
         raise ValueError("Missing First tests by workflow in APP-MAP.md")
+    for line in section[1].splitlines():
+        if line.startswith("#"):
+            break
+        if pair := PAIR.fullmatch(line):
+            yield pair.groups()
+        elif "Start with [" in line:
+            raise ValueError("Malformed first test in APP-MAP.md")
+
+
+def mapped_test(query: str) -> tuple[str, str, str, str, str] | None:
     terms = query.replace("→", " ").split()
     if not terms:
         return None
     matches = []
-    for line in section[1].splitlines():
-        if line.startswith("#"):
-            break
-        if not (pair := PAIR.fullmatch(line)):
-            continue
-        action, symbol, owner, name, test = pair.groups()
+    for row in workflow_pairs():
+        action, symbol, owner, name, test = row
         vocabulary = words(f"{action} {symbol} {owner} {name}")
         if all(matches_term(term, vocabulary, owner, test) for term in terms):
-            matches.append((action, symbol, owner, name, test))
+            matches.append(row)
     if len(matches) > 1:
         raise ValueError("Ambiguous query: " + ", ".join(row[0] for row in matches))
     return matches[0] if matches else None
@@ -70,20 +76,42 @@ def python_module(path: str) -> ast.Module:
         raise ValueError(f"Cannot parse {path} with this Python version") from exc
 
 
-def disabled_mark(mark: ast.expr) -> bool:
-    if isinstance(mark, (ast.List, ast.Tuple)):
-        return any(map(disabled_mark, mark.elts))
-    name = mark.func if isinstance(mark, ast.Call) else mark
-    return ast.unparse(name) in {
-        "pytest.mark.skip",
-        "pytest.mark.skipif",
-        "pytest.mark.xfail",
+def disabled_markers(module: ast.Module) -> set[str]:
+    roots = {"pytest.mark"}
+    for node in module.body:
+        if isinstance(node, ast.Import):
+            roots.update(
+                f"{item.asname}.mark"
+                for item in node.names
+                if item.name == "pytest" and item.asname
+            )
+        elif (
+            isinstance(node, ast.ImportFrom)
+            and node.module == "pytest"
+            and not node.level
+        ):
+            roots.update(
+                item.asname or item.name for item in node.names if item.name == "mark"
+            )
+    markers = {
+        f"{root}.{method}" for root in roots for method in ("skip", "skipif", "xfail")
     }
+    for node in module.body:
+        if isinstance(node, ast.Assign) and disabled_mark(node.value, markers):
+            markers.update(t.id for t in node.targets if isinstance(t, ast.Name))
+    return markers
 
 
-def disabled(scope: ast.Module | ast.ClassDef) -> bool:
+def disabled_mark(mark: ast.expr, markers: set[str]) -> bool:
+    if isinstance(mark, (ast.List, ast.Tuple)):
+        return any(disabled_mark(item, markers) for item in mark.elts)
+    name = mark.func if isinstance(mark, ast.Call) else mark
+    return ast.unparse(name) in markers
+
+
+def disabled(scope: ast.Module | ast.ClassDef, markers: set[str]) -> bool:
     if isinstance(scope, ast.ClassDef) and any(
-        map(disabled_mark, scope.decorator_list)
+        disabled_mark(item, markers) for item in scope.decorator_list
     ):
         return True
     for node in scope.body:
@@ -96,7 +124,7 @@ def disabled(scope: ast.Module | ast.ClassDef) -> bool:
             and not node.value.value
         ):
             return True
-        if "pytestmark" in names and disabled_mark(node.value):
+        if "pytestmark" in names and disabled_mark(node.value, markers):
             return True
     return False
 
@@ -105,7 +133,8 @@ def pytest_function(
     path: str, name: str, group: str | None = None
 ) -> tuple[str, ast.FunctionDef | ast.AsyncFunctionDef] | None:
     module = python_module(path)
-    if disabled(module):
+    markers = disabled_markers(module)
+    if disabled(module, markers):
         return None
     scopes = [("", module.body)] if group is None else []
     classes = set()
@@ -117,7 +146,7 @@ def pytest_function(
         if node.name in classes:
             return None
         classes.add(node.name)
-        if disabled(node) or any(
+        if disabled(node, markers) or any(
             isinstance(child, ast.FunctionDef) and child.name in {"__init__", "__new__"}
             for child in node.body
         ):
@@ -129,7 +158,9 @@ def pytest_function(
         for fn in body
         if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)) and fn.name == name
     ]
-    if len(matches) != 1 or any(map(disabled_mark, matches[0][1].decorator_list)):
+    if len(matches) != 1 or any(
+        disabled_mark(item, markers) for item in matches[0][1].decorator_list
+    ):
         return None
     return matches[0]
 
@@ -225,7 +256,24 @@ def defines(owner: str, symbol: str) -> bool:
     )
 
 
-def command(owner: str, name: str, test: str) -> str:
+@dataclass(frozen=True)
+class WorkflowTest:
+    project: str
+    path: str
+    selector: str
+    suite: bool = False
+
+    def command(self) -> str:
+        if self.project == "backend":
+            return (
+                f"cd backend && ./scripts/test.sh fast {self.path}::{self.selector} -q"
+            )
+        return f"cd {self.project} && pnpm exec vitest run {self.path} -t {shlex.quote(self.selector)}"
+
+
+def workflow_test(symbol: str, owner: str, name: str, test: str) -> WorkflowTest:
+    if not defines(owner, symbol):
+        raise ValueError(f"Missing owner {symbol} in {owner}")
     if owner.startswith("backend/app/") and re.fullmatch(
         r"backend/tests/(unit|integration)/[\w/]+/test_\w+\.py", test
     ):
@@ -234,18 +282,18 @@ def command(owner: str, name: str, test: str) -> str:
             raise ValueError(f"Missing unique test {name} in {test}")
         node, _ = method
         target = test.removeprefix("backend/")
-        return f"cd backend && ./scripts/test.sh fast {target}::{node} -q"
+        return WorkflowTest("backend", target, node)
     package = re.fullmatch(
         r"(frontend(?:/packages/[\w-]+)?)/(src/[\w/-]+\.test\.tsx?)", test
     )
     if package and owner.startswith(package[1] + "/src/"):
-        declaration = rf'(?m)^\s*(?:it|test|describe)\("{re.escape(name)}",'
-        if (
-            not re.fullmatch(r"[\w -]+", name)
-            or len(re.findall(declaration, active_test_source(test))) != 1
-        ):
+        declaration = rf"""(?m)^\s*(it|test|describe)\(\s*(['"]){re.escape(name)}\2,"""
+        matches = re.findall(declaration, active_test_source(test))
+        if not re.fullmatch(r"[\w -]+", name) or len(matches) != 1:
             raise ValueError(f"Missing unique test {name} in {test}")
-        return f"cd {package[1]} && pnpm exec vitest run {package[2]} -t {shlex.quote(name)}"
+        return WorkflowTest(
+            package[1], package[2], name, suite=matches[0][0] == "describe"
+        )
     raise ValueError(f"Unsupported test target: {test}")
 
 
@@ -481,9 +529,8 @@ def lookup(query: str) -> tuple[str, str]:
     if not mapped:
         raise ValueError(f"No matching first test in APP-MAP.md or {MANIFEST}")
     action, symbol, owner, name, test = mapped
-    if not defines(owner, symbol):
-        raise ValueError(f"Missing owner {symbol} in {owner}")
-    return f"{action} — {owner} ({symbol})", command(owner, name, test)
+    target = workflow_test(symbol, owner, name, test)
+    return f"{action} — {owner} ({symbol})", target.command()
 
 
 def main() -> None:

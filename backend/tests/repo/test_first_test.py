@@ -273,26 +273,50 @@ class TestFirstTest:
                 "@{mark}\nclass TestGroup:\n    def test_it(self): pass",
             ),
             ("skip", "pytestmark = {mark}\ndef test_it(): pass"),
+            ("skip", "skip = {mark}\n@skip(reason='off')\ndef test_it(): pass"),
+            ("skip", "disabled = {mark}(reason='off')\n@disabled\ndef test_it(): pass"),
+            ("skip", "from pytest import mark\n@mark.{method}\ndef test_it(): pass"),
+            ("skip", "import pytest as pt\n@pt.mark.{method}\ndef test_it(): pass"),
+            (
+                "skip",
+                "from pytest import mark as m\n"
+                "@m.skipif(True, reason='disabled')\nclass TestGroup:\n"
+                "    def test_it(self): pass",
+            ),
+            (
+                "skip",
+                "from pytest import mark as m\n"
+                "pytestmark = [m.xfail(run=False)]\ndef test_it(): pass",
+            ),
         ],
     )
     def test_rejects_disabled_python_tests(self, manifest_root, marker, body):
-        (manifest_root / "APP-MAP.md").write_text(
-            "### First tests by workflow\n"
-            "- **Example** — [example](backend/app/example.py). "
-            "Start with [test_it](backend/tests/unit/example/test_example.py).\n"
+        target = python_example(manifest_root)
+        target.write_text(
+            "import pytest\n" + body.format(mark=f"pytest.mark.{marker}", method=marker)
         )
-        owner = manifest_root / "backend/app/example.py"
-        owner.parent.mkdir()
-        owner.write_text("def example(): pass")
-        target = manifest_root / "backend/tests/unit/example/test_example.py"
-        target.parent.mkdir(parents=True)
-        target.write_text("import pytest\n" + body.format(mark=f"pytest.mark.{marker}"))
 
         result = lookup(manifest_root, "example")
 
         assert result.returncode == 2
         assert "test_it" in result.stderr
         assert not result.stdout
+
+    @pytest.mark.parametrize(
+        "prefix",
+        [
+            "from pytest import mark as m\n@m.parametrize('x', [1])",
+            "from other import mark as m\n@m.skip",
+        ],
+    )
+    def test_keeps_other_decorators(self, manifest_root, prefix):
+        target = python_example(manifest_root)
+        target.write_text(f"{prefix}\ndef test_it(x): pass")
+
+        result = lookup(manifest_root, "example")
+
+        assert result.returncode == 0, result.stderr
+        assert "test_example.py::test_it" in result.stdout
 
     def test_narrows_a_filename_by_action(self):
         result = lookup(REPO_ROOT, "document_creation.py lost reply")
@@ -394,6 +418,20 @@ def manifest_root(tmp_path):
         "class TestExample:\n    @pytest.mark.critical\n    def test_it(self): pass"
     )
     return tmp_path
+
+
+def python_example(manifest_root):
+    (manifest_root / "APP-MAP.md").write_text(
+        "### First tests by workflow\n"
+        "- **Example** — [example](backend/app/example.py). "
+        "Start with [test_it](backend/tests/unit/example/test_example.py).\n"
+    )
+    owner = manifest_root / "backend/app/example.py"
+    owner.parent.mkdir()
+    owner.write_text("def example(): pass")
+    target = manifest_root / "backend/tests/unit/example/test_example.py"
+    target.parent.mkdir(parents=True)
+    return target
 
 
 @pytest.fixture

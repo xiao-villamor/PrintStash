@@ -1007,30 +1007,6 @@ def persist_artifact(
     return file_row
 
 
-@dataclass
-class WriteTarget:
-    """Resolved destination for a blob about to be persisted.
-
-    ``dest_key=None`` means the default vault location (``blob_key``); a non-None
-    value is an absolute path under a NAS library root (write-back).
-    """
-
-    dest_key: str | None
-    is_external: bool
-    external_library_id: int | None
-    source_mtime: float | None
-
-    def destination(self) -> Destination:
-        """Where ``persist_artifact`` writes for this target."""
-        if not self.is_external:
-            return VaultDestination()
-        if self.dest_key is None or self.external_library_id is None:
-            raise RuntimeError("external_write_target_incomplete")
-        return ExternalWriteback(
-            self.dest_key, self.external_library_id, self.source_mtime
-        )
-
-
 def _collision_safe_path(directory: Path, filename: str) -> Path:
     """Return a path in *directory* for *filename* that does not clobber an
     existing file (append -2, -3, ...). We never overwrite bytes on the NAS."""
@@ -1053,7 +1029,7 @@ def resolve_write_target(
     original_filename: str,
     collection: Optional[str],
     target_library_id: int | None,
-) -> WriteTarget:
+) -> VaultDestination | ExternalWriteback:
     """Decide whether a new blob is written back into a NAS library or vault.
 
     Rules: a model that already has external (source-linked) files keeps new
@@ -1070,7 +1046,7 @@ def resolve_write_target(
         assert_root_binding,
     )
 
-    vault = WriteTarget(None, False, None, None)
+    vault = VaultDestination()
     # The external-library toggle is a deployment-wide policy switch.  Keep
     # the historical vault behavior while it is off, including when callers
     # still send a stale/explicit target_library_id from an older client.
@@ -1162,7 +1138,7 @@ def resolve_write_target(
     # descriptor-pinned publication primitive.  Calling Path.mkdir here would
     # recreate a missing mount (or create descendants through a replacement
     # pathname) after the binding check above.
-    return WriteTarget(str(canonical_target), True, library_id, None)
+    return ExternalWriteback(str(canonical_target), library_id)
 
 
 @dataclass(frozen=True)
@@ -1376,7 +1352,7 @@ def commit_staged_artifact(
                     original_filename=artifact.original_filename,
                     file_type=artifact.file_type,
                     blob_hash=blob_hash,
-                    destination=dest.destination(),
+                    destination=dest,
                     revision=Revision(
                         label=artifact.revision_label,
                         status=artifact.revision_status,
@@ -1544,7 +1520,7 @@ def add_gcode_revision_to_model(
             original_filename=original_filename,
             file_type=FileType.GCODE,
             blob_hash=blob_hash,
-            destination=dest.destination(),
+            destination=dest,
             revision=Revision(
                 label=revision_label.strip()
                 if revision_label and revision_label.strip()

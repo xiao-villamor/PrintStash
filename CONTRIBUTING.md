@@ -253,6 +253,11 @@ exits with status 2. Run the printed command from the root and check that
 the intended case ran. The lookup excludes literal skipped suites but cannot
 predict runtime conditions such as an unavailable service.
 
+After changing several mappings or the selector itself, run `mise run test:map`.
+It groups the mapped unit and integration targets by project. Each workflow
+must produce a passing case in its named test or suite. A skip alone fails
+the check. The separate critical capability manifest remains outside this run.
+
 When jsdom repeatedly reports an unimplemented `Window.scrollTo`, run
 `node scripts/vitest-compact.mjs <test file>` from `frontend/` with the usual
 Vitest selectors. This keeps the first notice, counts exact repeats on

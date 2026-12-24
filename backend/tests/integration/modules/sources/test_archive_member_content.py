@@ -21,7 +21,12 @@ from sqlmodel import Session, select
 
 from app.db.models import ExternalLibraryArchiveMode, File, LibrarySourceKind
 from app.db.scopes import live
-from app.modules.ingestion.ingestion import resolve_write_target
+from app.modules.ingestion.ingestion import (
+    ExternalWriteback,
+    VaultDestination,
+    add_gcode_revision_to_model,
+    resolve_write_target,
+)
 from app.modules.sources import archive_member_content, external_library
 from app.modules.sources.external_library import remote_scan
 from app.modules.sources.library_source import (
@@ -37,8 +42,10 @@ from tests.integration.modules.sources.external_library._helpers import (
     CUBE_STL,
     drop_gcode,
     enable_feature,
+    gcode_bytes,
     make_read_only,
     make_writable,
+    stage,
     tree_snapshot,
 )
 
@@ -278,13 +285,14 @@ class TestRemoteReading:
             b"".join(artifact_content.resolve(row).stream())
 
 
-class TestWriteTarget:
+class TestResolveWriteTarget:
     def test_new_files_for_an_archived_model_go_to_the_vault(
         self, nas: Path, db_session: Session, make_external_library
     ) -> None:
         library = _scanned(nas, make_external_library, writeback_enabled=True)
         row = _row(db_session, "kit.zip/top.stl")
         model = row.model
+        assert model is not None
 
         target = resolve_write_target(
             db_session,
@@ -294,7 +302,35 @@ class TestWriteTarget:
             target_library_id=library.id,
         )
 
-        assert not target.is_external and target.external_library_id is None
+        assert target == VaultDestination()
+
+    def test_revision_preserves_the_indexed_archive(
+        self, nas: Path, db_session: Session, make_external_library
+    ) -> None:
+        library = _scanned(nas, make_external_library, writeback_enabled=True)
+        archived = _row(db_session, "kit.zip/top.stl")
+        assert archived.model is not None
+        before = tree_snapshot(nas)
+
+        revision = add_gcode_revision_to_model(
+            session=db_session,
+            model=archived.model,
+            staged_path=stage("top.gcode", gcode_bytes("revision")),
+            original_filename="top.gcode",
+            revision_label=None,
+            revision_status=None,
+            revision_notes=None,
+            is_recommended=False,
+        )
+
+        assert not revision.is_external
+        assert revision.external_library_id is None
+        assert Path(revision.path).read_bytes() == gcode_bytes("revision")
+        assert tree_snapshot(nas) == before
+        indexed = _row(db_session, "kit.zip/top.stl")
+        assert indexed.model_id == revision.model_id
+        assert indexed.external_library_id == library.id
+        assert b"".join(artifact_content.resolve(indexed).stream()) == TOP
 
     def test_a_model_with_a_plain_linked_file_still_writes_back(
         self, nas: Path, db_session: Session, make_external_library
@@ -302,6 +338,7 @@ class TestWriteTarget:
         drop_gcode(nas, "plain.gcode", marker="writes-back")
         library = _scanned(nas, make_external_library, writeback_enabled=True)
         model = _row(db_session, "plain.gcode").model
+        assert model is not None
 
         target = resolve_write_target(
             db_session,
@@ -311,4 +348,4 @@ class TestWriteTarget:
             target_library_id=library.id,
         )
 
-        assert target.is_external and target.external_library_id == library.id
+        assert target == ExternalWriteback(str(nas / "plain-2.gcode"), library.id)
