@@ -11,6 +11,11 @@ API finds it, from this page before touching an image or Compose file.
   Splits the same parts into services, wires every setting to a variable, and
   offers alternatives behind profiles. Maintainer stacks live under `deploy/`.
 
+Every image is a target of [docker-bake.hcl](../../../../docker-bake.hcl), and
+workflows read its `publish` group. Declare a build there, never in a workflow
+step. [Add an image](../../../../CONTRIBUTING.md#build-or-add-a-container-image)
+lists the steps.
+
 ## The default compose stays frozen
 
 `docker-compose.yml` is the zero-friction path: downloaded alone, no `.env`, no

@@ -79,6 +79,7 @@
 - **Printer progress.** Missing or invalid progress from Bambu LAN, Elegoo Centauri, OctoPrint and PrusaLink leaves a gap in history. An unreadable OctoPrint percentage no longer interrupts readings from other printers.
 - **Documents.** The list now shows the correct time since your last edit in any time zone, even when an older server omits the UTC offset.
 - When you review a conflicting Model edit, an older reply can no longer replace a newer version. A tag created after you close the editor no longer appears in a new draft.
+- Building the images from a checkout works again. `docker buildx bake` builds the single container, and [deployment](docs/deployment.md#images-from-a-fork-or-a-local-build) shows how to build every image for your own registry.
 - **Statistics → Time series** keeps days without prints on the axis, so the chart runs to the end of the chosen range.
 - The **Library** panel on Home draws the columns of earlier weeks, which were invisible.
 - **Backups** no longer offers your own backups as unknown files when the data folder is a relative path or a symbolic link.

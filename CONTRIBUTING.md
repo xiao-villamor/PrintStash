@@ -356,6 +356,33 @@ rehearsed manually with `./scripts/test_minio_migration.sh` when needed.
 The manual **Tooling experiments** GitHub workflow runs the same lanes on a
 hosted runner without adding experimental work to normal pull-request CI.
 
+### Build or add a container image
+
+[docker-bake.hcl](docker-bake.hcl) declares every image. Build one target or
+all of them from the repository root:
+
+```bash
+docker buildx bake                   # the single container, as printstash:local
+docker buildx bake api frontend      # one image per service
+docker buildx bake publish           # everything a release holds
+docker buildx bake --list=targets
+```
+
+A first build downloads the compiled parts from `CACHE`, which `main` refreshes
+when one of them changes. Later builds reuse your machine's own layers. Set
+`CACHE=` to build without the download.
+
+To add an image:
+
+1. Add a `target` that inherits `_image` and names itself with `tags(...)`.
+2. Add it to the `publish` group if a release should hold it. The release
+   workflow reads that group.
+3. Add its check to `SMOKES` in
+   [container_images.py](scripts/container_images.py). A release stops at a
+   published image that has none.
+
+See [why images are declared once](docs/adr/0011-container-images.md).
+
 ### Add or update a GitHub Action
 
 Pin each external action and reusable workflow to the full commit SHA of a

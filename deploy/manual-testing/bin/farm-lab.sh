@@ -26,7 +26,7 @@ export FARM_TEST_PRINTSTASH_IMAGE=printstash:emulator-test
 cd "$root"
 printf 'PrintStash %s, Farm Lab %s\n' "$(git rev-parse HEAD)" "$pin"
 if [[ -n $(git status --porcelain) ]]; then echo "Building with local checkout changes."; fi
-"${docker[@]}" buildx bake -f docker-bake.hcl unified --set "unified.tags=$FARM_TEST_PRINTSTASH_IMAGE" --load
+"${docker[@]}" buildx bake -f docker-bake.hcl unified --set "unified.tags=$FARM_TEST_PRINTSTASH_IMAGE"
 status=0
 (cd frontend && pnpm exec vitest run src/components/__tests__/printer-detail.test.tsx \
   -t 'offers the supported file workflow') || status=$?

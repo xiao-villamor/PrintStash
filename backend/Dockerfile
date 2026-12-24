@@ -2,7 +2,10 @@ ARG PRINTSTASH_VARIANT=full
 # The SQLite release the image builds and verifies (sqlite-builder, base).
 ARG SQLITE_VERSION=3.54.1
 
-FROM rust:1.100-slim-bookworm AS opendal-builder
+FROM python:3.14.10-slim-trixie@sha256:f57c4c23b985d95deea5bc5249e2f9c8a512b4cc9d5d3fd31900cbd2f5f0a604 AS python-builder
+FROM rust:1.100-slim-bookworm@sha256:47145dcd375f5f2a29b245a79009b5a341c6001cf42e9bff5f5e5ab9f4abf16a AS rust-builder
+
+FROM rust-builder AS opendal-builder
 
 ARG OPENDAL_SOURCE_VERSION=0.60.0
 ARG OPENDAL_SOURCE_SHA256=c03901e1b95c40932f59aed39b7c1bfb4b35bfc2e4b9d454d78c4961d1221b0c
@@ -30,12 +33,13 @@ RUN curl -fsSL \
  && cd /src/bindings/python \
  && /tmp/maturin/bin/maturin build --release --no-default-features \
       --features "pyo3/extension-module,abi3,${OPENDAL_SERVICES}" \
-      --out /wheels
+      --out /wheels \
+ && rm -rf /src /tmp/opendal.tar.gz /tmp/maturin /usr/local/cargo/registry
 
 FROM scratch AS opendal-wheel
 COPY --from=opendal-builder /wheels /
 
-FROM rust:1.100-slim-bookworm AS native-builder
+FROM rust-builder AS native-builder
 
 # Optional CPU render kernels (backend/rust) as a PyO3 abi3 module for CPython
 # 3.11+. The application renders identical bytes with NumPy when the module is
@@ -49,14 +53,15 @@ COPY packages/printstash-3mf /src/packages/printstash-3mf
 COPY rust /src/rust
 RUN cd /src/rust \
  && PYO3_PYTHON=python3 cargo build --locked --release --features python --lib \
- && install -D -m 0644 target/release/libprintstash_native.so /out/printstash_native.abi3.so
+ && install -D -m 0644 target/release/libprintstash_native.so /out/printstash_native.abi3.so \
+ && rm -rf target /usr/local/cargo/registry
 
 # Debian trixie ships SQLite 3.46.1, which has the WAL-reset corruption race
 # fixed in 3.51.3 (https://sqlite.org/wal.html#walresetbug). Build the pinned
 # release with Debian's compile options; the base stage installs it ahead of
 # the system library and fails unless Python loads exactly this version.
 # tests/repo/test_sqlite_image.py keeps the pins and checks in step.
-FROM python:3.14.10-slim-trixie AS sqlite-builder
+FROM python-builder AS sqlite-builder
 ARG SQLITE_VERSION
 ARG SQLITE_RELEASE_YEAR=2026
 ARG SQLITE_SOURCE_SHA256=926ef8d3eab93fbf6e06011901273eec076b25594a4e1cdadd50c987f4f6d64e
@@ -111,7 +116,7 @@ assert defaults == debian, defaults" "$SQLITE_VERSION" \
  && rm -rf /src /tmp/sqlite.tar.gz /tmp/defaults.db /opt/sqlite/bin /opt/sqlite/share \
       /opt/sqlite/lib/pkgconfig /opt/sqlite/include
 
-FROM python:3.14.10-slim-trixie AS bgcode-builder
+FROM python-builder AS bgcode-builder
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates curl git cmake g++ make libboost-dev libboost-nowide-dev zlib1g-dev \
  && rm -rf /var/lib/apt/lists/*
@@ -130,7 +135,7 @@ COPY --from=bgcode-builder /opt/libbgcode/bin/bgcode /bgcode
 #
 # Only the DuckDB requirement, with every locked hash, reaches the build stage,
 # so an unrelated dependency change does not rebuild DuckDB.
-FROM python:3.14.10-slim-trixie AS duckdb-requirement
+FROM python-builder AS duckdb-requirement
 COPY --from=ghcr.io/astral-sh/uv:0.13.9@sha256:d3b601f0c7b118bc1753febf7c41cc80981df678445e0254284eecf84db79a7d /uv /usr/local/bin/uv
 WORKDIR /src
 COPY --chmod=0644 pyproject.toml uv.lock ./
@@ -141,7 +146,7 @@ RUN uv export --frozen --no-dev --extra analytics --no-emit-project --no-emit-wo
       > /duckdb.txt \
  && grep -q '^duckdb==' /duckdb.txt
 
-FROM python:3.14.10-slim-trixie AS duckdb-baseline
+FROM python-builder AS duckdb-baseline
 ARG TARGETARCH
 COPY --from=ghcr.io/astral-sh/uv:0.13.9@sha256:d3b601f0c7b118bc1753febf7c41cc80981df678445e0254284eecf84db79a7d /uv /usr/local/bin/uv
 COPY --from=duckdb-requirement /duckdb.txt /tmp/duckdb.txt
@@ -178,6 +183,13 @@ assert duckdb.__version__ == sys.argv[1], duckdb.__version__; \
 assert duckdb.sql('SELECT sum(i) FROM range(1000) t(i)').fetchall() == [(499500,)]" "$locked"; \
     fi \
  && rm -f /tmp/duckdb_build.py /opt/duckdb/baseline/.lock
+
+FROM scratch AS compiled
+COPY --from=opendal-builder /wheels /opendal
+COPY --from=native-builder /out /native
+COPY --from=sqlite-builder /opt/sqlite /sqlite
+COPY --from=bgcode-builder /opt/libbgcode /bgcode
+COPY --from=duckdb-baseline /opt/duckdb /duckdb
 
 FROM python:3.14.10-slim-trixie AS base
 ARG SQLITE_VERSION
