@@ -270,7 +270,12 @@ for (const suite of SUITES) {
     const areaSlack = slackFor(bucket.statements[1]);
     for (const metric of METRICS) {
       const [covered, count] = bucket[metric];
-      if (count === 0) continue;
+      if (count === 0) {
+        if (metric === "statements") {
+          failures.push(`${suite.name} ${area.prefix}: no measurable statements`);
+        }
+        continue;
+      }
       const measured = (100 * covered) / count;
       const floor = area[metric];
       if (measured < floor) {

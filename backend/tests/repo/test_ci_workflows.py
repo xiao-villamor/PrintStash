@@ -980,6 +980,23 @@ class TestQuickGate:
             "frontend/test-results/",
         }
 
+    def test_requires_execution_of_changed_workflow_maps(self) -> None:
+        steps = _workflow("ci.yml")["jobs"]["backend"]["steps"]
+        guarded = [
+            step
+            for step in steps
+            if step.get("if")
+            == "matrix.suite == 'repository' && needs.select.outputs.workflows == 'true'"
+        ]
+        pnpm, node, install, run = guarded
+        assert pnpm["uses"].startswith("pnpm/action-setup@")
+        assert node["uses"].startswith("actions/setup-node@")
+        assert install["working-directory"] == "frontend"
+        assert install["run"] == "pnpm install --frozen-lockfile"
+        assert run["working-directory"] == "."
+        assert run["run"] == "python3 scripts/check_workflow_tests.py"
+        assert all(not step.get("continue-on-error") for step in guarded)
+
     def test_requires_passing_browser_smokes(self) -> None:
         steps = _workflow("ci.yml")["jobs"]["browser-smoke"]["steps"]
         [step] = [s for s in steps if s.get("run", "").startswith("pnpm test:e2e:pr ")]
@@ -995,6 +1012,8 @@ class TestQuickGate:
             "backup-browser-recovery",
             "model-lifecycle-browser",
             "document-create-lost-reply",
+            "printer-camera-browser",
+            "printer-revision-delivery",
         }
 
     def test_selects_pr_browser_smokes(self) -> None:

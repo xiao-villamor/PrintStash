@@ -126,7 +126,7 @@ test.describe("printer cameras", () => {
     await release?.();
   });
 
-  test("opens the verified camera for each printer @pr-smoke", async ({
+  test("@critical opens the verified camera for each printer @pr-smoke", async ({
     source,
     page,
     browser,

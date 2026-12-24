@@ -1834,21 +1834,28 @@ describe("ModelDetail", () => {
     it("keeps an unconfirmed draft blocked when review fails", async () => {
       const user = userEvent.setup();
       const app = renderDetail({
+        model: aModel({ files: [] }),
         routes: {
           "PATCH /api/v1/models/1": json({ detail: "unavailable" }, 503),
           "GET /api/v1/models/1": json({ detail: "unavailable" }, 503),
         },
       });
       await openEdit(user);
+      await user.type(screen.getByRole("textbox", { name: "Name" }), " draft");
       await user.click(screen.getByRole("button", { name: "Save changes" }));
 
-      await user.click(await screen.findByRole("button", { name: "Review latest version" }));
+      const review = await screen.findByRole("button", { name: "Review latest version" });
+      const reads = () =>
+        app.requestsWithMethod("GET").filter(({ url }) => url === "/api/v1/models/1");
+      await waitFor(() => expect(reads()).toHaveLength(1));
+      await user.click(review);
       await waitFor(() =>
         expect(screen.getByRole("button", { name: "Review latest version" })).not.toBeDisabled(),
       );
 
       expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled();
-      expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("Benchy");
+      expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("Benchy draft");
+      expect(reads()).toHaveLength(2);
       expect(app.requestsWithMethod("PATCH")).toHaveLength(1);
     });
 

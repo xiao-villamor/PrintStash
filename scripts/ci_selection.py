@@ -22,6 +22,21 @@ import sys
 from collections.abc import Iterable
 from fnmatch import fnmatchcase
 
+WORKFLOW_INPUTS = {
+    "APP-MAP.md",
+    "scripts/first_test.py",
+    "scripts/check_workflow_tests.py",
+    "frontend/scripts/vitest-compact.mjs",
+    "backend/scripts/test.sh",
+    "backend/pyproject.toml",
+    "backend/uv.lock",
+    "frontend/vite.config.ts",
+    "frontend/package.json",
+    "frontend/pnpm-lock.yaml",
+    "scripts/ci_selection.py",
+    ".github/workflows/ci.yml",
+}
+
 BACKEND_SUITES = {
     "unit": "tests/unit",
     "contract": "tests/contract",
@@ -260,7 +275,24 @@ def select(paths: Iterable[str]) -> frozenset[str]:
     return frozenset().union(*(targets(path) for path in changed)) | REPOSITORY
 
 
-def outputs(selected: frozenset[str]) -> dict[str, str]:
+def workflow_tests_changed(paths: list[str]) -> bool:
+    if not paths or not WORKFLOW_INPUTS.isdisjoint(paths):
+        return True
+    if any(
+        path.startswith("backend/tests/")
+        and path.endswith("/conftest.py")
+        or path.startswith("frontend/")
+        and "/vitest." in path
+        for path in paths
+    ):
+        return True
+    from first_test import workflow_pairs
+
+    changed = set(paths)
+    return any(row.owner in changed or row.test in changed for row in workflow_pairs())
+
+
+def outputs(selected: frozenset[str], *, workflows: bool = True) -> dict[str, str]:
     """The step outputs: the jobs to run, and the rows of the backend matrix."""
     jobs = [job for job in JOBS if job in selected or job == "backend"]
     rows = [
@@ -268,7 +300,11 @@ def outputs(selected: frozenset[str]) -> dict[str, str]:
         for suite, paths in BACKEND_SUITES.items()
         if f"backend:{suite}" in selected
     ]
-    return {"jobs": json.dumps(jobs), "backend": json.dumps(rows)}
+    return {
+        "jobs": json.dumps(jobs),
+        "backend": json.dumps(rows),
+        "workflows": json.dumps(workflows),
+    }
 
 
 def changed_paths(base: str) -> list[str]:
@@ -289,22 +325,27 @@ def main() -> int:
     parser.add_argument("--base", help="the commit a pull request starts from")
     parser.add_argument("--explain", nargs="+", metavar="PATH", help="paths to look up")
     args = parser.parse_args()
+    workflows = True
     if args.explain:
         for path in args.explain:
             rule = rule_for(path)
             print(f"{path}: {rule[0] if rule else 'no rule, everything'}")
         selected = select(args.explain)
+        workflows = workflow_tests_changed(args.explain)
     elif args.event == "pull_request":
         if not args.base or not args.into:
             parser.error("--into and --base are required for a pull request")
         changed = changed_paths(args.base)
         selected = select(changed) if args.into == "main" else EVERYTHING
+        if args.into == "main":
+            workflows = workflow_tests_changed(changed)
     elif args.event:
         selected = EVERYTHING
     else:
         parser.error("--event or --explain is required")
 
-    values = outputs(selected)
+    values = outputs(selected, workflows=workflows)
+    print(f"Run mapped assertions: {workflows}")
     print(f"Runs: {', '.join(sorted(selected))}")
     print(f"Leaves out: {', '.join(sorted(EVERYTHING - selected)) or 'nothing'}")
     if destination := os.environ.get("GITHUB_OUTPUT"):

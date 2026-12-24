@@ -471,7 +471,7 @@ def _run(repository: Path, *arguments: str) -> subprocess.CompletedProcess[str]:
     )
 
 
-def _outputs(repository: Path) -> dict[str, list]:
+def _outputs(repository: Path) -> dict[str, list | bool]:
     lines = (repository / "output").read_text().splitlines()
     return {name: json.loads(value) for name, value in (x.split("=", 1) for x in lines)}
 
@@ -485,8 +485,39 @@ class TestCommand:
         assert result.returncode == 0, result.stderr
         assert _outputs(repository) == {
             "jobs": ["backend"],
+            "workflows": False,
             "backend": [{"suite": "repository", "paths": "tests/repo"}],
         }
+
+    @pytest.mark.parametrize(
+        "path",
+        [
+            "APP-MAP.md",
+            "scripts/first_test.py",
+            "scripts/check_workflow_tests.py",
+            "frontend/scripts/vitest-compact.mjs",
+            "backend/tests/integration/modules/search/test_passages.py",
+            "frontend/src/lib/__tests__/artifact-upload.test.ts",
+            "frontend/packages/domain/src/__tests__/last-collection.test.ts",
+            "backend/tests/integration/conftest.py",
+            "backend/scripts/test.sh",
+            "frontend/vitest.setup.ts",
+            "frontend/packages/domain/vitest.config.ts",
+        ],
+    )
+    def test_runs_mapped_assertions_when_their_inputs_change(
+        self, repository: Path, path: str
+    ):
+        (repository / path).parent.mkdir(parents=True, exist_ok=True)
+        _git(repository, "mv", "docs/guide.md", path)
+        _git(repository, "commit", "-qm", "change a workflow input")
+
+        result = _run(
+            repository, "--event", "pull_request", "--into", "main", "--base", "HEAD^1"
+        )
+
+        assert result.returncode == 0, result.stderr
+        assert _outputs(repository)["workflows"] is True
 
     @pytest.mark.parametrize("event", ["push", "merge_group", "workflow_dispatch"])
     def test_any_other_event_runs_everything(self, repository: Path, event: str):
@@ -494,6 +525,7 @@ class TestCommand:
 
         assert result.returncode == 0, result.stderr
         written = _outputs(repository)
+        assert written["workflows"] is True
         assert written["jobs"] == list(selection.JOBS)
         assert {row["suite"]: row["paths"] for row in written["backend"]} == (
             selection.BACKEND_SUITES

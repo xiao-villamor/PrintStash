@@ -107,8 +107,13 @@ def workflow_rows():
         .split("### First tests by workflow", 1)[1]
         .split("\n#", 1)[0]
     )
-    rows = [line for line in section.splitlines() if "Start with [" in line]
-    assert len(rows) >= 24
+    rows = [
+        line
+        for line in re.sub(r"(?<=Start)\s+with\s+", " with ", section).splitlines()
+        if "start with [" in " ".join(line.lower().split())
+    ]
+    assert len(rows) == " ".join(section.lower().split()).count("start with [")
+    assert len(rows) >= 50
     return [
         pytest.param(line, id=line.partition("**")[2].partition("**")[0] or line)
         for line in rows
@@ -221,13 +226,52 @@ class TestFirstTest:
         assert result.returncode == 0, result.stderr
         assert result.stdout.splitlines()[-1].endswith(f"::{test} -q")
 
+    @pytest.mark.parametrize(
+        ("query", "expected"),
+        [
+            ("chamber elegoo", "test_preserves_chamber_temperature_in_history"),
+            (
+                "retry document idempotency",
+                "test_returns_the_document_it_already_created",
+            ),
+            ("upload staged bytes", "test_abort_preserves_staging_during_ingestion"),
+            ("storage reservations headroom", "test_allows_exact_remaining_capacity"),
+            (
+                "upload missing parts",
+                "resumes from a fresh plan without repeating received parts",
+            ),
+        ],
+    )
+    def test_discovers_the_assertion_from_its_description(self, query, expected):
+        result = lookup(REPO_ROOT, query)
+
+        assert result.returncode == 0, result.stderr
+        assert expected in result.stdout.splitlines()[-1]
+
+    def test_refuses_ambiguous_description_matches(self, manifest_root):
+        write_manifest(manifest_root, BROWSER)
+        (manifest_root / "APP-MAP.md").write_text(
+            "### First tests by workflow\n"
+            + "".join(
+                f"- **Upload {stage}** — [send](backend/app/store.py) validates a byte range. "
+                "Start with [test_upload](backend/tests/unit/uploads/test_store.py).\n"
+                for stage in ("start", "finish")
+            )
+        )
+
+        result = lookup(manifest_root, "upload byte range")
+
+        assert result.returncode == 2
+        assert "Ambiguous query: Upload start, Upload finish" in result.stderr
+        assert not result.stdout
+
     @pytest.mark.parametrize("line", workflow_rows())
     def test_accepts_the_literal_workflow_headings(self, line):
         pair = runpy.run_path(str(REPO_ROOT / "scripts/first_test.py"))["PAIR"]
-        assert line.count("Start with [") == 1
+        assert " ".join(line.split()).count("Start with [") == 1
         match = pair.fullmatch(line)
         assert match, line
-        heading, symbol, owner, name, test = match.groups()
+        heading, symbol, owner, _, name, test = match.groups()
 
         result = lookup(REPO_ROOT, heading)
 
@@ -332,6 +376,7 @@ class TestFirstTest:
         [
             ("", "No matching"),
             ("unknown action", "No matching"),
+            ("elegoo", "No matching"),
             ("→", "No matching"),
             ("missing/document_creation.py", "No matching"),
             ("library", "Ambiguous"),

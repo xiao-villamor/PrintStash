@@ -263,6 +263,128 @@ class TestImports:
         } == expected
 
     @pytest.mark.parametrize(
+        "cases, expected",
+        [
+            ("case 1: store = local", {"capacity"}),
+            ("case _ if ready: store = local", {"capacity"}),
+            ("case 1: pass\n    case _: store = local", {"capacity"}),
+            ("case 1: store = local\n    case _: store = other", set()),
+            ("case store: pass", set()),
+            ("case (1 | _) as store: pass", set()),
+            ("case store if ready: pass", set()),
+            ("case [store]: pass", {"capacity"}),
+            (
+                "case 1: from app.modules.storage import backend as store\n"
+                "    case _: store = local",
+                {"backend"},
+            ),
+        ],
+        ids=[
+            "no-match",
+            "guard-fails",
+            "earlier-exit",
+            "all-reassigned",
+            "capture",
+            "irrefutable-alternative",
+            "guarded-capture",
+            "partial-capture",
+            "reimport",
+        ],
+    )
+    def test_tracks_match_exits(self, cases, expected):
+        source = (
+            "from app.modules.storage import capacity as store\n"
+            f"match value:\n    {cases}\n"
+            "store._Ledger"
+        )
+
+        dependencies = imports(source, "app.modules.library.commands")
+
+        assert {
+            d.target.rsplit(".", 1)[-1] for d in dependencies if d.symbol == "_Ledger"
+        } == expected
+
+    @pytest.mark.parametrize(
+        "pattern",
+        ["[store]", "[*store]", "{**store}", "1 as store"],
+        ids=["sequence", "star", "mapping", "as"],
+    )
+    def test_scopes_match_captures(self, pattern):
+        source = (
+            "from app.modules.storage import capacity as store\n"
+            "match store._subject:\n"
+            f"    case {pattern} if store._guard: store._local\n"
+            "    case store._pattern if store._ready: store._other"
+        )
+
+        dependencies = imports(source, "app.modules.library.commands")
+
+        assert {d.symbol for d in dependencies if d.symbol.startswith("_")} == {
+            "_subject",
+            "_pattern",
+            "_ready",
+            "_other",
+        }
+
+    @pytest.mark.parametrize(
+        "use",
+        [
+            "match store:\n    case store: store._Ledger",
+            "match store:\n    case alias if alias._Ledger: pass",
+            "[store._Ledger for store in (store,)]",
+            "{alias._Ledger for alias in [other, store]}",
+            "[alias._Ledger for row in rows for alias in {store}]",
+            "for store in (store,): store._Ledger",
+        ],
+        ids=["same-name", "guard", "tuple", "list", "nested", "loop"],
+    )
+    def test_tracks_captured_module_values(self, use):
+        source = f"from app.modules.storage import capacity as store\n{use}"
+
+        dependencies = imports(source, "app.modules.library.commands")
+
+        assert {d.target for d in dependencies if d.symbol == "_Ledger"} == {
+            "app.modules.storage.capacity"
+        }
+
+    @pytest.mark.parametrize(
+        "expression",
+        [
+            "[store._Ledger for store in store._items if store._ready]",
+            "{store._Ledger for _, *store in store._items}",
+            "{store._key: store._Ledger for store in store._items}",
+            "(store._Ledger for store in store._items for item in store._nested)",
+            "[store._Ledger for item in items for store in store._items]",
+            "[item for item in items if store._items]",
+            "alias = store\n[alias._items for store in items]",
+            "class C:\n    store = local\n    xs = [store._items for x in store._local]",
+        ],
+        ids=[
+            "list",
+            "unpacked-set",
+            "dict",
+            "generator",
+            "second-target",
+            "free",
+            "saved-alias",
+            "class",
+        ],
+    )
+    def test_scopes_comprehension_targets(self, expression):
+        source = (
+            "from app.modules.storage import capacity as store\n"
+            f"{expression}\n"
+            "store._after"
+        )
+
+        dependencies = imports(source, "app.modules.library.commands")
+
+        assert {d.symbol for d in dependencies if d.symbol.startswith("_")} == {
+            "_items",
+            "_after",
+        }
+
+    @pytest.mark.parametrize(
         "loop",
         [
             "for storage in locals_: storage._shadow()",
@@ -631,10 +753,11 @@ class TestMutualOwnerDependencies:
         ("provider", "consumer", "module", "reference"),
         [
             ("media", "derivatives", "parser", "sliced_reads"),
+            ("analytics", "library", "metric_reads", "model_views"),
             ("printing", "library", "costing", "multipart_models"),
             ("notifications", "administration", "notifications", "runtime_config"),
         ],
-        ids=["media", "printing", "notifications"],
+        ids=["media", "analytics", "printing", "notifications"],
     )
     def test_rejects_reverse_module_imports(
         self, tmp_path, wrapper, kind, provider, consumer, module, reference

@@ -13,7 +13,7 @@ from app.modules.analytics.catalog_findings import (
 from app.modules.analytics.insight_actions import RateInsight, record_feedback
 from app.modules.analytics.insight_catalog import ComparisonFinding, InsightComparison
 from app.modules.analytics.operational_insights import OperationalEvaluation
-from tests.factories import build_model, build_printer
+from tests.factories import build_model, build_printer, grant_collection_role
 
 _NO_OPERATIONS = OperationalEvaluation(frozenset(), [])
 
@@ -27,11 +27,9 @@ def _degradation(printer_id):
     )
 
 
-def _model_failure(model_id):
+def _model_finding(model_id, kind=InsightKind.MODEL_FAILURE):
     return ComparisonFinding(
-        InsightComparison(
-            InsightKind.MODEL_FAILURE, None, model_id, "", 40, 35, 40, 2, ()
-        ),
+        InsightComparison(kind, None, model_id, "", 40, 35, 40, 2, ()),
         0.001,
     )
 
@@ -118,7 +116,7 @@ class TestActiveCatalogFindings:
         reconcile_catalog(
             db_session,
             utcnow(),
-            [_model_failure(first.id), _model_failure(second.id)],
+            [_model_finding(first.id), _model_finding(second.id)],
             _NO_OPERATIONS,
         )
         db_session.commit()
@@ -132,6 +130,36 @@ class TestActiveCatalogFindings:
         )
 
         assert [row.model_id for row in rows] == [first.id]
+
+    def test_withdraws_findings_when_a_collection_grant_is_revoked(
+        self, db_session, make_user, make_collection, make_model
+    ):
+        viewer = make_user()
+        shared = make_collection("Shared")
+        grant = grant_collection_role(db_session, viewer, shared)
+        visible = make_model("Visible", collection_id=shared.id)
+        hidden = make_model("Hidden", collection_id=make_collection("Private").id)
+        reconcile_catalog(
+            db_session,
+            utcnow(),
+            [
+                _model_finding(model.id, InsightKind.COST_DRIFT)
+                for model in (visible, hidden)
+            ],
+            _NO_OPERATIONS,
+        )
+        db_session.commit()
+
+        def visible_ids():
+            findings = active_catalog_findings(
+                db_session, viewer, 10, printer_id=None, model_id=None
+            )
+            return [row.model_id for row in findings]
+
+        assert visible_ids() == [visible.id]
+        db_session.delete(grant)
+        db_session.commit()
+        assert visible_ids() == []
 
     def test_limits_tied_findings_by_finding_id(self, db_session, make_user):
         first, second = build_printer(db_session), build_printer(db_session)

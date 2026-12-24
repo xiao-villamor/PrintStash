@@ -36,7 +36,7 @@ from app.modules.analytics.operational_insights import (
     OperationalEvaluation,
     OperationalEvidence,
 )
-from app.modules.library.model_views.access import accessible_live_model_ids_stmt
+from app.modules.identity.rbac import accessible_live_model_ids_stmt
 
 _OPERATION_KINDS = tuple(
     kind

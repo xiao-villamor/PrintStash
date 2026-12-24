@@ -11,8 +11,11 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 PAIR = re.compile(
-    r"- \*\*(.+?)\*\* — \[(\w+)\]\(([^)]+)\)[^\[]*"
-    r"Start with \[([^\]]+)\]\(([^)]+)\)\."
+    r"- \*\*(.+?)\*\* — \[(\w+)\]\(([^)]+)\)([^\[]*)"
+    r"\bStart\s+with\s+\[([^\]]+)\]\(([^)]+)\)\."
+)
+TEST_LINK = re.compile(
+    r"\]\((?:backend/tests/[^)]+\.py|frontend/[^)]+\.test\.tsx?)\)\.$"
 )
 
 
@@ -27,32 +30,54 @@ def matches_term(term: str, vocabulary: set[str], owner: str, test: str) -> bool
     return bool(tokens) and tokens <= vocabulary
 
 
-def workflow_pairs() -> Iterator[tuple[str, str, str, str, str]]:
+@dataclass(frozen=True)
+class Workflow:
+    action: str
+    symbol: str
+    owner: str
+    description: str
+    name: str
+    test: str
+
+    def target(self) -> "WorkflowTest":
+        return workflow_test(self.symbol, self.owner, self.name, self.test)
+
+
+def workflow_pairs() -> Iterator[Workflow]:
     markdown = (ROOT / "APP-MAP.md").read_text(encoding="utf-8")
     section = markdown.split("### First tests by workflow\n", 1)
     if len(section) != 2:
         raise ValueError("Missing First tests by workflow in APP-MAP.md")
-    for line in section[1].splitlines():
+    normalized = re.sub(r"\bStart\s+with\s+(?=\[)", "Start with ", section[1])
+    for line in normalized.splitlines():
         if line.startswith("#"):
             break
         if pair := PAIR.fullmatch(line):
-            yield pair.groups()
-        elif "Start with [" in line:
-            raise ValueError("Malformed first test in APP-MAP.md")
+            yield Workflow(*pair.groups())
+        elif re.search(r"\bStart\s+with\s*\[", line) or (
+            line.startswith("- **") and line.count("](") == 2 and TEST_LINK.search(line)
+        ):
+            raise ValueError(
+                f"Malformed first test in APP-MAP.md ({line.partition(' — ')[0]}). "
+                "Use Start with [test](path)."
+            )
 
 
-def mapped_test(query: str) -> tuple[str, str, str, str, str] | None:
+def mapped_test(query: str, *, descriptions: bool = False) -> Workflow | None:
     terms = query.replace("→", " ").split()
     if not terms:
         return None
     matches = []
     for row in workflow_pairs():
-        action, symbol, owner, name, test = row
-        vocabulary = words(f"{action} {symbol} {owner} {name}")
-        if all(matches_term(term, vocabulary, owner, test) for term in terms):
+        vocabulary = words(f"{row.action} {row.symbol} {row.owner} {row.name}")
+        if descriptions:
+            if not any(len(word) >= 3 for word in words(query) & vocabulary):
+                continue
+            vocabulary.update(words(row.description))
+        if all(matches_term(term, vocabulary, row.owner, row.test) for term in terms):
             matches.append(row)
     if len(matches) > 1:
-        raise ValueError("Ambiguous query: " + ", ".join(row[0] for row in matches))
+        raise ValueError("Ambiguous query: " + ", ".join(row.action for row in matches))
     return matches[0] if matches else None
 
 
@@ -522,15 +547,18 @@ def lookup(query: str) -> tuple[str, str]:
         if critical:
             if mapped and single_word and query != critical.capability:
                 raise ValueError(
-                    f"Ambiguous query: {mapped[0]} or {critical.capability}"
+                    f"Ambiguous query: {mapped.action} or {critical.capability}"
                 )
             note = f" ({critical.requirements})" if critical.requirements else ""
             return f"{critical.capability} — {critical.path}{note}", critical.run
+    if not mapped and len(words(query)) > 1:
+        mapped = mapped_test(query, descriptions=True)
     if not mapped:
         raise ValueError(f"No matching first test in APP-MAP.md or {MANIFEST}")
-    action, symbol, owner, name, test = mapped
-    target = workflow_test(symbol, owner, name, test)
-    return f"{action} — {owner} ({symbol})", target.command()
+    return (
+        f"{mapped.action} — {mapped.owner} ({mapped.symbol})",
+        mapped.target().command(),
+    )
 
 
 def main() -> None:

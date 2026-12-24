@@ -6,8 +6,9 @@ import pytest
 from printstash_core.search.passages import SubjectType
 from sqlmodel import select
 
-from app.core.errors import OperationError
-from app.db.models import Document, PassageVector, SearchGenerationLease
+from app.core.errors import ErrorKind, OperationError
+from app.db.models import Document, PassageVector, SearchGenerationLease, User
+from app.db.session import get_session_factory
 from app.modules.inference.query import close_queries
 from app.modules.search import configuration, generations, semantic
 from app.modules.search.retrieval import search
@@ -46,6 +47,87 @@ def hybrid_library(
 
 
 class TestSearch:
+    def test_pages_hybrid_evidence_by_subject(self, db_session, hybrid_library):
+        actor, _, _, document, model = hybrid_library
+
+        first = search(db_session, actor, "Benchy", limit=1)
+        assert first.next_cursor
+        last = search(db_session, actor, "Benchy", limit=1, cursor=first.next_cursor)
+
+        (hit,) = first.items
+        assert hit.model.id == model.id
+        assert [(e.leg, e.field, e.text, e.ranges) for e in hit.evidence] == [
+            ("lexical", "title", "Benchy boat", [(0, 6)]),
+            ("semantic_text", "title", "Benchy boat", [(0, 6)]),
+        ]
+        (other,) = last.items
+        assert (other.subject_type, other.subject_id, other.model) == (
+            SubjectType.DOCUMENT,
+            document.id,
+            None,
+        )
+        assert [e.leg for e in other.evidence] == ["semantic_text"]
+        assert last.next_cursor is None
+
+    def test_rejects_stale_user_before_source_lookup(self, db_session, hybrid_library):
+        actor, *_ = hybrid_library
+        stale = actor.model_copy(update={"auth_version": actor.auth_version + 1})
+
+        with pytest.raises(OperationError, match="search_user_required"):
+            search(db_session, stale, "", source_model_id=999999)
+
+    def test_rejects_revoked_user_after_inference(
+        self, db_session, hybrid_library, healthy_embeddings
+    ):
+        actor, *_ = hybrid_library
+
+        actor_id, version = actor.id, actor.auth_version
+
+        def revoke():
+            with get_session_factory().scoped_session() as writer:
+                current = writer.get(User, actor_id)
+                assert current is not None and current is not actor
+                current.auth_version += 1
+                writer.commit()
+
+        healthy_embeddings.before_reply = revoke
+
+        with pytest.raises(OperationError, match="search_user_required"):
+            search(db_session, actor, "Benchy")
+
+        assert len(healthy_embeddings.requests) == 1
+        assert (
+            db_session.get(User, actor_id, populate_existing=True).auth_version
+            == version + 1
+        )
+        assert db_session.exec(select(SearchGenerationLease)).all() == []
+
+    def test_rejects_source_vector_withdrawn_during_search(
+        self, db_session, hybrid_library, monkeypatch
+    ):
+        from sqlmodel import delete
+
+        actor, _, _, _, model = hybrid_library
+        query = semantic.vector_store.query
+
+        def withdraw(session, **kwargs):
+            result = query(session, **kwargs)
+            session.exec(
+                delete(PassageVector).where(
+                    PassageVector.subject_type == "model",
+                    PassageVector.subject_id == model.id,
+                )
+            )
+            session.commit()
+            return result
+
+        monkeypatch.setattr(semantic.vector_store, "query", withdraw)
+
+        with pytest.raises(OperationError, match="search_model_index_pending") as error:
+            search(db_session, actor, "", source_model_id=model.id)
+
+        assert error.value.kind is ErrorKind.CONFLICT
+
     @pytest.mark.parametrize(
         "revoke,available", [(False, True), (True, False)], ids=["withdrawn", "revoked"]
     )
@@ -244,8 +326,6 @@ class TestSearch:
         self, db_session, hybrid_library, advance_generation
     ):
         from sqlalchemy import event
-
-        from app.db.session import get_session_factory
 
         actor, endpoint, _, _, _ = hybrid_library
         replacement = generations.prepare(

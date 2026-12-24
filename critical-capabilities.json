@@ -193,6 +193,32 @@
       ]
     },
     {
+      "id": "printer-camera-browser",
+      "required": true,
+      "tests": [
+        {
+          "runtime": "playwright",
+          "path": "frontend/tests/e2e-real/printer-cameras.spec.ts",
+          "config": "playwright.real.config.ts",
+          "title": "@critical opens the verified camera for each printer @pr-smoke",
+          "prSmoke": true
+        }
+      ]
+    },
+    {
+      "id": "printer-revision-delivery",
+      "required": true,
+      "tests": [
+        {
+          "runtime": "playwright",
+          "path": "frontend/tests/e2e-real/library-inspector-send.spec.ts",
+          "config": "playwright.real.config.ts",
+          "title": "@critical uploads the chosen revision once after a live inspector refresh",
+          "prSmoke": true
+        }
+      ]
+    },
+    {
       "id": "printer-chamber-history",
       "required": true,
       "tests": [

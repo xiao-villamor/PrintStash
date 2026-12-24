@@ -9,7 +9,7 @@ import xml.etree.ElementTree as ET
 from collections import defaultdict
 from pathlib import Path
 
-from first_test import ROOT, WorkflowTest, workflow_pairs, workflow_test
+from first_test import ROOT, WorkflowTest, workflow_pairs
 
 
 def pytest_passes(targets: list[WorkflowTest], report: Path) -> set[WorkflowTest]:
@@ -71,10 +71,11 @@ def vitest_passes(targets: list[WorkflowTest], report: Path) -> set[WorkflowTest
 def verify() -> int:
     workflows = {}
     groups = defaultdict(list)
-    for action, symbol, owner, name, test in workflow_pairs():
+    for row in workflow_pairs():
+        action = row.action
         if action in workflows:
             raise ValueError(f"Duplicate workflow: {action}")
-        target = workflow_test(symbol, owner, name, test)
+        target = row.target()
         workflows[action] = target
         groups[target.project].append(target)
     if not workflows:

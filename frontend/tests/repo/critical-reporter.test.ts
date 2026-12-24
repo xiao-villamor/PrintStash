@@ -168,6 +168,18 @@ describe("critical browser results", () => {
     await expect(report(smoke.map(observed), "pr-smoke")).resolves.toBeUndefined();
   });
 
+  it.each(["printer-camera-browser", "printer-revision-delivery"])(
+    "requires the actual PR result for %s",
+    async (id) => {
+      const error = vi.spyOn(console, "error").mockImplementation(() => {});
+      const rest = smoke.filter((item) => !item.label.startsWith(`${id}:`));
+      await expect(report(rest.map(observed), "pr-smoke")).resolves.toEqual({ status: "failed" });
+      expect(error).toHaveBeenCalledWith(
+        expect.stringContaining(`Missing critical pass for ${id}:`),
+      );
+    },
+  );
+
   it.each([
     { label: "renamed", change: { title: "renamed" } },
     { label: "skipped", change: { expectedStatus: "skipped", results: [{ status: "skipped" }] } },

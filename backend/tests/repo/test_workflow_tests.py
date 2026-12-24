@@ -95,6 +95,35 @@ class TestWorkflowEvidence:
         assert "2 workflows passed" in result.stdout
 
     @pytest.mark.parametrize(
+        "marker",
+        [
+            "Start with  ",
+            "Start  with ",
+            "Start\twith\t",
+            "Start\n  with ",
+            "Start with\n  ",
+        ],
+    )
+    def test_preserves_spaced_markers(self, project, marker):
+        source = project / "APP-MAP.md"
+        source.write_text(source.read_text().replace("Start with ", marker, 1))
+
+        result = run_check(project)
+        assert result.returncode == 0, result.stderr
+        assert "2 workflows passed" in result.stdout
+
+    @pytest.mark.parametrize("marker", ["Start with:", "Start wit ", ""])
+    def test_names_a_broken_marker(self, project, marker):
+        source = project / "APP-MAP.md"
+        source.write_text(source.read_text().replace("Start with ", marker, 1))
+
+        result = run_check(project, fail="yes")
+        assert result.returncode == 2, result.stderr
+        assert "Save" in result.stderr
+        assert "Start with" in result.stderr
+        assert not result.stdout
+
+    @pytest.mark.parametrize(
         "change,missing",
         [
             ({"cls": "OtherClass"}, "Save"),

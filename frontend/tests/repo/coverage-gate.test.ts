@@ -148,6 +148,36 @@ describe("coverage floors", () => {
     expect(result.status).toBe(0);
   });
 
+  test("accepts a measured area without branches", () => {
+    const result = runGate(100, {
+      edit(prefix, total, files) {
+        if (prefix) return;
+        files[3].branches = coverage(0, 100).branches;
+        total.branches = coverage(400, 100).branches;
+      },
+    });
+
+    expect(result.status).toBe(0);
+  });
+
+  test.each([
+    ["src/lib/", [0, 1]],
+    ["src/components/", [2]],
+    ["src/pages/", [3]],
+    ["src/", [4]],
+  ] as const)("rejects an empty statement denominator in %s", (area, indexes) => {
+    const result = runGate(100, {
+      edit(prefix, total, files) {
+        if (prefix) return;
+        for (const index of indexes) Object.assign(files[index], coverage(0, 100));
+        Object.assign(total, coverage(500 - 100 * indexes.length, 100));
+      },
+    });
+
+    expect(result.status).toBe(1);
+    expect(result.output).toContain(`app ${area}: no measurable statements`);
+  });
+
   test("includes classified directories in the root floor", () => {
     const result = runGate(100, {
       additional: [{ suite: "", path: "src/features/nested/file.ts", entry: coverage(20, 0) }],

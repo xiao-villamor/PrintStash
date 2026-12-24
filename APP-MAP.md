@@ -263,6 +263,9 @@ Start with the component for a UI decision, the HTTP test for server behavior or
 - **Browser** — [saved filament color in the 3D viewer](frontend/tests/e2e-real/viewer-stl.spec.ts) checks pixels from an uploaded 3MF.
 
 - **Search → hidden multipart models** — [visible_subjects](backend/app/modules/search/access.py) excludes a trashed assembly even for an administrator. Start with [test_trashed_set_is_not_a_visible_search_subject](backend/tests/integration/modules/search/test_access.py).
+- **Search → invalidate a passage** — [invalidate_passage](backend/app/modules/search/invalidation.py) removes every matching vector in bounded batches while preserving other passages. Start with [test_bounds_vector_cleanup_by_batch](backend/tests/integration/modules/search/test_invalidation.py).
+- **Search → rebuild interruption** — [rebuild_partition](backend/app/modules/search/vector_index.py) writes index entries and their cursor in the caller's transaction. Start with [test_rolls_back_an_interrupted_rebuild_page](backend/tests/integration/modules/search/test_vector_index.py).
+- **Search → refresh a title** — [sync_subject](backend/app/modules/search/passages.py) updates the normalized title while retaining the passage identity. Start with [test_refreshes_the_normalized_title_in_place](backend/tests/integration/modules/search/test_passages.py).
 - **Similar models → Find similar** — [query_model](backend/app/modules/similarity/service.py) returns a page, the next cursor and the run to follow. Start with [test_query_cursor_continues_model_page](backend/tests/integration/api/v1/test_similarity.py).
 
   [The queue](frontend/src/components/similarity-queue.tsx) calls [useSimilarityCommands](frontend/src/lib/queries/similarity.ts) → [findModelSimilar](frontend/src/lib/api/similarity.ts) → `POST /api/v1/models/{model_id}/similar/query`. Pass the cursor to `GET /api/v1/models/{model_id}/similar` for the next page.

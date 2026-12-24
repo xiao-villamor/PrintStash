@@ -39,6 +39,8 @@ REQUIRED_CAPABILITY_IDS = {
     "model-mesh-ingestion",
     "model-organization",
     "printer-lost-start-reply",
+    "printer-camera-browser",
+    "printer-revision-delivery",
     "printer-chamber-history",
     "remote-storage-lifecycle",
     "trash-purge",

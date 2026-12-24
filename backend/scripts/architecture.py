@@ -39,6 +39,7 @@ from pathlib import Path
 # until their dependency direction is resolved.
 ONE_WAY_OWNERS: Mapping[str, tuple[str, ...]] = {
     "app.db": ("app.modules",),
+    "app.modules.analytics": ("app.modules.library",),
     "app.modules.identity": ("app.modules",),
     "app.modules.media": ("app.modules.derivatives",),
     "app.modules.notifications": ("app.modules.administration",),
@@ -84,6 +85,13 @@ def imports(
     result: set[Dependency] = set()
 
     type Aliases = dict[str, frozenset[tuple[str, bool]]]
+
+    def irrefutable(pattern: ast.pattern) -> bool:
+        if isinstance(pattern, ast.MatchAs):
+            return pattern.pattern is None or irrefutable(pattern.pattern)
+        return isinstance(pattern, ast.MatchOr) and any(
+            map(irrefutable, pattern.patterns)
+        )
 
     class Visitor(ast.NodeVisitor):
         runtime = True
@@ -205,16 +213,97 @@ def imports(
                 if bindings:
                     self.aliases[key] = self.aliases.get(key, frozenset()) | bindings
 
+        def visit_Match(self, node: ast.Match) -> None:
+            self.visit(node.subject)
+            remaining = self.aliases
+            subject = (
+                remaining.get(node.subject.id)
+                if isinstance(node.subject, ast.Name)
+                else None
+            )
+            exits = []
+            for case in node.cases:
+                self.aliases = remaining.copy()
+                self.visit(case.pattern)
+                for capture in ast.walk(case.pattern):
+                    if (
+                        isinstance(capture, (ast.MatchAs, ast.MatchStar))
+                        and capture.name
+                    ):
+                        self.aliases.pop(capture.name, None)
+                    if isinstance(capture, ast.MatchMapping) and capture.rest:
+                        self.aliases.pop(capture.rest, None)
+                if (
+                    subject
+                    and isinstance(case.pattern, ast.MatchAs)
+                    and case.pattern.name
+                ):
+                    self.aliases[case.pattern.name] = subject
+                if case.guard is not None:
+                    self.visit(case.guard)
+                if irrefutable(case.pattern):
+                    remaining = self.aliases.copy() if case.guard is not None else {}
+                for child in case.body:
+                    self.visit(child)
+                exits.append(self.aliases)
+            self.aliases = remaining
+            for bindings in exits:
+                self.merge_aliases(bindings)
+
+        def literal_modules(self, iterable: ast.expr) -> frozenset[tuple[str, bool]]:
+            if not isinstance(iterable, (ast.List, ast.Tuple, ast.Set)):
+                return frozenset()
+            return frozenset(
+                binding
+                for item in iterable.elts
+                if isinstance(item, ast.Name)
+                for binding in self.aliases.get(item.id, ())
+            )
+
+        def bind_target(
+            self, target: ast.expr, values: frozenset[tuple[str, bool]]
+        ) -> None:
+            self.visit(target)
+            for binding in ast.walk(target):
+                if isinstance(binding, ast.Name) and isinstance(binding.ctx, ast.Store):
+                    self.aliases.pop(binding.id, None)
+            if values and isinstance(target, ast.Name):
+                self.aliases[target.id] = values
+
+        def visit_ListComp(
+            self, node: ast.ListComp | ast.SetComp | ast.DictComp | ast.GeneratorExp
+        ) -> None:
+            first = node.generators[0]
+            self.visit(first.iter)
+            values = self.literal_modules(first.iter)
+            previous = self.aliases
+            parent = self.class_parent
+            self.aliases = (previous if parent is None else parent).copy()
+            self.class_parent = None
+            for generator in node.generators:
+                if generator is not first:
+                    self.visit(generator.iter)
+                    values = self.literal_modules(generator.iter)
+                self.bind_target(generator.target, values)
+                for condition in generator.ifs:
+                    self.visit(condition)
+            if isinstance(node, ast.DictComp):
+                self.visit(node.key)
+                self.visit(node.value)
+            else:
+                self.visit(node.elt)
+            self.class_parent = parent
+            self.aliases = previous
+
+        visit_SetComp = visit_ListComp
+        visit_DictComp = visit_ListComp
+        visit_GeneratorExp = visit_ListComp
+
         def visit_For(self, node: ast.For | ast.AsyncFor | ast.While) -> None:
             self.visit(node.test if isinstance(node, ast.While) else node.iter)
             before = self.aliases.copy()
             if not isinstance(node, ast.While):
-                self.visit(node.target)
-                for binding in ast.walk(node.target):
-                    if isinstance(binding, ast.Name) and isinstance(
-                        binding.ctx, ast.Store
-                    ):
-                        self.aliases.pop(binding.id, None)
+                self.bind_target(node.target, self.literal_modules(node.iter))
             self.breaks.append([])
             for child in node.body:
                 self.visit(child)

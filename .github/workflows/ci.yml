@@ -26,6 +26,7 @@ jobs:
     outputs:
       jobs: ${{ steps.select.outputs.jobs }}
       backend: ${{ steps.select.outputs.backend }}
+      workflows: ${{ steps.select.outputs.workflows }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -118,6 +119,24 @@ jobs:
             sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           fi
           unshare --user --map-root-user --pid --fork /usr/bin/true
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        if: matrix.suite == 'repository' && needs.select.outputs.workflows == 'true'
+        with:
+          version: 10
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: matrix.suite == 'repository' && needs.select.outputs.workflows == 'true'
+        with:
+          node-version: "24"
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
+      - name: Install frontend
+        if: matrix.suite == 'repository' && needs.select.outputs.workflows == 'true'
+        working-directory: frontend
+        run: pnpm install --frozen-lockfile
+      - name: Verify the mapped workflow assertions
+        if: matrix.suite == 'repository' && needs.select.outputs.workflows == 'true'
+        working-directory: .
+        run: python3 scripts/check_workflow_tests.py
       - name: Test backend once without external resources
         run: ./scripts/test.sh pr ${{ matrix.paths }} -q --durations=20 --critical-suite=${{ matrix.suite }}
 

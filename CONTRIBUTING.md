@@ -248,12 +248,16 @@ Review exceptions and parser limitations when using
 From the repository root, `mise run test:first library collection filter`
 prints the owner and the first test command for a
 [mapped workflow](APP-MAP.md#first-tests-by-workflow). Replace the example
-with action words, a symbol or a linked path. An ambiguous or unknown query
+with action words, a symbol or a linked path. When an exact lookup fails,
+combine a subject with words from its workflow description, for example
+`mise run test:first chamber elegoo`. An ambiguous or unknown query
 exits with status 2. Run the printed command from the root and check that
 the intended case ran. The lookup excludes literal skipped suites but cannot
 predict runtime conditions such as an unavailable service.
 
-After changing several mappings or the selector itself, run `mise run test:map`.
+Run `mise run test:map` after changing the map or the lookup. The PR gate
+runs this check for edits to a mapped owner or test, the map itself, its
+lookup or verification scripts and shared test configuration.
 It groups the mapped unit and integration targets by project. Each workflow
 must produce a passing case in its named test or suite. A skip alone fails
 the check. The separate critical capability manifest remains outside this run.
@@ -307,13 +311,16 @@ variant. A skipped case fails the check. For remote storage, the PR checks
 the provider values declared directly in `pytest.mark.parametrize`. Deep CI
 and release checks require passing results from the actual services. The PR
 browser smoke job checks the `prSmoke` entries by configuration, file
-and title. This includes the document creation retry after a lost reply.
+and title. It requires a passing result for recovery, Model lifecycle,
+Document creation after a lost reply, delivery of the chosen Revision
+to an emulated printer and verified camera playback.
 Deep CI combines passing identities from the main browser shards. Extra
 tests are welcome.
 
 Use `./scripts/test.sh critical <path>` from `backend/` to investigate one
 flow. Run `./scripts/test-critical.sh` from the repository root for the full
-check, including Docker-backed services and Chromium. A filtered run of
+check on Linux with Docker and Chromium. The camera fixture requires
+access to its container’s private address. A filtered run of
 that command fails if it omits a required test.
 
 ## Performance experiments

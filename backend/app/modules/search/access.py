@@ -2,7 +2,7 @@
 
 from sqlalchemy import Integer, and_, cast, false, func, literal, select, union_all
 from sqlalchemy.dialects.postgresql import JSONB
-from sqlmodel import Session
+from sqlmodel import Session, col
 
 from app.db.models import (
     SENTINEL_MODEL_HASH,
@@ -16,8 +16,10 @@ from app.db.models import (
     User,
 )
 from app.db.scopes import live
-from app.modules.identity.rbac import accessible_collection_ids_stmt
-from app.modules.library.model_views.access import accessible_live_model_ids_stmt
+from app.modules.identity.rbac import (
+    accessible_collection_ids_stmt,
+    accessible_live_model_ids_stmt,
+)
 
 
 def visible_subjects(session: Session, user: User):
@@ -35,19 +37,19 @@ def visible_subjects(session: Session, user: User):
         ("document", Document),
         ("multipart_model", MultipartModel),
     ):
-        statement = select(literal(kind).label("kind"), table.id)
+        statement = select(literal(kind).label("kind"), col(table.id))
         statement = statement.where(live(table))
         if not user.is_active:
             statement = statement.where(false())
         elif not user.is_superuser:
             owner_collection = table.id if table is Collection else table.collection_id
-            statement = statement.where(owner_collection.in_(collections))
+            statement = statement.where(col(owner_collection).in_(collections))
         statements.append(statement)
     return union_all(*statements).cte()
 
 
 def visible_passage_ids(session: Session, user: User):
-    return select(SearchPassage.id).where(visible_passage_clause(session, user))
+    return select(col(SearchPassage.id)).where(visible_passage_clause(session, user))
 
 
 def visible_passage_clause(session: Session, user: User):
@@ -68,12 +70,12 @@ def indexable_passage_ids(session: Session):
         ("document", Document),
         ("multipart_model", MultipartModel),
     ):
-        statement = select(literal(kind).label("kind"), table.id)
+        statement = select(literal(kind).label("kind"), col(table.id))
         statement = statement.where(live(table))
         if table is Model:
-            statement = statement.where(Model.hash != SENTINEL_MODEL_HASH)
+            statement = statement.where(col(Model.hash) != SENTINEL_MODEL_HASH)
         statements.append(statement)
-    return select(SearchPassage.id).where(
+    return select(col(SearchPassage.id)).where(
         _passage_visibility(session, union_all(*statements).cte())
     )
 
@@ -116,26 +118,27 @@ def _passage_visibility(session: Session, visible):
     # passage. Hide that text until the durable source change is projected;
     # live owner/contributor permission checks above remain mandatory too.
     dirty_owner = (
-        select(SearchProjectionRequest.id)
+        select(col(SearchProjectionRequest.id))
         .where(
-            SearchProjectionRequest.source_kind == SearchPassage.subject_type,
-            SearchProjectionRequest.source_id == SearchPassage.subject_id,
+            col(SearchProjectionRequest.source_kind) == SearchPassage.subject_type,
+            col(SearchProjectionRequest.source_id) == SearchPassage.subject_id,
         )
         .correlate(SearchPassage)
         .exists()
     )
     dirty_dependency = (
-        select(SearchDependency.id)
+        select(col(SearchDependency.id))
         .join(
             SearchProjectionRequest,
             and_(
-                SearchProjectionRequest.source_kind == SearchDependency.source_kind,
-                SearchProjectionRequest.source_id == SearchDependency.source_id,
+                col(SearchProjectionRequest.source_kind)
+                == SearchDependency.source_kind,
+                col(SearchProjectionRequest.source_id) == SearchDependency.source_id,
             ),
         )
         .where(
-            SearchDependency.subject_type == SearchPassage.subject_type,
-            SearchDependency.subject_id == SearchPassage.subject_id,
+            col(SearchDependency.subject_type) == SearchPassage.subject_type,
+            col(SearchDependency.subject_id) == SearchPassage.subject_id,
         )
         .correlate(SearchPassage)
         .exists()

@@ -29,8 +29,10 @@ from app.modules.analytics.metric_catalog import (
 from app.modules.analytics.print_facts import live_terminal_prints
 from app.modules.analytics.statistics_facts import STATISTICS_TABLES
 from app.modules.identity.printer_rbac import accessible_printer_ids
-from app.modules.identity.rbac import accessible_collection_ids_stmt
-from app.modules.library.model_views.access import accessible_live_model_ids_stmt
+from app.modules.identity.rbac import (
+    accessible_collection_ids_stmt,
+    accessible_live_model_ids_stmt,
+)
 
 
 class WeekStart(IntEnum):
