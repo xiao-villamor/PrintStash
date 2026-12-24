@@ -28090,6 +28090,41 @@
         "title": "PricingTemplateRead",
         "type": "object"
       },
+      "PricingTemplateUpdate": {
+        "additionalProperties": false,
+        "description": "New values, and the values the editor started from.",
+        "properties": {
+          "expected": {
+            "$ref": "#/components/schemas/PricingTemplateCreate"
+          },
+          "margin_percent": {
+            "maximum": 99.99,
+            "minimum": 0.0,
+            "title": "Margin Percent",
+            "type": "number"
+          },
+          "name": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "tax_percent": {
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Tax Percent",
+            "type": "number"
+          }
+        },
+        "required": [
+          "margin_percent",
+          "tax_percent",
+          "name",
+          "expected"
+        ],
+        "title": "PricingTemplateUpdate",
+        "type": "object"
+      },
       "PrintArtifactFormat": {
         "description": "Stored print formats a provider can accept without conversion.",
         "enum": [
@@ -72064,6 +72099,62 @@
           }
         ],
         "summary": "Delete Template",
+        "tags": [
+          "pricing-templates"
+        ]
+      },
+      "put": {
+        "description": "Replace a template, unless someone else changed it since it was read.",
+        "operationId": "update_template_api_v1_pricing_templates__template_id__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "template_id",
+            "required": true,
+            "schema": {
+              "title": "Template Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PricingTemplateUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PricingTemplateRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Update Template",
         "tags": [
           "pricing-templates"
         ]
