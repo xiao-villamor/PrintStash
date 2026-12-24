@@ -804,11 +804,11 @@ test.describe("with the tablet tree open", () => {
   });
 
   test("fits settings fields beside the tablet tree", async ({ page }) => {
-    await openWithTabletTree(page, "/settings?section=access");
-    const permissions = page.getByLabel("Permissions", { exact: true });
-    await permissions.scrollIntoViewIfNeeded();
-    await expect(permissions).toBeInViewport({ ratio: 1 });
-    expect(await permissions.evaluate((el) => el.clientWidth)).toBeGreaterThan(160);
+    await openWithTabletTree(page, "/settings?section=sso");
+    const issuer = page.getByLabel("Issuer URL", { exact: true });
+    await issuer.scrollIntoViewIfNeeded();
+    await expect(issuer).toBeInViewport({ ratio: 1 });
+    expect(await issuer.evaluate((el) => el.clientWidth)).toBeGreaterThan(160);
   });
 
   test("stacks the image prompt beside an expanded tablet tree", async ({ page }) => {

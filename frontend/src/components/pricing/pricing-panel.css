@@ -1,0 +1,14 @@
+.settings-table[data-table="pricing"] {
+  --settings-table-columns: minmax(12rem, 1fr) 6.25rem 6.25rem 10.625rem 10.625rem 11.75rem;
+}
+
+.settings-table[data-table="pricing"] > .settings-table-head > :nth-child(n + 2) {
+  text-align: end;
+}
+
+.pricing-figure {
+  font-family: var(--font-mono);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  text-align: end;
+}

@@ -1,8 +1,8 @@
 "use client";
 
+import { formatDateTime } from "@/components/settings/settings-format";
 import { SettingsCard, SettingsEmptyRow, SettingsSwitch } from "@/components/settings-card";
 import { SETTINGS_FIELD } from "@/components/settings-controls";
-import { currentLocale } from "@/lib/locale";
 import { uiText } from "@/lib/locale";
 import { useUiLocale } from "@/lib/i18n";
 
@@ -941,7 +941,7 @@ export function NotificationsPanel({
                         <span className="text-muted-foreground">×{d.attempts}</span>
                       )}
                       <span className="text-muted-foreground">
-                        {d.created_at ? new Date(d.created_at).toLocaleString(currentLocale()) : ""}
+                        {d.created_at ? formatDateTime(d.created_at) : ""}
                       </span>
                       <span
                         className="settings-status"

@@ -42,6 +42,7 @@ export const ELSEWHERE = {
     "completeSetup",
     "enrollStorageRoot",
     "updateVaultConfig",
+    "checkOidcProvider",
     "addSampleCollection",
     "chooseSetupSamples",
   ),
@@ -145,13 +146,11 @@ export const ELSEWHERE = {
     "costs",
     "saveProductionCost",
     "createPricingTemplate",
+    "updatePricingTemplate",
     "deletePricingTemplate",
   ),
-  "provider-connections": of(
+  "browser-pairings": of(
     "pending imports",
-    "authorizeMyMiniFactory",
-    "connectCults",
-    "disconnectProvider",
     "createBrowserPairing",
     "renameBrowserDevice",
     "revokeBrowserDevice",

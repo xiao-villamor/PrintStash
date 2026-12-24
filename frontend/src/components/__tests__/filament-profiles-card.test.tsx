@@ -24,7 +24,6 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { FilamentProfilesCard } from "@/components/filament-profiles-card";
-import { PricingTemplatesPanel } from "@/components/pricing-templates";
 import { anEditingBase, aPrinter, aVaultConfig } from "@/test-support/factories";
 import { clearLogin } from "@/lib/auth-store";
 import { queryClient, queryKeys } from "@/lib/query-client";
@@ -33,19 +32,20 @@ import type { FilamentProfileRead, PrinterProfileRead } from "@/types";
 
 const FROZEN_NOW = "2026-01-01T00:00:00Z";
 
-describe("Pricing templates in Profiles", () => {
-  it("lists pricing templates without management actions for non-admins", async () => {
-    renderApp(<PricingTemplatesPanel admin={false} />, {
+describe("Pricing in Profiles", () => {
+  it("opens beside the filament profiles", async () => {
+    renderApp(<FilamentProfilesCard />, {
+      at: "/profiles?tab=pricing",
       routes: {
         "GET /api/v1/pricing-templates": json([
           { id: "standard", name: "Standard rates", margin_percent: 20, tax_percent: 10 },
         ]),
+        "GET /api/v1/config": json(aVaultConfig()),
       },
     });
 
-    expect(await screen.findByText("Standard rates")).toBeVisible();
-    expect(screen.queryByRole("button", { name: "Save pricing template" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Delete Standard rates" })).toBeNull();
+    expect(await screen.findByRole("row", { name: "Standard rates" })).toBeVisible();
+    expect(screen.getByRole("tab", { name: "Pricing" })).toHaveAttribute("aria-selected", "true");
   });
 });
 

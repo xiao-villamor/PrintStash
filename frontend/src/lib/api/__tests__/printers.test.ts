@@ -34,7 +34,6 @@ import {
   homePrinter,
   listPrinterFiles,
   listPrinterJobs,
-  listPrinterPermissions,
   listPrinters,
   openPrinterWS,
   pausePrinter,
@@ -156,9 +155,8 @@ describe("live reads", () => {
     ["config", () => getMoonrakerConfig(3), "/api/v1/printers/3/config"],
     ["status", () => getPrinterStatus(3), "/api/v1/printers/3/status"],
     ["material state", () => getPrinterMaterialState(3), "/api/v1/printers/3/material-state"],
-    ["permissions", () => listPrinterPermissions(3), "/api/v1/printers/3/permissions"],
   ])("reads %s without touching the cache", async (_name, call, url) => {
-    respondWith(_name === "permissions" ? [] : {});
+    respondWith({});
 
     await call();
 
@@ -408,24 +406,5 @@ describe("printer file transport isolation", () => {
     respondWith([]);
     await write();
     expect(queryClient.getQueryState(["printers", 99])?.isInvalidated).toBe(false);
-  });
-});
-
-describe("permission caller cancellation", () => {
-  it("cancels an active permission read", async () => {
-    let signal: AbortSignal | null | undefined;
-    fetchMock.mockImplementation(
-      (_url, init) =>
-        new Promise<Response>((_resolve, reject) => {
-          signal = init?.signal;
-          signal?.addEventListener("abort", () => reject(signal?.reason), { once: true });
-        }),
-    );
-    const controller = new AbortController();
-    const pending = listPrinterPermissions(3, { signal: controller.signal });
-    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledOnce());
-    controller.abort();
-    await expect(pending).rejects.toMatchObject({ name: "AbortError" });
-    expect(signal?.aborted).toBe(true);
   });
 });

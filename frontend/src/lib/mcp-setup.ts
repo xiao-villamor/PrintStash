@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 
 import { getMcpConnection } from "@/lib/api/config";
 
-export const MCP_GUIDE = "https://github.com/xiao-villamor/PrintStash/blob/main/docs/mcp.md";
+export const MCP_GUIDE = "https://www.printstash.org/en/docs/guides/mcp-clients/";
 export const CHATGPT_MCP_GUIDE = "https://developers.openai.com/api/docs/guides/custom-mcp-server";
 
 export function useMcpConnection(userId: number, enabled = true) {

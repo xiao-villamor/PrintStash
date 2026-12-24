@@ -24,6 +24,7 @@ from tests.paths import FIXTURES_DIR
 
 SMALL_BY_NATURE = {
     "/api/v1/admin/users": "accounts on one install",
+    "/api/v1/admin/users/{user_id}/printers": "the printers on one install",
     "/api/v1/auth/api-keys": "one user's keys",
     "/api/v1/backups": "configured backup destinations",
     "/api/v1/analytics/dashboards": "one user's dashboards",

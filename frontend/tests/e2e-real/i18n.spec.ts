@@ -20,11 +20,15 @@ test.describe("localization", () => {
     await page.evaluate(() => localStorage.setItem("printstash.locale", "ja"));
     await page.reload();
 
-    const heading = page.getByRole("heading", { name: "MakerWorldから取り込む", exact: true });
+    const heading = page.getByRole("heading", {
+      name: "ブラウザー拡張機能",
+      exact: true,
+      level: 1,
+    });
     await expect(heading).toBeVisible();
     const font = await heading.evaluate(async (element) => {
       const family = getComputedStyle(element).fontFamily;
-      const faces = await document.fonts.load('600 14px "Noto Sans JP Variable"', "取り込む");
+      const faces = await document.fonts.load('600 14px "Noto Sans JP Variable"', "拡張機能");
       return { family, loaded: faces.some((face) => face.status === "loaded") };
     });
     expect(font.family).toContain("Noto Sans JP Variable");

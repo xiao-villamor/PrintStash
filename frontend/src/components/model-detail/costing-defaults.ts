@@ -1,6 +1,6 @@
 import { machineCostBreakdown } from "@/lib/printer-expenses";
 import type { FilamentProfileRead, PrinterProfileRead } from "@/types";
-import type { PieceCosts, ProductionInputs } from "@/types/production-costing";
+import type { PieceCosts, PricingRates, ProductionInputs } from "@/types/production-costing";
 
 const normalize = (value: string | null | undefined) => value?.trim().toLowerCase() || null;
 
@@ -75,6 +75,13 @@ export function embeddedRatePerKg(
   return grams > 0 ? (cost * 1000) / grams : null;
 }
 
+/** What a piece sells for, from what it costs to make. Margin is a share of the price. */
+export function priceFor(production: number, rates: PricingRates) {
+  const price_before_tax = production / (1 - rates.margin_percent / 100);
+  const tax = (price_before_tax * rates.tax_percent) / 100;
+  return { price_before_tax, tax, final_price: price_before_tax + tax };
+}
+
 /** Preview the current draft. Saved amounts always come from the API. */
 export function previewPieceCosts(estimate: ProductionInputs): PieceCosts {
   const hoursPerPiece = estimate.print_minutes / 60 / estimate.pieces;
@@ -90,8 +97,7 @@ export function previewPieceCosts(estimate: ProductionInputs): PieceCosts {
   const failureRate = (estimate.printer?.expenses.failure_rate_percent ?? 0) / 100;
   const reprints = (attempt * failureRate) / (1 - failureRate);
   const production = attempt + reprints;
-  const price_before_tax = production / (1 - estimate.pricing.margin_percent / 100);
-  const tax = (price_before_tax * estimate.pricing.tax_percent) / 100;
+  const price = priceFor(production, estimate.pricing);
   return {
     material,
     amortization,
@@ -100,9 +106,7 @@ export function previewPieceCosts(estimate: ProductionInputs): PieceCosts {
     extra,
     reprints,
     production,
-    price_before_tax,
-    profit: price_before_tax - production,
-    tax,
-    final_price: price_before_tax + tax,
+    profit: price.price_before_tax - production,
+    ...price,
   };
 }

@@ -58,7 +58,7 @@ import {
 } from "@/lib/printer-expenses";
 import { PrinterExpenseFields } from "@/components/printer-expense-fields";
 import { PrinterProfileFields } from "@/components/printer-profile-fields";
-import { PricingTemplatesPanel } from "@/components/pricing-templates";
+import { PricingPanel } from "@/components/pricing/pricing-panel";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ConfirmModal } from "@/components/ui/confirm-modal";
@@ -1197,7 +1197,7 @@ export function FilamentProfilesCard() {
                     </>
                   ),
                 },
-                { key: "pricing", label: uiText("Pricing templates") },
+                { key: "pricing", label: uiText("Pricing") },
               ]}
               active={activeTab}
               onChange={setActiveTab}
@@ -1248,7 +1248,7 @@ export function FilamentProfilesCard() {
 
         <div className="space-y-3">
           {activeTab === "pricing" ? (
-            auth.isAuthenticated && <PricingTemplatesPanel admin={user?.is_superuser === true} />
+            auth.isAuthenticated && <PricingPanel admin={user?.is_superuser === true} />
           ) : activeDenied ? null : activeTab === "filaments" ? (
             <section aria-labelledby="filament-presets-heading">
               <h2 id="filament-presets-heading" className="sr-only">

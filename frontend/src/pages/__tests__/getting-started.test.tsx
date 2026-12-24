@@ -513,3 +513,33 @@ describe("Getting started", () => {
     expect(screen.getByRole("button", { name: "Review latest version" })).toBeEnabled();
   });
 });
+
+describe("sample models", () => {
+  it.each([
+    { job: "sample-job", says: "Sample collection queued" },
+    { job: null, says: "Sample collection already exists" },
+  ])("says $says", async ({ job, says }) => {
+    const app = renderGuide({ "POST /api/v1/config/sample-collection": json({ job_id: job }) });
+
+    await userEvent.click(await screen.findByRole("button", { name: "Add sample models" }));
+
+    expect(await screen.findByText(says)).toBeVisible();
+    expect(
+      app.requestsWithMethod("POST").filter(({ url }) => url.endsWith("/sample-collection")),
+    ).toHaveLength(1);
+  });
+
+  it("can be asked for again after a failure", async () => {
+    renderGuide({
+      "POST /api/v1/config/sample-collection": json({ detail: "Command unavailable" }, 503),
+    });
+    const add = await screen.findByRole("button", { name: "Add sample models" });
+
+    await userEvent.click(add);
+
+    expect(
+      await screen.findByText("The server had a problem. Try again in a moment."),
+    ).toBeVisible();
+    expect(add).toBeEnabled();
+  });
+});

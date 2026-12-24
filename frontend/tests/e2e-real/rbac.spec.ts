@@ -48,7 +48,7 @@ test.describe("role-based access", () => {
       const submenu = member.getByRole("menu", { name: "Connect MCP" });
       await expect(submenu.getByRole("menuitem", { name: "ChatGPT" })).toBeVisible();
       const guide = submenu.getByRole("menuitem", { name: "Other AI assistants" });
-      const guideUrl = "https://github.com/xiao-villamor/PrintStash/blob/main/docs/mcp.md";
+      const guideUrl = "https://www.printstash.org/en/docs/guides/mcp-clients/";
       await context.route(guideUrl, (route) => route.fulfill({ body: "PrintStash MCP guide" }));
       await expect(submenu).toHaveCSS("opacity", "1");
       await member.screenshot({ path: testInfo.outputPath("member-mcp-workspace.png") });

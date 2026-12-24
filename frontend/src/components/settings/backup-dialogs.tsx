@@ -1,9 +1,5 @@
-import {
-  backupFileCount,
-  backupSourceDescription,
-  restoreSourceDescription,
-} from "@/components/settings/backup-format";
-import { formatBytes } from "@/components/settings/settings-format";
+import { backupFileCount, backupPlace } from "@/components/settings/backup-format";
+import { formatBytes, formatDateTime } from "@/components/settings/settings-format";
 import type { BackupArchives } from "@/components/settings/use-backup-archives";
 import { Button } from "@/components/ui/button";
 import { ConfirmModal } from "@/components/ui/confirm-modal";
@@ -126,8 +122,13 @@ export function BackupDialogs({ archives }: { archives: BackupArchives }) {
         title={uiText("Restore backup?")}
         description={
           restore.target
-            ? restoreSourceDescription(restore.target, t)
-            : t("settings.backupRestoreWarning")
+            ? t("settings.backupRestoreConfirmDescription", {
+                date: formatDateTime(restore.target.created_at),
+                place: backupPlace(restore.target),
+                files: backupFileCount(restore.target.file_count),
+                size: formatBytes(restore.target.size_bytes),
+              })
+            : ""
         }
         confirmLabel={uiText("Restore")}
       />
@@ -142,7 +143,8 @@ export function BackupDialogs({ archives }: { archives: BackupArchives }) {
         description={
           deletion.target
             ? t("settings.backupDeleteConfirmDescription", {
-                source: backupSourceDescription(deletion.target, t),
+                date: formatDateTime(deletion.target.created_at),
+                place: backupPlace(deletion.target),
               })
             : ""
         }

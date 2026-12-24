@@ -48,7 +48,7 @@ test.describe("backup", () => {
 
     await workflow.step(page, "Restore the backup", async () => {
       await openBackups(page);
-      await restoreFromSettings(page, backup.backup_id);
+      await restoreFromSettings(page, backup);
       await expect(page.getByLabel("Username")).toBeVisible();
     });
     await workflow.step(page, "Sign in again and see the Model", async () => {

@@ -26,8 +26,6 @@ function preferenceLabel(intent: PreferenceIntent): string {
       return uiText("Model image quality");
     case "thumbnail-supersample":
       return uiText("Supersampling");
-    case "backup-retention":
-      return uiText("settings.backupRetentionTitle");
     case "trash-retention":
       return uiText("Trash retention");
   }

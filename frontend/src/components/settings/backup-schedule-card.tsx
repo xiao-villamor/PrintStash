@@ -1,131 +1,94 @@
-import { Check, Loader2 } from "lucide-react";
+import { useId } from "react";
+import {
+  localTimeZoneName,
+  localToUtcTime,
+  utcToLocalTime,
+} from "@/components/settings/backup-time";
 import type { BackupDestinations } from "@/components/settings/use-backup-destinations";
-import { BackupDestinationRow } from "@/components/settings-backup-destination";
-import { SettingsCard, SettingsEmptyRow, SettingsSwitch } from "@/components/settings-card";
-import { SETTINGS_BUTTON as BTN_SECONDARY } from "@/components/settings-controls";
-import { inputClasses } from "@/components/ui/input";
+import { SettingsCard, SettingsSwitch } from "@/components/settings-card";
+import { Input } from "@/components/ui/input";
 import { useI18n } from "@/lib/i18n";
+import { uiText } from "@/lib/locale";
 import { cn } from "@/lib/utils";
 
-function BackupDestinationList({ destinations }: { destinations: BackupDestinations }) {
-  const { t } = useI18n();
-  const { policy: backupPolicy, connections, disabled } = destinations;
-  const manualLocalBackupEnabled = backupPolicy.values?.manual_local_backup_enabled ?? true;
-  const automaticLocalBackupEnabled = backupPolicy.values?.automatic_local_backup_enabled ?? true;
-  return (
-    <div className="@container/destinations">
-      <div className="hidden grid-cols-[minmax(0,1fr)_5.5rem_5.5rem] gap-2 border-b py-2 text-xs text-muted-foreground @min-[21rem]/destinations:grid">
-        <span>{t("settings.backupDestination")}</span>
-        <span className="text-center">{t("settings.backupManualColumn")}</span>
-        <span className="text-center">{t("settings.backupAutomaticColumn")}</span>
-      </div>
-      <div className="divide-y divide-border">
-        <BackupDestinationRow
-          name={t("settings.backupLocalDestination")}
-          description={t("settings.backupLocalRequired")}
-          disabled={disabled}
-          manual={{
-            checked: manualLocalBackupEnabled,
-            onChange: (value) => backupPolicy.edit("manual_local_backup_enabled", value),
-            ariaLabel: t("settings.backupLocalManual"),
-          }}
-          automatic={{
-            checked: automaticLocalBackupEnabled,
-            onChange: (value) => backupPolicy.edit("automatic_local_backup_enabled", value),
-            ariaLabel: t("settings.backupLocalAutomatic"),
-          }}
-        />
-        {connections.map((connection) => (
-          <BackupDestinationRow
-            key={connection.id}
-            name={connection.name}
-            description={
-              connection.enabled
-                ? connection.kind
-                : `${connection.kind} · ${t("settings.backupDestinationPaused")}`
-            }
-            disabled={disabled}
-            manual={{
-              checked: connection.manual_backup_enabled,
-              onChange: (value) =>
-                destinations.select(connection.id, "manual_backup_enabled", value),
-              ariaLabel: t("settings.backupUseManual", { name: connection.name }),
-            }}
-            automatic={{
-              checked: connection.automatic_backup_enabled,
-              onChange: (value) =>
-                destinations.select(connection.id, "automatic_backup_enabled", value),
-              ariaLabel: t("settings.backupUseAutomatic", {
-                name: connection.name,
-              }),
-            }}
-          />
-        ))}
-        {connections.length === 0 ? (
-          <SettingsEmptyRow>{t("settings.backupNoRemoteDestinations")}</SettingsEmptyRow>
-        ) : null}
-      </div>
-    </div>
-  );
-}
-
+/** When the daily backup runs and how long this machine keeps its copies. */
 export function BackupScheduleCard({ destinations }: { destinations: BackupDestinations }) {
   const { t } = useI18n();
-  const { policy: backupPolicy, disabled } = destinations;
-  const automaticBackupsEnabled = backupPolicy.values?.automatic_backups_enabled ?? false;
-  const automaticBackupTimeUtc = backupPolicy.values?.automatic_backup_time_utc ?? "02:00";
+  const id = useId();
+  const { policy, disabled, timeDisabled } = destinations;
+  const enabled = policy.values?.automatic_backups_enabled ?? false;
+  const utcTime = policy.values?.automatic_backup_time_utc ?? "";
+  const { retention } = policy;
   return (
-    <SettingsCard
-      title={t("settings.backupPolicyTitle")}
-      description={t("settings.backupPolicyDescription")}
-      stackActionOnMobile
-      footer={
-        <button
-          type="button"
-          onClick={() => void destinations.save()}
-          disabled={disabled || backupPolicy.blocked}
-          className={BTN_SECONDARY}
-        >
-          {destinations.saving ? (
-            <Loader2 className="h-3.5 w-3.5 animate-spin" />
-          ) : (
-            <Check className="h-3.5 w-3.5" />
-          )}
-          {t("settings.backupPolicySave")}
-        </button>
-      }
-    >
-      <div className="space-y-3">
+    <SettingsCard title={uiText("Daily backups")}>
+      <div className="settings-preference-row">
+        <span>{uiText("Back up every day")}</span>
+        <SettingsSwitch
+          checked={enabled}
+          onChange={(value) => policy.edit("automatic_backups_enabled", value)}
+          label={uiText("Back up every day")}
+          disabled={disabled}
+        />
+      </div>
+      <div className={cn("settings-list-row", !enabled && "text-muted-foreground")}>
         <div>
-          <div className="settings-preference-row">
-            <span>
-              {t("settings.backupAutomaticEnable")}
-              <span className="settings-row-hint">
-                {t("settings.backupAutomaticEnableDescription")}
-              </span>
-            </span>
-            <SettingsSwitch
-              checked={automaticBackupsEnabled}
-              onChange={(value) => backupPolicy.edit("automatic_backups_enabled", value)}
-              label={t("settings.backupAutomaticEnable")}
-              disabled={disabled}
-            />
-          </div>
-          <label className="settings-preference-row">
-            <span>{t("settings.backupAutomaticTime")}</span>
-            <input
-              type="time"
-              value={automaticBackupTimeUtc}
-              onChange={(event) =>
-                backupPolicy.edit("automatic_backup_time_utc", event.target.value)
-              }
-              disabled={destinations.timeDisabled || !automaticBackupsEnabled}
-              className={cn(inputClasses, "w-full font-mono")}
-            />
+          <label htmlFor={`${id}-time`} className="text-sm font-medium">
+            {uiText("Time")}
           </label>
+          <p id={`${id}-time-hint`} className="text-field text-muted-foreground">
+            {utcTime
+              ? t("backup.localTime", { place: localTimeZoneName(), time: utcTime })
+              : uiText("Enter a time.")}
+          </p>
         </div>
-
-        <BackupDestinationList destinations={destinations} />
+        <div>
+          <Input
+            id={`${id}-time`}
+            type="time"
+            value={utcToLocalTime(utcTime)}
+            aria-describedby={`${id}-time-hint`}
+            aria-invalid={(policy.values !== null && !utcTime) || undefined}
+            onChange={(event) =>
+              policy.edit("automatic_backup_time_utc", localToUtcTime(event.target.value))
+            }
+            disabled={timeDisabled || !enabled}
+            className="w-32.5 font-mono"
+          />
+        </div>
+      </div>
+      <div className="settings-list-row">
+        <div>
+          <label htmlFor={`${id}-retention`} className="text-sm font-medium">
+            {uiText("Keep local backups for")}
+          </label>
+          <p id={`${id}-retention-hint`} className="text-field text-muted-foreground">
+            {uiText("From 0 to 365 days. 0 keeps them forever. Remote copies are not deleted.")}
+          </p>
+          {retention.invalid && (
+            <p id={`${id}-retention-error`} role="alert" className="text-field text-destructive">
+              {t("settings.backupRetentionError")}
+            </p>
+          )}
+        </div>
+        <div>
+          <Input
+            id={`${id}-retention`}
+            type="number"
+            min={0}
+            max={365}
+            value={retention.text}
+            disabled={timeDisabled}
+            aria-invalid={retention.invalid || undefined}
+            aria-describedby={
+              retention.invalid
+                ? `${id}-retention-hint ${id}-retention-error`
+                : `${id}-retention-hint`
+            }
+            onChange={(event) => retention.edit(event.target.value)}
+            className="w-21 font-mono"
+          />
+          <span className="text-sm text-muted-foreground">{uiText("days")}</span>
+        </div>
       </div>
     </SettingsCard>
   );

@@ -693,10 +693,14 @@ def discover_unowned_local_backups() -> list[dict[str, object]]:
         return []
     local = LocalStorageBackend()
     local_namespace = f"backup:{root}"
-    committed = catalogue.committed_local_archives()
+    owned = {
+        Path(key).resolve(strict=False) for key in catalogue.committed_local_archives()
+    }
     candidates: list[dict[str, object]] = []
     for archive in sorted(root.glob("*.tar.gz")):
-        if str(archive) in committed or not has_archive_prefix(archive.name):
+        if archive.resolve(strict=False) in owned or not has_archive_prefix(
+            archive.name
+        ):
             continue
         try:
             meta = _validate_archive_for_adoption(archive)

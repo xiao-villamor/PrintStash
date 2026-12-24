@@ -1024,17 +1024,18 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
     sendJson(res, []);
     return;
   }
-  if (url.pathname === "/api/v1/provider-connections") {
-    sendJson(res, [
-      { provider: "myminifactory", connected: false, updated_at: null },
-      { provider: "cults", connected: false, updated_at: null },
-    ]);
+  if (url.pathname === "/api/v1/admin/user-access") {
+    sendJson(res, { printer_count: 0, users: [] });
     return;
   }
   if (url.pathname === "/api/v1/browser-pairings") {
     if (req.method === "POST") {
       drainRequest(req, () =>
-        sendJson(res, { code: "PAIR-1234", expires_at: "2026-06-04T00:34:22.000000" }, 201),
+        sendJson(
+          res,
+          { code: "PAIR-1234", expires_at: new Date(Date.now() + 600_000).toISOString() },
+          201,
+        ),
       );
       return;
     }
@@ -2518,6 +2519,10 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
       started_at: now,
       finished_at: now,
     });
+    return;
+  }
+  if (url.pathname === "/api/v1/storage-connections" && req.method === "GET") {
+    sendJson(res, []);
     return;
   }
   if (url.pathname === "/api/v1/config/mcp" && req.method === "GET") {

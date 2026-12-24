@@ -1,21 +1,22 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   Activity,
   Bell,
   CircleDollarSign,
   Cloud,
   Database,
-  Download,
   FolderSync,
   Gpu,
   HardDrive,
   HeartPulse,
   Images,
   Info,
+  KeyRound,
   Palette,
   PlugZap,
+  Puzzle,
   Search,
   Server,
   ShieldCheck,
@@ -35,19 +36,20 @@ import {
 import "./settings-panel.css";
 import { SettingsToc } from "@/components/settings-toc";
 import { AboutSettings } from "@/components/settings/about-settings";
-import { AccessSettings } from "@/components/settings/access-settings";
+import { ApiSettings } from "@/components/settings/api-settings";
 import { AppearanceSettings } from "@/components/settings/appearance-settings";
 import { BackupSettings } from "@/components/settings/backup-settings";
 import { GpuSettings } from "@/components/settings/gpu-settings";
-import { ImportsSettings } from "@/components/settings/imports-settings";
+import { ExtensionSettings } from "@/components/settings/extension-settings";
 import { OverviewSettings } from "@/components/settings/overview-settings";
 import { PreviewsSettings } from "@/components/settings/previews-settings";
-import { PricingSettings } from "@/components/settings/pricing-settings";
 import { RemoteStorageSettings } from "@/components/settings/remote-storage-settings";
 import { StorageSettings } from "@/components/settings/storage-settings";
 import { SystemReadErrors } from "@/components/settings/system-read-errors";
 import { TrashSettings } from "@/components/settings/trash-settings";
+import { UsersSettings } from "@/components/settings/users-settings";
 import { useApiKeyIssuing } from "@/components/settings/use-api-key-issuing";
+import { useBackupArchives } from "@/components/settings/use-backup-archives";
 import { useBackupCatalog } from "@/components/settings/use-backup-catalog";
 import { useSystemStatus } from "@/components/settings/use-system-status";
 import { useVaultPreferences } from "@/components/settings/use-vault-preferences";
@@ -68,58 +70,85 @@ import { useI18n, useUiLocale, type MessageKey } from "@/lib/i18n";
 import { uiText } from "@/lib/locale";
 import { useRouter, useSearchParams } from "@/lib/navigation";
 import {
+  ADMIN_SECTIONS,
   SETTINGS_SECTION_LABELS,
   settingsSection,
   type SettingsSection,
 } from "@/lib/settings-sections";
 import { useContentReveal } from "@/lib/use-content-reveal";
 
-const SETTINGS_SECTIONS: {
-  id: SettingsSection;
-  labelKey: MessageKey;
-  icon: typeof Server;
-}[] = [
-  { id: "overview", labelKey: SETTINGS_SECTION_LABELS["overview"], icon: Server },
-  { id: "access", labelKey: SETTINGS_SECTION_LABELS["access"], icon: Users },
-  { id: "storage", labelKey: SETTINGS_SECTION_LABELS["storage"], icon: HardDrive },
-  { id: "backup", labelKey: SETTINGS_SECTION_LABELS["backup"], icon: Database },
-  { id: "remote-storage", labelKey: SETTINGS_SECTION_LABELS["remote-storage"], icon: Cloud },
-  { id: "imports", labelKey: SETTINGS_SECTION_LABELS["imports"], icon: Download },
-  { id: "ai-search", labelKey: SETTINGS_SECTION_LABELS["ai-search"], icon: Search },
-  { id: "pricing", labelKey: SETTINGS_SECTION_LABELS.pricing, icon: CircleDollarSign },
-  { id: "maintenance", labelKey: SETTINGS_SECTION_LABELS["maintenance"], icon: HeartPulse },
-  { id: "work", labelKey: SETTINGS_SECTION_LABELS["work"], icon: Activity },
-  { id: "libraries", labelKey: SETTINGS_SECTION_LABELS["libraries"], icon: FolderSync },
-  { id: "notifications", labelKey: SETTINGS_SECTION_LABELS["notifications"], icon: Bell },
-  { id: "sso", labelKey: SETTINGS_SECTION_LABELS["sso"], icon: ShieldCheck },
-  { id: "energy", labelKey: SETTINGS_SECTION_LABELS.energy, icon: PlugZap },
-  { id: "spoolman", labelKey: SETTINGS_SECTION_LABELS["spoolman"], icon: FilamentSpool },
-  { id: "design", labelKey: SETTINGS_SECTION_LABELS["design"], icon: Palette },
-  { id: "previews", labelKey: SETTINGS_SECTION_LABELS["previews"], icon: Images },
-  { id: "gpu", labelKey: SETTINGS_SECTION_LABELS["gpu"], icon: Gpu },
-  { id: "about", labelKey: SETTINGS_SECTION_LABELS["about"], icon: Info },
-];
+type ListedSection = Exclude<SettingsSection, "trash">;
 
-const SETTINGS_GROUPS: { labelKey: MessageKey; ids: SettingsSection[] }[] = [
-  {
-    labelKey: "Vault",
-    ids: ["overview", "access", "storage", "backup", "remote-storage", "maintenance"],
-  },
-  { labelKey: "Library", ids: ["imports", "libraries", "previews", "ai-search", "pricing"] },
-  { labelKey: "Integrations", ids: ["energy", "spoolman", "notifications", "sso"] },
+const SECTION_ICONS = {
+  overview: Server,
+  storage: HardDrive,
+  backup: Database,
+  "remote-storage": Cloud,
+  maintenance: HeartPulse,
+  access: Users,
+  api: KeyRound,
+  sso: ShieldCheck,
+  imports: Puzzle,
+  libraries: FolderSync,
+  previews: Images,
+  "ai-search": Search,
+  energy: PlugZap,
+  spoolman: FilamentSpool,
+  notifications: Bell,
+  design: Palette,
+  gpu: Gpu,
+  work: Activity,
+  about: Info,
+} satisfies Record<ListedSection, typeof Server>;
+
+const SECTION_KEYWORDS = {
+  overview: "settings.keywords.overview",
+  storage: "settings.keywords.storage",
+  backup: "settings.keywords.backup",
+  "remote-storage": "settings.keywords.remoteStorage",
+  maintenance: "settings.keywords.maintenance",
+  access: "settings.keywords.access",
+  api: "settings.keywords.api",
+  sso: "settings.keywords.sso",
+  imports: "settings.keywords.imports",
+  libraries: "settings.keywords.libraries",
+  previews: "settings.keywords.previews",
+  "ai-search": "settings.keywords.aiSearch",
+  energy: "settings.keywords.energy",
+  spoolman: "settings.keywords.spoolman",
+  notifications: "settings.keywords.notifications",
+  design: "settings.keywords.design",
+  gpu: "settings.keywords.gpu",
+  work: "settings.keywords.work",
+  about: "settings.keywords.about",
+} satisfies Record<ListedSection, MessageKey>;
+
+const SETTINGS_GROUPS: { labelKey: MessageKey; ids: ListedSection[] }[] = [
+  { labelKey: "Vault", ids: ["overview", "storage", "backup", "remote-storage", "maintenance"] },
+  { labelKey: "Access", ids: ["access", "api", "sso"] },
+  { labelKey: "Library", ids: ["imports", "libraries", "previews", "ai-search"] },
+  { labelKey: "Integrations", ids: ["energy", "spoolman", "notifications"] },
   { labelKey: "This browser", ids: ["design", "gpu"] },
   { labelKey: "System", ids: ["work", "about"] },
+];
+
+const CONFIGURED: readonly SettingsSection[] = [
+  "overview",
+  "design",
+  "previews",
+  "backup",
+  "trash",
 ];
 
 const SETTINGS_SUBTITLES = {
   overview: "settings.subtitle.overview",
   access: "settings.subtitle.access",
+  api: "settings.subtitle.api",
   storage: "settings.subtitle.storage",
   backup: "settings.subtitle.backup",
   "remote-storage": "settings.subtitle.remoteStorage",
   imports: "settings.subtitle.imports",
   "ai-search": "settings.subtitle.aiSearch",
-  pricing: "settings.subtitle.pricing",
   maintenance: "settings.subtitle.maintenance",
   work: "settings.subtitle.work",
   libraries: "settings.subtitle.libraries",
@@ -134,14 +163,28 @@ const SETTINGS_SUBTITLES = {
   about: "settings.subtitle.about",
 } satisfies Record<SettingsSection, MessageKey>;
 
-/**
- * Finds the open section and what more than one section shares.
- *
- * A section that keeps something for its next visit (an unsaved draft, an open
- * confirmation, work in progress) stays mounted and shows itself while `active`;
- * the others are mounted only while they are open.
- */
+const PRICING_PAGE = "/profiles?tab=pricing";
+
+function keywordList(message: string): string[] {
+  return message.split(",").map((word) => word.trim());
+}
+
+function personId(value: string | null): number | null {
+  const id = Number(value);
+  return Number.isSafeInteger(id) && id > 0 ? id : null;
+}
+
+/** Pricing lived in Settings once; its address still leads to it. */
 export function SettingsPanel() {
+  const router = useRouter();
+  const moved = useSearchParams().get("section") === "pricing";
+  useEffect(() => {
+    if (moved) router.replace(PRICING_PAGE);
+  }, [moved, router]);
+  return moved ? null : <SettingsSections />;
+}
+
+function SettingsSections() {
   useUiLocale();
   const { user } = useAuth();
   const { t } = useI18n();
@@ -151,32 +194,47 @@ export function SettingsPanel() {
   // `?section=` is the single source of truth for the open section, so it is read
   // during render; mirroring it into state needed an effect to re-sync on every
   // deep link, back button, and replace.
-  const activeSection = settingsSection(searchParams.get("section"));
+  const superuser = user?.is_superuser ?? false;
+  const activeSection = settingsSection(searchParams.get("section"), superuser);
+  const person = activeSection === "access" ? personId(searchParams.get("user")) : null;
   const sectionMotion = useContentReveal<HTMLElement>(activeSection, { scroll: "self" });
   const frame = useSettingsFrame(
     activeSection,
     searchParams.get("ai-view"),
     searchParams.get("server"),
+    searchParams.get("user"),
   );
   const trashPage = activeSection === "trash";
   const system = useSystemStatus(!trashPage);
-  const apiKeys = useApiKeyIssuing(activeSection === "access" || activeSection === "imports");
-  const preferences = useVaultPreferences(activeSection);
-  const catalog = useBackupCatalog(activeSection === "backup" || activeSection === "overview");
-  const viewer = useViewerPreferences();
-  const visibleSettingsSections = SETTINGS_SECTIONS.filter(
-    (section) =>
-      !["sso", "maintenance", "work", "ai-search", "pricing", "energy"].includes(section.id) ||
-      user?.is_superuser,
+  const apiKeys = useApiKeyIssuing(activeSection === "api" || activeSection === "imports");
+  const preferences = useVaultPreferences(CONFIGURED.includes(activeSection));
+  const archives = useBackupArchives(
+    activeSection === "backup",
+    useBackupCatalog(activeSection === "backup" || activeSection === "overview"),
   );
-
-  const settingsNavGroups: SettingsNavGroup[] = SETTINGS_GROUPS.flatMap((group) => {
-    const sections = group.ids.flatMap((id) => {
-      const section = visibleSettingsSections.find((item) => item.id === id);
-      return section ? [{ id: section.id, label: t(section.labelKey), icon: section.icon }] : [];
-    });
-    return sections.length ? [{ id: group.labelKey, label: uiText(group.labelKey), sections }] : [];
-  });
+  const viewer = useViewerPreferences();
+  const settingsNavGroups: SettingsNavGroup[] = SETTINGS_GROUPS.map((group) => ({
+    id: group.labelKey,
+    label: uiText(group.labelKey),
+    sections: group.ids
+      .filter((id) => superuser || !ADMIN_SECTIONS.includes(id))
+      .map((id) => ({
+        id,
+        label: t(SETTINGS_SECTION_LABELS[id]),
+        icon: SECTION_ICONS[id],
+        keywords: keywordList(t(SECTION_KEYWORDS[id])),
+      })),
+  }));
+  const shortcuts = [
+    {
+      id: "pricing",
+      label: uiText("Pricing"),
+      place: t("nav.profiles"),
+      icon: CircleDollarSign,
+      keywords: keywordList(t("settings.keywords.pricing")),
+      onOpen: () => router.push(PRICING_PAGE),
+    },
+  ];
 
   function changeSection(section: SettingsSection) {
     const params = new URLSearchParams(searchParams.toString());
@@ -185,8 +243,13 @@ export function SettingsPanel() {
     params.delete("view");
     params.delete("ai-view");
     params.delete("server");
+    params.delete("user");
     const query = params.toString();
     router.replace(query ? `/settings?${query}` : "/settings");
+  }
+
+  function openPerson(id: number | null) {
+    router.push(id === null ? "/settings?section=access" : `/settings?section=access&user=${id}`);
   }
 
   return (
@@ -222,28 +285,31 @@ export function SettingsPanel() {
           <div className="settings-section-picker flex items-center gap-2 border-b border-border pb-3 @min-[56rem]/page:hidden">
             <SettingsSectionsDrawer
               groups={settingsNavGroups}
+              shortcuts={shortcuts}
               active={activeSection}
-              onChange={(id) => changeSection(settingsSection(id))}
+              onChange={(id) => changeSection(settingsSection(id, superuser))}
             />
             <TabBar
               label={uiText("Settings sections")}
-              tabs={visibleSettingsSections.map((section) => {
-                const Icon = section.icon;
-                return {
-                  key: section.id,
-                  label: (
-                    <>
-                      <Icon
-                        className="hidden size-4 shrink-0 @min-[32rem]/page:block"
-                        aria-hidden
-                      />
-                      <span className="min-w-min text-balance">{t(section.labelKey)}</span>
-                    </>
-                  ),
-                };
-              })}
+              tabs={settingsNavGroups
+                .flatMap((group) => group.sections)
+                .map((section) => {
+                  const Icon = section.icon;
+                  return {
+                    key: section.id,
+                    label: (
+                      <>
+                        <Icon
+                          className="hidden size-4 shrink-0 @min-[32rem]/page:block"
+                          aria-hidden
+                        />
+                        <span className="min-w-min text-balance">{section.label}</span>
+                      </>
+                    ),
+                  };
+                })}
               active={activeSection}
-              onChange={changeSection}
+              onChange={(id) => changeSection(settingsSection(id, superuser))}
               className="min-w-0 flex-1 snap-x snap-mandatory overflow-x-auto [mask-image:none] [scrollbar-width:none]"
               tabClassName="inline-flex min-h-10 min-w-min shrink-0 basis-1/2 snap-start items-center justify-center gap-1.5 rounded-md px-1 py-1 text-field font-medium text-muted-foreground hover:bg-popover-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset @min-[30rem]/page:basis-1/3 @min-[42rem]/page:basis-1/4"
               activeTabClassName="bg-accent text-accent-foreground"
@@ -262,8 +328,9 @@ export function SettingsPanel() {
           {!trashPage && (
             <SettingsNav
               groups={settingsNavGroups}
+              shortcuts={shortcuts}
               active={activeSection}
-              onChange={(id) => changeSection(settingsSection(id))}
+              onChange={(id) => changeSection(settingsSection(id, superuser))}
               account={
                 user
                   ? {
@@ -283,23 +350,36 @@ export function SettingsPanel() {
               active={activeSection === "overview"}
               system={system}
               preferences={preferences}
-              catalog={catalog}
+              archives={archives}
               onOpenSection={changeSection}
             />
-            <AccessSettings active={activeSection === "access"} apiKeys={apiKeys} />
+            {superuser && (
+              <UsersSettings
+                active={activeSection === "access"}
+                userId={person}
+                onOpenUser={openPerson}
+              />
+            )}
+            {user && (
+              <ApiSettings
+                key={user.id}
+                active={activeSection === "api"}
+                userId={user.id}
+                admin={superuser}
+                apiKeys={apiKeys}
+              />
+            )}
             <StorageSettings active={activeSection === "storage"} system={system} />
             <BackupSettings
               active={activeSection === "backup"}
               preferences={preferences}
-              catalog={catalog}
+              archives={archives}
+              onAddStorage={() => changeSection("remote-storage")}
             />
             {activeSection === "remote-storage" && <RemoteStorageSettings />}
-            {activeSection === "imports" && <ImportsSettings apiKeys={apiKeys} />}
-            {activeSection === "ai-search" && user?.is_superuser && <AiSearchSettings />}
-            {activeSection === "pricing" && user?.is_superuser && (
-              <PricingSettings preferences={preferences} />
-            )}
-            {activeSection === "maintenance" && user?.is_superuser && (
+            {activeSection === "imports" && <ExtensionSettings apiKeys={apiKeys} />}
+            {activeSection === "ai-search" && superuser && <AiSearchSettings />}
+            {activeSection === "maintenance" && superuser && (
               <div className="settings-grouped">
                 <MaintenancePanel />
                 <TelemetrySamplingSettingsCard />
@@ -307,28 +387,28 @@ export function SettingsPanel() {
               </div>
             )}
 
-            {activeSection === "work" && user?.is_superuser && <BackgroundWorkPanel />}
+            {activeSection === "work" && superuser && <BackgroundWorkPanel />}
 
             {activeSection === "libraries" && (
               <div className="space-y-6">
-                <ExternalLibrariesPanel canEdit={!!user?.is_superuser} />
+                <ExternalLibrariesPanel canEdit={superuser} />
               </div>
             )}
 
             {activeSection === "notifications" && (
               <div className="space-y-6">
-                <NotificationsPanel canEdit={!!user?.is_superuser} />
+                <NotificationsPanel canEdit={superuser} />
               </div>
             )}
 
-            {activeSection === "sso" && user?.is_superuser && <OidcSettingsCard />}
+            {activeSection === "sso" && superuser && <OidcSettingsCard />}
 
-            {activeSection === "energy" && user?.is_superuser && <EnergyConnectionsPanel />}
+            {activeSection === "energy" && superuser && <EnergyConnectionsPanel />}
 
             {activeSection === "spoolman" && (
               <div className="space-y-6">
                 <SpoolmanConsumptionReview />
-                <SpoolmanConnectCard canEdit={!!user?.is_superuser} actionHost={headerActionHost} />
+                <SpoolmanConnectCard canEdit={superuser} actionHost={headerActionHost} />
               </div>
             )}
             <AppearanceSettings

@@ -25,7 +25,7 @@ export function GpuServerStatus({ read }: { read: UseQueryResult<ComputeStatus> 
   const { t } = useI18n();
   if (read.isPending) {
     return (
-      <div className="space-y-3 p-4 sm:p-5" role="status" aria-label={t("gpu.server.loading")}>
+      <div className="space-y-3 py-3" role="status" aria-label={t("gpu.server.loading")}>
         <Skeleton className="h-5 w-56" />
         <Skeleton className="h-16 w-full" />
       </div>
@@ -33,7 +33,7 @@ export function GpuServerStatus({ read }: { read: UseQueryResult<ComputeStatus> 
   }
   if (read.isError) {
     return (
-      <p role="alert" className="p-4 text-sm text-destructive sm:p-5">
+      <p role="alert" className="py-3 text-sm text-destructive">
         {t("gpu.server.failed")}
       </p>
     );
@@ -43,7 +43,7 @@ export function GpuServerStatus({ read }: { read: UseQueryResult<ComputeStatus> 
   const blocked = status.capabilities.find((capability) => !capability.available);
   const idle = gpuIdle(status);
   return (
-    <div className="space-y-4 p-4 sm:p-5">
+    <div className="space-y-4 py-3">
       <div className="flex flex-wrap items-center gap-2">
         <Badge variant={accessible ? "success" : "warning"}>
           {accessible ? t("gpu.server.accessible") : t("gpu.server.inaccessible")}

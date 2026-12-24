@@ -1,7 +1,7 @@
 /** The full sanitized Vault configuration has one Query projection; credentials stay local. */
 import { useEffect, useRef, useState } from "react";
-import { queryOptions, useQueryClient } from "@tanstack/react-query";
-import { getVaultConfig, updateVaultConfig } from "@/lib/api/config";
+import { queryOptions, useMutation, useQueryClient } from "@tanstack/react-query";
+import { checkOidcProvider, getVaultConfig, updateVaultConfig } from "@/lib/api/config";
 import { queryKeys } from "@/lib/query-client";
 import { parseApiError } from "@/lib/errors";
 import { onAuthChange } from "@/lib/auth-store";
@@ -24,6 +24,11 @@ export interface ConfigCommand {
 type ConfigCommandState =
   | { status: "idle" | "pending" | "success" }
   | { status: "error"; error: unknown };
+/** The check of one provider; its answer belongs only to the issuer it was asked about. */
+export function useOidcProviderCheck() {
+  return useMutation({ mutationFn: checkOidcProvider, retry: false });
+}
+
 /** A secret-bearing patch never becomes MutationCache variables, data or a retained closure. */
 export function useVaultConfigCommand(writer: typeof updateVaultConfig = updateVaultConfig) {
   const client = useQueryClient();

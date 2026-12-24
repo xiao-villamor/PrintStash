@@ -9,7 +9,7 @@
  */
 import { test, expect, ADMIN } from "./helpers";
 import { brandMarkFold, brandMarkOutline } from "../../src/components/brand-geometry";
-import { collapseNavigationSidebar } from "./util";
+import { collapseNavigationSidebar, createApiKey, revokeApiKey } from "./util";
 
 test.describe("authentication", () => {
   test.describe("without a browser session", () => {
@@ -130,15 +130,7 @@ test.describe("authentication", () => {
 
   test("a username + API key authenticates, and stops once revoked", async ({ page }) => {
     const keyName = `e2e-apikey-${Date.now()}`;
-    await page.goto("/settings");
-    await page.getByRole("button", { name: "Users & Access" }).click();
-
-    await page.getByLabel("Key name").fill(keyName);
-    await page.getByRole("button", { name: "Generate" }).click();
-    // The panel always contains documentation <code> elements. Wait for and
-    // select the generated credential itself instead of racing those static
-    // nodes while React renders the API response.
-    const secret = (await page.locator("code").filter({ hasText: /^psk_/ }).innerText()).trim();
+    const secret = await createApiKey(page, keyName);
     expect(secret.length).toBeGreaterThan(10);
 
     // The key exchanges for a JWT at /auth/login (proxied through the frontend).
@@ -149,13 +141,7 @@ test.describe("authentication", () => {
     expect((await ok.json()).access_token).toBeTruthy();
 
     // Revoke it, and the same key is rejected.
-    const keyRow = page.getByRole("group", { name: `API key: ${keyName}`, exact: true });
-    await keyRow.getByRole("button", { name: "Revoke API key", exact: true }).click();
-    await page
-      .getByRole("dialog", { name: "Revoke this API key?" })
-      .getByRole("button", { name: "Revoke API key", exact: true })
-      .click();
-    await expect(page.getByText(keyName)).toHaveCount(0);
+    await revokeApiKey(page, keyName);
     const denied = await page.request.post("/api/v1/auth/login", {
       data: { username: ADMIN.username, api_key: secret },
     });

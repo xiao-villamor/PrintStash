@@ -6,6 +6,7 @@ export function useSettingsFrame(
   section: SettingsSection,
   aiView: string | null,
   server: string | null,
+  person: string | null,
 ) {
   const frame = useRef<HTMLDivElement>(null);
 
@@ -35,7 +36,7 @@ export function useSettingsFrame(
       panel.removeEventListener("scroll", rememberEnd);
       window.removeEventListener("resize", keepEnd);
     };
-  }, [section, aiView, server]);
+  }, [section, aiView, server, person]);
 
   return frame;
 }

@@ -29,6 +29,7 @@ from sqlmodel.sql.expression import SelectOfScalar
 from app.core.errors import ErrorKind, OperationError
 from app.db.models import (
     Collection,
+    CollectionPermission,
     CollectionRole,
     CollectionTagLink,
     Model,
@@ -38,6 +39,8 @@ from app.db.models import (
 from app.db.scopes import live
 from app.modules.identity import rbac
 from app.schemas.models import (
+    CollectionGrantPage,
+    CollectionGrantRead,
     CollectionLookupRead,
     CollectionNodeRead,
     CollectionPage,
@@ -414,6 +417,65 @@ def search(
     rows, next_cursor = _page(session, stmt, cursor, limit)
     return CollectionPage(
         items=_nodes(session, user, rows, visible), next_cursor=next_cursor
+    )
+
+
+def granted(
+    session: Session,
+    administrator: User,
+    *,
+    user_id: int,
+    cursor: str | None,
+    limit: int,
+) -> CollectionGrantPage:
+    """One page of the live collections shared directly with one person.
+
+    The count is what the grant opens: the whole subtree when it includes
+    sub-collections, otherwise the collection's own Models.
+    """
+    stmt = (
+        sa_select(*_columns())
+        .join(CollectionPermission, CollectionPermission.collection_id == Collection.id)
+        .where(CollectionPermission.user_id == user_id, live(Collection))
+    )
+    rows, next_cursor = _page(session, stmt, cursor, limit)
+    ids = [row.id for row in rows]
+    grants = {
+        grant.collection_id: grant
+        for grant in session.exec(
+            select(CollectionPermission).where(
+                CollectionPermission.user_id == user_id,
+                col(CollectionPermission.collection_id).in_(ids),
+            )
+        ).all()
+    }
+    visible = rbac.accessible_collection_ids_stmt(session, administrator)
+    subtrees = _subtree_counts(session, rows, visible)
+    direct = dict(
+        session.execute(
+            sa_select(Model.collection_id, func.count(Model.id))
+            .where(live(Model), col(Model.collection_id).in_(ids))
+            .group_by(Model.collection_id)
+        ).all()
+    )
+    display = _labels(session, administrator, (row.path for row in rows))
+    return CollectionGrantPage(
+        items=[
+            CollectionGrantRead(
+                collection_id=row.id,
+                name=row.name,
+                display_path=display[row.path],
+                role=grants[row.id].role,
+                include_descendants=grants[row.id].include_descendants,
+                model_count=(
+                    subtrees[row.path].models
+                    if grants[row.id].include_descendants
+                    else direct.get(row.id, 0)
+                ),
+            )
+            for row in rows
+        ],
+        next_cursor=next_cursor,
     )
 
 

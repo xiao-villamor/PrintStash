@@ -243,6 +243,7 @@ export function detailReviewRecorder(page: Page, info: TestInfo) {
 /** The new backup, as the finished `backups.create` Job reports it. */
 export interface CreatedBackup {
   backup_id: string;
+  created_at: string;
   source_ref: string;
   location: string;
   outcome: string | null;
@@ -449,24 +450,19 @@ export async function createCollectionViaVault(
   }
 }
 
-/** Choose a person and a collection in the access settings, where grants are listed. */
-export async function openCollectionAccess(
-  page: Page,
-  collection: string,
-  username: string,
-): Promise<Locator> {
+/** Open the page of a person, where everything they can use is chosen. */
+export async function openPersonAccess(page: Page, username: string): Promise<void> {
   await page.goto("/settings?section=access");
-  const card = page.getByRole("group", { name: "Collection access" });
-  await expect(card).toBeVisible();
-  await card
-    .getByRole("combobox")
-    .filter({ has: page.getByRole("option", { name: "Select user" }) })
-    .selectOption({ label: username });
-  await card.getByRole("button", { name: "Select collection" }).click();
-  const picker = page.getByRole("dialog", { name: "Collection access", exact: true });
-  await picker.getByPlaceholder("Find destination").fill(collection);
-  await picker.getByRole("option", { name: new RegExp(`^${collection} `) }).click();
-  return card;
+  await page.getByRole("button", { name: `Open ${username}`, exact: true }).click();
+  await expect(page.getByRole("heading", { name: username, exact: true })).toBeVisible();
+}
+
+/** The row of a collection that a person can open, by its full path. */
+export function collectionAccess(page: Page, path: string): Locator {
+  return page
+    .getByRole("list", { name: "Collections", exact: true })
+    .getByRole("listitem")
+    .filter({ has: page.getByText(path.replaceAll("/", " / "), { exact: true }) });
 }
 
 /** Give a person a role on a collection through Settings. */
@@ -476,34 +472,111 @@ export async function grantCollection(
   username: string,
   role: "View" | "Edit",
 ): Promise<void> {
-  const card = await openCollectionAccess(page, collection, username);
-  await card
-    .getByRole("combobox")
-    .filter({ has: page.getByRole("option", { name: "Admin", exact: true }) })
-    .selectOption({ label: role });
-  await Promise.all([
-    page.waitForResponse(
-      (response) =>
-        /\/collections\/\d+\/permissions\/\d+/.test(response.url()) &&
-        response.request().method() === "PUT",
-    ),
-    card.getByRole("button", { name: "Grant", exact: true }).click(),
-  ]);
+  await openPersonAccess(page, username);
+  await page.getByRole("button", { name: "Add collections", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: `Add collections for ${username}`, exact: true });
+  await dialog.getByRole("searchbox", { name: "Search collections" }).fill(collection);
+  await dialog.getByRole("checkbox", { name: collection, exact: true }).check();
+  if (role !== "View") {
+    await dialog.getByRole("button", { name: "Access: View", exact: true }).click();
+    await page.getByRole("menuitemradio", { name: new RegExp(`^${role}`) }).click();
+  }
+  await dialog.getByRole("button", { name: "Add 1 collection", exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(
+    collectionAccess(page, collection).getByRole("button", {
+      name: `Access to ${collection}: ${role}`,
+    }),
+  ).toBeVisible();
 }
 
-/** Create a person who is not an administrator through Settings. */
+/** Take a collection away from the person whose page is open. */
+export async function withdrawCollection(page: Page, collection: string): Promise<void> {
+  const row = collectionAccess(page, collection);
+  await row.getByRole("button", { name: /^Access to / }).click();
+  await page.getByRole("menuitem", { name: "Remove access", exact: true }).click();
+  await expect(row).toHaveCount(0);
+}
+
+/** The row of an account in the list of people. */
+export function personRow(page: Page, username: string): Locator {
+  return page
+    .getByRole("table", { name: "Users", exact: true })
+    .getByRole("row", { name: username, exact: true });
+}
+
+/** Create a person who is not an administrator through Settings, which then opens their page. */
 export async function createUser(
   page: Page,
   { username, password }: { username: string; password: string },
 ): Promise<void> {
-  await page.goto("/settings");
-  await page.getByRole("button", { name: "Users & Access" }).click();
+  await page.goto("/settings?section=access");
   await page.getByRole("button", { name: "Create user", exact: true }).click();
   await page.getByLabel("Username").fill(username);
   await page.getByLabel("Initial password").fill(password);
   await page.getByLabel("Confirm password", { exact: true }).fill(password);
   await page.getByRole("button", { name: "Create", exact: true }).click();
-  await expect(page.getByRole("group", { name: `User: ${username}`, exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: username, exact: true })).toBeVisible();
+}
+
+/** Create a key for the whole account through Settings and close the only view of its secret. */
+export async function createApiKey(page: Page, name: string): Promise<string> {
+  await page.goto("/settings?section=api");
+  await page.getByRole("button", { name: "Create key", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Create API key", exact: true });
+  await dialog.getByLabel("Name", { exact: true }).fill(name);
+  await dialog.getByRole("radio", { name: /^Full account/ }).check();
+  await dialog.getByRole("button", { name: "Create key", exact: true }).click();
+  const ready = page.getByRole("dialog", { name: `${name} is ready`, exact: true });
+  const secret = await ready.locator("code").filter({ hasText: /^psk_/ }).innerText();
+  await ready.getByRole("button", { name: "Done", exact: true }).click();
+  await expect(ready).toHaveCount(0);
+  return secret.trim();
+}
+
+/** The row of an API key in Settings. */
+export function apiKeyRow(page: Page, name: string): Locator {
+  return page
+    .getByRole("table", { name: "API keys", exact: true })
+    .getByRole("row", { name, exact: true });
+}
+
+/** Revoke an API key from its row in Settings. */
+export async function revokeApiKey(page: Page, name: string): Promise<void> {
+  await apiKeyRow(page, name)
+    .getByRole("button", { name: `Revoke ${name}`, exact: true })
+    .click();
+  await page
+    .getByRole("dialog", { name: "Revoke this API key?", exact: true })
+    .getByRole("button", { name: "Revoke API key", exact: true })
+    .click();
+  await expect(apiKeyRow(page, name)).toHaveCount(0);
+}
+
+/**
+ * The row of a backup in Settings. Rows are named by the minute of the backup and listed newest
+ * first, so of two from one minute this is the newer one.
+ */
+export function backupRow(page: Page, { created_at }: { created_at: string }): Locator {
+  const instant = new Date(
+    /(?:Z|[+-]\d{2}:\d{2})$/.test(created_at) ? created_at : `${created_at}Z`,
+  );
+  const name = new Intl.DateTimeFormat("en", { dateStyle: "medium", timeStyle: "short" }).format(
+    instant,
+  );
+  return page
+    .getByRole("table", { name: "Your backups", exact: true })
+    .getByRole("row", { name, exact: true })
+    .first();
+}
+
+/** Choose what to do with a backup from the menu of its row. */
+export async function chooseBackupAction(
+  row: Locator,
+  action: "Download" | "Details" | "Delete backup",
+): Promise<void> {
+  await row.getByRole("button", { name: /^More actions for / }).click();
+  await row.page().getByRole("menuitem", { name: action, exact: true }).click();
 }
 
 type FixtureUpload = { name: string; mimeType: string; buffer: Buffer };
