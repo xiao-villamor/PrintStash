@@ -274,3 +274,19 @@ class TestTemplateCatalog:
             f"ghcr.io/xiao-villamor/{image}:latest"
         )
         assert template.findtext("TemplateURL", "").endswith(f"/templates/{filename}")
+
+    @pytest.mark.parametrize("field", ["Overview", "Requires"])
+    @pytest.mark.parametrize(
+        "filename",
+        ["printstash-api.xml", "printstash-frontend.xml"],
+        ids=["api", "frontend"],
+    )
+    def test_legacy_catalog_templates_link_the_current_listing(
+        self, filename: str, field: str
+    ) -> None:
+        template = ElementTree.parse(REPO_ROOT / "templates" / filename).getroot()
+
+        assert (
+            "https://ca.unraid.net/apps/printstash-0ag9u7y08svglm"
+            in template.findtext(field, "")
+        )
