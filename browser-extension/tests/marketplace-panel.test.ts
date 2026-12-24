@@ -37,6 +37,50 @@ describe("marketplace panel", () => {
     expect(frame.isConnected).toBe(true);
     expect(root.activeElement).toBe(button);
   });
+  describe("when the pointer reaches the launcher", () => {
+    const frame = () => host().shadowRoot!.querySelector("iframe")!;
+    const launch = () => host().shadowRoot!.querySelector("button")!;
+    const reach = () => launch().dispatchEvent(new MouseEvent("pointerenter"));
+
+    it("starts loading the panel without opening it", () => {
+      mount();
+      expect(frame().hasAttribute("src")).toBe(false);
+
+      reach();
+
+      expect(frame().src).toBe(frameUrl);
+      expect(frame().hidden).toBe(true);
+      expect(launch().getAttribute("aria-expanded")).toBe("false");
+    });
+
+    it("opens the panel it loaded", () => {
+      mount();
+      reach();
+      const loaded = frame();
+
+      launch().click();
+
+      expect(frame()).toBe(loaded);
+      expect(frame().hidden).toBe(false);
+    });
+
+    it("leaves an open panel that was retired on screen", () => {
+      mount();
+      launch().click();
+      const shown = frame();
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          data: { type: "printstash-panel-reset" },
+          origin: "chrome-extension://test",
+          source: shown.contentWindow,
+        }),
+      );
+
+      reach();
+
+      expect(frame()).toBe(shown);
+    });
+  });
   describe("on a page that stops clicks before they arrive", () => {
     const swallow = (event: Event) => event.stopPropagation();
     beforeEach(() => window.addEventListener("click", swallow, true));

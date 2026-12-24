@@ -22,6 +22,8 @@ const item: InboxItem = {
   data_unreadable: false,
   job_id: null,
   resulting_model_id: null,
+  resulting_multipart_model_id: null,
+  grouping: "separate",
   results: [],
   error_code: null,
   retryable: false,

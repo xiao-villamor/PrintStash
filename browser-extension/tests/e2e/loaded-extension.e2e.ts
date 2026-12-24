@@ -73,6 +73,67 @@ declare const chrome: {
 const EXTENSION_NAME = "PrintStash";
 const FIREFOX_ADDON_ID = "printstash-model-importer@printstash.local";
 
+interface CaptureWrite {
+  files: { name: string }[];
+  gallery: { name: string }[];
+  grouping?: string;
+}
+
+async function startCaptureVault() {
+  const writes: CaptureWrite[] = [];
+  const server = createServer(async (request, response) => {
+    const path = request.url?.split("?")[0];
+    response.setHeader("Content-Type", "application/json");
+    if (path === "/api/v1/health") {
+      response.end(
+        JSON.stringify({ status: "ok", name: "PrintStash", capture_import_intent: true }),
+      );
+    } else if (path?.endsWith("/capture-capabilities")) {
+      response.end(
+        JSON.stringify({
+          owner_user_id: 9,
+          import_intent: true,
+          resumable_slots: true,
+          resumable_gallery: true,
+          grouping: true,
+        }),
+      );
+    } else if (path?.endsWith("/capture-source-status")) {
+      response.end(
+        JSON.stringify(
+          writes.length
+            ? [{ id: 90, state: "completed", completion: "complete", resulting_model_id: 91 }]
+            : [],
+        ),
+      );
+    } else if (path?.endsWith("/capture-sessions")) {
+      const chunks: Buffer[] = [];
+      for await (const chunk of request) chunks.push(chunk);
+      writes.push(JSON.parse(Buffer.concat(chunks).toString()));
+      response.end(
+        JSON.stringify({ item: { id: 90, state: "completed" }, slots: [], recoverable: false }),
+      );
+    } else if (path?.endsWith("/capture-status")) {
+      response.end(
+        JSON.stringify({ state: "completed", completion: "complete", resulting_model_id: 91 }),
+      );
+    } else {
+      response.writeHead(404).end("{}");
+    }
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  const vault = `http://127.0.0.1:${address.port}`;
+  const close = async () => {
+    server.closeAllConnections();
+    await new Promise<void>((resolve, reject) =>
+      server.close((error) => (error ? reject(error) : resolve())),
+    );
+  };
+  return { vault, writes, close };
+}
+
 describe("loaded extension", () => {
   it("installs the manifest and opens a popup extension context", async () => {
     if (browser.isFirefox) {
@@ -144,6 +205,9 @@ describe("loaded extension", () => {
           .borderBottomWidth,
         panelBorder: getComputedStyle(document.querySelector("#connection-panel") as HTMLElement)
           .borderTopWidth,
+        dividerBelowHiddenRow: getComputedStyle(
+          document.querySelector("#file-summary[hidden] + #image-summary") as HTMLElement,
+        ).borderTopWidth,
         hasDisclosure: Boolean(document.querySelector("details, summary")),
       };
       frame.remove();
@@ -158,6 +222,7 @@ describe("loaded extension", () => {
       titleLines: "2",
       headerDivider: "1px",
       panelBorder: "0px",
+      dividerBelowHiddenRow: "0px",
       hasDisclosure: false,
     });
   });
@@ -241,6 +306,25 @@ describe("loaded extension", () => {
     const visible = { scrolls: true, fixed: true, statusVisible: true };
     for (const [surface, { geometry, ...visibility }] of Object.entries(layout)) {
       assert.deepEqual(visibility, visible, `${surface}: ${JSON.stringify(geometry)}`);
+    }
+  });
+
+  it("shows the whole focus ring around Import", async () => {
+    const room = await browser.execute(() => {
+      const capture = document.querySelector<HTMLElement>("#capture")!;
+      const wasHidden = capture.hidden;
+      capture.hidden = false;
+      const view = document.querySelector<HTMLElement>("#view-capture")!.getBoundingClientRect();
+      const button = capture.getBoundingClientRect();
+      capture.hidden = wasHidden;
+      return {
+        left: button.left - view.left,
+        right: view.right - button.right,
+        bottom: view.bottom - button.bottom,
+      };
+    });
+    for (const [side, pixels] of Object.entries(room)) {
+      assert.ok(pixels >= 4, `${side}: the ring needs 4px and has ${pixels}`);
     }
   });
 
@@ -417,50 +501,7 @@ describe("loaded extension", () => {
 
   if (process.env.PRINTSTASH_EXTENSION_BROWSER_NAME !== "firefox") {
     it("submits the reviewed selection from a later file page", async () => {
-      const writes: { files: { name: string }[]; gallery: { name: string }[] }[] = [];
-      const server = createServer(async (request, response) => {
-        const path = request.url?.split("?")[0];
-        response.setHeader("Content-Type", "application/json");
-        if (path === "/api/v1/health") {
-          response.end(
-            JSON.stringify({ status: "ok", name: "PrintStash", capture_import_intent: true }),
-          );
-        } else if (path?.endsWith("/capture-capabilities")) {
-          response.end(
-            JSON.stringify({
-              owner_user_id: 9,
-              import_intent: true,
-              resumable_slots: true,
-              resumable_gallery: true,
-            }),
-          );
-        } else if (path?.endsWith("/capture-source-status")) {
-          response.end(
-            JSON.stringify(
-              writes.length
-                ? [{ id: 90, state: "completed", completion: "complete", resulting_model_id: 91 }]
-                : [],
-            ),
-          );
-        } else if (path?.endsWith("/capture-sessions")) {
-          const chunks: Buffer[] = [];
-          for await (const chunk of request) chunks.push(chunk);
-          writes.push(JSON.parse(Buffer.concat(chunks).toString()));
-          response.end(
-            JSON.stringify({ item: { id: 90, state: "completed" }, slots: [], recoverable: false }),
-          );
-        } else if (path?.endsWith("/capture-status")) {
-          response.end(
-            JSON.stringify({ state: "completed", completion: "complete", resulting_model_id: 91 }),
-          );
-        } else {
-          response.writeHead(404).end("{}");
-        }
-      });
-      await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-      const address = server.address();
-      assert.ok(address && typeof address !== "string");
-      const vault = `http://127.0.0.1:${address.port}`;
+      const { vault, writes, close } = await startCaptureVault();
       const popupUrl = await browser.execute(async (base) => {
         await chrome.storage.local.set({ vault: base, deviceCredential: "gallery-test-device" });
         return new URL("popup.html", location.href).href;
@@ -520,9 +561,20 @@ describe("loaded extension", () => {
         await browser.$("#files-next").click();
         assert.equal(await browser.$("#files-range").getText(), "101–104 of 104");
         await browser.$("#candidate-list input").click();
+        await browser.$("#candidate-list > :nth-child(2) input").click();
         await browser.$("#files-previous").click();
         await browser.$("#page-done").click();
-        assert.equal(await browser.$("#file-count").getText(), "1 of 104");
+        assert.equal(await browser.$("#file-count").getText(), "2 of 104");
+        assert.equal(await browser.$("#grouping-hint").getText(), "Each file becomes a part.");
+        const spacing = await browser.execute(() => {
+          const box = (id: string) => document.querySelector(id)!.getBoundingClientRect();
+          return {
+            collection: box("#capture-content").bottom - box("#capture-collection").bottom,
+            action: box("#capture-action-bar").top - box("#capture-content").bottom,
+          };
+        });
+        assert.ok(spacing.collection >= 0, `Collection is cut by ${-spacing.collection}px`);
+        assert.ok(spacing.action >= 12, `Import is ${spacing.action}px from the form`);
         await browser.$("#change-images").click();
         const secondImage = browser.$(".gallery-option:nth-child(2) input");
         await secondImage.waitForExist();
@@ -536,7 +588,11 @@ describe("loaded extension", () => {
         );
         assert.deepEqual(
           writes.map(({ files }) => files.map(({ name }) => name)),
-          [["enclosure-101.stl"]],
+          [["enclosure-101.stl", "enclosure-102.stl"]],
+        );
+        assert.deepEqual(
+          writes.map((write) => write.grouping),
+          ["multipart"],
         );
         assert.deepEqual(
           writes.map(({ gallery }) => gallery.map(({ name }) => name)),
@@ -544,14 +600,104 @@ describe("loaded extension", () => {
         );
         await browser.url(popupUrl);
         await browser.waitUntil(
-          async () => (await browser.$("#status-title-text").getText()) === "Already in PrintStash",
+          async () => (await browser.$("#receipt-outcome").getText()) === "Already in PrintStash",
         );
       } finally {
         await fixture.remove();
-        server.closeAllConnections();
-        await new Promise<void>((resolve, reject) =>
-          server.close((error) => (error ? reject(error) : resolve())),
+        await close();
+      }
+    });
+
+    it("sends the print profiles of a design as different pieces", async () => {
+      const { vault, writes, close } = await startCaptureVault();
+      const popupUrl = await browser.execute(async (base) => {
+        await chrome.storage.local.set({ vault: base, deviceCredential: "pieces-test-device" });
+        return new URL("popup.html", location.href).href;
+      }, vault);
+      const fixture = await browser.addInitScript(() => {
+        if (location.protocol !== "chrome-extension:" || location.pathname !== "/popup.html")
+          return;
+        const tab = {
+          id: 42,
+          title: "Clicker toy",
+          url: "https://makerworld.com/en/models/2917888-clicker-toy",
+        };
+        const files = ["Keycaps", "Clicker base"].map((name, index) => ({
+          id: `profile-${index}`,
+          filename: `${name}.3mf`,
+          fileType: "other",
+          profile: { id: `profile-${index}`, name, origin: "provider" },
+        }));
+        Object.assign(chrome.tabs, { query: async () => [tab] });
+        Object.assign(chrome.permissions!, { contains: async () => true });
+        Object.assign(chrome.scripting!, {
+          executeScript: async ({ args = [] }: { args?: unknown[] }) => {
+            const [request] = args;
+            if (typeof request !== "object" || request === null || "maxScripts" in request)
+              return [{ result: { pageTitle: tab.title, jsonLd: [] } }];
+            if ("selectedIds" in request && Array.isArray(request.selectedIds)) {
+              const links = request.selectedIds.map((id: string) => ({
+                id,
+                url: `https://makerworld.bblmw.com/${id}.3mf`,
+              }));
+              return [{ result: { ok: true, links } }];
+            }
+            return [
+              {
+                result: {
+                  ok: true,
+                  metadata: {
+                    fixtureVersion: "makerworld-design-service-v1",
+                    sourceItemId: "2917888",
+                    source: { title: tab.title },
+                    files,
+                  },
+                },
+              },
+            ];
+          },
+        });
+      });
+      try {
+        await browser.url(popupUrl);
+        await browser.waitUntil(async () =>
+          (await browser.$("#capture").getText()).startsWith("Review"),
         );
+        await browser.$("#capture").click();
+        await browser.$("#candidate-list > :nth-child(2) input").waitForExist();
+        await browser.execute(() =>
+          document
+            .querySelectorAll<HTMLInputElement>("#candidate-list input")
+            .forEach((input) => input.checked || input.click()),
+        );
+        await browser.$("#page-done").click();
+        await browser.waitUntil(
+          async () => (await browser.$("#file-count").getText()) === "2 of 2",
+        );
+        const layout = await browser.execute(() => {
+          const box = (selector: string) =>
+            document.querySelector(selector)!.getBoundingClientRect();
+          return {
+            below: box("#pieces-field").top - box("#grouping-hint").bottom,
+            indent: box("#profile-pieces").left - box("#group-parts").left,
+            overflow: document.body.scrollWidth - document.body.clientWidth,
+          };
+        });
+        assert.ok(layout.below >= 0, `The question starts ${-layout.below}px too high`);
+        assert.ok(layout.indent > 0, "The question belongs under the grouping checkbox");
+        assert.equal(layout.overflow, 0);
+        await browser.$("#profile-pieces").click();
+        await browser.$("#capture").click();
+        await browser.waitUntil(
+          async () => (await browser.$("#open-inbox").getText()) === "Open in PrintStash",
+        );
+        assert.deepEqual(
+          writes.map((write) => [write.grouping, write.files.map(({ name }) => name)]),
+          [["parts", ["Keycaps.3mf", "Clicker base.3mf"]]],
+        );
+      } finally {
+        await fixture.remove();
+        await close();
       }
     });
 
@@ -716,7 +862,7 @@ describe("loaded extension", () => {
         assert.equal(state.inboxHidden, true);
         await browser.$("#capture").click();
         await browser.waitUntil(
-          async () => (await browser.$("#status-title").getText()) === "Sent to Pending Imports",
+          async () => (await browser.$("#receipt-outcome").getText()) === "Sent to Pending Imports",
         );
         assert.equal(await browser.$("#open-inbox").getText(), "Review in PrintStash");
         assert.equal(

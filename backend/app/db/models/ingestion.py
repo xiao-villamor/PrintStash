@@ -23,6 +23,7 @@ from app.db.filesystem_identity import FilesystemIdentity
 from .base import SQLModel
 from .types import (
     CaptureUploadSlotState,
+    InboxGrouping,
     InboxImportIntent,
     InboxItemCompletion,
     InboxItemResultState,
@@ -228,6 +229,7 @@ class InboxItem(SQLModel, table=True):
 
     __tablename__ = "inbox_items"
     __table_args__ = (
+        enum_check("grouping", InboxGrouping),
         enum_check("on_ready", InboxImportIntent),
         enum_check("review_reason", InboxReviewReason),
         UniqueConstraint(
@@ -241,6 +243,12 @@ class InboxItem(SQLModel, table=True):
         default=InboxImportIntent.REVIEW,
         sa_column=Column(
             EnumText(InboxImportIntent), nullable=False, server_default="review"
+        ),
+    )
+    grouping: InboxGrouping = Field(
+        default=InboxGrouping.SEPARATE,
+        sa_column=Column(
+            EnumText(InboxGrouping), nullable=False, server_default="separate"
         ),
     )
     review_reason: InboxReviewReason | None = Field(
@@ -279,6 +287,15 @@ class InboxItem(SQLModel, table=True):
     )
     resulting_model_id: Optional[int] = Field(
         default=None, foreign_key="models.id", index=True
+    )
+    resulting_multipart_model_id: Optional[int] = Field(
+        default=None,
+        sa_column=Column(
+            Integer,
+            ForeignKey("multipart_models.id", ondelete="SET NULL"),
+            nullable=True,
+            index=True,
+        ),
     )
     error_code: Optional[str] = Field(default=None, max_length=128)
     retryable: bool = Field(default=False, index=True)

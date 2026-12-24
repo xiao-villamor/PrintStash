@@ -94,6 +94,29 @@
               </div>
             </div>
           </section>
+          <div id="receipt" class="row-group receipt" hidden>
+            <div class="summary-row receipt-outcome" aria-hidden="true">
+              <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
+                <path
+                  d="m3 8 3 3 7-7"
+                  stroke="currentColor"
+                  stroke-width="1.5"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                />
+              </svg>
+              <span id="receipt-outcome"></span>
+              <span id="receipt-date" class="row-value"></span>
+            </div>
+            <div id="receipt-collection-row" class="summary-row" hidden>
+              <span>Collection</span>
+              <span id="receipt-collection" class="row-value"></span>
+            </div>
+            <div id="receipt-contents-row" class="summary-row" hidden>
+              <span>Contents</span>
+              <span id="receipt-contents" class="row-value"></span>
+            </div>
+          </div>
           <section id="import-panel" class="import-panel" aria-labelledby="import-label" hidden>
             <section id="unsupported-page" hidden>
               <h1>This page can’t be captured</h1>
@@ -194,6 +217,15 @@
             </fieldset>
             <fieldset id="capture-preferences" class="suggestions">
               <legend>Suggestions for review</legend>
+              <div id="grouping-field" class="check-field" hidden>
+                <input id="group-parts" type="checkbox" aria-describedby="grouping-hint" />
+                <label for="group-parts">Group into one multipart model</label>
+                <p id="grouping-hint" class="section-description"></p>
+                <div id="pieces-field" class="check-field" hidden>
+                  <input id="profile-pieces" type="checkbox" aria-describedby="grouping-hint" />
+                  <label for="profile-pieces">These profiles are different pieces</label>
+                </div>
+              </div>
               <div class="collection-field">
                 <label for="capture-collection">Collection</label>
                 <input
@@ -282,7 +314,9 @@
             <p id="transfer-bytes" class="transfer-bytes"></p>
           </div>
           <button id="page-done" class="primary" type="button" hidden>Done</button>
-          <button id="capture" class="primary" type="button" disabled>Send to PrintStash</button>
+          <button id="capture" class="primary" type="button" disabled hidden>
+            Send to PrintStash
+          </button>
           <button id="open-pending" class="primary" type="button" hidden>Open in PrintStash</button>
           <button id="cancel-import" type="button" hidden>Cancel import</button>
           <button id="open-inbox" class="primary" type="button" hidden>Review in PrintStash</button>
@@ -332,6 +366,7 @@
             id="connection-panel"
             class="connection-panel"
             aria-labelledby="connection-label"
+            hidden
           >
             <div class="section-heading">
               <div>

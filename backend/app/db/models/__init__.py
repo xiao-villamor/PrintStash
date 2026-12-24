@@ -476,9 +476,8 @@ from .types import (
 from .types import (
     GcRunState as GcRunState,
 )
-from .types import (
-    InboxImportIntent as InboxImportIntent,
-)
+from .types import InboxGrouping as InboxGrouping
+from .types import InboxImportIntent as InboxImportIntent
 from .types import (
     InboxItemCompletion as InboxItemCompletion,
 )
