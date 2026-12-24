@@ -70,6 +70,8 @@
 
 ### Fixed
 
+- **Printer service history.** Maintenance totals now count each displayed printer once, even when its service windows overlap. A retired printer no longer inflates the total. Equal timestamps have a stable order in the maintenance log and schedule.
+- **Service dates and manual prints.** New and edited maintenance records and newly logged prints keep the correct instant when the submitted time includes a UTC offset. Older records stay unchanged because their original offsets were lost. A maintenance category or note must contain more than whitespace.
 - **Document names.** Creating or renaming a Markdown document with only whitespace now returns 422. A rejected edit leaves the name and body intact.
 - **Collection moves.** A destination made of slashes and spaces is rejected before any changes are saved, both for individual Models and for batch moves. An empty destination still moves Models to the root.
 - **API clients.** OpenAPI describes validation errors, including the reduced details returned by sensitive settings, and conflicts when creating a print batch.

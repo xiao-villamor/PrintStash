@@ -172,6 +172,29 @@ class TestFleetSummaryScope:
         assert summary["maintenance_printers"] == int(under_maintenance)
         assert _row(summary, printer)["maintenance"] is under_maintenance
 
+    @pytest.mark.parametrize("scoped", [False, True])
+    def test_counts_only_displayed_printers_under_maintenance(
+        self,
+        db_session: Session,
+        printer: Printer,
+        scoped: bool,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        monkeypatch.setattr(fleet_summary, "utcnow", lambda: NOW)
+        removed = build_printer(db_session, trashed=True)
+        other = build_printer(db_session)
+        for owner in (printer, printer, removed, other):
+            build_printer_maintenance_window(db_session, owner, starts_at=NOW)
+
+        ids = {printer.id, removed.id} if scoped else None
+        summary = fleet_summary.fleet_summary(db_session, ids)
+
+        expected = {printer.id} if scoped else {printer.id, other.id}
+        assert summary["maintenance_printers"] == len(expected)
+        assert {
+            row["printer_id"] for row in summary["printers"] if row["maintenance"]
+        } == expected
+
     def test_ignores_a_deleted_maintenance_window(
         self, db_session: Session, printer: Printer
     ) -> None:

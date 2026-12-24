@@ -164,21 +164,7 @@ def build_routing_snapshot(
     ).all()
     printers = tuple(printer for printer, _ in printer_rows)
     printer_ids = {int(row.id) for row in printers if row.id is not None}
-    maintenance_ids = (
-        {
-            int(printer_id)
-            for printer_id in session.exec(
-                select(PrinterMaintenanceWindow.printer_id).where(
-                    PrinterMaintenanceWindow.printer_id.in_(printer_ids),  # type: ignore[union-attr]
-                    live(PrinterMaintenanceWindow),
-                    PrinterMaintenanceWindow.starts_at <= now,
-                    PrinterMaintenanceWindow.ends_at > now,
-                )
-            ).all()
-        }
-        if printer_ids
-        else set()
-    )
+    maintenance_ids = active_maintenance_ids(session, printer_ids, now)
     workload = session.exec(
         select(
             PrintJob.printer_id,
@@ -263,7 +249,7 @@ def build_routing_snapshot(
     return RoutingSnapshot(
         requirements_by_plate=requirements_by_plate,
         printers=printers,
-        active_maintenance_ids=frozenset(maintenance_ids),
+        active_maintenance_ids=maintenance_ids,
         active_counts=counts,
         dispatching_printer_ids=dispatching_ids.union(refused),
         pending_release_ids=frozenset(pending_release_ids),
@@ -277,19 +263,26 @@ def build_routing_snapshot(
     )
 
 
-def _active_maintenance(session: Session, printer_id: int) -> bool:
-    now = utcnow()
-    return (
-        session.exec(
-            select(PrinterMaintenanceWindow).where(
-                PrinterMaintenanceWindow.printer_id == printer_id,
-                live(PrinterMaintenanceWindow),
-                PrinterMaintenanceWindow.starts_at <= now,
-                PrinterMaintenanceWindow.ends_at > now,
-            )
-        ).first()
-        is not None
+def active_maintenance_ids(
+    session: Session, printer_ids: Collection[int], now: datetime
+) -> frozenset[int]:
+    if not printer_ids:
+        return frozenset()
+    query = (
+        select(PrinterMaintenanceWindow.printer_id)
+        .distinct()
+        .where(
+            col(PrinterMaintenanceWindow.printer_id).in_(printer_ids),
+            live(PrinterMaintenanceWindow),
+            PrinterMaintenanceWindow.starts_at <= now,
+            PrinterMaintenanceWindow.ends_at > now,
+        )
     )
+    return frozenset(session.exec(query))
+
+
+def _active_maintenance(session: Session, printer_id: int) -> bool:
+    return printer_id in active_maintenance_ids(session, (printer_id,), utcnow())
 
 
 def _eligible(
@@ -1722,7 +1715,10 @@ def list_maintenance_windows(
                 PrinterMaintenanceWindow.printer_id == printer_id,
                 live(PrinterMaintenanceWindow),
             )
-            .order_by(col(PrinterMaintenanceWindow.starts_at))
+            .order_by(
+                col(PrinterMaintenanceWindow.starts_at),
+                col(PrinterMaintenanceWindow.id),
+            )
         ).all()
     )
 
@@ -1801,7 +1797,10 @@ def list_maintenance_log(
                 PrinterMaintenanceLog.printer_id == printer_id,
                 live(PrinterMaintenanceLog),
             )
-            .order_by(col(PrinterMaintenanceLog.performed_at).desc())
+            .order_by(
+                col(PrinterMaintenanceLog.performed_at).desc(),
+                col(PrinterMaintenanceLog.id).desc(),
+            )
         ).all()
     )
 

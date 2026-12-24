@@ -15,7 +15,6 @@ from app.db.models import (
     MaterialSlotState,
     OperatorGateState,
     Printer,
-    PrinterMaintenanceWindow,
     PrinterMaterialSlot,
     PrinterStatus,
     PrinterTool,
@@ -29,7 +28,11 @@ from app.db.models.printing import (
 )
 from app.db.scopes import live
 from app.modules.printing.energy import bindings as energy_bindings
-from app.modules.printing.fleet import effective_physical_slots, effective_tools
+from app.modules.printing.fleet import (
+    active_maintenance_ids,
+    effective_physical_slots,
+    effective_tools,
+)
 from app.modules.printing.queue_page import visible_jobs
 from app.schemas.fleet import FleetPrinterTelemetry
 
@@ -61,8 +64,8 @@ def fleet_summary(
         _live_work(session, printer_ids, include_unassigned_queue) if reads_jobs else []
     )
     failed_jobs = _failed_print_count(session, printer_ids) if reads_jobs else 0
-    maintained = _printers_under_maintenance(session, printer_ids)
     ids = {int(row.id) for row in printers if row.id is not None}
+    maintained = active_maintenance_ids(session, ids, utcnow())
     slots = _material_slots(session, ids)
     tools = _tools(session, ids)
     power = energy_bindings.power_snapshots(session, ids)
@@ -153,24 +156,6 @@ def _failed_print_count(session: Session, printer_ids: set[int] | None) -> int:
             else true(),
         )
     ).one()
-
-
-def _printers_under_maintenance(
-    session: Session, printer_ids: set[int] | None
-) -> set[int]:
-    query = select(PrinterMaintenanceWindow).where(live(PrinterMaintenanceWindow))
-    if printer_ids is not None:
-        query = query.where(col(PrinterMaintenanceWindow.printer_id).in_(printer_ids))
-    now = utcnow()
-    return {
-        window.printer_id
-        for window in session.exec(
-            query.where(
-                PrinterMaintenanceWindow.starts_at <= now,
-                PrinterMaintenanceWindow.ends_at > now,
-            )
-        ).all()
-    }
 
 
 def _material_slots(

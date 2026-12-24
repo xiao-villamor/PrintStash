@@ -5,6 +5,7 @@ import ast
 import json
 import re
 import shlex
+from collections.abc import Iterator
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -141,6 +142,44 @@ def declaration_source(path: str) -> str:
         position = token.end()
 
 
+_SUITE_TOKEN = re.compile(
+    _JS_TEXT.pattern + r"|\\[()]"
+    r"|(?P<skip>(?<![\w$.])(?:(?:test\s*\.\s*)?(?:describe|suite)\s*\.\s*(?:skip|fixme|todo)|xdescribe))"
+    r"(?P<table>\s*\.\s*(?:each|for))?\s*\(|[()]",
+    re.DOTALL,
+)
+
+
+def _suite_end(tokens: Iterator[re.Match[str]], path: str) -> int:
+    depth = 1
+    for token in tokens:
+        if token["skip"] or token[0] == "(":
+            depth += 1
+        elif token[0] == ")":
+            depth -= 1
+            if not depth:
+                return token.end()
+    raise ValueError(f"Unclosed skipped suite in {path}")
+
+
+def active_test_source(path: str) -> str:
+    text = declaration_source(path)
+    output = []
+    start = 0
+    tokens = _SUITE_TOKEN.finditer(text)
+    for token in tokens:
+        if not token["skip"]:
+            continue
+        output.append(text[start : token.start()])
+        start = _suite_end(tokens, path)
+        if token["table"]:
+            group = next(tokens, None)
+            if group is None or group[0] != "(" or text[start : group.start()].strip():
+                raise ValueError(f"Missing parameterized suite declaration in {path}")
+            start = _suite_end(tokens, path)
+    return "".join(output) + text[start:]
+
+
 def defines(owner: str, symbol: str) -> bool:
     if owner.endswith(".py"):
         module = python_module(owner)
@@ -175,7 +214,7 @@ def command(owner: str, name: str, test: str) -> str:
         declaration = rf'(?m)^\s*(?:it|test|describe)\("{re.escape(name)}",'
         if (
             not re.fullmatch(r"[\w -]+", name)
-            or len(re.findall(declaration, declaration_source(test))) != 1
+            or len(re.findall(declaration, active_test_source(test))) != 1
         ):
             raise ValueError(f"Missing unique test {name} in {test}")
         return f"cd {package[1]} && pnpm exec vitest run {package[2]} -t {shlex.quote(name)}"
@@ -277,7 +316,7 @@ def playwright_target(
     ):
         raise ValueError(f"Invalid Playwright title for {capability}")
     declaration = rf"""(?m)^[ \t]*test\(\s*(["']){re.escape(title)}\1\s*,"""
-    spec_source = declaration_source(path)
+    spec_source = active_test_source(path)
     if len(re.findall(declaration, spec_source)) != 1:
         raise ValueError(f"Missing unique Playwright test in {path}")
     spec = path.removeprefix("frontend/").replace(".", r"\.") + "$"

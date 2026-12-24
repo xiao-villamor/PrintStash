@@ -2320,7 +2320,57 @@ class TestGetMaintenanceLog:
         assert resp.json()["detail"] == "printer_not_found"
 
 
+_invalid_log_fields = pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        pytest.param("category", " \t", id="blank-category"),
+        pytest.param("note", "\n ", id="blank-note"),
+        pytest.param("category", "x" * 64 + " ", id="long-category"),
+        pytest.param("note", "x" * 4096 + " ", id="long-note"),
+        pytest.param("performed_at", "0001-01-01T00:00:00+02:00", id="underflow"),
+    ],
+)
+
+
 class TestPostMaintenanceLog:
+    @pytest.mark.parametrize(
+        "performed_at",
+        ["2025-01-02T00:15:00.123456+02:00", "2025-01-01T22:15:00.123456"],
+    )
+    def test_records_the_utc_instant(
+        self, client, auth_headers, db_session, performed_at
+    ):
+        printer = build_printer(db_session)
+        url = f"/api/v1/fleet/printers/{printer.id}/maintenance-log"
+        response = client.post(
+            url,
+            headers=auth_headers,
+            json={
+                "category": "x" * 64,
+                "note": "n" * 4096,
+                "performed_at": performed_at,
+            },
+        )
+
+        assert response.status_code == 201, response.text
+        assert response.json()["performed_at"] == "2025-01-01T22:15:00.123456Z"
+        [saved] = client.get(url, headers=auth_headers).json()
+        assert saved == response.json()
+
+    @_invalid_log_fields
+    def test_rejects_invalid_entries_without_writing(
+        self, client, auth_headers, db_session, field, value
+    ):
+        printer = build_printer(db_session)
+        url = f"/api/v1/fleet/printers/{printer.id}/maintenance-log"
+        payload = {"category": "service", "note": "cleaned"}
+        payload[field] = value
+
+        response = client.post(url, headers=auth_headers, json=payload)
+
+        assert response.status_code == 422, response.text
+        assert client.get(url, headers=auth_headers).json() == []
+
     def test_post_maintenance_log_404_for_missing_printer(
         self, client: TestClient, auth_headers: dict[str, str]
     ) -> None:
@@ -2334,6 +2384,41 @@ class TestPostMaintenanceLog:
 
 
 class TestPatchMaintenanceLog:
+    def test_updates_the_utc_instant(self, client, auth_headers, db_session):
+        printer = build_printer(db_session)
+        log = build_printer_maintenance_log(db_session, printer)
+        url = f"/api/v1/fleet/printers/{printer.id}/maintenance-log"
+
+        response = client.patch(
+            f"{url}/{log.id}",
+            headers=auth_headers,
+            json={"performed_at": "2025-01-02T00:15:00.123456+02:00"},
+        )
+
+        assert response.status_code == 200, response.text
+        assert response.json()["performed_at"] == "2025-01-01T22:15:00.123456Z"
+        [saved] = client.get(url, headers=auth_headers).json()
+        assert saved == response.json()
+
+    @_invalid_log_fields
+    def test_rejects_invalid_edits_atomically(
+        self, client, auth_headers, db_session, field, value
+    ):
+        printer = build_printer(db_session)
+        log = build_printer_maintenance_log(db_session, printer)
+        url = f"/api/v1/fleet/printers/{printer.id}/maintenance-log"
+        before = client.get(url, headers=auth_headers).json()
+        assert before[0]["id"] == log.id
+
+        response = client.patch(
+            f"{url}/{log.id}",
+            headers=auth_headers,
+            json={field: value, "counter_value": 5},
+        )
+
+        assert response.status_code == 422, response.text
+        assert client.get(url, headers=auth_headers).json() == before
+
     def test_patch_maintenance_log_404_for_missing_log(
         self, client: TestClient, auth_headers: dict[str, str], db_session: Session
     ) -> None:

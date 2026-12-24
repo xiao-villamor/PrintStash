@@ -177,7 +177,9 @@ def _assert_exercised(report: Report, labels: list[str]) -> None:
 class TestPublishedOperations:
     @pytest.mark.parametrize(
         "work",
-        [Stored(STORED_REQUEST)] if STORED_REQUEST else map(Share, range(SHARES)),
+        [Stored(STORED_REQUEST)]
+        if STORED_REQUEST
+        else [Share(i) for i in range(SHARES)],
         ids=str,
     )
     def test_every_answer_keeps_the_rules(

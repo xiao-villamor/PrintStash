@@ -10,11 +10,15 @@ UtcInstant = Annotated[datetime, _utc_json]
 StoredUtcInstant = Annotated[NaiveDatetime, _utc_json]
 
 
-def _version_instant(value: datetime) -> datetime:
-    try:
-        return ensure_utc(value)
-    except OverflowError as exc:
-        raise ValueError("version_out_of_range") from exc
+def utc_input_validator(error_code: str) -> AfterValidator:
+    def normalize(value: datetime) -> datetime:
+        try:
+            return ensure_utc(value)
+        except OverflowError as exc:
+            raise ValueError(error_code) from exc
+
+    return AfterValidator(normalize)
 
 
-VersionInstant = Annotated[datetime, AfterValidator(_version_instant)]
+InputInstant = Annotated[datetime, utc_input_validator("instant_out_of_range")]
+VersionInstant = Annotated[datetime, utc_input_validator("version_out_of_range")]

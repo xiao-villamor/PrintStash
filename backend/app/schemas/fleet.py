@@ -14,7 +14,6 @@ from pydantic import (
 )
 from pydantic.json_schema import SkipJsonSchema
 
-from app.core.time import ensure_utc
 from app.db.models import (
     CompatibilityPolicy,
     JobPriority,
@@ -25,7 +24,12 @@ from app.db.models import (
 from app.db.models.energy import EnergyHealth
 from app.db.models.types import DISPATCH_OUTCOME_UNKNOWN as UNKNOWN_DISPATCH_CODE
 from app.schemas.feed_assignments import FeedSelection
-from app.schemas.instants import UtcInstant, VersionInstant
+from app.schemas.instants import (
+    InputInstant,
+    UtcInstant,
+    VersionInstant,
+    utc_input_validator,
+)
 from app.schemas.materials import CompatibilityConfirmation
 from app.schemas.print_spools import SpoolPlanRequest, SpoolSelectionTarget
 from app.schemas.printers import PrintJobRead
@@ -151,14 +155,9 @@ class PrinterRoutingRead(BaseModel):
     drain_updated_at: Optional[UtcInstant] = None
 
 
-def _utc_window_bound(value: datetime) -> datetime:
-    try:
-        return ensure_utc(value)
-    except OverflowError as exc:
-        raise ValueError("maintenance_window_invalid") from exc
-
-
-MaintenanceWindowBound = Annotated[datetime, AfterValidator(_utc_window_bound)]
+MaintenanceWindowBound = Annotated[
+    datetime, utc_input_validator("maintenance_window_invalid")
+]
 
 
 class MaintenanceWindowCreate(BaseModel):
@@ -193,12 +192,26 @@ class MaintenanceWindowUpdate(BaseModel):
     reason: Optional[str] = Field(default=None, max_length=512)
 
 
+def _require_log_text(value: str) -> str:
+    if not value.strip():
+        raise ValueError("maintenance_log_field_required")
+    return value
+
+
+MaintenanceCategory = Annotated[
+    str, Field(min_length=1, max_length=64), AfterValidator(_require_log_text)
+]
+MaintenanceNote = Annotated[
+    str, Field(min_length=1, max_length=4096), AfterValidator(_require_log_text)
+]
+
+
 class MaintenanceLogCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    performed_at: Optional[datetime] = None
-    category: str = Field(min_length=1, max_length=64)
-    note: str = Field(min_length=1, max_length=4096)
+    performed_at: Optional[InputInstant] = None
+    category: MaintenanceCategory
+    note: MaintenanceNote
     counter_value: Optional[float] = None
     counter_unit: Optional[str] = Field(default=None, max_length=32)
 
@@ -218,13 +231,9 @@ class MaintenanceLogRead(BaseModel):
 class MaintenanceLogUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    performed_at: datetime | SkipJsonSchema[None] = None
-    category: (
-        Annotated[str, Field(min_length=1, max_length=64)] | SkipJsonSchema[None]
-    ) = None
-    note: (
-        Annotated[str, Field(min_length=1, max_length=4096)] | SkipJsonSchema[None]
-    ) = None
+    performed_at: InputInstant | SkipJsonSchema[None] = None
+    category: MaintenanceCategory | SkipJsonSchema[None] = None
+    note: MaintenanceNote | SkipJsonSchema[None] = None
     counter_value: Optional[float] = None
     counter_unit: Optional[str] = Field(default=None, max_length=32)
 

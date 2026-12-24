@@ -83,6 +83,11 @@ Port 3000 serves the published app when the default Compose stack is running.
 Use Vite to see frontend source edits.
 Run `VITE_QUERY_DEVTOOLS=true pnpm dev` to show React Query Devtools.
 
+For an existing local setup, `mise run dev` installs the project dependencies
+and Chromium, checks ports 8000 and 3000, then prepares the database under
+`backend/_data` and starts Uvicorn and Vite. It stops if either port is in
+use. Ctrl+C shuts down the servers started by this run.
+
 See [AGENTS.md](AGENTS.md) for repository conventions and verification guidance.
 
 ## Checks
@@ -244,7 +249,9 @@ From the repository root, `mise run test:first library collection filter`
 prints the owner and the first test command for a
 [mapped workflow](APP-MAP.md#first-tests-by-workflow). Replace the example
 with action words, a symbol or a linked path. An ambiguous or unknown query
-exits with status 2. Run the printed command from the root.
+exits with status 2. Run the printed command from the root and check that
+the intended case ran. The lookup excludes literal skipped suites but cannot
+predict runtime conditions such as an unavailable service.
 
 When jsdom repeatedly reports an unimplemented `Window.scrollTo`, run
 `node scripts/vitest-compact.mjs <test file>` from `frontend/` with the usual

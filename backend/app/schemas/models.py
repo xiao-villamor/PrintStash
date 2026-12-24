@@ -19,7 +19,7 @@ from app.db.models import (
 from app.db.text_bounds import column_length
 from app.modules.media.sliced_archive import SlicedGeometry
 from app.schemas.editing import EditingBase
-from app.schemas.instants import UtcInstant
+from app.schemas.instants import InputInstant, UtcInstant
 from app.schemas.mesh_measurements import VolumeMeasurementRead
 from app.schemas.orca import OrcaNativeContext
 from app.schemas.previews import ModelPreviewRead
@@ -767,8 +767,8 @@ class ManualPrintJobCreate(SpoolPlanRequest):
     printer_name: Optional[str] = Field(default=None, max_length=128)
     file_id: int
     state: PrintJobState = PrintJobState.COMPLETED
-    started_at: Optional[datetime] = None
-    finished_at: Optional[datetime] = None
+    started_at: Optional[InputInstant] = None
+    finished_at: Optional[InputInstant] = None
     error: Optional[str] = Field(default=None, max_length=1024)
     failure_category: FailureCategory | None = None
 

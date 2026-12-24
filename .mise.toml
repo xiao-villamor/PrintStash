@@ -20,13 +20,13 @@ run = "corepack enable"
 description = "Install runtimes + all project dependencies"
 depends = ["corepack:enable"]
 run = """
-  cd frontend && pnpm install
-  cd backend && uv sync --all-extras
-  cd frontend && pnpm exec playwright install chromium
+  (cd frontend && pnpm install) &&
+  (cd backend && uv sync --all-extras) &&
+  (cd frontend && pnpm exec playwright install chromium)
   """
 
 [tasks.dev]
-description = "Start full dev stack (uvicorn + next dev)"
+description = "Start the backend and Vite development servers"
 depends = ["install"]
 run = "bash dev_start.sh"
 

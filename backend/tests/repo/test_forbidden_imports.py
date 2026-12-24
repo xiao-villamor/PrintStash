@@ -97,74 +97,185 @@ class TestImportBoundaries:
         assert metadata["project"]["dependencies"] == []
 
 
-def _manual_delete_filters(source: str) -> list[int]:
-    if "deleted_at" not in source:
-        return []
-    tree = ast.parse(source)
-    wrappers = {"col"} | {
-        alias.asname or alias.name
-        for node in ast.walk(tree)
-        if isinstance(node, ast.ImportFrom) and node.module == "sqlmodel"
-        for alias in node.names
-        if alias.name == "col"
-    }
+class _ScopedReferences(ast.NodeVisitor):
+    def __init__(self) -> None:
+        self.names: dict[str, str] = {}
+        self.class_outer: dict[str, str] | None = None
 
-    def deleted_at(expr: ast.expr) -> bool:
+    def reference(self, expr: ast.expr) -> str | None:
+        if isinstance(expr, ast.Name):
+            return self.names.get(expr.id)
+        if isinstance(expr, ast.Attribute) and (parent := self.reference(expr.value)):
+            return f"{parent}.{expr.attr}"
+        return None
+
+    def visit_ImportFrom(self, node: ast.ImportFrom) -> None:
+        for alias in node.names:
+            name = alias.asname or alias.name
+            self.names.pop(name, None)
+            if not node.level and node.module:
+                self.names[name] = f"{node.module}.{alias.name}"
+
+    def visit_Import(self, node: ast.Import) -> None:
+        for alias in node.names:
+            root = alias.name.split(".", 1)[0]
+            self.names[alias.asname or root] = alias.name if alias.asname else root
+
+    def visit_ClassDef(self, node: ast.ClassDef) -> None:
+        outer, enclosing = self.names, self.class_outer
+        self.class_outer = outer if enclosing is None else enclosing
+        self.names = self.class_outer.copy()
+        self.generic_visit(node)
+        self.names, self.class_outer = outer, enclosing
+        self.names.pop(node.name, None)
+
+    def _visit_scope(
+        self, node: ast.FunctionDef | ast.AsyncFunctionDef | ast.Lambda
+    ) -> None:
+        outer, enclosing = self.names, self.class_outer
+        for value in (*node.args.defaults, *node.args.kw_defaults):
+            if value is not None:
+                self.visit(value)
+        if not isinstance(node, ast.Lambda):
+            outer.pop(node.name, None)
+        self.names = (outer if enclosing is None else enclosing).copy()
+        self.class_outer = None
+        self.visit_body(node)
+        self.names, self.class_outer = outer, enclosing
+
+    def visit_body(self, node: ast.AST) -> None:
+        self.generic_visit(node)
+
+    def binding(self, value: ast.expr) -> str | None:
+        return self.reference(value)
+
+    def visit_Assign(self, node: ast.Assign | ast.AnnAssign) -> None:
+        binding = self.binding(node.value) if node.value is not None else None
+        if node.value is not None:
+            self.visit(node.value)
+        targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+        for target in targets:
+            self.visit(target)
+            if binding and isinstance(target, ast.Name):
+                self.names[target.id] = binding
+        if isinstance(node, ast.AnnAssign):
+            self.visit(node.annotation)
+
+    visit_AnnAssign = visit_Assign
+
+    visit_FunctionDef = visit_AsyncFunctionDef = visit_Lambda = _visit_scope
+
+    def visit_arguments(self, node: ast.arguments) -> None:
+        for arg in (
+            *node.posonlyargs,
+            *node.args,
+            node.vararg,
+            *node.kwonlyargs,
+            node.kwarg,
+        ):
+            if arg is not None:
+                self.visit(arg)
+
+    def visit_arg(self, node: ast.arg) -> None:
+        self.names.pop(node.arg, None)
+        self.generic_visit(node)
+
+    def visit_Name(self, node: ast.Name) -> None:
+        if isinstance(node.ctx, (ast.Store, ast.Del)):
+            self.names.pop(node.id, None)
+
+    def _comprehension(
+        self, node: ast.ListComp | ast.SetComp | ast.DictComp | ast.GeneratorExp
+    ) -> None:
+        outer = self.names.copy()
+        for generator in node.generators:
+            self.visit(generator.iter)
+            self.visit(generator.target)
+            for condition in generator.ifs:
+                self.visit(condition)
+        if isinstance(node, ast.DictComp):
+            self.visit(node.key)
+            self.visit(node.value)
+        else:
+            self.visit(node.elt)
+        self.names = outer
+
+    visit_ListComp = visit_SetComp = visit_DictComp = visit_GeneratorExp = (
+        _comprehension
+    )
+
+
+class _DeleteFilters(_ScopedReferences):
+    def __init__(self) -> None:
+        super().__init__()
+        self.lines: list[int] = []
+
+    def deleted_at(self, expr: ast.expr) -> bool:
         if isinstance(expr, ast.Call) and len(expr.args) == 1:
             func = expr.func
-            if (isinstance(func, ast.Name) and func.id in wrappers) or (
-                isinstance(func, ast.Attribute) and func.attr == "col"
+            if (
+                self.reference(func) == "sqlmodel.col"
+                or (isinstance(func, ast.Name) and func.id == "col")
+                or (isinstance(func, ast.Attribute) and func.attr == "col")
             ):
                 expr = expr.args[0]
         if isinstance(expr, ast.Name):
-            return expr.id == "deleted_at" or expr.id in aliases
+            return expr.id == "deleted_at" or self.names.get(expr.id) == "<deleted_at>"
         return isinstance(expr, ast.Attribute) and expr.attr == "deleted_at"
 
-    aliases: set[str] = set()
-    lines = []
+    def is_null(self, expr: ast.expr) -> bool:
+        if isinstance(expr, ast.Name):
+            return self.names.get(expr.id) == "<null>"
+        if isinstance(expr, ast.Constant):
+            return expr.value is None
+        return (
+            isinstance(expr, ast.Call)
+            and not expr.args
+            and not expr.keywords
+            and self.reference(expr.func)
+            in {
+                "sqlalchemy.null",
+                "sqlalchemy.sql.null",
+                "sqlalchemy.sql.expression.null",
+            }
+        )
 
-    def inspect(node: ast.AST) -> None:
-        nonlocal aliases
-        if isinstance(
-            node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)
+    def binding(self, value: ast.expr) -> str | None:
+        if self.deleted_at(value):
+            return "<deleted_at>"
+        if self.is_null(value):
+            return "<null>"
+        return self.reference(value)
+
+    def visit_Call(self, node: ast.Call) -> None:
+        if (
+            isinstance(node.func, ast.Attribute)
+            and node.func.attr in {"is_", "is_not", "isnot"}
+            and len(node.args) == 1
+            and self.deleted_at(node.func.value)
+            and self.is_null(node.args[0])
         ):
-            outer, aliases = aliases, set()
-            for child in ast.iter_child_nodes(node):
-                inspect(child)
-            aliases = outer
-            return
+            self.lines.append(node.lineno)
+        self.generic_visit(node)
+
+    def visit_Compare(self, node: ast.Compare) -> None:
         match node:
-            case (
-                ast.Assign(targets=[ast.Name(id=name)], value=value)
-                | ast.AnnAssign(target=ast.Name(id=name), value=value)
-            ) if value is not None:
-                if deleted_at(value):
-                    aliases.add(name)
-                else:
-                    aliases.discard(name)
-            case ast.Call(
-                func=ast.Attribute(value=column, attr="is_" | "is_not" | "isnot"),
-                args=[ast.Constant(value=None)],
-            ) if deleted_at(column):
-                lines.append(node.lineno)
             case ast.Compare(
                 left=left, ops=[ast.Eq() | ast.NotEq()], comparators=[right]
             ):
-                if (
-                    isinstance(right, ast.Constant)
-                    and right.value is None
-                    and deleted_at(left)
-                ) or (
-                    isinstance(left, ast.Constant)
-                    and left.value is None
-                    and deleted_at(right)
+                if (self.deleted_at(left) and self.is_null(right)) or (
+                    self.deleted_at(right) and self.is_null(left)
                 ):
-                    lines.append(node.lineno)
-        for child in ast.iter_child_nodes(node):
-            inspect(child)
+                    self.lines.append(node.lineno)
+        self.generic_visit(node)
 
-    inspect(tree)
-    return sorted(lines)
+
+def _manual_delete_filters(source: str) -> list[int]:
+    if "deleted_at" not in source:
+        return []
+    filters = _DeleteFilters()
+    filters.visit(ast.parse(source))
+    return sorted(filters.lines)
 
 
 class TestSoftDeleteScopes:
@@ -187,6 +298,12 @@ class TestSoftDeleteScopes:
             "sqlmodel.col(job.deleted_at).is_not(None)",
             "column(File.deleted_at).isnot(None)",
             "Model.deleted_at == None",
+            "Model.deleted_at == null()",
+            "empty() != renamed",
+            "col(Model.deleted_at).is_(sa.null())",
+            "renamed.is_not(sa.sql.null())",
+            "missing() == Model.deleted_at",
+            "Model.deleted_at != absent",
             "deleted_at.is_(None)",
             "deleted_at == None",
             "renamed.is_not(None)",
@@ -196,17 +313,31 @@ class TestSoftDeleteScopes:
     )
     def test_detects_handwritten_scope(self, expression: str) -> None:
         source = (
+            "from sqlalchemy import null, null as empty\n"
+            "import sqlalchemy as sa\n"
+            "missing = sa.null\n"
+            "absent = empty()\n"
             "from sqlmodel import col as column\n"
             "deleted_at = col(Model.deleted_at)\n"
             "renamed = column(File.deleted_at)\n"
             f"query.where({expression})"
         )
-        assert _manual_delete_filters(source) == [4]
+        assert _manual_delete_filters(source) == [8]
+
+    def test_checks_a_filter_before_rebinding_the_column(self) -> None:
+        source = "field = col(Model.deleted_at)\nfield = field.is_(None)"
+        assert _manual_delete_filters(source) == [2]
 
     @pytest.mark.parametrize(
         "expression",
         [
             "live(User)",
+            "from sqlalchemy import null\nnull = other\nModel.deleted_at != null()",
+            "from sqlalchemy import null\n[Model.deleted_at == null() for null in funcs]",
+            "from other import null\nModel.deleted_at == null()",
+            "from sqlalchemy import null\ndef query(null): return Model.deleted_at == null()",
+            "import sqlalchemy as sa\nsa = other\nModel.deleted_at.is_(sa.null())",
+            "from sqlalchemy import null\nModel.created_at.is_not(null())",
             "field = col(User.deleted_at)\nfield = col(User.id)\nfield.is_(None)",
             "def a(): field = col(User.deleted_at)\ndef b(field): field.is_(None)",
             "trashed(job)",
@@ -261,6 +392,15 @@ def _imported_roots(tree: ast.AST) -> set[str]:
 
 
 ASYNCIO_SCHEDULERS = {"create_task", "ensure_future"}
+SCHEDULER_IMPORTS = {
+    f"{module}.{name}"
+    for module in ("asyncio", "asyncio.tasks")
+    for name in ASYNCIO_SCHEDULERS
+} | {
+    "fastapi.BackgroundTasks",
+    "fastapi.background.BackgroundTasks",
+    "starlette.background.BackgroundTasks",
+}
 
 
 def _continues_here(node: ast.AST) -> bool:
@@ -300,60 +440,17 @@ def _worker_loop(node: ast.While) -> bool:
     return True
 
 
-class _SchedulerReferences(ast.NodeVisitor):
+class _SchedulerReferences(_ScopedReferences):
     def __init__(self) -> None:
-        self.names: dict[str, str] = {}
-        self.class_outer: dict[str, str] | None = None
+        super().__init__()
         self.in_worker_loop = False
         self.found = False
 
-    def visit_ImportFrom(self, node: ast.ImportFrom) -> None:
-        for alias in node.names:
-            name = alias.asname or alias.name
-            self.names.pop(name, None)
-            if node.level == 0 and (
-                (
-                    node.module in {"asyncio", "asyncio.tasks"}
-                    and alias.name in ASYNCIO_SCHEDULERS
-                )
-                or (
-                    node.module in {"asyncio", "asyncio.threads"}
-                    and alias.name == "to_thread"
-                )
-            ):
-                self.names[name] = alias.name
-
-    def visit_Import(self, node: ast.Import) -> None:
-        for alias in node.names:
-            name = alias.asname or alias.name.split(".", 1)[0]
-            self.names.pop(name, None)
-            if alias.name in {"asyncio", "asyncio.threads"}:
-                self.names[name] = "asyncio"
-
-    def visit_ClassDef(self, node: ast.ClassDef) -> None:
-        outer, enclosing = self.names, self.class_outer
-        self.class_outer = outer if enclosing is None else enclosing
-        self.names = self.class_outer.copy()
-        self.generic_visit(node)
-        self.names, self.class_outer = outer, enclosing
-        self.names.pop(node.name, None)
-
-    def _visit_scope(
-        self, node: ast.FunctionDef | ast.AsyncFunctionDef | ast.Lambda
-    ) -> None:
-        outer, enclosing, loop = self.names, self.class_outer, self.in_worker_loop
-        for value in (*node.args.defaults, *node.args.kw_defaults):
-            if value is not None:
-                self.visit(value)
-        if not isinstance(node, ast.Lambda):
-            outer.pop(node.name, None)
-        self.names = (outer if enclosing is None else enclosing).copy()
-        self.class_outer = None
+    def visit_body(self, node: ast.AST) -> None:
+        outer = self.in_worker_loop
         self.in_worker_loop = False
         self.generic_visit(node)
-        self.names, self.class_outer, self.in_worker_loop = outer, enclosing, loop
-
-    visit_FunctionDef = visit_AsyncFunctionDef = visit_Lambda = _visit_scope
+        self.in_worker_loop = outer
 
     def visit_While(self, node: ast.While) -> None:
         self.visit(node.test)
@@ -366,31 +463,20 @@ class _SchedulerReferences(ast.NodeVisitor):
             self.visit(statement)
 
     def _is_to_thread(self, expr: ast.expr) -> bool:
-        if isinstance(expr, ast.Name):
-            return self.names.get(expr.id) == "to_thread"
-        return (
-            isinstance(expr, ast.Attribute)
-            and expr.attr == "to_thread"
-            and isinstance(expr.value, ast.Name)
-            and self.names.get(expr.value.id) == "asyncio"
-        )
+        return self.reference(expr) in {
+            "asyncio.to_thread",
+            "asyncio.threads.to_thread",
+        }
 
     def _thread_result(self, value: ast.expr) -> bool:
         if isinstance(value, ast.Name):
-            return self.names.get(value.id) == "thread_result"
+            return self.names.get(value.id) == "<thread_result>"
         return isinstance(value, ast.Call) and self._is_to_thread(value.func)
 
-    def visit_Assign(self, node: ast.Assign) -> None:
-        binding = None
-        if self._is_to_thread(node.value):
-            binding = "to_thread"
-        elif self._thread_result(node.value):
-            binding = "thread_result"
-        self.visit(node.value)
-        for target in node.targets:
-            self.visit(target)
-            if binding and isinstance(target, ast.Name):
-                self.names[target.id] = binding
+    def binding(self, value: ast.expr) -> str | None:
+        return (
+            "<thread_result>" if self._thread_result(value) else self.reference(value)
+        )
 
     def visit_Await(self, node: ast.Await) -> None:
         value = node.value
@@ -398,60 +484,31 @@ class _SchedulerReferences(ast.NodeVisitor):
             self._thread_result(value)
             or (
                 isinstance(value, ast.Call)
-                and any(map(self._thread_result, value.args))
+                and (
+                    any(map(self._thread_result, value.args))
+                    or any(self._thread_result(kw.value) for kw in value.keywords)
+                )
             )
         ):
             self.found = True
         self.generic_visit(node)
 
-    def visit_arguments(self, node: ast.arguments) -> None:
-        for arg in (
-            *node.posonlyargs,
-            *node.args,
-            node.vararg,
-            *node.kwonlyargs,
-            node.kwarg,
-        ):
-            if arg is not None:
-                self.visit(arg)
-
-    def visit_arg(self, node: ast.arg) -> None:
-        self.names.pop(node.arg, None)
-        self.generic_visit(node)
-
     def visit_Name(self, node: ast.Name) -> None:
-        if node.id == "BackgroundTasks" or (
-            isinstance(node.ctx, ast.Load)
-            and self.names.get(node.id) in ASYNCIO_SCHEDULERS
+        if isinstance(node.ctx, ast.Load) and (
+            self.names.get(node.id) in SCHEDULER_IMPORTS
+            or (node.id == "BackgroundTasks" and node.id not in self.names)
         ):
             self.found = True
-        if isinstance(node.ctx, ast.Store):
-            self.names.pop(node.id, None)
+        super().visit_Name(node)
 
     def visit_Attribute(self, node: ast.Attribute) -> None:
-        if node.attr in ASYNCIO_SCHEDULERS or node.attr == "add_task":
+        if (
+            node.attr in ASYNCIO_SCHEDULERS
+            or node.attr == "add_task"
+            or self.reference(node) in SCHEDULER_IMPORTS
+        ):
             self.found = True
         self.generic_visit(node)
-
-    def _comprehension(
-        self, node: ast.ListComp | ast.SetComp | ast.DictComp | ast.GeneratorExp
-    ) -> None:
-        outer = self.names.copy()
-        for generator in node.generators:
-            self.visit(generator.iter)
-            self.visit(generator.target)
-            for condition in generator.ifs:
-                self.visit(condition)
-        if isinstance(node, ast.DictComp):
-            self.visit(node.key)
-            self.visit(node.value)
-        else:
-            self.visit(node.elt)
-        self.names = outer
-
-    visit_ListComp = visit_SetComp = visit_DictComp = visit_GeneratorExp = (
-        _comprehension
-    )
 
 
 def _schedules_work(tree: ast.AST) -> bool:
@@ -578,6 +635,39 @@ class TestBackgroundWorkBoundaries:
             ),
             pytest.param(
                 "def route(tasks: BackgroundTasks): pass", True, id="background-tasks"
+            ),
+            pytest.param(
+                "from fastapi import BackgroundTasks as Tasks\n"
+                "def route(tasks: Tasks): pass",
+                True,
+                id="background-tasks-renamed",
+            ),
+            pytest.param(
+                "from starlette.background import BackgroundTasks as Tasks\n"
+                "tasks = Tasks()",
+                True,
+                id="background-tasks-starlette",
+            ),
+            pytest.param(
+                "import fastapi as api\ndef route(tasks: api.BackgroundTasks): pass",
+                True,
+                id="background-tasks-qualified",
+            ),
+            pytest.param(
+                "from other import BackgroundTasks as Tasks\ntasks = Tasks()",
+                False,
+                id="background-tasks-unrelated",
+            ),
+            pytest.param(
+                "from other import BackgroundTasks\ntasks = BackgroundTasks()",
+                False,
+                id="background-tasks-other-module",
+            ),
+            pytest.param(
+                "from fastapi import BackgroundTasks as Tasks\n"
+                "def route(Tasks): return Tasks()",
+                False,
+                id="background-tasks-shadowed",
             ),
             pytest.param(
                 "def other():\n    from asyncio import create_task as spawn\n"
@@ -746,6 +836,61 @@ class TestBackgroundWorkBoundaries:
                 "    while True: await aio.to_thread(work)",
                 True,
                 id="thread-module-alias",
+            ),
+            pytest.param(
+                "import asyncio.threads\n"
+                "async def worker():\n    while True: await asyncio.threads.to_thread(work)",
+                True,
+                id="threads-qualified",
+            ),
+            pytest.param(
+                "import asyncio\nasync def worker():\n"
+                "    while True: await asyncio.wait_for(fut=asyncio.threads.to_thread(work), timeout=5)",
+                True,
+                id="threads-keyword",
+            ),
+            pytest.param(
+                "import asyncio\nasync def worker():\n    while True:\n"
+                "        pending = asyncio.to_thread(work)\n"
+                "        pending = await pending",
+                True,
+                id="threads-reassignment",
+            ),
+            pytest.param(
+                "import asyncio as aio\n"
+                "async def worker():\n    while True: await aio.threads.to_thread(work)",
+                True,
+                id="threads-root-alias",
+            ),
+            pytest.param(
+                "from asyncio import threads as pool\n"
+                "async def worker():\n    while True: await pool.to_thread(work)",
+                True,
+                id="threads-from-alias",
+            ),
+            pytest.param(
+                "import asyncio.threads as pool\n"
+                "async def worker():\n    while True: await pool.to_thread(work)",
+                True,
+                id="threads-module-alias",
+            ),
+            pytest.param(
+                "from asyncio.threads import to_thread as run\n"
+                "async def worker():\n    while True: await run(work)",
+                True,
+                id="threads-direct-alias",
+            ),
+            pytest.param(
+                "from asyncio import threads as pool\n"
+                "async def worker(pool):\n    while True: await pool.to_thread(work)",
+                False,
+                id="threads-shadowed",
+            ),
+            pytest.param(
+                "import asyncio\n"
+                "async def route(items):\n    while items: await asyncio.threads.to_thread(items.pop)",
+                False,
+                id="threads-bounded",
             ),
             pytest.param(
                 "from asyncio import to_thread as offload\n"

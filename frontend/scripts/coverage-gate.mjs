@@ -24,7 +24,7 @@
  */
 
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { join, matchesGlob, relative } from "node:path";
 
 const ROOT = new URL("..", import.meta.url).pathname;
 
@@ -88,20 +88,25 @@ const failures = [];
 const improvements = [];
 
 /** Newest mtime under a directory tree, for the staleness check. */
-const newestSource = (dir) => {
+const sourceInventory = (suiteDir, suite) => {
+  const eligible = [];
+  const exclude = ["src/**/*.{test,spec}.{ts,tsx}", "src/**/__tests__/**", "src/**/*.d.ts"];
+  if (suite.name === "app") exclude.push("src/generated/**", "src/test-support/**", "src/main.tsx");
   let newest = 0;
   const walk = (path) => {
     for (const entry of readdirSync(path, { withFileTypes: true })) {
-      if (entry.name === "node_modules" || entry.name === "coverage") continue;
+      if (entry.name === "node_modules") continue;
       const child = join(path, entry.name);
       if (entry.isDirectory()) walk(child);
       else if (/\.(ts|tsx)$/.test(entry.name)) {
         newest = Math.max(newest, statSync(child).mtimeMs);
+        const file = relative(suiteDir, child);
+        if (!exclude.some((pattern) => matchesGlob(file, pattern))) eligible.push(file);
       }
     }
   };
-  walk(dir);
-  return newest;
+  walk(join(suiteDir, "src"));
+  return { newest, eligible };
 };
 
 const pct = (entry, metric) => entry[metric].pct;
@@ -130,6 +135,28 @@ for (const suite of SUITES) {
     continue;
   }
 
+  const suiteDir = join(ROOT, suite.summary.replace(/coverage\/coverage-summary\.json$/, ""));
+  const suitePrefix = suiteDir.endsWith("/") ? suiteDir : `${suiteDir}/`;
+
+  const reportAge = statSync(path).mtimeMs;
+  const { newest, eligible } = sourceInventory(suiteDir, suite);
+  if (newest > reportAge) {
+    failures.push(
+      `${suite.name}: a source file is newer than ${suite.summary}, so this gate ` +
+        `would be judging a report that predates the change. Re-run \`pnpm coverage\`.`,
+    );
+  }
+
+  const missing = eligible.filter(
+    (file) => !Object.hasOwn(report, join(suiteDir, file)) && !Object.hasOwn(report, file),
+  );
+  if (missing.length > 0) {
+    failures.push(
+      `${suite.name}: missing coverage for ${missing.sort().join(", ")}. Re-run \`${suite.command}\`.`,
+    );
+    continue;
+  }
+
   const totalStatements = total.statements.total;
   const slack = slackFor(totalStatements);
 
@@ -154,9 +181,6 @@ for (const suite of SUITES) {
   const buckets = new Map(
     areas.map((area) => [area.prefix, { statements: [0, 0], branches: [0, 0] }]),
   );
-  const suiteDir = join(ROOT, suite.summary.replace(/coverage\/coverage-summary\.json$/, ""));
-  const suitePrefix = suiteDir.endsWith("/") ? suiteDir : `${suiteDir}/`;
-
   for (const [absolute, entry] of files) {
     const relative = absolute.startsWith(suitePrefix)
       ? absolute.slice(suitePrefix.length)
@@ -196,15 +220,6 @@ for (const suite of SUITES) {
         );
       }
     }
-  }
-
-  const reportAge = statSync(path).mtimeMs;
-  const sourceAge = newestSource(join(suiteDir, "src"));
-  if (sourceAge > reportAge) {
-    failures.push(
-      `${suite.name}: a source file is newer than ${suite.summary}, so this gate ` +
-        `would be judging a report that predates the change. Re-run \`pnpm coverage\`.`,
-    );
   }
 
   const width = Math.max(...METRICS.map((metric) => metric.length));

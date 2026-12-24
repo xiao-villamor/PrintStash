@@ -19,6 +19,14 @@ class TestMiseTasks:
         "task,expected",
         [
             (
+                "install",
+                [
+                    "frontend pnpm install",
+                    "backend uv sync --all-extras",
+                    "frontend pnpm exec playwright install chromium",
+                ],
+            ),
+            (
                 "lint",
                 [
                     "backend uv run ruff check .",
@@ -58,6 +66,28 @@ class TestMiseTasks:
 
         assert result.returncode == 0, result.stderr
         assert result.stdout.splitlines() == expected
+
+    def test_stops_install_after_a_failed_step(self, tmp_path):
+        body = tomllib.loads((REPO_ROOT / ".mise.toml").read_text())["tasks"][
+            "install"
+        ]["run"]
+        (tmp_path / "backend").mkdir()
+        (tmp_path / "frontend").mkdir()
+        stubs = """
+        uv() { return 17; }
+        pnpm() { echo "$*"; }
+        """
+
+        result = subprocess.run(
+            ["/bin/sh", "-c", stubs + body],
+            cwd=tmp_path,
+            env={"PATH": ""},
+            capture_output=True,
+            text=True,
+        )
+
+        assert result.returncode == 17
+        assert result.stdout.splitlines() == ["install"]
 
 
 def lookup(root, *query):
@@ -341,6 +371,22 @@ class TestTypeScriptLookup:
             ("quota.test.ts", 'const doc = `\nit("quota ok", () => {});\n`;'),
             ("quota.test.ts", 'const doc = `${`\nit("quota ok", () => {});\n`}`;'),
             ("quota.test.ts", 'it.skip("quota ok", () => {});'),
+            (
+                "quota.test.ts",
+                'describe.skip("ignored", () => {\nit("quota ok", () => {});\n});',
+            ),
+            (
+                "quota.test.ts",
+                'describe.skip.each([1])("group", () => {\nit("quota ok", () => {});\n});',
+            ),
+            (
+                "quota.test.ts",
+                'describe.skip("ignored", () => {\nconst re = /\\)\\)/;\nit("quota ok", () => {});\n});',
+            ),
+            (
+                "quota.test.ts",
+                'suite.skip(")", () => {\ndescribe("nested", () => {\nit("quota ok", () => {});\n});\n});',
+            ),
             ("quota.test.ts", 'it("quota ok", () => {});\ntest("quota ok", () => {});'),
         ],
     )
@@ -356,6 +402,9 @@ class TestTypeScriptLookup:
     def test_keeps_active_typescript(self, vitest_root):
         (vitest_root / "frontend/src/quota.test.ts").write_text(
             'const url = "https://example.test/*";\n'
+            'const doc = "describe.skip(";\n'
+            'describe.skip("ignored", () => {\nit("quota ok", () => {});\n});\n'
+            'describe.skip.each([fn(")")])("table", () => {\nit("quota ok", () => {});\n});\n'
             'it("quota ok", () => {});\n'
             'const closing = "*/";\n'
             '/*\nit("quota ok", () => {});\n*/'
@@ -591,6 +640,7 @@ class TestCriticalLookup:
             """/*\ntest("@critical user's $(echo .*)", async () => {});\n*/""",
             """const fixture = `\ntest("@critical user's $(echo .*)", async () => {});\n`;""",
             """test.describe("@critical user's $(echo .*)", () => {});""",
+            """test.describe.skip("ignored", () => {\ntest("@critical user's $(echo .*)", async () => {});\n});""",
         ],
     )
     def test_requires_a_test_declaration(self, manifest_root, source):

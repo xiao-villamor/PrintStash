@@ -1,10 +1,9 @@
 """Applying one action to many models at once: move, tag, label, delete.
 
-Every batch here is **all-or-nothing**, and that is the property the whole file exists to
-defend. A user selects forty models in the grid and hits move; if the request half-applies
-because one of them sits in a collection they cannot edit, they are left with a library in
-a state they never asked for and no way to tell which half moved. So a batch preflights
-every id, refuses the *whole* request on the first failure, and writes nothing.
+A missing model, a permission failure or an invalid destination rejects the whole
+request before it writes anything. Conditional moves and tag edits handle stale
+versions per model. The receipt identifies successful edits and reports an
+edit_conflict for each stale selection, as exercised by TestConditionalBatchEdit.
 
 "Writes nothing" is stronger than "moves nothing". A move names a destination and a tag
 batch names tags, and both are created on demand — so a batch that fails must not leave an
