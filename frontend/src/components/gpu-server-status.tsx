@@ -20,7 +20,6 @@ function hex(value: number): string {
   return `0x${value.toString(16).padStart(4, "0")}`;
 }
 
-/** What the GPU is and what it does; pointless rows of zeros without one. */
 function GpuDetails({
   status,
   device,

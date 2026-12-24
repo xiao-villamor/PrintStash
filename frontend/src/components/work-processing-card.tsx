@@ -8,7 +8,6 @@ import type { WorkDefinition } from "@/types";
 
 type ProcessingSetting = keyof WorkDerivativePolicy;
 
-/** The producers behind each switch: seven kinds of 3D file work share one setting. */
 const PROCESSING: readonly {
   setting: ProcessingSetting;
   definition: WorkDefinition["name"];

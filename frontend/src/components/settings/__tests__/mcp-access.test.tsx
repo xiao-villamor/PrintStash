@@ -17,7 +17,6 @@ function anAccess(patch: Partial<McpAccessRead> = {}): McpAccessRead {
   return { enabled: false, address: null, edit_epoch: "a".repeat(32), edit_version: 1, ...patch };
 }
 
-/** A server that keeps the choice it is given, so the page shows what was really saved. */
 function renderAccess(initial: McpAccessRead, routes: RouteTable = {}) {
   let access = initial;
   return renderSettings({

@@ -4,7 +4,6 @@ import { requireEditingBase, requireEditingReceipt } from "./editing";
 
 export interface McpAccessRead extends EditingBase {
   enabled: boolean;
-  /** The saved MCP URL, kept while assistants are turned off; `null` before one is chosen. */
   address: string | null;
 }
 

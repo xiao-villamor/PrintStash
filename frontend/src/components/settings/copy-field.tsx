@@ -18,7 +18,6 @@ export function CopyField({
   value: string;
   copyLabel: string;
   failed: string;
-  /** A second action on the same address, after the copy button. */
   action?: ReactNode;
 }) {
   const [status, setStatus] = useState<{ value: string; copied: boolean } | null>(null);

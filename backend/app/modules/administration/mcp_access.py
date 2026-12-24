@@ -13,7 +13,7 @@ from urllib.parse import urlsplit
 from pydantic import BaseModel, ConfigDict, Field
 from sqlmodel import Session, col, select
 
-from app.core.config import _overlay, settings
+from app.core.config import override_setting, settings
 from app.core.errors import ErrorKind, OperationError
 from app.db.models import LibraryRevision, SystemConfig, User
 from app.db.transactions import rollback_on_failure
@@ -75,7 +75,7 @@ def mcp_resource(address: str) -> str:
 def apply_mcp_overlay(config: SystemConfig) -> None:
     if config.mcp_enabled is None:
         return
-    _overlay[_KEY] = _saved_address(config) or "" if config.mcp_enabled else ""
+    override_setting(_KEY, _saved_address(config) or "" if config.mcp_enabled else "")
 
 
 def _saved_address(config: SystemConfig | None) -> str | None:

@@ -1,4 +1,3 @@
-/** Whether assistants can connect: one administrator read, and the command that changes it. */
 import { queryOptions, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { captureEditingBase } from "@/lib/api/editing";
 import { mcpAccessApi, type McpAccessChoice, type McpAccessRead } from "@/lib/api/mcp-access";
