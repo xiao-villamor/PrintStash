@@ -27,8 +27,8 @@ SLICE_INFO = "Metadata/slice_info.config"
 MAX_BYTES = 2 * 1024 * 1024
 MAX_ITEMS = 64
 MAX_TEXT = 512
-# The model's metadata precedes its resources. MakerWorld files carry the
-# design's whole description there, tens of kilobytes of HTML.
+# The model's metadata precedes its resources; the slicers write the
+# application within the first few hundred bytes.
 MAX_MODEL_HEAD_BYTES = 1024 * 1024
 # Orca 2.4+ writes a Bambu compatibility version separately from its own.
 _ORCA_COMPATIBILITY_VERSIONS = {b"02.06.00.51", b"02.08.01.55"}
