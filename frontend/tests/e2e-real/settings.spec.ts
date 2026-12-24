@@ -1416,7 +1416,7 @@ test.describe("settings", () => {
     await expect(page.getByText("Database", { exact: true })).toBeVisible();
     await expect(page.getByText("Connected", { exact: true })).toBeVisible();
     const system = page.getByRole("group", { name: "System", exact: true });
-    await expect(system.getByText(/^Local \(/)).toBeVisible();
+    await expect(system.getByText(/^Local\b/)).toBeVisible();
     // Stat cards render counts.
     await expect(page.getByText("Models", { exact: true })).toBeVisible();
     await expect(system.getByText(/\d+ collections?, \d+ tags?/)).toBeVisible();

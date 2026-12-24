@@ -515,7 +515,7 @@ export function personRow(page: Page, username: string): Locator {
     .getByRole("row", { name: username, exact: true });
 }
 
-/** Create a person who is not an administrator through Settings. */
+/** Create a person who is not an administrator through Settings, which then opens their page. */
 export async function createUser(
   page: Page,
   { username, password }: { username: string; password: string },
@@ -526,7 +526,7 @@ export async function createUser(
   await page.getByLabel("Initial password").fill(password);
   await page.getByLabel("Confirm password", { exact: true }).fill(password);
   await page.getByRole("button", { name: "Create", exact: true }).click();
-  await expect(personRow(page, username)).toBeVisible();
+  await expect(page.getByRole("heading", { name: username, exact: true })).toBeVisible();
 }
 
 /** Create a key for the whole account through Settings and close the only view of its secret. */

@@ -44,6 +44,12 @@ test.describe("account administration", () => {
     expect(createRequests).toHaveLength(1);
     const account: UserRead = await created.json();
     expect(account.email).toBeNull();
+    // A new account opens on its page, where what it can use is chosen.
+    await expect(page.getByRole("heading", { name: username, exact: true })).toBeVisible();
+    await page
+      .getByRole("navigation", { name: "Settings sections" })
+      .getByRole("button", { name: "Users", exact: true })
+      .click();
     const row = personRow(page, username);
     await expect(row).toBeVisible();
     await expect(page.getByRole("dialog", { name: "Create user", exact: true })).toHaveCount(0);

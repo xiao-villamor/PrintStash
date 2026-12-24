@@ -13,6 +13,7 @@ test.describe("users and access", () => {
   test("admin can promote, disable, and reset a user", async ({ page }) => {
     const username = `e2e-mgmt-${Date.now()}`;
     await createUser(page, { username, password: "initpass123" });
+    await page.goto("/settings?section=access");
 
     const row = personRow(page, username);
     async function chooseUserAction(name: string) {
