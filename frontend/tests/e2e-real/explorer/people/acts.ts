@@ -174,7 +174,7 @@ export const peopleActs: ActsOf<PeopleSteps> = {
     changes: () => [],
     prepare: async (page, { person, collection, role, deep }, { twice }) => {
       const card = await chooseCollection(page, person, collection);
-      await card.getByRole("checkbox", { name: "Include sub-collections" }).setChecked(deep);
+      await card.getByRole("checkbox", { name: "Include subcollections" }).setChecked(deep);
       await chooseRole(page, role);
       return clicking(button(card, "Grant"), twice);
     },

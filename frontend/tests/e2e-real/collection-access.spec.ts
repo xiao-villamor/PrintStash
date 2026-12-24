@@ -61,7 +61,7 @@ test.describe("collection access", () => {
         .getByRole("combobox")
         .filter({ has: page.getByRole("option", { name: "Admin", exact: true }) })
         .selectOption({ label: "Edit" });
-      const scope = card.getByRole("checkbox", { name: "Include sub-collections" });
+      const scope = card.getByRole("checkbox", { name: "Include subcollections" });
       await expect(scope).toBeChecked();
       await scope.click();
       await card.getByRole("button", { name: "Grant" }).click();
@@ -159,7 +159,7 @@ test.describe("collection access", () => {
       await picker.getByPlaceholder("Find destination").fill(rootName);
       await picker.getByRole("option", { name: new RegExp(`^${rootName} `) }).click();
       await expect(card.getByText("view", { exact: true })).toBeVisible();
-      await expect(card.getByRole("checkbox", { name: "Include sub-collections" })).toBeChecked();
+      await expect(card.getByRole("checkbox", { name: "Include subcollections" })).toBeChecked();
 
       const { token } = await authBundleFor(username, password);
       const visible = await page.request.get("/api/v1/collections/search", {

@@ -12,6 +12,7 @@ import { userMessage } from "@/lib/errors";
 import { useUiLocale } from "@/lib/i18n";
 import { Link } from "@/lib/link";
 import { uiText } from "@/lib/locale";
+import { accessDenied } from "@/lib/queries/settings-access";
 import {
   browserDevicesOptions,
   type BrowserPairingsTransport,
@@ -74,7 +75,8 @@ export function ExtensionSettings({
         {uiText("Loading…")}
       </p>
     );
-  const devices = (devicesQuery.data ?? []).filter((device) => device.revoked_at === null);
+  const paired = devicesQuery.isError && accessDenied(devicesQuery.error) ? [] : devicesQuery.data;
+  const devices = (paired ?? []).filter((device) => device.revoked_at === null);
   const connected = devices.length + apiKeys.extensionKeys.length > 0;
   const settingUp = apiKeys.receipt?.extension === true;
   return (

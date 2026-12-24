@@ -55,9 +55,15 @@ describe("WorkspaceMenu", () => {
       "Settings",
       "LanguageEnglish",
       "Connect MCP",
+      "Getting started",
       "Docsprintstash.org",
       "Log out",
     ]);
+  });
+  it("keeps the setup guide out of a member's menu", async () => {
+    renderMenu({ auth: memberSession() });
+    const menu = await openMenu();
+    expect(within(menu).queryByRole("menuitem", { name: "Getting started" })).toBeNull();
   });
   describe("Connect MCP", () => {
     const guide = "https://www.printstash.org/en/docs/guides/mcp-clients/";

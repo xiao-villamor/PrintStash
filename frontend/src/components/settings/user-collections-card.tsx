@@ -79,7 +79,7 @@ function CollectionRow({ userId, row }: { userId: number; row: CollectionGrantRe
                 }}
                 className="settings-access-toggle"
               >
-                {uiText("Include sub-collections")}
+                {uiText("Include subcollections")}
                 <span aria-hidden data-on={includeDescendants} className="settings-access-switch" />
               </button>
               <button

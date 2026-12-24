@@ -44,13 +44,13 @@ export function BackupReviews({
           {backupPolicy.review.phase === "ready" && !configRead.isError && (
             <section aria-label={uiText("library.latestVersion")} className="space-y-3">
               <dl className="grid grid-cols-2 gap-2 text-sm">
-                <dt>{t("settings.backupAutomaticEnable")}</dt>
+                <dt>{uiText("Back up every day")}</dt>
                 <dd>
                   {uiText(
                     backupPolicy.review.snapshot.automatic_backups_enabled ? "Enabled" : "Disabled",
                   )}
                 </dd>
-                <dt>{t("settings.backupAutomaticTime")}</dt>
+                <dt>{uiText("Time")}</dt>
                 <dd>
                   {uiText("{value1} UTC", {
                     value1: backupPolicy.review.snapshot.automatic_backup_time_utc,

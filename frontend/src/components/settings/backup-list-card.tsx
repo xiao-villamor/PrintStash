@@ -108,13 +108,13 @@ function BackupRow({
 
 function BackupTable({
   archives,
+  runs,
   onDetails,
 }: {
   archives: BackupArchives;
+  runs: BackupRun[];
   onDetails: (backup: BackupMeta) => void;
 }) {
-  const { user } = useAuth();
-  const runs = useQuery({ ...backupRunsOptions(), enabled: !!user?.is_superuser });
   const { catalog } = archives;
   if (catalog.read.isError)
     return (
@@ -134,7 +134,7 @@ function BackupTable({
       </p>
     );
   if (catalog.backups.length === 0)
-    return (
+    return archives.unowned.failed ? null : (
       <div className="px-4 py-8 text-center">
         <p className="text-sm font-medium">{uiText("No backups to restore")}</p>
         <p className="text-field text-muted-foreground">
@@ -163,7 +163,7 @@ function BackupTable({
         <BackupRow
           key={backupSourceKey(backup)}
           backup={backup}
-          run={runs.data?.find((run) => run.backup_id === backup.backup_id)}
+          run={runs.find((run) => run.backup_id === backup.backup_id)}
           archives={archives}
           onDetails={() => onDetails(backup)}
         />
@@ -181,8 +181,15 @@ export function BackupListCard({
   onRefresh: () => Promise<void>;
 }) {
   const { t } = useI18n();
+  const { user } = useAuth();
+  const runs = useQuery({ ...backupRunsOptions(), enabled: !!user?.is_superuser });
   const [tab, setTab] = useState<"backups" | "runs">("backups");
   const [details, setDetails] = useState<BackupMeta | null>(null);
+
+  async function refresh() {
+    if (user?.is_superuser) await Promise.all([onRefresh(), runs.refetch()]);
+  }
+
   return (
     <SettingsCard title={uiText("Your backups")}>
       {details && <BackupDetailsDialog backup={details} onClose={() => setDetails(null)} />}
@@ -203,13 +210,24 @@ export function BackupListCard({
           loading={archives.loading}
           aria-label={uiText("Refresh backups")}
           title={uiText("Refresh backups")}
-          onClick={() => void onRefresh()}
+          onClick={() => void refresh()}
         >
           {!archives.loading && <RotateCw className="size-4" aria-hidden />}
         </Button>
       </div>
       {tab === "backups" ? (
-        <BackupTable archives={archives} onDetails={setDetails} />
+        <>
+          {archives.unowned.failed && (
+            <ErrorState
+              layout="inline"
+              className="my-4"
+              title={uiText("Some backup sources could not be loaded.")}
+              onRetry={() => archives.unowned.refetch()}
+              retrying={archives.unowned.loading}
+            />
+          )}
+          <BackupTable archives={archives} runs={runs.data ?? []} onDetails={setDetails} />
+        </>
       ) : (
         <BackupRunHistory onPublished={() => void archives.catalog.read.refetch()} />
       )}

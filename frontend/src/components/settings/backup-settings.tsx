@@ -72,7 +72,6 @@ export function BackupSettings({
   const destinations = useBackupDestinations(active, preferences, archives.loading);
 
   async function refresh() {
-    if (!user?.is_superuser) return;
     await Promise.all([
       archives.catalog.read.refetch(),
       ...archives.unowned.refetch(),

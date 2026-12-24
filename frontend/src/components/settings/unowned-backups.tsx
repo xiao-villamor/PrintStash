@@ -170,11 +170,6 @@ function RemoteCandidates({ archives }: { archives: BackupArchives }) {
 export function UnownedBackups({ archives }: { archives: BackupArchives }) {
   return (
     <>
-      {archives.unowned.failed && (
-        <p role="alert" className="text-sm text-destructive">
-          {uiText("Some backup sources could not be loaded.")}
-        </p>
-      )}
       <LocalCandidates archives={archives} />
       <S3Candidates archives={archives} />
       <RemoteCandidates archives={archives} />

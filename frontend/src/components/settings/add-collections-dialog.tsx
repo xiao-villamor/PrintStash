@@ -228,11 +228,11 @@ export function AddCollectionsDialog({
           />
         </span>
         <span className="flex items-center gap-2.5">
-          <span aria-hidden>{uiText("Include sub-collections")}</span>
+          <span aria-hidden>{uiText("Include subcollections")}</span>
           <Switch
             checked={every || includeDescendants}
             onChange={setIncludeDescendants}
-            label={uiText("Include sub-collections")}
+            label={uiText("Include subcollections")}
             disabled={every}
           />
         </span>
