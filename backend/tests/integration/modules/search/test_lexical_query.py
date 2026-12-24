@@ -20,6 +20,45 @@ def projection():
     bind_content_projection(previous)
 
 
+class TestOrderedPassages:
+    def test_orders_like_matches_by_field_priority(
+        self, db_session, make_model, make_search_passage
+    ):
+        from printstash_core.search.passages import SearchSubject, SubjectType
+        from sqlmodel import select
+
+        from app.db.models import SearchPassage
+        from app.modules.search.lexical_query import ordered_passages
+
+        def passage(title, tags="", body=""):
+            model = make_model(title)
+            return make_search_passage(
+                SearchSubject(SubjectType.MODEL, model.id),
+                title=title,
+                tags_text=tags,
+                text=body,
+            )
+
+        body = passage("Mount", body="bracket")
+        substring = passage("Shelf bracket")
+        tagged = passage("Support", tags="bracket")
+        prefix = passage("Bracket kit")
+        exact = passage("Bracket")
+        allowed = select(SearchPassage.id)
+
+        rows = db_session.exec(
+            ordered_passages(db_session, "bracket", allowed, force_like=True)
+        ).all()
+
+        assert rows == [
+            (exact.id, 100.0),
+            (prefix.id, 80.0),
+            (tagged.id, 60.0),
+            (substring.id, 40.0),
+            (body.id, 10.0),
+        ]
+
+
 class TestLexicalQuery:
     @pytest.mark.parametrize(
         "query",

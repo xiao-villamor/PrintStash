@@ -30,7 +30,7 @@ from app.db.models import (
     Metadata,
 )
 from app.db.session import get_session_factory
-from app.modules.library.volume_metadata import apply_volume
+from app.db.volume_metadata import apply_volume
 from app.modules.media import gcode_parser, mesh_previews, resin, thumbnail
 from app.modules.media.mesh_contracts import ThumbnailStrategy
 from app.modules.media.preview_contracts import PreviewImageKind

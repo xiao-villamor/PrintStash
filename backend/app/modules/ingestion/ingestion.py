@@ -58,6 +58,7 @@ from app.db.projections import content_changed
 from app.db.scopes import live
 from app.db.session import SessionFactory, get_session_factory
 from app.db.text_bounds import column_length, fits
+from app.db.volume_metadata import apply_volume
 from app.modules.identity import rbac
 from app.modules.ingestion.commit_outcome import (
     CommitOutcome,
@@ -68,7 +69,7 @@ from app.modules.ingestion.profile_names import profile_model_name
 from app.modules.ingestion.unused_models import withdrawn_on_failure
 from app.modules.library import taxonomy
 from app.modules.library.restore_destination import restore_destination
-from app.modules.library.volume_metadata import apply_volume, incoming_volume
+from app.modules.library.volume_metadata import incoming_volume
 from app.modules.storage import storage
 from app.modules.storage.hashing import sha256_file
 from app.modules.storage.storage_backend.contracts import (

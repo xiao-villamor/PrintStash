@@ -54,8 +54,20 @@ async function addCamera(page: Page, name: string, source: string, color: string
   await dialog.getByRole("button", { name: "Test camera" }).click();
   await expectFrame(page, name, color);
   await captureEvidence(page, `test-${color}`);
-  await dialog.getByRole("button", { name: "Save", exact: true }).click();
-  await expect(dialog).toHaveCount(0);
+  const endpoint = `/api/v1${new URL(page.url()).pathname}/cameras`;
+  const [created] = await Promise.all([
+    page.waitForResponse(
+      (response) =>
+        response.request().method() === "POST" && new URL(response.url()).pathname === endpoint,
+    ),
+    dialog
+      .getByRole("button", { name: "Save", exact: true })
+      .click()
+      .then(async () => {
+        await expect(dialog).toHaveCount(0);
+      }),
+  ]);
+  expect(created.status()).toBe(201);
 }
 
 const test = base.extend<Record<never, never>, { source: string }>({

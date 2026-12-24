@@ -24,7 +24,16 @@ from sqlmodel import Session
 import app.modules.library.model_views.listing as models_listing
 import app.modules.library.model_views.pagination as models_pagination
 import app.modules.library.model_views.trash as models_trash
-from app.db.models import FileType, Metadata, Model, ModelStar, PrintJobState, User
+from app.db.models import (
+    CollectionRole,
+    FileType,
+    Metadata,
+    Model,
+    ModelStar,
+    PrintJobState,
+    User,
+)
+from app.modules.search.retrieval import search
 from app.schemas.models import ModelFilters, ModelSort
 from tests.factories import (
     build_file,
@@ -421,7 +430,151 @@ class TestListTrashed:
         assert sum(1 for i in seen if i in created) == 20
 
 
+class TestOrderedIds:
+    def test_search_continues_across_case_folded_name_ties(
+        self, db_session, superuser, make_model
+    ):
+        lower = make_model("Gear")
+        higher = make_model("gear")
+        make_model("Axle")
+        filters = ModelFilters(printed=False)
+
+        first = search(
+            db_session,
+            superuser,
+            "",
+            filters=filters,
+            sort=ModelSort.NAME_DESC,
+            limit=1,
+        )
+        assert first.next_cursor
+        following = search(
+            db_session,
+            superuser,
+            "",
+            filters=filters,
+            sort=ModelSort.NAME_DESC,
+            cursor=first.next_cursor,
+            limit=1,
+        )
+
+        assert [item.model.id for item in first.items + following.items] == [
+            higher.id,
+            lower.id,
+        ]
+
+    def test_limits_visible_candidates_after_sorting(
+        self, db_session, make_user, make_collection, grant_role, make_model
+    ):
+        reader = make_user()
+        shared = make_collection()
+        grant_role(reader, shared, CollectionRole.VIEW)
+        first = make_model("Alpha", collection=shared)
+        second = make_model("Bravo", collection=shared)
+        third = make_model("Charlie", collection=shared)
+        make_model("Absent", collection=shared)
+        hidden = make_model("Aardvark", collection=make_collection("Private"))
+        trashed = make_model("Abacus", collection=shared, trashed=True)
+
+        ids = models_pagination.ordered_ids(
+            db_session,
+            reader,
+            ModelFilters(),
+            ModelSort.NAME_ASC,
+            ids=[
+                third.id,
+                hidden.id,
+                trashed.id,
+                second.id,
+                first.id,
+                first.id,
+                trashed.id + 1,
+            ],
+            limit=2,
+        )
+
+        assert ids == [first.id, second.id]
+
+    def test_empty_candidates_exclude_the_whole_library(
+        self, db_session, superuser, make_model
+    ):
+        make_model()
+
+        assert (
+            models_pagination.ordered_ids(
+                db_session, superuser, ModelFilters(), ModelSort.NAME_ASC, ids=[]
+            )
+            == []
+        )
+
+    def test_accepts_the_candidate_limit(self, db_session, superuser, make_model):
+        model = make_model()
+
+        assert models_pagination.ordered_ids(
+            db_session,
+            superuser,
+            ModelFilters(),
+            ModelSort.DATE_DESC,
+            ids=list(range(model.id, model.id + 2048)),
+        ) == [model.id]
+
+    def test_rejects_excess_candidates(self, db_session, superuser):
+        with pytest.raises(ValueError, match="model_projection_limit"):
+            models_pagination.ordered_ids(
+                db_session,
+                superuser,
+                ModelFilters(),
+                ModelSort.DATE_DESC,
+                ids=list(range(1, 2050)),
+            )
+
+
 class TestReadItemsByIds:
+    def test_projects_only_live_visible_candidates_once(
+        self, db_session, make_user, make_collection, grant_role, make_model
+    ):
+        reader = make_user()
+        shared = make_collection()
+        grant_role(reader, shared, CollectionRole.VIEW)
+        visible = make_model(collection=shared)
+        make_model("Unrequested", collection=shared)
+        hidden = make_model("Hidden", collection=make_collection("Private"))
+        trashed = make_model("Trashed", collection=shared, trashed=True)
+
+        cards = models_listing.read_items_by_ids(
+            db_session,
+            reader,
+            [hidden.id, visible.id, trashed.id, visible.id, trashed.id + 1],
+        )
+
+        assert [card.id for card in cards] == [visible.id]
+
+    def test_empty_page_returns_no_cards(self, db_session, superuser, make_model):
+        make_model()
+
+        assert models_listing.read_items_by_ids(db_session, superuser, []) == []
+
+    def test_inactive_reader_gets_no_cards(self, db_session, make_user, make_model):
+        reader = make_user(superuser=True, active=False)
+        model = make_model()
+
+        assert models_listing.read_items_by_ids(db_session, reader, [model.id]) == []
+
+    def test_accepts_the_projection_limit(self, db_session, superuser, make_model):
+        model = make_model()
+
+        cards = models_listing.read_items_by_ids(
+            db_session, superuser, list(range(model.id, model.id + 2048))
+        )
+
+        assert [card.id for card in cards] == [model.id]
+
+    def test_rejects_excess_identities(self, db_session, superuser):
+        with pytest.raises(ValueError, match="model_projection_limit"):
+            models_listing.read_items_by_ids(
+                db_session, superuser, list(range(1, 2050))
+            )
+
     def test_rebinds_favorites_for_the_current_reader(
         self, db_session, make_user, make_model
     ):

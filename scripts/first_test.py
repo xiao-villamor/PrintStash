@@ -77,6 +77,9 @@ def mapped_test(query: str, *, descriptions: bool = False) -> Workflow | None:
         if all(matches_term(term, vocabulary, row.owner, row.test) for term in terms):
             matches.append(row)
     if len(matches) > 1:
+        exact = [row for row in matches if row.action == query]
+        if len(exact) == 1:
+            return exact[0]
         raise ValueError("Ambiguous query: " + ", ".join(row.action for row in matches))
     return matches[0] if matches else None
 
@@ -537,6 +540,21 @@ def critical_lookup(query: str, *, exact_only: bool) -> CriticalTest | None:
     return matches[0]
 
 
+def nearby_workflows(query: str) -> list[str]:
+    terms = words(query)
+    if len(terms) < 2 or "/" in query or "." in query:
+        return []
+    ranked = []
+    for row in workflow_pairs():
+        action = words(row.action)
+        if not terms & action:
+            continue
+        overlap = terms & (action | words(f"{row.symbol} {row.name} {row.description}"))
+        if len(overlap) >= 2:
+            ranked.append((-len(overlap), -len(terms & action), row.action))
+    return [action for _, _, action in sorted(ranked)[:3]]
+
+
 def lookup(query: str) -> tuple[str, str]:
     if not query:
         raise ValueError("No matching first test for an empty query")
@@ -554,11 +572,23 @@ def lookup(query: str) -> tuple[str, str]:
     if not mapped and len(words(query)) > 1:
         mapped = mapped_test(query, descriptions=True)
     if not mapped:
-        raise ValueError(f"No matching first test in APP-MAP.md or {MANIFEST}")
-    return (
-        f"{mapped.action} — {mapped.owner} ({mapped.symbol})",
-        mapped.target().command(),
-    )
+        message = f"No matching first test in APP-MAP.md or {MANIFEST}"
+        if options := nearby_workflows(query):
+            message += ". Related workflows: " + ", ".join(options)
+        raise ValueError(message)
+    heading = f"{mapped.action} — {mapped.owner} ({mapped.symbol})"
+    if query != mapped.action:
+        heading += mapped.description.rstrip()
+        related = [
+            row.action
+            for row in workflow_pairs()
+            if row.owner == mapped.owner
+            and row.symbol == mapped.symbol
+            and row != mapped
+        ]
+        if related:
+            heading += " Also: " + ", ".join(related)
+    return heading, mapped.target().command()
 
 
 def main() -> None:

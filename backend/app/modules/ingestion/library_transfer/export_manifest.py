@@ -44,11 +44,11 @@ from app.db.models import (
     User,
 )
 from app.db.scopes import live
+from app.db.volume_metadata import read_volume
 from app.modules.identity import rbac
 from app.modules.ingestion.library_transfer import saved_views
 from app.modules.ingestion.library_transfer.manifest import FORMAT, LEGACY_FORMAT
 from app.modules.ingestion.library_transfer.provenance_contexts import ProvenArtifact
-from app.modules.library.volume_metadata import read_volume
 
 
 @dataclass(frozen=True)

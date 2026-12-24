@@ -7,9 +7,10 @@ import hashlib
 import json
 from datetime import datetime
 
-from sqlalchemy import Float, case, cast, func
-from sqlalchemy.orm import lazyload
-from sqlmodel import Session, select
+from sqlalchemy import Float, Select, SQLColumnExpression, case, cast, func
+from sqlalchemy import select as sa_select
+from sqlalchemy.orm import Session as SASession
+from sqlmodel import Session, col, select
 
 from app.core.time import ensure_utc
 from app.db.models import (
@@ -29,30 +30,35 @@ from app.schemas.models import (
 )
 
 from .filters import filtered_with_rank
+from .listing import _lazy_model_tags
 from .projections import _hydrate_list_rows
 
 
 def _job_sort_stats():
-    completed = func.sum(case((PrintJob.state == PrintJobState.COMPLETED, 1), else_=0))
+    completed = func.sum(
+        case((col(PrintJob.state) == PrintJobState.COMPLETED, 1), else_=0)
+    )
     decided = func.sum(
         case(
             (
-                PrintJob.state.in_([PrintJobState.COMPLETED, PrintJobState.FAILED]),
+                col(PrintJob.state).in_(
+                    [PrintJobState.COMPLETED, PrintJobState.FAILED]
+                ),
                 1,
             ),
             else_=0,
         )
     )
     return (
-        select(
-            PrintJob.model_id.label("model_id"),
+        sa_select(
+            col(PrintJob.model_id).label("model_id"),
             (cast(completed, Float) / func.nullif(decided, 0)).label("success_rate"),
             func.max(PrintJob.finished_at).label("last_printed_at"),
             func.avg(PrintJob.actual_duration_s).label("average_duration_s"),
             func.sum(PrintJob.cost).label("total_cost"),
         )
         .where(live(PrintJob))
-        .group_by(PrintJob.model_id)
+        .group_by(col(PrintJob.model_id))
         .subquery("browse_job_stats")
     )
 
@@ -60,17 +66,17 @@ def _job_sort_stats():
 def _latest_gcode_metadata():
     ranked = (
         select(
-            File.model_id.label("model_id"),
-            Metadata.estimated_time_s.label("estimated_time_s"),
-            Metadata.filament_weight_g.label("filament_weight_g"),
+            col(File.model_id).label("model_id"),
+            col(Metadata.estimated_time_s).label("estimated_time_s"),
+            col(Metadata.filament_weight_g).label("filament_weight_g"),
             func.row_number()
             .over(
-                partition_by=File.model_id,
-                order_by=(File.uploaded_at.desc(), File.id.desc()),  # type: ignore[attr-defined]
+                partition_by=col(File.model_id),
+                order_by=(col(File.uploaded_at).desc(), col(File.id).desc()),
             )
             .label("row_number"),
         )
-        .join(Metadata, Metadata.file_id == File.id)
+        .join(Metadata, col(Metadata.file_id) == col(File.id))
         .where(File.file_type == FileType.GCODE, live(File))
         .subquery("ranked_gcode_metadata")
     )
@@ -87,9 +93,9 @@ def _latest_gcode_metadata():
 
 def _sort_value_and_statement(stmt, sort: ModelSort, rank=None):
     if sort == ModelSort.RELEVANCE:
-        return stmt, rank if rank is not None else Model.updated_at
+        return stmt, rank if rank is not None else col(Model.updated_at)
     if sort in (ModelSort.DATE_DESC, ModelSort.DATE_ASC):
-        return stmt, Model.updated_at
+        return stmt, col(Model.updated_at)
     if sort in (ModelSort.NAME_ASC, ModelSort.NAME_DESC):
         return stmt, func.lower(Model.name)
     if sort == ModelSort.FILAMENT_ASC:
@@ -196,7 +202,7 @@ def _apply_model_cursor(
     )
     if cursor:
         value, model_id, _total = cursor
-        id_after = Model.id < model_id if descending else Model.id > model_id
+        id_after = col(Model.id) < model_id if descending else col(Model.id) > model_id
         if value is None:
             stmt = stmt.where(expression.is_(None), id_after)
         else:
@@ -206,8 +212,19 @@ def _apply_model_cursor(
             )
     null_rank = case((expression.is_(None), 1), else_=0)
     order_value = expression.desc() if descending else expression.asc()
-    order_id = Model.id.desc() if descending else Model.id.asc()  # type: ignore[attr-defined]
+    order_id = col(Model.id).desc() if descending else col(Model.id).asc()
     return stmt.order_by(null_rank.asc(), order_value, order_id)
+
+
+def _page_rows(
+    session: SASession,
+    stmt: Select[Model],
+    sort_value: SQLColumnExpression[datetime | str | float | None],
+    limit: int,
+):
+    return session.execute(
+        stmt.options(_lazy_model_tags()).add_columns(sort_value).limit(limit + 1)
+    ).all()
 
 
 def page_items(
@@ -239,9 +256,7 @@ def page_items(
         total = decoded_cursor[2]
     stmt, sort_value = _sort_value_and_statement(filtered, sort, rank)
     stmt = _apply_model_cursor(stmt, sort_value, sort, decoded_cursor)
-    raw_rows = session.execute(
-        stmt.options(lazyload(Model.tags)).add_columns(sort_value).limit(limit + 1)
-    ).all()
+    raw_rows = _page_rows(session, stmt, sort_value, limit)
     has_more = len(raw_rows) > limit
     page_rows = raw_rows[:limit]
     models = [row[0] for row in page_rows]
@@ -272,7 +287,7 @@ def ordered_ids(
     if ids is not None:
         if len(ids) > 2048:
             raise ValueError("model_projection_limit")
-        filtered = filtered.where(Model.id.in_(ids))
+        filtered = filtered.where(col(Model.id).in_(ids))
     statement, expression = _sort_value_and_statement(filtered, sort, rank)
     statement = _apply_model_cursor(statement, expression, sort, None)
     return list(session.exec(statement.with_only_columns(Model.id).limit(limit)).all())

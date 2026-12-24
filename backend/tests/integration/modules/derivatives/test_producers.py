@@ -56,9 +56,9 @@ from app.db.models import (
     ModelCover,
 )
 from app.db.session import get_session_factory
+from app.db.volume_metadata import apply_volume, read_volume
 from app.modules.derivatives import kinds, policy, producers, records
 from app.modules.ingestion import extensions
-from app.modules.library.volume_metadata import apply_volume, read_volume
 from app.modules.media import mesh_isolation, toolpath
 from app.modules.media.mesh_contracts import (
     GeometryNotLoaded,

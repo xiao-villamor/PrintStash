@@ -134,9 +134,20 @@ jobs:
         working-directory: frontend
         run: pnpm install --frozen-lockfile
       - name: Verify the mapped workflow assertions
+        id: mapped
         if: matrix.suite == 'repository' && needs.select.outputs.workflows == 'true'
         working-directory: .
         run: python3 scripts/check_workflow_tests.py
+      - name: Check mapped test outcome
+        if: matrix.suite == 'repository'
+        env:
+          REQUESTED: ${{ needs.select.outputs.workflows }}
+          RESULT: ${{ steps.mapped.outcome }}
+        run: |
+          case "$REQUESTED:$RESULT" in
+            true:success|false:skipped) ;;
+            *) echo "Mapped test result does not match the selection" >&2; exit 1 ;;
+          esac
       - name: Test backend once without external resources
         run: ./scripts/test.sh pr ${{ matrix.paths }} -q --durations=20 --critical-suite=${{ matrix.suite }}
 
@@ -578,6 +589,8 @@ jobs:
             | (.select.outputs.jobs | fromjson) as $selected
             | (.select.outputs.backend | fromjson | map(.suite) | sort) as $rows
             | .select.result == "success"
+            and (.select.outputs.workflows == "true"
+              or ($event == "pull_request" and .select.outputs.workflows == "false"))
             and keys == ($all + ["select"] | sort)
             and ($selected | index("backend")) != null
             and $selected - $all == []

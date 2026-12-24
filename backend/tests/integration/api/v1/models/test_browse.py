@@ -124,6 +124,29 @@ class TestBrowseModels:
             (row["kind"], row[row["kind"]]["id"]) for row in response.json()["items"]
         ] == [("model", first.id), ("model", second.id), ("multipart", group.id)]
 
+    @pytest.mark.parametrize("sort", ["name-asc", "name-desc"])
+    def test_continues_across_equal_names(
+        self, client, auth_headers, make_model, make_multipart_model, sort
+    ):
+        first = make_model("Same")
+        second = make_model("SAME")
+        group = make_multipart_model("same")
+        params = {"sort": sort, "limit": 1}
+
+        for kind, expected in (
+            ("model", first),
+            ("model", second),
+            ("multipart", group),
+        ):
+            response = client.get(BROWSE, params=params, headers=auth_headers)
+            assert response.status_code == 200, response.text
+            page = response.json()
+            [item] = page["items"]
+            assert (item["kind"], item[kind]["id"]) == (kind, expected.id)
+            assert page["total"] == 3
+            params["cursor"] = page["next_cursor"]
+            assert bool(params["cursor"]) == (kind != "multipart")
+
     def test_preserves_unicode_name_order(
         self, client, auth_headers, make_model, make_multipart_model
     ):

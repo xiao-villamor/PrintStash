@@ -1,5 +1,7 @@
 """Native configuration is a narrow immutable projection of resolved settings."""
 
+from contextlib import contextmanager
+
 import pytest
 
 from app.core import native_settings
@@ -13,6 +15,31 @@ def fresh_projection(monkeypatch):
 
 
 class TestCapture:
+    @pytest.mark.parametrize("value", [object(), float("inf")])
+    def test_rejects_non_scalar_override(self, monkeypatch, value):
+        monkeypatch.setitem(_overlay, "model_thumbnail_width", value)
+
+        with pytest.raises(ValueError, match="invalid native setting value"):
+            native_settings.capture()
+
+    def test_captures_the_completed_reload(self, monkeypatch):
+        from app.core import config
+
+        updated = {"model_thumbnail_width": 640, "max_render_jobs": 3}
+        partial = {"model_thumbnail_width": 320, "max_render_jobs": 1}
+
+        @contextmanager
+        def finish_reload():
+            partial.update(updated)
+            yield
+
+        monkeypatch.setattr(config, "_overlay", partial)
+        monkeypatch.setattr(config, "_overlay_lock", finish_reload())
+
+        values = native_settings.capture()
+
+        assert {key: values[key] for key in updated} == updated
+
     def test_worker_receives_the_3mf_cover_preference(self, monkeypatch):
         monkeypatch.setitem(_overlay, "prefer_rendered_3mf_preview", False)
 

@@ -16,7 +16,7 @@ from sqlmodel import Session, col, delete, select
 from app.core.time import utcnow
 from app.db.models import ArtifactMaterialRequirement, File, Metadata
 from app.db.session import get_session_factory
-from app.modules.library.volume_metadata import apply_volume
+from app.db.volume_metadata import apply_volume
 from app.modules.media.mesh_contracts import MeshMeasurements
 from app.modules.media.sliced_archive import SlicedArchive, inspect_sliced_archive
 from app.modules.media.three_mf_preview import EmbeddedGcodeError

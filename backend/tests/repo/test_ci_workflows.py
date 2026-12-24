@@ -601,6 +601,41 @@ class TestQuickGate:
         assert self._gate(self._needs(), event=event)
 
     @pytest.mark.parametrize(
+        "value",
+        [None, "", "typo", "TRUE", True, False],
+        ids=[
+            "missing",
+            "empty",
+            "unknown",
+            "uppercase",
+            "boolean-true",
+            "boolean-false",
+        ],
+    )
+    def test_gate_validates_mapped_test_selection(
+        self, value: str | bool | None
+    ) -> None:
+        needs = self._needs("docs/README.md")
+        outputs = needs["select"]["outputs"]
+        if value is None:
+            del outputs["workflows"]
+        else:
+            outputs["workflows"] = value
+
+        assert not self._gate(needs)
+
+    @pytest.mark.parametrize(
+        "event", ["pull_request", "push", "merge_group", "workflow_dispatch"]
+    )
+    def test_gate_allows_explicit_map_omission_only_on_pull_requests(
+        self, event: str
+    ) -> None:
+        needs = self._needs()
+        needs["select"]["outputs"]["workflows"] = "false"
+
+        assert self._gate(needs, event=event) == (event == "pull_request")
+
+    @pytest.mark.parametrize(
         "jobs",
         ["", "[]", "null", '["frontend"]', '["backend", "other"]'],
         ids=["empty", "none", "null", "no-backend", "unknown"],
@@ -996,6 +1031,37 @@ class TestQuickGate:
         assert run["working-directory"] == "."
         assert run["run"] == "python3 scripts/check_workflow_tests.py"
         assert all(not step.get("continue-on-error") for step in guarded)
+        assert run["id"] == "mapped"
+        check = steps[steps.index(run) + 1]
+        assert check["if"] == "matrix.suite == 'repository'"
+        assert check["env"] == {
+            "REQUESTED": "${{ needs.select.outputs.workflows }}",
+            "RESULT": "${{ steps.mapped.outcome }}",
+        }
+        assert not check.get("continue-on-error")
+
+    @pytest.mark.parametrize(
+        "selection,outcome,accepted",
+        [
+            ("true", "success", True),
+            ("false", "skipped", True),
+            ("true", "skipped", False),
+            ("true", "failure", False),
+            ("true", "", False),
+            ("false", "success", False),
+            ("", "skipped", False),
+        ],
+    )
+    def test_requires_the_mapped_test_outcome(self, selection, outcome, accepted):
+        steps = _workflow("ci.yml")["jobs"]["backend"]["steps"]
+        check = next(s for s in steps if s.get("name") == "Check mapped test outcome")
+        result = subprocess.run(
+            ["bash", "-ec", check["run"]],
+            env={"REQUESTED": selection, "RESULT": outcome},
+            capture_output=True,
+        )
+
+        assert (result.returncode == 0) == accepted
 
     def test_requires_passing_browser_smokes(self) -> None:
         steps = _workflow("ci.yml")["jobs"]["browser-smoke"]["steps"]

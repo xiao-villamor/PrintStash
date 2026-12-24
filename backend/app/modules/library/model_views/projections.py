@@ -32,11 +32,11 @@ from app.db.models import (
     User,
 )
 from app.db.scopes import live
+from app.db.volume_metadata import read_volume
 from app.modules.derivatives.kinds import MESH_TYPES
 from app.modules.derivatives.sliced_reads import meshless_archives
 from app.modules.identity import rbac
 from app.modules.library import collection_tree
-from app.modules.library.volume_metadata import read_volume
 from app.modules.media.fingerprints import ALGORITHM_VERSION
 from app.modules.media.sliced_archive import SlicedGeometry
 from app.modules.media.thumbnail_urls import thumb_url

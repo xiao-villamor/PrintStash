@@ -56,14 +56,22 @@ def installed() -> bool:
     return _snapshot is not None
 
 
+def _scalar(value: object) -> str | int | float | bool | None:
+    if value is None or type(value) is str or type(value) is int or type(value) is bool:
+        return value
+    if type(value) is float and math.isfinite(value):
+        return value
+    raise ValueError("invalid native setting value")
+
+
 def capture() -> dict[str, str | int | float | bool | None]:
     """Capture effective values together; the parent already validated settings."""
     if _snapshot is not None:
         return dict(_snapshot)
-    from app.core.config import _overlay
+    from app.core.config import overlay_snapshot
     from app.core.config import settings as application_settings
 
-    overlay = dict(_overlay)
+    overlay = overlay_snapshot()
     values = {
         name: overlay[name]
         if overlay.get(name) is not None
@@ -72,7 +80,7 @@ def capture() -> dict[str, str | int | float | bool | None]:
     }
     # Closed-set settings cross as their wire value; readers parse them back.
     return {
-        name: value.value if isinstance(value, Enum) else value
+        name: _scalar(value.value if isinstance(value, Enum) else value)
         for name, value in values.items()
     }
 
@@ -84,14 +92,7 @@ def install(values: object) -> None:
         raise RuntimeError("native settings already installed")
     if not isinstance(values, dict) or set(values) != _NAMES:
         raise ValueError("invalid native settings fields")
-    if any(
-        type(value) not in (str, int, float, bool, type(None))
-        or isinstance(value, float)
-        and not math.isfinite(value)
-        for value in values.values()
-    ):
-        raise ValueError("invalid native setting value")
-    _snapshot = MappingProxyType(dict(values))
+    _snapshot = MappingProxyType({key: _scalar(value) for key, value in values.items()})
 
 
 class _NativeSettings:

@@ -30,6 +30,7 @@ import sys
 from collections import Counter, defaultdict
 from collections.abc import Mapping, Set
 from dataclasses import dataclass
+from importlib.util import resolve_name
 from io import BytesIO
 from pathlib import Path
 
@@ -40,6 +41,7 @@ from pathlib import Path
 ONE_WAY_OWNERS: Mapping[str, tuple[str, ...]] = {
     "app.db": ("app.modules",),
     "app.modules.analytics": ("app.modules.library",),
+    "app.modules.derivatives": ("app.modules.library",),
     "app.modules.identity": ("app.modules",),
     "app.modules.media": ("app.modules.derivatives",),
     "app.modules.notifications": ("app.modules.administration",),
@@ -77,6 +79,29 @@ class Dependency:
 def module_name(path: Path, root: Path) -> str:
     parts = path.relative_to(root).with_suffix("").parts
     return ".".join(parts[:-1] if parts[-1] == "__init__" else parts)
+
+
+def _literal_module(call: ast.Call) -> str | None:
+    def argument(position: int, keyword: str) -> str | None:
+        value = (
+            call.args[position]
+            if len(call.args) > position
+            else next((kw.value for kw in call.keywords if kw.arg == keyword), None)
+        )
+        if isinstance(value, ast.Constant) and isinstance(value.value, str):
+            return value.value
+        return None
+
+    module = argument(0, "name")
+    if not module or not module.startswith("."):
+        return module
+    package = argument(1, "package")
+    if not package:
+        return None
+    try:
+        return resolve_name(module, package)
+    except ImportError:
+        return None
 
 
 def imports(
@@ -124,6 +149,7 @@ def imports(
             self.aliases = previous.copy()
             self.generic_visit(node)
             self.aliases = previous
+            self.aliases.pop(node.name, None)
             self.class_parent = parent
 
         def visit_FunctionDef(
@@ -149,6 +175,7 @@ def imports(
                     self.visit_annotation(type_param)
                 if node.returns:
                     self.visit_annotation(node.returns)
+                self.aliases.pop(node.name, None)
 
             previous = self.aliases
             parent = self.class_parent
@@ -168,16 +195,39 @@ def imports(
         visit_AsyncFunctionDef = visit_FunctionDef
         visit_Lambda = visit_FunctionDef
 
+        def module_bindings(self, value: ast.expr) -> frozenset[tuple[str, bool]]:
+            if isinstance(value, ast.Name):
+                return self.aliases.get(value.id, frozenset())
+            if not isinstance(value, ast.Call):
+                return frozenset()
+            match value.func:
+                case ast.Name(id=local):
+                    expected = "importlib.import_module"
+                case ast.Attribute(value=ast.Name(id=local), attr="import_module"):
+                    expected = "importlib"
+                case _:
+                    return frozenset()
+            bindings = self.aliases.get(local)
+            if not bindings or not (module := _literal_module(value)):
+                return frozenset()
+            return frozenset(
+                (module, self.runtime and runtime)
+                for target, runtime in bindings
+                if target == expected
+                and (runtime or not self.runtime or self.annotation)
+            )
+
+        def visit_Call(self, node: ast.Call) -> None:
+            for module, runtime in self.module_bindings(node):
+                result.add(Dependency(name, module, "", runtime, self.depth > 0))
+            self.generic_visit(node)
+
         def visit_Assign(self, node: ast.Assign) -> None:
             self.generic_visit(node)
-            target = (
-                self.aliases.get(node.value.id)
-                if isinstance(node.value, ast.Name)
-                else None
-            )
+            target = self.module_bindings(node.value)
             for binding in node.targets:
                 if isinstance(binding, ast.Name):
-                    if target is None:
+                    if not target:
                         self.aliases.pop(binding.id, None)
                     else:
                         self.aliases[binding.id] = target
@@ -373,26 +423,23 @@ def imports(
             while isinstance(value, ast.Attribute):
                 parts.append(value.attr)
                 value = value.value
-            if isinstance(value, ast.Name):
-                for module, runtime in self.aliases.get(value.id, ()):
-                    if self.runtime and not runtime and not self.annotation:
-                        continue
-                    private = node.attr.startswith("_") and not node.attr.startswith(
-                        "__"
-                    )
-                    if private or (
-                        name.startswith("app.api.") and module.startswith("app.")
-                    ):
-                        target = ".".join([module, *reversed(parts[1:])])
-                        result.add(
-                            Dependency(
-                                name,
-                                target,
-                                node.attr,
-                                self.runtime and runtime,
-                                self.depth > 0,
-                            )
+            for module, runtime in self.module_bindings(value):
+                if self.runtime and not runtime and not self.annotation:
+                    continue
+                private = node.attr.startswith("_") and not node.attr.startswith("__")
+                if private or (
+                    name.startswith("app.api.") and module.startswith("app.")
+                ):
+                    target = ".".join([module, *reversed(parts[1:])])
+                    result.add(
+                        Dependency(
+                            name,
+                            target,
+                            node.attr,
+                            self.runtime and runtime,
+                            self.depth > 0,
                         )
+                    )
             self.generic_visit(node)
 
     Visitor().visit(ast.parse(source, filename))

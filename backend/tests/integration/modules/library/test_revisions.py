@@ -121,11 +121,14 @@ class TestRemoveRevision:
         actor = make_user(superuser=True)
         model = make_model()
         old = make_file(model, recommended=True)
-        newest = make_file(model)
+        newest = make_file(model, version=3)
+        middle = make_file(model, version=2)
 
         remove_revision(db_session, actor, model.id, old.id)
 
+        db_session.refresh(middle)
         db_session.refresh(newest)
+        assert middle.is_recommended is False
         assert newest.is_recommended is True
 
     def test_records_the_actor_on_the_retained_row(

@@ -51,6 +51,109 @@ def write_modules(root, *modules):
 
 class TestImports:
     @pytest.mark.parametrize(
+        ("source", "kind"),
+        [
+            (
+                "from importlib import import_module\n"
+                "m = import_module('app.modules.printing.provider')\nm._helper()",
+                "runtime",
+            ),
+            (
+                "import importlib as il\ndef run():\n"
+                "    il.import_module('app.modules.printing.provider')._helper()",
+                "deferred",
+            ),
+            (
+                "from importlib import import_module as load\nif TYPE_CHECKING:\n"
+                "    m = load('app.modules.printing.provider')\n    m._helper()",
+                "type",
+            ),
+            (
+                "from importlib import import_module as load\n"
+                "m = load(name='app.modules.printing.provider')\nm._helper()",
+                "runtime",
+            ),
+            (
+                "import importlib\n"
+                "m: object = importlib.import_module('app.modules.printing.provider')\nm._helper()",
+                "runtime",
+            ),
+        ],
+        ids=["assigned", "inline", "named-alias", "keyword", "annotated"],
+    )
+    def test_tracks_literal_import_module(self, source, kind):
+        target = "app.modules.printing.provider"
+        dependencies = imports(source, "app.modules.library.commands")
+
+        assert {(d.symbol, d.kind) for d in dependencies if d.target == target} == {
+            ("", kind),
+            ("_helper", kind),
+        }
+        assert {
+            d.private_key for d in outside_private_uses(dependencies, {target})
+        } == {"app.modules.library.commands -> app.modules.printing.provider._helper"}
+
+    @pytest.mark.parametrize(
+        "source",
+        [
+            "from other import import_module\nimport_module('app.other')",
+            "import other as il\nil.import_module('app.other')",
+            "import importlib as il\ndef f(il): il.import_module('app.other')",
+            "from importlib import import_module as load\nload = other\nload('app.other')",
+            "from importlib import import_module as load\ndef load(name): pass\nload('app.other')",
+            "import importlib as il\nclass il: pass\nil.import_module('app.other')",
+            "def f(): import importlib as il\nil.import_module('app.other')",
+            "if TYPE_CHECKING: import importlib\nimportlib.import_module('app.other')",
+            "import importlib\nimportlib.import_module('app.' + name)",
+            "import importlib\nimportlib.import_module('.app.other', current)",
+            "import importlib\nimportlib.import_module('...app.other', 'app')",
+        ],
+        ids=[
+            "other",
+            "object",
+            "parameter",
+            "rebound",
+            "function",
+            "class",
+            "local",
+            "type",
+            "computed",
+            "computed-package",
+            "above-root",
+        ],
+    )
+    def test_ignores_unresolved_import_module(self, source):
+        dependencies = imports(source, "app.modules.library.commands")
+
+        assert not {d for d in dependencies if d.target.startswith("app.")}
+
+    def test_records_standalone_import_module(self):
+        dependencies = imports(
+            "import importlib\ndef run(): importlib.import_module('app.modules.media.native_camera')",
+            "app.modules.media.worker_template",
+        )
+
+        assert {
+            d.kind
+            for d in dependencies
+            if d.target == "app.modules.media.native_camera"
+        } == {"deferred"}
+
+    def test_scopes_import_module_result(self):
+        dependencies = imports(
+            "import importlib\n"
+            "m = importlib.import_module('app.modules.printing.provider')\n"
+            "def f(m): m._shadow()\n"
+            "def g(): m._helper()\n"
+            "m = other()\nm._rebound()",
+            "app.modules.library.commands",
+        )
+
+        assert violations(dependencies) == {
+            "app.modules.library.commands -> app.modules.printing.provider._helper"
+        }
+
+    @pytest.mark.parametrize(
         "source",
         [
             "from app.modules.library import operations\noperations.settings.enabled",
@@ -754,10 +857,11 @@ class TestMutualOwnerDependencies:
         [
             ("media", "derivatives", "parser", "sliced_reads"),
             ("analytics", "library", "metric_reads", "model_views"),
+            ("derivatives", "library", "producers", "volume_metadata"),
             ("printing", "library", "costing", "multipart_models"),
             ("notifications", "administration", "notifications", "runtime_config"),
         ],
-        ids=["media", "analytics", "printing", "notifications"],
+        ids=["media", "analytics", "derivatives", "printing", "notifications"],
     )
     def test_rejects_reverse_module_imports(
         self, tmp_path, wrapper, kind, provider, consumer, module, reference
@@ -778,6 +882,33 @@ class TestMutualOwnerDependencies:
             f"app.modules.{provider} -> app.modules.{consumer} reverses "
         )
         assert f"{reference} [{kind}]" in entry
+
+    @pytest.mark.parametrize(
+        "arguments",
+        [
+            "'.library.volume_metadata', 'app.modules'",
+            "name='.library.volume_metadata', package='app.modules'",
+            "'..library.volume_metadata', package='app.modules.derivatives'",
+        ],
+    )
+    def test_rejects_relative_dynamic_reverse_imports(self, tmp_path, arguments):
+        write_modules(
+            tmp_path,
+            (
+                "app/modules/library/read.py",
+                "from app.modules.derivatives import facts",
+            ),
+            (
+                "app/modules/derivatives/facts.py",
+                f"from importlib import import_module as load\nload({arguments})",
+            ),
+        )
+
+        [entry] = inspect(tmp_path)["mutual_owner_dependencies"]
+        assert entry.startswith(
+            "app.modules.derivatives -> app.modules.library reverses "
+        )
+        assert "app.modules.library.volume_metadata [runtime]" in entry
 
     @pytest.mark.parametrize(
         "dependent",

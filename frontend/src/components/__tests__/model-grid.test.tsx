@@ -395,6 +395,10 @@ afterEach(() => {
 });
 
 describe("ModelBrowser", () => {
+  beforeAll(async function loadDocumentBrowser() {
+    await import("@/components/document-browser");
+  });
+
   describe("library actions", () => {
     it("keeps library commands beside Filters", async () => {
       renderVault({ models: [aModelListItem({ name: "Benchy" })] });

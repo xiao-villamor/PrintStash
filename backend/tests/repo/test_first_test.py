@@ -122,6 +122,63 @@ def workflow_rows():
 
 class TestFirstTest:
     @pytest.mark.parametrize(
+        "query,assertion",
+        [
+            ("model listing pagination", "test_continues_across_equal_names"),
+            (
+                "materials version conflict",
+                "test_rejects_different_instant_without_writing",
+            ),
+            (
+                "artifact uncertain commit",
+                "test_unknown_commit_resolution_keeps_the_published_blob",
+            ),
+            (
+                "search visibility member",
+                "test_scopes_multipart_subjects_to_the_current_member",
+            ),
+            (
+                "delete recommended revision",
+                "test_promotes_the_newest_surviving_revision",
+            ),
+            ("reset model cover", "test_reset_exposes_the_latest_automatic_thumbnail"),
+            ("purge multipart guides", "test_purge_detaches_guides"),
+            ("model document access", "test_model_document_access_follows_model"),
+        ],
+    )
+    def test_separates_adjacent_conditions(self, query, assertion):
+        result = lookup(REPO_ROOT, query)
+
+        assert result.returncode == 0, result.stderr
+        assert result.stdout.splitlines()[-1].endswith(f"::{assertion} -q")
+
+    def test_suggests_related_headings_without_guessing_an_assertion(self):
+        result = lookup(REPO_ROOT, "materials version offset")
+
+        assert result.returncode == 2
+        assert not result.stdout
+        assert "Printer materials → version check" in result.stderr
+        assert "Materials → version conflict" in result.stderr
+        assert "test.sh" not in result.stderr
+
+    def test_shows_the_verified_condition(self):
+        result = lookup(REPO_ROOT, "printer materials")
+
+        assert result.returncode == 0, result.stderr
+        heading, command = result.stdout.splitlines()
+        assert "same instant" in heading
+        assert "version conflict" in heading
+        assert "test_accepts_returned_version_in_equivalent_timezones" in command
+
+    @pytest.mark.parametrize("query", ["search access", "persist_artifact"])
+    def test_offers_nearby_assertions_without_a_command(self, query):
+        result = lookup(REPO_ROOT, query)
+
+        assert result.returncode == 2
+        assert "Ambiguous" in result.stderr
+        assert not result.stdout
+
+    @pytest.mark.parametrize(
         "query,owner,command",
         [
             (
