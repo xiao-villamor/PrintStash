@@ -3619,6 +3619,8 @@
     "one": "{value1} Datei ignoriert — hier sind nur Modelldateien und Archive ({value3}) zulässig.",
     "other": "{value1} Dateien ignoriert — hier sind nur Modelldateien und Archive ({value3}) zulässig."
   },
+  "uploads.waiting": "Wartet",
+  "uploads.waitingForConnection": "Wartet auf die Verbindung. Der Upload läuft von selbst weiter.",
   "uploads.queued": {
     "one": "{value1} Upload eingereiht — verfolge den Fortschritt im Aufgabencenter",
     "other": "{value1} Uploads eingereiht — verfolge den Fortschritt im Aufgabencenter"
@@ -5471,6 +5473,11 @@
   "multipart.mixedDeleteHelp": "Ausgewählte Modelle und mehrteilige Sets werden in den Papierkorb verschoben. Ordner kannst du aus dem Papierkorb wiederherstellen, ihre Modelle separat. In einem Set referenzierte Modelle bleiben in deiner Bibliothek, sofern sie nicht separat oder in einem ausgewählten Ordner ausgewählt wurden.",
   "library.selectAllMatching": "Alle passenden Elemente auswählen",
   "library.matchingSelected": "{count} passende Elemente ausgewählt",
+  "library.matchingProgress": "Wird ausgewählt … {count} von {total}",
+  "library.matchingStoppedAt": "Auswahl bei {count} von {total} angehalten",
+  "library.matchingStopped": "Auswahl angehalten",
+  "library.continueMatching": "Fortsetzen",
+  "library.tooManyMatching": "{count} Elemente passen, aber höchstens {limit} lassen sich auf einmal auswählen. Grenze die Suche oder die Filter ein.",
   "build.backToSet": "Zurück zum mehrteiligen Set",
   "build.plan": "Build-Details",
   "build.planHelp": "Gib diesem Build einen Namen und wähle, wie viele vollständige Objekte du herstellen möchtest.",

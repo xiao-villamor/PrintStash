@@ -3619,6 +3619,8 @@
     "one": "{value1} file ignored — only Model files and archives ({value3}) are accepted here.",
     "other": "{value1} files ignored — only Model files and archives ({value3}) are accepted here."
   },
+  "uploads.waiting": "Waiting",
+  "uploads.waitingForConnection": "Waiting for the connection. The upload continues by itself.",
   "uploads.queued": {
     "one": "Queued {value1} upload — track progress in the task center",
     "other": "Queued {value1} uploads — track progress in the task center"
@@ -5471,6 +5473,11 @@
   "multipart.mixedDeleteHelp": "Selected models and multipart sets move to Trash. Folders can be restored from Trash; their models restore separately. Models referenced by a set stay in your library unless selected separately or inside a selected folder.",
   "library.selectAllMatching": "Select all matching items",
   "library.matchingSelected": "{count} matching items selected",
+  "library.matchingProgress": "Selecting… {count} of {total}",
+  "library.matchingStoppedAt": "Selection stopped at {count} of {total}",
+  "library.matchingStopped": "Selection stopped",
+  "library.continueMatching": "Continue",
+  "library.tooManyMatching": "{count} items match, and at most {limit} can be selected at once. Narrow the search or the filters.",
   "build.backToSet": "Back to multipart set",
   "build.plan": "Build details",
   "build.planHelp": "Name this build and choose how many complete objects to make.",

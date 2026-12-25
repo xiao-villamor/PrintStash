@@ -4,6 +4,7 @@ import type { LibraryEntry } from "@/features/library/navigation-state";
 import { lazyImport } from "@/lib/lazy-component";
 import { getSessionVersion } from "@/lib/session-transport";
 import type { ModelListItem, TagRead } from "@/types";
+import type { SelectedModel } from "@/types/library-browse";
 import type { BatchRun, InterruptedReceipt } from "./batch-run";
 import { useBatchDelete } from "./use-batch-delete";
 import { useBatchMove } from "./use-batch-move";
@@ -22,7 +23,7 @@ function useBatchCommands(selection: LibrarySelection, { entry, refresh }: Libra
     entry: LibraryEntry;
     receipt: InterruptedReceipt;
     intent: string[];
-    models: ModelListItem[];
+    models: SelectedModel[];
   } | null>(null);
   const run: BatchRun = {
     selection,

@@ -855,13 +855,18 @@ def make_notification_delivery(db_session: Session) -> MakeNotificationDelivery:
 
 
 def _drop_planner_statistics(session: Session) -> None:
+    """Delete the statistics and make the connection read its schema again.
+
+    ``ANALYZE sqlite_schema`` is not enough: older releases, 3.46 for one, forget
+    the index statistics but keep the row count they estimated for each table.
+    """
     connection = session.connection()
     if connection.exec_driver_sql(
         "SELECT 1 FROM sqlite_schema WHERE name = 'sqlite_stat1'"
     ).first():
         connection.exec_driver_sql("DELETE FROM sqlite_stat1")
-        # The planner keeps the statistics it loaded until told to reload them.
-        connection.exec_driver_sql("ANALYZE sqlite_schema")
+        session.commit()
+        session.connection().exec_driver_sql("PRAGMA writable_schema=RESET")
     session.commit()
 
 
@@ -875,6 +880,18 @@ def no_planner_statistics(db_session: Session) -> Iterator[None]:
     _drop_planner_statistics(db_session)
     yield
     _drop_planner_statistics(db_session)
+
+
+@pytest.fixture
+def bound_similarity() -> Iterator[None]:
+    """Let library filters see Similar Models, as the composed application does."""
+    from app.modules.library.model_views import extensions
+    from app.modules.similarity import projections
+
+    previous = extensions._annotations
+    extensions.bind_annotations(projections)
+    yield
+    extensions.bind_annotations(previous)
 
 
 @pytest.fixture

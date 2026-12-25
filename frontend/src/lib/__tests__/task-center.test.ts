@@ -1960,6 +1960,28 @@ describe("waitForImportJob", () => {
     await expect(pending).rejects.toThrow(/Timed out/);
   });
 
+  it("waits out an outage longer than its own limit", async () => {
+    listJobs.mockRejectedValue(new TypeError("Failed to fetch"));
+    const pending = tc.waitForImportJob("job-1", "Import", 5_000);
+    void pending.catch(() => {});
+    await vi.advanceTimersByTimeAsync(60_000);
+
+    listJobs.mockResolvedValue([jobOne({ state: "completed" })]);
+    window.dispatchEvent(new Event("online"));
+    await vi.advanceTimersByTimeAsync(100);
+
+    await expect(pending).resolves.toMatchObject({ state: "completed" });
+  });
+
+  it("gives up when the server answers without the Jobs", async () => {
+    listJobs.mockRejectedValue(new Error("internal_server_error"));
+    const pending = tc.waitForImportJob("job-1", "Import", 5_000);
+    void pending.catch(() => {});
+    await vi.advanceTimersByTimeAsync(6_000);
+
+    await expect(pending).rejects.toThrow(/Timed out/);
+  });
+
   it("keeps polling after a failed sync", async () => {
     // Losing the network must not end the wait: the job is still running on the
     // server, and the answer arrives when the connection comes back.

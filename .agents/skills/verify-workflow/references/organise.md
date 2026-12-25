@@ -13,7 +13,7 @@ row "Trash".
 | Layer | Code |
 | --- | --- |
 | Browser | [`useTaxonomyCommands`](../../../../frontend/src/features/library/taxonomy.ts) for collections, [`moveLibraryModels`](../../../../frontend/src/features/library/batch-edits.ts) for moves, [`ModelTagsField`](../../../../frontend/src/components/model-detail/model-tags-field.tsx) for tags, [`useSettingsTrashCommand`](../../../../frontend/src/lib/queries/settings-trash.ts) for Trash |
-| Route | [`batch_move_models`, `batch_tag_models`, `delete_model`, `restore_model`](../../../../backend/app/api/v1/models.py) |
+| Route | [`batch_move_models`, `batch_tag_models`](../../../../backend/app/api/v1/model_batches.py), [`delete_model`, `restore_model`](../../../../backend/app/api/v1/models.py) |
 | Move and tag | [`batch_move_models`, `batch_tag_models`](../../../../backend/app/modules/library/commands.py) |
 | Trash | [`soft_delete_model`, `restore_model`, `restore_resource`](../../../../backend/app/modules/library/trash.py) |
 

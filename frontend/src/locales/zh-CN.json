@@ -3592,6 +3592,8 @@
   "uploads.ignored": {
     "other": "已忽略 {value1} 个文件 — 此处仅接受模型文件和压缩包（{value3}）。"
   },
+  "uploads.waiting": "等待中",
+  "uploads.waitingForConnection": "正在等待连接。上传会自动继续。",
   "uploads.queued": {
     "other": "已将 {value1} 个上传文件加入队列 — 可在任务中心跟踪进度"
   },
@@ -5418,6 +5420,11 @@
   "multipart.mixedDeleteHelp": "所选模型和多部件套装会移至回收站。文件夹可以从回收站恢复，其中的模型需单独恢复。除非单独选择或包含在所选文件夹中，否则套装引用的模型会保留在模型库中。",
   "library.selectAllMatching": "选择所有匹配项",
   "library.matchingSelected": "已选择 {count} 个匹配项",
+  "library.matchingProgress": "正在选择… {count} / {total}",
+  "library.matchingStoppedAt": "选择已在 {count} / {total} 处停止",
+  "library.matchingStopped": "选择已停止",
+  "library.continueMatching": "继续",
+  "library.tooManyMatching": "有 {count} 个匹配项，但一次最多只能选择 {limit} 个。请缩小搜索或筛选范围。",
   "build.backToSet": "返回多部件套装",
   "build.plan": "构建详情",
   "build.planHelp": "为此构建命名，并选择要打印几件完整成品。",

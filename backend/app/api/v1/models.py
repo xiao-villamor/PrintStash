@@ -20,7 +20,6 @@ from fastapi import (
     APIRouter,
     Depends,
     Form,
-    Header,
     HTTPException,
     Query,
     Request,
@@ -58,6 +57,7 @@ from app.api.command_actor import (
 from app.api.command_execution import bounded_command
 from app.api.edit_preconditions import edit_precondition
 from app.api.revision_upload import RevisionUploadActor, authorize_revision_upload
+from app.api.v1 import model_batches, model_browse, model_selection
 from app.core.config import settings
 from app.core.security import (
     ApiKeyOperation,
@@ -113,7 +113,6 @@ from app.modules.library.edit_preconditions import (
     expected_base,
 )
 from app.modules.library.edit_preconditions import claim as claim_edit
-from app.modules.library.model_views import browse as models_browse
 from app.modules.library.restore_destination import restore_destination
 from app.modules.library.trash import (
     PurgeConflictError,
@@ -154,15 +153,6 @@ from app.modules.work import nudge
 from app.modules.work import service as work_service
 from app.schemas.editing import EditPrecondition
 from app.schemas.jobs import JobAccepted
-from app.schemas.library_browse import (
-    BrowsePage,
-    BrowseQuery,
-    BrowseRevisionRead,
-    BrowseThumbnailQuery,
-    BrowseThumbnailsRead,
-    CollectionPreviewQuery,
-    CollectionPreviewRead,
-)
 from app.schemas.models import (
     ArtifactOutcomeRead,
     CollectionSizeRead,
@@ -172,12 +162,7 @@ from app.schemas.models import (
     LibraryCountsRead,
     LibraryGrowthRead,
     ManualPrintJobCreate,
-    ModelBatchDelete,
-    ModelBatchMove,
-    ModelBatchResult,
-    ModelBatchTags,
     ModelCoverSource,
-    ModelEditBatchResult,
     ModelFacetsRead,
     ModelFilters,
     ModelListItem,
@@ -190,8 +175,6 @@ from app.schemas.models import (
     OutlinerModelRead,
     PrintFailureCategoryEdit,
     PrintStatisticsRead,
-    RevisionBatchLabels,
-    RevisionBatchResult,
     TagSetUpdate,
     TrashedModelRead,
     TrashPurgeRead,
@@ -228,6 +211,8 @@ router = APIRouter(
     tags=["models"],
     dependencies=[Depends(_reject_retired_group_queries)],
 )
+router.include_router(model_browse.router)
+router.include_router(model_selection.router)
 
 
 def _model_filters(**values) -> ModelFilters:
@@ -391,55 +376,6 @@ def list_models(
         limit=limit,
         offset=offset,
     )
-
-
-@router.get(
-    "/browse/revision",
-    response_model=BrowseRevisionRead,
-    summary="Check library catalog and authorization revisions",
-)
-def browse_revision(
-    current_user: User = Depends(require_user),
-    session: Session = Depends(get_session),
-) -> BrowseRevisionRead:
-    return models_browse.revision(session)
-
-
-@router.get(
-    "/browse/thumbnails",
-    response_model=BrowseThumbnailsRead,
-    summary="Read bounded authorized thumbnail arrivals without rebuilding cards",
-)
-def browse_thumbnails(
-    query: Annotated[BrowseThumbnailQuery, Query()],
-    current_user: User = Depends(require_user),
-    session: Session = Depends(get_session),
-) -> BrowseThumbnailsRead:
-    return models_browse.thumbnail_items(session, current_user, query.model_id)
-
-
-@router.get(
-    "/browse/collection-preview",
-    response_model=CollectionPreviewRead,
-    summary="Read four authorized collection cover references without card metadata",
-)
-def collection_preview(
-    query: Annotated[CollectionPreviewQuery, Query()],
-    current_user: User = Depends(require_user),
-    session: Session = Depends(get_session),
-) -> CollectionPreviewRead:
-    return models_browse.collection_preview(session, current_user, query.collection)
-
-
-@router.get(
-    "/browse", response_model=BrowsePage, summary="Revision-checked mixed library cards"
-)
-def browse_models(
-    query: Annotated[BrowseQuery, Query()],
-    current_user: User = Depends(require_user),
-    session: Session = Depends(get_session),
-) -> BrowsePage:
-    return models_browse.page_items(session, current_user, query)
 
 
 @router.get(
@@ -1830,106 +1766,7 @@ async def import_print_jobs_from_printer(
         ) from exc
 
 
-@router.post(
-    "/batch/move",
-    response_model=ModelEditBatchResult,
-    dependencies=[Depends(require_auth)],
-    summary="Move several models to a collection",
-    description=(
-        "Moves the given models into one destination collection. The destination "
-        "is resolved once: an empty path means root (superuser only) and a missing "
-        "path is created (superuser only). Every model is preflighted for existence "
-        "and edit access; preflight failure rejects the whole request without writes. "
-        "Conditional version conflicts skip only stale Models; succeeded_versions "
-        "records the exact versions acknowledged by this transaction."
-    ),
-)
-@allow_scoped_api_key(ApiKeyOperation.EDIT)
-def batch_move_models(
-    payload: ModelBatchMove,
-    current_user: User = Depends(require_user),
-    session: Session = Depends(get_session),
-    edit_contract: str | None = Header(
-        default=None, alias="X-PrintStash-Edit-Contract"
-    ),
-) -> ModelEditBatchResult:
-    # Validate the shared destination up front — these are whole-request errors,
-    # not per-item, because the destination is the same for everyone. Creating a
-    # *missing* collection is deferred until we know at least one model will move
-    # (below), so a fully-failed batch never leaves an orphan empty collection.
-    return model_commands.batch_move_models(
-        payload=payload,
-        current_user=current_user,
-        session=session,
-        edit_contract=edit_contract,
-    )
-
-
-@router.post(
-    "/batch/tags",
-    response_model=ModelEditBatchResult,
-    dependencies=[Depends(require_auth)],
-    summary="Add and/or remove tags on several models",
-    description=(
-        "Additive tag editing across a selection: tags in `add` are created if "
-        "missing and appended (idempotent); tags in `remove` are detached if "
-        "present. Each model keeps its other tags. Every model is preflighted; any "
-        "missing or non-editable model rejects the whole request without writes. "
-        "Conditional version conflicts skip only stale Models; succeeded_versions "
-        "records the exact versions acknowledged by this transaction."
-    ),
-)
-@allow_scoped_api_key(ApiKeyOperation.EDIT)
-def batch_tag_models(
-    payload: ModelBatchTags,
-    current_user: User = Depends(require_user),
-    session: Session = Depends(get_session),
-    edit_contract: str | None = Header(
-        default=None, alias="X-PrintStash-Edit-Contract"
-    ),
-) -> ModelEditBatchResult:
-    return model_commands.batch_tag_models(
-        payload=payload,
-        current_user=current_user,
-        session=session,
-        edit_contract=edit_contract,
-    )
-
-
-@router.patch(
-    "/batch/revision-labels",
-    response_model=RevisionBatchResult,
-    dependencies=[Depends(require_auth)],
-    summary="Set the label on several G-code revisions",
-)
-def batch_set_revision_labels(
-    payload: RevisionBatchLabels,
-    current_user: User = Depends(require_user),
-    session: Session = Depends(get_session),
-) -> RevisionBatchResult:
-    return model_commands.batch_set_revision_labels(
-        payload=payload, current_user=current_user, session=session
-    )
-
-
-@router.post(
-    "/batch/delete",
-    response_model=ModelBatchResult,
-    dependencies=[Depends(require_auth)],
-    summary="Soft-delete several models",
-    description=(
-        "Moves the given models to the trash. Every model is preflighted; any missing "
-        "or non-editable model rejects the whole request without writes."
-    ),
-)
-def batch_delete_models(
-    payload: ModelBatchDelete,
-    current_user: User = Depends(require_user),
-    session: Session = Depends(get_session),
-) -> ModelBatchResult:
-    return model_commands.batch_delete_models(
-        payload=payload, current_user=current_user, session=session
-    )
+router.include_router(model_batches.router)
 
 
 @router.patch(

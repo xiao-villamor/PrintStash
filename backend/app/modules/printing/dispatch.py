@@ -245,7 +245,7 @@ async def send_to_printer(
         _require_file_role(session, current_user, f, CollectionRole.EDIT)
         if (
             stock is None
-            or fleet.admitted_plate(stock, f) != plate_index
+            or stock.plate_of(f) != plate_index
             or p.provider != original_provider
         ):
             raise OperationError("stock_selection_changed", kind=ErrorKind.CONFLICT)

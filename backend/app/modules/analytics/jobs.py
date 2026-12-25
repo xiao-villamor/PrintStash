@@ -8,7 +8,6 @@ from sqlmodel import Session
 from app.core.logging import get_logger
 from app.core.time import utcnow
 from app.db.models import (
-    AnalyticsFactKind,
     AnalyticsProjectionState,
     JobKind,
     LaneName,
@@ -22,7 +21,12 @@ from app.modules.analytics.generation import (
     needs_rebuild,
     verification_due,
 )
-from app.modules.analytics.outbox import PendingPrintJob, acknowledge, pending_query
+from app.modules.analytics.outbox import (
+    acknowledge,
+    changed_cost_owners,
+    pending_cost_changes,
+    pending_query,
+)
 from app.modules.work import events, nudge
 from app.modules.work.contracts import JobContext, JobDefinition, Step, WorkItem
 from app.modules.work.sources import idle_window
@@ -89,19 +93,16 @@ def _project(ctx: JobContext) -> None:
         )
         # Capture the revision before taking the read snapshot. A concurrent
         # invalidation remains pending if it races publication or acknowledgement.
-        cost_changes = [
-            PendingPrintJob(*row)
-            for row in session.exec(pending_query(AnalyticsFactKind.COST_LEDGER))
-        ]
+        cost_changes = pending_cost_changes(session)
         cost_changed = False
         if rebuild:
             duckdb_projection.rebuild_print_projection(session, config.path)
         elif cost_changes:
             cost_changed = duckdb_projection.refresh_cost_projection(
-                session, config.path
+                session, config.path, changed_cost_owners(cost_changes)
             )
-        if cost_changes:
-            acknowledge(session, AnalyticsFactKind.COST_LEDGER, cost_changes)
+        for kind, changes in cost_changes.items():
+            acknowledge(session, kind, changes)
         count = duckdb_projection.project_print_jobs(session, config.path)
         statistics_count = duckdb_projection.project_statistics(session, config.path)
         changed = rebuild or cost_changed or count > 0 or statistics_count > 0

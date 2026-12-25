@@ -149,6 +149,7 @@
     "app/modules/printing/printer_edits.py",
     "app/modules/printing/printer_files.py",
     "app/modules/printing/printer_inspection.py",
+    "app/modules/printing/plate_reading.py",
     "app/modules/printing/printer_jobs.py",
     "app/modules/printing/printer_provider.py",
     "app/modules/printing/printer_reports.py",

@@ -28,6 +28,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useLocation } from "@tanstack/react-router";
+import { printerArtwork } from "@/lib/orca-printer-images";
 import { TestRouter } from "@/test-support/router";
 
 import { PrintersPage } from "@/components/printers-list";
@@ -751,17 +752,14 @@ describe("PrinterCard", () => {
 
   it("defaults to local FDM artwork for an unknown model", () => {
     renderPrintersPage({ printers: [makePrinter()] });
-    expect(screen.getByAltText("Printer")).toHaveAttribute(
-      "src",
-      "/images/printers/generic-fdm.png",
-    );
+    expect(screen.getByAltText("Printer")).toHaveAttribute("src", printerArtwork(null).imageUrl);
   });
 
   it("loads the exact P1S cover only after enabling model artwork", () => {
     renderPrintersPage({ printers: [makePrinter({ model_name: "Bambu Lab P1S" })] });
     expect(screen.getByRole("img", { name: "Bambu Lab P1S printer" })).toHaveAttribute(
       "src",
-      "/images/printers/generic-fdm.png",
+      printerArtwork(null).imageUrl,
     );
 
     act(() => writePrinterCardImagePreference(true));
@@ -773,7 +771,7 @@ describe("PrinterCard", () => {
     fireEvent.error(screen.getByAltText("Bambu Lab P1S printer"));
     expect(screen.getByAltText("Bambu Lab P1S printer")).toHaveAttribute(
       "src",
-      "/images/printers/generic-fdm.png",
+      printerArtwork(null).imageUrl,
     );
   });
 

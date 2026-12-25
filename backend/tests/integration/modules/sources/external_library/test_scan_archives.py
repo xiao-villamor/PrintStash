@@ -19,6 +19,7 @@ from pathlib import Path
 import pytest
 from sqlmodel import Session, col, select
 
+from app.core.time import utcnow
 from app.db.models import (
     Collection,
     ExternalLibraryArchiveMode,
@@ -250,6 +251,54 @@ class TestMountedReconciliation:
         external_library.scan_library(library.id)
 
         assert _listed(db_session) == {"new/kit.zip": "new"}
+
+    def test_an_unchanged_archive_revives_its_trashed_folder(
+        self, nas: Path, db_session: Session, make_external_library
+    ) -> None:
+        _drop(nas / "Kit", "kit.zip")
+        library = make_external_library(nas, archive_mode=LIST)
+        external_library.scan_library(library.id)
+        folder = db_session.exec(select(Collection)).one()
+        folder.deleted_at = utcnow()
+        db_session.add(folder)
+        db_session.commit()
+
+        external_library.scan_library(library.id)
+
+        db_session.refresh(folder)
+        assert folder.deleted_at is None
+
+    @pytest.mark.parametrize(
+        "mode",
+        [ExternalLibraryCollectionMode.MIRROR, ExternalLibraryCollectionMode.SINGLE],
+        ids=["mirrored", "single-target"],
+    )
+    def test_an_unchanged_archive_returns_to_the_collection_of_its_folder(
+        self,
+        nas: Path,
+        db_session: Session,
+        make_external_library,
+        make_collection,
+        mode: ExternalLibraryCollectionMode,
+    ) -> None:
+        _drop(nas / "Kit", "kit.zip")
+        library = make_external_library(
+            nas,
+            archive_mode=LIST,
+            collection_mode=mode,
+            target_collection_id=make_collection(name="Target").id,
+        )
+        external_library.scan_library(library.id)
+        row = db_session.exec(select(SourceArchive)).one()
+        home = row.collection_id
+        row.collection_id = make_collection(name="Elsewhere").id
+        db_session.add(row)
+        db_session.commit()
+
+        external_library.scan_library(library.id)
+
+        db_session.refresh(row)
+        assert row.collection_id == home
 
     def test_drops_every_archive_once_the_source_ignores_them(
         self, nas: Path, db_session: Session, make_external_library

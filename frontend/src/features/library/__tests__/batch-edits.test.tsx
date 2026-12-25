@@ -400,6 +400,8 @@ describe("conditional Library batch edits", () => {
 describe("Library batch edits and the tree", () => {
   const deleted = (ids: number[]) =>
     json({ succeeded_ids: ids, succeeded_count: ids.length, failed: [], failed_count: 0 });
+  const idsUpTo = (count: number) => Array.from({ length: count }, (_, index) => index + 1);
+  const selectedIn = (init?: RequestInit): number[] => JSON.parse(String(init?.body)).model_ids;
   const isTreeStale = () => queryClient.getQueryState(queryKeys.outliner)?.isInvalidated;
   function renderWithTree(routes: RouteTable) {
     return renderApp(<div />, { seed: [[queryKeys.outliner, []]], routes });
@@ -421,7 +423,7 @@ describe("Library batch edits and the tree", () => {
       "POST /api/v1/models/batch/move": json(accepted),
       "POST /api/v1/models/batch/tags": json(accepted),
       "POST /api/v1/models/batch/delete": deleted([1]),
-      "POST /api/v1/models/1/restore": json({ id: 1 }),
+      "POST /api/v1/models/batch/restore": deleted([1]),
     });
 
     await run();
@@ -495,14 +497,11 @@ describe("Library batch edits and the tree", () => {
       expect(kindsOf(posted)).toEqual(["unconfirmed"]);
     });
 
-    it("declares one change for a deletion of 50 while the server is failing", async () => {
-      const ids = Array.from({ length: 50 }, (_, index) => index + 1);
-      renderWithTree(
-        Object.fromEntries(ids.map((id) => [`POST /api/v1/models/${id}/restore`, fault])),
-      );
+    it("declares one change for a deletion while the server is failing", async () => {
+      renderWithTree({ "POST /api/v1/models/batch/restore": fault });
       const posted = vi.spyOn(BroadcastChannel.prototype, "postMessage");
 
-      await expect(restoreLibraryModels(queryClient, ids)).rejects.toThrow("unavailable");
+      await expect(restoreLibraryModels(queryClient, idsUpTo(501))).rejects.toThrow("unavailable");
 
       expect(kindsOf(posted)).toEqual(["unconfirmed"]);
     });
@@ -523,14 +522,71 @@ describe("Library batch edits and the tree", () => {
     expect(app.requestsWithMethod("POST")).toHaveLength(2);
   });
 
-  it("makes the tree stale when only part of an undo is accepted", async () => {
-    renderWithTree({
-      "POST /api/v1/models/1/restore": json({ id: 1 }),
-      "POST /api/v1/models/2/restore": json({ detail: "model_not_found" }, 404),
+  it.each([
+    { name: "one Model", count: 1, requests: 1 },
+    { name: "a full block", count: 500, requests: 1 },
+    { name: "one Model past a block", count: 501, requests: 2 },
+  ])("undoes a deletion of $name with one request per block", async ({ count, requests }) => {
+    const app = renderWithTree({
+      "POST /api/v1/models/batch/restore": (_url, init) => deleted(selectedIn(init)),
     });
 
-    await expect(restoreLibraryModels(queryClient, [1, 2])).rejects.toThrow("model_not_found");
+    const result = await restoreLibraryModels(queryClient, idsUpTo(count));
 
-    await waitFor(() => expect(isTreeStale()).toBe(true));
+    expect(app.requestsWithMethod("POST")).toHaveLength(requests);
+    expect(result.succeeded_ids).toEqual(idsUpTo(count));
+  });
+
+  describe("when only part of an undo is accepted", () => {
+    const refusal = { model_id: 2, reason: "model_not_found" };
+    const partly = () =>
+      json({ succeeded_ids: [1], succeeded_count: 1, failed: [refusal], failed_count: 1 });
+
+    it("makes the tree stale", async () => {
+      renderWithTree({ "POST /api/v1/models/batch/restore": partly });
+
+      await restoreLibraryModels(queryClient, [1, 2]);
+
+      await waitFor(() => expect(isTreeStale()).toBe(true));
+    });
+
+    it("names the refused Model", async () => {
+      renderWithTree({ "POST /api/v1/models/batch/restore": partly });
+
+      const result = await restoreLibraryModels(queryClient, [1, 2]);
+
+      expect(result.failed).toEqual([refusal]);
+    });
+  });
+
+  it("sends the next block when the answer to one is lost", async () => {
+    const app = renderWithTree({
+      "POST /api/v1/models/batch/restore": (_url, init) => {
+        const ids = selectedIn(init);
+        if (ids.includes(1)) throw new TypeError("Failed to fetch");
+        return deleted(ids);
+      },
+    });
+
+    await expect(restoreLibraryModels(queryClient, idsUpTo(501))).rejects.toThrow(
+      "Failed to fetch",
+    );
+
+    expect(app.requestsWithMethod("POST")).toHaveLength(2);
+  });
+
+  it("sends no block after the session that deleted has ended", async () => {
+    const app = renderWithTree({
+      "POST /api/v1/models/batch/restore": (_url, init) => {
+        clearLogin();
+        return deleted(selectedIn(init));
+      },
+    });
+
+    await expect(restoreLibraryModels(queryClient, idsUpTo(501))).rejects.toThrow(
+      "request_session_changed",
+    );
+
+    expect(app.requestsWithMethod("POST")).toHaveLength(1);
   });
 });

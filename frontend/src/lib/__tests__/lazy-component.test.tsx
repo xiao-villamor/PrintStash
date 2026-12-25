@@ -1,12 +1,21 @@
 /**
  * Lost chunks are handed to the page's recovery, which waits for the server and
  * counts reloads. A chunk it takes stays pending; one it declines or gives up on
- * reaches the error boundary, and an unrelated failure is never handed over.
+ * reaches the error boundary, and an unrelated failure is never handed over. An
+ * on-screen control keeps its loaded code and learns of a failure instead.
  */
 import { Suspense } from "react";
+import { renderHook, waitFor } from "@testing-library/react";
 import { renderToString } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { lazyImport, recoverRouteChunk } from "@/lib/lazy-component";
+import {
+  lazyImport,
+  onDemand,
+  recoverRouteChunk,
+  useOnDemand,
+  warmImport,
+  type OnDemand,
+} from "@/lib/lazy-component";
 
 const lost = vi.fn<(event: Event) => void>();
 const settle = () => new Promise<void>((resolve) => setImmediate(resolve));
@@ -88,5 +97,44 @@ describe("recoverRouteChunk", () => {
     recoverRouteChunk(new Error("invalid model response"));
 
     expect(lost).not.toHaveBeenCalled();
+  });
+});
+
+describe("useOnDemand", () => {
+  const status = (code: OnDemand<string>) =>
+    renderHook(() => {
+      const state = useOnDemand(code);
+      return state.status === "ready" ? state.module : state.status;
+    }).result;
+
+  it("reports the code once it arrives", async () => {
+    const result = status(onDemand(async () => "results"));
+    expect(result.current).toBe("pending");
+    await waitFor(() => expect(result.current).toBe("results"));
+  });
+  it("starts with code that was loaded early", async () => {
+    const code = onDemand(async () => "results");
+    await code.load();
+    expect(status(code).current).toBe("results");
+  });
+  it("fetches loaded code once", async () => {
+    const factory = vi.fn<() => Promise<string>>(async () => "results");
+    const code = onDemand(factory);
+    await code.load();
+    await code.load();
+    expect(factory).toHaveBeenCalledTimes(1);
+  });
+  it("reports a failure", async () => {
+    const result = status(onDemand<string>(() => Promise.reject(new Error("missing chunk"))));
+    await waitFor(() => expect(result.current).toBe("failed"));
+  });
+  it("asks again when the control opens after a failed early load", async () => {
+    const factory = vi.fn<() => Promise<string>>();
+    factory.mockRejectedValueOnce(new Error("missing chunk")).mockResolvedValue("results");
+    const code = onDemand(factory);
+    warmImport(code.load);
+    await vi.waitFor(() => expect(factory).toHaveBeenCalledTimes(1));
+    const result = status(code);
+    await waitFor(() => expect(result.current).toBe("results"));
   });
 });

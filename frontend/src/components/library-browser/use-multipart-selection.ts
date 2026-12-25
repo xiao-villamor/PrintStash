@@ -1,5 +1,6 @@
 import { useCallback, useRef, useState } from "react";
 import type { MultipartModelListItem } from "@/types";
+import type { SelectedMultipart } from "@/types/library-browse";
 import type { LibraryAddress } from "./use-library-address";
 
 /** The multipart sets picked in one folder, view or section; another one starts empty. */
@@ -7,7 +8,7 @@ export function useMultipartSelection(
   address: LibraryAddress,
   multipartModels: MultipartModelListItem[],
 ) {
-  const [multipartRows, setMultipartRows] = useState<ReadonlyMap<number, MultipartModelListItem>>(
+  const [multipartRows, setMultipartRows] = useState<ReadonlyMap<number, SelectedMultipart>>(
     new Map(),
   );
   const lastMultipart = useRef<number | null>(null);
@@ -53,7 +54,7 @@ export function useMultipartSelection(
     clear,
     clearItems,
     keepMultipart: setMultipartRows,
-    select: (items: MultipartModelListItem[]) =>
+    select: (items: SelectedMultipart[]) =>
       setMultipartRows(new Map(items.map((item) => [item.id, item]))),
   };
 }

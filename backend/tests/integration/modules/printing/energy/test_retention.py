@@ -223,6 +223,24 @@ class TestRetention:
         assert len(meter.session.exec(select(EnergyReading)).all()) == 3
         assert not meter.session.exec(select(EnergyRollup)).all()
 
+    def test_compacts_evidence_of_a_withdrawn_settlement(self, meter: Meter) -> None:
+        from app.modules.printing.energy.retention import compact
+
+        binding = meter.bind(START - MINUTE)
+        attempt = meter.attempt((START, START + MINUTE))
+        assert attempt.id is not None
+        _receipt(meter.session, attempt, review=False)
+        meter.session.add(
+            AttemptSettlement(
+                attempt_id=attempt.id, error_code="reconciliation_withdrawn"
+            )
+        )
+        for i in range(3):
+            meter.reading(binding, START + (i - 1) * MINUTE, i * 1000)
+        meter.session.commit()
+
+        assert compact(meter.session, now=NOW)["readings_deleted"] > 0
+
     def test_resumes_without_recounting(self, meter: Meter) -> None:
         from app.db.models.energy_rollups import EnergyRollup, RollupGrain
         from app.modules.printing.energy.retention import compact

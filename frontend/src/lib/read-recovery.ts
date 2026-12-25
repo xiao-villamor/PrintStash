@@ -30,8 +30,7 @@ export function createReadRecovery(): ReadRecovery {
     stopWaiting = null;
     for (const query of cache.getAll().filter(isLost)) {
       attempts.set(query, attemptsOf(query) + 1);
-      const sameRead = { meta: query.state.fetchMeta ?? undefined };
-      query.fetch(undefined, sameRead).catch(() => undefined);
+      query.fetch(undefined, { meta: query.state.fetchMeta ?? undefined }).catch(() => undefined);
     }
   }
 

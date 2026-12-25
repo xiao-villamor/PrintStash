@@ -7,7 +7,9 @@ apart that differ only by case or punctuation, remote ones resolve by name.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from functools import cache
 from pathlib import Path, PurePosixPath
 
 from printstash_core.files import slugify
@@ -22,6 +24,9 @@ from app.db.models import (
 )
 from app.db.projections import content_changed
 from app.modules.library import taxonomy
+
+from .indexed_files import IndexedFile
+from .pinned_tree import PinnedFile
 
 
 def collection_path_for(
@@ -104,6 +109,60 @@ def remote_collection(
     return taxonomy.resolve_or_create_collection(session, path) if path else None
 
 
+@dataclass(frozen=True)
+class _CatalogFolders:
+    """Every Collection by the folder names that lead to it, read as columns.
+
+    ``children`` answers as the resolver does: of two siblings with one name,
+    the oldest is the folder's.
+    """
+
+    named: Mapping[int, tuple[str, int | None]]
+    children: Mapping[tuple[int | None, str], int]
+    trashed: frozenset[int]
+
+    @classmethod
+    def read(cls, session: Session) -> _CatalogFolders:
+        rows = session.exec(
+            select(
+                col(Collection.id),
+                Collection.name,
+                Collection.parent_id,
+                Collection.deleted_at,
+            ).order_by(col(Collection.id).desc())
+        ).all()
+        named: dict[int, tuple[str, int | None]] = {}
+        children: dict[tuple[int | None, str], int] = {}
+        trashed: set[int] = set()
+        for id_, name, parent, deleted_at in rows:
+            if id_ is None:
+                raise ValueError("stored collection has no id")
+            named[id_] = (name, parent)
+            children[parent, name] = id_
+            if deleted_at is not None:
+                trashed.add(id_)
+        return cls(named, children, frozenset(trashed))
+
+    def live(self, folder: tuple[str, ...]) -> int | None:
+        """The Collection of *folder*, if it and every folder above are live."""
+        current: int | None = None
+        for name in folder:
+            current = self.children.get((current, name))
+            if current is None or current in self.trashed:
+                return None
+        return current
+
+    def of(self, collection_id: int) -> tuple[str, ...]:
+        names: list[str] = []
+        seen: set[int] = set()
+        current: int | None = collection_id
+        while current is not None and current in self.named and current not in seen:
+            seen.add(current)
+            name, current = self.named[current]
+            names.append(name)
+        return tuple(reversed(names))
+
+
 def _target_home(session: Session, library: ExternalLibrary) -> Collection | None:
     """A single-collection source's live target collection, if it has one."""
     if library.target_collection_id is None:
@@ -126,6 +185,28 @@ def mounted_archive_home(
     return home
 
 
+def mounted_archive_filing(
+    session: Session, library: ExternalLibrary
+) -> Callable[[int | None, tuple[str, ...]], bool]:
+    """Whether a Collection already is where a mounted archive's folder files.
+
+    Answered from one read of the Collections. A folder whose Collection is
+    missing or trashed is never filed: :func:`mounted_archive_home` makes it.
+    """
+    if library.collection_mode != ExternalLibraryCollectionMode.MIRROR:
+        target = _target_home(session, library)
+        target_id = target.id if target is not None else None
+        return lambda collection_id, _folder: collection_id == target_id
+    folder_id = cache(_CatalogFolders.read(session).live)
+
+    def filed(collection_id: int | None, folder: tuple[str, ...]) -> bool:
+        if not folder:
+            return collection_id is None
+        return collection_id is not None and collection_id == folder_id(folder)
+
+    return filed
+
+
 def remote_archive_home(
     session: Session, library: ExternalLibrary
 ) -> Callable[[str], Collection | None]:
@@ -139,72 +220,67 @@ def remote_archive_home(
     return home
 
 
+def _folder_of_each_model(
+    files: Mapping[str, PinnedFile], indexed: Mapping[str, IndexedFile]
+) -> dict[int, tuple[str, ...]]:
+    """The one folder that holds each Model's listed files, if it is only one."""
+    folders: dict[int, tuple[str, ...]] = {}
+    split: set[int] = set()
+    for path, record in indexed.items():
+        entry = files.get(path)
+        if entry is None:
+            continue
+        if folders.setdefault(record.model_id, entry.parent) != entry.parent:
+            split.add(record.model_id)
+    return {
+        model_id: folder
+        for model_id, folder in folders.items()
+        if model_id not in split
+    }
+
+
+def _slugs(names: tuple[str, ...]) -> tuple[str, ...]:
+    return tuple(map(slugify, names))
+
+
 def repair_mirrored_collection_names(
     session: Session,
-    root: Path,
-    disk_paths: set[str],
-    indexed: dict[str, File],
+    library_id: int,
+    files: Mapping[str, PinnedFile],
+    indexed: Mapping[str, IndexedFile],
 ) -> None:
     """Separate old catalog rows merged by case or punctuation-insensitive slugs.
 
     Only a Model still filed under a slug-equivalent folder is eligible. A
-    deliberate move to a different folder remains the user's choice.
+    deliberate move to a different folder remains the user's choice. Thousands
+    of Models share a folder, so each pair of folders is compared once.
     """
-    collections = session.exec(select(Collection)).all()
-    by_id = {collection.id: collection for collection in collections}
-
-    def names_for(collection: Collection) -> tuple[str, ...]:
-        names: list[str] = []
-        seen: set[int] = set()
-        current: Collection | None = collection
-        while current is not None and current.id not in seen:
-            if current.id is not None:
-                seen.add(current.id)
-            names.append(current.name)
-            current = by_id.get(current.parent_id)
-        return tuple(reversed(names))
-
-    model_dirs: dict[int, set[str]] = {}
-    for path, file_row in indexed.items():
-        if path in disk_paths:
-            relative = Path(path).parent.relative_to(root).as_posix()
-            model_dirs.setdefault(file_row.model_id, set()).add(relative)
-
-    model_collections: dict[int, int | None] = {}
-    model_ids = list(model_dirs)
-    for start in range(0, len(model_ids), 500):
+    homes: dict[int | None, int | None] = {
+        model_id: collection_id
         for model_id, collection_id in session.exec(
             select(col(Model.id), col(Model.collection_id)).where(
-                col(Model.id).in_(model_ids[start : start + 500])
+                col(Model.id).in_(
+                    select(File.model_id).where(File.external_library_id == library_id)
+                )
             )
-        ).all():
-            if model_id is not None:
-                model_collections[model_id] = collection_id
+        ).all()
+    }
+    catalog = _CatalogFolders.read(session)
 
-    checked_models: set[int] = set()
-    for path, file_row in indexed.items():
-        if path not in disk_paths:
-            continue
-        if file_row.model_id in checked_models:
-            continue
-        checked_models.add(file_row.model_id)
-        relative = Path(path).parent.relative_to(root)
-        if len(model_dirs.get(file_row.model_id, ())) != 1:
-            continue
-        collection_id = model_collections.get(file_row.model_id)
-        collection = by_id.get(collection_id)
-        if collection is None:
-            continue
-        current_names = names_for(collection)
-        if current_names == relative.parts or tuple(
-            map(slugify, current_names)
-        ) != tuple(map(slugify, relative.parts)):
+    @cache
+    def merged(collection_id: int, folder: tuple[str, ...]) -> bool:
+        names = catalog.of(collection_id)
+        return names != folder and _slugs(names) == _slugs(folder)
+
+    for model_id, folder in _folder_of_each_model(files, indexed).items():
+        collection_id = homes.get(model_id)
+        if collection_id is None or not merged(collection_id, folder):
             continue
         target = taxonomy.resolve_or_create_mirrored_collection(
-            session, relative.as_posix()
+            session, "/".join(folder)
         )
         if target is not None and target.id != collection_id:
-            model = session.get(Model, file_row.model_id)
+            model = session.get(Model, model_id)
             if model is None:
                 continue
             model.collection_id = target.id

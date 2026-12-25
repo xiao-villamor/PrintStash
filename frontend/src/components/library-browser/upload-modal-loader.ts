@@ -1,3 +1,5 @@
+import { warmImport } from "@/lib/lazy-component";
+
 export const loadUploadModal = () =>
   import("@/components/upload-modal").then((module) => ({ default: module.UploadModal }));
 
@@ -6,5 +8,5 @@ export const loadUploadModal = () =>
  * bundle. A real open owns error recovery through lazyImport.
  */
 export function warmUploadModal() {
-  void loadUploadModal().catch(() => undefined);
+  warmImport(loadUploadModal);
 }
