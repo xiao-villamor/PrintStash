@@ -377,6 +377,33 @@ ONE_ANY = "from typing import Any\n\nfirst: Any = 1\n"
 
 
 class TestEscapes:
+    def test_reads_many_committed_paths_in_one_git_process(
+        self, repository, monkeypatch
+    ):
+        names = {f"work/part {i}.py" for i in range(32)} | {"work/a\nb.pyi"}
+        for name in names:
+            _write(repository, name, ONE_ANY)
+        _git(repository, "add", ".")
+        _git(repository, "commit", "-qm", "multiple annotations")
+        _write(repository, "work/part 0.py", SOURCE)
+        monkeypatch.syspath_prepend(str(BACKEND_DIR / "scripts"))
+        scope = importlib.import_module("check_type_scope")
+        processes = []
+        run = subprocess.run
+
+        def record(arguments, **kwargs):
+            processes.append(arguments[0])
+            return run(arguments, **kwargs)
+
+        monkeypatch.setattr(subprocess, "run", record)
+        paths = {f"backend/app/{name}" for name in names}
+        counts = scope.escapes_at(repository, "HEAD", paths)
+
+        assert {file: item.any for file, item in counts.items()} == dict.fromkeys(
+            paths, 1
+        )
+        assert processes == ["git"]
+
     @pytest.mark.parametrize(
         ("source", "what"),
         [
@@ -636,6 +663,7 @@ class TestRepositoryScope:
             ).strip()
             assert snapshot["commit"] == sha
             assert "unselected_paths" not in snapshot
+            assert "type_escapes" not in snapshot
         assert older["types"] == dict(
             files=4, pyright=3, ty=1, both=1, selected=3, unselected=1
         )
@@ -655,6 +683,43 @@ class TestRepositoryScope:
         assert data["schema_version"] == 1
         assert len(data["snapshots"]) == 1
         assert data["snapshots"][0]["unselected_paths"] == ["backend/app/legacy.py"]
+
+    def test_attributes_transferred_escapes_to_the_committed_owner(self, repository):
+        _start_from(repository, "jobs.py", ONE_ANY)
+        _write(repository, "jobs.py", SOURCE)
+        module = repository / "backend/app/modules/library"
+        module.mkdir(parents=True)
+        _write(repository, "modules/library/service.py", "x: int = ''  # ty: ignore\n")
+        _write(repository, "modules/library/contract.pyi", ONE_ANY)
+        _git(repository, "add", ".")
+        _git(repository, "commit", "-qm", "move an annotation to the Library stub")
+        _write(repository, "modules/library/contract.pyi", "x: int\n")
+        _write(repository, "legacy.py", ONE_ANY)
+        _git(repository, "add", ".")
+
+        result = _scope(repository, "--escapes", "--unselected", "base", "HEAD")
+
+        assert result.returncode == 0, result.stderr
+        before, after = json.loads(result.stdout)["snapshots"]
+        assert before["type_escapes"] == {
+            "app.jobs": {"any": 1, "ignores": 0, "files": 1}
+        }
+        assert after["type_escapes"] == {
+            "app.modules.library": {"any": 1, "ignores": 1, "files": 2}
+        }
+        assert after["architecture"] == before["architecture"]
+        assert "backend/app/modules/library/contract.pyi" in after["unselected_paths"]
+
+    def test_names_a_broken_stub_in_the_escape_report(self, repository):
+        _write(repository, "work/broken.pyi", "def unfinished(\n")
+        _git(repository, "add", ".")
+        _git(repository, "commit", "-qm", "broken stub")
+
+        result = _scope(repository, "--escapes")
+
+        assert result.returncode == 2
+        assert "app/work/broken.pyi" in result.stderr
+        assert not result.stdout
 
     def test_counts_architectural_dependencies(self, repository):
         _write(repository, "jobs.py", "from app.legacy import _state\n")

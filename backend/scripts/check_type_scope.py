@@ -17,6 +17,7 @@ of ignore comments, may shrink or move between files, and never grow.
 import argparse
 import subprocess
 import sys
+from io import BytesIO
 from pathlib import Path, PurePosixPath
 
 from type_escapes import Escapes, escapes
@@ -83,10 +84,26 @@ def renames(root: Path, base: str) -> dict[str, str]:
 
 
 def escapes_at(root: Path, commit: str, files: set[str]) -> dict[str, Escapes]:
+    if not files:
+        return {}
+    paths = sorted(files)
+    batch = subprocess.run(
+        ["git", "-C", str(root), "cat-file", "--batch", "-z"],
+        input="".join(f"{commit}:{path}\0" for path in paths).encode(),
+        capture_output=True,
+        check=True,
+    )
+    stream = BytesIO(batch.stdout)
     found = {}
-    for file in sorted(files):
+    for file in paths:
+        header = stream.readline().split()
+        if len(header) != 3 or header[1] != b"blob" or not header[2].isdigit():
+            raise SelectionError(f"cannot read {file} at {commit}")
+        source = stream.read(int(header[2]))
+        if stream.read(1) != b"\n":
+            raise SelectionError(f"incomplete blob for {file} at {commit}")
         try:
-            found[file] = escapes(git(root, "show", f"{commit}:{file}"))
+            found[file] = escapes(source.decode())
         except (SyntaxError, UnicodeDecodeError) as error:
             raise SelectionError(f"cannot read {file} at {commit}: {error}") from error
     return found

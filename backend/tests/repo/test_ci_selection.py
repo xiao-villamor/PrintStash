@@ -511,6 +511,7 @@ class TestCommand:
             "scripts/first_test.py",
             "scripts/check_workflow_tests.py",
             "frontend/scripts/vitest-compact.mjs",
+            "backend/tests/_workflow.py",
             "backend/tests/integration/modules/search/test_passages.py",
             "frontend/src/lib/__tests__/artifact-upload.test.ts",
             "frontend/packages/domain/src/__tests__/last-collection.test.ts",

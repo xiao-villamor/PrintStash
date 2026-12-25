@@ -118,6 +118,12 @@ pairs and the union of files selected by Pyright and required ty. To find the
 remaining paths, run `mise run repo:scope -- --unselected HEAD`. These counts
 describe selection. Run the checks above to see whether the code passes.
 
+Use `mise run repo:scope -- --escapes origin/main HEAD` to see which owners
+use `Any` or suppress diagnostics. Each entry counts the uses, the suppressions
+and the files containing either, including Python stubs. Owners with neither
+are omitted. Compare the entries to spot moves between modules even when the
+application totals stay the same.
+
 ### Required ty check
 
 CI runs Pyright and ty. The ty check covers the modules listed in

@@ -30,6 +30,7 @@ WORKFLOW_INPUTS = {
     "scripts/check_workflow_tests.py",
     "frontend/scripts/vitest-compact.mjs",
     "backend/scripts/test.sh",
+    "backend/tests/_workflow.py",
     "backend/pyproject.toml",
     "backend/uv.lock",
     "frontend/vite.config.ts",

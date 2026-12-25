@@ -5,12 +5,34 @@ import json
 import subprocess
 from pathlib import Path
 
-from architecture import boundaries_at
-from check_type_scope import APP_REGISTRIES, APPLICATION, coverage, git, tracked
+from architecture import boundaries_at, module_name, owner
+from check_type_scope import (
+    APP_REGISTRIES,
+    APPLICATION,
+    coverage,
+    escapes_at,
+    git,
+    tracked,
+)
 from type_selection import PYTHON_SUFFIXES, SelectionError
 
 
-def snapshot(root: Path, ref: str, *, unselected: bool) -> dict:
+def escapes_by_owner(
+    root: Path, commit: str, files: set[str]
+) -> dict[str, dict[str, int]]:
+    owners: dict[str, dict[str, int]] = {}
+    for path, counts in escapes_at(root, commit, files).items():
+        if not (counts.any or counts.ignores):
+            continue
+        name = owner(module_name(root / path, root / "backend"))
+        row = owners.setdefault(name, {"any": 0, "ignores": 0, "files": 0})
+        row["any"] += counts.any
+        row["ignores"] += counts.ignores
+        row["files"] += 1
+    return owners
+
+
+def snapshot(root: Path, ref: str, *, unselected: bool, escapes: bool = False) -> dict:
     try:
         commit = git(
             root, "rev-parse", "--verify", "--end-of-options", f"{ref}^{{commit}}"
@@ -46,6 +68,7 @@ def snapshot(root: Path, ref: str, *, unselected: bool) -> dict:
             "mutual_owner_pairs": len(imports.pairs),
         },
         **({"unselected_paths": sorted(app - selected)} if unselected else {}),
+        **({"type_escapes": escapes_by_owner(root, commit, app)} if escapes else {}),
     }
 
 
@@ -55,11 +78,15 @@ def main() -> None:
     parser.add_argument(
         "--unselected", action="store_true", help="list paths outside both type checks"
     )
+    parser.add_argument(
+        "--escapes", action="store_true", help="count Any uses and ignores per owner"
+    )
     args = parser.parse_args()
     try:
         root = Path(git(Path.cwd(), "rev-parse", "--show-toplevel").strip())
         snapshots = [
-            snapshot(root, ref, unselected=args.unselected) for ref in args.commits
+            snapshot(root, ref, unselected=args.unselected, escapes=args.escapes)
+            for ref in args.commits
         ]
     except subprocess.CalledProcessError as error:
         parser.error(error.stderr.strip())
