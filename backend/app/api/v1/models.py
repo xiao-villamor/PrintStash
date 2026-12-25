@@ -39,7 +39,6 @@ from sqlalchemy import func
 from sqlmodel import Session, col, select
 from starlette.background import BackgroundTask
 
-import app.modules.library.model_views.card_revisions as models_card_revisions
 import app.modules.library.model_views.detail as models_detail
 import app.modules.library.model_views.exports as models_exports
 import app.modules.library.model_views.facets as models_facets
@@ -59,6 +58,7 @@ from app.api.command_actor import (
 from app.api.command_execution import bounded_command
 from app.api.edit_preconditions import edit_precondition
 from app.api.revision_upload import RevisionUploadActor, authorize_revision_upload
+from app.api.v1 import model_browse
 from app.core.config import settings
 from app.core.security import (
     ApiKeyOperation,
@@ -114,7 +114,6 @@ from app.modules.library.edit_preconditions import (
     expected_base,
 )
 from app.modules.library.edit_preconditions import claim as claim_edit
-from app.modules.library.model_views import browse as models_browse
 from app.modules.library.restore_destination import restore_destination
 from app.modules.library.trash import (
     PurgeConflictError,
@@ -155,17 +154,6 @@ from app.modules.work import nudge
 from app.modules.work import service as work_service
 from app.schemas.editing import EditPrecondition
 from app.schemas.jobs import JobAccepted
-from app.schemas.library_browse import (
-    BrowseCardRevisionQuery,
-    BrowseCardRevisionsRead,
-    BrowsePage,
-    BrowseQuery,
-    BrowseRevisionRead,
-    BrowseThumbnailQuery,
-    BrowseThumbnailsRead,
-    CollectionPreviewQuery,
-    CollectionPreviewRead,
-)
 from app.schemas.models import (
     ArtifactOutcomeRead,
     CollectionSizeRead,
@@ -231,6 +219,7 @@ router = APIRouter(
     tags=["models"],
     dependencies=[Depends(_reject_retired_group_queries)],
 )
+router.include_router(model_browse.router)
 
 
 def _model_filters(**values) -> ModelFilters:
@@ -394,68 +383,6 @@ def list_models(
         limit=limit,
         offset=offset,
     )
-
-
-@router.get(
-    "/browse/revision",
-    response_model=BrowseRevisionRead,
-    summary="Check library catalog and authorization revisions",
-)
-def browse_revision(
-    current_user: User = Depends(require_user),
-    session: Session = Depends(get_session),
-) -> BrowseRevisionRead:
-    return models_browse.revision(session)
-
-
-@router.get(
-    "/browse/thumbnails",
-    response_model=BrowseThumbnailsRead,
-    summary="Read bounded authorized thumbnail arrivals without rebuilding cards",
-)
-def browse_thumbnails(
-    query: Annotated[BrowseThumbnailQuery, Query()],
-    current_user: User = Depends(require_user),
-    session: Session = Depends(get_session),
-) -> BrowseThumbnailsRead:
-    return models_browse.thumbnail_items(session, current_user, query.model_id)
-
-
-@router.get(
-    "/browse/card-revisions",
-    response_model=BrowseCardRevisionsRead,
-    summary="Read the G-code revision each displayed card shows, with its print outcomes",
-)
-def browse_card_revisions(
-    query: Annotated[BrowseCardRevisionQuery, Query()],
-    current_user: User = Depends(require_user),
-    session: Session = Depends(get_session),
-) -> BrowseCardRevisionsRead:
-    return models_card_revisions.card_revisions(session, current_user, query.model_id)
-
-
-@router.get(
-    "/browse/collection-preview",
-    response_model=CollectionPreviewRead,
-    summary="Read four authorized collection cover references without card metadata",
-)
-def collection_preview(
-    query: Annotated[CollectionPreviewQuery, Query()],
-    current_user: User = Depends(require_user),
-    session: Session = Depends(get_session),
-) -> CollectionPreviewRead:
-    return models_browse.collection_preview(session, current_user, query.collection)
-
-
-@router.get(
-    "/browse", response_model=BrowsePage, summary="Revision-checked mixed library cards"
-)
-def browse_models(
-    query: Annotated[BrowseQuery, Query()],
-    current_user: User = Depends(require_user),
-    session: Session = Depends(get_session),
-) -> BrowsePage:
-    return models_browse.page_items(session, current_user, query)
 
 
 @router.get(
