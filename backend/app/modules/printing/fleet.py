@@ -695,12 +695,9 @@ def batch_replay(
 
 
 @dataclass(frozen=True)
-class StockAdmission:
+class StockAdmission(PlateReading):
     actor: spool_reservations.StockActor
     observation: spool_reservations.StockObservation
-    file_id: int
-    file_hash: str
-    plate_index: int | None
 
 
 async def observe_admission(
@@ -735,20 +732,12 @@ async def observe_admission(
     print_spools.check_plan(session, file_id, plan, plate)
     session.rollback()
     return StockAdmission(
-        authority,
-        await spool_reservations.observe(authority, selection_target),
         file_id,
         artifact_hash,
         plate,
+        actor=authority,
+        observation=await spool_reservations.observe(authority, selection_target),
     )
-
-
-def admitted_plate(
-    reading: StockAdmission | PlateReading, artifact: File
-) -> int | None:
-    if reading.file_id != artifact.id or reading.file_hash != artifact.sha256:
-        raise OperationError("edit_conflict", kind=ErrorKind.PRECONDITION_FAILED)
-    return reading.plate_index
 
 
 def lock_admission(
@@ -818,7 +807,7 @@ def _plate_to_queue(
     actor: User,
     artifact: File,
     payload: QueueJobCreate | BatchCreate,
-    reading: StockAdmission | PlateReading | None,
+    reading: PlateReading | None,
 ) -> int | None:
     if reading is None:
         return selected_plate(artifact, payload.plate_index)
@@ -827,7 +816,7 @@ def _plate_to_queue(
             session, actor, payload.printer_id, PrinterRole.PRINT
         )
     _require_live_artifact(session, actor, artifact)
-    return admitted_plate(reading, artifact)
+    return reading.plate_of(artifact)
 
 
 def _require_bound_manual_confirmation(
