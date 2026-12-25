@@ -4,7 +4,7 @@ Printers and tools gain ``creality_cfs`` as a recorded source. Existing rows
 already hold one of the previous values, so no repair is needed.
 
 Revision ID: af2f6fec2d5c
-Revises: a96a05c3abcb
+Revises: 6095e19284ad
 Create Date: 2026-12-25 09:16:47.904877
 
 """
@@ -15,7 +15,7 @@ from alembic import op
 
 # revision identifiers, used by Alembic.
 revision: str = "af2f6fec2d5c"
-down_revision: Union[str, Sequence[str], None] = "a96a05c3abcb"
+down_revision: Union[str, Sequence[str], None] = "6095e19284ad"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

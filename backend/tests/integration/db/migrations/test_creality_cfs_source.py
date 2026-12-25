@@ -13,7 +13,7 @@ from app.db.url import normalize_database_url
 from tests.containers import fresh_postgres_database
 from tests.factories.migration_rows import seed_schema_row
 
-PREVIOUS = "a96a05c3abcb"
+PREVIOUS = "6095e19284ad"
 REVISION = "af2f6fec2d5c"
 
 _FEEDS = [
