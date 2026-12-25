@@ -15,12 +15,10 @@ import { useLibraryStar } from "@/features/library/mutations";
 import { ApiError, writeFailure } from "@/lib/errors";
 import { ReadFailure } from "@/components/read-failure";
 import { getSessionVersion } from "@/lib/session-transport";
-import { Modal } from "@/components/ui/modal";
 import { InlineTitleEditor } from "@/components/inline-title-editor";
 import { GeometryFacts } from "./geometry-facts";
 import { cn } from "@/lib/utils";
 import { ModelInformation } from "./model-information";
-import { ModelDescriptionEditor } from "./model-description";
 import { ModelSourceSummary } from "./source-summary";
 import { RelatedProfiles } from "./related-profiles";
 import { useRelatedProfiles } from "./use-related-profiles";
@@ -52,9 +50,6 @@ import { useLocation } from "@tanstack/react-router";
 import {
   Files,
   FileText,
-  GitBranch,
-  GitCompareArrows,
-  Plus,
   Loader2,
   MoreHorizontal,
   Pencil,
@@ -84,33 +79,29 @@ import {
   keyboardOverlayOpen,
   modalOverlayOpen,
 } from "@/lib/keyboard-commands";
-import type { DesignVersionPage, DesignVersionRead } from "@/types";
-import { queryKeys } from "@/lib/query-client";
 import { ModelPrinterFileRead, ModelRead } from "@/types";
 
 import { ConfirmModal } from "@/components/ui/confirm-modal";
 import { Button } from "@/components/ui/button";
-import { Input, inputClasses } from "@/components/ui/input";
 import { DropdownMenu } from "@/components/ui/dropdown-menu";
 import { TabBar } from "@/components/ui/tabs";
 import { AddGcodeRevisionModal } from "./add-revision-modal";
 import { SimilarityQueue } from "@/components/similarity-queue";
 import { DocumentBrowser } from "@/components/document-browser";
 import { FilesTab } from "./files-tab";
-import { VersionStateChip } from "./design-versions/version-state-chip";
-import { versionName, versionTag } from "./design-versions/version-format";
+import { versionName } from "./design-versions/version-format";
+import { useDesignVersionView } from "./design-versions/use-design-version-view";
 import {
-  activationSuggestion,
-  comparisonFor,
-  designVersionsKey,
-  requestedVersionNumber,
-  selectedDesignVersion,
-  useActivateDesignVersion,
-  useDesignVersions,
-  useRemoveDesignVersion,
-} from "@/features/library/design-versions";
-import { versionFiles } from "@/features/library/version-files";
-import { ModelMetadataFields } from "./model-metadata-fields";
+  VersionActions,
+  VersionComparison,
+  VersionDialogs,
+  VersionFilesNav,
+  VersionHeading,
+  VersionHistory,
+  VersionNotices,
+  VersionSelector,
+} from "./design-versions/version-controls";
+import { ModelEditDialogs } from "./model-edit-dialogs";
 import {
   getModelDescription,
   DETAIL_SECTIONS,
@@ -145,51 +136,6 @@ import { Localized } from "@/components/ui/localized";
 const GcodePreview = lazy(() =>
   import("./gcode-preview").then((m) => ({ default: m.GcodePreview })),
 );
-const VersionCompare = lazy(() =>
-  import("./design-versions/version-compare").then((m) => ({ default: m.VersionCompare })),
-);
-const DesignHistory = lazy(() =>
-  import("./design-versions/design-history").then((m) => ({ default: m.DesignHistory })),
-);
-const ActivateVersionDialog = lazy(() =>
-  import("./design-versions/activate-dialog").then((m) => ({
-    default: m.ActivateVersionDialog,
-  })),
-);
-const RemoveVersionDialog = lazy(() =>
-  import("./design-versions/remove-version-dialog").then((m) => ({
-    default: m.RemoveVersionDialog,
-  })),
-);
-const ActivationSuggestion = lazy(() =>
-  import("./design-versions/activation-suggestion").then((m) => ({
-    default: m.ActivationSuggestion,
-  })),
-);
-const NewVersionDialog = lazy(() =>
-  import("./design-versions/new-version-dialog").then((m) => ({
-    default: m.NewVersionDialog,
-  })),
-);
-
-function InactiveVersionNote({
-  selected,
-  active,
-}: {
-  selected: DesignVersionRead;
-  active: DesignVersionRead | null;
-}) {
-  if (selected.is_active || !active) return null;
-  return (
-    <p className="text-xs text-muted-foreground">
-      {uiText("designVersions.inspectingInactive", {
-        version: versionTag(selected),
-        active: versionTag(active),
-      })}
-    </p>
-  );
-}
-
 const compareBackLabel = {
   files: "Back to files",
   settings: "Back to print settings",
@@ -216,7 +162,6 @@ interface BedSize {
 const DETAIL_SIDEBAR_STORAGE_KEY = "ps-model-detail-inspector-preferred-width";
 const DETAIL_PRIMARY_TABS = ["overview", "files", "documentation", "revisions", "history"] as const;
 const PRINT_DETAIL_SECTIONS = ["revisions", "settings", "costing"] as const;
-const NO_VERSIONS: DesignVersionRead[] = [];
 const DETAIL_SIDEBAR_MIN_WIDTH = 400;
 const DETAIL_SIDEBAR_MAX_WIDTH = 1100;
 
@@ -301,10 +246,6 @@ function ModelDetailPresentation({
     saveEdit,
     editName,
     setEditName,
-    editReason,
-    invalidEdit,
-    sourceUrlInvalid,
-    modelMetadataEditor,
     review,
     // The drawer's Cover button saves immediately, outside Save changes. A cover
     // written against the drawer's own base, whose receipt is that one write, is
@@ -315,22 +256,10 @@ function ModelDetailPresentation({
     tagDeletion,
   } = editor;
   const reviewedModel = review.latest;
-  // The dialog stays mounted during its exit. Keep the closing form in place
-  // so a property editor never flashes the full drawer as it disappears.
-  const addingSource = editor.mode === "source";
-  const addingDescription = editor.mode === "description";
-  const editing = editor.open && editor.mode !== "name";
   const renaming = editor.open && editor.mode === "name";
   const [shareOpen, setShareOpen] = useState(false);
   const star = useLibraryStar();
   const starBusy = star.isPending;
-  const nameInput = useRef<HTMLInputElement>(null);
-  useEffect(() => {
-    if (editing) {
-      nameInput.current?.focus();
-      nameInput.current?.select();
-    }
-  }, [editing]);
   // Read once at mount; the panel that edits these lives on another route, so
   // there is nothing to re-sync while this view is open.
   const [metadataPreferences] = useState(readMetadataPreferences);
@@ -498,65 +427,12 @@ function ModelDetailPresentation({
       ? "overview"
       : requestedTab;
   const activePrimary = modelDetailParent(activeTab);
-  const queryClient = useQueryClient();
-  const designVersionsQuery = useDesignVersions(model.id, model.design_version_count > 0);
-  const designVersions = designVersionsQuery.data?.items ?? NO_VERSIONS;
-  const selectedVersion = selectedDesignVersion(
-    designVersions,
-    model.active_design_version_id,
-    requestedVersionNumber(searchParams.get("version")),
+  const versionView = useDesignVersionView(
+    model,
+    canEditModel && auth.isAuthenticated,
+    (tab) => (tabIntent.current = tab),
+    () => auth.showAuthRequiredToast(),
   );
-  const activeVersion =
-    designVersions.find((version) => version.id === model.active_design_version_id) ?? null;
-  const shownVersionId = selectedVersion?.id ?? model.active_design_version_id;
-  const filesInVersion = versionFiles(model.files, shownVersionId);
-  const multipleVersions = designVersions.length > 1;
-  const activateVersion = useActivateDesignVersion(model.id);
-  const [newVersionOpen, setNewVersionOpen] = useState(false);
-  const [activationTarget, setActivationTarget] = useState<DesignVersionRead | null>(null);
-  const removeVersion = useRemoveDesignVersion(model.id);
-  const [removalTarget, setRemovalTarget] = useState<DesignVersionRead | null>(null);
-  const canChangeVersions = canEditModel && auth.isAuthenticated;
-  const suggestedVersion = canChangeVersions
-    ? activationSuggestion(designVersions, model.active_design_version_id)
-    : null;
-  const [versionCompare, setVersionCompare] = useState<{ left: number; right: number } | null>(
-    null,
-  );
-  const [filesView, setFilesView] = useState<"versions" | "files" | null>(null);
-  const shownFilesView = filesView ?? (multipleVersions ? "versions" : "files");
-  function showVersion(number: number | null, tab?: TabKey) {
-    const params = new URLSearchParams(searchParams);
-    if (number === null) params.delete("version");
-    else params.set("version", String(number));
-    if (tab) {
-      tabIntent.current = tab;
-      params.set("tab", tab);
-    }
-    router.replace(`/models/${model.id}?${params}`, {
-      resetScroll: false,
-      state: location.state,
-    });
-  }
-  function requestNewVersion() {
-    if (!auth.isAuthenticated || !canEditModel) {
-      auth.showAuthRequiredToast();
-      return;
-    }
-    setNewVersionOpen(true);
-  }
-  function compareVersions(left: DesignVersionRead, right: DesignVersionRead) {
-    setVersionCompare({ left: left.id, right: right.id });
-  }
-  const compared = versionCompare && {
-    left: designVersions.find((version) => version.id === versionCompare.left),
-    right: designVersions.find((version) => version.id === versionCompare.right),
-  };
-  function startCompare() {
-    if (!selectedVersion) return;
-    const pair = comparisonFor(selectedVersion, activeVersion ?? null, designVersions);
-    if (pair) compareVersions(pair.reference, pair.compare);
-  }
   useLayoutEffect(() => {
     if (compareFocus.current !== activeTab) return;
     detailLayout.current?.querySelector<HTMLButtonElement>("[data-compare-origin]")?.focus();
@@ -679,8 +555,9 @@ function ModelDetailPresentation({
   });
 
   const sortedFiles = useMemo(
-    () => normalizeRecommendedGcodeFiles([...filesInVersion].sort((a, b) => a.version - b.version)),
-    [filesInVersion],
+    () =>
+      normalizeRecommendedGcodeFiles([...versionView.files].sort((a, b) => a.version - b.version)),
+    [versionView.files],
   );
   const gcodeFiles = useMemo(
     () => sortedFiles.filter((f) => f.file_type === "gcode"),
@@ -720,7 +597,7 @@ function ModelDetailPresentation({
   );
   const overviewRevision = recommendedGcode ?? inspectedGcode;
   const requestedArtifact = Number(searchParams.get("artifact"));
-  const meshCandidates = filesInVersion.filter(
+  const meshCandidates = versionView.files.filter(
     (f) =>
       f.sliced_geometry !== "gcode_only" &&
       (f.file_type === "stl" ||
@@ -913,74 +790,20 @@ function ModelDetailPresentation({
             modelId={model.id}
             librarySource={model.library_source}
             designVersion={
-              selectedVersion
-                ? { id: selectedVersion.id, name: versionName(selectedVersion) }
+              versionView.selected
+                ? { id: versionView.selected.id, name: versionName(versionView.selected) }
                 : undefined
             }
             onClose={() => setAddRevisionOpen(false)}
             onUploaded={async (updated) => {
               if (!(await setModel(updated))) return;
-              void queryClient.invalidateQueries({ queryKey: designVersionsKey(model.id) });
+              versionView.refresh();
               setAddRevisionOpen(false);
               toast.success(uiText("G-code revision added"));
             }}
           />
         )}
-        {newVersionOpen && selectedVersion && (
-          <Suspense fallback={null}>
-            <NewVersionDialog
-              modelId={model.id}
-              versions={designVersions}
-              basedOn={selectedVersion}
-              active={activeVersion}
-              onClose={() => setNewVersionOpen(false)}
-              onOpenVersion={(number) => {
-                setNewVersionOpen(false);
-                showVersion(number);
-              }}
-              onCreated={async () => {
-                const previous = new Set(designVersions.map((version) => version.id));
-                await queryClient.invalidateQueries({ queryKey: queryKeys.model(model.id) });
-                const page = queryClient.getQueryData<DesignVersionPage>(
-                  designVersionsKey(model.id),
-                );
-                const created = page?.items.find((version) => !previous.has(version.id));
-                setNewVersionOpen(false);
-                toast.success(
-                  uiText("designVersions.created", {
-                    version: created ? versionTag(created) : "",
-                    active: activeVersion ? versionTag(activeVersion) : "",
-                  }),
-                );
-                if (created) showVersion(created.number, "files");
-              }}
-            />
-          </Suspense>
-        )}
-        {removalTarget && (
-          <Suspense fallback={null}>
-            <RemoveVersionDialog
-              version={removalTarget}
-              remove={removeVersion}
-              onClose={() => setRemovalTarget(null)}
-              onRemoved={() => {
-                setRemovalTarget(null);
-                showVersion(null);
-              }}
-            />
-          </Suspense>
-        )}
-        {activationTarget && activeVersion && (
-          <Suspense fallback={null}>
-            <ActivateVersionDialog
-              version={activationTarget}
-              active={activeVersion}
-              activate={activateVersion}
-              onClose={() => setActivationTarget(null)}
-              onActivated={() => setActivationTarget(null)}
-            />
-          </Suspense>
-        )}
+        <VersionDialogs view={versionView} />
         {cover.open && canEditModel && auth.isAuthenticated && (
           <ModelCoverEditor
             model={model}
@@ -1000,185 +823,16 @@ function ModelDetailPresentation({
         <ShareDialog
           modelName={model.name}
           modelId={model.id}
-          files={filesInVersion}
+          files={versionView.files}
           designVersion={
-            selectedVersion
-              ? { id: selectedVersion.id, name: versionName(selectedVersion) }
+            versionView.selected
+              ? { id: versionView.selected.id, name: versionName(versionView.selected) }
               : undefined
           }
           open={shareOpen}
           onClose={() => setShareOpen(false)}
         />
-        <Modal
-          open={editing && reviewedModel !== null}
-          onClose={review.keepDraft}
-          dismissible={!saving}
-          title={uiText("library.latestVersion")}
-        >
-          {reviewedModel && (
-            <div className="space-y-4">
-              <dl className="space-y-2">
-                <dt className="font-semibold">{uiText("Name")}</dt>
-                <dd>{reviewedModel.name}</dd>
-                <dt className="font-semibold">{uiText("Description")}</dt>
-                <dd className="whitespace-pre-wrap">{reviewedModel.description ?? "—"}</dd>
-                <dt className="font-semibold">{uiText("Collection")}</dt>
-                <dd>{reviewedModel.collection_label ?? "—"}</dd>
-                <dt className="font-semibold">{uiText("Tags")}</dt>
-                <dd>{reviewedModel.tags.join(", ") || "—"}</dd>
-                <dt className="font-semibold">{uiText("Source URL")}</dt>
-                <dd>{reviewedModel.source_url ?? "—"}</dd>
-              </dl>
-              <div className="flex flex-wrap gap-2">
-                <Button variant="outline" disabled={saving} onClick={review.keepDraft}>
-                  {uiText("library.keepDraft")}
-                </Button>
-                <Button variant="outline" disabled={saving} onClick={review.adopt}>
-                  {uiText("library.useLatest")}
-                </Button>
-                <Button
-                  loading={saving}
-                  disabled={!review.canRetry}
-                  onClick={() => void saveEdit()}
-                >
-                  {uiText("library.retryDraft")}
-                </Button>
-              </div>
-            </div>
-          )}
-        </Modal>
-        <Modal
-          open={editing && reviewedModel === null}
-          onClose={() => {
-            if (!saving) cancelEdit();
-          }}
-          title={uiText(
-            addingDescription
-              ? "modelDetail.addDescription"
-              : addingSource
-                ? "Add source"
-                : "Edit Model details",
-          )}
-          className={
-            editor.mode === "details"
-              ? "absolute inset-y-0 right-0 h-dvh max-h-none max-w-[680px] rounded-none"
-              : undefined
-          }
-          bodyClassName="flex-1"
-          footer={
-            <>
-              {editReason && (
-                <p
-                  id="edit-save-reason"
-                  className="mr-auto self-center text-xs text-muted-foreground"
-                >
-                  {editReason}
-                </p>
-              )}
-              <Button variant="outline" onClick={cancelEdit} disabled={saving}>
-                {uiText("Cancel")}
-              </Button>
-              <Button
-                aria-describedby={editReason ? "edit-save-reason" : undefined}
-                onClick={() => void saveEdit()}
-                loading={saving}
-                disabled={invalidEdit || editProblem !== null || !canEditModel}
-              >
-                {uiText("Save changes")}
-              </Button>
-            </>
-          }
-        >
-          <div className="space-y-4">
-            {editing && editProblem && (
-              <div role="alert" className="border-b border-border bg-muted px-4 py-3 text-sm">
-                <p>
-                  {uiText(
-                    editProblem === "conflict" ? "library.editConflict" : "library.saveUnconfirmed",
-                  )}
-                </p>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => void review.load()}
-                  loading={review.pending}
-                >
-                  {uiText("library.reviewLatest")}
-                </Button>
-              </div>
-            )}
-
-            {addingDescription ? (
-              <ModelDescriptionEditor
-                standalone
-                description={modelMetadataEditor.description}
-                onChange={modelMetadataEditor.setDescription}
-              />
-            ) : addingSource ? (
-              <div className="space-y-1.5">
-                <label className="block space-y-1.5 text-sm font-medium">
-                  {uiText("Source link")}
-                  <Input
-                    type="url"
-                    value={modelMetadataEditor.sourceUrl}
-                    placeholder="https://www.printables.com/model/..."
-                    onChange={(event) => modelMetadataEditor.setSourceUrl(event.target.value)}
-                    disabled={saving}
-                    aria-invalid={sourceUrlInvalid ? true : undefined}
-                    aria-describedby={sourceUrlInvalid ? "source-link-error" : undefined}
-                  />
-                </label>
-                {sourceUrlInvalid && (
-                  <p id="source-link-error" role="alert" className="text-xs text-destructive">
-                    {uiText("Enter a link starting with https://")}
-                  </p>
-                )}
-                <p className="text-sm text-muted-foreground">
-                  {uiText(
-                    "PrintStash reads the title, creator and license from the page. Nothing in this Model changes until you save.",
-                  )}
-                </p>
-              </div>
-            ) : (
-              <>
-                <label className="block space-y-1.5 text-sm font-medium">
-                  {uiText("Name")}
-                  <Input
-                    ref={nameInput}
-                    required
-                    value={editName}
-                    onChange={(event) => setEditName(event.target.value)}
-                    aria-invalid={!editName.trim()}
-                    aria-describedby={!editName.trim() ? "model-name-error" : undefined}
-                    disabled={saving}
-                  />
-                </label>
-                {!editName.trim() && (
-                  <p id="model-name-error" className="text-sm text-destructive">
-                    {uiText("Model name is required.")}
-                  </p>
-                )}
-                <div className="space-y-1.5">
-                  <span className="block text-sm font-medium">{uiText("Cover")}</span>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    disabled={saving}
-                    aria-describedby="model-cover-saves-separately"
-                    onClick={cover.show}
-                  >
-                    {uiText("modelCover.edit")}
-                  </Button>
-                  <p id="model-cover-saves-separately" className="text-sm text-muted-foreground">
-                    {uiText("modelCover.savesSeparately")}
-                  </p>
-                </div>
-                <ModelMetadataFields editor={modelMetadataEditor} />
-              </>
-            )}
-          </div>
-        </Modal>
+        <ModelEditDialogs editor={editor} />
         {/* Detail Header */}
         <DropdownMenu
           open={actionsOpen}
@@ -1208,7 +862,7 @@ function ModelDetailPresentation({
                 <div
                   className={cn(
                     "min-w-0",
-                    !(selectedVersion && multipleVersions && !renaming) && "flex-1",
+                    !(versionView.selected && versionView.multiple && !renaming) && "flex-1",
                   )}
                 >
                   <div className="flex min-w-0 items-center gap-1">
@@ -1311,63 +965,11 @@ function ModelDetailPresentation({
                     </div>
                   )}
                 </div>
-                {selectedVersion && multipleVersions && !renaming && (
-                  <div className="model-detail-version flex shrink-0 items-center gap-3 self-center">
-                    <select
-                      aria-label={uiText("designVersions.designVersion")}
-                      value={selectedVersion.id}
-                      onChange={(event) => {
-                        const next = designVersions.find(
-                          (version) => version.id === Number(event.target.value),
-                        );
-                        if (next) showVersion(next.is_active ? null : next.number);
-                      }}
-                      className={cn(inputClasses, "w-auto max-w-72 py-0 text-sm")}
-                    >
-                      {designVersions.map((version) => (
-                        <option key={version.id} value={version.id}>
-                          {versionName(version)}
-                          {version.archived_at ? ` (${uiText("designVersions.archived")})` : ""}
-                        </option>
-                      ))}
-                    </select>
-                    {activeVersion && (
-                      <Button
-                        type="button"
-                        variant="link"
-                        size="sm"
-                        className="h-auto px-0"
-                        aria-label={uiText("designVersions.showActive", {
-                          version: versionTag(activeVersion),
-                        })}
-                        onClick={() => showVersion(null)}
-                      >
-                        {uiText("designVersions.activeIs", { version: versionTag(activeVersion) })}
-                      </Button>
-                    )}
-                  </div>
-                )}
+                {!renaming && <VersionSelector view={versionView} />}
               </div>
               <div className="model-detail-actions ms-auto flex min-w-0 flex-wrap items-center justify-end gap-2">
                 <>
-                  {multipleVersions && (
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      aria-pressed={versionCompare !== null}
-                      onClick={() => (versionCompare ? setVersionCompare(null) : startCompare())}
-                    >
-                      <GitCompareArrows className="size-4" aria-hidden />
-                      {uiText("designVersions.compare")}
-                    </Button>
-                  )}
-                  {selectedVersion && canEditModel && auth.isAuthenticated && (
-                    <Button type="button" variant="outline" size="sm" onClick={requestNewVersion}>
-                      <Plus className="size-4" aria-hidden />
-                      {uiText("designVersions.newVersion")}
-                    </Button>
-                  )}
+                  <VersionActions view={versionView} />
                   <Button
                     data-menu-trigger
                     variant="outline"
@@ -1450,33 +1052,12 @@ function ModelDetailPresentation({
 
         {/* Two-Column Layout. On mobile the panels stack and the whole area
           scrolls; on desktop each pane keeps its own fixed height. */}
-        {compared?.left && compared.right && (
-          <Suspense
-            fallback={
-              <div className="flex min-h-64 items-center justify-center">{ViewerFallback}</div>
-            }
-          >
-            <VersionCompare
-              modelName={model.name}
-              versions={designVersions}
-              files={model.files}
-              left={compared.left}
-              right={compared.right}
-              onChange={compareVersions}
-              onActivate={canEditModel && auth.isAuthenticated ? setActivationTarget : undefined}
-              onViewDetails={(version) => {
-                setVersionCompare(null);
-                showVersion(version.is_active ? null : version.number, "files");
-              }}
-              onClose={() => setVersionCompare(null)}
-            />
-          </Suspense>
-        )}
+        <VersionComparison view={versionView} modelName={model.name} files={model.files} />
         <div
           ref={detailLayout}
           className="model-detail-layout flex-1 min-h-0"
           data-expanded={previewExpanded}
-          style={compared?.left && compared.right ? { display: "none" } : undefined}
+          style={versionView.compared ? { display: "none" } : undefined}
         >
           {/* Source preview and Model facts remain mounted across inspector tabs. */}
           <div className="model-detail-visual">
@@ -1762,19 +1343,7 @@ function ModelDetailPresentation({
               <div ref={detailTabBody} className="model-detail-tab-body space-y-4">
                 {activeTab === "overview" && (
                   <div className="space-y-3.5">
-                    {suggestedVersion && activeVersion && (
-                      <Suspense fallback={null}>
-                        <ActivationSuggestion
-                          modelId={model.id}
-                          suggested={suggestedVersion}
-                          active={activeVersion}
-                          onActivate={setActivationTarget}
-                        />
-                      </Suspense>
-                    )}
-                    {selectedVersion && multipleVersions && (
-                      <InactiveVersionNote selected={selectedVersion} active={activeVersion} />
-                    )}
+                    <VersionNotices view={versionView} />
                     <ModelPrintSummary
                       revision={overviewRevision}
                       estimates={summaryEstimates}
@@ -1850,7 +1419,7 @@ function ModelDetailPresentation({
                   <ProductionCosting
                     key={`costing-${model.id}`}
                     modelId={model.id}
-                    files={filesInVersion.filter(
+                    files={versionView.files.filter(
                       (file) => file.file_type === "stl" || file.file_type === "gcode",
                     )}
                     initialFileId={inspectedGcode?.id ?? meshFile?.id ?? null}
@@ -1943,15 +1512,7 @@ function ModelDetailPresentation({
                     {uiText("Retry")}
                   </Button>
                 )}
-                {activeTab === "revisions" && selectedVersion && multipleVersions && (
-                  <div className="space-y-1">
-                    <div className="flex items-center justify-between gap-2">
-                      <h2 className="text-base font-semibold">{versionName(selectedVersion)}</h2>
-                      <VersionStateChip state={selectedVersion.is_active ? "active" : null} />
-                    </div>
-                    <InactiveVersionNote selected={selectedVersion} active={activeVersion} />
-                  </div>
-                )}
+                {activeTab === "revisions" && <VersionHeading view={versionView} />}
                 {(activeTab === "revisions" ||
                   (activeTab === "files" && compareOrigin === "files")) && (
                   <RevisionsTab
@@ -1990,7 +1551,7 @@ function ModelDetailPresentation({
                     onLogPrint={logPrint}
                     modelId={model.id}
                     gcodeFiles={gcodeFiles}
-                    allFiles={filesInVersion}
+                    allFiles={versionView.files}
                     printerFilesByFileId={printerFilesByFileId}
                     onModel={setModel}
                     onAddRevision={requestAddRevision}
@@ -2000,62 +1561,13 @@ function ModelDetailPresentation({
 
                 {activeTab === "files" && compareOrigin !== "files" && (
                   <div className="space-y-5">
-                    {selectedVersion && (
-                      <nav
-                        aria-label={uiText("designVersions.filesSections")}
-                        className="flex flex-wrap gap-1 border-b border-border pb-2"
-                      >
-                        {(["versions", "files"] as const).map((view) => (
-                          <Button
-                            key={view}
-                            type="button"
-                            variant="ghost"
-                            size="sm"
-                            aria-current={shownFilesView === view ? "page" : undefined}
-                            onClick={() => setFilesView(view)}
-                            className={
-                              shownFilesView === view
-                                ? "bg-foreground/12 px-2.5 text-foreground"
-                                : "px-2.5 text-muted-foreground"
-                            }
-                          >
-                            {view === "versions" ? (
-                              <GitBranch className="size-4" aria-hidden />
-                            ) : (
-                              <Files className="size-4" aria-hidden />
-                            )}
-                            {view === "versions"
-                              ? uiText("designVersions.versionsCount", {
-                                  count: designVersions.length,
-                                })
-                              : uiText("designVersions.filesIn", {
-                                  version: versionTag(selectedVersion),
-                                })}
-                          </Button>
-                        ))}
-                      </nav>
-                    )}
-                    {selectedVersion && shownFilesView === "versions" ? (
-                      <Suspense
-                        fallback={
-                          <div className="flex min-h-40 items-center justify-center">
-                            {ViewerFallback}
-                          </div>
-                        }
-                      >
-                        <DesignHistory
-                          versions={designVersions}
-                          selected={selectedVersion}
-                          active={activeVersion}
-                          onSelect={(version) =>
-                            showVersion(version.is_active ? null : version.number)
-                          }
-                          onActivate={canChangeVersions ? setActivationTarget : undefined}
-                          onCompare={compareVersions}
-                          onViewGcode={() => openSection("revisions")}
-                          onRemove={canChangeVersions ? setRemovalTarget : undefined}
-                        />
-                      </Suspense>
+                    <VersionFilesNav view={versionView} />
+                    {versionView.selected && versionView.filesView === "versions" ? (
+                      <VersionHistory
+                        view={versionView}
+                        selected={versionView.selected}
+                        onViewGcode={() => openSection("revisions")}
+                      />
                     ) : (
                       <>
                         <FilesTab

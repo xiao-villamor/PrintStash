@@ -20,7 +20,7 @@ import {
   isDeviationTolerance,
   type DeviationTolerance,
 } from "@/lib/deviation-levels";
-import { summarizeDeviation } from "@/lib/geometry-diff-summary";
+import { summarizeDeviation, type DeviationSummary } from "@/lib/geometry-diff-summary";
 import type { GeometryDiffWorkerFactory } from "@/lib/geometry-diff-client";
 import { uiText } from "@/lib/locale";
 import { meshLoadPolicy } from "@/lib/mesh-load-policy";
@@ -329,9 +329,6 @@ function Measured({
       </div>
     );
   const working = diff.state === "working" ? workingLabel(diff, props) : null;
-  const unchanged =
-    summary !== null && summary.maxAdded <= tolerance && summary.maxRemoved <= tolerance;
-  const toleranceText = formatNumber(tolerance, { maximumFractionDigits: 2 });
   const alignmentNote = alignmentSentence(shown, placement, autoAligned, misplaced, props.names);
 
   return (
@@ -354,35 +351,7 @@ function Measured({
         ) : (
           <Working label={working ?? ""} />
         )}
-        {shown && (
-          <div className="pointer-events-none absolute inset-x-3 top-3 flex items-start justify-between gap-3">
-            <div className="pointer-events-auto rounded-lg bg-card">
-              <RangeSegments
-                label={uiText("designVersions.diffShow")}
-                value={view}
-                options={[
-                  { value: "deviation", label: uiText("designVersions.deviationMap") },
-                  { value: "split", label: uiText("designVersions.viewSideBySide") },
-                  { value: "overlay", label: uiText("designVersions.overlay") },
-                ]}
-                onChange={setView}
-              />
-            </div>
-            {fit && (
-              <Button
-                type="button"
-                variant="outline"
-                size="icon-sm"
-                className="pointer-events-auto bg-card"
-                aria-label={uiText("designVersions.fitView")}
-                title={uiText("designVersions.fitView")}
-                onClick={() => fit.run()}
-              >
-                <Scan className="size-4" aria-hidden />
-              </Button>
-            )}
-          </div>
-        )}
+        {shown && <SceneControls view={view} onView={setView} fit={fit} />}
         {shown && working && (
           <p
             role="status"
@@ -394,88 +363,10 @@ function Measured({
         )}
       </div>
       <div className="flex flex-col gap-5 border-t border-border p-4 @5xl:border-l @5xl:border-t-0">
-        {summary && (
-          <dl className="grid grid-cols-2 gap-x-4 gap-y-4" aria-live="polite">
-            <div className="col-span-2">
-              <dt className="text-sm text-muted-foreground">
-                {uiText("designVersions.changedSurface")}
-              </dt>
-              <dd className="mt-1">
-                <Reading
-                  size="lg"
-                  shown={formatNumber(summary.changedFraction, {
-                    style: "percent",
-                    maximumFractionDigits: summary.changedFraction < 0.1 ? 1 : 0,
-                  })}
-                />
-                <span className="mt-1 block text-xs text-muted-foreground">
-                  {unchanged
-                    ? uiText("designVersions.noDifferences", { value: toleranceText })
-                    : uiText("designVersions.beyondTolerance", { value: toleranceText })}
-                </span>
-              </dd>
-            </div>
-            <Figure label={uiText("designVersions.maxAdded")}>
-              {summary.maxAdded <= tolerance
-                ? "—"
-                : summary.addedBeyond
-                  ? uiText("designVersions.atLeast", { value: `+${millimetres(summary.maxAdded)}` })
-                  : `+${millimetres(summary.maxAdded)}`}
-            </Figure>
-            <Figure label={uiText("designVersions.maxRemoved")}>
-              {summary.maxRemoved <= tolerance
-                ? "—"
-                : summary.removedBeyond
-                  ? uiText("designVersions.atLeast", {
-                      value: `−${millimetres(summary.maxRemoved)}`,
-                    })
-                  : `−${millimetres(summary.maxRemoved)}`}
-            </Figure>
-            <Figure label={uiText("designVersions.volume")} wide>
-              {volume(summary.referenceVolume)} → {volume(summary.compareVolume)}
-            </Figure>
-          </dl>
-        )}
-        {view === "overlay" ? (
-          <p className="text-xs text-muted-foreground">
-            {uiText("designVersions.overlayLegend", {
-              reference: props.names.reference,
-              compare: props.names.compare,
-            })}
-          </p>
-        ) : (
-          <div className="flex flex-col gap-2">
-            {summary && <Legend tolerance={tolerance} range={summary.range} />}
-            {view === "split" && (
-              <p className="text-xs text-muted-foreground">
-                {uiText("designVersions.splitLegend", {
-                  reference: props.names.reference,
-                  compare: props.names.compare,
-                })}
-              </p>
-            )}
-          </div>
-        )}
+        {summary && <DiffFigures summary={summary} tolerance={tolerance} />}
+        <ViewLegend view={view} summary={summary} tolerance={tolerance} names={props.names} />
         <div className="flex flex-col gap-4 border-t border-border pt-4">
-          <label className="flex items-center justify-between gap-3 text-sm">
-            {uiText("designVersions.tolerance")}
-            <select
-              value={tolerance}
-              onChange={(event) => {
-                const chosen = Number(event.target.value);
-                if (isDeviationTolerance(chosen)) setTolerance(chosen);
-              }}
-              className="h-9 rounded-md border border-input bg-field-surface px-3 text-sm text-foreground"
-            >
-              {DEVIATION_TOLERANCES.map((value) => (
-                <option key={value} value={value}>
-                  {uiText("designVersions.toleranceValue", {
-                    value: formatNumber(value, { maximumFractionDigits: 2 }),
-                  })}
-                </option>
-              ))}
-            </select>
-          </label>
+          <ToleranceSelect tolerance={tolerance} onChange={setTolerance} />
           <div className="flex flex-col gap-1.5">
             <div className="flex items-center justify-between gap-3 text-sm">
               <span aria-hidden>{uiText("designVersions.alignParts")}</span>
@@ -510,6 +401,154 @@ function Measured({
         </div>
       </div>
     </div>
+  );
+}
+
+function SceneControls({
+  view,
+  onView,
+  fit,
+}: {
+  view: GeometryDiffView;
+  onView: (view: GeometryDiffView) => void;
+  fit: { run: () => void } | null;
+}) {
+  return (
+    <div className="pointer-events-none absolute inset-x-3 top-3 flex items-start justify-between gap-3">
+      <div className="pointer-events-auto rounded-lg bg-card">
+        <RangeSegments
+          label={uiText("designVersions.diffShow")}
+          value={view}
+          options={[
+            { value: "deviation", label: uiText("designVersions.deviationMap") },
+            { value: "split", label: uiText("designVersions.viewSideBySide") },
+            { value: "overlay", label: uiText("designVersions.overlay") },
+          ]}
+          onChange={onView}
+        />
+      </div>
+      {fit && (
+        <Button
+          type="button"
+          variant="outline"
+          size="icon-sm"
+          className="pointer-events-auto bg-card"
+          aria-label={uiText("designVersions.fitView")}
+          title={uiText("designVersions.fitView")}
+          onClick={() => fit.run()}
+        >
+          <Scan className="size-4" aria-hidden />
+        </Button>
+      )}
+    </div>
+  );
+}
+
+function DiffFigures({ summary, tolerance }: { summary: DeviationSummary; tolerance: number }) {
+  const toleranceText = formatNumber(tolerance, { maximumFractionDigits: 2 });
+  const unchanged = summary.maxAdded <= tolerance && summary.maxRemoved <= tolerance;
+  return (
+    <dl className="grid grid-cols-2 gap-x-4 gap-y-4" aria-live="polite">
+      <div className="col-span-2">
+        <dt className="text-sm text-muted-foreground">{uiText("designVersions.changedSurface")}</dt>
+        <dd className="mt-1">
+          <Reading
+            size="lg"
+            shown={formatNumber(summary.changedFraction, {
+              style: "percent",
+              maximumFractionDigits: summary.changedFraction < 0.1 ? 1 : 0,
+            })}
+          />
+          <span className="mt-1 block text-xs text-muted-foreground">
+            {unchanged
+              ? uiText("designVersions.noDifferences", { value: toleranceText })
+              : uiText("designVersions.beyondTolerance", { value: toleranceText })}
+          </span>
+        </dd>
+      </div>
+      <Figure label={uiText("designVersions.maxAdded")}>
+        {summary.maxAdded <= tolerance
+          ? "—"
+          : summary.addedBeyond
+            ? uiText("designVersions.atLeast", { value: `+${millimetres(summary.maxAdded)}` })
+            : `+${millimetres(summary.maxAdded)}`}
+      </Figure>
+      <Figure label={uiText("designVersions.maxRemoved")}>
+        {summary.maxRemoved <= tolerance
+          ? "—"
+          : summary.removedBeyond
+            ? uiText("designVersions.atLeast", {
+                value: `−${millimetres(summary.maxRemoved)}`,
+              })
+            : `−${millimetres(summary.maxRemoved)}`}
+      </Figure>
+      <Figure label={uiText("designVersions.volume")} wide>
+        {volume(summary.referenceVolume)} → {volume(summary.compareVolume)}
+      </Figure>
+    </dl>
+  );
+}
+
+function ViewLegend({
+  view,
+  summary,
+  tolerance,
+  names,
+}: {
+  view: GeometryDiffView;
+  summary: DeviationSummary | null;
+  tolerance: number;
+  names: DiffNames;
+}) {
+  return view === "overlay" ? (
+    <p className="text-xs text-muted-foreground">
+      {uiText("designVersions.overlayLegend", {
+        reference: names.reference,
+        compare: names.compare,
+      })}
+    </p>
+  ) : (
+    <div className="flex flex-col gap-2">
+      {summary && <Legend tolerance={tolerance} range={summary.range} />}
+      {view === "split" && (
+        <p className="text-xs text-muted-foreground">
+          {uiText("designVersions.splitLegend", {
+            reference: names.reference,
+            compare: names.compare,
+          })}
+        </p>
+      )}
+    </div>
+  );
+}
+
+function ToleranceSelect({
+  tolerance,
+  onChange,
+}: {
+  tolerance: DeviationTolerance;
+  onChange: (tolerance: DeviationTolerance) => void;
+}) {
+  return (
+    <label className="flex items-center justify-between gap-3 text-sm">
+      {uiText("designVersions.tolerance")}
+      <select
+        value={tolerance}
+        onChange={(event) => {
+          const chosen = Number(event.target.value);
+          if (isDeviationTolerance(chosen)) onChange(chosen);
+        }}
+        className="h-9 rounded-md border border-input bg-field-surface px-3 text-sm text-foreground"
+      >
+        {DEVIATION_TOLERANCES.map((value) => (
+          <option key={value} value={value}>
+            {uiText("designVersions.toleranceValue", {
+              value: formatNumber(value, { maximumFractionDigits: 2 }),
+            })}
+          </option>
+        ))}
+      </select>
+    </label>
   );
 }
 

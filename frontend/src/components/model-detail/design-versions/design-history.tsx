@@ -189,6 +189,44 @@ export function VersionFacts({ version }: { version: DesignVersionRead }) {
   );
 }
 
+function HistoryViewToggle({
+  view,
+  onChange,
+}: {
+  view: "graph" | "list";
+  onChange: (view: "graph" | "list") => void;
+}) {
+  return (
+    <div
+      role="group"
+      aria-label={uiText("designVersions.historyView")}
+      className="inline-flex gap-0.5 rounded-lg border border-border bg-card p-0.75"
+    >
+      {(["graph", "list"] as const).map((option) => (
+        <Button
+          key={option}
+          type="button"
+          variant="ghost"
+          size="sm"
+          aria-pressed={view === option}
+          onClick={() => onChange(option)}
+          className={cn(
+            "h-7 px-2.5",
+            view === option ? "bg-foreground/12 text-foreground" : "text-muted-foreground",
+          )}
+        >
+          {option === "graph" ? (
+            <GitBranch className="size-3.5" aria-hidden />
+          ) : (
+            <List className="size-3.5" aria-hidden />
+          )}
+          {uiText(option === "graph" ? "designVersions.graph" : "designVersions.list")}
+        </Button>
+      ))}
+    </div>
+  );
+}
+
 export function DesignHistory({
   versions,
   selected,
@@ -236,33 +274,7 @@ export function DesignHistory({
           <h2 id="design-history-title" className="text-base font-semibold">
             {uiText("designVersions.history")}
           </h2>
-          <div
-            role="group"
-            aria-label={uiText("designVersions.historyView")}
-            className="inline-flex gap-0.5 rounded-lg border border-border bg-card p-0.75"
-          >
-            {(["graph", "list"] as const).map((option) => (
-              <Button
-                key={option}
-                type="button"
-                variant="ghost"
-                size="sm"
-                aria-pressed={view === option}
-                onClick={() => setView(option)}
-                className={cn(
-                  "h-7 px-2.5",
-                  view === option ? "bg-foreground/12 text-foreground" : "text-muted-foreground",
-                )}
-              >
-                {option === "graph" ? (
-                  <GitBranch className="size-3.5" aria-hidden />
-                ) : (
-                  <List className="size-3.5" aria-hidden />
-                )}
-                {uiText(option === "graph" ? "designVersions.graph" : "designVersions.list")}
-              </Button>
-            ))}
-          </div>
+          <HistoryViewToggle view={view} onChange={setView} />
         </div>
         <div
           ref={region}

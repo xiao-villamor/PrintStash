@@ -24,6 +24,14 @@ import { cn } from "@/lib/utils";
 import { Localized } from "@/components/ui/localized";
 import { GCODE_ACCEPT, isGcodeFile } from "@/lib/bulk-upload";
 
+function VersionFact({ name }: { name: string }) {
+  return (
+    <>
+      <dt className="text-muted-foreground">{uiText("designVersions.designVersion")}</dt>
+      <dd className="min-w-0 wrap-anywhere">{name}</dd>
+    </>
+  );
+}
 export function AddGcodeRevisionModal({
   modelId,
   modelName,
@@ -149,14 +157,7 @@ export function AddGcodeRevisionModal({
             <dl className="grid grid-cols-[1fr_2fr] gap-x-4 gap-y-2 bg-plate p-4 text-field">
               <dt className="text-muted-foreground">{uiText("Model")}</dt>
               <dd className="min-w-0 wrap-anywhere">{modelName}</dd>
-              {designVersion && (
-                <>
-                  <dt className="text-muted-foreground">
-                    {uiText("designVersions.designVersion")}
-                  </dt>
-                  <dd className="min-w-0 wrap-anywhere">{designVersion.name}</dd>
-                </>
-              )}
+              {designVersion && <VersionFact name={designVersion.name} />}
               <dt className="text-muted-foreground">{uiText("Current recommended Revision")}</dt>
               <dd>
                 {currentRecommendedRevision != null

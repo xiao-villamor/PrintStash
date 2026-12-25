@@ -1,6 +1,14 @@
 import { OrbitControls, PerspectiveCamera } from "@react-three/drei";
 import { useThree } from "@react-three/fiber";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type RefObject,
+} from "react";
 import * as THREE from "three";
 import type { OrbitControls as OrbitControlsImpl } from "three-stdlib";
 import { MeshRendererCanvas } from "@/components/mesh-renderer-canvas";
@@ -182,6 +190,78 @@ interface SceneProps extends GeometryDiffViewerProps {
   onRendered: () => void;
 }
 
+function usePalette() {
+  const colors = useDeviationColors();
+  const palette = useMemo<DeviationPalette>(
+    () => ({
+      same: linearRgb(colors.same),
+      added: linearRgb(colors.added),
+      removed: linearRgb(colors.removed),
+    }),
+    [colors],
+  );
+  return { colors, palette };
+}
+
+function sceneFrame(pair: MeasuredPair, placement: THREE.Matrix4) {
+  const box = ({ min, max }: MeshBounds) =>
+    new THREE.Box3(new THREE.Vector3(...min), new THREE.Vector3(...max));
+  const bounds = box(pair.reference.bounds).union(box(pair.compare.bounds).applyMatrix4(placement));
+  if (bounds.isEmpty()) return null;
+  const size = bounds.getSize(new THREE.Vector3());
+  const scale = NORMALIZED_SIZE / Math.max(size.x, size.y, size.z, 1e-6);
+  const center = bounds.getCenter(new THREE.Vector3());
+  return {
+    scale,
+    offset: center.multiplyScalar(-scale),
+    upright: new THREE.Vector3(size.x, size.z, size.y).multiplyScalar(scale),
+  };
+}
+
+function useLinkedCamera(
+  linked: ComparisonCamera | null,
+  cameraRef: RefObject<THREE.PerspectiveCamera | null>,
+  orbitRef: RefObject<OrbitControlsImpl | null>,
+  invalidate: () => void,
+) {
+  const sender = useRef(Symbol("geometry-diff-pane"));
+  const syncing = useRef(false);
+  useEffect(
+    () =>
+      linked?.subscribe((origin, next) => {
+        const camera = cameraRef.current;
+        const orbit = orbitRef.current;
+        if (origin === sender.current || !camera || !orbit) return;
+        syncing.current = true;
+        camera.position.fromArray(next.position);
+        orbit.target.fromArray(next.target);
+        orbit.update();
+        invalidate();
+        syncing.current = false;
+      }),
+    [linked, invalidate, cameraRef, orbitRef],
+  );
+  const orbited = useCallback(() => {
+    invalidate();
+    const camera = cameraRef.current;
+    if (!linked || syncing.current || !camera) return;
+    linked.publish(sender.current, pose(camera, orbitRef.current));
+  }, [linked, invalidate, cameraRef, orbitRef]);
+  return { sender, orbited };
+}
+
+function Lights({ sky, ground }: { sky: string; ground: string }) {
+  return (
+    <>
+      <ambientLight intensity={0.5} />
+      <hemisphereLight args={[sky, ground, 0.65]} />
+      <directionalLight position={[8, 12, 6]} intensity={1.2} />
+      <directionalLight position={[-6, 3, -8]} intensity={0.5} />
+      <directionalLight position={[0, -8, 0]} intensity={0.15} color={ground} />
+    </>
+  );
+}
+
 function Scene({
   pair,
   deviations,
@@ -196,20 +276,11 @@ function Scene({
   camera: linked,
   onRendered,
 }: SceneProps) {
-  const colors = useDeviationColors();
-  const palette = useMemo<DeviationPalette>(
-    () => ({
-      same: linearRgb(colors.same),
-      added: linearRgb(colors.added),
-      removed: linearRgb(colors.removed),
-    }),
-    [colors],
-  );
+  const { colors, palette } = usePalette();
   const { invalidate, size: canvas } = useThree();
   const cameraRef = useRef<THREE.PerspectiveCamera>(null);
   const orbitRef = useRef<OrbitControlsImpl>(null);
-  const sender = useRef(Symbol("geometry-diff-pane"));
-  const syncing = useRef(false);
+  const { sender, orbited } = useLinkedCamera(linked, cameraRef, orbitRef, invalidate);
   const geometries = useGeometries(pair, pane !== "compare");
   const reference = geometries.reference;
   const placement = useMemo(
@@ -229,22 +300,7 @@ function Scene({
     invalidate();
   }, [reference, shellCorners, invalidate]);
 
-  const frame = useMemo(() => {
-    const box = ({ min, max }: MeshBounds) =>
-      new THREE.Box3(new THREE.Vector3(...min), new THREE.Vector3(...max));
-    const bounds = box(pair.reference.bounds).union(
-      box(pair.compare.bounds).applyMatrix4(placement),
-    );
-    if (bounds.isEmpty()) return null;
-    const size = bounds.getSize(new THREE.Vector3());
-    const scale = NORMALIZED_SIZE / Math.max(size.x, size.y, size.z, 1e-6);
-    const center = bounds.getCenter(new THREE.Vector3());
-    return {
-      scale,
-      offset: center.multiplyScalar(-scale),
-      upright: new THREE.Vector3(size.x, size.z, size.y).multiplyScalar(scale),
-    };
-  }, [pair, placement]);
+  const frame = useMemo(() => sceneFrame(pair, placement), [pair, placement]);
 
   const fit = useCallback(() => {
     const camera = cameraRef.current;
@@ -260,7 +316,7 @@ function Scene({
     orbitRef.current?.update();
     invalidate();
     linked?.publish(sender.current, pose(camera, orbitRef.current));
-  }, [frame, canvas.width, canvas.height, invalidate, linked]);
+  }, [frame, canvas.width, canvas.height, invalidate, linked, sender]);
   const unframed = useRef(true);
   useLayoutEffect(() => {
     unframed.current = true;
@@ -272,38 +328,13 @@ function Scene({
   }, [fit, pair, pane, active, canvas.width, canvas.height]);
   useEffect(() => onFitReady?.(fit), [fit, onFitReady]);
   useEffect(() => invalidate(), [view, pane, placement, invalidate]);
-  useEffect(
-    () =>
-      linked?.subscribe((origin, next) => {
-        const camera = cameraRef.current;
-        const orbit = orbitRef.current;
-        if (origin === sender.current || !camera || !orbit) return;
-        syncing.current = true;
-        camera.position.fromArray(next.position);
-        orbit.target.fromArray(next.target);
-        orbit.update();
-        invalidate();
-        syncing.current = false;
-      }),
-    [linked, invalidate],
-  );
-  const orbited = useCallback(() => {
-    invalidate();
-    const camera = cameraRef.current;
-    if (!linked || syncing.current || !camera) return;
-    linked.publish(sender.current, pose(camera, orbitRef.current));
-  }, [linked, invalidate]);
 
   if (!frame) return null;
   const compareShown = pane !== "reference";
   return (
     <>
       <PerspectiveCamera ref={cameraRef} makeDefault position={CAMERA_START} />
-      <ambientLight intensity={0.5} />
-      <hemisphereLight args={[colors.lightSky, colors.lightGround, 0.65]} />
-      <directionalLight position={[8, 12, 6]} intensity={1.2} />
-      <directionalLight position={[-6, 3, -8]} intensity={0.5} />
-      <directionalLight position={[0, -8, 0]} intensity={0.15} color={colors.lightGround} />
+      <Lights sky={colors.lightSky} ground={colors.lightGround} />
       <group rotation-x={-Math.PI / 2}>
         <group scale={frame.scale} position={frame.offset}>
           <group matrix={placement} matrixAutoUpdate={false}>
