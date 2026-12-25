@@ -60905,6 +60905,33 @@
         ]
       }
     },
+    "/api/v1/inbox/count": {
+      "get": {
+        "operationId": "count_pending_items_api_v1_inbox_count_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "title": "Response Count Pending Items Api V1 Inbox Count Get",
+                  "type": "integer"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Count Pending Items",
+        "tags": [
+          "pending imports"
+        ]
+      }
+    },
     "/api/v1/inbox/{item_id}": {
       "delete": {
         "operationId": "dismiss_item_api_v1_inbox__item_id__delete",
