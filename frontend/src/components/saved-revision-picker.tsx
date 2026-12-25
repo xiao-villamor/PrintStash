@@ -1,4 +1,4 @@
-import { versionFiles } from "@/features/library/design-versions";
+import { versionFiles } from "@/features/library/version-files";
 import { useQuery } from "@tanstack/react-query";
 import { ChevronDown, ChevronLeft, RefreshCw } from "lucide-react";
 import { useEffect, useId, useMemo, useState } from "react";

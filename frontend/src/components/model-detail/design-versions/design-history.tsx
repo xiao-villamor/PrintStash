@@ -2,13 +2,13 @@ import { GitBranch, GitCompareArrows, Layers, List, CircleCheck, Trash2 } from "
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Localized } from "@/components/ui/localized";
+import { comparisonFor } from "@/features/library/design-versions";
 import {
   branchTips,
-  comparisonFor,
   layoutDesignGraph,
   removableVersion,
   type DesignGraph,
-} from "@/features/library/design-versions";
+} from "@/features/library/design-graph";
 import { uiText } from "@/lib/locale";
 import { cn } from "@/lib/utils";
 import type { DesignVersionRead } from "@/types";

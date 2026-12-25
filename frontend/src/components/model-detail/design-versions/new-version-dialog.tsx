@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Input, inputClasses } from "@/components/ui/input";
 import { Localized } from "@/components/ui/localized";
 import { Modal } from "@/components/ui/modal";
-import { publishDesignVersion } from "@/features/library/design-versions";
+import { publishDesignVersion } from "@/features/library/publish-design-version";
 import { preflightDesignVersion } from "@/lib/api/design-versions";
 import { sha256Blob } from "@/lib/artifact-upload";
 import { MESH_ACCEPT } from "@/lib/bulk-upload";

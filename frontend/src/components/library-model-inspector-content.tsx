@@ -1,5 +1,5 @@
 "use client";
-import { versionFiles } from "@/features/library/design-versions";
+import { versionFiles } from "@/features/library/version-files";
 
 import { Suspense, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";

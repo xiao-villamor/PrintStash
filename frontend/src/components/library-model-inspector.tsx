@@ -1,5 +1,5 @@
 "use client";
-import { versionFiles } from "@/features/library/design-versions";
+import { versionFiles } from "@/features/library/version-files";
 
 import { Suspense, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { flushSync } from "react-dom";

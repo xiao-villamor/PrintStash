@@ -1,4 +1,4 @@
-import { versionFiles } from "@/features/library/design-versions";
+import { versionFiles } from "@/features/library/version-files";
 /**
  * What the library inspector's preview shows when it opens.
  *

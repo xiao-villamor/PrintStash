@@ -7,14 +7,12 @@ import { describe, expect, it } from "vitest";
 
 import {
   activationSuggestion,
-  branchTips,
   comparisonFor,
-  layoutDesignGraph,
-  removableVersion,
   requestedVersionNumber,
   selectedDesignVersion,
-  versionFiles,
 } from "@/features/library/design-versions";
+import { branchTips, layoutDesignGraph, removableVersion } from "@/features/library/design-graph";
+import { versionFiles } from "@/features/library/version-files";
 import { cardRevisions } from "@/features/library/card-detail";
 import { aModel, aRevision } from "@/test-support/factories";
 import type { DesignVersionRead } from "@/types";

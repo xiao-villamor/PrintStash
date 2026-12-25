@@ -1,4 +1,4 @@
-import { versionFiles } from "@/features/library/design-versions";
+import { versionFiles } from "@/features/library/version-files";
 import type { ModelBoundingBoxRead, ModelRead } from "@/types";
 import { formatNumber } from "@/lib/format";
 import { normalizeRecommendedGcodeFiles } from "@/components/model-detail/presentation";

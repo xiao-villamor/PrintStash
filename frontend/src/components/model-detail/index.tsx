@@ -99,7 +99,6 @@ import { DocumentBrowser } from "@/components/document-browser";
 import { FilesTab } from "./files-tab";
 import { VersionStateChip } from "./design-versions/version-state-chip";
 import { versionName, versionTag } from "./design-versions/version-format";
-import { ActivationSuggestion } from "./design-versions/activation-suggestion";
 import {
   activationSuggestion,
   comparisonFor,
@@ -109,8 +108,8 @@ import {
   useActivateDesignVersion,
   useDesignVersions,
   useRemoveDesignVersion,
-  versionFiles,
 } from "@/features/library/design-versions";
+import { versionFiles } from "@/features/library/version-files";
 import { ModelMetadataFields } from "./model-metadata-fields";
 import {
   getModelDescription,
@@ -162,6 +161,11 @@ const ActivateVersionDialog = lazy(() =>
 const RemoveVersionDialog = lazy(() =>
   import("./design-versions/remove-version-dialog").then((m) => ({
     default: m.RemoveVersionDialog,
+  })),
+);
+const ActivationSuggestion = lazy(() =>
+  import("./design-versions/activation-suggestion").then((m) => ({
+    default: m.ActivationSuggestion,
   })),
 );
 const NewVersionDialog = lazy(() =>
@@ -1770,12 +1774,14 @@ function ModelDetailPresentation({
                 {activeTab === "overview" && (
                   <div className="space-y-3.5">
                     {suggestedVersion && activeVersion && (
-                      <ActivationSuggestion
-                        modelId={model.id}
-                        suggested={suggestedVersion}
-                        active={activeVersion}
-                        onActivate={setActivationTarget}
-                      />
+                      <Suspense fallback={null}>
+                        <ActivationSuggestion
+                          modelId={model.id}
+                          suggested={suggestedVersion}
+                          active={activeVersion}
+                          onActivate={setActivationTarget}
+                        />
+                      </Suspense>
                     )}
                     {selectedVersion && multipleVersions && (
                       <InactiveVersionNote selected={selectedVersion} active={activeVersion} />
