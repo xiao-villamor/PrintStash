@@ -547,13 +547,19 @@ requests and WebSockets. If configuring `FORWARDED_ALLOW_IPS`, trust only your
 controlled proxy peers; see [Known limitations](./known-limitations.md).
 
 The bundled nginx gzips static files and a short list of Library reads: the card
-pages, filter counts, a Model's details, the collection tree and tags. It leaves
-every other API response uncompressed. Compressing a response that holds a secret
+pages and their G-code revisions, the list behind **Select all matching items**,
+filter counts, a Model's details, the collection tree and tags. It leaves every
+other API response uncompressed. Compressing a response that holds a secret
 next to text an attacker can choose lets them guess the secret from response
 sizes (the BREACH attack). Those reads name no secret, and the session cookie is
 `SameSite=Strict`, so another site cannot send them as a signed-in user. If your
 reverse proxy compresses too, apply the same rule and leave the rest of `/api/`
 alone.
+
+That list also holds a printer's job history, the print queue, the fleet summary
+and the Models in the Library sidebar. The Jobs list and **Background work** are
+not on it: a failed import can quote the address it was given. See
+[how a response joins the list](adr/0022-compressed-api-reads.md).
 
 For an internet-facing installation, also set your own `VAULT_JWT_SECRET`
 (`openssl rand -hex 32`) and `VAULT_SETUP_MODE: "disabled"` once setup is

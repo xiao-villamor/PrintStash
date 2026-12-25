@@ -24,6 +24,7 @@ from app.modules.analytics.metric_catalog import (
     CalendarGrain,
     MetricFilter,
     MetricKind,
+    SortDirection,
 )
 from app.schemas.cost_reports import MAX_DAYS
 from app.schemas.expenses import CurrencyCode
@@ -87,11 +88,6 @@ CATALOG_PANEL_METRICS = frozenset(MetricKind) - _DEDICATED
 class ListSort(StrEnum):
     VALUE = "value"
     NAME = "name"
-
-
-class SortDirection(StrEnum):
-    ASCENDING = "asc"
-    DESCENDING = "desc"
 
 
 class _PanelLayout(BaseModel):

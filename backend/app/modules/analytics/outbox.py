@@ -1,7 +1,8 @@
 """Read and acknowledge the durable revision of an analytics subject."""
 
-from collections.abc import Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from typing import Literal
 
 from sqlalchemy import text, tuple_, update
 from sqlmodel import Session, col, select
@@ -10,6 +11,22 @@ from app.db.models import AnalyticsChange, AnalyticsFactKind, JobKind
 from app.modules.work.submission import nudge_after_commit
 
 _BATCH_SIZE = 256
+
+type CostOwner = Literal[
+    AnalyticsFactKind.COST_ATTEMPT,
+    AnalyticsFactKind.COST_LOT,
+    AnalyticsFactKind.COST_SHIPMENT,
+    AnalyticsFactKind.COST_PERIOD,
+    AnalyticsFactKind.COST_METER,
+]
+type CostChanges = Mapping[CostOwner, Sequence[int]]
+COST_OWNERS: tuple[CostOwner, ...] = (
+    AnalyticsFactKind.COST_ATTEMPT,
+    AnalyticsFactKind.COST_LOT,
+    AnalyticsFactKind.COST_SHIPMENT,
+    AnalyticsFactKind.COST_PERIOD,
+    AnalyticsFactKind.COST_METER,
+)
 
 
 @dataclass(frozen=True)
@@ -68,19 +85,61 @@ def acknowledge(
     return len(acknowledged.fetchall())
 
 
-def invalidate_costs(session: Session) -> None:
-    """Coalesce financial changes under one revision in the source transaction.
+def _record(
+    session: Session, kind: AnalyticsFactKind, subject_ids: Iterable[int]
+) -> None:
+    """Advance each revision in the source transaction.
 
-    The DuckDB cost tables form a single snapshot. Writers change the revision
-    even during a refresh, so acknowledging the earlier revision cannot lose a
-    concurrent receipt. No projection database is opened on this path.
+    Writers advance the revision even during a refresh, so acknowledging the
+    earlier revision cannot lose a concurrent change. No projection database
+    is opened on this path.
     """
+    changes = [
+        {"kind": kind.value, "subject": subject} for subject in sorted(set(subject_ids))
+    ]
+    if not changes:
+        return
     session.execute(
         text(
             "INSERT INTO analytics_changes (fact_kind, subject_id, revision, applied_revision) "
-            "VALUES (:kind, 1, 1, 0) ON CONFLICT (fact_kind, subject_id) "
+            "VALUES (:kind, :subject, 1, 0) ON CONFLICT (fact_kind, subject_id) "
             "DO UPDATE SET revision = analytics_changes.revision + 1"
         ),
-        {"kind": AnalyticsFactKind.COST_LEDGER.value},
+        changes,
     )
     nudge_after_commit(session, JobKind.ANALYTICS_PROJECT)
+
+
+def invalidate_costs(session: Session) -> None:
+    """Reconcile every financial fact, for a write whose owners are not known."""
+    _record(session, AnalyticsFactKind.COST_LEDGER, [1])
+
+
+def record_cost_changes(
+    session: Session, owner: CostOwner, subject_ids: Iterable[int]
+) -> None:
+    """Name the only financial records whose projected facts this write moved."""
+    _record(session, owner, subject_ids)
+
+
+def pending_cost_changes(
+    session: Session,
+) -> dict[AnalyticsFactKind, list[PendingPrintJob]]:
+    pending = {
+        kind: [PendingPrintJob(*row) for row in session.exec(pending_query(kind))]
+        for kind in (AnalyticsFactKind.COST_LEDGER, *COST_OWNERS)
+    }
+    return {kind: changes for kind, changes in pending.items() if changes}
+
+
+def changed_cost_owners(
+    pending: Mapping[AnalyticsFactKind, Sequence[PendingPrintJob]],
+) -> CostChanges | None:
+    """The records to replace, or None when only a full pass covers the changes."""
+    if AnalyticsFactKind.COST_LEDGER in pending:
+        return None
+    return {
+        owner: [change.subject_id for change in pending[owner]]
+        for owner in COST_OWNERS
+        if owner in pending
+    }

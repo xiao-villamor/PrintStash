@@ -5,6 +5,7 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { FleetAddJobDialog } from "@/components/fleet-add-job";
 import {
+  aCardRevision,
   aModel,
   aModelListItem,
   aPrinter,
@@ -481,6 +482,7 @@ describe("Fleet Add to queue", () => {
       aPrinter({ ...printer, capabilities: printerCapabilities({ can_upload: false }) }),
     ]);
     app.client.setQueryData(queryKeys.fleetQueue, []);
+    app.client.setQueryData(queryKeys.cardRevision(1), aCardRevision());
     await selectRevision();
     await userEvent.click(screen.getByRole("button", { name: "Add to queue" }));
     await waitFor(() => expect(app.onClose).toHaveBeenCalledOnce());
@@ -488,6 +490,7 @@ describe("Fleet Add to queue", () => {
       .requestsWithMethod("POST")
       .find((request) => request.url.endsWith("/fleet/queue"));
     expect(app.client.getQueryState(queryKeys.fleetQueue)?.isInvalidated).toBe(true);
+    expect(app.client.getQueryState(queryKeys.cardRevision(1))?.isInvalidated).toBe(true);
     expect(JSON.parse(command?.body ?? "{}")).toEqual({
       file_id: 7,
       strategy: "manual",

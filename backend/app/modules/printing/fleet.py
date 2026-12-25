@@ -73,6 +73,7 @@ from app.modules.printing import (
 )
 from app.modules.printing.failure_categories import clear_failure_category
 from app.modules.printing.feed_fit import Feed, FeedFit, Need, fit_requirements
+from app.modules.printing.plate_reading import PlateReading
 from app.modules.printing.printer_files import build_traceable_remote_filename
 from app.modules.printing.printer_provider import capabilities_for_provider
 from app.modules.printing.production_costing import finish_job_cost
@@ -694,12 +695,9 @@ def batch_replay(
 
 
 @dataclass(frozen=True)
-class StockAdmission:
+class StockAdmission(PlateReading):
     actor: spool_reservations.StockActor
     observation: spool_reservations.StockObservation
-    file_id: int
-    file_hash: str
-    plate_index: int | None
 
 
 async def observe_admission(
@@ -734,18 +732,12 @@ async def observe_admission(
     print_spools.check_plan(session, file_id, plan, plate)
     session.rollback()
     return StockAdmission(
-        authority,
-        await spool_reservations.observe(authority, selection_target),
         file_id,
         artifact_hash,
         plate,
+        actor=authority,
+        observation=await spool_reservations.observe(authority, selection_target),
     )
-
-
-def admitted_plate(stock: StockAdmission, artifact: File) -> int | None:
-    if stock.file_id != artifact.id or stock.file_hash != artifact.sha256:
-        raise OperationError("edit_conflict", kind=ErrorKind.PRECONDITION_FAILED)
-    return stock.plate_index
 
 
 def lock_admission(
@@ -810,6 +802,23 @@ def _require_live_artifact(session: Session, actor: User, artifact: File) -> Non
     )
 
 
+def _plate_to_queue(
+    session: Session,
+    actor: User,
+    artifact: File,
+    payload: QueueJobCreate | BatchCreate,
+    reading: PlateReading | None,
+) -> int | None:
+    if reading is None:
+        return selected_plate(artifact, payload.plate_index)
+    if payload.printer_id is not None:
+        printer_rbac.require_printer_role(
+            session, actor, payload.printer_id, PrinterRole.PRINT
+        )
+    _require_live_artifact(session, actor, artifact)
+    return reading.plate_of(artifact)
+
+
 def _require_bound_manual_confirmation(
     session: Session,
     file_id: int,
@@ -833,6 +842,7 @@ def enqueue_job(
     *,
     request_id: UUID | None = None,
     stock: StockAdmission | None = None,
+    plate: PlateReading | None = None,
 ) -> PrintJob:
     key = fingerprint = None
     if request_id is not None:
@@ -860,12 +870,8 @@ def enqueue_job(
     assert artifact.id is not None
     if artifact.file_type != FileType.GCODE:
         raise FleetError("file_not_gcode")
-    if selection is not None:
-        _require_live_artifact(session, current_user, artifact)
-    plate_index = (
-        admitted_plate(stock, artifact)
-        if stock is not None
-        else selected_plate(artifact, payload.plate_index)
+    plate_index = _plate_to_queue(
+        session, current_user, artifact, payload, stock or plate
     )
     print_spools.check_plan(session, int(artifact.id), plan, plate_index)
     snapshot = build_routing_snapshot(session, {int(artifact.id)})
@@ -986,6 +992,7 @@ def create_batch(
     commit: bool = True,
     request_id: UUID | None = None,
     stock: StockAdmission | None = None,
+    plate: PlateReading | None = None,
 ) -> tuple[PrintBatch, list[PrintJob]]:
     """Queue every copy or none. The first copy carries the request's identity."""
     key = fingerprint = None
@@ -1020,12 +1027,8 @@ def create_batch(
     assert artifact.id is not None
     if artifact.file_type != FileType.GCODE:
         raise FleetError("file_not_gcode")
-    if selection is not None:
-        _require_live_artifact(session, current_user, artifact)
-    plate_index = (
-        admitted_plate(stock, artifact)
-        if stock is not None
-        else selected_plate(artifact, payload.plate_index)
+    plate_index = _plate_to_queue(
+        session, current_user, artifact, payload, stock or plate
     )
     now = utcnow()
     batch = PrintBatch(

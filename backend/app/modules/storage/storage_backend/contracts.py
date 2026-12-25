@@ -12,7 +12,7 @@ from dataclasses import dataclass, replace
 from datetime import datetime
 from enum import StrEnum
 from pathlib import Path
-from typing import BinaryIO, Collection, Iterator, Protocol
+from typing import BinaryIO, Callable, Collection, Iterator, Protocol
 
 from printstash_core.files import PublicationStrategy
 
@@ -435,6 +435,14 @@ class StorageBackend(ABC):
         """Return the owned namespace that contains an opaque storage key."""
         del key
         raise NotImplementedError("storage_namespace_not_supported")
+
+    def namespace_resolver(self) -> Callable[[str], str]:
+        """Return a ``namespace_for`` for one bulk read over many keys.
+
+        It gives the same answers. An adapter may keep what the keys have in
+        common, so the caller drops the resolver when its read ends.
+        """
+        return self.namespace_for
 
     def validate_restore_key(self, key: str) -> None:
         """Validate that a restore destination belongs to this backend."""

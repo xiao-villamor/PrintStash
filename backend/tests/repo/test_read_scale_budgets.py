@@ -25,10 +25,12 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlmodel import Session
+from sqlmodel import Session, col, select
 
-from app.db.models import Collection
+from app.db.models import Collection, Model, MultipartModel
 from app.modules.library.model_views.browse import Cursor, _encode
+from app.modules.library.model_views.browse_entries import Position
+from app.schemas.library_browse import BrowseKind
 from tests._library_reads import LIBRARY_READS, read_library
 from tests.factories import build_tag, tag_collection
 from tests.factories.library_scale import build_library_at_scale
@@ -53,6 +55,7 @@ BUDGET_SECONDS = {
     "/api/v1/tags": 1.0,
     "/api/v1/models/page": 1.5,
     "/api/v1/models/browse": 1.5,
+    "/api/v1/models/browse/selection": 1.5,
     "/api/v1/models/outliner": 0.5,
     "/api/v1/models/facets": 0.5,
     "/api/v1/models/stats": 0.5,
@@ -92,6 +95,32 @@ def _median_seconds(
     return statistics.median(samples)
 
 
+def _late_position(session: Session, sort: str) -> Position:
+    """The card 120 places before the end of the whole library."""
+    cards = [
+        (kind, row)
+        for kind, table in (
+            (BrowseKind.MODEL, Model),
+            (BrowseKind.MULTIPART, MultipartModel),
+        )
+        for row in session.exec(
+            select(table.id, table.name, table.updated_at).order_by(col(table.id))
+        )
+    ]
+    if sort == "name-asc":
+        cards.sort(key=lambda card: card[1].name.lower())
+    else:
+        cards.sort(key=lambda card: card[1].updated_at, reverse=True)
+    kind, row = cards[-121]
+    named = sort == "name-asc"
+    return Position(
+        value_type="text" if named else "datetime",
+        value=row.name.lower() if named else row.updated_at.isoformat(),
+        kind=kind,
+        id=row.id,
+    )
+
+
 class TestLibraryReadsAtScale:
     @pytest.mark.parametrize("sort", ["name-asc", "date-desc"], ids=["name", "date"])
     def test_answers_a_late_mixed_browse_page_within_budget(
@@ -118,9 +147,7 @@ class TestLibraryReadsAtScale:
         # The public cursor remains opaque. This test-only setup retains the
         # server's real caller/filter/revision binding while placing the benchmark
         # near the tail, without timing a thousand unrelated earlier requests.
-        cursor = Cursor.model_validate(
-            cursor.model_dump() | {"offset": body["total"] - 120}
-        )
+        cursor = cursor.model_copy(update={"after": _late_position(db_session, sort)})
         tail_params = params | {"cursor": _encode(cursor)}
         warm = client.get(path, params=tail_params, headers=headers)
         assert warm.status_code == 200, warm.text

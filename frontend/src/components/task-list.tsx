@@ -3,31 +3,24 @@
 import { Button } from "@/components/ui/button";
 import { StagedInputRecovery } from "@/components/staged-input-recovery";
 
-import { ApiError, getErrorMessage } from "@/lib/errors";
+import { getErrorMessage } from "@/lib/errors";
 import { formatBytes, formatDuration } from "@/lib/format";
 import { cancelArchiveTransfer, isArchiveTransferActive } from "@/lib/archive-upload";
-import { uiText } from "@/lib/locale";
+import { uiMessage, uiText } from "@/lib/locale";
 import { useUiLocale } from "@/lib/i18n";
+import { toast } from "@/lib/toast";
 import {
-  cancelArtifactUpload,
   isArtifactUploadActive,
+  isTaskUploadRunning,
   pauseArtifactUpload,
-  resumeArtifactUpload,
-  type ArtifactUploadProgress,
-} from "@/lib/artifact-upload";
+} from "@/lib/upload-activity";
 
-import { CheckCircle2, Loader2, XCircle, MinusCircle } from "lucide-react";
+import { CheckCircle2, Loader2, XCircle, MinusCircle, WifiOff } from "lucide-react";
 import { Link } from "@/lib/link";
 import { useAuth } from "@/lib/auth-context";
 
 import type { TaskItem } from "@/lib/task-center";
-import {
-  linkTaskToJob,
-  needsArchiveReview,
-  taskTitle,
-  taskDetail,
-  updateTask,
-} from "@/lib/task-center";
+import { needsArchiveReview, taskTitle, taskDetail, updateTask } from "@/lib/task-center";
 import { knownUiText } from "@/lib/locale";
 import { requestArchiveReview } from "@/lib/archive-review-events";
 
@@ -94,7 +87,9 @@ function TaskRow({ task, onNavigate }: { task: TaskItem; onNavigate?: () => void
     <div className="px-4 py-3">
       <div className="flex items-start gap-3">
         <div className="mt-0.5">
-          {active ? (
+          {active && task.uploadWaiting ? (
+            <WifiOff className="h-4 w-4 text-warning" aria-hidden />
+          ) : active ? (
             <Loader2 className="h-4 w-4 animate-spin text-primary" />
           ) : task.jobReason === "derivative_group_disabled" ? (
             <MinusCircle className="h-4 w-4 text-muted-foreground" />
@@ -112,9 +107,11 @@ function TaskRow({ task, onNavigate }: { task: TaskItem; onNavigate?: () => void
                 ? uiText("Processing disabled")
                 : task.uploadPaused
                   ? uiText("Paused")
-                  : needsArchiveReview(task)
-                    ? uiText("Ready")
-                    : knownUiText(task.status)}
+                  : active && task.uploadWaiting
+                    ? uiText("uploads.waiting")
+                    : needsArchiveReview(task)
+                      ? uiText("Ready")
+                      : knownUiText(task.status)}
             </span>
           </div>
           {(task.detail || task.stage) && (
@@ -258,7 +255,7 @@ function TaskRow({ task, onNavigate }: { task: TaskItem; onNavigate?: () => void
               {uiText("Review and retry")}
             </Link>
           )}
-          {task.uploadSessionId && task.status !== "completed" && <UploadControls task={task} />}
+          {task.status !== "completed" && <UploadControls task={task} />}
           {isArchiveTransferActive(task.id) && (
             <button
               type="button"
@@ -304,90 +301,44 @@ function TaskRow({ task, onNavigate }: { task: TaskItem; onNavigate?: () => void
   );
 }
 
-function uploadProgress(taskId: string, progress: ArtifactUploadProgress): void {
-  const ratio = progress.totalBytes ? progress.transferredBytes / progress.totalBytes : 0;
-  const phase = {
-    hashing: { detail: uiText("Hashing file"), progress: 8 },
-    transferring: { detail: uiText("Transferring file"), progress: 10 + Math.round(ratio * 55) },
-    verifying: { detail: uiText("Verifying upload"), progress: 72 },
-    ingesting: { detail: uiText("Processing upload"), progress: 80 },
-    completed: { detail: uiText("Upload processed"), progress: 100 },
-  }[progress.phase];
-  updateTask(taskId, {
-    ...phase,
-    status: phase.progress === 100 ? "completed" : "running",
-    uploadPaused: false,
-  });
-}
+const uploadWorkflow = () => import("@/lib/model-upload-workflow");
 
 function UploadControls({ task }: { task: TaskItem }) {
   const sessionId = task.uploadSessionId;
-  if (!sessionId) return null;
-  const active = isArtifactUploadActive(sessionId) && !task.uploadPaused;
+  const transferring =
+    sessionId !== undefined && isArtifactUploadActive(sessionId) && !task.uploadPaused;
+  const resumable =
+    sessionId !== undefined &&
+    !transferring &&
+    (task.uploadPaused === true || task.status === "failed");
+  const withoutSession =
+    sessionId === undefined &&
+    isTaskUploadRunning(task.id) &&
+    (task.uploadWaiting === true || !task.jobIds?.length);
+  if (!transferring && !resumable && !withoutSession) return null;
 
   const pause = () => {
-    if (!pauseArtifactUpload(sessionId)) return;
+    if (sessionId === undefined || !pauseArtifactUpload(sessionId)) return;
     updateTask(task.id, {
       uploadPaused: true,
-      detail: uiText("Paused"),
+      uploadWaiting: false,
+      detail: uiMessage("Paused"),
       retryable: true,
     });
   };
-  const cancel = async () => {
-    try {
-      await cancelArtifactUpload(sessionId);
-      updateTask(task.id, {
-        status: "failed",
-        progress: 100,
-        detail: uiText("Upload cancelled"),
-        retryable: false,
-        uploadPaused: false,
-        uploadSessionId: undefined,
-      });
-    } catch (error) {
-      updateTask(task.id, {
-        status: "failed",
-        detail:
-          error instanceof ApiError
-            ? error.code
-            : error instanceof Error
-              ? error.message
-              : String(error),
-        retryable: true,
-      });
-    }
+
+  const resume = async (file: File, uploadSessionId: string) => {
+    const { resumeModelUpload } = await uploadWorkflow();
+    await resumeModelUpload({ id: task.id, uploadSessionId }, file);
   };
-  const resume = async (file: File) => {
-    updateTask(task.id, {
-      status: "running",
-      detail: uiText("Transferring file"),
-      uploadPaused: false,
-    });
-    try {
-      const result = await resumeArtifactUpload(sessionId, file, {
-        onProgress: (progress) => uploadProgress(task.id, progress),
-      });
-      if (result.job_id) linkTaskToJob(task.id, result.job_id);
-    } catch (error) {
-      const paused = error instanceof DOMException && error.name === "AbortError";
-      updateTask(task.id, {
-        status: paused ? "running" : "failed",
-        detail: paused
-          ? uiText("Paused")
-          : error instanceof ApiError
-            ? error.code
-            : error instanceof Error
-              ? error.message
-              : String(error),
-        uploadPaused: paused,
-        retryable: true,
-      });
-    }
+  const cancel = async () => {
+    const { cancelModelUpload } = await uploadWorkflow();
+    await cancelModelUpload(task);
   };
 
   return (
     <div className="mt-2 flex flex-wrap gap-2">
-      {active ? (
+      {transferring && (
         <button
           type="button"
           onClick={pause}
@@ -395,7 +346,8 @@ function UploadControls({ task }: { task: TaskItem }) {
         >
           {uiText("Pause upload")}
         </button>
-      ) : (
+      )}
+      {resumable && (
         <label className="cursor-action rounded border border-border px-2 py-1 text-xs font-medium text-foreground transition-colors hover:bg-muted focus-within:outline-none focus-within:ring-2 focus-within:ring-ring">
           {uiText("Resume upload")}
           <input
@@ -403,7 +355,7 @@ function UploadControls({ task }: { task: TaskItem }) {
             className="sr-only"
             onChange={(event) => {
               const file = event.target.files?.[0];
-              if (file) void resume(file);
+              if (file) resume(file, sessionId).catch(toast.error);
               event.target.value = "";
             }}
           />
@@ -411,7 +363,7 @@ function UploadControls({ task }: { task: TaskItem }) {
       )}
       <button
         type="button"
-        onClick={() => void cancel()}
+        onClick={() => void cancel().catch(toast.error)}
         className="rounded border border-border px-2 py-1 text-xs font-medium text-foreground transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
         {uiText("Cancel upload")}

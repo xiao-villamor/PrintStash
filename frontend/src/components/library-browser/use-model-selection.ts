@@ -1,6 +1,7 @@
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { modelSelection } from "@/components/library-collection-selection";
 import type { CollectionNodeRead, ModelListItem } from "@/types";
+import type { SelectedModel } from "@/types/library-browse";
 import type { LibraryListing } from "./use-library-snapshot";
 
 type CollectionRows = ReadonlyMap<number, CollectionNodeRead>;
@@ -25,7 +26,7 @@ export function useModelSelection(
 ) {
   const [modelIds, setModelIds] = useState<ReadonlySet<number>>(new Set());
   const lastModel = useRef<number | null>(null);
-  const modelRows = useRef<Map<number, ModelListItem>>(new Map());
+  const modelRows = useRef<Map<number, SelectedModel>>(new Map());
   const inputs = useRef({ models, modelPositions, modelIds, collectionRows });
   useLayoutEffect(() => {
     inputs.current = { models, modelPositions, modelIds, collectionRows };
@@ -104,7 +105,7 @@ export function useModelSelection(
     }
     if (explicit.size !== modelIds.size) setModelIds(explicit);
   }
-  function select(rows: ModelListItem[], collections: Iterable<CollectionNodeRead>) {
+  function select(rows: SelectedModel[], collections: Iterable<CollectionNodeRead>) {
     const implying = [...collections];
     setModelIds(
       new Set(

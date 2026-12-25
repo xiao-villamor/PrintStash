@@ -1179,10 +1179,13 @@ class TestUpgrade:
         model_indexes = {
             index["name"]: index for index in inspector.get_indexes("models")
         }
-        assert model_indexes["ix_models_deleted_updated_id"]["column_names"] == [
+        assert model_indexes["ix_models_deleted_updated_id_collection"][
+            "column_names"
+        ] == [
             "deleted_at",
             "updated_at",
             "id",
+            "collection_id",
         ]
         job_indexes = {index["name"]: index for index in inspector.get_indexes("jobs")}
         assert job_indexes["ix_jobs_owner_state_updated"]["column_names"] == [

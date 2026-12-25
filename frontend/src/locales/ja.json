@@ -3592,6 +3592,8 @@
   "uploads.ignored": {
     "other": "ファイル {value1} 件を無視しました — ここではモデルファイルとアーカイブ（{value3}）のみ受け付けます。"
   },
+  "uploads.waiting": "待機中",
+  "uploads.waitingForConnection": "接続を待っています。アップロードは自動的に再開します。",
   "uploads.queued": {
     "other": "アップロード {value1} 件をキューに追加しました — タスクセンターで進行状況を確認できます"
   },
@@ -5417,6 +5419,11 @@
   "multipart.mixedDeleteHelp": "選択したモデルとマルチパートセットはゴミ箱に移動します。フォルダーはゴミ箱から復元でき、中のモデルは個別に復元します。セットから参照されているモデルは、個別に選択するか、選択したフォルダー内にない限りライブラリに残ります。",
   "library.selectAllMatching": "条件に一致する項目をすべて選択",
   "library.matchingSelected": "条件に一致する項目を{count}件選択中",
+  "library.matchingProgress": "選択中… {total}件中{count}件",
+  "library.matchingStoppedAt": "{total}件中{count}件で選択が中断しました",
+  "library.matchingStopped": "選択が中断しました",
+  "library.continueMatching": "続ける",
+  "library.tooManyMatching": "{count}件が一致しましたが、一度に選択できるのは{limit}件までです。検索またはフィルターで絞り込んでください。",
   "build.backToSet": "マルチパートセットに戻る",
   "build.plan": "ビルドの詳細",
   "build.planHelp": "ビルド名を入力し、完成品の数を選択してください。",

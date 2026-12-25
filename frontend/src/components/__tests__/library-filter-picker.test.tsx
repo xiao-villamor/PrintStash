@@ -4,11 +4,13 @@
  */
 import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it, vi } from "vitest";
-import { LibraryFilterPicker, type LibraryFilterField } from "@/components/library-filter-picker";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { LibraryFilterPicker } from "@/components/library-filter-picker";
+import { filterResults } from "@/components/library-filter-results-loader";
+import type { LibraryFilterField } from "@/components/library-filter-categories";
 import { readLibraryFilters } from "@/features/library/filters";
 import { readLibraryLocation } from "@/features/library/url";
-import { aModelFacets } from "@/test-support/factories";
+import { aModelFacets, aTag } from "@/test-support/factories";
 import { renderApp } from "@/test-support/render";
 
 const onChange = vi.fn<(key: LibraryFilterField, values: string[]) => void>();
@@ -35,6 +37,7 @@ function renderPicker(query = "", overrides: Partial<PickerProps> = {}) {
       tags={[]}
       printers={[]}
       canViewPrinters={false}
+      activeCount={0}
       loading={false}
       error={false}
       onRetry={onRetry}
@@ -46,6 +49,21 @@ function renderPicker(query = "", overrides: Partial<PickerProps> = {}) {
   );
   return { onRetry };
 }
+
+function manyTags(count: number) {
+  return Array.from({ length: count }, (_, index) =>
+    aTag({ id: index + 1, name: `Tag ${index}`, slug: `tag-${index}`, model_count: count - index }),
+  );
+}
+
+const drawnChoices = () => document.querySelectorAll('[role="checkbox"]').length;
+
+function giveResultsHeight() {
+  vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(500);
+}
+
+beforeAll(() => filterResults.load());
+afterEach(() => vi.restoreAllMocks());
 
 describe("LibraryFilterPicker", () => {
   it.each([
@@ -145,5 +163,68 @@ describe("LibraryFilterPicker", () => {
     renderPicker();
     await userEvent.click(screen.getByRole("button", { name: /^Material/ }));
     expect(screen.queryByRole("button", { name: "Clear" })).not.toBeInTheDocument();
+  });
+
+  it("draws a bounded number of choices for thousands of tags", async () => {
+    giveResultsHeight();
+    renderPicker("", { tags: manyTags(3000) });
+
+    await userEvent.click(screen.getByRole("button", { name: "Tags" }));
+
+    expect(screen.getByLabelText("Tag 5")).toBeVisible();
+    expect(drawnChoices()).toBeLessThanOrEqual(50);
+  });
+
+  it("draws a bounded number of choices for a search across categories", async () => {
+    giveResultsHeight();
+    renderPicker("", { tags: manyTags(3000) });
+
+    await userEvent.type(screen.getByRole("searchbox"), "t");
+
+    expect(screen.getByLabelText("PETG")).toBeVisible();
+    expect(screen.getByLabelText("Tag 5")).toBeVisible();
+    expect(drawnChoices()).toBeLessThanOrEqual(100);
+  });
+
+  it("starts a category at its top", async () => {
+    renderPicker("", { tags: manyTags(20) });
+    const scroller = screen.getByRole("region", { name: "Quick filters" }).parentElement!;
+    scroller.scrollTop = 300;
+    await userEvent.setup().click(screen.getByRole("button", { name: "Tags" }));
+    expect(screen.getByRole("checkbox", { name: "Tag 0" })).toBeVisible();
+    expect(scroller.scrollTop).toBe(0);
+  });
+
+  it("finds a tag far down the list by typing", async () => {
+    giveResultsHeight();
+    renderPicker("", { tags: manyTags(3000) });
+    await userEvent.click(screen.getByRole("button", { name: "Tags" }));
+
+    await userEvent.type(screen.getByRole("searchbox"), "tag 2718");
+    await userEvent.click(screen.getByRole("checkbox", { name: "Tag 2718" }));
+
+    expect(onChange.mock.calls).toEqual([["tag", ["tag-2718"]]]);
+  });
+
+  it("removes a ticked tag that the catalog no longer lists", async () => {
+    giveResultsHeight();
+    renderPicker("tag=retired", { tags: manyTags(3000) });
+    await userEvent.click(screen.getByRole("button", { name: "Tags: retired" }));
+
+    await userEvent.click(screen.getByRole("checkbox", { name: "retired", checked: true }));
+
+    expect(onChange.mock.calls).toEqual([["tag", []]]);
+  });
+
+  it("lists every value of a short category", async () => {
+    renderPicker("material_type=PETG");
+
+    await userEvent.click(screen.getByRole("button", { name: "Material: PETG" }));
+
+    expect(screen.getAllByRole("listitem").map((row) => row.textContent)).toEqual([
+      "PLA2",
+      "PETG1",
+    ]);
+    expect(screen.getByRole("checkbox", { name: "PETG" })).toBeChecked();
   });
 });

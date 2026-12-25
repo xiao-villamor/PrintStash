@@ -3,13 +3,13 @@ import { tagLibraryModels, type LibraryEditReceipt } from "@/features/library/ba
 import { uiText } from "@/lib/locale";
 import { getSessionVersion, requireSessionVersion } from "@/lib/session-transport";
 import { toast } from "@/lib/toast";
-import type { ModelListItem } from "@/types";
+import type { SelectedModel } from "@/types/library-browse";
 import { warnSkippedModels, type BatchRun } from "./batch-run";
 
 /** Adds and removes tags on the selected Models, and restores them on undo. */
 export function useBatchTags({ selection, refresh, setBusy, review }: BatchRun) {
   const queryClient = useQueryClient();
-  async function undoTags(session: number, receipt: LibraryEditReceipt, models: ModelListItem[]) {
+  async function undoTags(session: number, receipt: LibraryEditReceipt, models: SelectedModel[]) {
     try {
       const outcome = await receipt.undo();
       requireSessionVersion(session);

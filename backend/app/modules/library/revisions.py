@@ -23,9 +23,9 @@ from app.db.models import CollectionRole, File, Model, User
 from app.db.projections import content_changed
 from app.db.scopes import live
 from app.modules.identity import rbac
+from app.modules.library.source_tombstones import record_source_tombstones
 from app.modules.library.trash import (
     fence_revision_capture,
-    record_source_tombstone,
     review_unavailable_revision,
 )
 
@@ -107,7 +107,7 @@ class SQLRevisionUnitOfWork:
         file.deleted_at = now
         file.deleted_by = self.actor.id
         file.is_recommended = False
-        record_source_tombstone(self.session, file, "revision_trashed")
+        record_source_tombstones(self.session, [file], "revision_trashed")
         self.session.add(file)
         # Clear the old partial unique-index entry before promotion.
         self.session.flush()

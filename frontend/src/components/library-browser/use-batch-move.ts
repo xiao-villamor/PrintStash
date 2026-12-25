@@ -5,7 +5,8 @@ import { userMessage } from "@/lib/errors";
 import { uiText } from "@/lib/locale";
 import { getSessionVersion, requireSessionVersion } from "@/lib/session-transport";
 import { toast } from "@/lib/toast";
-import type { CollectionNodeRead, ModelListItem } from "@/types";
+import type { CollectionNodeRead } from "@/types";
+import type { SelectedModel } from "@/types/library-browse";
 import {
   folderFailure,
   modelFailures,
@@ -22,7 +23,7 @@ export function useBatchMove({ selection, refresh, setBusy, review }: BatchRun) 
   async function undoMove(
     session: number,
     receipt: LibraryEditReceipt | null,
-    models: ModelListItem[],
+    models: SelectedModel[],
     collections: CollectionNodeRead[],
   ) {
     try {

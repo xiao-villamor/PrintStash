@@ -6,6 +6,7 @@ content belong to a configured managed root.
 
 from __future__ import annotations
 
+import contextlib
 import errno
 import hashlib
 import os
@@ -73,6 +74,122 @@ class TestLocalNamespaces:
     ) -> None:
         with pytest.raises(StorageCollisionError, match="outside_managed_root"):
             configured_backend.namespace_for(str(tmp_path / "not-owned.bin"))
+
+    @pytest.fixture
+    def odd_keys(
+        self, configured_backend: LocalStorageBackend, tmp_path: Path
+    ) -> dict[str, str]:
+        data = configured_backend.data_dir
+        thumb = configured_backend.thumb_dir
+        outside = tmp_path / "outside"
+        outside.mkdir()
+        (data / "real").mkdir()
+        (data / "real" / "a.bin").write_bytes(b"a")
+        (data / "to-real").symlink_to("real")
+        (data / "to-thumb").symlink_to(thumb)
+        (data / "to-outside").symlink_to(outside)
+        (data / "real" / "leaf-out").symlink_to(outside / "a.bin")
+        (data / "real" / "leaf-thumb").symlink_to(thumb / "a.webp")
+        (data / "real" / "loop").symlink_to("loop")
+        return {
+            "root": str(data),
+            "root-slash": f"{data}/",
+            "file": str(data / "real" / "a.bin"),
+            "missing": str(data / "no" / "such" / "a.bin"),
+            "below-a-file": str(data / "real" / "a.bin" / "b"),
+            "linked-folder": str(data / "to-real" / "a.bin"),
+            "linked-thumb-folder": str(data / "to-thumb" / "a.webp"),
+            "linked-outside-folder": str(data / "to-outside" / "a.bin"),
+            "linked-outside-file": str(data / "real" / "leaf-out"),
+            "linked-thumb-file": str(data / "real" / "leaf-thumb"),
+            "loop": str(data / "real" / "loop"),
+            "dots": f"{data}/real/../real/./a.bin",
+            "dots-through-a-link": f"{data}/to-outside/../a.bin",
+            "double-slash": f"{data}//real//a.bin",
+            "prefix-sibling": f"{data}-other/a.bin",
+            "filesystem-root": "/",
+            "relative": "real/a.bin",
+            "empty": "",
+            "deep": f"{data}/" + "/".join("d" * 1500),
+        }
+
+    @pytest.mark.parametrize(
+        "name",
+        [
+            "root",
+            "root-slash",
+            "file",
+            "missing",
+            "below-a-file",
+            "linked-folder",
+            "linked-thumb-folder",
+            "linked-outside-folder",
+            "linked-outside-file",
+            "linked-thumb-file",
+            "loop",
+            "dots",
+            "dots-through-a-link",
+            "double-slash",
+            "prefix-sibling",
+            "filesystem-root",
+            "relative",
+            "empty",
+            "deep",
+        ],
+    )
+    def test_a_bulk_resolver_agrees_with_the_single_lookup(
+        self,
+        configured_backend: LocalStorageBackend,
+        odd_keys: dict[str, str],
+        name: str,
+    ) -> None:
+        def answer(resolve) -> str:
+            try:
+                return resolve(odd_keys[name])
+            except StorageCollisionError as exc:
+                return f"refused:{exc}"
+
+        resolver = configured_backend.namespace_resolver()
+        for key in odd_keys.values():
+            with contextlib.suppress(StorageCollisionError):
+                resolver(key)
+
+        assert answer(resolver) == answer(configured_backend.namespace_for)
+
+    def test_a_bulk_resolver_refuses_a_key_no_file_system_accepts(
+        self, configured_backend: LocalStorageBackend
+    ) -> None:
+        key = str(configured_backend.data_dir / "a\0.stl")
+
+        with pytest.raises(ValueError, match="null"):
+            configured_backend.namespace_for(key)
+        with pytest.raises(ValueError, match="null"):
+            configured_backend.namespace_resolver()(key)
+
+    def test_a_bulk_resolver_keeps_root_precedence(
+        self, configured_backend: LocalStorageBackend
+    ) -> None:
+        nested = configured_backend.data_dir / "thumbs"
+        nested.mkdir()
+        backend = LocalStorageBackend(thumb_dir=nested)
+        key = backend.thumbnail_key(1)
+
+        assert backend.namespace_resolver()(key) == backend.namespace_for(key)
+        assert backend.namespace_for(key).startswith("data:")
+
+    def test_a_new_bulk_resolver_sees_a_replaced_folder(
+        self, configured_backend: LocalStorageBackend, tmp_path: Path
+    ) -> None:
+        folder = configured_backend.data_dir / "m"
+        folder.mkdir()
+        key = str(folder / "a.bin")
+        configured_backend.namespace_resolver()(key)
+        folder.rmdir()
+        (tmp_path / "outside").mkdir()
+        folder.symlink_to(tmp_path / "outside")
+
+        with pytest.raises(StorageCollisionError, match="outside_managed_root"):
+            configured_backend.namespace_resolver()(key)
 
 
 class TestLocalKeyDerivation:

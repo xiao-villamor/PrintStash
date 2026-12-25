@@ -1,6 +1,6 @@
 import { acceptsEditingSnapshot } from "./editing";
 import { useCallback, useState, useSyncExternalStore } from "react";
-import { queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
+import { queryOptions, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { getModel, getModelPrinterFiles, getModelPrintJobs } from "@/lib/api/models";
 import { onAuthChange } from "@/lib/auth-store";
 import { getSessionVersion } from "@/lib/session-transport";
@@ -106,6 +106,12 @@ export function useModelDetail(id: number, initialModel?: ModelRead) {
   return { ...query, data: active ? query.data : undefined, active, publish };
 }
 
+/** A print of this Model was added or changed: its history and its card's outcomes are read again. */
+export function printHistoryChanged(client: QueryClient, id: number): void {
+  void client.invalidateQueries({ queryKey: modelPrintJobsOptions(id).queryKey });
+  void client.invalidateQueries({ queryKey: queryKeys.cardRevision(id) });
+}
+
 /** A confirmed manual/imported print becomes visible without competing with an old history read. */
 export function useModelPrintJobs(id: number, enabled: boolean) {
   const client = useQueryClient();
@@ -125,6 +131,7 @@ export function useModelPrintJobs(id: number, enabled: boolean) {
         job,
         ...(jobs ?? []).filter((item) => item.id !== job.id),
       ]);
+      void client.invalidateQueries({ queryKey: queryKeys.cardRevision(id) });
     },
     [client, id, session],
   );

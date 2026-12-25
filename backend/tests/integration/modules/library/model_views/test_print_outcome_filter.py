@@ -1,0 +1,246 @@
+"""Filtering the library by how prints ended, at the cost of one pass.
+
+The filter once asked, for every Model, whether a job in that state existed.
+An installed vault has no planner statistics, so SQLite answered through the
+index on the state and walked every completed print once per Model. A few
+thousand of each took seconds and a large library never answered.
+
+The rows here cover what the rewritten predicate must keep: live jobs only, one
+job satisfying every print condition, and nothing outside the reader's folders.
+The growth tests hold the cost to the size of the library, with and without
+statistics.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from datetime import datetime, timedelta
+
+import pytest
+from sqlmodel import Session, col, select
+
+from app.core.time import utcnow
+from app.db.models import (
+    SENTINEL_FILE_HASH,
+    Collection,
+    CollectionRole,
+    File,
+    Model,
+    PrintJobState,
+    User,
+)
+from app.modules.library import outliner
+from app.modules.library.model_views import browse, facets, listing
+from app.schemas.library_browse import BrowseQuery
+from app.schemas.models import ModelFilters
+from app.schemas.outliner import OutlinerQuery
+from tests.factories import (
+    build_collection,
+    build_file,
+    build_model,
+    build_print_job,
+    build_printer,
+    build_user,
+    grant_collection_role,
+)
+from tests.factories.library_scale import build_library_at_scale
+from tests.factories.print_history_scale import build_print_history_at_scale
+from tests.fakes.sqlite_work import sqlite_work
+
+COMPLETED = PrintJobState.COMPLETED
+FAILED = PrintJobState.FAILED
+CANCELLED = PrintJobState.CANCELLED
+QUEUED = PrintJobState.QUEUED
+AUGUST = datetime(2026, 8, 10)
+JULY = datetime(2026, 7, 10)
+
+FILTERED = [
+    pytest.param(
+        {"print_outcome": [COMPLETED]},
+        {"completed", "mixed", "twice", "private"},
+        id="completed",
+    ),
+    pytest.param({"print_outcome": [FAILED]}, {"failed", "mixed"}, id="failed"),
+    pytest.param({"print_outcome": [CANCELLED]}, {"cancelled"}, id="cancelled"),
+    pytest.param({"print_outcome": [QUEUED]}, {"queued"}, id="queued"),
+    pytest.param(
+        {"print_outcome": [PrintJobState.PRINTING]}, set(), id="outcome-nobody-has"
+    ),
+    pytest.param(
+        {"print_outcome": [COMPLETED, FAILED]},
+        {"completed", "failed", "mixed", "twice", "private"},
+        id="two-outcomes",
+    ),
+    pytest.param(
+        {"print_outcome": [COMPLETED, FAILED, CANCELLED]},
+        {"completed", "failed", "cancelled", "mixed", "twice", "private"},
+        id="every-ending",
+    ),
+    pytest.param(
+        {"print_outcome": list(PrintJobState)},
+        {"completed", "failed", "cancelled", "mixed", "twice", "queued", "private"},
+        id="every-state",
+    ),
+    pytest.param(
+        {"print_outcome": [FAILED], "printed": True},
+        {"failed", "mixed"},
+        id="printed-with-an-outcome",
+    ),
+    pytest.param(
+        {"print_outcome": [FAILED], "printed": False},
+        set(),
+        id="unprinted-with-an-outcome",
+    ),
+    pytest.param(
+        {"print_outcome": [COMPLETED], "printed_after": datetime(2026, 8, 1)},
+        {"completed", "twice", "private"},
+        id="outcome-inside-a-date-range",
+    ),
+    pytest.param(
+        {"print_outcome": [COMPLETED], "print_duration_min_s": 600},
+        {"twice"},
+        id="outcome-with-a-duration",
+    ),
+    pytest.param(
+        {"printed": True},
+        {"completed", "failed", "cancelled", "mixed", "twice", "queued", "private"},
+        id="printed",
+    ),
+    pytest.param(
+        {"printed": False}, {"never", "job-trashed", "job-absorbed"}, id="unprinted"
+    ),
+]
+
+
+@pytest.fixture
+def shared(db_session: Session) -> Collection:
+    return build_collection(db_session, "Shared", slug="shared", path="shared")
+
+
+@pytest.fixture
+def workshop(db_session: Session, shared: Collection) -> None:
+    private = build_collection(db_session, "Private", slug="private", path="private")
+
+    def printed(name: str, *jobs, collection: Collection = shared, **model) -> None:
+        made = build_model(db_session, name, collection=collection, **model)
+        record(build_file(db_session, made), *jobs)
+
+    def record(file: File, *jobs) -> None:
+        for state, overrides in jobs:
+            defaults = {"finished_at": AUGUST, "actual_duration_s": 60}
+            build_print_job(db_session, file, state=state, **(defaults | overrides))
+
+    printed("completed", (COMPLETED, {}))
+    printed("failed", (FAILED, {}))
+    printed("cancelled", (CANCELLED, {}))
+    printed("queued", (QUEUED, {"finished_at": None, "actual_duration_s": None}))
+    printed("mixed", (COMPLETED, {"finished_at": JULY}), (FAILED, {}))
+    printed("twice", (COMPLETED, {}), (COMPLETED, {"actual_duration_s": 900}))
+    printed("job-trashed", (COMPLETED, {"deleted_at": utcnow()}))
+    printed("job-absorbed", (FAILED, {"dedupe_absorbed_at": utcnow()}))
+    printed("never")
+    printed("private", (COMPLETED, {}), collection=private)
+    printed("model-trashed", (COMPLETED, {}), (FAILED, {}), trashed=True)
+    unattributed = db_session.exec(
+        select(File).where(File.sha256 == SENTINEL_FILE_HASH)
+    ).one()
+    record(unattributed, (COMPLETED, {}), (FAILED, {}))
+
+
+def _names(session: Session, user: User, filters: ModelFilters) -> list[str]:
+    return sorted(
+        row.name for row in listing.list_items(session, user, filters=filters)
+    )
+
+
+class TestPrintOutcomeFilter:
+    @pytest.mark.parametrize(("filters", "expected"), FILTERED)
+    def test_shows_an_administrator_every_matching_model_once(
+        self, db_session: Session, workshop: None, filters, expected
+    ) -> None:
+        admin = build_user(db_session, superuser=True)
+
+        names = _names(db_session, admin, ModelFilters(**filters))
+
+        assert names == sorted(expected)
+
+    @pytest.mark.parametrize(("filters", "expected"), FILTERED)
+    def test_hides_other_folders_from_a_restricted_reader(
+        self,
+        db_session: Session,
+        workshop: None,
+        shared: Collection,
+        filters,
+        expected,
+    ) -> None:
+        reader = build_user(db_session)
+        grant_collection_role(db_session, reader, shared, CollectionRole.VIEW)
+
+        names = _names(db_session, reader, ModelFilters(**filters))
+
+        assert names == sorted(expected - {"private"})
+
+
+def _browse(session: Session, user: User) -> int:
+    query = BrowseQuery(print_outcome=[COMPLETED], limit=20)
+    return browse.page_items(session, user, query).total
+
+
+def _facets(session: Session, user: User) -> int:
+    result = facets.facets(session, user, ModelFilters(print_outcome=[COMPLETED]))
+    return {item.value: item.count for item in result.print_outcome}["completed"]
+
+
+def _tree(session: Session, user: User) -> int:
+    page = outliner.collections(
+        session, user, OutlinerQuery(print_outcome=[COMPLETED], limit=20)
+    )
+    return sum(item.subtree_entry_count for item in page.items)
+
+
+class TestPrintOutcomeFilterWork:
+    @pytest.mark.parametrize("statistics", [False, True], ids=["fresh", "analyzed"])
+    @pytest.mark.parametrize("superuser", [True, False], ids=["admin", "reader"])
+    @pytest.mark.parametrize(
+        "read", [_browse, _facets, _tree], ids=["browse", "facets", "tree"]
+    )
+    def test_work_grows_with_the_library_instead_of_models_times_prints(
+        self,
+        db_session: Session,
+        no_planner_statistics: None,
+        read: Callable[[Session, User], int],
+        superuser: bool,
+        statistics: bool,
+    ) -> None:
+        root = build_collection(db_session, "Root", slug="root", path="root")
+        user = build_user(db_session, superuser=superuser)
+        grant_collection_role(db_session, user, root, CollectionRole.VIEW)
+        printer = build_printer(db_session)
+        instructions = []
+        printed = 0
+        for added in (200, 600):
+            newest = db_session.exec(select(Model.id).order_by(col(Model.id).desc()))
+            before = newest.first() or 0
+            build_library_at_scale(db_session, collections=4, models=added, under=root)
+            ids = db_session.exec(select(Model.id).where(col(Model.id) > before)).all()
+            build_print_history_at_scale(
+                db_session,
+                model_ids=ids,
+                printer_ids=[printer.id],
+                prints=added,
+                start=AUGUST,
+                spacing=timedelta(minutes=1),
+            )
+            printed += sum(
+                offset % 20 != 0 and offset % 50 != 1 for offset in range(added)
+            )
+            if statistics:
+                db_session.connection().exec_driver_sql("ANALYZE")
+                db_session.commit()
+            with sqlite_work(db_session) as work:
+                matched = read(db_session, user)
+            instructions.append(work.instructions)
+            assert matched == printed
+
+        small, large = instructions
+        assert large <= small * 6, instructions

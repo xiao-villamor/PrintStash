@@ -8,7 +8,7 @@ left, has no evidence of absence.
 
 from __future__ import annotations
 
-from collections.abc import Collection, Iterable, Mapping
+from collections.abc import Collection, Iterable
 from dataclasses import dataclass
 
 from sqlmodel import Session
@@ -32,7 +32,7 @@ class RetirementProposal:
 
     indexed_files: int
     missing_files: int
-    archives: Mapping[str, archived_models.IndexedArchive]
+    archives: frozenset[str]
     gone_archives: tuple[str, ...]
     indexing: bool
 
@@ -42,17 +42,17 @@ class RetirementProposal:
         *,
         indexed_files: int,
         missing_files: int,
-        archives: Mapping[str, archived_models.IndexedArchive],
+        archives: Collection[str],
         present_archives: Collection[str],
         indexing: bool,
     ) -> RetirementProposal:
-        """Judge *archives* against the ones listed, or known to have moved."""
+        """Judge the indexed *archives* against the ones listed, or moved."""
         gone = (
             tuple(sorted(key for key in archives if key not in present_archives))
             if indexing
             else ()
         )
-        return cls(indexed_files, missing_files, archives, gone, indexing)
+        return cls(indexed_files, missing_files, frozenset(archives), gone, indexing)
 
     @property
     def absences(self) -> int:
@@ -73,6 +73,7 @@ class RetirementProposal:
     def apply(
         self,
         session: Session,
+        library_id: int,
         missing: Iterable[File],
         summary: ScanSummary,
         outcome: archived_models.ArchiveOutcome,
@@ -81,14 +82,14 @@ class RetirementProposal:
         for file_row in missing:
             remove_linked_file(session, file_row)
             summary.removed += 1
+        retired = archived_models.indexed_archives(
+            session,
+            library_id,
+            archive_keys=self.gone_archives if self.indexing else self.archives,
+        )
         outcome.removed += archived_models.remove_archived(
             session,
-            (
-                row
-                for key, archive in self.archives.items()
-                if not self.indexing or key in self.gone_archives
-                for row in archive.files.values()
-            ),
+            (row for archive in retired.values() for row in archive.files.values()),
         )
 
 
