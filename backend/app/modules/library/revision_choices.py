@@ -11,10 +11,6 @@ from app.db.transactions import begin_write
 def lock_live_model(session: Session, model_id: int) -> Model | None:
     connection = session.connection()
     if connection.dialect.name == "sqlite":
-        # SQLite ignores FOR UPDATE. Acquire its writer reservation before
-        # reading the recommendation, including on an already-open transaction.
-        # This stages no logical change and is rolled back on authorization
-        # failure; the real deletion and promotion still commit together.
         connection.execute(
             update(Model)
             .where(col(Model.id) == model_id, live(Model))

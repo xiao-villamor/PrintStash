@@ -1,0 +1,24 @@
+# Serialize Revision choices on the Model
+
+Two writers can change different Revisions of the same Model. If an editor
+promotes a Revision while another user deletes it, both can clear the previous
+choice. A unique index prevents two live recommendations but cannot prevent
+the loss of the last one.
+
+[Revision edits](../../backend/app/modules/library/commands.py) and
+[deletions](../../backend/app/modules/library/revisions.py) use the
+[same Model lock](../../backend/app/modules/library/revision_choices.py)
+before deciding which Revision to recommend. PostgreSQL locks the Model row
+with `FOR UPDATE`. SQLite ignores that clause. An update that assigns the
+Model its existing ID reserves the SQLite writer even when a transaction
+is already open. An authorization failure rolls the transaction back.
+
+After a wait, read the live Model and target again, replacing any cached
+values. If the target disappeared, the editor must leave the survivor's
+recommendation alone. Otherwise clear and flush the previous choice before
+setting the new one. Commit both changes together.
+
+[SQLite tests](../../backend/tests/integration/modules/library/test_revisions.py)
+cover preloaded rows and competing writers. The
+[PostgreSQL test](../../backend/tests/integration/modules/library/trash/test_revision_capture_fence.py)
+observes the waiting editor before allowing the deletion to commit.

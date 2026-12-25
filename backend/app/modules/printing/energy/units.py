@@ -17,5 +17,4 @@ def require_nonnegative_units(value: int) -> None:
 
 
 def round_units(value: Fraction) -> int:
-    # All energy and monetary inputs here are nonnegative.
     return (2 * value.numerator + value.denominator) // (2 * value.denominator)

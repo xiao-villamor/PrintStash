@@ -622,8 +622,6 @@ def rollup_segments(
         return {segment.window.start: segment for segment in balance.segments}
     if channel.power_entity is None:
         raise ValueError("power reading has no corresponding binding entity")
-    # Per-attempt attribution excludes power outside a print. Retention needs the same
-    # validated pairs for the entire channel, including outside of attempts.
     return {
         first.observed_at: Segment(
             Interval(first.observed_at, last.observed_at),
