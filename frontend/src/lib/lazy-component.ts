@@ -13,7 +13,6 @@ export function lazyImport<T extends Awaited<ReturnType<Parameters<typeof lazy>[
   );
 }
 
-/** All deferred import paths share the recovery budget `theme-bootstrap.js` keeps for the tab. */
 function reloadForChunkFailure(): boolean {
   return !globalThis.dispatchEvent(new Event("printstash:code-lost", { cancelable: true }));
 }

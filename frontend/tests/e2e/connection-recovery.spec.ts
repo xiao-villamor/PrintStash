@@ -5,7 +5,6 @@ import { useMockApi } from "./_setup";
 useMockApi();
 test.use({ serviceWorkers: "block" });
 
-/** Stops the API behind a page that has its code, as a restarting server does. */
 async function stopServer(context: BrowserContext, status: 502 | null): Promise<() => void> {
   let stopped = true;
   await context.route("**/api/**", (route) => {

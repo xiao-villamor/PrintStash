@@ -273,7 +273,6 @@ function setHidden(hidden: boolean): void {
   document.dispatchEvent(new Event("visibilitychange"));
 }
 
-/** Longest wait between attempts once the backoff has stopped growing. */
 async function settledBackoff(status: number | null, code = String(status)): Promise<number> {
   const { ApiError } = await import("@/lib/errors");
   opened.mockRejectedValue(
