@@ -280,6 +280,60 @@ class TestCompatibilityForPrinter:
             ("printer_material_unknown",),
         )
 
+    @pytest.mark.parametrize("reported", ["PLA", "ABS"])
+    @pytest.mark.parametrize(
+        ("loaded", "verdict"), [("PLA", "compatible"), ("ABS", "mismatch")]
+    )
+    def test_cfs_material_leaves_the_operators_feed_decisive(
+        self,
+        db_session: Session,
+        printer: Printer,
+        operator: User,
+        pla_artifact: File,
+        loaded: str,
+        verdict: str,
+        reported: str,
+    ) -> None:
+        load_manual_state(db_session, printer, operator, material=loaded)
+        build_material_slot(
+            db_session,
+            printer,
+            source=MaterialSource.CREALITY_CFS,
+            slot_key="creality_cfs:1:A",
+            material_type=reported,
+        )
+
+        result = materials.compatibility_for_printer(
+            db_session, int(pla_artifact.id), int(printer.id)
+        )
+
+        assert result.verdict == verdict
+
+    @pytest.mark.parametrize("reported", ["PLA", "ABS"])
+    def test_cfs_material_alone_neither_confirms_nor_blocks_a_print(
+        self,
+        db_session: Session,
+        printer: Printer,
+        pla_artifact: File,
+        reported: str,
+    ) -> None:
+        build_material_slot(
+            db_session,
+            printer,
+            source=MaterialSource.CREALITY_CFS,
+            slot_key="creality_cfs:1:A",
+            material_type=reported,
+        )
+
+        result = materials.compatibility_for_printer(
+            db_session, int(pla_artifact.id), int(printer.id)
+        )
+
+        assert (result.verdict, result.reasons) == (
+            "unknown",
+            ("printer_material_unknown",),
+        )
+
     @pytest.mark.parametrize("material", [None, "PLA", "ABS"])
     def test_reports_a_tracked_spool_it_cannot_resolve_as_unknown(
         self,

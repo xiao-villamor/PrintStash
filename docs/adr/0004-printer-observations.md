@@ -26,6 +26,10 @@ A completed or cancelled job can leave its printer ready. An authoritative idle 
 
 [QIDI Box updates](../../backend/tests/integration/modules/printing/printer_hub/test_qidi_box.py) use the merged snapshot because Klipper replaces each changed top-level field as a whole. Suppress identical reports only after applying them on this connection, so enabling sync can admit a previously refused update. A reported spool number alone cannot identify an inventory or prove occupancy. Refreshing observation time alone must leave manual edits valid.
 
+[Creality CFS reports](../../backend/packages/printstash-core/src/printstash_core/printers/creality_cfs.py) follow the same path, with two differences. The raw object carries the unit serial number and the RFID record of each spool, and every snapshot is stored and sent to open browsers. The Moonraker client therefore reduces it to state, material and color before anyone else reads it. Redacting later, in the hub, would leave each new consumer of the client to remember it.
+
+A CFS slot also names a material, unlike a Box slot. That material can outlive the spool, so `materials.py` lists the CFS among its display-only sources: it neither confirms nor contradicts a print. Occupancy comes from the RFID field alone, and an inconclusive value reads as unknown instead of empty. [Compatibility tests](../../backend/tests/integration/modules/printing/materials/test_compatibility_for_printer.py) hold a CFS slot to that rule.
+
 [Hub tests](../../backend/tests/integration/modules/printing/test_printer_hub.py) exercise reconnects, simultaneous reports and capture. Raw executor threads need explicit session context to reproduce the worker's database access. Capture stages beside the library so publication can use a hard link across directories on the same filesystem. Cancellation must reach an in-flight download so shutdown can finish.
 
 ## Retain meter readings outside print attempts

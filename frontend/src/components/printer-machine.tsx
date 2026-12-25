@@ -125,6 +125,50 @@ function MachineFact({ label, value }: { label: string; value: string }) {
   );
 }
 
+interface BankPosition {
+  bank: string;
+  name: string;
+  position: string;
+  label: string;
+}
+
+interface FeedBank extends Pick<BankPosition, "bank" | "name"> {
+  slots: Array<Pick<BankPosition, "position" | "label"> & { slot: MaterialSlotRead }>;
+}
+
+function bankPosition({ source, slot_key }: MaterialSlotRead): BankPosition | null {
+  const [, unit, position] = /^(?:ams|qidi_box|creality_cfs):([^:]+):([^:]+)$/.exec(slot_key) ?? [];
+  if (!unit || !position) return null;
+  const bank = `${source}:${unit}`;
+  switch (source) {
+    case "bambu_ams":
+      return {
+        bank,
+        name: uiText("AMS {value1}", { value1: unit }),
+        position,
+        label: uiText("Tray {value1}", { value1: position }),
+      };
+    case "qidi_box":
+      // The key's Box index counts from zero; operators number Boxes from one.
+      return {
+        bank,
+        name: uiText("QIDI Box {value1}", { value1: String(Number(unit) + 1) }),
+        position,
+        label: uiText("Slot {value1}", { value1: position }),
+      };
+    case "creality_cfs":
+      return {
+        bank,
+        name: uiText("CFS {value1}", { value1: unit }),
+        position,
+        label: uiText("Slot {value1}", { value1: position }),
+      };
+    case "manual":
+    case "moonraker_spoolman":
+      return null;
+  }
+}
+
 export function MachineMaterials({
   setup,
   openMaterials,
@@ -136,27 +180,18 @@ export function MachineMaterials({
   reportsMaterials: boolean;
   heading?: string;
 }) {
-  const ams = new Map<string, Array<{ tray: string; slot: MaterialSlotRead }>>();
-  const boxes = new Map<string, Array<{ tray: string; slot: MaterialSlotRead }>>();
+  const banks = new Map<string, FeedBank>();
   const other: MaterialSlotRead[] = [];
   const external: MaterialSlotRead[] = [];
   const slots = setup.slots.filter(
     (slot) => slot.source !== "moonraker_spoolman" || slot.external_spool_id != null,
   );
   for (const slot of slots) {
-    const match = slot.source === "bambu_ams" && /^ams:([^:]+):([^:]+)$/.exec(slot.slot_key);
-    const box = slot.source === "qidi_box" && /^qidi_box:(\d+):(\d+)$/.exec(slot.slot_key);
-    if (match) {
-      const [, unit, tray] = match;
-      const bank = ams.get(unit) ?? [];
-      bank.push({ tray, slot });
-      ams.set(unit, bank);
-    } else if (box) {
-      // The key's Box index counts from zero; operators number Boxes from one.
-      const unit = String(Number(box[1]) + 1);
-      const bank = boxes.get(unit) ?? [];
-      bank.push({ tray: box[2], slot });
-      boxes.set(unit, bank);
+    const place = bankPosition(slot);
+    if (place) {
+      const bank = banks.get(place.bank) ?? { ...place, slots: [] };
+      bank.slots.push({ position: place.position, label: place.label, slot });
+      banks.set(place.bank, bank);
     } else if (
       slot.source === "bambu_ams" &&
       (slot.slot_key === "external" || slot.slot_key === "external:254")
@@ -179,49 +214,20 @@ export function MachineMaterials({
       </div>
       {slots.length > 0 ? (
         <div className="space-y-3">
-          {[...ams].map(([unit, trays]) => (
-            <section
-              key={unit}
-              aria-label={uiText("AMS {value1}", { value1: unit })}
-              className="space-y-2"
-            >
-              <h3 className="font-mono text-xs font-medium text-muted-foreground">
-                {uiText("AMS {value1}", { value1: unit })}
-              </h3>
-              <ul className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
-                {trays
-                  .sort((left, right) =>
-                    left.tray.localeCompare(right.tray, undefined, { numeric: true }),
-                  )
-                  .map(({ tray, slot }) => (
-                    <li
-                      key={slot.slot_key}
-                      className="min-w-0 rounded-md border border-border bg-muted/30 p-2"
-                    >
-                      <MaterialSlot slot={slot} label={uiText("Tray {value1}", { value1: tray })} />
-                    </li>
-                  ))}
-              </ul>
-            </section>
-          ))}
-          {[...boxes].map(([unit, positions]) => (
-            <section
-              key={`qidi-${unit}`}
-              aria-label={uiText("QIDI Box {value1}", { value1: unit })}
-              className="space-y-2"
-            >
-              <h3 className="font-mono text-xs font-medium text-muted-foreground">
-                {uiText("QIDI Box {value1}", { value1: unit })}
-              </h3>
+          {[...banks.values()].map(({ bank, name, slots: positions }) => (
+            <section key={bank} aria-label={name} className="space-y-2">
+              <h3 className="font-mono text-xs font-medium text-muted-foreground">{name}</h3>
               <ul className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
                 {positions
-                  .sort((left, right) => Number(left.tray) - Number(right.tray))
-                  .map(({ tray, slot }) => (
+                  .sort((left, right) =>
+                    left.position.localeCompare(right.position, undefined, { numeric: true }),
+                  )
+                  .map(({ label, slot }) => (
                     <li
                       key={slot.slot_key}
                       className="min-w-0 rounded-md border border-border bg-muted/30 p-2"
                     >
-                      <MaterialSlot slot={slot} label={uiText("Slot {value1}", { value1: tray })} />
+                      <MaterialSlot slot={slot} label={label} />
                     </li>
                   ))}
               </ul>

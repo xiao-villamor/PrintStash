@@ -63,11 +63,12 @@ class MaterialStateError(Exception):
         self.code = code
 
 
-# These sources report no material. A Moonraker spool number is tracking
-# evidence only. A QIDI Box sensor proves that a slot holds a spool, but not
-# what it holds, so neither can decide compatibility.
-_UNDESCRIBED_SOURCES = frozenset(
-    {MaterialSource.MOONRAKER_SPOOLMAN, MaterialSource.QIDI_BOX}
+_DISPLAY_ONLY_SOURCES = frozenset(
+    {
+        MaterialSource.MOONRAKER_SPOOLMAN,
+        MaterialSource.QIDI_BOX,
+        MaterialSource.CREALITY_CFS,
+    }
 )
 
 
@@ -76,7 +77,11 @@ def _provider_stale(provider_current: bool, observed_at: datetime | None) -> boo
 
 
 def _confidence(source: MaterialSource) -> str:
-    if source in (MaterialSource.BAMBU_AMS, MaterialSource.QIDI_BOX):
+    if source in (
+        MaterialSource.BAMBU_AMS,
+        MaterialSource.QIDI_BOX,
+        MaterialSource.CREALITY_CFS,
+    ):
         return "provider_reported"
     if source == MaterialSource.MOONRAKER_SPOOLMAN:
         return "externally_tracked"
@@ -626,7 +631,7 @@ def compatibility_for_printer(
         )
         for slot in state.slots
         if not slot.stale
-        and slot.source not in _UNDESCRIBED_SOURCES
+        and slot.source not in _DISPLAY_ONLY_SOURCES
         and "material_type_mismatch" in result.reasons
     ]
     tools = [
@@ -712,7 +717,7 @@ def compatibility_for_material_state(
     physical_slots = [
         row
         for row in state.slots
-        if not row.stale and row.source not in _UNDESCRIBED_SOURCES
+        if not row.stale and row.source not in _DISPLAY_ONLY_SOURCES
     ]
     loaded = [row for row in physical_slots if row.state == MaterialSlotState.LOADED]
     explicit_slots = [
