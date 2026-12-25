@@ -97,11 +97,10 @@ def template(tooling):
     return folder
 
 
-def prepare(name, run, tooling, model, effort):
+def prepare(name, run, source, model, effort):
     meta, module = load_case(name)
-    folder = template(tooling)
     run.mkdir(parents=True)
-    subprocess.run(["cp", "-a", str(folder / "repo"), str(run / "repo")], check=True)
+    subprocess.run(["cp", "-a", str(source / "repo"), str(run / "repo")], check=True)
     alternates = run / "repo/.git/objects/info/alternates"
     alternates.write_text(str(MAIN / ".git/objects") + "\n")
     git(run, "init", "-q", "--bare", "-b", "main", "origin.git")
@@ -198,8 +197,8 @@ def sandbox(run, meta, command, sockets):
     return [*args, "--chdir", REPO, "--", *command], environment
 
 
-def execute(name, run, tooling, model, effort):
-    meta, _ = prepare(name, run, tooling, model, effort)
+def execute(name, run, source, model, effort):
+    meta, _ = prepare(name, run, source, model, effort)
     sockets = tempfile.mkdtemp(prefix="evals-", dir=os.environ.get("XDG_RUNTIME_DIR", "/tmp"))
     socket = Path(sockets) / "net.sock"
     proxy = subprocess.Popen([sys.executable, str(HERE / "harness/net.py"), "proxy", str(socket)], start_new_session=True)
@@ -330,13 +329,13 @@ def main():
         return
     os.nice(5)
     token()
-    template(options.tooling)
+    source = template(options.tooling)
     stopped = []
 
     def job(name, number):
         if stopped:
             return None
-        record = execute(name, folder / name / f"{time.strftime('%H%M%S')}-{number}", options.tooling, options.model, options.effort)
+        record = execute(name, folder / name / f"{time.strftime('%H%M%S')}-{number}", source, options.model, options.effort)
         limit = record.get("limit") or {}
         if limit.get("five_hour", 0) >= options.max_usage or limit.get("seven_day", 0) >= options.max_week or limit.get("status") == "rejected":
             stopped.append(limit)
