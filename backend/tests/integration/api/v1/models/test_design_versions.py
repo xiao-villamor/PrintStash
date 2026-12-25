@@ -9,6 +9,7 @@ the active version except the activation request.
 from __future__ import annotations
 
 import hashlib
+from datetime import datetime, timedelta
 
 import pytest
 from fastapi.testclient import TestClient
@@ -420,6 +421,27 @@ class TestActivation:
             "Works on the Mini",
         )
         assert response.json()["file_count"] == 1
+
+    def test_an_archived_version_reports_its_instants_in_utc(
+        self,
+        client: TestClient,
+        auth_headers: dict[str, str],
+        db_session: Session,
+        model_with_v1,
+    ) -> None:
+        model, v1 = model_with_v1
+        v2 = build_design_version(db_session, model, parents=(v1,))
+
+        response = client.patch(
+            f"/api/v1/models/{model.id}/design-versions/{v2.id}",
+            json={"archived": True},
+            headers=auth_headers,
+        )
+
+        assert response.status_code == 200, response.text
+        body = response.json()
+        for instant in (body["created_at"], body["archived_at"]):
+            assert datetime.fromisoformat(instant).utcoffset() == timedelta(0)
 
 
 class TestRemoval:

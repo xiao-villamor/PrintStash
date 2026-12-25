@@ -1,11 +1,11 @@
 """Design Version reads and writes: a Model's design history."""
 
-from datetime import datetime
 from typing import Literal, Optional
 
 from pydantic import BaseModel, Field
 
 from app.db.models import DesignVersionOrigin
+from app.schemas.instants import UtcInstant
 
 
 class DesignVersionParentRead(BaseModel):
@@ -18,7 +18,7 @@ class DesignVersionPrintsRead(BaseModel):
 
     completed: int = 0
     failed: int = 0
-    last_printed_at: Optional[datetime] = None
+    last_printed_at: Optional[UtcInstant] = None
 
 
 class DesignVersionDimensionsRead(BaseModel):
@@ -36,10 +36,10 @@ class DesignVersionRead(BaseModel):
     label: Optional[str] = None
     notes: Optional[str] = None
     origin: DesignVersionOrigin
-    created_at: datetime
+    created_at: UtcInstant
     created_by: Optional[int] = None
     created_by_name: Optional[str] = None
-    archived_at: Optional[datetime] = None
+    archived_at: Optional[UtcInstant] = None
     is_active: bool
     parents: list[DesignVersionParentRead] = Field(default_factory=list)
     file_count: int = 0

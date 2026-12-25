@@ -92,6 +92,7 @@ export const FEATURE_PUBLIC_MODULES = new Set([
     "builds",
     "collection-navigation",
     "collection-overview",
+    "design-graph",
     "design-versions",
     "filter-sections",
     "filters",
@@ -102,6 +103,7 @@ export const FEATURE_PUBLIC_MODULES = new Set([
     "editing",
     "multipart",
     "provenance",
+    "publish-design-version",
     "mutations",
     "navigation-state",
     "navigation-reads",
@@ -111,6 +113,7 @@ export const FEATURE_PUBLIC_MODULES = new Set([
     "thumbnails",
     "taxonomy",
     "url",
+    "version-files",
   ].map((name) => `src/features/library/${name}.ts`),
   "src/features/library/navigation.tsx",
 ]);
