@@ -79,6 +79,7 @@ class SQLRevisionUnitOfWork:
                     version=file.version,
                     file_type=file.file_type.value,
                     is_recommended=file.is_recommended,
+                    design_version_id=file.design_version_id,
                 )
             )
         return RevisionState(
@@ -130,7 +131,7 @@ class SQLRevisionUnitOfWork:
             raise RevisionError("file_not_found")
         if previous.is_recommended:
             previous.is_recommended = False
-        replacement_id = state.promotion_after(file_id)
+        replacement_id = state.promotion_after(file_id, previous.design_version_id)
         if replacement_id is not None:
             self.files[replacement_id].is_recommended = True
             self.model.updated_at = utcnow()

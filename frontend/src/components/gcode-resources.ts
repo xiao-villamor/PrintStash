@@ -3,8 +3,7 @@ import * as THREE from "three";
 import type { ToolpathData } from "@/lib/gcode";
 import { createToolpathLines } from "@/lib/toolpath-lines";
 
-/** Three resources supplied to R3F as primitives or geometry props stay ours.
- * A layer change only updates the extrusion uniforms. */
+/** Three resources supplied to R3F as primitives or geometry props stay ours. */
 export function useToolpathResources(
   data: ToolpathData,
   printerBedMm: { x: number; y: number } | null,

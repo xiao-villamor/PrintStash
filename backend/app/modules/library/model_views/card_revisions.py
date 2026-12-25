@@ -34,6 +34,8 @@ def card_revisions(
 ) -> BrowseCardRevisionsRead:
     """Each readable Model's recommended G-code, or its newest without one.
 
+    Only the active Design Version's Revisions count, numbered within it.
+
     A Model that is trashed, unreadable or without G-code is left out, so the
     answer never tells those apart. Print history belongs to administrators;
     anyone else receives no outcomes.
@@ -110,6 +112,11 @@ def _shown_revisions(session: Session, user: User, ids: list[int]):
         )
         .where(
             of_model.in_(_readable_model_ids(user, ids)),
+            col(File.design_version_id).in_(
+                select(col(Model.active_design_version_id)).where(
+                    col(Model.id).in_(ids)
+                )
+            ),
             col(File.file_type) == FileType.GCODE,
             live(File),
         )

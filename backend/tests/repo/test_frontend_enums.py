@@ -14,7 +14,13 @@ from pathlib import Path
 
 import pytest
 
-from app.db.models import DerivativeKind, JobKind, LaneName, LibrarySourceKind
+from app.db.models import (
+    DerivativeKind,
+    DesignVersionOrigin,
+    JobKind,
+    LaneName,
+    LibrarySourceKind,
+)
 from tests.paths import REPO_ROOT
 
 MODELS_TS = REPO_ROOT / "frontend/src/types/models.ts"
@@ -38,7 +44,9 @@ def _union(name: str, source_file: Path = MODELS_TS) -> set[str]:
 
 
 class TestUnions:
-    @pytest.mark.parametrize("enum", [JobKind, LaneName, DerivativeKind], ids=str)
+    @pytest.mark.parametrize(
+        "enum", [JobKind, LaneName, DerivativeKind, DesignVersionOrigin], ids=str
+    )
     def test_lists_exactly_the_enums_values(self, enum: type[Enum]) -> None:
         assert _union(enum.__name__) == {member.value for member in enum}
 

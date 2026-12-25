@@ -59,7 +59,13 @@ ASSESSED_PRINTING_READS = {
     "/api/v1/outliner/entries",
     "/api/v1/printers/{printer_id}/jobs",
 }
+DESIGN_VERSION_LIST = r"^/api/v1/models/\d+/design-versions$"
+ASSESSED_DESIGN_READS = {"/api/v1/models/{model_id}/design-versions"}
+ASSESSED_READS = (
+    ASSESSED_COMPRESSED_READS | ASSESSED_PRINTING_READS | ASSESSED_DESIGN_READS
+)
 COMPRESSED_LOCATIONS = [
+    pytest.param(DESIGN_VERSION_LIST, ASSESSED_DESIGN_READS, id="design-versions"),
     pytest.param(COMPRESSED_READS, ASSESSED_COMPRESSED_READS, id="library"),
     pytest.param(COMPRESSED_PRINTING_READS, ASSESSED_PRINTING_READS, id="printing"),
 ]
@@ -176,17 +182,24 @@ class TestFrontendNginxConf:
             "/api/v1/printers/7",
             "/api/v1/printers/7/jobs/extra",
             "/api/v1/fleet/queue/7",
+            "/api/v1/models/7/design-versions/",
+            "/api/v1/models/7/design-versions/8",
+            "/api/v1/models/7/design-versions/8/activate",
+            "/api/v1/models/7/design-versions/preflight",
+            "/api/v1/models/foo/design-versions",
+            "/api/v1/share/token/models/7/design-versions",
         ],
     )
     def test_refused_reads_stay_uncompressed(self, path: str) -> None:
-        """Job errors quote imported URLs; the others name or hold credentials."""
+        """Refuse sensitive reads and unassessed neighbors of compressed routes."""
         conf = (_root() / "frontend" / "nginx.conf").read_text()
 
-        assert "gzip off;" in _api_location(conf, path)
+        location = _api_location(conf, path)
 
-    @pytest.mark.parametrize(
-        "path", sorted(ASSESSED_COMPRESSED_READS | ASSESSED_PRINTING_READS)
-    )
+        assert "gzip off;" in location
+        assert "gzip on;" not in location
+
+    @pytest.mark.parametrize("path", sorted(ASSESSED_READS))
     def test_compressed_reads_name_no_secret(self, path: str) -> None:
         """BREACH needs a secret in the compressed body; none of these has one."""
         spec = json.loads((FIXTURES_DIR / "openapi_contract.json").read_text())
@@ -199,8 +212,12 @@ class TestFrontendNginxConf:
         assert fields, path
         assert sorted(f for f in fields if SECRET_FIELD.search(f)) == []
 
-    @pytest.mark.parametrize("path", sorted(ASSESSED_PRINTING_READS))
-    def test_printing_reads_carry_no_free_form_object(self, path: str) -> None:
+    @pytest.mark.parametrize(
+        "path", sorted(ASSESSED_PRINTING_READS | ASSESSED_DESIGN_READS)
+    )
+    def test_printing_or_design_reads_carry_no_free_form_object(
+        self, path: str
+    ) -> None:
         """A field check cannot see what an undeclared object holds."""
         spec = json.loads((FIXTURES_DIR / "openapi_contract.json").read_text())
         reached = json.dumps(spec["paths"][path])
@@ -215,9 +232,7 @@ class TestFrontendNginxConf:
         assert seen
         assert [n for n in sorted(seen) if _has_free_form(schemas[n])] == []
 
-    @pytest.mark.parametrize(
-        "path", sorted(ASSESSED_COMPRESSED_READS | ASSESSED_PRINTING_READS)
-    )
+    @pytest.mark.parametrize("path", sorted(ASSESSED_READS))
     def test_compressed_reads_compress_json_behind_another_proxy(
         self, path: str
     ) -> None:
@@ -229,6 +244,26 @@ class TestFrontendNginxConf:
         assert "gzip_proxied any;" in location
         assert "proxy_pass http://api:8000;" in location
         assert "proxy_set_header X-Forwarded-Proto $ps_forwarded_proto;" in location
+
+    def test_design_version_list_restricts_gzip_to_get(self) -> None:
+        conf = (_root() / "frontend" / "nginx.conf").read_text()
+
+        location = _api_location(conf, "/api/v1/models/7/design-versions")
+
+        assert "gzip off;" in location
+        assert location.count("gzip on;") == 1
+        assert re.search(r"if \(\$request_method = GET\) \{\s*gzip on;\s*\}", location)
+
+    def test_design_version_list_preserves_api_proxy_settings(self) -> None:
+        conf = (_root() / "frontend" / "nginx.conf").read_text()
+        general = _api_location(conf, "/api/v1/jobs")
+
+        location = _api_location(conf, "/api/v1/models/7/design-versions")
+
+        assert "proxy_read_timeout 86400;" in location
+        assert re.findall(r"proxy_\w+ [^;]+;", location) == re.findall(
+            r"proxy_\w+ [^;]+;", general
+        )
 
     def test_pdf_worker_modules_revalidate_their_response_headers(self) -> None:
         """A corrected module MIME type must not stay stale in browser caches."""

@@ -9,11 +9,12 @@ from sqlalchemy import text
 
 from app.db.models import (
     CollectionRole,
+    DesignVersion,
     FileRevisionStatus,
     FileType,
     PrintJobState,
 )
-from tests.factories import build_file
+from tests.factories import build_design_version, build_file
 
 # Models without a live mesh Artifact expose only their cover.
 NO_PREVIEWS = {"kind": "none", "cover_camera": "unknown", "source_images": []}
@@ -968,6 +969,27 @@ class TestBrowseCardRevisions:
         [shown] = [row for row in detail["files"] if row["is_recommended"]]
         assert card["file_id"] == shown["id"]
         assert card["revision_number"] == shown["gcode_revision_number"]
+
+    def test_shows_only_the_active_design_versions_revisions(
+        self, client, db_session, auth_headers, make_model, make_file
+    ):
+        model = make_model()
+        make_file(model, filename="v1-draft.gcode")
+        shown = make_file(model, filename="v1-fine.gcode", recommended=True)
+        v1 = db_session.get(DesignVersion, model.active_design_version_id)
+        v2 = build_design_version(db_session, model, parents=(v1,))
+        make_file(model, filename="v2.gcode", recommended=True, design_version=v2)
+        inactive_only = make_model()
+        make_file(inactive_only, filename="mesh.stl")
+        base = db_session.get(DesignVersion, inactive_only.active_design_version_id)
+        later = build_design_version(db_session, inactive_only, parents=(base,))
+        make_file(inactive_only, filename="later.gcode", design_version=later)
+
+        items = self.read(client, auth_headers, model, inactive_only)
+
+        assert [(card["file_id"], card["revision_number"]) for card in items] == [
+            (shown.id, 2)
+        ]
 
     def test_falls_back_to_the_newest_revision_without_a_recommendation(
         self, client, auth_headers, make_model, make_file

@@ -16,6 +16,7 @@ from sqlalchemy import (
     CheckConstraint,
     Column,
     ForeignKey,
+    ForeignKeyConstraint,
     Index,
     Integer,
     Text,
@@ -244,6 +245,12 @@ class File(SQLModel, table=True):
     __table_args__ = (
         Index("uq_files_model_version", "model_id", "version", unique=True),
         Index("ix_files_model_deleted_type", "model_id", "deleted_at", "file_type"),
+        Index(
+            "ix_files_version_deleted_type",
+            "design_version_id",
+            "deleted_at",
+            "file_type",
+        ),
         Index("ix_files_uploaded_id", "uploaded_at", "id"),
         Index("ix_files_viewer_requested_id", "viewer_requested_at", "id"),
         Index(
@@ -255,8 +262,8 @@ class File(SQLModel, table=True):
             "id",
         ),
         Index(
-            "uq_files_live_recommended_gcode_text",
-            "model_id",
+            "uq_files_live_recommended_gcode_version",
+            "design_version_id",
             unique=True,
             sqlite_where=text(
                 "file_type = 'GCODE' AND is_recommended = 1 AND deleted_at IS NULL"
@@ -265,10 +272,16 @@ class File(SQLModel, table=True):
                 "file_type = 'GCODE' AND is_recommended IS TRUE AND deleted_at IS NULL"
             ),
         ),
+        ForeignKeyConstraint(
+            ["model_id", "design_version_id"],
+            ["design_versions.model_id", "design_versions.id"],
+            name="fk_files_design_version",
+        ),
     )
 
     id: Optional[int] = Field(default=None, primary_key=True)
     model_id: int = Field(foreign_key="models.id", index=True)
+    design_version_id: int = Field(sa_column=Column(Integer, nullable=False))
 
     # PATH_MAX: the longest path a local filesystem lets us open (#633).
     path: str = Field(max_length=4096)
@@ -579,7 +592,11 @@ class SavedView(SQLModel, table=True):
 
 
 class Model(SQLModel, table=True):
-    """Logical asset, deduplicated by `hash` (source mesh sha256, gcode fallback)."""
+    """Logical asset with a permanent identity and a history of Design Versions.
+
+    ``hash`` is the creation key (source mesh sha256, gcode fallback). It never
+    changes; ingestion resolves digests through ``design_source_hashes``.
+    """
 
     __tablename__ = "models"
     cover_filename: ClassVar[Mapped[str | None]]
@@ -598,9 +615,17 @@ class Model(SQLModel, table=True):
             "updated_at",
             "id",
         ),
+        ForeignKeyConstraint(
+            ["id", "active_design_version_id"],
+            ["design_versions.model_id", "design_versions.id"],
+            name="fk_models_active_design_version",
+            use_alter=True,
+        ),
     )
 
-    id: Optional[int] = Field(default=None, primary_key=True)
+    id: Optional[int] = Field(
+        default=None, primary_key=True, sa_column_kwargs={"autoincrement": True}
+    )
     edit_epoch: ClassVar[Mapped[str]]
     edit_version: int = Field(
         default=1, sa_column=Column(BigInteger, nullable=False, server_default="1")
@@ -614,6 +639,13 @@ class Model(SQLModel, table=True):
     next_file_version: int = Field(
         default=1,
         sa_column=Column(Integer, nullable=False, server_default="1"),
+    )
+    next_design_version_number: int = Field(
+        default=1,
+        sa_column=Column(Integer, nullable=False, server_default="1"),
+    )
+    active_design_version_id: Optional[int] = Field(
+        default=None, sa_column=Column(Integer, nullable=True, index=True)
     )
 
     collection_id: Optional[int] = Field(

@@ -49,7 +49,9 @@ test.describe("Pixel 9", () => {
       await expect(toolbar.getByRole("link", { name: "Back to Library" })).toBeVisible();
       await expect(toolbar.getByText(name)).toBeHidden();
       await expect(title).toBeVisible();
-      await expect(page.getByRole("button", { name: "Edit details", exact: true })).toHaveCount(1);
+      await expect(
+        page.getByRole("button", { name: "More model actions", exact: true }),
+      ).toBeVisible();
       await expect(page.getByRole("button", { name: `Rename ${name}` })).toBeHidden();
       await expect(page.getByRole("button", { name: "Original filename STL" })).toBeVisible();
       await expect(preview.getByText(`${name}.stl`, { exact: true })).toBeHidden();
@@ -122,39 +124,34 @@ test.describe("Pixel 9", () => {
 
   test("offers one edit action for the phone model heading", async ({ page }) => {
     const name = await openPhoneModel(page);
+    const more = page.getByRole("button", { name: "Más acciones del modelo", exact: true });
+    const favorite = page.getByRole("button", { name: `Añadir ${name} a favoritos` });
     for (const viewport of [PIXEL_9.viewport, { width: 320, height: 568 }]) {
       await page.setViewportSize(viewport);
       const title = page.getByRole("heading", { level: 1, name });
       expect(
         await title.evaluate((el) => el.clientHeight / parseFloat(getComputedStyle(el).lineHeight)),
       ).toBeLessThan(3.1);
-      const edit = page.getByRole("button", { name: "Editar detalles", exact: true });
-      await expect(edit).toHaveCount(1);
       await expect(title).toHaveText(name);
       await expect(page.getByRole("button", { name: /^Renombrar / })).toHaveCount(0);
-      await expect(edit).toHaveText("Editar");
-      const actions = page.locator(".model-detail-heading").getByRole("button");
-      await expect(actions).toHaveCount(3);
-      const positions = await actions.evaluateAll((nodes) =>
-        nodes.map((el) => el.getBoundingClientRect().y),
-      );
-      expect(new Set(positions).size).toBe(1);
-      for (const field of [edit, page.getByRole("button", { name: "Más acciones del modelo" })]) {
-        const bounds = (await field.boundingBox())!;
+      for (const control of [favorite, more]) {
+        const bounds = (await control.boundingBox())!;
         expect(Math.min(bounds.height, bounds.width)).toBeGreaterThanOrEqual(44);
       }
+      await more.tap();
+      await expect(page.getByRole("menuitem", { name: "Editar detalles" })).toHaveCount(1);
+      await page.keyboard.press("Escape");
+      await expect(page.getByRole("menu")).toHaveCount(0);
     }
-    const edit = page
-      .locator(".model-detail-heading")
-      .getByRole("button", { name: "Editar detalles" });
-    await edit.tap();
+    await more.tap();
+    await page.getByRole("menuitem", { name: "Editar detalles" }).tap();
     const modal = page.getByRole("dialog", { name: "Editar detalles del modelo" });
     const field = modal.getByRole("textbox", { name: "Nombre", exact: true });
     await expect(field).toHaveValue(name);
     await field.fill("Cambio temporal");
     await modal.getByRole("button", { name: "Cancelar", exact: true }).tap();
     await expect(page.getByRole("heading", { level: 1, name })).toBeVisible();
-    await expect(edit).toBeFocused();
+    await expect(more).toBeFocused();
   });
 
   test("returns from the focused description editor after rotation", async ({ page }) => {

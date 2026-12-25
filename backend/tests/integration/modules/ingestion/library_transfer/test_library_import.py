@@ -6,6 +6,7 @@ must arrive together, and a retry after an interruption must not duplicate any o
 
 from __future__ import annotations
 
+import hashlib
 import json
 import zipfile
 from pathlib import Path
@@ -16,12 +17,15 @@ from sqlmodel import Session, select, update
 from app.core.time import utcnow
 from app.db.models import (
     CapacityReservation,
+    DesignVersion,
+    DesignVersionParent,
     File,
     FileType,
     Model,
     ModelStar,
     PrintJob,
     PrintJobState,
+    User,
 )
 from app.modules.ingestion.library_transfer import (
     import_compositions,
@@ -30,6 +34,8 @@ from app.modules.ingestion.library_transfer import (
 )
 from app.modules.storage.storage_backend.runtime import get_backend
 from tests.factories import (
+    build_design_version,
+    build_file,
     build_print_job,
     build_user,
 )
@@ -178,3 +184,114 @@ class TestImportArchive:
             assert session.exec(select(CapacityReservation)).all() == []
             names = session.exec(select(Model.name)).all()
             assert names == ["Calibration cube"]
+
+
+class TestDesignHistoryTransfer:
+    """A portable archive carries the Design Version graph, not just files."""
+
+    def _branched(self, db: Session, tmp_path: Path) -> tuple[User, Model]:
+        user, model, _ = seed_library(db, tmp_path)
+        v1 = db.get(DesignVersion, model.active_design_version_id)
+        assert v1 is not None
+        v2 = build_design_version(db, model, parents=(v1,), label="Lighter")
+        v3 = build_design_version(db, model, parents=(v1,), label="Braced")
+        build_design_version(
+            db, model, parents=(v2, v3), label="Merged", notes="Both", activate=True
+        )
+        for version, name in ((v2, "lighter"), (v3, "braced")):
+            data = f"solid {name}\nendsolid {name}\n".encode()
+            blob = tmp_path / "files" / "calibration-cube" / name / f"{name}.stl"
+            blob.parent.mkdir(parents=True)
+            blob.write_bytes(data)
+            build_file(
+                db,
+                model,
+                design_version=version,
+                path=str(blob),
+                filename=f"{name}.stl",
+                size_bytes=len(data),
+                sha256=hashlib.sha256(data).hexdigest(),
+            )
+        db.refresh(model)
+        return user, model
+
+    @staticmethod
+    def _graph(db: Session, model: Model) -> list[tuple]:
+        versions = db.exec(
+            select(DesignVersion)
+            .where(DesignVersion.model_id == model.id)
+            .order_by(DesignVersion.number)  # type: ignore[arg-type]
+        ).all()
+        number = {version.id: version.number for version in versions}
+        graph = []
+        for version in versions:
+            parents = db.exec(
+                select(DesignVersionParent.parent_version_id)
+                .where(DesignVersionParent.version_id == version.id)
+                .order_by(DesignVersionParent.position)  # type: ignore[arg-type]
+            ).all()
+            files = db.exec(
+                select(File.original_filename).where(
+                    File.design_version_id == version.id
+                )
+            ).all()
+            graph.append(
+                (
+                    version.number,
+                    version.label,
+                    version.notes,
+                    [number[parent] for parent in parents],
+                    sorted(files),
+                    version.id == model.active_design_version_id,
+                )
+            )
+        return graph
+
+    def test_the_whole_history_survives_a_round_trip(
+        self, db_session: Session, tmp_path: Path, auth_headers: dict[str, str]
+    ) -> None:
+        user, model = self._branched(db_session, tmp_path)
+        exported = self._graph(db_session, model)
+        archive_path = library_export.create_archive(db_session, user)
+        try:
+            rewrite_manifest(
+                archive_path,
+                lambda content: content["models"][0].update(
+                    {"hash": "c" * 64, "slug": "imported-history"}
+                ),
+            )
+            library_import.import_archive(db_session, archive_path, user)
+
+            imported = db_session.exec(
+                select(Model).where(Model.hash == "c" * 64)
+            ).one()
+            assert self._graph(db_session, imported) == exported
+        finally:
+            archive_path.unlink(missing_ok=True)
+
+    def test_an_archive_without_history_imports_as_one_version(
+        self, db_session: Session, tmp_path: Path, auth_headers: dict[str, str]
+    ) -> None:
+        user, _, _ = seed_library(db_session, tmp_path)
+        archive_path = library_export.create_archive(db_session, user)
+        try:
+
+            def legacy(content: dict) -> None:
+                portable = content["models"][0]
+                portable.update({"hash": "d" * 64, "slug": "legacy-history"})
+                portable.pop("design_versions")
+                portable.pop("active_design_version_source_id")
+                for artifact in portable["artifacts"]:
+                    artifact.pop("design_version_source_id")
+
+            rewrite_manifest(archive_path, legacy)
+            library_import.import_archive(db_session, archive_path, user)
+
+            imported = db_session.exec(
+                select(Model).where(Model.hash == "d" * 64)
+            ).one()
+            assert self._graph(db_session, imported) == [
+                (1, None, None, [], ["cube.stl"], True)
+            ]
+        finally:
+            archive_path.unlink(missing_ok=True)

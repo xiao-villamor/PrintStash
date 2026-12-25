@@ -87,7 +87,7 @@ from app.schemas.models import ModelFilters, ModelSort
 
 from .access import accessible_live_model_ids_stmt
 from .browse_entries import BrowseEntries, CardOrder, Cards, Position, SelectedEntry
-from .filters import filtered_with_rank, names_its_models
+from .filters import filtered_with_rank, names_its_models, rare_status_model_ids
 from .listing import read_items_by_ids
 from .pagination import _sort_value_and_statement
 from .projections import mesh_facts, model_tags
@@ -347,7 +347,18 @@ def _multipart_statement(session: Session, user: User, filters: ModelFilters, vi
 def _entries(session: Session, user: User, query: BrowseQuery) -> BrowseEntries:
     filters = query.filters()
     visible = _visible_collections(session, user)
-    models, rank = filtered_with_rank(session, user, filters, visible=visible)
+    status_model_ids = None
+    if (
+        user.is_superuser
+        and bool(filters.revision_status)
+        and filters == ModelFilters(revision_status=filters.revision_status)
+        and query.view is LibraryView.ALL
+        and not isinstance(query, BrowseSelectionQuery)
+    ):
+        status_model_ids = rare_status_model_ids(session, filters)
+    models, rank = filtered_with_rank(
+        session, user, filters, visible=visible, status_model_ids=status_model_ids
+    )
     ordered, value = _sort_value_and_statement(models, query.sort, rank)
     if query.sort in (ModelSort.NAME_ASC, ModelSort.NAME_DESC):
         order = CardOrder.NAME
@@ -366,15 +377,22 @@ def _entries(session: Session, user: User, query: BrowseQuery) -> BrowseEntries:
             literal(None), value.type if value.type is not None else Float
         )
     groups = _multipart_statement(session, user, filters, visible)
+    named = names_its_models(filters)
     group_cards = Cards(
         BrowseKind.MULTIPART,
         MultipartModel,
         matching=groups,
         ordered=groups,
         value=group_value,
+        named=named,
     )
     model_cards = Cards(
-        BrowseKind.MODEL, Model, matching=models, ordered=ordered, value=value
+        BrowseKind.MODEL,
+        Model,
+        matching=models,
+        ordered=ordered,
+        value=value,
+        named=status_model_ids is not None or named,
     )
     one_folder = ModelFilters(
         collection=filters.collection if filters.direct else None,
@@ -395,7 +413,6 @@ def _entries(session: Session, user: User, query: BrowseQuery) -> BrowseEntries:
         },
         superuser=user.is_superuser,
         narrowed=not user.is_superuser or filters != one_folder,
-        named=names_its_models(filters),
     )
 
 
@@ -616,6 +633,7 @@ class _CoverRow(NamedTuple):
     cover_filename: str | None
     thumbnail_file_id: int | None
     thumbnail_path: str | None
+    active_design_version_id: int | None
 
 
 def thumbnail_items(
@@ -650,12 +668,13 @@ def thumbnail_items(
     requested = col(Model.id).in_(ids)
     # Only the columns the cover references read, straight from this
     # transaction; an identity-map Model could carry stale cover columns.
-    rows = session.exec(
-        select_rows(
+    rows = session.execute(
+        select(
             col(Model.id),
-            Model.cover_filename,
+            col(Model.cover_filename),
             col(Model.thumbnail_file_id),
             col(Model.thumbnail_path),
+            col(Model.active_design_version_id),
         ).where(
             requested,
             # Bounding the access scope to the requested Models keeps SQLite
@@ -669,14 +688,22 @@ def thumbnail_items(
         )
     ).all()
     models = {}
-    for model_id, filename, file_id, path in rows:
+    for model_id, filename, file_id, path, active_version_id in rows:
         if model_id is None:
             raise RuntimeError("Stored thumbnail has no Model ID")
-        models[model_id] = _CoverRow(model_id, filename, file_id, path)
+        models[model_id] = _CoverRow(
+            model_id, filename, file_id, path, active_version_id
+        )
     from .previews import summaries as preview_summaries
 
     previews = preview_summaries(session, list(models.values()))
-    _, bounding_boxes = mesh_facts(session, list(models))
+    _, bounding_boxes = mesh_facts(
+        session,
+        {
+            model_id: model.active_design_version_id
+            for model_id, model in models.items()
+        },
+    )
     items = [
         BrowseThumbnail(
             model_id=model_id,

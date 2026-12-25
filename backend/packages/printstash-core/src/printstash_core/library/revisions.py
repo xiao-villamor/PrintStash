@@ -1,4 +1,4 @@
-"""Delete a live G-code Revision without losing its Model's recommendation.
+"""Delete a live G-code Revision without losing its Design Version's recommendation.
 
 The adapter authorizes and locks the Model before supplying its live Artifacts.
 The operation owns the transaction; storage cleanup is deliberately not part of
@@ -26,6 +26,7 @@ class RevisionSnapshot:
     version: int
     file_type: str
     is_recommended: bool
+    design_version_id: int
 
 
 @dataclass(frozen=True)
@@ -33,10 +34,18 @@ class RevisionState:
     thumbnail_file_id: int | None
     files: tuple[RevisionSnapshot, ...]
 
-    def promotion_after(self, file_id: int) -> int | None:
+    def promotion_after(self, file_id: int, design_version_id: int) -> int | None:
+        """The Revision that takes the version's recommendation once *file_id* goes.
+
+        Only G-code of the same Design Version is considered.
+        """
         newest: RevisionSnapshot | None = None
         for file in self.files:
-            if file.id == file_id or file.file_type != "gcode":
+            if (
+                file.id == file_id
+                or file.file_type != "gcode"
+                or file.design_version_id != design_version_id
+            ):
                 continue
             if file.is_recommended:
                 return None
@@ -52,7 +61,7 @@ class RevisionState:
             raise RevisionError("revision_not_supported")
         return RevisionDeletion(
             file_id=file_id,
-            promote_file_id=self.promotion_after(file_id),
+            promote_file_id=self.promotion_after(file_id, target.design_version_id),
             clear_thumbnail=self.thumbnail_file_id == file_id,
         )
 
@@ -90,7 +99,11 @@ class RevisionUnitOfWork(Protocol):
 def delete_revision(
     model_id: int, file_id: int, *, uow: RevisionUnitOfWork
 ) -> RevisionDeletion:
-    """Soft-delete one Revision and promote the newest surviving G-code if needed."""
+    """Soft-delete one Revision and promote the newest surviving G-code if needed.
+
+    The successor comes from the deleted Revision's own Design Version: each
+    version keeps exactly one recommended Revision while it has live G-code.
+    """
     with uow:
         deletion = uow.load(model_id).deletion(file_id)
         uow.apply(deletion)

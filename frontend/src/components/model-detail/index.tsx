@@ -15,12 +15,10 @@ import { useLibraryStar } from "@/features/library/mutations";
 import { ApiError, writeFailure } from "@/lib/errors";
 import { ReadFailure } from "@/components/read-failure";
 import { getSessionVersion } from "@/lib/session-transport";
-import { Modal } from "@/components/ui/modal";
 import { InlineTitleEditor } from "@/components/inline-title-editor";
 import { GeometryFacts } from "./geometry-facts";
 import { cn } from "@/lib/utils";
 import { ModelInformation } from "./model-information";
-import { ModelDescriptionEditor } from "./model-description";
 import { ModelSourceSummary } from "./source-summary";
 import { RelatedProfiles } from "./related-profiles";
 import { useRelatedProfiles } from "./use-related-profiles";
@@ -85,14 +83,25 @@ import { ModelPrinterFileRead, ModelRead } from "@/types";
 
 import { ConfirmModal } from "@/components/ui/confirm-modal";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { DropdownMenu } from "@/components/ui/dropdown-menu";
 import { TabBar } from "@/components/ui/tabs";
 import { AddGcodeRevisionModal } from "./add-revision-modal";
 import { SimilarityQueue } from "@/components/similarity-queue";
 import { DocumentBrowser } from "@/components/document-browser";
 import { FilesTab } from "./files-tab";
-import { ModelMetadataFields } from "./model-metadata-fields";
+import { versionName } from "./design-versions/version-format";
+import { useDesignVersionView } from "./design-versions/use-design-version-view";
+import {
+  VersionActions,
+  VersionComparison,
+  VersionDialogs,
+  VersionFilesNav,
+  VersionHeading,
+  VersionHistory,
+  VersionNotices,
+  VersionSelector,
+} from "./design-versions/version-controls";
+import { ModelEditDialogs } from "./model-edit-dialogs";
 import {
   getModelDescription,
   DETAIL_SECTIONS,
@@ -127,7 +136,6 @@ import { Localized } from "@/components/ui/localized";
 const GcodePreview = lazy(() =>
   import("./gcode-preview").then((m) => ({ default: m.GcodePreview })),
 );
-
 const compareBackLabel = {
   files: "Back to files",
   settings: "Back to print settings",
@@ -238,10 +246,6 @@ function ModelDetailPresentation({
     saveEdit,
     editName,
     setEditName,
-    editReason,
-    invalidEdit,
-    sourceUrlInvalid,
-    modelMetadataEditor,
     review,
     // The drawer's Cover button saves immediately, outside Save changes. A cover
     // written against the drawer's own base, whose receipt is that one write, is
@@ -252,22 +256,10 @@ function ModelDetailPresentation({
     tagDeletion,
   } = editor;
   const reviewedModel = review.latest;
-  // The dialog stays mounted during its exit. Keep the closing form in place
-  // so a property editor never flashes the full drawer as it disappears.
-  const addingSource = editor.mode === "source";
-  const addingDescription = editor.mode === "description";
-  const editing = editor.open && editor.mode !== "name";
   const renaming = editor.open && editor.mode === "name";
   const [shareOpen, setShareOpen] = useState(false);
   const star = useLibraryStar();
   const starBusy = star.isPending;
-  const nameInput = useRef<HTMLInputElement>(null);
-  useEffect(() => {
-    if (editing) {
-      nameInput.current?.focus();
-      nameInput.current?.select();
-    }
-  }, [editing]);
   // Read once at mount; the panel that edits these lives on another route, so
   // there is nothing to re-sync while this view is open.
   const [metadataPreferences] = useState(readMetadataPreferences);
@@ -435,6 +427,12 @@ function ModelDetailPresentation({
       ? "overview"
       : requestedTab;
   const activePrimary = modelDetailParent(activeTab);
+  const versionView = useDesignVersionView(
+    model,
+    canEditModel && auth.isAuthenticated,
+    (tab) => (tabIntent.current = tab),
+    () => auth.showAuthRequiredToast(),
+  );
   useLayoutEffect(() => {
     if (compareFocus.current !== activeTab) return;
     detailLayout.current?.querySelector<HTMLButtonElement>("[data-compare-origin]")?.focus();
@@ -557,8 +555,9 @@ function ModelDetailPresentation({
   });
 
   const sortedFiles = useMemo(
-    () => normalizeRecommendedGcodeFiles([...model.files].sort((a, b) => a.version - b.version)),
-    [model.files],
+    () =>
+      normalizeRecommendedGcodeFiles([...versionView.files].sort((a, b) => a.version - b.version)),
+    [versionView.files],
   );
   const gcodeFiles = useMemo(
     () => sortedFiles.filter((f) => f.file_type === "gcode"),
@@ -598,7 +597,7 @@ function ModelDetailPresentation({
   );
   const overviewRevision = recommendedGcode ?? inspectedGcode;
   const requestedArtifact = Number(searchParams.get("artifact"));
-  const meshCandidates = model.files.filter(
+  const meshCandidates = versionView.files.filter(
     (f) =>
       f.sliced_geometry !== "gcode_only" &&
       (f.file_type === "stl" ||
@@ -790,14 +789,21 @@ function ModelDetailPresentation({
             }
             modelId={model.id}
             librarySource={model.library_source}
+            designVersion={
+              versionView.selected
+                ? { id: versionView.selected.id, name: versionName(versionView.selected) }
+                : undefined
+            }
             onClose={() => setAddRevisionOpen(false)}
             onUploaded={async (updated) => {
               if (!(await setModel(updated))) return;
+              versionView.refresh();
               setAddRevisionOpen(false);
               toast.success(uiText("G-code revision added"));
             }}
           />
         )}
+        <VersionDialogs view={versionView} />
         {cover.open && canEditModel && auth.isAuthenticated && (
           <ModelCoverEditor
             model={model}
@@ -817,180 +823,16 @@ function ModelDetailPresentation({
         <ShareDialog
           modelName={model.name}
           modelId={model.id}
-          files={model.files}
+          files={versionView.files}
+          designVersion={
+            versionView.selected
+              ? { id: versionView.selected.id, name: versionName(versionView.selected) }
+              : undefined
+          }
           open={shareOpen}
           onClose={() => setShareOpen(false)}
         />
-        <Modal
-          open={editing && reviewedModel !== null}
-          onClose={review.keepDraft}
-          dismissible={!saving}
-          title={uiText("library.latestVersion")}
-        >
-          {reviewedModel && (
-            <div className="space-y-4">
-              <dl className="space-y-2">
-                <dt className="font-semibold">{uiText("Name")}</dt>
-                <dd>{reviewedModel.name}</dd>
-                <dt className="font-semibold">{uiText("Description")}</dt>
-                <dd className="whitespace-pre-wrap">{reviewedModel.description ?? "—"}</dd>
-                <dt className="font-semibold">{uiText("Collection")}</dt>
-                <dd>{reviewedModel.collection_label ?? "—"}</dd>
-                <dt className="font-semibold">{uiText("Tags")}</dt>
-                <dd>{reviewedModel.tags.join(", ") || "—"}</dd>
-                <dt className="font-semibold">{uiText("Source URL")}</dt>
-                <dd>{reviewedModel.source_url ?? "—"}</dd>
-              </dl>
-              <div className="flex flex-wrap gap-2">
-                <Button variant="outline" disabled={saving} onClick={review.keepDraft}>
-                  {uiText("library.keepDraft")}
-                </Button>
-                <Button variant="outline" disabled={saving} onClick={review.adopt}>
-                  {uiText("library.useLatest")}
-                </Button>
-                <Button
-                  loading={saving}
-                  disabled={!review.canRetry}
-                  onClick={() => void saveEdit()}
-                >
-                  {uiText("library.retryDraft")}
-                </Button>
-              </div>
-            </div>
-          )}
-        </Modal>
-        <Modal
-          open={editing && reviewedModel === null}
-          onClose={() => {
-            if (!saving) cancelEdit();
-          }}
-          title={uiText(
-            addingDescription
-              ? "modelDetail.addDescription"
-              : addingSource
-                ? "Add source"
-                : "Edit Model details",
-          )}
-          className={
-            editor.mode === "details"
-              ? "absolute inset-y-0 right-0 h-dvh max-h-none max-w-[680px] rounded-none"
-              : undefined
-          }
-          bodyClassName="flex-1"
-          footer={
-            <>
-              {editReason && (
-                <p
-                  id="edit-save-reason"
-                  className="mr-auto self-center text-xs text-muted-foreground"
-                >
-                  {editReason}
-                </p>
-              )}
-              <Button variant="outline" onClick={cancelEdit} disabled={saving}>
-                {uiText("Cancel")}
-              </Button>
-              <Button
-                aria-describedby={editReason ? "edit-save-reason" : undefined}
-                onClick={() => void saveEdit()}
-                loading={saving}
-                disabled={invalidEdit || editProblem !== null || !canEditModel}
-              >
-                {uiText("Save changes")}
-              </Button>
-            </>
-          }
-        >
-          <div className="space-y-4">
-            {editing && editProblem && (
-              <div role="alert" className="border-b border-border bg-muted px-4 py-3 text-sm">
-                <p>
-                  {uiText(
-                    editProblem === "conflict" ? "library.editConflict" : "library.saveUnconfirmed",
-                  )}
-                </p>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => void review.load()}
-                  loading={review.pending}
-                >
-                  {uiText("library.reviewLatest")}
-                </Button>
-              </div>
-            )}
-
-            {addingDescription ? (
-              <ModelDescriptionEditor
-                standalone
-                description={modelMetadataEditor.description}
-                onChange={modelMetadataEditor.setDescription}
-              />
-            ) : addingSource ? (
-              <div className="space-y-1.5">
-                <label className="block space-y-1.5 text-sm font-medium">
-                  {uiText("Source link")}
-                  <Input
-                    type="url"
-                    value={modelMetadataEditor.sourceUrl}
-                    placeholder="https://www.printables.com/model/..."
-                    onChange={(event) => modelMetadataEditor.setSourceUrl(event.target.value)}
-                    disabled={saving}
-                    aria-invalid={sourceUrlInvalid ? true : undefined}
-                    aria-describedby={sourceUrlInvalid ? "source-link-error" : undefined}
-                  />
-                </label>
-                {sourceUrlInvalid && (
-                  <p id="source-link-error" role="alert" className="text-xs text-destructive">
-                    {uiText("Enter a link starting with https://")}
-                  </p>
-                )}
-                <p className="text-sm text-muted-foreground">
-                  {uiText(
-                    "PrintStash reads the title, creator and license from the page. Nothing in this Model changes until you save.",
-                  )}
-                </p>
-              </div>
-            ) : (
-              <>
-                <label className="block space-y-1.5 text-sm font-medium">
-                  {uiText("Name")}
-                  <Input
-                    ref={nameInput}
-                    required
-                    value={editName}
-                    onChange={(event) => setEditName(event.target.value)}
-                    aria-invalid={!editName.trim()}
-                    aria-describedby={!editName.trim() ? "model-name-error" : undefined}
-                    disabled={saving}
-                  />
-                </label>
-                {!editName.trim() && (
-                  <p id="model-name-error" className="text-sm text-destructive">
-                    {uiText("Model name is required.")}
-                  </p>
-                )}
-                <div className="space-y-1.5">
-                  <span className="block text-sm font-medium">{uiText("Cover")}</span>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    disabled={saving}
-                    aria-describedby="model-cover-saves-separately"
-                    onClick={cover.show}
-                  >
-                    {uiText("modelCover.edit")}
-                  </Button>
-                  <p id="model-cover-saves-separately" className="text-sm text-muted-foreground">
-                    {uiText("modelCover.savesSeparately")}
-                  </p>
-                </div>
-                <ModelMetadataFields editor={modelMetadataEditor} />
-              </>
-            )}
-          </div>
-        </Modal>
+        <ModelEditDialogs editor={editor} />
         {/* Detail Header */}
         <DropdownMenu
           open={actionsOpen}
@@ -1017,20 +859,51 @@ function ModelDetailPresentation({
               className="model-detail-heading flex flex-wrap items-center justify-between px-5 pt-4 pb-2.5 gap-2 bg-background shrink-0"
             >
               <div className="flex min-w-0 items-start gap-3 md:gap-4">
-                <div className="min-w-0 flex-1">
-                  <InlineTitleEditor
-                    title={model.name}
-                    fieldLabel={uiText("Model name")}
-                    canEdit={canEditModel && auth.isAuthenticated}
-                    open={renaming && canEditModel && auth.isAuthenticated}
-                    value={editName}
-                    onValueChange={setEditName}
-                    onOpen={() => enterEdit("name")}
-                    onCancel={cancelEdit}
-                    onSave={() => saveEdit()}
-                    saveBlocked={editProblem !== null}
-                    busy={saving}
-                  />
+                <div
+                  className={cn(
+                    "min-w-0",
+                    !(versionView.selected && versionView.multiple && !renaming) && "flex-1",
+                  )}
+                >
+                  <div className="flex min-w-0 items-center gap-1">
+                    <InlineTitleEditor
+                      title={model.name}
+                      fieldLabel={uiText("Model name")}
+                      canEdit={canEditModel && auth.isAuthenticated}
+                      open={renaming && canEditModel && auth.isAuthenticated}
+                      value={editName}
+                      onValueChange={setEditName}
+                      onOpen={() => enterEdit("name")}
+                      onCancel={cancelEdit}
+                      onSave={() => saveEdit()}
+                      saveBlocked={editProblem !== null}
+                      busy={saving}
+                    />
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon-sm"
+                      className="model-detail-favorite shrink-0"
+                      aria-pressed={model.starred}
+                      aria-label={
+                        model.starred
+                          ? uiText("Remove {value1} from favorites", { value1: model.name })
+                          : uiText("Add {value1} to favorites", { value1: model.name })
+                      }
+                      title={model.starred ? uiText("Favorited") : uiText("Favorite")}
+                      onClick={() => void toggleFavorite()}
+                      disabled={starBusy || !auth.isAuthenticated}
+                    >
+                      <Star
+                        aria-hidden
+                        className={
+                          model.starred
+                            ? "size-4.5 fill-primary text-primary"
+                            : "size-4.5 text-muted-foreground"
+                        }
+                      />
+                    </Button>
+                  </div>
                   {renaming && editProblem && (
                     <div className="space-y-2 border-t border-border pt-3 text-xs">
                       <Button size="sm" variant="outline" onClick={cancelEdit} disabled={saving}>
@@ -1092,47 +965,11 @@ function ModelDetailPresentation({
                     </div>
                   )}
                 </div>
+                {!renaming && <VersionSelector view={versionView} />}
               </div>
               <div className="model-detail-actions ms-auto flex min-w-0 flex-wrap items-center justify-end gap-2">
                 <>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon-sm"
-                    className="model-detail-favorite"
-                    aria-pressed={model.starred}
-                    aria-label={
-                      model.starred
-                        ? uiText("Remove {value1} from favorites", { value1: model.name })
-                        : uiText("Add {value1} to favorites", { value1: model.name })
-                    }
-                    title={model.starred ? uiText("Favorited") : uiText("Favorite")}
-                    onClick={() => void toggleFavorite()}
-                    disabled={starBusy || !auth.isAuthenticated}
-                  >
-                    <Star
-                      aria-hidden
-                      className={
-                        model.starred
-                          ? "h-5 w-5 fill-primary text-primary"
-                          : "h-5 w-5 text-muted-foreground"
-                      }
-                    />
-                    <span className="model-detail-action-label">{uiText("Favorite")}</span>
-                  </Button>
-                  {canEditModel && auth.isAuthenticated && (
-                    <Button
-                      variant="ghost"
-                      size="icon-sm"
-                      className="model-detail-edit"
-                      aria-label={uiText("Edit details")}
-                      title={uiText("Edit details")}
-                      onClick={() => enterEdit()}
-                    >
-                      <Pencil className="h-5 w-5 shrink-0 text-muted-foreground" aria-hidden />
-                      <span className="model-detail-action-label">{uiText("Edit")}</span>
-                    </Button>
-                  )}
+                  <VersionActions view={versionView} />
                   <Button
                     data-menu-trigger
                     variant="outline"
@@ -1154,6 +991,21 @@ function ModelDetailPresentation({
             </header>
           }
         >
+          {canEditModel && auth.isAuthenticated && (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                actionsOpener.current?.focus({ preventScroll: true });
+                setActionsOpen(false);
+                enterEdit();
+              }}
+              className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-sm hover:bg-popover-hover focus-visible:bg-popover-hover focus-visible:outline-none"
+            >
+              <Pencil className="size-4" aria-hidden />
+              {uiText("Edit details")}
+            </button>
+          )}
           <button
             type="button"
             role="menuitem"
@@ -1200,10 +1052,12 @@ function ModelDetailPresentation({
 
         {/* Two-Column Layout. On mobile the panels stack and the whole area
           scrolls; on desktop each pane keeps its own fixed height. */}
+        <VersionComparison view={versionView} modelName={model.name} files={model.files} />
         <div
           ref={detailLayout}
           className="model-detail-layout flex-1 min-h-0"
           data-expanded={previewExpanded}
+          style={versionView.compared ? { display: "none" } : undefined}
         >
           {/* Source preview and Model facts remain mounted across inspector tabs. */}
           <div className="model-detail-visual">
@@ -1489,6 +1343,7 @@ function ModelDetailPresentation({
               <div ref={detailTabBody} className="model-detail-tab-body space-y-4">
                 {activeTab === "overview" && (
                   <div className="space-y-3.5">
+                    <VersionNotices view={versionView} />
                     <ModelPrintSummary
                       revision={overviewRevision}
                       estimates={summaryEstimates}
@@ -1564,7 +1419,7 @@ function ModelDetailPresentation({
                   <ProductionCosting
                     key={`costing-${model.id}`}
                     modelId={model.id}
-                    files={model.files.filter(
+                    files={versionView.files.filter(
                       (file) => file.file_type === "stl" || file.file_type === "gcode",
                     )}
                     initialFileId={inspectedGcode?.id ?? meshFile?.id ?? null}
@@ -1657,6 +1512,7 @@ function ModelDetailPresentation({
                     {uiText("Retry")}
                   </Button>
                 )}
+                {activeTab === "revisions" && <VersionHeading view={versionView} />}
                 {(activeTab === "revisions" ||
                   (activeTab === "files" && compareOrigin === "files")) && (
                   <RevisionsTab
@@ -1695,7 +1551,7 @@ function ModelDetailPresentation({
                     onLogPrint={logPrint}
                     modelId={model.id}
                     gcodeFiles={gcodeFiles}
-                    allFiles={model.files}
+                    allFiles={versionView.files}
                     printerFilesByFileId={printerFilesByFileId}
                     onModel={setModel}
                     onAddRevision={requestAddRevision}
@@ -1705,50 +1561,62 @@ function ModelDetailPresentation({
 
                 {activeTab === "files" && compareOrigin !== "files" && (
                   <div className="space-y-5">
-                    <FilesTab
-                      modelId={model.id}
-                      onCompare={
-                        sourceFiles.length >= 2 ? () => openComparison("files") : undefined
-                      }
-                      fileFacts={(file) =>
-                        meshFile?.id === file.id ? (
-                          <GeometryFacts
-                            modelId={model.id}
-                            sourceFile={file}
-                            measurement={geometryMeasurement}
-                          />
-                        ) : null
-                      }
-                      sourcePlateCount={
-                        meshFile && projectPlates
-                          ? { fileId: meshFile.id, count: projectPlates.plates.length }
-                          : null
-                      }
-                      sourceFiles={sourceFiles}
-                      previewFailure={
-                        meshFile &&
-                        previewFeedback?.url === getAssetUrl(`/api/v1/files/${meshFile.id}/stl`) &&
-                        previewFeedback.reason !== null
-                          ? { fileId: meshFile.id, reason: previewFeedback.reason }
-                          : null
-                      }
-                      trashedSourceFiles={model.trashed_source_files ?? []}
-                      canEdit={canEditModel}
-                      onModel={setModel}
-                    />
-                    <RelatedProfiles
-                      modelId={model.id}
-                      revisionNumber={
-                        overviewRevision
-                          ? (overviewRevision.gcode_revision_number ?? overviewRevision.version)
-                          : undefined
-                      }
-                      revisionEstimate={
-                        revisionEstimate && "time" in revisionEstimate
-                          ? revisionEstimate
-                          : undefined
-                      }
-                    />
+                    <VersionFilesNav view={versionView} />
+                    {versionView.selected && versionView.filesView === "versions" ? (
+                      <VersionHistory
+                        view={versionView}
+                        selected={versionView.selected}
+                        onViewGcode={() => openSection("revisions")}
+                      />
+                    ) : (
+                      <>
+                        <FilesTab
+                          modelId={model.id}
+                          onCompare={
+                            sourceFiles.length >= 2 ? () => openComparison("files") : undefined
+                          }
+                          fileFacts={(file) =>
+                            meshFile?.id === file.id ? (
+                              <GeometryFacts
+                                modelId={model.id}
+                                sourceFile={file}
+                                measurement={geometryMeasurement}
+                              />
+                            ) : null
+                          }
+                          sourcePlateCount={
+                            meshFile && projectPlates
+                              ? { fileId: meshFile.id, count: projectPlates.plates.length }
+                              : null
+                          }
+                          sourceFiles={sourceFiles}
+                          previewFailure={
+                            meshFile &&
+                            previewFeedback?.url ===
+                              getAssetUrl(`/api/v1/files/${meshFile.id}/stl`) &&
+                            previewFeedback.reason !== null
+                              ? { fileId: meshFile.id, reason: previewFeedback.reason }
+                              : null
+                          }
+                          trashedSourceFiles={model.trashed_source_files ?? []}
+                          canEdit={canEditModel}
+                          onModel={setModel}
+                        />
+                        <RelatedProfiles
+                          modelId={model.id}
+                          revisionNumber={
+                            overviewRevision
+                              ? (overviewRevision.gcode_revision_number ?? overviewRevision.version)
+                              : undefined
+                          }
+                          revisionEstimate={
+                            revisionEstimate && "time" in revisionEstimate
+                              ? revisionEstimate
+                              : undefined
+                          }
+                        />
+                      </>
+                    )}
                   </div>
                 )}
 

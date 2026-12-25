@@ -12,6 +12,7 @@ from app.modules.inference.local import configured_provider
 from app.modules.similarity import configuration
 from app.modules.similarity import semantic_search as search
 from app.modules.similarity import vector_sources as store
+from tests.factories import build_design_version
 from tests.factories.embeddings import local_embedding_assets
 from tests.fakes.sqlite_work import sqlite_work
 
@@ -169,6 +170,7 @@ class TestSemanticSearch:
         vector = make_passage_vector(generation, artifact)
         make_passage_vector(generation, make_file(make_model()))
         if stale == "file_owner":
+            artifact.design_version_id = build_design_version(db_session, other).id
             artifact.model_id = other.id
         elif stale == "subject_id":
             vector.subject_id = other.id

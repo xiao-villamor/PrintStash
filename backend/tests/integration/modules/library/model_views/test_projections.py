@@ -24,7 +24,7 @@ class TestMeshFacts:
         make_file(model, file_type=FileType.GCODE, metadata=other)
         make_file(make_model(), file_type=FileType.STL, metadata=other)
 
-        meshes, boxes = mesh_facts(db_session, [model.id])
+        meshes, boxes = mesh_facts(db_session, {model.id: model.active_design_version_id})
 
         assert meshes == {model.id: latest.id}
         assert {key: box.model_dump() for key, box in boxes.items()} == {

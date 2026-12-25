@@ -165,6 +165,7 @@ def _model_entries(
             "created_at": model.created_at.isoformat(),
             "updated_at": model.updated_at.isoformat(),
             "files": files.get(model.id or 0, []),
+            "active_design_version_id": model.active_design_version_id,
             "provenance": {
                 "schema_version": 2,
                 "sources": provenance.get(model.id or 0, []),
@@ -316,7 +317,8 @@ def _tag_names_by_model(
 def _file_entries_by_model(
     session: Session, model_ids: Select[int | None]
 ) -> dict[int, list[dict]]:
-    """Live Artifacts by version. G-code revisions are numbered within a Model."""
+    """Live Artifacts by version. G-code revisions are numbered within a Design
+    Version, as in the detail."""
     profiles = cost_profiles(session)
     rows = session.exec(
         select(File, Metadata)
@@ -337,12 +339,13 @@ def _file_entries_by_model(
         assert file.id is not None
         revision = None
         if file.file_type == FileType.GCODE:
-            gcode_revisions[file.model_id] += 1
-            revision = gcode_revisions[file.model_id]
+            gcode_revisions[file.design_version_id] += 1
+            revision = gcode_revisions[file.design_version_id]
         entries[file.model_id].append(
             FileRead(
                 id=file.id,
                 model_id=file.model_id,
+                design_version_id=file.design_version_id,
                 original_filename=file.original_filename,
                 file_type=file.file_type,
                 version=file.version,

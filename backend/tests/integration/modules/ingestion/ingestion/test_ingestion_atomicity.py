@@ -108,6 +108,7 @@ def _persist(db_session: Session, model: Model, staged: Path, **kwargs):
         original_filename=staged.name,
         file_type=FileType.STL,
         blob_hash=hashlib.sha256(staged.read_bytes()).hexdigest(),
+        design=ingestion.SourceDesign(model.hash),
         meta={"estimated_time_s": 120},
     )
     defaults.update(kwargs)
@@ -595,6 +596,7 @@ class TestReserveNextVersion:
                             original_filename=path.name,
                             file_type=FileType.GCODE,
                             blob_hash=hashlib.sha256(content).hexdigest(),
+                            design=ingestion.SourceDesign(model_row.hash),
                             meta={},
                         ),
                         session_factory=session_factory,

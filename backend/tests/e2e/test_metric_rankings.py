@@ -7,7 +7,15 @@ from sqlmodel import col, select
 
 from app.core.config import _overlay
 from app.core.time import utcnow
-from app.db.models import File, JobKind, Model, PrintJob, PrintJobState
+from app.db.models import (
+    DesignVersion,
+    DesignVersionOrigin,
+    File,
+    JobKind,
+    Model,
+    PrintJob,
+    PrintJobState,
+)
 from app.modules.identity.auth import create_access_token
 from app.modules.work import nudge
 from tests.factories.analytics import build_statistics_vault
@@ -43,14 +51,27 @@ def _print_whole_library(session) -> None:
     )
     session.refresh(template)
     session.refresh(job)
-    file_columns = template.model_dump(exclude={"id", "model_id", "path", "sha256"})
+    file_columns = template.model_dump(
+        exclude={"id", "model_id", "design_version_id", "path", "sha256"}
+    )
     job_columns = job.model_dump(exclude={"id", "model_id", "file_id"})
+    session.exec(
+        insert(DesignVersion),
+        params=[
+            {"model_id": id, "number": 1, "origin": DesignVersionOrigin.CREATED}
+            for id in ids[1:]
+        ],
+    )
+    versions = dict(
+        session.exec(select(DesignVersion.model_id, DesignVersion.id)).all()
+    )
     session.exec(
         insert(File),
         params=[
             {
                 **file_columns,
                 "model_id": id,
+                "design_version_id": versions[id],
                 "path": f"scale/{id}",
                 "sha256": f"{id:064x}",
             }

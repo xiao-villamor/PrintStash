@@ -45,8 +45,11 @@ and contribute their embedded G-code labels and project metadata.
 ## Mapping behavior
 
 - A single-object export with one exact, live, editable source filename attaches
-  to that existing Model. The Revision defaults to `needs_test` and is not made
-  recommended automatically.
+  to that existing Model, in the [Design Version](design-versions.md) that holds
+  the source file. The active version does not change. The Revision defaults to
+  `needs_test` and is not made recommended automatically.
+- When two Design Versions of the Model hold a source file with that name, the
+  export returns `orca_source_version_ambiguous` and nothing is created.
 - A filename present on more than one editable Model returns
   `orca_source_ambiguous`. A named source that does not exist returns
   `orca_source_not_found`. Neither case creates a Model, Revision, or staged job.

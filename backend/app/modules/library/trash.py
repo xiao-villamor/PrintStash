@@ -75,6 +75,7 @@ from app.db.transactions import begin_write
 from app.modules.analytics.outbox import invalidate_costs
 from app.modules.library import (
     collection_covers,
+    design_purge,
     part_options,
     source_tombstones,
 )
@@ -812,7 +813,7 @@ def restore_resource(session: Session, resource, *, commit: bool = True) -> None
     elif isinstance(resource, File):
         if resource.file_type == FileType.GCODE:
             resource.is_recommended = not revision_choices.has_recommendation(
-                session, resource.model_id
+                session, resource
             )
         source_tombstones.clear_file_tombstone(session, resource)
     _stage_restore(session, resource)
@@ -1472,6 +1473,7 @@ def hard_delete_model(
     # ModelTagLink rows. Doing both makes the ORM's cascade try to delete rows
     # this manual DELETE already removed -> StaleDataError on commit (purging any
     # *tagged* model, including the expired-trash cron, would 500).
+    design_purge.purge_history(session, model)
     session.delete(model)
     content_changed(session, "model", [model.id])
 

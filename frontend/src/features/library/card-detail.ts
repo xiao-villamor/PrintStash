@@ -1,9 +1,12 @@
+import { versionFiles } from "@/features/library/version-files";
 import type { ModelBoundingBoxRead, ModelRead } from "@/types";
 import { formatNumber } from "@/lib/format";
 import { normalizeRecommendedGcodeFiles } from "@/components/model-detail/presentation";
 
+/** The active Design Version's Revisions: what a card prints by default. */
 export function cardRevisions(model: ModelRead | undefined) {
-  return normalizeRecommendedGcodeFiles(model?.files ?? [])
+  const files = model ? versionFiles(model.files, model.active_design_version_id) : [];
+  return normalizeRecommendedGcodeFiles(files)
     .filter((file) => file.file_type === "gcode")
     .sort((a, b) => b.version - a.version);
 }

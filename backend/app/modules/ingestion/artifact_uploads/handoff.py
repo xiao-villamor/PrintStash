@@ -9,34 +9,44 @@ mirrors its terminal result onto the upload session.
 from __future__ import annotations
 
 import json
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
 from sqlmodel import Session, select
 
+from app.core.errors import ErrorKind, OperationError
 from app.core.metrics import record_artifact_upload_event
 from app.core.time import utcnow
 from app.db.models import (
     SUFFIX_TO_FILE_TYPE,
     ArtifactUploadSession,
     ArtifactUploadState,
+    CollectionRole,
+    File,
     FileRevisionStatus,
     FileType,
     JobKind,
     JobState,
     Model,
     StagingLease,
+    User,
 )
 from app.db.scopes import live
 from app.db.session import SessionFactory, get_session_factory
+from app.db.stored_ids import stored_id
+from app.modules.identity import rbac
 from app.modules.ingestion import staging_leases
 from app.modules.ingestion.commit_outcome import settle_if_committed
+from app.modules.ingestion.design_version_intake import add_design_version_to_model
 from app.modules.ingestion.ingestion import (
     StagedArtifact,
     add_gcode_revision_to_model,
     ingest_staged_file,
 )
 from app.modules.ingestion.moved_bytes import restore_moved_bytes
+from app.modules.library import design_versions
+from app.modules.storage.storage_backend.contracts import StagedRemoteObject
 from app.modules.work.contracts import JobContext, JobOutcome
 from app.modules.work.jobs import TERMINAL_STATES, status_of
 from app.modules.work.jobs import jobs as registry
@@ -57,6 +67,74 @@ def _staged_path(session: Session, job_id: str) -> Path | None:
     return Path(lease.path) if lease is not None else None
 
 
+def _authorized_model(
+    session: Session, target_id: str | None, owner_user_id: int | None
+) -> Model:
+    """The target Model, checked against the uploader's access at apply time."""
+    model = session.exec(
+        select(Model).where(Model.id == int(target_id or ""), live(Model))
+    ).first()
+    if model is None:
+        raise OperationError("model_not_found", kind=ErrorKind.NOT_FOUND)
+    owner = session.get(User, owner_user_id) if owner_user_id is not None else None
+    if owner is None:
+        raise OperationError("forbidden", kind=ErrorKind.FORBIDDEN)
+    rbac.require_model_collection_role(
+        session, owner, model.collection_id, CollectionRole.EDIT
+    )
+    return model
+
+
+@dataclass(frozen=True)
+class _ModelUpload:
+    purpose: str
+    filename: str
+    request_json: str
+    owner_user_id: int
+    job_id: str
+
+
+def _attach_to_model(
+    session: Session,
+    model: Model,
+    upload: _ModelUpload,
+    staged_path: Path,
+    staged_origin: StagedRemoteObject | None,
+) -> File:
+    """Record a Revision or a new Design Version from the verified bytes."""
+    options = json.loads(upload.request_json)
+    if upload.purpose == "revision":
+        return add_gcode_revision_to_model(
+            session=session,
+            model=model,
+            staged_path=staged_path,
+            staged_origin=staged_origin,
+            original_filename=upload.filename,
+            revision_label=options.get("revision_label"),
+            revision_status=FileRevisionStatus(
+                options.get("revision_status") or FileRevisionStatus.NEEDS_TEST
+            ),
+            revision_notes=options.get("revision_notes"),
+            is_recommended=bool(options.get("is_recommended", False)),
+            design=design_versions.revision_target(
+                session, stored_id(model), options.get("design_version_id")
+            ),
+            ingestion_key=upload.job_id,
+        )
+    return add_design_version_to_model(
+        session=session,
+        model=model,
+        staged_path=staged_path,
+        staged_origin=staged_origin,
+        original_filename=upload.filename,
+        parent_ids=tuple(options.get("parent_version_ids") or ()),
+        label=options.get("version_label"),
+        notes=options.get("version_notes"),
+        created_by=upload.owner_user_id,
+        ingestion_key=upload.job_id,
+    )
+
+
 def run_verified_upload_ingestion(
     *,
     upload_id: str,
@@ -69,7 +147,8 @@ def run_verified_upload_ingestion(
         upload = session.get(ArtifactUploadSession, upload_id)
         if upload is None or upload.state != ArtifactUploadState.INGESTING:
             return
-        options = json.loads(upload.request_json)
+        request_json = upload.request_json
+        options = json.loads(request_json)
         purpose = upload.purpose
         filename = upload.filename
         owner_user_id = upload.owner_user_id
@@ -96,34 +175,32 @@ def run_verified_upload_ingestion(
         pass
     elif staged_path is None or not staged_path.exists():
         job_context.finish(JobOutcome.FAILED, error="staging_expired", retryable=False)
-    elif purpose == "revision":
-        job_context.update(label="Attaching revision")
+    elif purpose in {"revision", "design_version"}:
+        job_context.update(
+            label="Attaching revision"
+            if purpose == "revision"
+            else "Publishing design version"
+        )
         try:
             with session_factory.scoped_session() as session:
-                model = session.exec(
-                    select(Model).where(Model.id == int(target_id or ""), live(Model))
-                ).first()
-                if model is None:
-                    raise ValueError("model_not_found")
-                file_row = add_gcode_revision_to_model(
-                    session=session,
-                    model=model,
-                    staged_path=staged_path,
-                    staged_origin=staged_origin,
-                    original_filename=filename,
-                    revision_label=options.get("revision_label"),
-                    revision_status=FileRevisionStatus(
-                        options.get("revision_status") or FileRevisionStatus.NEEDS_TEST
+                model = _authorized_model(session, target_id, owner_user_id)
+                file_row = _attach_to_model(
+                    session,
+                    model,
+                    _ModelUpload(
+                        purpose, filename, request_json, owner_user_id, job_id
                     ),
-                    revision_notes=options.get("revision_notes"),
-                    is_recommended=bool(options.get("is_recommended", False)),
-                    ingestion_key=job_id,
+                    staged_path,
+                    staged_origin,
                 )
                 job_context.finish(
                     JobOutcome.COMPLETED,
                     model_id=model.id,
                     file_id=file_row.id,
+                    design_version_id=file_row.design_version_id,
                 )
+        except OperationError as exc:
+            job_context.finish(JobOutcome.FAILED, error=exc.code, retryable=False)
         except Exception:
             job_context.finish(
                 JobOutcome.FAILED,

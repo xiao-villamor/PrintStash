@@ -286,9 +286,7 @@ export function FilesTab({
                           )}
                         </p>
                         <p className="text-xs text-muted-foreground">
-                          {f.file_type.toUpperCase()} ·{" "}
-                          {uiText("v{value1}", { value1: String(f.version) })} ·{" "}
-                          {formatBytes(f.size_bytes)} ·{" "}
+                          {f.file_type.toUpperCase()} · {formatBytes(f.size_bytes)} ·{" "}
                           {new Date(f.uploaded_at).toLocaleDateString(locale)}
                         </p>
                       </div>

@@ -58,7 +58,7 @@ function renderShell(options: RenderAppOptions = {}) {
     </AppShell>,
     {
       routes: {
-        "GET /api/v1/inbox": json([]),
+        "GET /api/v1/inbox/count": json(0),
         "GET /api/v1/printers": json([]),
         "GET /api/v1/models/stats": json({ model_count: 0, file_count: 0, total_size_bytes: 0 }),
         ...routes,
@@ -187,7 +187,7 @@ describe("AppShell", () => {
       </StrictMode>,
       {
         routes: {
-          "GET /api/v1/inbox": json([]),
+          "GET /api/v1/inbox/count": json(0),
           "GET /api/v1/models/stats": json({ model_count: 0, file_count: 0, total_size_bytes: 0 }),
         },
       },

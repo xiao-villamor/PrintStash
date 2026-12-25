@@ -48,7 +48,8 @@ function copyReached(text: string): Promise<boolean> {
 type ShareDialogProps = {
   modelId: number;
   modelName?: string;
-  files: FileRead[];
+  files: readonly FileRead[];
+  designVersion?: { id: number; name: string };
   open: boolean;
   onClose: () => void;
 };
@@ -68,6 +69,7 @@ function ShareForm({
   modelId,
   modelName,
   files,
+  designVersion,
   open,
   onClose,
   session,
@@ -110,6 +112,7 @@ function ShareForm({
         expires_in_days: expiresInDays,
         allow_download: allowDownload,
         revision_file_ids: revisionScope === "selected" ? selectedRevisionIds : null,
+        design_version_id: designVersion?.id,
       });
       if (!current()) return;
       const full = shareUrl(created.url);
@@ -166,6 +169,14 @@ function ShareForm({
           <div className="mb-5 grid grid-cols-[1fr_2fr] gap-4 bg-plate p-4 text-field">
             <span className="text-muted-foreground">{uiText("Model")}</span>
             <span className="break-words">{modelName}</span>
+            {designVersion && (
+              <>
+                <span className="text-muted-foreground">
+                  {uiText("designVersions.designVersion")}
+                </span>
+                <span className="break-words">{designVersion.name}</span>
+              </>
+            )}
           </div>
         )}
         <p className="mb-4 text-field text-muted-foreground">

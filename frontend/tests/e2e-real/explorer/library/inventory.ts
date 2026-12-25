@@ -20,6 +20,7 @@ const BUCKET = left("only an installation with S3 storage asks for it");
 const SIMILAR = left("the observer does not hold which Models are similar yet");
 const PROVENANCE = left("only a Model that was imported from a site has one");
 const UNUSED: Entry = { unused: "no screen calls it" };
+const SINGLE_VERSION = left("the explorer keeps each Model at one Design Version");
 
 /**
  * Every function of `src/lib/api` that sends a change of the Library, by its module.
@@ -41,6 +42,12 @@ export const WRITES = {
   auth: { grantUserCollections: by("grant") },
   captions: {
     patchCaption: left("the harness has no model that writes captions"),
+  },
+  "design-versions": {
+    activateDesignVersion: SINGLE_VERSION,
+    updateDesignVersion: SINGLE_VERSION,
+    removeDesignVersion: SINGLE_VERSION,
+    preflightDesignVersion: { asks: "it checks a new version before its upload is sent" },
   },
   documents: {
     createDocument: by("write-document"),

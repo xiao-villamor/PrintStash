@@ -106,6 +106,7 @@ export interface FileRead {
     | "dxf"
     | "resin";
   version: number;
+  design_version_id: number;
   gcode_revision_number?: number | null;
   size_bytes: number;
   sha256: string;
@@ -121,6 +122,56 @@ export interface FileRead {
   viewer_mesh_url?: string;
   tags: string[];
 }
+
+/** How a Design Version came to exist: recorded on upload or reconstructed by the upgrade. */
+export type DesignVersionOrigin = "created" | "migrated";
+
+export interface DesignVersionParentRead {
+  id: number;
+  number: number;
+}
+
+export interface DesignVersionRead {
+  id: number;
+  model_id: number;
+  number: number;
+  label: string | null;
+  notes: string | null;
+  origin: DesignVersionOrigin;
+  created_at: string;
+  created_by: number | null;
+  created_by_name: string | null;
+  archived_at: string | null;
+  is_active: boolean;
+  parents: DesignVersionParentRead[];
+  file_count: number;
+  gcode_count: number;
+  primary_file_id: number | null;
+  recommended_file_id: number | null;
+  prints: { completed: number; failed: number; last_printed_at: string | null };
+  estimated_filament_g: number | null;
+  estimated_time_s: number | null;
+  dimensions: { x_mm: number; y_mm: number; z_mm: number } | null;
+}
+
+export interface DesignVersionPage {
+  model_id: number;
+  active_design_version_id: number | null;
+  total: number;
+  items: DesignVersionRead[];
+  next_before: number | null;
+}
+
+export interface DesignVersionUpdate {
+  label?: string | null;
+  notes?: string | null;
+  archived?: boolean;
+}
+
+export type DesignVersionPreflightRead =
+  | { status: "available" }
+  | { status: "duplicate"; design_version_id: number; design_version_number: number }
+  | { status: "conflict"; model_id: number | null; model_name: string | null };
 
 export interface TrashedSourceFileRead {
   id: number;
@@ -172,6 +223,8 @@ export interface ModelRead {
   starred: boolean;
   /** Opaque; equal to a later `subscribed` acknowledgement's `revision` when no derivative changed. */
   derivatives_revision: string;
+  active_design_version_id: number | null;
+  design_version_count: number;
 }
 
 export interface ModelPrinterFileRead {
@@ -1015,6 +1068,7 @@ export interface ShareLinkRead {
   revoked_at?: string | null;
   allow_download: boolean;
   revision_file_ids?: number[] | null;
+  design_version_id?: number | null;
   access_count: number;
   created_at: string;
   is_active: boolean;
@@ -1029,6 +1083,7 @@ export interface ShareLinkCreate {
   expires_in_days: number;
   allow_download: boolean;
   revision_file_ids?: number[] | null;
+  design_version_id?: number;
 }
 
 export interface ListModelsParams {

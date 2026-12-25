@@ -116,6 +116,8 @@ class Cards:
     ordered: Select
     """``matching``, joined to whatever ``value`` reads."""
     value: ColumnElement
+    named: bool
+    """A filter lists the matching ids. Grouping would read every card instead."""
 
 
 @dataclass(frozen=True)
@@ -127,8 +129,6 @@ class BrowseEntries:
     """Reaches every folder but the Trash, which ``matching`` leaves unchecked."""
     narrowed: bool
     """Holds less than every live card, or than every one directly in a folder."""
-    named: bool
-    """A filter lists the matching ids. Grouping would read every card instead."""
 
     def total(self, session: Session) -> int:
         counts = [self._count(cards) for cards in self.cards]
@@ -140,7 +140,7 @@ class BrowseEntries:
     def _count(self, cards: Cards):
         """Count per folder, so a folder is checked once and not once per card."""
         folder = col(cards.entity.collection_id)
-        if self.named:
+        if cards.named:
             reached = cards.matching.where(self._in_reach(folder))
             return (
                 select(func.count())

@@ -81,15 +81,34 @@ Metadata and thumbnails are Derivatives produced by Jobs after the commit;
 their failure never invalidates an otherwise complete Artifact. Ingest Jobs and
 revision attachment call this service; nothing else re-implements it.
 
+**Design Version**:
+One immutable state of a Model's design: its geometry Artifacts, with the
+Revisions sliced from them and their print history. Versions form an
+append-only graph inside one Model. Each records its parent versions (none for
+the first, several for a merge), a number that only grows, an optional label
+and notes, its author and when it was added. Only the label, notes and
+archived state change after creation. A Model always has one **active**
+version, which cards, quick print, print options and new share links use. The
+**latest** version and the version a user has **selected** are independent of
+it: adding a version or printing one never activates it; only an explicit
+activation does. The first version is active when the Model is created. Each
+source geometry SHA-256 belongs to exactly one version of one Model, and the
+Model's creation hash is a source of its first version.
+_Avoid_: File.version (the Artifact counter), Project Version (a slicer
+project save, which never creates a Design Version), variant, iteration
+
 **Revision**:
 A G-code Artifact with test-outcome bookkeeping (label, status, notes,
-recommended marker). Revision numbers are derived from version order, never
-stored. A Model with at least one live G-code revision has exactly one
-recommended revision; a Model with no live G-code — none uploaded, or every
-revision deleted — has none, and the recommended marker is null. The first
-upload claims the marker (enforced in artifact persistence), marking another
-clears it from the rest, and deleting the recommended revision promotes the
-newest surviving revision (or leaves none when it was the last).
+recommended marker), belonging to one Design Version. Revision numbers are
+derived from version order within that Design Version, never stored. A Design
+Version with at least one live G-code revision has exactly one recommended
+revision; one with no live G-code — none uploaded, or every revision deleted —
+has none. The first upload claims the marker (enforced in artifact
+persistence), marking another clears it from the rest of that Design Version
+only, clearing it without marking another is refused, and deleting the
+recommended revision promotes the newest surviving revision of the same
+Design Version (or leaves none when it was the last). Nothing ever falls back
+to another Design Version's G-code.
 
 **Model views**:
 The read-model module (`modules/library/model_views`) — single owner of every

@@ -26,6 +26,7 @@ from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
 
 import pytest
+from sqlalchemy import event
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, select
 
@@ -36,7 +37,10 @@ from app.db.models import Job, JobKind, JobState, StagingLease, User, WorkPriori
 from app.modules.ingestion.staging_leases import create_job_lease
 from app.modules.work.contracts import JobOutcome
 from app.modules.work.jobs import ActiveJobExists, JobStore
+from app.modules.work.staging_views import attach_summaries
+from tests._statements import StatementLog
 from tests.factories import build_user
+from tests.fakes.sqlite_work import sqlite_work
 
 
 @pytest.fixture
@@ -721,6 +725,99 @@ class TestListForUser:
             listed = store.list_for_user(owner.id, terminal_limit=2)  # type: ignore[arg-type]
 
         assert summarized == [{job.job_id for job in listed}]
+
+    def test_system_history_does_not_scale_with_old_jobs(
+        self, store: JobStore, owner: User, db_session: Session, make_job
+    ) -> None:
+        assert owner.id is not None
+        user_id = owner.id
+        now = utcnow()
+        recent = [
+            make_job(state=JobState.COMPLETED, updated_at=now - timedelta(seconds=i)).id
+            for i in range(20)
+        ]
+
+        def list_after_adding(count: int) -> int:
+            for index in range(count):
+                make_job(
+                    state=JobState.COMPLETED,
+                    updated_at=now - timedelta(days=1, seconds=index),
+                )
+            with sqlite_work(db_session) as work:
+                listed = store.list_for_user(
+                    user_id, is_superuser=True, include_system=True
+                )
+            assert [job.job_id for job in listed] == recent
+            return work.instructions
+
+        small = list_after_adding(30)
+        large = list_after_adding(270)
+
+        assert large <= small + 500
+
+    def test_staging_selection_stops_at_the_active_page_boundary(
+        self, store: JobStore, owner: User, db_session: Session, make_job, tmp_path
+    ) -> None:
+        tied = utcnow()
+        ids = [
+            make_job(owner=owner, id=f"active-{index:04}", updated_at=tied).id
+            for index in range(1001)
+        ]
+        terminal = make_job(owner=owner, state=JobState.COMPLETED, updated_at=tied)
+        tracked = make_job(owner=owner, state=JobState.FAILED, updated_at=tied)
+        _lease(db_session, _row(db_session, ids[0]), tmp_path)
+        _lease(db_session, _row(db_session, ids[1]), tmp_path)
+        _lease(db_session, tracked, tmp_path)
+        assert owner.id is not None
+        user_id = owner.id
+        tracked_ids = (terminal.id, tracked.id)
+        expected = sorted([*ids[1:], *tracked_ids], reverse=True)
+        loaded: list[str] = []
+
+        def record_lease(lease, context) -> None:
+            loaded.append(lease.job_id)
+
+        event.listen(StagingLease, "load", record_lease)
+        try:
+            with StatementLog().recording() as sql:
+                listed = store.list_for_user(
+                    user_id, terminal_limit=1, tracked_job_ids=tracked_ids
+                )
+        finally:
+            event.remove(StagingLease, "load", record_lease)
+
+        assert [job.job_id for job in listed] == expected
+        assert set(loaded) == {ids[1], tracked.id}
+        assert sql.max_bound_parameters <= 999
+
+    def test_staging_rechecks_scope_before_loading_leases(
+        self,
+        store: JobStore,
+        owner: User,
+        other_owner: User,
+        db_session: Session,
+        make_job,
+        tmp_path,
+    ) -> None:
+        kind = JobKind.INGESTION_UPLOAD
+        moved = make_job(owner=owner, kind=kind)
+        reclassified = make_job(owner=owner, kind=kind)
+        _lease(db_session, moved, tmp_path)
+        _lease(db_session, reclassified, tmp_path)
+        assert owner.id is not None
+
+        def change_scope(session, statuses, selected) -> None:
+            session.get(Job, moved.id).owner_user_id = other_owner.id
+            session.get(Job, reclassified.id).kind = JobKind.SOURCES_SCAN
+            session.flush()
+            attach_summaries(session, statuses, selected)
+
+        with patch(
+            "app.modules.work.staging_views.attach_summaries", side_effect=change_scope
+        ):
+            listed = store.list_for_user(owner.id, kinds=[kind])
+
+        assert [job.staging for job in listed] == [None, None]
 
     def test_an_interrupted_job_is_listed_as_active(
         self, store: JobStore, owner: User, make_job

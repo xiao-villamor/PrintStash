@@ -9,6 +9,7 @@ from itertools import batched
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from sqlalchemy import or_
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import class_mapper, lazyload
 from sqlmodel import Session, col, select
@@ -43,7 +44,7 @@ from app.db.models import (
     VaultAuditRunState,
     VaultAuditSeverity,
 )
-from app.db.scopes import live
+from app.db.scopes import live, trashed
 from app.db.session import get_session_factory
 from app.db.stored_ids import stored_id
 from app.db.transactions import begin_write, rollback_on_failure
@@ -362,11 +363,48 @@ def _hash_blob(
     return digest.hexdigest()
 
 
+def _live_primary_blobs(session: Session, blobs: list[OwnedBlob]) -> list[OwnedBlob]:
+    file_ids = [blob.resource_id for blob in blobs if blob.resource_type == "file"]
+    document_ids = [
+        blob.resource_id for blob in blobs if blob.resource_type == "document"
+    ]
+    excluded_files = set()
+    excluded_documents = set()
+    if file_ids:
+        excluded_files = set(
+            session.exec(
+                select(col(File.id))
+                .outerjoin(Model, col(File.model_id) == col(Model.id))
+                .where(
+                    col(File.id).between(min(file_ids), max(file_ids)),
+                    or_(trashed(File), trashed(Model)),
+                )
+            )
+        )
+    if document_ids:
+        excluded_documents = set(
+            session.exec(
+                select(col(Document.id)).where(
+                    col(Document.id).between(min(document_ids), max(document_ids)),
+                    trashed(Document),
+                )
+            )
+        )
+    return [
+        blob
+        for blob in blobs
+        if not (blob.resource_type == "file" and blob.resource_id in excluded_files)
+        and not (
+            blob.resource_type == "document" and blob.resource_id in excluded_documents
+        )
+    ]
+
+
 def _check_primary(
     session: Session, run: VaultAuditRun, blobs: list[OwnedBlob]
 ) -> bool:
     backend = get_backend()
-    blobs = [blob for blob in blobs if _blob_is_live(session, blob)]
+    blobs = _live_primary_blobs(session, blobs)
     total = max(len(blobs), 1)
     for index, blob in enumerate(blobs):
         if _cancelled(session, run):
@@ -533,28 +571,24 @@ def _check_database(session: Session, run: VaultAuditRun) -> None:
                 details={"model_id": model.id},
             )
             continue
-        gcode = [item for item in files if item.file_type == FileType.GCODE]
-        recommended = [item for item in gcode if item.is_recommended]
-        if gcode and not recommended:
+        gcode_by_version: dict[int, list[File]] = {}
+        for item in files:
+            if item.file_type == FileType.GCODE:
+                gcode_by_version.setdefault(item.design_version_id, []).append(item)
+        for version_id, gcode in sorted(gcode_by_version.items()):
+            recommended = [item for item in gcode if item.is_recommended]
+            if len(recommended) == 1:
+                continue
             _add(
                 session,
                 run,
-                code="recommended_revision_missing",
+                code="recommended_revision_missing"
+                if not recommended
+                else "recommended_revision_duplicate",
                 severity=VaultAuditSeverity.WARNING,
                 resource_type="model",
                 identifier=model.name,
-                details={"model_id": model.id},
-                repair_action="restore_recommended_revision",
-            )
-        elif len(recommended) > 1:
-            _add(
-                session,
-                run,
-                code="recommended_revision_duplicate",
-                severity=VaultAuditSeverity.WARNING,
-                resource_type="model",
-                identifier=model.name,
-                details={"model_id": model.id},
+                details={"model_id": model.id, "design_version_id": version_id},
                 repair_action="restore_recommended_revision",
             )
         for item in files:

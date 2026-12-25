@@ -38,7 +38,7 @@ from app.modules.ingestion.library_transfer.manifest import (
     PortableModel,
 )
 from app.modules.ingestion.library_transfer.provenance_contexts import ArtifactContext
-from app.modules.library import provenance, taxonomy
+from app.modules.library import design_versions, provenance, taxonomy
 from app.modules.storage.storage_deletion import PreparedOwnedDeletion
 
 type Progress = Callable[[int, int, int, int, str | None], None]
@@ -87,6 +87,17 @@ def import_models(
             )
         assert model.id is not None
         source_models[model_data.source_id] = model
+        imported_versions: dict[int, int] = {}
+        if model_data.design_versions is not None:
+            imported_versions = design_versions.import_history(
+                session,
+                model,
+                model_data.design_versions,
+                active_source_id=model_data.active_design_version_source_id,
+                created_by=user.id,
+            )
+            session.commit()
+            session.refresh(model)
         _add_model_tags(session, model, model_data)
         session.commit()
         for artifact_data in sorted(model_data.artifacts, key=lambda row: row.version):
@@ -109,7 +120,17 @@ def import_models(
                 skipped_files += 1
             else:
                 file_row, conflicts = _create_artifact(
-                    session, archive, model, artifact_data, contexts, staging_dir
+                    session,
+                    archive,
+                    model,
+                    artifact_data,
+                    contexts,
+                    staging_dir,
+                    design=design_versions.ExistingDesign(
+                        imported_versions[artifact_data.design_version_source_id]
+                    )
+                    if artifact_data.design_version_source_id is not None
+                    else design_versions.SourceDesign(model.hash),
                 )
                 created_files += 1
                 if progress is not None:
@@ -156,6 +177,8 @@ def _create_model(session: Session, model_data: PortableModel, user: User) -> Mo
         created_by=user.id,
     )
     session.add(model)
+    session.flush()
+    design_versions.record_model_source(session, model)
     session.commit()
     session.refresh(model)
     return model
@@ -222,6 +245,8 @@ def _create_artifact(
     artifact_data: PortableArtifact,
     contexts: list[ArtifactContext],
     staging_dir: Path,
+    *,
+    design: design_versions.ExistingDesign | design_versions.SourceDesign,
 ) -> tuple[File, int]:
     """Extract one Artifact and store it through the shared ingestion path.
 
@@ -246,6 +271,7 @@ def _create_artifact(
             original_filename=artifact_data.original_filename,
             file_type=artifact_data.file_type,
             blob_hash=artifact_data.sha256,
+            design=design,
             meta=artifact_data.metadata,
             revision=ingestion.Revision(
                 label=artifact_data.revision_label,

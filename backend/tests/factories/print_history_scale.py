@@ -13,10 +13,19 @@ import hashlib
 from collections.abc import Sequence
 from datetime import datetime, timedelta
 
-from sqlalchemy import func, insert
-from sqlmodel import Session, select
+from sqlalchemy import func, insert, update
+from sqlmodel import Session, col, select
 
-from app.db.models import File, FileType, PrintJob, PrintJobState
+from app.core.time import utcnow
+from app.db.models import (
+    DesignVersion,
+    DesignVersionOrigin,
+    File,
+    FileType,
+    Model,
+    PrintJob,
+    PrintJobState,
+)
 
 _BATCH = 1000
 
@@ -26,6 +35,49 @@ def _columns(row: File | PrintJob) -> dict:
         column.name: getattr(row, column.name)
         for column in row.__table__.columns  # type: ignore[attr-defined]
     }
+
+
+def _active_versions(session: Session, model_ids: Sequence[int]) -> dict[int, int]:
+    """Each Model's active Design Version, creating v1 in bulk where absent."""
+    active = dict(
+        session.exec(
+            select(Model.id, Model.active_design_version_id).where(
+                col(Model.id).in_(model_ids)
+            )
+        ).all()
+    )
+    missing = [model_id for model_id in model_ids if active.get(model_id) is None]
+    for start in range(0, len(missing), _BATCH):
+        chunk = missing[start : start + _BATCH]
+        session.execute(
+            insert(DesignVersion.__table__),  # type: ignore[arg-type]
+            [
+                {
+                    "model_id": model_id,
+                    "number": 1,
+                    "origin": DesignVersionOrigin.CREATED.value,
+                    "created_at": utcnow(),
+                }
+                for model_id in chunk
+            ],
+        )
+        for model_id, version_id in session.exec(
+            select(DesignVersion.model_id, DesignVersion.id).where(
+                col(DesignVersion.model_id).in_(chunk)
+            )
+        ).all():
+            active[model_id] = version_id
+        session.execute(
+            update(Model)  # pyright: ignore[reportCallIssue]
+            .where(col(Model.id).in_(chunk))
+            .values(
+                active_design_version_id=select(DesignVersion.id)
+                .where(DesignVersion.model_id == Model.id)
+                .scalar_subquery(),
+                next_design_version_number=2,
+            )
+        )
+    return {model_id: int(version_id) for model_id, version_id in active.items()}
 
 
 def build_print_history_at_scale(
@@ -44,10 +96,12 @@ def build_print_history_at_scale(
     """
     if not model_ids or not printer_ids or prints < 1:
         raise ValueError("print_history_scale_shape_invalid")
+    versions = _active_versions(session, model_ids)
     first_file = (session.exec(select(func.max(File.id))).one() or 0) + 1
     file_template = _columns(
         File(
             model_id=0,
+            design_version_id=0,
             path="",
             original_filename="",
             file_type=FileType.GCODE,
@@ -65,6 +119,7 @@ def build_print_history_at_scale(
             | {
                 "id": file_id,
                 "model_id": model_id,
+                "design_version_id": versions[model_id],
                 "version": 1,
                 "path": f"scale/{model_id}/v1/plate.gcode",
                 "original_filename": "plate.gcode",

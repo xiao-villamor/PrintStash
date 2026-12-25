@@ -51,6 +51,7 @@ from app.modules.identity import rbac
 from app.modules.ingestion.library_transfer import saved_views
 from app.modules.ingestion.library_transfer.manifest import FORMAT, LEGACY_FORMAT
 from app.modules.ingestion.library_transfer.provenance_contexts import ProvenArtifact
+from app.modules.library import design_versions
 
 
 @dataclass(frozen=True)
@@ -88,6 +89,7 @@ class _ModelRelations:
     collection_tags: dict[int, list[str]]
     file_tags: dict[int, list[str]]
     starred: set[int]
+    histories: dict[int, list[design_versions.PortableVersion]] | None
 
 
 @dataclass(frozen=True)
@@ -178,6 +180,11 @@ def build_manifest(
         collection_tags=collection_tags,
         file_tags=file_tags,
         starred=starred,
+        histories=(
+            design_versions.portable_histories(session, visible_ids)
+            if version != 1
+            else None
+        ),
     )
     file_entries: list[tuple[File, str]] = []
     portable_models: list[dict[str, object]] = []
@@ -349,6 +356,11 @@ def _portable_artifacts(
                 relations.metadata.get(artifact.id),
                 relations.file_tags.get(artifact.id, []),
             )
+            | (
+                {"design_version_source_id": artifact.design_version_id}
+                if relations.histories is not None
+                else {}
+            )
         )
     return artifacts, entries
 
@@ -368,6 +380,14 @@ def _portable_model(
         "tags": relations.tags.get(model.id or 0, []),
         "starred": model.id in relations.starred,
         "artifacts": artifacts,
+        **(
+            {
+                "design_versions": relations.histories.get(stored_id(model), []),
+                "active_design_version_source_id": model.active_design_version_id,
+            }
+            if relations.histories is not None
+            else {}
+        ),
         "part_groups": relations.part_groups.get(model.id, []),
     }
 

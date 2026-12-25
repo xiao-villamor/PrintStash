@@ -261,8 +261,10 @@ def create(session: Session, user: User, payload: BuildCreate) -> MultipartBuild
         recommended = (
             session.exec(
                 select(File)
+                .join(Model, col(Model.id) == File.model_id)
                 .where(
                     File.model_id == selected_id,
+                    File.design_version_id == Model.active_design_version_id,
                     File.file_type == FileType.GCODE,
                     File.is_recommended,
                     live(File),

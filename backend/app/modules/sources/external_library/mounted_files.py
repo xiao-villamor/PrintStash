@@ -19,6 +19,7 @@ from app.db.models import (
 from app.modules.ingestion.ingestion import (
     ArtifactCommand,
     ExternalIndexed,
+    SourceDesign,
     persist_artifact,
 )
 from app.modules.storage.hashing import sha256_file
@@ -75,6 +76,7 @@ def index_mounted_file(
             original_filename=source_path.name,
             file_type=SUFFIX_TO_FILE_TYPE[source_path.suffix.lower()],
             blob_hash=digest,
+            design=SourceDesign(digest),
             destination=ExternalIndexed(
                 entry.path,
                 library_id,

@@ -5,11 +5,13 @@ from __future__ import annotations
 import json
 from collections import defaultdict
 
+from sqlalchemy import func
 from sqlmodel import Session, col, select
 
 from app.core.errors import ErrorKind, OperationError
 from app.db.models import (
     CollectionRole,
+    DesignVersion,
     ExternalLibrary,
     File,
     FileType,
@@ -42,7 +44,7 @@ from app.schemas.provenance import (
     ProvenanceSourceRead,
 )
 
-from .access import _effective_model_role
+from .access import effective_model_role
 from .extensions import similarity_summaries
 from .previews import summaries as preview_summaries
 from .projections import _file_reads_with_revisions, collection_name_for, thumb_url
@@ -164,7 +166,7 @@ def detail(session: Session, model_id: int, user: User) -> ModelRead | None:
     m = session.get(Model, model_id)
     if m is None or m.deleted_at is not None:
         return None
-    role = _effective_model_role(session, user, m)
+    role = effective_model_role(session, user, m)
     if not rbac.role_allows(role, CollectionRole.VIEW):
         return None
 
@@ -221,6 +223,12 @@ def detail(session: Session, model_id: int, user: User) -> ModelRead | None:
         created_at=m.created_at,
         updated_at=m.updated_at,
         files=_file_reads_with_revisions(session, files_with_meta, model_id),
+        active_design_version_id=m.active_design_version_id,
+        design_version_count=session.exec(
+            select(func.count())
+            .select_from(DesignVersion)
+            .where(DesignVersion.model_id == model_id)
+        ).one(),
         trashed_source_files=[
             TrashedSourceFileRead(id=file.id, original_filename=file.original_filename)
             for file in trashed_sources

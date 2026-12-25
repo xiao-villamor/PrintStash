@@ -359,3 +359,136 @@ class TestPortableManifest:
                     }
                 ],
             )
+
+
+class TestPortableDesignHistory:
+    MODEL = {"source_id": 1, "name": "Bracket", "hash": "e" * 64}
+    ARTIFACT = {
+        "entry": "files/part.stl",
+        "original_filename": "part.stl",
+        "file_type": FileType.STL,
+        "version": 1,
+        "size_bytes": 1,
+        "sha256": "a" * 64,
+    }
+    HISTORY = [{"source_id": 10, "number": 1}]
+
+    def test_preserves_archive_order(self) -> None:
+        history = [
+            {"source_id": 20, "number": 7, "parent_source_ids": [30, 10]},
+            {"source_id": 30, "number": 1},
+            {"source_id": 10, "number": 3, "parent_source_ids": [30]},
+        ]
+
+        model = PortableModel.model_validate(
+            self.MODEL
+            | {
+                "design_versions": history,
+                "active_design_version_source_id": 10,
+                "artifacts": [self.ARTIFACT | {"design_version_source_id": 20}],
+            }
+        )
+
+        assert model.model_dump(exclude_unset=True)["design_versions"] == history
+
+    @pytest.mark.parametrize(
+        "history", [None, [], HISTORY], ids=["legacy", "empty", "single"]
+    )
+    def test_accepts_minimal_history(self, history: list[dict] | None) -> None:
+        model = PortableModel.model_validate(self.MODEL | {"design_versions": history})
+
+        assert model.model_dump(exclude_unset=True)["design_versions"] == history
+
+    @pytest.mark.parametrize(
+        ("history", "message"),
+        [
+            pytest.param(
+                [
+                    {"source_id": 1, "number": 1, "parent_source_ids": [2]},
+                    {"source_id": 2, "number": 2},
+                ],
+                "design version parents must be earlier versions",
+                id="later-parent",
+            ),
+            pytest.param(
+                [{"source_id": 1, "number": 1, "parent_source_ids": [1]}],
+                "design version parents must be earlier versions",
+                id="self-parent",
+            ),
+            pytest.param(
+                [{"source_id": 1, "number": 1, "parent_source_ids": [2, 2]}],
+                "design version parents must be unique",
+                id="duplicate-parent-before-missing-parent",
+            ),
+            pytest.param(
+                [
+                    {"source_id": 1, "number": 3},
+                    {"source_id": 2, "number": 1},
+                    {"source_id": 3, "number": 3, "parent_source_ids": [9]},
+                ],
+                "design versions must be unique",
+                id="duplicate-number-before-missing-parent",
+            ),
+            pytest.param(
+                [
+                    {"source_id": 1, "number": 1},
+                    {"source_id": 2, "number": 2},
+                    {"source_id": 1, "number": 3},
+                ],
+                "design versions must be unique",
+                id="nonadjacent-duplicate-id",
+            ),
+            pytest.param(
+                [
+                    {"source_id": 1, "number": 2},
+                    {"source_id": 1, "number": 1, "source_hashes": ["bad"]},
+                ],
+                "design version source hash invalid",
+                id="earlier-hash-before-duplicate-id",
+            ),
+        ],
+    )
+    def test_reports_first_invalid_version(
+        self, history: list[dict], message: str
+    ) -> None:
+        with pytest.raises(ValueError, match=message):
+            PortableModel.model_validate(self.MODEL | {"design_versions": history})
+
+    @pytest.mark.parametrize(
+        ("history", "artifacts", "message"),
+        [
+            pytest.param(
+                None, [], "design versions are referenced but not listed", id="legacy"
+            ),
+            pytest.param(
+                HISTORY,
+                [ARTIFACT, ARTIFACT | {"design_version_source_id": 1}],
+                "artifacts reference an unlisted design version",
+                id="unknown-artifact-version",
+            ),
+            pytest.param(
+                [],
+                [ARTIFACT],
+                "artifacts must name their design version",
+                id="missing-version",
+            ),
+            pytest.param(
+                HISTORY,
+                [ARTIFACT | {"design_version_source_id": 10}],
+                "active design version is not listed",
+                id="unknown-active-version",
+            ),
+        ],
+    )
+    def test_reports_first_invalid_reference(
+        self, history: list[dict] | None, artifacts: list[dict], message: str
+    ) -> None:
+        with pytest.raises(ValueError, match=message):
+            PortableModel.model_validate(
+                self.MODEL
+                | {
+                    "design_versions": history,
+                    "artifacts": artifacts,
+                    "active_design_version_source_id": 1,
+                }
+            )

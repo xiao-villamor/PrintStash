@@ -34,6 +34,7 @@ class PrintOption(BaseModel):
 
 class PrintOptionsRead(BaseModel):
     model_id: int
+    design_version_id: int | None
     printer_id: int
     printer_status: PrinterStatus
     currency: str
