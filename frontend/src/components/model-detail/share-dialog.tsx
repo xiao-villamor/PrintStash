@@ -1,10 +1,17 @@
 "use client";
 
-import { currentLocale } from "@/lib/locale";
-import { uiText } from "@/lib/locale";
+import { currentLocale, uiText } from "@/lib/locale";
 import { useUiLocale } from "@/lib/i18n";
 
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import {
+  type Dispatch,
+  type SetStateAction,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { Check, Copy, Loader2 } from "lucide-react";
 
 import { onAuthChange } from "@/lib/auth-store";
@@ -80,7 +87,6 @@ function ShareForm({
     initialRevision ? [initialRevision.id] : [],
   );
   const [lastToken, setLastToken] = useState<string | null>(null);
-  const [copied, setCopied] = useState(false);
 
   const active = useRef(open);
   useEffect(() => {
@@ -131,24 +137,6 @@ function ShareForm({
     }
   }
 
-  async function copyLast() {
-    if (!lastToken) return;
-    const reached = await copyReached(lastToken);
-    if (!current()) return;
-    if (!reached) {
-      toast.error(uiText("Copy failed. Select the text and copy it manually."));
-      return;
-    }
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1500);
-  }
-
-  function toggleRevision(id: number) {
-    setSelectedRevisionIds((current) =>
-      current.includes(id) ? current.filter((candidate) => candidate !== id) : [...current, id],
-    );
-  }
-
   const createDisabled =
     creating || (revisionScope === "selected" && selectedRevisionIds.length === 0);
 
@@ -183,191 +171,272 @@ function ShareForm({
           {uiText("Copy the new link after creating it. You can revoke access at any time.")}
         </p>
         <div className="space-y-5">
-          {/* Create */}
           <div className="space-y-4">
-            <h3 className="text-sm font-semibold">{uiText("Link access")}</h3>
-            <div className="space-y-4">
-              <FormField
-                label={uiText("Expires (days)")}
-                htmlFor="share-expires-days"
-                error={expiresError}
-                errorId="share-expires-days-error"
-              >
-                <Input
-                  id="share-expires-days"
-                  type="number"
-                  min={1}
-                  max={365}
-                  value={expiresInDays}
-                  onChange={(e) => {
-                    setExpiresInDays(Number(e.target.value));
-                    setExpiresError(null);
-                  }}
-                  aria-invalid={expiresError ? true : undefined}
-                  aria-describedby={expiresError ? "share-expires-days-error" : undefined}
-                  className="w-40"
-                />
-              </FormField>
-              <div className="flex items-center justify-between gap-4">
-                <span className="text-field font-medium text-foreground">
-                  {uiText("Allow file download")}
-                </span>
-                <Switch
-                  checked={allowDownload}
-                  onChange={setAllowDownload}
-                  label={uiText("Allow file download")}
-                  stateLabels={{ on: uiText("On"), off: uiText("Off") }}
-                />
-              </div>
-            </div>
+            <LinkAccess
+              expiresInDays={expiresInDays}
+              expiresError={expiresError}
+              onExpiryChange={(days) => {
+                setExpiresInDays(days);
+                setExpiresError(null);
+              }}
+              allowDownload={allowDownload}
+              onDownloadChange={setAllowDownload}
+            />
             {gcodeFiles.length > 0 && (
-              <div className="space-y-4 border-t border-border pt-5">
-                <h3 className="text-sm font-semibold">{uiText("Included Revisions")}</h3>
-                <ChoiceField<"all" | "selected" | number>
-                  label={uiText("Revisions")}
-                  value={
-                    revisionScope === "selected" && selectedRevisionIds.length === 1
-                      ? selectedRevisionIds[0]
-                      : revisionScope
-                  }
-                  onChange={(value) => {
-                    if (value === "all" || value === "selected") {
-                      setRevisionScope(value);
-                    } else {
-                      setRevisionScope("selected");
-                      setSelectedRevisionIds([value]);
-                    }
-                  }}
-                  options={[
-                    { value: "all", label: uiText("Every revision") },
-                    { value: "selected", label: uiText("Selected revisions") },
-                    ...gcodeFiles.map((file) => ({
-                      value: file.id,
-                      label: `${uiText("Rev ")}${file.gcode_revision_number ?? file.version}`,
-                    })),
-                  ]}
-                  inline
-                />
-                {revisionScope === "selected" && (
-                  <div className="max-h-72 overflow-y-auto divide-y divide-border">
-                    {gcodeFiles.map((f) => (
-                      <label
-                        key={f.id}
-                        className="flex items-start gap-3 py-4 hover:bg-surface-container-low"
-                      >
-                        <Checkbox
-                          checked={selectedRevisionIds.includes(f.id)}
-                          onChange={() => toggleRevision(f.id)}
-                          className="mt-0.5 shrink-0"
-                        />
-                        <span className="min-w-0">
-                          <span className="block text-sm font-semibold text-on-surface">
-                            {uiText("Rev ")}
-                            {f.gcode_revision_number ?? f.version}
-                            {f.revision_label ? ` · ${f.revision_label}` : ""}
-                            {f.is_recommended ? uiText(" · Recommended") : ""}
-                          </span>
-                          <span className="mt-1 block break-all text-field text-on-surface-variant">
-                            {f.original_filename}
-                          </span>
-                        </span>
-                      </label>
-                    ))}
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
-
-          {lastToken && (
-            <div className="rounded-md border border-border bg-muted/30 p-3">
-              <p className="font-mono text-3xs uppercase tracking-wider text-on-surface-variant mb-1">
-                {uiText("New link (copy it now)")}
-              </p>
-              <div className="flex items-center gap-2">
-                <Input
-                  readOnly
-                  value={lastToken}
-                  aria-label={uiText("New link (copy it now)")}
-                  className="flex-1 font-mono text-2xs"
-                />
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="icon-sm"
-                  aria-label={uiText("Copy link")}
-                  onClick={copyLast}
-                >
-                  {copied ? (
-                    <Check className="h-4 w-4 text-success" aria-hidden />
-                  ) : (
-                    <Copy className="h-4 w-4" aria-hidden />
-                  )}
-                </Button>
-              </div>
-            </div>
-          )}
-
-          {/* Existing */}
-          <div>
-            <h4 className="mb-2 text-sm font-semibold text-foreground">{uiText("Active links")}</h4>
-            {list.isPending ? (
-              <Loader2 className="h-4 w-4 animate-spin text-on-surface-variant" />
-            ) : list.isError ? (
-              <ErrorState
-                layout="inline"
-                message={userMessage(list.error)}
-                retryLabel={uiText("Retry")}
-                retrying={list.isFetching}
-                onRetry={() => void list.refetch()}
+              <SharedRevisions
+                gcodeFiles={gcodeFiles}
+                revisionScope={revisionScope}
+                selectedRevisionIds={selectedRevisionIds}
+                setRevisionScope={setRevisionScope}
+                setSelectedRevisionIds={setSelectedRevisionIds}
               />
-            ) : list.data.length === 0 ? (
-              <p className="text-field text-muted-foreground">{uiText("No share links yet.")}</p>
-            ) : (
-              <div className="divide-y divide-border border-y border-border">
-                {list.data.map((l) => (
-                  <div key={l.id} className="flex items-center justify-between gap-4 py-4">
-                    <div className="min-w-0">
-                      <p className="text-sm font-medium text-on-surface">
-                        {l.is_active
-                          ? uiText("Active")
-                          : l.revoked_at
-                            ? uiText("Revoked")
-                            : uiText("Expired")}
-                        {l.allow_download ? uiText(" · downloadable") : uiText(" · view-only")}
-                        {l.revision_file_ids?.length
-                          ? uiText(" · {value1} revs", {
-                              value1: String(l.revision_file_ids.length),
-                            })
-                          : uiText(" · all revs")}
-                      </p>
-                      <p className="mt-1 text-xs text-on-surface-variant">
-                        {uiText("expires {value1} · {value2} views", {
-                          value1: String(
-                            new Date(l.expires_at).toLocaleDateString(currentLocale()) ?? "",
-                          ),
-                          value2: String(l.access_count ?? ""),
-                        })}
-                      </p>
-                    </div>
-                    {l.is_active && (
-                      <Button
-                        type="button"
-                        variant="danger"
-                        size="sm"
-                        className="shrink-0"
-                        onClick={() => doRevoke(l.id)}
-                      >
-                        {uiText("Revoke")}
-                      </Button>
-                    )}
-                  </div>
-                ))}
-              </div>
             )}
           </div>
+          {lastToken && <NewShareLink key={lastToken} lastToken={lastToken} current={current} />}
+          <ActiveLinks list={list} doRevoke={doRevoke} />
         </div>
       </Modal>
     </Localized>
+  );
+}
+
+function LinkAccess({
+  expiresInDays,
+  expiresError,
+  onExpiryChange,
+  allowDownload,
+  onDownloadChange,
+}: {
+  expiresInDays: number;
+  expiresError: string | null;
+  onExpiryChange: (days: number) => void;
+  allowDownload: boolean;
+  onDownloadChange: (value: boolean) => void;
+}) {
+  return (
+    <>
+      <h3 className="text-sm font-semibold">{uiText("Link access")}</h3>
+      <div className="space-y-4">
+        <FormField
+          label={uiText("Expires (days)")}
+          htmlFor="share-expires-days"
+          error={expiresError}
+          errorId="share-expires-days-error"
+        >
+          <Input
+            id="share-expires-days"
+            type="number"
+            min={1}
+            max={365}
+            value={expiresInDays}
+            onChange={(e) => onExpiryChange(Number(e.target.value))}
+            aria-invalid={expiresError ? true : undefined}
+            aria-describedby={expiresError ? "share-expires-days-error" : undefined}
+            className="w-40"
+          />
+        </FormField>
+        <div className="flex items-center justify-between gap-4">
+          <span className="text-field font-medium text-foreground">
+            {uiText("Allow file download")}
+          </span>
+          <Switch
+            checked={allowDownload}
+            onChange={onDownloadChange}
+            label={uiText("Allow file download")}
+            stateLabels={{ on: uiText("On"), off: uiText("Off") }}
+          />
+        </div>
+      </div>
+    </>
+  );
+}
+
+function SharedRevisions({
+  gcodeFiles,
+  revisionScope,
+  selectedRevisionIds,
+  setRevisionScope,
+  setSelectedRevisionIds,
+}: {
+  gcodeFiles: FileRead[];
+  revisionScope: "all" | "selected";
+  selectedRevisionIds: number[];
+  setRevisionScope: (value: "all" | "selected") => void;
+  setSelectedRevisionIds: Dispatch<SetStateAction<number[]>>;
+}) {
+  function toggleRevision(id: number) {
+    setSelectedRevisionIds((current) =>
+      current.includes(id) ? current.filter((candidate) => candidate !== id) : [...current, id],
+    );
+  }
+
+  return (
+    <div className="space-y-4 border-t border-border pt-5">
+      <h3 className="text-sm font-semibold">{uiText("Included Revisions")}</h3>
+      <ChoiceField<"all" | "selected" | number>
+        label={uiText("Revisions")}
+        value={
+          revisionScope === "selected" && selectedRevisionIds.length === 1
+            ? selectedRevisionIds[0]
+            : revisionScope
+        }
+        onChange={(value) => {
+          if (value === "all" || value === "selected") {
+            setRevisionScope(value);
+          } else {
+            setRevisionScope("selected");
+            setSelectedRevisionIds([value]);
+          }
+        }}
+        options={[
+          { value: "all", label: uiText("Every revision") },
+          { value: "selected", label: uiText("Selected revisions") },
+          ...gcodeFiles.map((file) => ({
+            value: file.id,
+            label: `${uiText("Rev ")}${file.gcode_revision_number ?? file.version}`,
+          })),
+        ]}
+        inline
+      />
+      {revisionScope === "selected" && (
+        <div className="max-h-72 overflow-y-auto divide-y divide-border">
+          {gcodeFiles.map((f) => (
+            <label
+              key={f.id}
+              className="flex items-start gap-3 py-4 hover:bg-surface-container-low"
+            >
+              <Checkbox
+                checked={selectedRevisionIds.includes(f.id)}
+                onChange={() => toggleRevision(f.id)}
+                className="mt-0.5 shrink-0"
+              />
+              <span className="min-w-0">
+                <span className="block text-sm font-semibold text-on-surface">
+                  {uiText("Rev ")}
+                  {f.gcode_revision_number ?? f.version}
+                  {f.revision_label ? ` · ${f.revision_label}` : ""}
+                  {f.is_recommended ? uiText(" · Recommended") : ""}
+                </span>
+                <span className="mt-1 block break-all text-field text-on-surface-variant">
+                  {f.original_filename}
+                </span>
+              </span>
+            </label>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function NewShareLink({ lastToken, current }: { lastToken: string; current: () => boolean }) {
+  const [copied, setCopied] = useState(false);
+
+  async function copyLast() {
+    const reached = await copyReached(lastToken);
+    if (!current()) return;
+    if (!reached) {
+      toast.error(uiText("Copy failed. Select the text and copy it manually."));
+      return;
+    }
+    setCopied(true);
+    setTimeout(() => setCopied(false), 1500);
+  }
+
+  return (
+    <div className="rounded-md border border-border bg-muted/30 p-3">
+      <p className="font-mono text-3xs uppercase tracking-wider text-on-surface-variant mb-1">
+        {uiText("New link (copy it now)")}
+      </p>
+      <div className="flex items-center gap-2">
+        <Input
+          readOnly
+          value={lastToken}
+          aria-label={uiText("New link (copy it now)")}
+          className="flex-1 font-mono text-2xs"
+        />
+        <Button
+          type="button"
+          variant="outline"
+          size="icon-sm"
+          aria-label={uiText("Copy link")}
+          onClick={copyLast}
+        >
+          {copied ? (
+            <Check className="h-4 w-4 text-success" aria-hidden />
+          ) : (
+            <Copy className="h-4 w-4" aria-hidden />
+          )}
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+function ActiveLinks({
+  list,
+  doRevoke,
+}: {
+  list: ReturnType<typeof useModelShares>["list"];
+  doRevoke: (id: number) => Promise<void>;
+}) {
+  return (
+    <div>
+      <h4 className="mb-2 text-sm font-semibold text-foreground">{uiText("Active links")}</h4>
+      {list.isPending ? (
+        <Loader2 className="h-4 w-4 animate-spin text-on-surface-variant" />
+      ) : list.isError ? (
+        <ErrorState
+          layout="inline"
+          message={userMessage(list.error)}
+          retryLabel={uiText("Retry")}
+          retrying={list.isFetching}
+          onRetry={() => void list.refetch()}
+        />
+      ) : list.data.length === 0 ? (
+        <p className="text-field text-muted-foreground">{uiText("No share links yet.")}</p>
+      ) : (
+        <div className="divide-y divide-border border-y border-border">
+          {list.data.map((l) => (
+            <div key={l.id} className="flex items-center justify-between gap-4 py-4">
+              <div className="min-w-0">
+                <p className="text-sm font-medium text-on-surface">
+                  {l.is_active
+                    ? uiText("Active")
+                    : l.revoked_at
+                      ? uiText("Revoked")
+                      : uiText("Expired")}
+                  {l.allow_download ? uiText(" · downloadable") : uiText(" · view-only")}
+                  {l.revision_file_ids?.length
+                    ? uiText(" · {value1} revs", {
+                        value1: String(l.revision_file_ids.length),
+                      })
+                    : uiText(" · all revs")}
+                </p>
+                <p className="mt-1 text-xs text-on-surface-variant">
+                  {uiText("expires {value1} · {value2} views", {
+                    value1: String(
+                      new Date(l.expires_at).toLocaleDateString(currentLocale()) ?? "",
+                    ),
+                    value2: String(l.access_count ?? ""),
+                  })}
+                </p>
+              </div>
+              {l.is_active && (
+                <Button
+                  type="button"
+                  variant="danger"
+                  size="sm"
+                  className="shrink-0"
+                  onClick={() => doRevoke(l.id)}
+                >
+                  {uiText("Revoke")}
+                </Button>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
   );
 }
