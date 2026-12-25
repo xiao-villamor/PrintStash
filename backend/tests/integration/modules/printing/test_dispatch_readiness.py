@@ -45,6 +45,7 @@ _NOT_READY = [
     pytest.param(_status(None), id="null-state"),
     pytest.param(_status(["ready"]), id="non-string-state"),
     pytest.param({}, id="missing-result"),
+    pytest.param({**_status("ready"), "error": {"code": 1}}, id="conflicting-error"),
     pytest.param(
         {"result": {"status": None}, "print_stats": {"state": "ready"}},
         id="invalid-envelope",

@@ -227,6 +227,13 @@ class TestPrinterHubChaosReconnect:
             pytest.param({"result": {"status": None}}, id="status-null"),
             pytest.param({"result": {}}, id="absent-status"),
             pytest.param({}, id="absent-result"),
+            pytest.param(
+                {
+                    "error": {"code": 1},
+                    "result": {"status": {"webhooks": {"state": "ready"}}},
+                },
+                id="conflicting-error",
+            ),
         ],
     )
     def test_rejects_an_invalid_initial_status_before_subscribing(

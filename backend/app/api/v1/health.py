@@ -5,7 +5,8 @@ from datetime import datetime, timedelta
 from importlib.util import find_spec
 from pathlib import Path
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
+from printstash_core.printers import ProviderRegistry
 from sqlalchemy import func
 from sqlalchemy.engine.url import make_url
 from sqlmodel import col, select
@@ -267,13 +268,11 @@ def _capacity_probe() -> dict:
         return {"ok": False, "error": exc.__class__.__name__}
 
 
-def _provider_probe() -> dict:
+def _provider_probe(registry: ProviderRegistry | None = None) -> dict:
     providers = [
-        provider_diagnostic_summary(PrinterProvider.MOONRAKER),
-        provider_diagnostic_summary(PrinterProvider.BAMBU_LAN),
-        provider_diagnostic_summary(PrinterProvider.PRUSALINK),
-        provider_diagnostic_summary(PrinterProvider.ELEGOO_CENTAURI),
-        provider_diagnostic_summary(PrinterProvider.OCTOPRINT),
+        provider_diagnostic_summary(provider, registry=registry)
+        for provider in PrinterProvider
+        if registry is None or provider.value in registry.providers
     ]
     try:
         with get_session_factory().session() as session:
@@ -433,7 +432,7 @@ def _spoolman_probe() -> dict:
         "self-hosted release verification."
     ),
 )
-def health_details() -> dict:
+def health_details(request: Request) -> dict:
     from app.modules.administration.vault_audit_policy import health as audit_health
     from app.modules.analytics.health import projection_health
     from app.modules.storage.migration_progress import health as migration_health
@@ -473,7 +472,9 @@ def health_details() -> dict:
         "capacity": _capacity_probe(),
         "artifact_cache": cache_health(),
         "backup": _backup_probe(),
-        "printer_providers": _provider_probe(),
+        "printer_providers": _provider_probe(
+            request.app.state.printer_provider_registry
+        ),
         "jobs": _jobs_probe(),
         "artifact_uploads": _artifact_uploads_probe(),
         "fleet_scheduler": _fleet_scheduler_probe(),

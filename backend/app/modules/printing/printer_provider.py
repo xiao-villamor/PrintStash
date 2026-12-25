@@ -135,7 +135,7 @@ def status_from_reply(payload: dict[str, JsonValue]) -> dict[str, JsonValue] | N
     # The core decoder also accepts unwrapped subscription data. Keep that
     # fallback out of request/reply checks, even if a top-level state is ready.
     match payload:
-        case {"result": {"status": dict() as status}}:
+        case {"result": {"status": dict() as status}} if "error" not in payload:
             return status
         case _:
             return None
@@ -666,8 +666,14 @@ def detect_printer_model(printer: Printer) -> Optional[str]:
     return None
 
 
-def provider_diagnostic_summary(provider: PrinterProvider) -> dict[str, object]:
-    capabilities = capabilities_for_provider(provider)
+def provider_diagnostic_summary(
+    provider: PrinterProvider, *, registry: ProviderRegistry | None = None
+) -> dict[str, object]:
+    capabilities = (
+        capabilities_for_provider(provider)
+        if registry is None
+        else registry.capabilities(provider.value)
+    )
     return {
         "provider": provider.value,
         "capabilities": capabilities.action_flags(),

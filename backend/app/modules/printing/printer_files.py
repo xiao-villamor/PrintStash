@@ -35,15 +35,22 @@ _VAULT_MARKER_RE = re.compile(
 )
 
 
+def _reported_value(raw: Mapping[str, object], *fields: str) -> object:
+    for field in fields:
+        if (value := raw.get(field)) is not None:
+            return value
+    return None
+
+
 def _remote_name(raw: Mapping[str, object]) -> str | None:
-    value = raw.get("path") or raw.get("filename") or raw.get("name")
+    value = _reported_value(raw, "path", "filename", "name")
     if not isinstance(value, str) or not value:
         return None
     return value.strip().lstrip("/")
 
 
 def _remote_size(raw: Mapping[str, object]) -> int | None:
-    value = raw.get("size") if raw.get("size") is not None else raw.get("size_bytes")
+    value = _reported_value(raw, "size", "size_bytes")
     if isinstance(value, bool) or not isinstance(value, (str, int, float)):
         return None
     if isinstance(value, float) and not value.is_integer():
@@ -55,15 +62,15 @@ def _remote_size(raw: Mapping[str, object]) -> int | None:
 
 
 def _remote_modified(raw: Mapping[str, object]) -> datetime | None:
-    value = raw.get("modified") or raw.get("modified_at")
-    if not isinstance(value, (str, int, float)):
+    value = _reported_value(raw, "modified", "modified_at")
+    if isinstance(value, bool) or not isinstance(value, (str, int, float)):
         return None
     try:
         # Moonraker reports a UTC Unix timestamp. Pin the tz so we don't get a
         # server-local naive time (off by the host's UTC offset), matching the
         # aware-UTC convention used everywhere else.
         return datetime.fromtimestamp(float(value), tz=timezone.utc)
-    except TypeError, ValueError, OSError:
+    except ValueError, OSError, OverflowError:
         return None
 
 
@@ -85,20 +92,18 @@ def _read_inventory(remote_files: object, *, max_size: int) -> list[_ReportedFil
         if not isinstance(raw, Mapping):
             raise ProviderError(invalid, code=invalid)
         name = _remote_name(raw)
-        digest = raw.get("sha256") or raw.get("hash")
-        try:
-            size = _remote_size(raw)
-            modified = _remote_modified(raw)
-        except OverflowError as exc:
-            raise ProviderError(invalid, code=invalid) from exc
+        digest = _reported_value(raw, "sha256", "hash")
+        size = _remote_size(raw)
+        modified = _remote_modified(raw)
         if (
             not name
             or not name.strip()
             or len(name) > 4096
             or "\0" in name
+            or (size is None and _reported_value(raw, "size", "size_bytes") is not None)
             or (
-                size is None
-                and (raw.get("size") is not None or raw.get("size_bytes") is not None)
+                modified is None
+                and _reported_value(raw, "modified", "modified_at") is not None
             )
             or (size is not None and not 0 <= size <= max_size)
             or (

@@ -102,7 +102,6 @@ from app.modules.printing.printer_jobs import (
 )
 from app.modules.printing.printer_provider import (
     PrinterProviderRegistry,
-    capabilities_for_provider,
     detect_printer_model,
     get_provider_client,
     provider_diagnostic_summary,
@@ -234,8 +233,11 @@ def _validate_provider_config(p: Printer) -> None:
             raise HTTPException(status_code=400, detail="octoprint_api_key_required")
 
 
-def _to_read(p: Printer, role: PrinterRole = PrinterRole.ADMIN) -> PrinterRead:
-    caps = capabilities_for_provider(p.provider)
+def _to_read(
+    request: Request, p: Printer, role: PrinterRole = PrinterRole.ADMIN
+) -> PrinterRead:
+    registry: PrinterProviderRegistry = request.app.state.printer_provider_registry
+    caps = registry.capabilities(p.provider.value)
     can_admin = printer_rbac.role_allows(role, PrinterRole.ADMIN)
     return PrinterRead(
         id=stored_id(p),
@@ -400,6 +402,7 @@ async def _diagnostic_check(
 @router.get("", response_model=List[PrinterRead], summary="List printers")
 @allow_mcp_printer_operation(McpPrinterOperation.READ)
 def list_printers(
+    request: Request,
     group: Optional[str] = Query(default=None, description="Filter by printer group"),
     current_user: User = Depends(require_user),
     session: Session = Depends(get_session),
@@ -416,7 +419,7 @@ def list_printers(
         session, current_user, [stored_id(p) for p in printers]
     )
     return [
-        _to_read(p, role)
+        _to_read(request, p, role)
         for p in printers
         if (role := roles.get(stored_id(p))) is not None
     ]
@@ -494,7 +497,9 @@ async def printer_diagnostics(
     # here only produced a statement no request could execute.
     p = get_or_404(session, Printer, printer_id, "printer_not_found")
 
-    summary = provider_diagnostic_summary(p.provider)
+    summary = provider_diagnostic_summary(
+        p.provider, registry=request.app.state.printer_provider_registry
+    )
     checks: list[dict[str, object]] = []
 
     def report() -> dict:
@@ -581,6 +586,7 @@ async def printer_config(
 
 @router.get("/{printer_id}", response_model=PrinterRead, summary="Get a printer")
 def get_printer(
+    request: Request,
     printer_id: int,
     current_user: User = Depends(require_user),
     session: Session = Depends(get_session),
@@ -589,7 +595,7 @@ def get_printer(
         session, current_user, printer_id, PrinterRole.VIEW
     )
     p = get_or_404(session, Printer, printer_id, "printer_not_found")
-    return _to_read(p, role)
+    return _to_read(request, p, role)
 
 
 @router.get(
@@ -644,6 +650,7 @@ def put_printer_manual_material_state(
     summary="Register a new printer",
 )
 async def create_printer(
+    request: Request,
     payload: PrinterCreate,
     session: Session = Depends(get_session),
     hub: PrinterHub = Depends(get_hub),
@@ -690,7 +697,7 @@ async def create_printer(
     await hub.add_printer(p.id)
     # The first printer moves telemetry from hourly retention to sampling.
     nudge(JobKind.ANALYTICS_TELEMETRY)
-    return _to_read(p)
+    return _to_read(request, p)
 
 
 @router.patch(
@@ -699,6 +706,7 @@ async def create_printer(
     summary="Update a printer",
 )
 async def update_printer(
+    request: Request,
     printer_id: int,
     payload: PrinterUpdate,
     precondition: EditPrecondition = Depends(edit_precondition),
@@ -777,7 +785,7 @@ async def update_printer(
     session.flush()
     session.refresh(p)
     # Capture this write while its lock is held, before another editor can save.
-    receipt = _to_read(p)
+    receipt = _to_read(request, p)
     session.commit()
     if payload.model_fields_set != {"cost_profile_id"}:
         await hub.restart_printer(printer_id)
@@ -1473,6 +1481,7 @@ async def emergency_stop_printer(
 )
 @allow_mcp_printer_operation(McpPrinterOperation.READ)
 def printer_status(
+    request: Request,
     printer_id: int,
     current_user: User = Depends(require_user),
     session: Session = Depends(get_session),
@@ -1482,7 +1491,7 @@ def printer_status(
     )
     p = get_or_404(session, Printer, printer_id, "printer_not_found")
     return {
-        "printer": _to_read(p, role).model_dump(mode="json"),
+        "printer": _to_read(request, p, role).model_dump(mode="json"),
         "snapshot": observations.snapshots(session, {printer_id}).get(printer_id, {}),
     }
 

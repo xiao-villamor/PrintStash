@@ -59,6 +59,21 @@ class TestPrinterFiles:
             pytest.param({"result": [{"path": "a", "sha256": ["bad"]}]}, id="digest"),
             pytest.param({"result": [{"path": "a", "size": 2**64}]}, id="size"),
             pytest.param({"result": [{"path": "a", "modified": 1e100}]}, id="time"),
+            *(
+                pytest.param(
+                    {"result": [{"path": "a", "sha256": value}]}, id=f"digest-{kind}"
+                )
+                for kind, value in [
+                    ("list", []),
+                    ("dict", {}),
+                    ("false", False),
+                    ("zero", 0),
+                ]
+            ),
+            pytest.param(
+                {"result": [{"path": "a", "modified": "bad"}]}, id="date-text"
+            ),
+            pytest.param({"result": [{"path": "a", "modified": {}}]}, id="date-object"),
         ],
     )
     def test_incomplete_inventory_preserves_known_files(
