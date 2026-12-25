@@ -26,13 +26,12 @@ async function parse({ format, buffer }: StlParseRequest): Promise<DecodedViewer
 }
 
 function valid({ positions, normals }: DecodedViewerMesh): boolean {
-  return (
-    positions.length > 0 &&
-    positions.length % 9 === 0 &&
-    normals.length === positions.length &&
-    positions.every(Number.isFinite) &&
-    normals.every(Number.isFinite)
-  );
+  const length = positions.length;
+  if (length === 0 || length % 9 !== 0 || normals.length !== length) return false;
+  for (let i = 0; i < length; i += 1) {
+    if (!Number.isFinite(positions[i]) || !Number.isFinite(normals[i])) return false;
+  }
+  return true;
 }
 
 // This module is bundled as a dedicated Worker; it never runs on Window. A

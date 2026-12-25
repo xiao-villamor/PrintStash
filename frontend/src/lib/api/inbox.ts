@@ -119,6 +119,10 @@ export function listInboxAttention({ signal }: { signal: AbortSignal }): Promise
   return getJson<WorkshopImport[]>("/api/v1/inbox/attention", { signal });
 }
 
+export function countPendingImports(signal: AbortSignal): Promise<number> {
+  return getJson<number>("/api/v1/inbox/count", { signal });
+}
+
 export function listPendingImports(
   includeCompleted = true,
   signal?: AbortSignal,

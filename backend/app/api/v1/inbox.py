@@ -609,6 +609,14 @@ def list_items(
     )
 
 
+@router.get("/count")
+def count_pending_items(
+    current_user: User = Depends(require_user),
+    session: Session = Depends(get_session),
+) -> int:
+    return views.count_pending(session, current_user)
+
+
 @router.post("/batch", response_model=list[InboxItemRead])
 @bounded_command
 def batch_items(

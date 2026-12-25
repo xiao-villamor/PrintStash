@@ -9,6 +9,7 @@ from itertools import batched
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from sqlalchemy import or_
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import class_mapper, lazyload
 from sqlmodel import Session, col, select
@@ -43,7 +44,7 @@ from app.db.models import (
     VaultAuditRunState,
     VaultAuditSeverity,
 )
-from app.db.scopes import live
+from app.db.scopes import live, trashed
 from app.db.session import get_session_factory
 from app.db.stored_ids import stored_id
 from app.db.transactions import begin_write, rollback_on_failure
@@ -362,11 +363,48 @@ def _hash_blob(
     return digest.hexdigest()
 
 
+def _live_primary_blobs(session: Session, blobs: list[OwnedBlob]) -> list[OwnedBlob]:
+    file_ids = [blob.resource_id for blob in blobs if blob.resource_type == "file"]
+    document_ids = [
+        blob.resource_id for blob in blobs if blob.resource_type == "document"
+    ]
+    excluded_files = set()
+    excluded_documents = set()
+    if file_ids:
+        excluded_files = set(
+            session.exec(
+                select(col(File.id))
+                .outerjoin(Model, col(File.model_id) == col(Model.id))
+                .where(
+                    col(File.id).between(min(file_ids), max(file_ids)),
+                    or_(trashed(File), trashed(Model)),
+                )
+            )
+        )
+    if document_ids:
+        excluded_documents = set(
+            session.exec(
+                select(col(Document.id)).where(
+                    col(Document.id).between(min(document_ids), max(document_ids)),
+                    trashed(Document),
+                )
+            )
+        )
+    return [
+        blob
+        for blob in blobs
+        if not (blob.resource_type == "file" and blob.resource_id in excluded_files)
+        and not (
+            blob.resource_type == "document" and blob.resource_id in excluded_documents
+        )
+    ]
+
+
 def _check_primary(
     session: Session, run: VaultAuditRun, blobs: list[OwnedBlob]
 ) -> bool:
     backend = get_backend()
-    blobs = [blob for blob in blobs if _blob_is_live(session, blob)]
+    blobs = _live_primary_blobs(session, blobs)
     total = max(len(blobs), 1)
     for index, blob in enumerate(blobs):
         if _cancelled(session, run):

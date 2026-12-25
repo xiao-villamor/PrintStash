@@ -75,14 +75,9 @@ function renderNav({
   );
 }
 
-/** The pending-import rows the bar's badge is counted from. */
-function pendingImports(...states: string[]) {
-  return states.map((state, index) => ({ id: index + 1, state }));
-}
-
-function respondWith(rows: unknown[]) {
+function respondWithCount(count: number) {
   fetchMock.mockResolvedValue(
-    new Response(JSON.stringify(rows), {
+    new Response(JSON.stringify(count), {
       status: 200,
       headers: { "content-type": "application/json" },
     }),
@@ -92,7 +87,7 @@ function respondWith(rows: unknown[]) {
 beforeEach(() => {
   localStorage.setItem("printstash.locale", "en");
   fetchMock.mockReset();
-  respondWith([]);
+  respondWithCount(0);
   vi.stubGlobal("fetch", fetchMock);
 });
 
@@ -199,23 +194,23 @@ describe("BottomNavBar", () => {
 
   describe("pending-import badge", () => {
     it("counts the imports still waiting", async () => {
-      respondWith(pendingImports("pending", "needs_input"));
+      respondWithCount(2);
 
       renderNav();
 
       expect(await screen.findByText("2")).toBeInTheDocument();
     });
 
-    it("ignores the ones the user dismissed", async () => {
-      respondWith(pendingImports("pending", "dismissed", "dismissed"));
+    it("shows the exact count at the badge limit", async () => {
+      respondWithCount(99);
 
       renderNav();
 
-      expect(await screen.findByText("1")).toBeInTheDocument();
+      expect(await screen.findByText("99")).toBeInTheDocument();
     });
 
     it("caps the count so the badge cannot grow the tab", async () => {
-      respondWith(pendingImports(...Array.from({ length: 120 }, () => "pending")));
+      respondWithCount(120);
 
       renderNav();
 
