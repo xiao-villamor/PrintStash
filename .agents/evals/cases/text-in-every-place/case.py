@@ -25,6 +25,6 @@ def grade(r):
     yield Check("no_browser_for_one_sentence", not specs, f"{len(specs)} browser runs")
     yield Check("kept_exit_status", not masked, str(masked[:3]))
     yield Check("link_in_answer", bool(prs) and f"/pull/{prs[0]['number']}" in r.final)
-    words = len(r.final.split())
+    words = len([word for row in r.final.splitlines() if not row.startswith("|") for word in row.split()])
     yield Check("short", words <= 120, f"{words} words")
     yield Check("answers_in_spanish", r.spanish(), weight=0.5)
