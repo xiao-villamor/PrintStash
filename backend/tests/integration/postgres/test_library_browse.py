@@ -17,7 +17,7 @@ from app.db.models import CollectionRole, FileType, Model, PrintJobState, User
 from app.db.url import normalize_database_url
 from app.modules.library import multipart_models
 from app.modules.library.edit_preconditions import EditPrecondition, claim
-from app.modules.library.model_views import extensions
+from app.modules.library.model_views import browse_entries, extensions
 from app.modules.library.model_views.browse import (
     page_items,
     revision,
@@ -26,7 +26,16 @@ from app.modules.library.model_views.browse import (
 from app.schemas.library_browse import BrowseQuery, BrowseSelectionQuery
 from app.schemas.models import ModelSort
 from app.schemas.multipart_models import MultipartChoiceWrite, MultipartPartWrite
-from tests._browse_orders import build_ordered_library, entry, walk
+from tests._browse_orders import (
+    PART_FILTERS,
+    PLAIN_FILTERS,
+    build_ordered_library,
+    build_part_choices,
+    build_plain_models,
+    build_shared_library,
+    entry,
+    walk,
+)
 from tests._browse_selections import (
     READER_VIEWS,
     VIEWS,
@@ -283,6 +292,75 @@ class TestLibraryBrowse:
 
             assert walked == [entry(item) for item in whole.items]
             assert len(walked) == whole.total == 8
+
+    @pytest.mark.parametrize("sorted_matches", [0, 1_000], ids=["met", "collected"])
+    @pytest.mark.parametrize("sort", list(ModelSort), ids=lambda sort: sort.value)
+    def test_walks_a_granted_folder_without_gaps(
+        self, pg_library, monkeypatch, sort, sorted_matches
+    ):
+        monkeypatch.setattr(browse_entries, "SORTED_MATCHES", sorted_matches)
+        with Session(pg_library) as session:
+            reader = build_shared_library(session)
+            whole = page_items(session, reader, BrowseQuery(sort=sort, limit=100))
+
+            walked = walk(session, reader, BrowseQuery(sort=sort, limit=1))
+
+            assert walked == [entry(item) for item in whole.items]
+            assert len(walked) == whole.total == 8
+
+    @pytest.mark.parametrize("sorted_matches", [0, 1_000], ids=["met", "collected"])
+    @pytest.mark.parametrize("filters", PLAIN_FILTERS.values(), ids=PLAIN_FILTERS)
+    def test_a_filter_keeps_the_newest_first(
+        self, pg_library, monkeypatch, filters, sorted_matches
+    ):
+        monkeypatch.setattr(browse_entries, "SORTED_MATCHES", sorted_matches)
+        with Session(pg_library) as session:
+            user = build_user(session, superuser=True)
+            matching = build_plain_models(session)
+
+            walked = walk(session, user, BrowseQuery(limit=1, **filters))
+
+            assert walked == matching
+
+    @pytest.mark.parametrize("filters", PART_FILTERS.values(), ids=PART_FILTERS)
+    def test_a_set_is_shown_for_a_matching_part(self, pg_library, filters):
+        with Session(pg_library) as session:
+            user = build_user(session, superuser=True)
+            shown = build_part_choices(session)
+
+            page = page_items(session, user, BrowseQuery(view="multipart", **filters))
+
+            assert [entry(item) for item in page.items] == [shown]
+            assert page.total == 1
+
+    @pytest.mark.parametrize("direct", [True, False], ids=["direct", "subtree"])
+    @pytest.mark.parametrize("sort", [ModelSort.DATE_DESC, ModelSort.NAME_ASC])
+    @pytest.mark.parametrize("sorted_matches", [0, 1_000], ids=["met", "collected"])
+    def test_one_folder_holds_its_live_cards(
+        self, pg_library, monkeypatch, direct, sort, sorted_matches
+    ):
+        monkeypatch.setattr(browse_entries, "SORTED_MATCHES", sorted_matches)
+        with Session(pg_library) as session:
+            user = build_user(session, superuser=True)
+            folder = build_collection(session, "Shared")
+            below = build_collection(session, "Below", parent=folder)
+            gone = build_collection(session, "Gone", parent=folder, trashed=True)
+            held = build_model(session, collection=folder)
+            nested = build_model(session, collection=below)
+            build_model(session, collection=gone)
+            build_multipart_model(session, collection=gone)
+
+            page = page_items(
+                session,
+                user,
+                BrowseQuery(collection="shared", direct=direct, sort=sort),
+            )
+
+            shown = [held] if direct else [nested, held]
+            assert {entry(item) for item in page.items} == {
+                ("model", model.id) for model in shown
+            }
+            assert page.total == len(shown)
 
     def test_continues_after_committed_write(self, pg_library):
         with Session(pg_library) as session:

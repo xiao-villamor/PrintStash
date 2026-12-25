@@ -33,10 +33,9 @@ from .access import _apply_model_access
 # ---------------------------------------------------------------------------
 
 
-def _apply_structured_filters(stmt, filters: ModelFilters):
-    artifact_filters = any(
+def _reads_artifact_rows(filters: ModelFilters) -> bool:
+    return any(
         (
-            filters.file_type,
             filters.material_type,
             filters.slicer_name,
             filters.printer_model,
@@ -46,7 +45,10 @@ def _apply_structured_filters(stmt, filters: ModelFilters):
             filters.uploaded_before,
         )
     )
-    if artifact_filters:
+
+
+def _apply_structured_filters(stmt, filters: ModelFilters):
+    if _reads_artifact_rows(filters):
         artifact_ids = select(File.model_id).where(live(File))
         metadata_filters = any(
             (filters.material_type, filters.slicer_name, filters.printer_model)
@@ -90,10 +92,16 @@ def _apply_structured_filters(stmt, filters: ModelFilters):
                 )
             )
         stmt = stmt.where(Model.id.in_(artifact_ids))  # type: ignore[union-attr]
+    elif filters.file_type:
+        of_type = select(File.id).where(
+            File.model_id == Model.id,
+            live(File),
+            col(File.file_type).in_(filters.file_type),
+        )
+        stmt = stmt.where(of_type.correlate(Model).exists())
 
     if filters.untagged:
-        tagged = library_search.effective_tag_pairs().subquery()
-        stmt = stmt.where(Model.id.not_in(select(tagged.c.model_id)))
+        stmt = stmt.where(library_search.untagged())
 
     ranges = (
         (col(Metadata.bbox_x_mm), filters.extent_x),
@@ -170,10 +178,34 @@ def print_job_predicates(filters: ModelFilters):
     return predicates
 
 
+def names_its_models(filters: ModelFilters) -> bool:
+    """Whether a filter lists the matching ids, so rows are looked up by them."""
+    return bool(
+        filters.favorites
+        or filters.tag
+        or filters.printer_id is not None
+        or filters.printer_presence == "any"
+        or _reads_artifact_rows(filters)
+    )
+
+
+def _not_the_sentinel(filters: ModelFilters):
+    """Exclude the placeholder Model without steering the read to a slower index.
+
+    Testing the hash of a row looked up by id is free. It would keep any other
+    view from being answered by an index, because no card index holds the hash.
+    """
+    if names_its_models(filters):
+        return Model.hash != SENTINEL_MODEL_HASH
+    return col(Model.id).not_in(
+        select(Model.id).where(Model.hash == SENTINEL_MODEL_HASH)
+    )
+
+
 def filtered_with_rank(
     session: Session, user: User, filters: ModelFilters, *, visible=None
 ):
-    stmt = select(Model).where(live(Model), Model.hash != SENTINEL_MODEL_HASH)
+    stmt = select(Model).where(live(Model), _not_the_sentinel(filters))
     stmt = _apply_model_access(stmt, session, user, visible=visible)
     if filters.has_similar_candidates is not None:
         from .extensions import has_open_candidates
@@ -190,9 +222,10 @@ def filtered_with_rank(
         if filters.collection:
             cat_path = filters.collection.strip().strip("/").lower()
             stmt = stmt.where(
-                Model.collection_id.in_(  # type: ignore[union-attr]
-                    select(Collection.id).where(Collection.path == cat_path)
-                )
+                Model.collection_id
+                == select(Collection.id)
+                .where(Collection.path == cat_path)
+                .scalar_subquery()
             )
         else:
             stmt = stmt.where(Model.collection_id.is_(None))  # type: ignore[union-attr]

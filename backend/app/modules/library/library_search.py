@@ -7,7 +7,7 @@ the browse query and taxonomy counts cannot drift apart.
 
 from __future__ import annotations
 
-from sqlalchemy import func, or_, union_all
+from sqlalchemy import and_, func, or_, union_all
 from sqlalchemy.orm import aliased
 from sqlmodel import col, select
 
@@ -30,9 +30,8 @@ def _escaped_like(value: str) -> str:
     return f"%{escaped}%"
 
 
-def effective_tag_pairs(visible_collection_ids=None, *, model_scope=None):
-    """Return ``(tag_id, model_id)`` for every live effective tag association."""
-    model_collection = aliased(Collection)
+def _tagged_collections():
+    """``(tag_id, collection_id)`` for live tagged Collections and all below them."""
     tagged_collection = aliased(Collection)
     descendant = aliased(Collection)
 
@@ -53,11 +52,48 @@ def effective_tag_pairs(visible_collection_ids=None, *, model_scope=None):
         .where(live(tagged_collection), live(Tag))
         .cte(recursive=True)
     )
-    tagged_descendants = tagged_descendants.union(
+    return tagged_descendants.union(
         select(tagged_descendants.c.tag_id, descendant.id).join(
             descendant, descendant.parent_id == tagged_descendants.c.collection_id
         )
     )
+
+
+def untagged():
+    """Whether the enclosing query's live Model has no live effective tag.
+
+    The complement of ``effective_tag_pairs``, asked per Model, so a page stops
+    at its last card instead of listing every association first.
+    """
+    tagged = _tagged_collections()
+    live_collection = aliased(Collection)
+    return and_(
+        ~select(ModelTagLink.tag_id)
+        .join(Tag, Tag.id == ModelTagLink.tag_id)
+        .where(ModelTagLink.model_id == Model.id, live(Tag))
+        .correlate(Model)
+        .exists(),
+        ~select(FileTagLink.tag_id)
+        .join(File, File.id == FileTagLink.file_id)
+        .join(Tag, Tag.id == FileTagLink.tag_id)
+        .where(File.model_id == Model.id, live(File), live(Tag))
+        .correlate(Model)
+        .exists(),
+        or_(
+            col(Model.collection_id).is_(None),
+            col(Model.collection_id).not_in(
+                select(live_collection.id)
+                .join(tagged, tagged.c.collection_id == live_collection.id)
+                .where(live(live_collection))
+            ),
+        ),
+    )
+
+
+def effective_tag_pairs(visible_collection_ids=None, *, model_scope=None):
+    """Return ``(tag_id, model_id)`` for every live effective tag association."""
+    model_collection = aliased(Collection)
+    tagged_descendants = _tagged_collections()
 
     direct = (
         select(

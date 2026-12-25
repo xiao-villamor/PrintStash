@@ -236,6 +236,7 @@
 
 ### Performance
 
+- **Large Library pages.** Opening the Library, a folder or the next page no longer reads and sorts every card first. With 100,000 Models on SQLite, pages in date order take about a tenth of the time, and scrolling is as fast at the end as at the start. On PostgreSQL the next page and filters such as **Untagged** are faster too. Sorting by name, cost or print results still reads every matching card. The one-time index update takes a few seconds and pauses writes on SQLite.
 - **Statistics after a restart.** PrintStash keeps the analytics database's write log under 1 MiB and folds a log left by an earlier run into the file the first time it opens. The first Home or Statistics read after a restart no longer waits several seconds while that log is replayed.
 - **ZIP imports.** PrintStash can unpack the next file while saving the current one. It still confirms each file in order and checks that there is space for both. Import workers skip redundant queue checks as they finish batches. Advanced Compose forwards both [batch limits](docs/deployment.md) to the API.
 - **Large libraries.** Saving a file looks up its storage key directly, even with a long history of deleted files. The one-time index update pauses writes on SQLite. On PostgreSQL, reads and writes to the two storage tables can wait for the update to finish.
