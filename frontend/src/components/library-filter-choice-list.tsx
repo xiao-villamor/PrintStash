@@ -14,10 +14,6 @@ export type FilterChoice = {
   select: (checked: boolean) => void;
 };
 
-function measureRow(element: Element, entry: ResizeObserverEntry | undefined) {
-  return entry?.borderBoxSize?.[0]?.blockSize ?? element.getBoundingClientRect().height;
-}
-
 /** The values of one filter. A long list draws the rows near the reader and keeps every value reachable. */
 export function LibraryFilterChoiceList({
   choices,
@@ -30,12 +26,9 @@ export function LibraryFilterChoiceList({
   const root = useRef<HTMLDivElement>(null);
   const rowHeight = useRef(ESTIMATED_ROW_HEIGHT);
   const [scrollMargin, setScrollMargin] = useState(0);
-  const [lastFocused, setLastFocused] = useState<string | null>(null);
+  const [lastFocused, setLastFocused] = useState<string>();
   const windowed = choices.length > NATIVE_CHOICE_LIMIT;
-  const focusedIndex =
-    windowed && lastFocused !== null
-      ? choices.findIndex((choice) => choice.value === lastFocused)
-      : -1;
+  const focusedIndex = choices.findIndex((choice) => choice.value === lastFocused);
   // oxlint-disable-next-line react/incompatible-library -- Virtualizer is consumed only within this uncompiled renderer.
   const virtualizer = useVirtualizer({
     count: choices.length,
@@ -44,10 +37,9 @@ export function LibraryFilterChoiceList({
     initialOffset: () => scrollRef.current?.scrollTop ?? 0,
     getItemKey: useCallback((index: number) => choices[index]!.value, [choices]),
     estimateSize: () => rowHeight.current,
-    measureElement: (element, entry) => {
-      const height = measureRow(element, entry);
-      if (height === 0) return rowHeight.current;
-      if (element.getAttribute("data-index") === "0") rowHeight.current = height;
+    measureElement: (row) => {
+      const height = row.getBoundingClientRect().height || rowHeight.current;
+      if (row === root.current?.firstChild) rowHeight.current = height;
       return height;
     },
     scrollMargin,
@@ -55,9 +47,9 @@ export function LibraryFilterChoiceList({
     useFlushSync: false,
     rangeExtractor: useCallback(
       (range: Range) => {
-        const focusStops =
-          focusedIndex < 0 ? [] : [focusedIndex - 1, focusedIndex, focusedIndex + 1];
-        return [...new Set([0, ...focusStops, ...defaultRangeExtractor(range), range.count - 1])]
+        const focusStops = [focusedIndex - 1, focusedIndex, focusedIndex + 1];
+        const drawn = [0, ...focusStops, ...defaultRangeExtractor(range), range.count - 1];
+        return [...new Set(drawn)]
           .filter((index) => index >= 0 && index < range.count)
           .sort((a, b) => a - b);
       },
@@ -71,9 +63,7 @@ export function LibraryFilterChoiceList({
     if (!windowed || !list || !scroll) return;
     const measure = () =>
       setScrollMargin(
-        Math.round(
-          list.getBoundingClientRect().top - scroll.getBoundingClientRect().top + scroll.scrollTop,
-        ),
+        list.getBoundingClientRect().top - scroll.getBoundingClientRect().top + scroll.scrollTop,
       );
     measure();
     const observer = new ResizeObserver(measure);
@@ -81,9 +71,24 @@ export function LibraryFilterChoiceList({
     return () => observer.disconnect();
   }, [choices, windowed, scrollRef]);
 
-  const rows = windowed
-    ? virtualizer.getVirtualItems().map(({ index, start }) => ({ index, start }))
-    : choices.map((_, index) => ({ index, start: null }));
+  const row = (index: number, top?: number) => {
+    const { value, label, count, checked, select } = choices[index]!;
+    return (
+      <div
+        key={value}
+        ref={windowed ? virtualizer.measureElement : undefined}
+        data-index={index}
+        role="listitem"
+        aria-setsize={choices.length}
+        aria-posinset={index + 1}
+        onFocus={() => setLastFocused(value)}
+        className={windowed ? "absolute inset-x-0" : undefined}
+        style={{ top }}
+      >
+        <LibraryFilterChoice label={label} count={count} checked={checked} onChange={select} />
+      </div>
+    );
+  };
 
   return (
     <div
@@ -92,29 +97,9 @@ export function LibraryFilterChoiceList({
       className="relative"
       style={{ height: windowed ? virtualizer.getTotalSize() : undefined }}
     >
-      {rows.map(({ index, start }) => {
-        const choice = choices[index]!;
-        return (
-          <div
-            key={choice.value}
-            ref={start === null ? undefined : virtualizer.measureElement}
-            data-index={index}
-            role="listitem"
-            aria-setsize={choices.length}
-            aria-posinset={index + 1}
-            onFocus={() => setLastFocused(choice.value)}
-            className={start === null ? undefined : "absolute inset-x-0"}
-            style={{ top: start === null ? undefined : start - scrollMargin }}
-          >
-            <LibraryFilterChoice
-              label={choice.label}
-              count={choice.count}
-              checked={choice.checked}
-              onChange={choice.select}
-            />
-          </div>
-        );
-      })}
+      {windowed
+        ? virtualizer.getVirtualItems().map(({ index, start }) => row(index, start - scrollMargin))
+        : choices.map((_, index) => row(index))}
     </div>
   );
 }

@@ -488,17 +488,15 @@ export function LibraryFilterPicker({
                       onChange={(key, value) => onChange(key, value ? [value] : [])}
                     />
                   </div>
+                ) : group.choices.length > 0 ? (
+                  <LibraryFilterChoiceList choices={group.choices} scrollRef={results} />
                 ) : (
-                  <>
-                    {group.choices.length > 0 && (
-                      <LibraryFilterChoiceList choices={group.choices} scrollRef={results} />
-                    )}
-                    {group.choices.length === 0 && !loading && !error && (
-                      <p role="status" className="px-2 py-3 text-xs text-muted-foreground">
-                        {t("library.filters.noValues")}
-                      </p>
-                    )}
-                  </>
+                  !loading &&
+                  !error && (
+                    <p role="status" className="px-2 py-3 text-xs text-muted-foreground">
+                      {t("library.filters.noValues")}
+                    </p>
+                  )
                 )}
               </section>
             );

@@ -88,6 +88,7 @@ test.describe("filter choices with thousands of tags", () => {
       }),
     );
 
+    expect(steps.length).toBeGreaterThan(15);
     expect(Math.max(...steps)).toBeLessThan(0.1);
   });
 
@@ -104,7 +105,7 @@ test.describe("filter choices with thousands of tags", () => {
     await expect(tag(page, 39)).toBeFocused();
   });
 
-  test("scrolls the list with Home, End and the arrow keys", async ({ page }) => {
+  test("scrolls the list from the keyboard", async ({ page }) => {
     await page.goto("/");
     await openTags(page);
     await tag(page, 0).focus();
@@ -120,9 +121,9 @@ test.describe("filter choices with thousands of tags", () => {
 
   test("continues from the focused tag after scrolling away", async ({ page }) => {
     await page.goto("/");
-    const picker = await openTags(page);
+    await openTags(page);
     await tag(page, 5).focus();
-    await picker.getByRole("list").hover();
+    await tag(page, 5).hover();
     await page.mouse.wheel(0, 20_000);
     await expect(tag(page, 5)).not.toBeInViewport();
 
