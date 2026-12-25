@@ -85,8 +85,38 @@ class _CastTargets(ast.NodeVisitor):
         self.generic_visit(node)
         self.bindings = outer
 
-    def visit_Call(self, node: ast.Call) -> None:
-        func = node.func
+    def visit_Assign(self, node: ast.Assign) -> None:
+        self.visit(node.value)
+        binding = self._cast_name(node.value)
+        for target in node.targets:
+            self.visit(target)
+            if binding is not None and isinstance(target, ast.Name):
+                self.bindings[target.id] = binding
+
+    def visit_ListComp(
+        self, node: ast.ListComp | ast.SetComp | ast.DictComp | ast.GeneratorExp
+    ) -> None:
+        self.visit(node.generators[0].iter)
+        outer = self.bindings
+        self.bindings = outer.copy()
+        for index, generator in enumerate(node.generators):
+            if index:
+                self.visit(generator.iter)
+            self.visit(generator.target)
+            for condition in generator.ifs:
+                self.visit(condition)
+        if isinstance(node, ast.DictComp):
+            self.visit(node.key)
+            self.visit(node.value)
+        else:
+            self.visit(node.elt)
+        self.bindings = outer
+
+    visit_SetComp = visit_ListComp
+    visit_DictComp = visit_ListComp
+    visit_GeneratorExp = visit_ListComp
+
+    def _cast_name(self, func: ast.expr) -> str | None:
         parts = []
         while isinstance(func, ast.Attribute):
             parts.append(func.attr)
@@ -97,12 +127,15 @@ class _CastTargets(ast.NodeVisitor):
             if method == "cast" and (
                 module in TYPING or module.partition(".")[0] in OURS
             ):
-                if node.args:
-                    self.targets.append(node.args[0])
-                else:
-                    self.targets.extend(
-                        k.value for k in node.keywords if k.arg == "typ"
-                    )
+                return name
+        return None
+
+    def visit_Call(self, node: ast.Call) -> None:
+        if self._cast_name(node.func) is not None:
+            if node.args:
+                self.targets.append(node.args[0])
+            else:
+                self.targets.extend(k.value for k in node.keywords if k.arg == "typ")
         self.generic_visit(node)
 
 

@@ -15,6 +15,7 @@ from pathlib import Path
 
 import pytest
 
+from scripts.type_escapes import Escapes, escapes
 from tests.paths import BACKEND_DIR
 
 SCRIPT = BACKEND_DIR / "scripts/check_type_scope.py"
@@ -377,6 +378,61 @@ ONE_ANY = "from typing import Any\n\nfirst: Any = 1\n"
 
 
 class TestEscapes:
+    def test_counts_casts_across_comprehension(self):
+        source = """
+from typing import Any, cast
+direct = cast("Any", None)
+c = cast
+a = c("Any", None)
+xs = [cast for cast in [1, 2]]
+b = cast("Any", None)
+"""
+
+        assert escapes(source) == Escapes(any=3)
+
+    @pytest.mark.parametrize(
+        "binding",
+        [
+            "from typing import cast as original\nc = original",
+            "import typing_extensions as t\nc = t.cast",
+            "import app.shared as shared\nc = shared.cast",
+            "from printstash_core.shared import cast\nc = cast",
+        ],
+    )
+    def test_resolves_cast_alias(self, binding):
+        source = f"from typing import Any\n{binding}\nalias = c\nc = str\n"
+
+        assert escapes(source + "alias(typ='Any', val=None)") == Escapes(any=1)
+
+    @pytest.mark.parametrize(
+        "body",
+        [
+            "c = cast\nc = str\nc('Any', None)",
+            "c = cast\ndef f(c): return c('Any', None)",
+            "c = str\ndef f(): c = cast\nc('Any', None)",
+            "import unrelated\nc = unrelated.cast\nc('Any', None)",
+            "c = cast\nc(str, 'Any')",
+        ],
+    )
+    def test_rejects_non_cast_alias(self, body):
+        source = f"from typing import Any, cast\n{body}"
+
+        assert escapes(source) == Escapes()
+
+    @pytest.mark.parametrize(
+        ("expression", "expected"),
+        [
+            ("[cast for cast in cast('list[Any]', [])]", 1),
+            ("{cast('Any', x) for cast in funcs}", 0),
+            ("{cast('Any', x): cast('Any', y) for cast in funcs}", 0),
+            ("(x for cast in funcs if cast('Any', 1) for x in cast('Any', xs))", 0),
+        ],
+    )
+    def test_scopes_comprehension_cast(self, expression, expected):
+        source = f"from typing import Any, cast\n{expression}"
+
+        assert escapes(source) == Escapes(any=expected)
+
     def test_reads_many_committed_paths_in_one_git_process(
         self, repository, monkeypatch
     ):
