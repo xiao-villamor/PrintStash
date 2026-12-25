@@ -68,11 +68,7 @@ def print_options(
     plate_index: int | None = None,
     capabilities: CapabilityLookup = capabilities_for_provider,
 ) -> PrintOptionsRead:
-    """Rank one Design Version's known-good Revisions for *printer*.
-
-    Only that version's G-code is considered: a Model whose active version
-    has none offers no option rather than another version's file.
-    """
+    """Rank one Design Version's known-good Revisions for *printer*."""
     assert printer.id is not None
     known_good = (
         live(File),

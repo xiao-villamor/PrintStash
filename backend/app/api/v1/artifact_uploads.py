@@ -213,10 +213,6 @@ def _require_model_target(
     )
     if request.purpose == "revision":
         design_versions.revision_target(session, model_id, request.design_version_id)
-        if request.design_version_id is not None:
-            design_versions.require_open_version(
-                session, model_id, request.design_version_id
-            )
     else:
         design_versions.check_new_version(
             session,

@@ -46,6 +46,7 @@ from app.modules.ingestion.ingestion import (
     ingest_staged_file,
     resolve_write_target,
 )
+from app.modules.library import design_versions
 from app.modules.library.design_versions import revision_target
 from app.modules.sources import external_library
 from app.modules.sources.root_binding import ExternalRootBindingError
@@ -344,6 +345,7 @@ class TestIngestIntoExternalLibrary:
             revision_status=None,
             revision_notes=None,
             is_recommended=False,
+            design=design_versions.revision_target(db_session, indexed.model.id, None),
         )
 
         assert revision.model_id == indexed.model_id

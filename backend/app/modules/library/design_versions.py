@@ -93,11 +93,14 @@ def revision_target(
 ) -> DesignTarget:
     """The version a G-code Revision added to a Model joins.
 
-    An explicit choice wins. A Model with one version (or none yet) has no
-    ambiguity; a Model with several versions must be told, because a Revision
-    sliced from one design is never assigned to another by guesswork.
+    An explicit choice wins, if it is an open version of this Model. A Model
+    with one version (or none yet) has no ambiguity; a Model with several
+    versions must be told, because a Revision sliced from one design is never
+    assigned to another by guesswork.
     """
     if version_id is not None:
+        if version_of(session, model_id, version_id).archived_at is not None:
+            raise OperationError("design_version_archived", kind=ErrorKind.CONFLICT)
         return ExistingDesign(version_id)
     versions = session.exec(
         select(DesignVersion.id).where(DesignVersion.model_id == model_id).limit(2)
@@ -111,13 +114,6 @@ def revision_target(
     if model is None:
         raise OperationError("model_not_found", kind=ErrorKind.NOT_FOUND)
     return SourceDesign(model.hash)
-
-
-def require_open_version(session: Session, model_id: int, version_id: int) -> None:
-    """Refuse a version outside the Model, or one that was archived."""
-    version = version_of(session, model_id, version_id)
-    if version.archived_at is not None:
-        raise OperationError("design_version_archived", kind=ErrorKind.CONFLICT)
 
 
 def check_new_version(

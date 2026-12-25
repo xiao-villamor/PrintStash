@@ -27,9 +27,6 @@ from app.db.models import (
     Collection,
     CollectionPermission,
     CollectionTagLink,
-    DesignSourceHash,
-    DesignVersion,
-    DesignVersionParent,
     Document,
     ExternalLibrary,
     File,
@@ -78,6 +75,7 @@ from app.db.transactions import begin_write
 from app.modules.analytics.outbox import invalidate_costs
 from app.modules.library import (
     collection_covers,
+    design_purge,
     part_options,
     source_tombstones,
 )
@@ -1475,16 +1473,7 @@ def hard_delete_model(
     # ModelTagLink rows. Doing both makes the ORM's cascade try to delete rows
     # this manual DELETE already removed -> StaleDataError on commit (purging any
     # *tagged* model, including the expired-trash cron, would 500).
-    model.active_design_version_id = None
-    session.add(model)
-    session.flush()
-    session.exec(
-        delete(DesignSourceHash).where(col(DesignSourceHash.model_id) == model.id)
-    )
-    session.exec(
-        delete(DesignVersionParent).where(col(DesignVersionParent.model_id) == model.id)
-    )
-    session.exec(delete(DesignVersion).where(col(DesignVersion.model_id) == model.id))
+    design_purge.purge_history(session, model)
     session.delete(model)
     content_changed(session, "model", [model.id])
 

@@ -3018,7 +3018,7 @@
                 "type": "null"
               }
             ],
-            "description": "Design Version the revision was sliced from; required when the model has several.",
+            "description": "Design Version it was sliced from; required with several.",
             "title": "Design Version Id"
           },
           "file": {

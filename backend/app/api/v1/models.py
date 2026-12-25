@@ -1379,8 +1379,7 @@ def add_gcode_revision(
     design_version_id: Optional[int] = Form(
         None,
         ge=1,
-        description="Design Version the revision was sliced from; required when "
-        "the model has several.",
+        description="Design Version it was sliced from; required with several.",
     ),
     authorization: RevisionUploadActor = Depends(authorize_revision_upload),
 ) -> ModelRead:
@@ -1404,8 +1403,6 @@ def add_gcode_revision(
 
         assert model.id is not None
         design = design_versions.revision_target(session, model.id, design_version_id)
-        if design_version_id is not None:
-            design_versions.require_open_version(session, model.id, design_version_id)
         staged = _stage_gcode_upload(file, suffix)
         try:
             # Hashing and publishing the bytes are blocking file I/O; parsing and

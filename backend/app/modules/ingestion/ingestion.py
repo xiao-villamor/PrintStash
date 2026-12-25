@@ -36,7 +36,6 @@ from app.core.errors import OperationError
 from app.core.logging import get_logger
 from app.core.time import utcnow
 from app.db.models import (
-    SUFFIX_TO_FILE_TYPE,
     ArchiveMember,
     ArtifactMaterialRequirement,
     Collection,
@@ -68,16 +67,8 @@ from app.modules.ingestion.commit_outcome import (
 )
 from app.modules.ingestion.profile_names import profile_model_name
 from app.modules.ingestion.unused_models import withdrawn_on_failure
-from app.modules.library import taxonomy
-from app.modules.library.design_versions import (
-    DesignTarget,
-    ExistingDesign,
-    NewDesign,
-    SourceDesign,
-    model_for_source,
-    place_artifact,
-    record_model_source,
-)
+from app.modules.library import design_versions, taxonomy
+from app.modules.library.design_versions import SourceDesign
 from app.modules.library.restore_destination import restore_destination
 from app.modules.library.volume_metadata import incoming_volume
 from app.modules.storage import storage
@@ -415,7 +406,7 @@ def resolve_or_create_model(
     created changes who may see it: it is briefly visible at the root, and
     every open library view must assume its access changed and start over.
     """
-    existing = model_for_source(session, dedup_hash)
+    existing = design_versions.model_for_source(session, dedup_hash)
     if existing is None:
         name = checked_model_name(model_name)
         home = collection() if collection is not None else None
@@ -430,13 +421,13 @@ def resolve_or_create_model(
         session.add(model)
         try:
             session.flush()
-            record_model_source(session, model)
+            design_versions.record_model_source(session, model)
             content_changed(session, "model", (row.id for row in (model,)))
             session.commit()
         except IntegrityError:
             # Another upload of the same bytes won the race between the SELECT
             session.rollback()
-            existing = model_for_source(session, dedup_hash)
+            existing = design_versions.model_for_source(session, dedup_hash)
             if existing is None:
                 raise
         else:
@@ -546,7 +537,7 @@ class ArtifactCommand:
     original_filename: str
     file_type: FileType
     blob_hash: str
-    design: DesignTarget
+    design: design_versions.DesignTarget
     destination: Destination = VaultDestination()
     revision: Revision = Revision()
     meta: dict[str, Any] | None = None
@@ -771,7 +762,7 @@ def _record(
     external = not isinstance(destination, VaultDestination)
     revision = command.revision
     is_recommended = revision.is_recommended
-    design_version = place_artifact(
+    design_version = design_versions.place_artifact(
         session, model_id, command.design, command.file_type
     )
     assert design_version.id is not None
@@ -1369,7 +1360,7 @@ def commit_staged_artifact(
                     blob_hash=blob_hash,
                     design=SourceDesign(dedup_hash)
                     if artifact.design_version_id is None
-                    else ExistingDesign(artifact.design_version_id),
+                    else design_versions.ExistingDesign(artifact.design_version_id),
                     destination=dest,
                     revision=Revision(
                         label=artifact.revision_label,
@@ -1508,7 +1499,7 @@ def add_gcode_revision_to_model(
     revision_status: FileRevisionStatus | None,
     revision_notes: str | None,
     is_recommended: bool,
-    design: DesignTarget,
+    design: design_versions.DesignTarget,
     staged_origin: StagedRemoteObject | None = None,
     ingestion_key: str | None = None,
 ) -> File:
@@ -1562,59 +1553,4 @@ def add_gcode_revision_to_model(
     content_changed(session, "model", [model.id])
     session.commit()
     session.refresh(file_row)
-    return file_row
-
-
-def add_design_version_to_model(
-    *,
-    session: Session,
-    model: Model,
-    staged_path: Path,
-    original_filename: str,
-    parent_ids: tuple[int, ...],
-    label: str | None,
-    notes: str | None,
-    created_by: int | None,
-    ingestion_key: str,
-    staged_origin: StagedRemoteObject | None = None,
-) -> File:
-    """Publish a new Design Version whose primary file is the staged geometry.
-
-    The version, its ancestry, its source identity and the File commit in one
-    transaction, so no reader sees a version without its geometry. The active
-    version is left alone: only an explicit activation changes it.
-    """
-    assert model.id is not None
-    file_type = SUFFIX_TO_FILE_TYPE.get(Path(original_filename).suffix.lower())
-    if file_type is None:
-        raise OperationError("unsupported_file_type")
-    blob_hash = sha256_file(staged_path, on_chunk=checkpoint)
-    dest = resolve_write_target(
-        session,
-        model=model,
-        original_filename=original_filename,
-        collection=None,
-        target_library_id=None,
-    )
-    file_row = persist_artifact(
-        session,
-        ArtifactCommand(
-            model=model,
-            staged_path=staged_path,
-            original_filename=original_filename,
-            file_type=file_type,
-            blob_hash=blob_hash,
-            design=NewDesign(
-                parent_ids=parent_ids,
-                source_sha256=blob_hash,
-                label=label.strip() if label and label.strip() else None,
-                notes=notes.strip() if notes and notes.strip() else None,
-                created_by=created_by,
-            ),
-            destination=dest,
-            ingestion_key=ingestion_key,
-            staged_origin=staged_origin,
-        ),
-    )
-    assert file_row.id is not None
     return file_row

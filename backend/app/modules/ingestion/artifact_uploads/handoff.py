@@ -9,8 +9,9 @@ mirrors its terminal result onto the upload session.
 from __future__ import annotations
 
 import json
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 from sqlmodel import Session, select
 
@@ -22,6 +23,7 @@ from app.db.models import (
     ArtifactUploadSession,
     ArtifactUploadState,
     CollectionRole,
+    File,
     FileRevisionStatus,
     FileType,
     JobKind,
@@ -36,14 +38,15 @@ from app.db.stored_ids import stored_id
 from app.modules.identity import rbac
 from app.modules.ingestion import staging_leases
 from app.modules.ingestion.commit_outcome import settle_if_committed
+from app.modules.ingestion.design_version_intake import add_design_version_to_model
 from app.modules.ingestion.ingestion import (
     StagedArtifact,
-    add_design_version_to_model,
     add_gcode_revision_to_model,
     ingest_staged_file,
 )
 from app.modules.ingestion.moved_bytes import restore_moved_bytes
 from app.modules.library import design_versions
+from app.modules.storage.storage_backend.contracts import StagedRemoteObject
 from app.modules.work.contracts import JobContext, JobOutcome
 from app.modules.work.jobs import TERMINAL_STATES, status_of
 from app.modules.work.jobs import jobs as registry
@@ -80,6 +83,55 @@ def _authorized_model(
         session, owner, model.collection_id, CollectionRole.EDIT
     )
     return model
+
+
+@dataclass(frozen=True)
+class _ModelUpload:
+    purpose: str
+    filename: str
+    options: dict[str, Any]
+    owner_user_id: int
+    job_id: str
+
+
+def _attach_to_model(
+    session: Session,
+    model: Model,
+    upload: _ModelUpload,
+    staged_path: Path,
+    staged_origin: StagedRemoteObject | None,
+) -> File:
+    """Record a Revision or a new Design Version from the verified bytes."""
+    if upload.purpose == "revision":
+        return add_gcode_revision_to_model(
+            session=session,
+            model=model,
+            staged_path=staged_path,
+            staged_origin=staged_origin,
+            original_filename=upload.filename,
+            revision_label=upload.options.get("revision_label"),
+            revision_status=FileRevisionStatus(
+                upload.options.get("revision_status") or FileRevisionStatus.NEEDS_TEST
+            ),
+            revision_notes=upload.options.get("revision_notes"),
+            is_recommended=bool(upload.options.get("is_recommended", False)),
+            design=design_versions.revision_target(
+                session, stored_id(model), upload.options.get("design_version_id")
+            ),
+            ingestion_key=upload.job_id,
+        )
+    return add_design_version_to_model(
+        session=session,
+        model=model,
+        staged_path=staged_path,
+        staged_origin=staged_origin,
+        original_filename=upload.filename,
+        parent_ids=tuple(upload.options.get("parent_version_ids") or ()),
+        label=upload.options.get("version_label"),
+        notes=upload.options.get("version_notes"),
+        created_by=upload.owner_user_id,
+        ingestion_key=upload.job_id,
+    )
 
 
 def run_verified_upload_ingestion(
@@ -130,38 +182,13 @@ def run_verified_upload_ingestion(
         try:
             with session_factory.scoped_session() as session:
                 model = _authorized_model(session, target_id, owner_user_id)
-                if purpose == "revision":
-                    file_row = add_gcode_revision_to_model(
-                        session=session,
-                        model=model,
-                        staged_path=staged_path,
-                        staged_origin=staged_origin,
-                        original_filename=filename,
-                        revision_label=options.get("revision_label"),
-                        revision_status=FileRevisionStatus(
-                            options.get("revision_status")
-                            or FileRevisionStatus.NEEDS_TEST
-                        ),
-                        revision_notes=options.get("revision_notes"),
-                        is_recommended=bool(options.get("is_recommended", False)),
-                        design=design_versions.revision_target(
-                            session, stored_id(model), options.get("design_version_id")
-                        ),
-                        ingestion_key=job_id,
-                    )
-                else:
-                    file_row = add_design_version_to_model(
-                        session=session,
-                        model=model,
-                        staged_path=staged_path,
-                        staged_origin=staged_origin,
-                        original_filename=filename,
-                        parent_ids=tuple(options.get("parent_version_ids") or ()),
-                        label=options.get("version_label"),
-                        notes=options.get("version_notes"),
-                        created_by=owner_user_id,
-                        ingestion_key=job_id,
-                    )
+                file_row = _attach_to_model(
+                    session,
+                    model,
+                    _ModelUpload(purpose, filename, options, owner_user_id, job_id),
+                    staged_path,
+                    staged_origin,
+                )
                 job_context.finish(
                     JobOutcome.COMPLETED,
                     model_id=model.id,
