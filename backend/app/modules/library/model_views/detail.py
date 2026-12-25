@@ -44,7 +44,7 @@ from app.schemas.provenance import (
     ProvenanceSourceRead,
 )
 
-from .access import _effective_model_role
+from .access import effective_model_role
 from .extensions import similarity_summaries
 from .previews import summaries as preview_summaries
 from .projections import _file_reads_with_revisions, collection_name_for, thumb_url
@@ -166,7 +166,7 @@ def detail(session: Session, model_id: int, user: User) -> ModelRead | None:
     m = session.get(Model, model_id)
     if m is None or m.deleted_at is not None:
         return None
-    role = _effective_model_role(session, user, m)
+    role = effective_model_role(session, user, m)
     if not rbac.role_allows(role, CollectionRole.VIEW):
         return None
 

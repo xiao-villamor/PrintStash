@@ -37,7 +37,7 @@ from app.schemas.design_versions import (
     DesignVersionRead,
 )
 
-from .access import _effective_model_role
+from .access import effective_model_role
 
 DEFAULT_PAGE = 100
 MAX_PAGE = 200
@@ -48,7 +48,7 @@ def visible_model(session: Session, user: User, model_id: int) -> Model:
     model = session.get(Model, model_id)
     if model is None or model.deleted_at is not None:
         raise OperationError("model_not_found", kind=ErrorKind.NOT_FOUND)
-    role = _effective_model_role(session, user, model)
+    role = effective_model_role(session, user, model)
     if not rbac.role_allows(role, CollectionRole.VIEW):
         raise OperationError("model_not_found", kind=ErrorKind.NOT_FOUND)
     return model

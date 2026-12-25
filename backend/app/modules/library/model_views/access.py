@@ -13,7 +13,7 @@ __all__ = ["accessible_live_model_ids_stmt"]
 _apply_model_access = rbac.apply_model_access
 
 
-def _effective_model_role(
+def effective_model_role(
     session: Session,
     user: User,
     model: Model,
