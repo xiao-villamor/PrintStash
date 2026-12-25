@@ -897,6 +897,39 @@ class TestListFiles:
         assert (await client.list_files())[0]["filename"] == "cube.gcode"
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("display_name", [None, ""])
+    async def test_uses_the_short_name_without_a_display_label(
+        self, display_name: str | None
+    ) -> None:
+        body = {"files": [{"name": "CUBE~1.GCO", "display_name": display_name}]}
+        client = make_client(responding(**{"/api/v1/files/local/": body}))
+
+        assert (await client.list_files())[0]["filename"] == "CUBE~1.GCO"
+
+    @pytest.mark.asyncio
+    async def test_ignores_firmware_beside_print_files(self) -> None:
+        body = {
+            "children": [
+                {"name": "update.bbf", "type": "FIRMWARE"},
+                {
+                    "name": "GEAR~1.BGC",
+                    "display_name": "gear.bgcode",
+                    "type": "PRINT_FILE",
+                },
+            ]
+        }
+        client = make_client(responding(**{"/api/v1/files/local/": body}))
+
+        assert [row["path"] for row in await client.list_files()] == ["GEAR~1.BGC"]
+
+    @pytest.mark.asyncio
+    async def test_keeps_a_zero_modification_timestamp(self) -> None:
+        body = {"files": [{"path": "part.gcode", "m_timestamp": 0, "modified": 123}]}
+        client = make_client(responding(**{"/api/v1/files/local/": body}))
+
+        assert (await client.list_files())[0]["modified"] == 0
+
+    @pytest.mark.asyncio
     async def test_reads_a_listing_under_a_files_key(self) -> None:
         client = make_client(
             responding(
@@ -911,10 +944,43 @@ class TestListFiles:
         assert [item["path"] for item in await client.list_files()] == ["cube.gcode"]
 
     @pytest.mark.asyncio
-    async def test_returns_nothing_for_an_empty_listing(self) -> None:
-        client = make_client(responding(**{"/api/v1/files/local/": {"children": []}}))
+    @pytest.mark.parametrize("body", [[], {"files": []}, {"children": []}])
+    async def test_returns_nothing_for_an_empty_listing(self, body: object) -> None:
+        client = make_client(lambda _: httpx.Response(200, json=body))
 
         assert await client.list_files() == []
+
+    @pytest.mark.asyncio
+    async def test_preserves_provider_paths_in_nested_listings(self) -> None:
+        body = {
+            "type": "FOLDER",
+            "children": [
+                {"type": "folder", "name": "empty", "children": []},
+                {
+                    "type": "FOLDER",
+                    "name": "models",
+                    "children": [
+                        {
+                            "type": "FOLDER",
+                            "name": "parts",
+                            "children": [
+                                {"display_name": "gear.bgcode"},
+                                {
+                                    "path": "other/CUBE~1.GCO",
+                                    "display_name": "cube.gcode",
+                                },
+                            ],
+                        }
+                    ],
+                },
+            ],
+        }
+        client = make_client(responding(**{"/api/v1/files/local/": body}))
+
+        assert [row["path"] for row in await client.list_files()] == [
+            "models/parts/gear.bgcode",
+            "other/CUBE~1.GCO",
+        ]
 
     @pytest.mark.asyncio
     async def test_reads_a_listing_returned_as_a_bare_array(self) -> None:
@@ -929,38 +995,81 @@ class TestListFiles:
         assert [item["path"] for item in await client.list_files()] == ["a.gcode"]
 
     @pytest.mark.asyncio
-    async def test_returns_nothing_when_the_listing_is_the_wrong_shape(self) -> None:
-        client = make_client(
-            responding(**{"/api/v1/files/local/": {"children": "unavailable"}})
-        )
+    @pytest.mark.parametrize(
+        "body",
+        [
+            None,
+            "unavailable",
+            {},
+            {"children": "unavailable"},
+            {"files": None},
+            {"error": {}, "children": []},
+            {"success": False, "children": []},
+            {"ok": False, "files": [{"name": "cube.gcode"}]},
+            {"children": [], "files": [{"name": "cube.gcode"}]},
+            {"type": "PRINT_FILE", "children": []},
+        ],
+    )
+    async def test_rejects_an_unconfirmed_listing(self, body: object) -> None:
+        client = make_client(lambda _: httpx.Response(200, json=body))
 
-        assert await client.list_files() == []
+        with pytest.raises(PrusaLinkError) as error:
+            await client.list_files()
+
+        assert error.value.code == "provider_invalid_response"
 
     @pytest.mark.asyncio
-    async def test_skips_an_entry_that_is_not_a_mapping(self) -> None:
-        client = make_client(
-            responding(**{"/api/v1/files/local/": {"children": ["cube.gcode"]}})
-        )
+    @pytest.mark.parametrize("status", [204, 206, 302])
+    async def test_requires_a_complete_file_response(self, status: int) -> None:
+        def handler(request: httpx.Request) -> httpx.Response:
+            if request.url.path == "/api/v1/storage":
+                return httpx.Response(404)
+            return httpx.Response(status, json={"children": []})
 
-        assert await client.list_files() == []
+        with pytest.raises(PrusaLinkError) as error:
+            await make_client(handler).list_files()
+
+        assert error.value.code == "provider_invalid_response"
 
     @pytest.mark.asyncio
-    async def test_skips_a_folder_whose_children_are_the_wrong_shape(self) -> None:
-        client = make_client(
-            responding(
-                **{
-                    "/api/v1/files/local/": {
-                        "children": [
-                            {"name": "sub", "type": "FOLDER", "children": "broken"}
-                        ]
-                    }
-                }
-            )
-        )
+    @pytest.mark.parametrize(
+        "item",
+        [
+            "cube.gcode",
+            None,
+            {},
+            {"name": "  "},
+            {"name": 1},
+            {"name": False, "display_name": "cube.gcode"},
+            {"path": [], "name": "cube.gcode"},
+            {"path": None, "name": "cube.gcode"},
+            {"type": None, "name": "cube.gcode"},
+            {"type": " ", "name": "cube.gcode"},
+            {"name": "sub", "type": "FOLDER", "files": [{"name": "lost.gcode"}]},
+            {"name": "sub", "type": "FOLDER", "children": [], "ok": False},
+            {"path": " / "},
+            {"name": "bad\0.gcode"},
+            {"display_name": {}},
+            {"name": "sub", "type": ["FOLDER"]},
+            {"name": "cube.gcode", "children": [{"name": "lost.gcode"}]},
+            {"name": "sub", "type": "FOLDER"},
+            {"name": "sub", "type": "FOLDER", "children": "broken"},
+            {"name": "sub", "type": "FOLDER", "children": None},
+            {"type": "FOLDER", "children": [{"name": "lost.gcode"}]},
+            {"name": "sub", "type": "FOLDER", "children": [{"name": "a.gcode"}, {}]},
+            {"name": "sub", "type": "FOLDER", "children": [], "error": "failed"},
+        ],
+    )
+    async def test_rejects_the_whole_listing_for_a_bad_entry(
+        self, item: object
+    ) -> None:
+        body = {"children": [{"name": "valid.gcode"}, item]}
+        client = make_client(responding(**{"/api/v1/files/local/": body}))
 
-        # A folder is never itself a printable file, so it must not be listed
-        # as one when its contents cannot be read.
-        assert await client.list_files() == []
+        with pytest.raises(PrusaLinkError) as error:
+            await client.list_files()
+
+        assert error.value.code == "provider_invalid_response"
 
 
 class TestUpload:

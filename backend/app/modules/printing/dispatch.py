@@ -32,6 +32,7 @@ from app.db.models import (
     PrintJobState,
     User,
 )
+from app.db.stored_ids import stored_id
 from app.db.transactions import begin_write, rollback_on_failure
 from app.modules.identity import printer_rbac, rbac
 from app.modules.media.sliced_gcode import selected_plate
@@ -148,7 +149,7 @@ async def send_to_printer(
     provider_builder: Callable[[Printer], PrinterProviderClient],
     backend_provider: Callable[[], StorageBackend],
 ) -> PrintJobRead:
-    p = _require_printer_role(session, current_user, printer_id, PrinterRole.PRINT)
+    p = require_printer_role(session, current_user, printer_id, PrinterRole.PRINT)
     authority = dispatch_leases.DispatchAuthority.capture(printer_id, current_user)
     provider = provider_builder(p)
     if not provider.capabilities.can_upload:
@@ -159,7 +160,7 @@ async def send_to_printer(
     artifact_format = declared_print_artifact_format(f.original_filename)
     if not provider.capabilities.accepts_format(artifact_format):
         raise OperationError("artifact_format_not_supported", kind=ErrorKind.CONFLICT)
-    _require_file_role(session, current_user, f, CollectionRole.EDIT)
+    require_file_role(session, current_user, f, CollectionRole.EDIT)
     plan = payload.requested_plan()
     bound = bool(plan) and payload.spool_selection_target is not None
     plate_index = await asyncio.to_thread(selected_plate, f, payload.plate_index)
@@ -231,7 +232,7 @@ async def send_to_printer(
         )
         begin_write(session, immediate=True)
         production_attempts.lock_printer(session, printer_id)
-        _require_printer_role(session, current_user, printer_id, PrinterRole.PRINT)
+        require_printer_role(session, current_user, printer_id, PrinterRole.PRINT)
         current_printer = session.get(Printer, printer_id, populate_existing=True)
         current_artifact = session.get(File, payload.file_id, populate_existing=True)
         if (
@@ -242,7 +243,7 @@ async def send_to_printer(
         ):
             raise OperationError("stock_selection_changed", kind=ErrorKind.CONFLICT)
         p, f = current_printer, current_artifact
-        _require_file_role(session, current_user, f, CollectionRole.EDIT)
+        require_file_role(session, current_user, f, CollectionRole.EDIT)
         if (
             stock is None
             or fleet.admitted_plate(stock, f) != plate_index
@@ -432,11 +433,21 @@ async def send_to_printer(
         dispatch_leases.complete_upload(session, attempt)
     session.commit()
     session.refresh(job)
+    return dispatch_receipt(
+        session, job, f, include_feeds=bool(payload.feed_assignment)
+    )
+
+
+def dispatch_receipt(
+    session: Session, job: PrintJob, artifact: File | None, *, include_feeds: bool
+) -> PrintJobRead:
+    """Return the committed job with the feed and reproducibility evidence it owns."""
+    job_id = stored_id(job)
     return PrintJobRead(
         feed_assignment=[
             FeedAssignmentRead.model_validate(row.model_dump())
             for row in feed_assignments.selections_for_jobs(
-                session, {job_id} if payload.feed_assignment else set()
+                session, {job_id} if include_feeds else set()
             ).get(job_id, [])
         ],
         **job.model_dump(
@@ -444,7 +455,7 @@ async def send_to_printer(
         ),
         **reproducibility_payload(
             job,
-            file_type=f.file_type,
+            file_type=artifact.file_type if artifact is not None else None,
             download_url=(
                 f"/api/v1/files/{job.file_id}/download"
                 if job.source == "vault" or job.artifact_evidence.endswith("_archived")
@@ -470,7 +481,7 @@ def _require_live_row[T: (Printer, File, Model)](
     return row
 
 
-def _require_printer_role(
+def require_printer_role(
     session: Session, actor: User, printer_id: int, minimum: PrinterRole
 ) -> Printer:
     if not actor.is_active:
@@ -482,7 +493,7 @@ def _require_printer_role(
     return printer
 
 
-def _require_file_role(
+def require_file_role(
     session: Session, actor: User, file_row: File, minimum: CollectionRole
 ) -> None:
     model = _require_live_row(session, Model, file_row.model_id, "file_not_found")

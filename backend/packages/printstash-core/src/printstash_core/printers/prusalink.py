@@ -59,6 +59,34 @@ PRUSALINK_CAPABILITIES = ProviderCapabilities(
 HttpClientFactory = Callable[..., httpx.AsyncClient]
 
 
+def _invalid_response() -> PrusaLinkError:
+    return PrusaLinkError(
+        "prusalink_invalid_response", code="provider_invalid_response"
+    )
+
+
+def _listing_text(item: Mapping[str, object], key: str) -> str | None:
+    if key not in item:
+        return None
+    value = item[key]
+    if key == "display_name" and value in (None, ""):
+        return None
+    if (
+        not isinstance(value, str)
+        or not value.strip().lstrip("/").strip()
+        or "\0" in value
+    ):
+        raise _invalid_response()
+    return value
+
+
+def _listing_kind(item: Mapping[str, object]) -> str | None:
+    if "error" in item or item.get("ok") is False or item.get("success") is False:
+        raise _invalid_response()
+    kind = _listing_text(item, "type")
+    return kind.upper() if kind else None
+
+
 def _run_id(value: object) -> str | None:
     """PrusaLink's numeric job ID as text; anything else is no ID."""
     if isinstance(value, bool):
@@ -124,7 +152,13 @@ class PrusaLinkClient:
         )
 
     async def _request(
-        self, method: str, path: str, *, starting: bool = False, **kwargs: Any
+        self,
+        method: str,
+        path: str,
+        *,
+        starting: bool = False,
+        expected_status: int | None = None,
+        **kwargs: Any,
     ) -> Any:
         allow_not_found = bool(kwargs.pop("allow_not_found", False))
         try:
@@ -162,6 +196,8 @@ class PrusaLinkClient:
                 f"prusalink_http_{response.status_code}",
                 code="provider_transport_error",
             )
+        if expected_status is not None and response.status_code != expected_status:
+            raise _invalid_response()
         if response.status_code == 204 or not response.content:
             return {"ok": True}
         try:
@@ -171,9 +207,7 @@ class PrusaLinkClient:
                 raise PrusaLinkError(
                     "dispatch_outcome_unknown", code="dispatch_outcome_unknown"
                 ) from exc
-            raise PrusaLinkError(
-                "prusalink_invalid_response", code="provider_invalid_response"
-            ) from exc
+            raise _invalid_response() from exc
 
     @staticmethod
     def _file_path(remote_filename: str) -> str:
@@ -348,38 +382,52 @@ class PrusaLinkClient:
 
     async def list_files(self) -> list[Mapping[str, Any]]:
         storage = await self._storage(prefer_writable=True)
-        body = await self._request("GET", f"/api/v1/files/{storage}/")
-        # The list case is tested first because `body.get` is evaluated before
-        # any inline fallback: a bare array would otherwise raise AttributeError
-        # out of the poll loop rather than listing nothing.
-        if isinstance(body, list):
-            files: Any = body
+        body = await self._request(
+            "GET", f"/api/v1/files/{storage}/", expected_status=200
+        )
+        if isinstance(body, dict):
+            if _listing_kind(body) not in {None, "FOLDER"} or (
+                "children" in body and "files" in body
+            ):
+                raise _invalid_response()
+            files = body.get("children", body.get("files"))
         else:
-            files = body.get("children", body.get("files", []))
+            files = body
         if not isinstance(files, list):
-            return []
+            raise _invalid_response()
         result: list[Mapping[str, Any]] = []
 
         def append_items(items: list[Any], parent: str = "") -> None:
             for item in items:
-                if not isinstance(item, dict):
-                    continue
-                name = str(item.get("name") or item.get("display_name") or "")
-                path = str(
-                    item.get("path")
-                    or "/".join(part for part in (parent, name) if part)
-                )
-                if str(item.get("type", "")).upper() == "FOLDER":
+                if not isinstance(item, dict) or "files" in item:
+                    raise _invalid_response()
+                display_name = _listing_text(item, "display_name")
+                name = _listing_text(item, "name") or display_name
+                path = _listing_text(item, "path")
+                if path is None:
+                    if name is None:
+                        raise _invalid_response()
+                    path = f"{parent}/{name}" if parent else name
+                kind = _listing_kind(item)
+                if kind == "FOLDER":
                     children = item.get("children")
-                    if isinstance(children, list):
-                        append_items(children, path)
+                    if not isinstance(children, list):
+                        raise _invalid_response()
+                    append_items(children, path)
                     continue
+                if "children" in item:
+                    raise _invalid_response()
+                if kind == "FIRMWARE":
+                    continue
+                modified = item.get("m_timestamp")
                 result.append(
                     {
-                        "path": path or name,
-                        "filename": item.get("display_name") or name or path,
+                        "path": path,
+                        "filename": display_name or name or path,
                         "size": item.get("size"),
-                        "modified": item.get("m_timestamp") or item.get("modified"),
+                        "modified": modified
+                        if modified is not None
+                        else item.get("modified"),
                     }
                 )
 

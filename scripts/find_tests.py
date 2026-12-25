@@ -1,6 +1,7 @@
 """Rank reading candidates in test source without importing or running tests."""
 
 import ast
+import os
 import re
 from collections import Counter
 from collections.abc import Callable, Iterator
@@ -200,6 +201,14 @@ def _rank(matches: list[_Match]) -> list[Candidate]:
     return ranked
 
 
+def _source_files(folder: Path) -> Iterator[Path]:
+    """Do not inspect uploaded files in the test suite's temporary storage."""
+    for directory, subdirs, names in os.walk(folder):
+        subdirs[:] = [name for name in subdirs if name not in {"_data", "__pycache__"}]
+        for name in names:
+            yield Path(directory, name)
+
+
 def ranked_tests(
     root: Path,
     query: str,
@@ -216,7 +225,7 @@ def ranked_tests(
         folder = root / tree
         if folder.resolve() != folder:
             continue
-        for file in folder.rglob("*"):
+        for file in _source_files(folder):
             if file.name.startswith("test_") and file.suffix == ".py":
                 pattern = _PYTHON
             elif file.name.endswith((".test.ts", ".test.tsx", ".spec.ts", ".e2e.ts")):

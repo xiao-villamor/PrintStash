@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import time
 from collections.abc import Mapping
-from functools import partial
 from itertools import batched
 from typing import Annotated, Awaitable, Callable, List, Optional
 
@@ -24,9 +23,7 @@ from printstash_core.printers import (
     MachineControlError,
     MotionAxis,
     ProviderError,
-    StartRefusal,
 )
-from printstash_core.printers.contracts import ProjectPrintClient
 from sqlalchemy import func
 from sqlalchemy.orm import lazyload
 from sqlmodel import Session, col, select
@@ -36,7 +33,6 @@ from app.api.command_execution import run_command
 from app.api.edit_preconditions import edit_precondition
 from app.api.live_access import SocketAccess, until_disconnect
 from app.bootstrap.dependencies import get_hub, get_hub_from_ws
-from app.core.errors import OperationError
 from app.core.http import get_or_404
 from app.core.logging import get_logger
 from app.core.security import (
@@ -75,7 +71,6 @@ from app.modules.identity.auth import (
     resolve_session,
     verify_access_token,
 )
-from app.modules.media.sliced_gcode import is_sliced_filename
 from app.modules.printing import (
     dispatch,
     dispatch_leases,
@@ -84,21 +79,18 @@ from app.modules.printing import (
     observations,
     printer_address,
     printer_edits,
+    printer_inspection,
     production_attempts,
     production_costing,
-    unattributed,
+    remote_start,
 )
-from app.modules.printing.dispatch_readiness import require_ready_to_start
 from app.modules.printing.printer_files import (
-    confirmed_revision_id,
     list_printer_files,
     refresh_printer_files,
 )
 from app.modules.printing.printer_hub import PrinterHub
 from app.modules.printing.printer_jobs import (
-    project_subtask_id,
     reproducibility_payload,
-    start_failure_code,
 )
 from app.modules.printing.printer_provider import (
     PrinterProviderRegistry,
@@ -117,6 +109,7 @@ from app.schemas.printers import (
     HomeAxes,
     JogPrinter,
     MoonrakerConfigRead,
+    PrinterAccess,
     PrinterCapabilities,
     PrinterCreate,
     PrinterFileRead,
@@ -267,13 +260,13 @@ def _to_read(
         detected_model=p.detected_model,
         cost_profile_id=p.cost_profile_id,
         capabilities=PrinterCapabilities.model_validate(caps.as_api_dict()),
-        access={
-            "role": role,
-            "can_view": True,
-            "can_print": printer_rbac.role_allows(role, PrinterRole.PRINT),
-            "can_control": printer_rbac.role_allows(role, PrinterRole.CONTROL),
-            "can_admin": can_admin,
-        },
+        access=PrinterAccess(
+            role=role,
+            can_view=True,
+            can_print=printer_rbac.role_allows(role, PrinterRole.PRINT),
+            can_control=printer_rbac.role_allows(role, PrinterRole.CONTROL),
+            can_admin=can_admin,
+        ),
         notes=p.notes,
         group=p.group,
         is_default=p.is_default,
@@ -354,18 +347,6 @@ def _printer_file_reads(
             )
         )
     return out
-
-
-def _require_file_role(
-    session: Session,
-    user: User,
-    file_row: File,
-    minimum: CollectionRole,
-) -> None:
-    model = session.get(Model, file_row.model_id)
-    if model is None or model.deleted_at is not None:
-        raise HTTPException(status_code=404, detail="file_not_found")
-    rbac.require_model_collection_role(session, user, model.collection_id, minimum)
 
 
 async def _diagnostic_check(
@@ -572,16 +553,19 @@ async def printer_config(
             provider.server_config(),
             provider.printer_config(),
         )
+        return printer_inspection.read_configuration(
+            printer_id,
+            server_info=server_info,
+            printer_info=printer_info,
+            server_config=server_config,
+            printer_config=klipper_config,
+        )
     except ProviderError as exc:
         raise HTTPException(status_code=502, detail=exc.code) from exc
-
-    return MoonrakerConfigRead(
-        printer_id=printer_id,
-        server_info=server_info.get("result", server_info),
-        printer_info=printer_info.get("result", printer_info),
-        moonraker_config=server_config.get("result", server_config),
-        klipper_config=klipper_config.get("result", {}).get("status", klipper_config),
-    )
+    except printer_inspection.InvalidInspectionResponse as exc:
+        raise HTTPException(
+            status_code=502, detail="provider_invalid_response"
+        ) from exc
 
 
 @router.get("/{printer_id}", response_model=PrinterRead, summary="Get a printer")
@@ -982,194 +966,12 @@ async def start_printer_file(
     current_user: User = Depends(require_user),
     session: Session = Depends(get_session),
 ) -> PrintJobRead:
-    printer_rbac.require_printer_role(
-        session, current_user, printer_id, PrinterRole.PRINT
-    )
-    p = get_or_404(session, Printer, printer_id, "printer_not_found")
-    provider = _provider_client(request, p)
-    if not provider.capabilities.can_start:
-        raise HTTPException(
-            status_code=409,
-            detail="operation_not_supported_for_provider",
-        )
-    authority = dispatch_leases.DispatchAuthority.capture(printer_id, current_user)
-
-    stored_remote = session.exec(
-        select(PrinterFile).where(
-            PrinterFile.printer_id == printer_id,
-            PrinterFile.remote_filename == payload.remote_filename,
-            col(PrinterFile.missing_since).is_(None),
-        )
-    ).first()
-    confirmed_id = (
-        confirmed_revision_id(session, stored_remote) if stored_remote else None
-    )
-    requested_id = payload.file_id
-    if confirmed_id is not None:
-        if requested_id is not None and requested_id != confirmed_id:
-            raise HTTPException(status_code=404, detail="file_not_found")
-        requested_id = confirmed_id
-
-    file_row = None
-    if requested_id is not None:
-        file_row = dispatch.require_live_gcode(session, requested_id)
-    elif stored_remote is not None and stored_remote.file_id is not None:
-        file_row = session.exec(
-            select(File).where(File.id == stored_remote.file_id, live(File))
-        ).first()
-    if file_row is not None:
-        _require_file_role(session, current_user, file_row, CollectionRole.EDIT)
-
-    native_project = (
-        p.provider == PrinterProvider.BAMBU_LAN
-        and payload.remote_filename.lower().endswith(".3mf")
-    )
-    if native_project:
-        if (
-            not isinstance(provider, ProjectPrintClient)
-            or stored_remote is None
-            or stored_remote.plate_index is None
-            or file_row is None
-            or stored_remote.file_id != file_row.id
-            or not is_sliced_filename(file_row.original_filename)
-            or confirmed_id is None
-        ):
-            raise HTTPException(status_code=409, detail="artifact_format_not_supported")
-        if (
-            materials.compatibility_for_printer(
-                session, confirmed_id, printer_id, stored_remote.plate_index
-            ).verdict
-            == "mismatch"
-        ):
-            raise HTTPException(
-                status_code=409, detail="material_mismatch_confirmation_required"
-            )
-    elif (
-        p.provider == PrinterProvider.BAMBU_LAN
-        and not payload.remote_filename.lower().endswith((".gcode", ".g", ".gco"))
-    ):
-        raise HTTPException(status_code=409, detail="artifact_format_not_supported")
-
-    known_id = file_row.id if file_row is not None else None
-    selected_index = (
-        stored_remote.plate_index
-        if stored_remote is not None
-        and known_id is not None
-        and stored_remote.file_id == known_id
-        else None
-    )
-    feed_assignments.validate(
-        session, p, known_id, selected_index, payload.feed_assignment
-    )
-    introduces_placeholder = known_id is None and not unattributed.exists(session)
-    await dispatch.ask_before_recording(session, printer_id, provider)
-
-    if known_id is not None:
-        file_row = get_or_404(session, File, known_id, "file_not_found")
-        file_id = known_id
-        model_id = file_row.model_id
-        source = "vault"
-    else:
-        file_id, model_id = unattributed.ensure_unattributed_artifact(session)
-        source = "external"
-
-    job = PrintJob(
-        printer_id=printer_id,
-        file_id=file_id,
-        model_id=model_id,
-        remote_filename=payload.remote_filename,
-        plate_index=selected_index,
-        state=PrintJobState.UPLOADING,
-        source=source,
-    )
-    production_costing.launch_job_cost(session, p, job, file_row)
-    session.add(job)
-    session.flush()
-    attempt = dispatch_leases.DispatchAttempt.of(job)
-    job_id = attempt.job_id
-    if not dispatch_leases.acquire(session, printer_id, job_id):
-        session.rollback()
-        raise HTTPException(status_code=409, detail=StartRefusal.NOT_READY.value)
-    if native_project:
-        job.provider_job_id = project_subtask_id(session, printer_id)
-    assert current_user.id is not None
-    if payload.feed_assignment:
-        feed_assignments.replace(session, job, payload.feed_assignment, current_user.id)
-
-    subtask_id = job.provider_job_id
-    feeds = feed_assignments.project_feeds(session, job) if native_project else None
-    session.commit()
-
-    last_run = await dispatch.answer_before_start(
-        session,
-        attempt,
+    return await remote_start.start_printer_file(
         printer_id,
-        require_ready_to_start(provider),
-        introduced_placeholder=introduces_placeholder,
-    )
-
-    try:
-        requested_at = await asyncio.to_thread(
-            dispatch_leases.begin_start,
-            attempt,
-            authority=authority,
-            last_run=last_run,
-        )
-        if (
-            native_project
-            and isinstance(provider, ProjectPrintClient)
-            and selected_index is not None
-            and subtask_id is not None
-        ):
-            await provider.start_project(
-                payload.remote_filename,
-                selected_index,
-                subtask_id,
-                feeds=feeds,
-                on_validated=partial(feed_assignments.persist_start_evidence, job_id),
-            )
-        else:
-            await provider.start(payload.remote_filename)
-    except OperationError as exc:
-        dispatch_leases.fail(session, attempt, exc.code)
-        session.commit()
-        raise
-    except Exception as exc:
-        code = start_failure_code(exc)
-        dispatch_leases.fail(session, attempt, code)
-        session.commit()
-        raise HTTPException(
-            status_code=409
-            if code in StartRefusal
-            or code == dispatch_leases.REVISION_UNAVAILABLE
-            or code.startswith("feed_")
-            else 502,
-            detail=code,
-        ) from exc
-
-    dispatch_leases.confirm_start(session, job_id, requested_at)
-    session.commit()
-    session.refresh(job)
-
-    return PrintJobRead(
-        feed_assignment=[
-            FeedAssignmentRead.model_validate(row.model_dump())
-            for row in feed_assignments.selections_for_jobs(
-                session, {job_id} if payload.feed_assignment else set()
-            ).get(job_id, [])
-        ],
-        **job.model_dump(
-            exclude={"artifact_capture_error_code", "artifact_capture_error_message"}
-        ),
-        **reproducibility_payload(
-            job,
-            file_type=file_row.file_type if file_row is not None else None,
-            download_url=(
-                f"/api/v1/files/{job.file_id}/download"
-                if job.source == "vault" or job.artifact_evidence.endswith("_archived")
-                else None
-            ),
-        ),
+        payload,
+        current_user,
+        session,
+        provider_builder=lambda printer: _provider_client(request, printer),
     )
 
 

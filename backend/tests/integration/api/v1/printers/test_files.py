@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import asyncio
 from datetime import timedelta
+from functools import partial
 from unittest.mock import AsyncMock, patch
 
 import httpx
@@ -32,15 +33,17 @@ from app.db.models import (
     FileType,
     Model,
     Printer,
+    PrinterDispatchLease,
     PrinterFile,
     PrinterPermission,
+    PrinterProvider,
     PrinterRole,
     PrintJob,
     PrintJobState,
     User,
     WorkFence,
 )
-from app.modules.printing import moonraker, printer_files
+from app.modules.printing import moonraker, printer_files, printer_provider
 from app.modules.printing.printer_files import upsert_printer_file
 from app.modules.printing.printer_provider import MoonrakerProvider, ProviderError
 from app.modules.work import fences
@@ -426,6 +429,142 @@ class TestPrinterFiles:
             }
 
     @pytest.mark.parametrize(
+        "provider", [PrinterProvider.OCTOPRINT, PrinterProvider.PRUSALINK]
+    )
+    @pytest.mark.parametrize(
+        "damage", ["missing", "partial", "nested", "contradictory"]
+    )
+    def test_refuses_unconfirmed_provider_inventory(
+        self, client, auth_headers, db_session, monkeypatch, provider, damage
+    ):
+        _, file = self._setup_file(db_session)
+        octoprint = provider == PrinterProvider.OCTOPRINT
+        key = "files" if octoprint else "children"
+        valid = [
+            {"name": "bracket.gcode", "size": 100},
+            {"name": "external.gcode", "size": 200},
+        ]
+        broken = {
+            "missing": {},
+            "partial": {key: [{"name": "next.gcode"}, False]},
+            "nested": {
+                key: [
+                    {
+                        "name": "dir",
+                        "type": "folder" if octoprint else "FOLDER",
+                        "children": {},
+                    }
+                ]
+            },
+            "contradictory": {key: [], "error": "private-detail"},
+        }
+        replies = iter([{key: valid}, broken[damage], {key: []}])
+
+        printer = self._inventory_printer(db_session, monkeypatch, provider, replies)
+        self._check_inventory_recovery(client, auth_headers, db_session, printer, file)
+
+    @pytest.mark.parametrize(
+        "provider", [PrinterProvider.OCTOPRINT, PrinterProvider.PRUSALINK]
+    )
+    def test_confirms_folder_contents_before_retiring_nested_files(
+        self, client, auth_headers, db_session, monkeypatch, provider
+    ):
+        octoprint = provider == PrinterProvider.OCTOPRINT
+        key = "files" if octoprint else "children"
+        folder = {"name": "models", "type": "folder" if octoprint else "FOLDER"}
+        part = {"name": "part.gcode", "size": 20}
+        populated = {**folder, "children": [part]}
+        replies = iter(
+            [
+                {key: [part, populated]},
+                {key: [part, folder]},
+                {key: [part, {**folder, "children": []}]},
+            ]
+        )
+        printer = self._inventory_printer(db_session, monkeypatch, provider, replies)
+        path = f"/api/v1/printers/{printer.id}/files/sync"
+
+        def stored():
+            with Session(db_session.get_bind()) as reader:
+                return {
+                    row.remote_filename: row.id
+                    for row in reader.exec(
+                        select(PrinterFile).where(PrinterFile.printer_id == printer.id)
+                    )
+                }
+
+        assert client.post(path, headers=auth_headers).status_code == 200
+        known = stored()
+        assert set(known) == {"part.gcode", "models/part.gcode"}
+        assert client.post(path, headers=auth_headers).status_code == 502
+        assert stored() == known
+        assert client.post(path, headers=auth_headers).status_code == 200
+        assert stored() == {"part.gcode": known["part.gcode"]}
+
+    def test_accepts_short_names_without_display_labels(
+        self, client, auth_headers, db_session, monkeypatch
+    ):
+        replies = iter(
+            [
+                {
+                    "files": [
+                        {"name": "CUBE~1.GCO", "display_name": None},
+                        {"name": "CUBE~2.GCO", "display_name": ""},
+                        {"name": "CUBE~3.GCO", "display_name": "cube.gcode"},
+                    ]
+                }
+            ]
+        )
+        printer = self._inventory_printer(
+            db_session, monkeypatch, PrinterProvider.PRUSALINK, replies
+        )
+
+        response = client.post(
+            f"/api/v1/printers/{printer.id}/files/sync", headers=auth_headers
+        )
+
+        assert response.status_code == 200, response.text
+        assert {file["remote_filename"] for file in response.json()} == {
+            "CUBE~1.GCO",
+            "CUBE~2.GCO",
+            "CUBE~3.GCO",
+        }
+
+    @staticmethod
+    def _inventory_printer(db_session, monkeypatch, provider, replies):
+        octoprint = provider == PrinterProvider.OCTOPRINT
+        url = "http://10.0.0.1"
+        if octoprint:
+            credentials = {"octoprint_url": url, "octoprint_api_key": "test-key"}
+            adapter = "OctoPrintClient"
+            endpoint = "/api/files"
+        else:
+            credentials = {
+                "prusalink_url": url,
+                "prusalink_auth_mode": "api_key",
+                "prusalink_api_key": "test-key",
+            }
+            adapter = "PrusaLinkClient"
+            endpoint = "/api/v1/files/local/"
+        printer = build_printer(db_session, provider=provider, **credentials)
+
+        def respond(request):
+            if not octoprint and request.url.path == "/api/v1/storage":
+                return httpx.Response(404)
+            assert request.url.path == endpoint
+            return httpx.Response(200, json=next(replies))
+
+        monkeypatch.setattr(
+            printer_provider,
+            adapter,
+            partial(
+                getattr(printer_provider, adapter),
+                transport=httpx.MockTransport(respond),
+            ),
+        )
+        return printer
+
+    @pytest.mark.parametrize(
         "invalid",
         [
             *(
@@ -477,7 +616,6 @@ class TestPrinterFiles:
     ):
         _, file = self._setup_file(db_session)
         printer = build_printer(db_session, moonraker_url="http://10.0.0.1:7125")
-        path = f"/api/v1/printers/{printer.id}/files"
         listing = [
             {"path": "bracket.gcode", "size": 100},
             {"path": "external.gcode", "size": 200},
@@ -491,6 +629,12 @@ class TestPrinterFiles:
 
         http = httpx.AsyncClient(transport=httpx.MockTransport(respond))
         monkeypatch.setattr(moonraker, "get_http_client", lambda: http)
+
+        self._check_inventory_recovery(client, auth_headers, db_session, printer, file)
+
+    @staticmethod
+    def _check_inventory_recovery(client, auth_headers, db_session, printer, file):
+        path = f"/api/v1/printers/{printer.id}/files"
 
         def sync():
             return client.post(f"{path}/sync", headers=auth_headers)
@@ -875,6 +1019,83 @@ class TestPrinterFiles:
 
         assert resp.status_code == 403
         assert resp.json()["detail"] == "printer_permission_denied"
+
+    def test_refuses_a_conflicting_remote_revision(
+        self, client, auth_headers, db_session, monkeypatch
+    ):
+        model, file = self._setup_file(db_session)
+        other = build_file(
+            db_session, model, filename="second.gcode", file_type="gcode", version=2
+        )
+        printer = build_printer(db_session)
+        remote = build_printer_file(
+            db_session, printer, file=file, matched_by="upload_history"
+        )
+        status = AsyncMock()
+        start = AsyncMock()
+        monkeypatch.setattr(MoonrakerProvider, "query_status", status)
+        monkeypatch.setattr(MoonrakerProvider, "start", start)
+        response = client.post(
+            f"/api/v1/printers/{printer.id}/start",
+            json={"remote_filename": remote.remote_filename, "file_id": other.id},
+            headers=auth_headers,
+        )
+        assert response.status_code == 404
+        assert response.json()["detail"] == "file_not_found"
+        status.assert_not_awaited()
+        start.assert_not_awaited()
+        with Session(db_session.get_bind()) as reader:
+            assert reader.exec(select(PrintJob)).all() == []
+            assert reader.get(PrinterDispatchLease, printer.id) is None
+
+    @pytest.mark.usefixtures("moonraker_that_has_not_printed")
+    def test_records_the_remote_start_before_contacting_the_provider(
+        self, client, auth_headers, db_session, monkeypatch
+    ):
+        _, file = self._setup_file(db_session)
+        printer = build_printer(db_session)
+        remote = build_printer_file(
+            db_session, printer, file=file, matched_by="upload_history"
+        )
+        pid = printer.id
+        starts = []
+
+        async def send(_provider, filename):
+            with Session(db_session.get_bind()) as reader:
+                lease = reader.get_one(PrinterDispatchLease, pid)
+                job = reader.get_one(PrintJob, lease.job_id)
+                starts.append(
+                    (
+                        job.id,
+                        filename,
+                        job.file_id,
+                        job.start_requested_at,
+                        job.start_confirmed_at,
+                    )
+                )
+            return {"result": "ok"}
+
+        monkeypatch.setattr(MoonrakerProvider, "start", send)
+        response = client.post(
+            f"/api/v1/printers/{pid}/start",
+            json={"remote_filename": remote.remote_filename},
+            headers=auth_headers,
+        )
+        assert response.status_code == 200, response.text
+        with Session(db_session.get_bind()) as reader:
+            job = reader.exec(select(PrintJob)).one()
+            assert job.start_requested_at is not None
+            assert job.start_confirmed_at is not None
+            assert job.state == PrintJobState.STARTED
+            assert starts == [
+                (
+                    response.json()["id"],
+                    remote.remote_filename,
+                    file.id,
+                    job.start_requested_at,
+                    None,
+                )
+            ]
 
     @pytest.mark.usefixtures("moonraker_that_has_not_printed")
     def test_start_matched_printer_file_creates_vault_job(

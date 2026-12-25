@@ -239,7 +239,7 @@ def end_restore_maintenance() -> None:
 
 def inspect_migration_recovery() -> bool:
     """Hold startup writes when the vault journal requires recovery."""
-    from app.modules.storage.migration_journal import retains_source
+    from app.runtime.migration_journal import retains_source
 
     if not retains_source():
         return False
@@ -358,8 +358,8 @@ def _fence_stack() -> list[str | None]:
 def begin_destructive_operation(*, _backend: object | None = None) -> bool:
     """Admit a delete, move or replacement when no capture is pinned anywhere."""
     global _active_destructive
-    from app.modules.storage.migration_journal import retains_source
     from app.modules.work import fences
+    from app.runtime.migration_journal import retains_source
 
     isolated = _backend is not None and _retained_destination.get() is _backend
     with _retention_condition:

@@ -615,8 +615,8 @@ class TestVaultMigrations:
     def test_copy_receipt_journal_recovers_before_database_receipt(
         self, db_session, tmp_path, migration_owner, monkeypatch
     ):
-        from app.modules.storage import migration_journal
         from app.modules.storage.storage_backend.runtime import get_backend
+        from app.runtime import migration_journal
         from tests.factories import build_model, build_stored_file
 
         class Crash(BaseException):
@@ -708,7 +708,7 @@ class TestVaultMigrations:
         assert restore_in_progress() is held
 
     def test_recovery_nonce_mismatch_holds_maintenance(self, tmp_path, migration_owner):
-        from app.modules.storage import migration_journal
+        from app.runtime import migration_journal
         from app.runtime.maintenance import restore_in_progress
 
         plan = migration_owner.preflight(
@@ -1070,8 +1070,8 @@ class TestVaultMigrations:
         self, db_session, tmp_path, migration_owner, monkeypatch
     ):
         from app.db.models import File
-        from app.modules.storage import migration_journal
         from app.modules.storage.storage_backend.runtime import get_backend
+        from app.runtime import migration_journal
         from tests.factories import build_model, build_stored_file
 
         class SimulatedCrash(BaseException):

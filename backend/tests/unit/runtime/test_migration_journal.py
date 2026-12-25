@@ -4,7 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
-from app.modules.storage import migration_journal
+from app.runtime import migration_journal
 from app.runtime.maintenance import (
     end_restore_maintenance,
     inspect_migration_recovery,

@@ -126,6 +126,15 @@ class TestFirstTest:
     @pytest.mark.parametrize(
         "query,assertion",
         [
+            ("printer_files.py", "test_refuses_unconfirmed_provider_inventory"),
+            ("sync_printer_files", "test_refuses_unconfirmed_provider_inventory"),
+            ("fences.py", "test_consumes_only_the_latest_read"),
+            ("consume_read", "test_consumes_only_the_latest_read"),
+            (
+                "remote_start.py",
+                "test_records_the_remote_start_before_contacting_the_provider",
+            ),
+            ("read_configuration", "test_rejects_an_invalid_configuration_document"),
             ("model listing pagination", "test_continues_across_equal_names"),
             (
                 "materials version conflict",
@@ -337,18 +346,19 @@ class TestFirstTest:
         assert "Ambiguous query" in result.stderr
         assert not result.stdout
 
-    def test_refuses_ambiguous_description_matches(self, manifest_root):
+    @pytest.mark.parametrize("query", ["upload byte range", "send_upload"])
+    def test_refuses_ambiguous_description_matches(self, manifest_root, query):
         write_manifest(manifest_root, BROWSER)
         (manifest_root / "APP-MAP.md").write_text(
             "### First tests by workflow\n"
             + "".join(
-                f"- **Upload {stage}** — [send](backend/app/store.py) validates a byte range. "
+                f"- **Upload {stage}** — [send_upload](backend/app/store.py) validates a byte range. "
                 "Start with [test_upload](backend/tests/unit/uploads/test_store.py).\n"
                 for stage in ("start", "finish")
             )
         )
 
-        result = lookup(manifest_root, "upload byte range")
+        result = lookup(manifest_root, query)
 
         assert result.returncode == 2
         assert "Ambiguous query: Upload start, Upload finish" in result.stderr
@@ -778,6 +788,24 @@ class TestCandidateSearch:
         assert "reserves the last spool" in result.stderr
         assert "test.sh" not in result.stderr
         assert "pnpm" not in result.stderr
+
+    @pytest.mark.parametrize(
+        "payload", [b"def test_quota_reserved(): pass", b"\xff"], ids=["code", "binary"]
+    )
+    def test_ignores_test_storage(self, project, payload):
+        stored = project / "backend/tests/_data/upload/test_quota.py"
+        stored.parent.mkdir(parents=True)
+        stored.write_bytes(payload)
+        source = project / "backend/tests/unit/test_quota.py"
+        source.parent.mkdir()
+        source.write_text("def test_quota_reserved_live(): pass")
+
+        result = lookup(project, "--find", "quota reserved")
+
+        assert result.returncode == 0, result.stderr
+        assert result.stdout.splitlines() == [
+            "backend/tests/unit/test_quota.py:1  test_quota_reserved_live"
+        ]
 
     def test_omits_inactive_candidates(self, project):
         root = project / "backend/tests/unit"

@@ -1065,6 +1065,11 @@ class TestMutualOwnerDependencies:
                 "app.core -> app.modules.ingestion",
             ),
             (
+                "app/runtime/maintenance.py",
+                "from app.modules.storage.migration_journal import retains_source\n",
+                "app.runtime -> app.modules.storage",
+            ),
+            (
                 "app/schemas/inference.py",
                 "from app.modules.inference.endpoint import EndpointParameters\n",
                 "app.schemas -> app.modules.inference",
@@ -1075,6 +1080,7 @@ class TestMutualOwnerDependencies:
             "core-library",
             "core-storage",
             "core-ingestion",
+            "runtime-storage",
             "schemas-inference",
         ],
     )
@@ -1087,6 +1093,7 @@ class TestMutualOwnerDependencies:
             (
                 f"app/modules/{consumer}/reads.py",
                 "from app.db.session import get\nfrom app.core.config import settings\n"
+                "from app.runtime.maintenance import active\n"
                 "from app.schemas.inference import EndpointProposal\n",
             ),
             (relative, dependency),
@@ -1121,6 +1128,7 @@ class TestMutualOwnerDependencies:
             ("analytics", "library", "metric_reads", "model_views"),
             ("analytics", "administration", "operational_insights", "runtime_config"),
             ("derivatives", "library", "producers", "volume_metadata"),
+            ("inference", "search", "model_cache", "configuration"),
             ("library", "administration", "model_views", "runtime_config"),
             ("printing", "library", "costing", "multipart_models"),
             ("notifications", "administration", "notifications", "runtime_config"),
@@ -1134,6 +1142,7 @@ class TestMutualOwnerDependencies:
             "analytics",
             "analytics-administration",
             "derivatives",
+            "inference-search",
             "library-administration",
             "printing",
             "notifications",

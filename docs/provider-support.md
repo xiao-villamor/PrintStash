@@ -546,6 +546,18 @@ two prints of the same file apart while the job is uncertain. A Moonraker print 
 selection is recorded separately if the printer did not say what its last print
 was.
 
+## Printer file sync
+
+Moonraker, OctoPrint and PrusaLink must return a complete file list before
+PrintStash can mark a previously listed file as missing. If the printer reports
+an error or sends a damaged listing, the Files tab keeps the last confirmed
+inventory. Retry the sync when the printer can return a complete list.
+
+For OctoPrint and PrusaLink, a folder must include its contents. An explicit
+empty list confirms that the folder is empty. A folder entry without its list
+of children leaves the contents unknown and stops the sync. PrusaLink can
+still identify a file by its short name when its display label is missing.
+
 ## Moonraker / Klipper
 
 Printer admins can send a single G-code command from **Status → Console**. The console shows the latest 100 commands and firmware replies, newest first. Select a past command or a loaded macro to edit it in the prompt, then press Enter or **Send**. **Refresh macros** reloads the list after a Klipper configuration change.

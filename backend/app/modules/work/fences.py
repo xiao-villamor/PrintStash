@@ -7,7 +7,7 @@ so any number can be held at once and a checker asks whether any live one
 exists. Every fence expires on its own: its holder heartbeats, and a crashed
 holder's fence stops counting at ``expires_at``. Nothing here overrides a
 filesystem recovery journal; that remains the authority for an interrupted
-restore (see ``app.modules.storage.migration_journal``).
+restore (see ``app.runtime.migration_journal``).
 """
 
 from __future__ import annotations

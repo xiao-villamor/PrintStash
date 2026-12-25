@@ -79,6 +79,8 @@ def mapped_test(query: str, *, descriptions: bool = False) -> Workflow | None:
             matches.append(row)
     if len(matches) > 1:
         exact = [row for row in matches if row.action.casefold() == query.casefold()]
+        if not exact and query.isidentifier():
+            exact = [row for row in matches if row.symbol == query]
         if len(exact) == 1:
             return exact[0]
         raise ValueError("Ambiguous query: " + ", ".join(row.action for row in matches))

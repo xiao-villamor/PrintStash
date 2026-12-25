@@ -36,7 +36,6 @@ from app.modules.administration.runtime_config import (
     activate_config,
     update_storage_provider,
 )
-from app.modules.storage import migration_journal
 from app.modules.storage.capacity import (
     CapacityManager,
     CapacityReservationHandle,
@@ -67,6 +66,7 @@ from app.modules.storage.storage_providers import (
     parse_provider_config,
     split_provider_config,
 )
+from app.runtime import migration_journal
 from app.runtime.maintenance import (
     activating_storage_configuration,
     allow_retained_destination_destruction,
