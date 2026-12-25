@@ -540,6 +540,21 @@ class TestSyncPrinterFiles:
 
         rows = sync_printer_files(db_session, printer_id=printer.id, remote_files=[])
         assert rows[0].missing_since is not None
+        assert pf.list_printer_files(db_session, printer_id=printer.id) == []
+
+    def test_reads_report_mappings_in_filename_order(self, db_session, make_printer):
+        from types import MappingProxyType
+
+        printer = make_printer()
+        names = ["last.gcode", "first.gcode"]
+        rows = sync_printer_files(
+            db_session,
+            printer_id=printer.id,
+            remote_files=tuple(MappingProxyType({"path": name}) for name in names),
+        )
+
+        assert [row.remote_filename for row in rows] == sorted(names)
+        assert pf.list_printer_files(db_session, printer_id=printer.id) == rows
 
     def test_sync_keeps_unmatched_external_file(self, db_session: Session):
         printer = build_printer(

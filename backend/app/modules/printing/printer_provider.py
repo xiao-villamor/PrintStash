@@ -8,13 +8,14 @@ and applies product-level capability gates.
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Generator, Mapping
+from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 from typing import (
     Any,
     Awaitable,
     Callable,
-    Literal,
     Optional,
     Protocol,
     cast,
@@ -37,10 +38,12 @@ from printstash_core.printers import (
     ProviderId,
     ProviderRegistry,
     PrusaLinkConfig,
+    SnapshotCallback,
     TuningControl,
 )
 from printstash_core.printers.catalog import PROVIDER_DEFINITIONS
 from printstash_core.printers.moonraker_spoolman import SpoolmanObservation
+from pydantic import JsonValue
 
 from app.db.models import Printer, PrinterProvider
 from app.modules.printing.bambu_adapter import BambuLanProvider
@@ -77,39 +80,39 @@ class PrinterProviderClient(Protocol):
 
     capabilities: ProviderCapabilities
 
-    async def info(self) -> dict[str, Any]: ...
+    async def info(self) -> dict[str, JsonValue]: ...
 
-    async def server_info(self) -> dict[str, Any]: ...
+    async def server_info(self) -> dict[str, JsonValue]: ...
 
-    async def server_config(self) -> dict[str, Any]: ...
+    async def server_config(self) -> dict[str, JsonValue]: ...
 
-    async def printer_config(self) -> dict[str, Any]: ...
+    async def printer_config(self) -> dict[str, JsonValue]: ...
 
-    async def query_status(self) -> dict[str, Any]: ...
+    async def query_status(self) -> dict[str, JsonValue]: ...
 
-    async def list_files(self) -> list[dict[str, Any]]: ...
+    async def list_files(self) -> list[Mapping[str, Any]]: ...
 
     async def upload(
         self, local_path: Path, remote_filename: str
-    ) -> dict[str, Any]: ...
+    ) -> dict[str, JsonValue]: ...
 
-    async def delete_file(self, remote_filename: str) -> dict[str, Any]: ...
+    async def delete_file(self, remote_filename: str) -> dict[str, JsonValue]: ...
 
-    async def start(self, remote_filename: str) -> dict[str, Any]: ...
+    async def start(self, remote_filename: str) -> dict[str, JsonValue]: ...
 
-    async def pause(self) -> dict[str, Any]: ...
+    async def pause(self) -> dict[str, JsonValue]: ...
 
-    async def resume(self) -> dict[str, Any]: ...
+    async def resume(self) -> dict[str, JsonValue]: ...
 
-    async def cancel(self) -> dict[str, Any]: ...
+    async def cancel(self) -> dict[str, JsonValue]: ...
 
-    async def run_gcode(self, script: str) -> dict[str, Any]: ...
+    async def run_gcode(self, script: str) -> dict[str, JsonValue]: ...
 
-    async def emergency_stop(self) -> dict[str, Any]: ...
+    async def emergency_stop(self) -> dict[str, JsonValue]: ...
 
     async def subscribe_status(
         self,
-        on_status: Callable[[dict[str, Any]], Awaitable[None]],
+        on_status: Callable[[dict[str, JsonValue]], Awaitable[None]],
         *,
         stop_event: asyncio.Event | None = None,
     ) -> None: ...
@@ -126,14 +129,14 @@ class LastRunClient(Protocol):
 class StatusClient(Protocol):
     """A provider that answers a status request."""
 
-    async def query_status(self) -> dict[str, object]: ...
+    async def query_status(self) -> dict[str, JsonValue]: ...
 
 
 async def query_dispatch_snapshot(
     provider: StatusClient,
 ) -> PrinterSnapshot | None:
     """Assess readiness from a status reply, never a bare push update."""
-    payload: dict[str, object] = await provider.query_status()
+    payload = await provider.query_status()
     # The core decoder also accepts unwrapped subscription data. Keep that
     # fallback out of request/reply checks, even if a top-level state is ready.
     match payload:
@@ -160,152 +163,189 @@ class BaseProvider:
         raise NotImplementedError
 
     def _check(self, method: str) -> None:
-        capability = _METHOD_CAPABILITY.get(method)
-        if capability is not None and not self.capabilities.supports(capability):
+        if not self.capabilities.supports(_METHOD_CAPABILITY[method]):
             raise ProviderError(
                 "operation_not_supported_for_provider",
                 code="operation_not_supported_for_provider",
             )
 
-    async def info(self) -> dict[str, Any]:
+    async def info(self) -> dict[str, JsonValue]:
         raise NotImplementedError
 
-    async def server_info(self) -> dict[str, Any]:
+    async def server_info(self) -> dict[str, JsonValue]:
         self._check("server_info")
         return await self.info()
 
-    async def server_config(self) -> dict[str, Any]:
+    async def server_config(self) -> dict[str, JsonValue]:
         self._check("server_config")
         raise NotImplementedError
 
-    async def printer_config(self) -> dict[str, Any]:
+    async def printer_config(self) -> dict[str, JsonValue]:
         self._check("printer_config")
         raise NotImplementedError
 
-    async def query_status(self) -> dict[str, Any]:
+    async def query_status(self) -> dict[str, JsonValue]:
         self._check("query_status")
         raise NotImplementedError
 
-    async def list_files(self) -> list[dict[str, Any]]:
+    async def list_files(self) -> list[Mapping[str, Any]]:
         self._check("list_files")
         raise NotImplementedError
 
-    async def upload(self, local_path: Path, remote_filename: str) -> dict[str, Any]:
+    async def upload(
+        self, local_path: Path, remote_filename: str
+    ) -> dict[str, JsonValue]:
         self._check("upload")
         raise NotImplementedError
 
-    async def delete_file(self, remote_filename: str) -> dict[str, Any]:
+    async def delete_file(self, remote_filename: str) -> dict[str, JsonValue]:
         self._check("delete_file")
         raise NotImplementedError
 
-    async def start(self, remote_filename: str) -> dict[str, Any]:
+    async def start(self, remote_filename: str) -> dict[str, JsonValue]:
         self._check("start")
         raise NotImplementedError
 
-    async def pause(self) -> dict[str, Any]:
+    async def pause(self) -> dict[str, JsonValue]:
         self._check("pause")
         raise NotImplementedError
 
-    async def resume(self) -> dict[str, Any]:
+    async def resume(self) -> dict[str, JsonValue]:
         self._check("resume")
         raise NotImplementedError
 
-    async def cancel(self) -> dict[str, Any]:
+    async def cancel(self) -> dict[str, JsonValue]:
         self._check("cancel")
         raise NotImplementedError
 
-    async def run_gcode(self, script: str) -> dict[str, Any]:
+    async def run_gcode(self, script: str) -> dict[str, JsonValue]:
         self._check("run_gcode")
         raise NotImplementedError
 
-    async def emergency_stop(self) -> dict[str, Any]:
+    async def emergency_stop(self) -> dict[str, JsonValue]:
         self._check("emergency_stop")
         raise NotImplementedError
 
     async def subscribe_status(
         self,
-        on_status: Callable[[dict[str, Any]], Awaitable[None]],
+        on_status: Callable[[dict[str, JsonValue]], Awaitable[None]],
         *,
         stop_event: asyncio.Event | None = None,
     ) -> None:
         raise NotImplementedError
 
+    async def print_history(self, *, since: datetime | None, limit: int) -> HistoryPage:
+        self._check("print_history")
+        raise NotImplementedError
 
-class DelegatingProvider(BaseProvider):
-    """Translate a core client's errors while retaining the legacy surface."""
+
+type _HistoryClient = MoonrakerClient | OctoPrintClient | ElegooCentauriClient
+
+
+class DelegatingProvider[Client: _HistoryClient | PrusaLinkClient](BaseProvider):
+    """Check capabilities before touching the transport and translate its errors."""
 
     client_error: type[Exception]
-    method_map: dict[str, str] = {}
 
-    def __init__(self, client: Any) -> None:
+    def __init__(self, client: Client) -> None:
         self.client = client
 
-    async def _call(self, method: str, *args: Any, **kwargs: Any) -> Any:
-        self._check(method)
+    @contextmanager
+    def _operation(self, method: str | None = None) -> Generator[None]:
+        if method is not None:
+            self._check(method)
         try:
-            target = getattr(self.client, self.method_map.get(method, method))
-            return await target(*args, **kwargs)
+            yield
         except self.client_error as exc:
             raise ProviderError(
                 str(exc), code=getattr(exc, "code", "provider_transport_error")
             ) from exc
 
-    async def info(self) -> dict[str, Any]:
-        return await self._call("info")
+    async def query_snapshot(self) -> PrinterSnapshot:
+        with self._operation("query_status"):
+            return await self.client.query_snapshot()
 
-    async def server_info(self) -> dict[str, Any]:
-        self._check("server_info")
-        return await self.info()
-
-    async def server_config(self) -> dict[str, Any]:
-        return await self._call("server_config")
-
-    async def printer_config(self) -> dict[str, Any]:
-        return await self._call("printer_config")
-
-    async def query_status(self) -> dict[str, Any]:
-        return await self._call("query_status")
-
-    async def list_files(self) -> list[dict[str, Any]]:
-        return await self._call("list_files")
-
-    async def upload(self, local_path: Path, remote_filename: str) -> dict[str, Any]:
-        return await self._call("upload", local_path, remote_filename)
-
-    async def delete_file(self, remote_filename: str) -> dict[str, Any]:
-        return await self._call("delete_file", remote_filename)
-
-    async def start(self, remote_filename: str) -> dict[str, Any]:
-        return await self._call("start", remote_filename)
-
-    async def pause(self) -> dict[str, Any]:
-        return await self._call("pause")
-
-    async def resume(self) -> dict[str, Any]:
-        return await self._call("resume")
-
-    async def cancel(self) -> dict[str, Any]:
-        return await self._call("cancel")
-
-    async def run_gcode(self, script: str) -> dict[str, Any]:
-        return await self._call("run_gcode", script)
-
-    async def emergency_stop(self) -> dict[str, Any]:
-        return await self._call("emergency_stop")
-
-    async def subscribe_status(
+    async def subscribe_snapshots(
         self,
-        on_status: Callable[[dict[str, Any]], Awaitable[None]],
+        on_snapshot: SnapshotCallback,
         *,
         stop_event: asyncio.Event | None = None,
     ) -> None:
-        await self._call("subscribe_status", on_status, stop_event=stop_event)
+        with self._operation("query_status"):
+            await self.client.subscribe_snapshots(on_snapshot, stop_event=stop_event)
 
+    async def info(self) -> dict[str, JsonValue]:
+        with self._operation():
+            return await self.client.info()
+
+    async def server_info(self) -> dict[str, JsonValue]:
+        self._check("server_info")
+        return await self.info()
+
+    async def server_config(self) -> dict[str, JsonValue]:
+        with self._operation("server_config"):
+            return await self.client.server_config()
+
+    async def printer_config(self) -> dict[str, JsonValue]:
+        with self._operation("printer_config"):
+            return await self.client.printer_config()
+
+    async def query_status(self) -> dict[str, JsonValue]:
+        with self._operation("query_status"):
+            return await self.client.query_status()
+
+    async def list_files(self) -> list[Mapping[str, Any]]:
+        with self._operation("list_files"):
+            return await self.client.list_files()
+
+    async def upload(
+        self, local_path: Path, remote_filename: str
+    ) -> dict[str, JsonValue]:
+        with self._operation("upload"):
+            return await self.client.upload(local_path, remote_filename)
+
+    async def delete_file(self, remote_filename: str) -> dict[str, JsonValue]:
+        with self._operation("delete_file"):
+            return await self.client.delete_file(remote_filename)
+
+    async def start(self, remote_filename: str) -> dict[str, JsonValue]:
+        with self._operation("start"):
+            return await self.client.start(remote_filename)
+
+    async def pause(self) -> dict[str, JsonValue]:
+        with self._operation("pause"):
+            return await self.client.pause()
+
+    async def resume(self) -> dict[str, JsonValue]:
+        with self._operation("resume"):
+            return await self.client.resume()
+
+    async def cancel(self) -> dict[str, JsonValue]:
+        with self._operation("cancel"):
+            return await self.client.cancel()
+
+    async def run_gcode(self, script: str) -> dict[str, JsonValue]:
+        with self._operation("run_gcode"):
+            return await self.client.run_gcode(script)
+
+    async def emergency_stop(self) -> dict[str, JsonValue]:
+        with self._operation("emergency_stop"):
+            return await self.client.emergency_stop()
+
+    async def subscribe_status(
+        self,
+        on_status: Callable[[dict[str, JsonValue]], Awaitable[None]],
+        *,
+        stop_event: asyncio.Event | None = None,
+    ) -> None:
+        with self._operation("query_status"):
+            await self.client.subscribe_status(on_status, stop_event=stop_event)
+
+
+class _HistoryProvider[Client: _HistoryClient](DelegatingProvider[Client]):
     async def print_history(self, *, since: datetime | None, limit: int) -> HistoryPage:
-        return await self._call("print_history", since=since, limit=limit)
-
-
-PROVIDERS: dict[PrinterProvider, type[Any]] = {}
+        with self._operation("print_history"):
+            return await self.client.print_history(since=since, limit=limit)
 
 
 class DeclaresProvider(Protocol):
@@ -316,6 +356,16 @@ class DeclaresProvider(Protocol):
     """
 
     provider: PrinterProvider
+    capabilities: ProviderCapabilities
+
+    @staticmethod
+    def config_from_model(printer: Printer) -> PrinterConfig: ...
+
+    @classmethod
+    def from_config(cls, config: Any) -> PrinterClient: ...
+
+
+PROVIDERS: dict[PrinterProvider, type[DeclaresProvider]] = {}
 
 
 def register[AdapterT: DeclaresProvider](cls: type[AdapterT]) -> type[AdapterT]:
@@ -324,32 +374,25 @@ def register[AdapterT: DeclaresProvider](cls: type[AdapterT]) -> type[AdapterT]:
 
 
 @register
-class MoonrakerProvider(DelegatingProvider):
+class MoonrakerProvider(_HistoryProvider[MoonrakerClient]):
     provider = PrinterProvider.MOONRAKER
     capabilities = PROVIDER_DEFINITIONS[ProviderId.MOONRAKER].capabilities
     client_error = MoonrakerError
-    method_map = {
-        "printer_config": "query_configfile",
-        "list_files": "list_gcode_files",
-        "upload": "upload_gcode",
-        "start": "start_print",
-        "pause": "pause_print",
-        "resume": "resume_print",
-        "cancel": "cancel_print",
-        "delete_file": "delete_gcode_file",
-    }
 
     def __init__(self, base_url: str, api_key: str | None = None) -> None:
         super().__init__(MoonrakerClient(base_url, api_key))
 
-    async def server_info(self) -> dict[str, Any]:
-        return await self._call("server_info")
+    async def server_info(self) -> dict[str, JsonValue]:
+        with self._operation("server_info"):
+            return await self.client.server_info()
 
     async def inspect_spoolman(self) -> SpoolmanObservation:
-        return cast(SpoolmanObservation, await self._call("inspect_spoolman"))
+        with self._operation():
+            return await self.client.inspect_spoolman()
 
     async def aclose(self) -> None:
-        await self._call("aclose")
+        with self._operation():
+            await self.client.aclose()
 
     @staticmethod
     def config_from_model(printer: Printer) -> MoonrakerConfig:
@@ -368,63 +411,58 @@ class MoonrakerProvider(DelegatingProvider):
         _require(printer, "moonraker_url")
         return cls.from_config(cls.config_from_model(printer))
 
-    async def list_files(self) -> list[dict[str, Any]]:
-        body = await self._call("list_files")
-        result = body.get("result", [])
-        return result if isinstance(result, list) else []
-
     async def last_run(self) -> LastRun:
-        return cast(LastRun, await self._call("last_run"))
+        with self._operation():
+            return await self.client.last_run()
 
-    async def console_history(self) -> dict[str, Any]:
-        return await self._call("console_history")
+    async def console_history(self) -> dict[str, JsonValue]:
+        with self._operation():
+            return await self.client.console_history()
 
-    async def printer_objects(self) -> dict[str, Any]:
-        return await self._call("printer_objects")
+    async def printer_objects(self) -> dict[str, JsonValue]:
+        with self._operation():
+            return await self.client.printer_objects()
 
-    async def temperature_store(self) -> dict[str, Any]:
-        return await self._call("temperature_store")
+    async def temperature_store(self) -> dict[str, JsonValue]:
+        with self._operation():
+            return await self.client.temperature_store()
 
-    async def bed_mesh_status(self) -> dict[str, Any]:
-        return await self._call("bed_mesh_status")
+    async def bed_mesh_status(self) -> dict[str, JsonValue]:
+        with self._operation():
+            return await self.client.bed_mesh_status()
 
     async def bed_measurement_supported(self) -> bool:
-        return await self._call("bed_measurement_supported")
+        with self._operation():
+            return await self.client.bed_measurement_supported()
 
-    async def measure_bed(self) -> dict[str, Any]:
-        return await self._machine_command("measure_bed")
+    async def measure_bed(self) -> dict[str, JsonValue]:
+        with self._operation("run_gcode"):
+            return await self.client.measure_bed()
 
-    async def upload(self, local_path: Path, remote_filename: str) -> dict[str, Any]:
-        return await self._call(
-            "upload", local_path, remote_filename, start_print=False
-        )
+    async def home(self, axes: tuple[MotionAxis, ...]) -> dict[str, JsonValue]:
+        with self._operation("run_gcode"):
+            return await self.client.home(axes)
 
-    async def home(self, axes: tuple[MotionAxis, ...]) -> dict[str, Any]:
-        return await self._machine_command("home", axes)
+    async def jog(self, axis: MotionAxis, distance: float) -> dict[str, JsonValue]:
+        with self._operation("run_gcode"):
+            return await self.client.jog(axis, distance)
 
-    async def jog(self, axis: MotionAxis, distance: float) -> dict[str, Any]:
-        return await self._machine_command("jog", axis, distance)
+    async def extrude(self, distance: float) -> dict[str, JsonValue]:
+        with self._operation("run_gcode"):
+            return await self.client.extrude(distance)
 
-    async def extrude(self, distance: float) -> dict[str, Any]:
-        return await self._machine_command("extrude", distance)
-
-    async def tune(self, control: TuningControl, percent: float) -> dict[str, Any]:
-        return await self._machine_command("tune", control, percent)
-
-    async def _machine_command(
-        self,
-        method: Literal["home", "jog", "extrude", "tune", "measure_bed"],
-        *args: Any,
-    ) -> dict[str, Any]:
-        self._check("run_gcode")
-        return await self._call(method, *args)
+    async def tune(
+        self, control: TuningControl, percent: float
+    ) -> dict[str, JsonValue]:
+        with self._operation("run_gcode"):
+            return await self.client.tune(control, percent)
 
 
 register(BambuLanProvider)
 
 
 @register
-class PrusaLinkProvider(DelegatingProvider):
+class PrusaLinkProvider(DelegatingProvider[PrusaLinkClient]):
     provider = PrinterProvider.PRUSALINK
     capabilities = PROVIDER_DEFINITIONS[ProviderId.PRUSALINK].capabilities
     client_error = PrusaLinkError
@@ -434,8 +472,11 @@ class PrusaLinkProvider(DelegatingProvider):
         remote_filename: str,
         *,
         before_publish: Callable[[], Awaitable[None]] | None = None,
-    ) -> dict[str, Any]:
-        return await self._call("start", remote_filename, before_publish=before_publish)
+    ) -> dict[str, JsonValue]:
+        with self._operation("start"):
+            return await self.client.start(
+                remote_filename, before_publish=before_publish
+            )
 
     @staticmethod
     def config_from_model(printer: Printer) -> PrusaLinkConfig:
@@ -470,7 +511,7 @@ class PrusaLinkProvider(DelegatingProvider):
 
 
 @register
-class OctoPrintProvider(DelegatingProvider):
+class OctoPrintProvider(_HistoryProvider[OctoPrintClient]):
     provider = PrinterProvider.OCTOPRINT
     capabilities = PROVIDER_DEFINITIONS[ProviderId.OCTOPRINT].capabilities
     client_error = OctoPrintError
@@ -493,7 +534,7 @@ class OctoPrintProvider(DelegatingProvider):
 
 
 @register
-class ElegooCentauriProvider(DelegatingProvider):
+class ElegooCentauriProvider(_HistoryProvider[ElegooCentauriClient]):
     provider = PrinterProvider.ELEGOO_CENTAURI
     capabilities = PROVIDER_DEFINITIONS[ProviderId.ELEGOO_CENTAURI].capabilities
     client_error = ElegooCentauriError
@@ -531,8 +572,15 @@ class ElegooCentauriProvider(DelegatingProvider):
         return cls.from_config(cls.config_from_model(printer))
 
 
+def _adapter_capabilities(adapter: type[DeclaresProvider]) -> ProviderCapabilities:
+    capabilities = getattr(adapter, "capabilities", None)
+    if not isinstance(capabilities, ProviderCapabilities):
+        raise ProviderError("invalid_provider_factory", code="invalid_provider_factory")
+    return capabilities
+
+
 def capabilities_for_provider(provider: PrinterProvider) -> ProviderCapabilities:
-    return PROVIDERS[provider].capabilities
+    return _adapter_capabilities(PROVIDERS[provider])
 
 
 def printer_config_from_model(printer: Printer) -> PrinterConfig:
@@ -541,19 +589,21 @@ def printer_config_from_model(printer: Printer) -> PrinterConfig:
     adapter = PROVIDERS.get(printer.provider)
     if adapter is None:
         raise ProviderError("unknown_provider", code="unknown_provider")
-    return cast(PrinterConfig, adapter.config_from_model(printer))
+    return adapter.config_from_model(printer)
 
 
 class _ProductProviderFactory:
     """Build compatibility adapters from neutral core configurations."""
 
-    def __init__(self, provider_id: ProviderId, adapter_type: type[Any]) -> None:
+    def __init__(
+        self, provider_id: ProviderId, adapter_type: type[DeclaresProvider]
+    ) -> None:
         self.provider_id = provider_id
         self._adapter_type = adapter_type
-        self.capabilities = cast(ProviderCapabilities, adapter_type.capabilities)
+        self.capabilities = _adapter_capabilities(adapter_type)
 
     def build(self, config: PrinterConfig) -> PrinterClient:
-        return cast(PrinterClient, self._adapter_type.from_config(config))
+        return self._adapter_type.from_config(config)
 
 
 def build_provider_registry() -> ProviderRegistry:

@@ -88,6 +88,15 @@ class TestProviders:
 
 
 class TestBuildProviderRegistry:
+    def test_refuses_a_malformed_capability_declaration(self, registrations):
+        class InvalidAdapter(MoonrakerProvider):
+            capabilities = None
+
+        register(InvalidAdapter)
+        with pytest.raises(ProviderError) as failure:
+            build_provider_registry()
+        assert failure.value.code == "invalid_provider_factory"
+
     def test_offers_providers_in_registration_order(self) -> None:
         assert [provider.value for provider in build_provider_registry().providers] == [
             "moonraker",

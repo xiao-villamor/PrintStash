@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping, Sequence
 from datetime import datetime, timezone
 from itertools import batched
 from pathlib import PurePosixPath
@@ -32,14 +33,14 @@ _VAULT_MARKER_RE = re.compile(
 )
 
 
-def _remote_name(raw: dict[str, Any]) -> str | None:
+def _remote_name(raw: Mapping[str, Any]) -> str | None:
     value = raw.get("path") or raw.get("filename") or raw.get("name")
     if not value:
         return None
     return str(value).strip().lstrip("/")
 
 
-def _remote_size(raw: dict[str, Any]) -> int | None:
+def _remote_size(raw: Mapping[str, Any]) -> int | None:
     value = raw.get("size") if raw.get("size") is not None else raw.get("size_bytes")
     try:
         return int(value) if value is not None else None
@@ -47,7 +48,7 @@ def _remote_size(raw: dict[str, Any]) -> int | None:
         return None
 
 
-def _remote_modified(raw: dict[str, Any]) -> datetime | None:
+def _remote_modified(raw: Mapping[str, Any]) -> datetime | None:
     value = raw.get("modified") or raw.get("modified_at")
     if value is None:
         return None
@@ -92,7 +93,7 @@ def build_traceable_remote_filename(
 def _latest_per_key(session: Session, ranked: Select) -> dict:
     candidates = ranked.subquery()
     return dict(
-        session.execute(
+        session.exec(
             select(candidates.c.key, candidates.c.file_id).where(
                 candidates.c.position == 1
             )
@@ -307,7 +308,7 @@ def sync_printer_files(
     session: Session,
     *,
     printer_id: int,
-    remote_files: list[dict[str, Any]],
+    remote_files: Sequence[Mapping[str, Any]],
 ) -> list[PrinterFile]:
     _lock_inventory(session, printer_id)
     existing = session.exec(
@@ -365,7 +366,7 @@ def sync_printer_files(
         session.exec(
             select(PrinterFile)
             .where(PrinterFile.printer_id == printer_id)
-            .order_by(PrinterFile.remote_filename.asc())  # type: ignore[attr-defined]
+            .order_by(col(PrinterFile.remote_filename).asc())
         ).all()
     )
 
@@ -376,8 +377,8 @@ def list_printer_files(session: Session, *, printer_id: int) -> list[PrinterFile
             select(PrinterFile)
             .where(
                 PrinterFile.printer_id == printer_id,
-                PrinterFile.missing_since.is_(None),  # type: ignore[union-attr]
+                col(PrinterFile.missing_since).is_(None),
             )
-            .order_by(PrinterFile.remote_filename.asc())  # type: ignore[attr-defined]
+            .order_by(col(PrinterFile.remote_filename).asc())
         ).all()
     )

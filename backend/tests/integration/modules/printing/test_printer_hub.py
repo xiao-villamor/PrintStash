@@ -219,6 +219,34 @@ class TestPrinterHubChaosReconnect:
     the transport dies mid-print, the worker backs off and reconnects, and
     the printer must recover to its live state without duplicating the job."""
 
+    def test_rejects_an_invalid_initial_status_before_subscribing(
+        self, hub, db_session, make_printer, monkeypatch
+    ):
+        printer = make_printer()
+        stop = asyncio.Event()
+        delays = []
+
+        class InvalidReply:
+            async def query_status(self):
+                return {"result": ["untrusted reply"]}
+
+            async def subscribe_status(self, on_status, *, stop_event=None):
+                pytest.fail("subscribed after an invalid reply")
+
+        async def backoff(delay):
+            delays.append(delay)
+            stop.set()
+
+        hub._provider_builder = lambda _: InvalidReply()
+        monkeypatch.setattr("app.modules.printing.printer_hub.asyncio.sleep", backoff)
+
+        asyncio.run(hub._run_printer(printer.id, stop))
+
+        db_session.refresh(printer)
+        assert printer.status == PrinterStatus.OFFLINE
+        assert printer.last_error == "provider_invalid_response"
+        assert delays == [1.0]
+
     def test_reconnect_after_socket_drop_mid_print_recovers_without_duplicate_job(
         self, hub, db_session
     ):

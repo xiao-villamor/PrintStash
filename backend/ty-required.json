@@ -297,6 +297,7 @@
     "app/modules/printing/dispatch_leases.py",
     "app/modules/printing/dispatch_readiness.py",
     "app/modules/printing/energy",
+    "app/modules/printing/printer_files.py",
     "app/modules/printing/printer_hub.py",
     "app/modules/printing/printer_jobs.py",
     "app/modules/printing/printer_provider.py",

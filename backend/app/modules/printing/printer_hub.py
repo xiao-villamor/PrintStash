@@ -11,6 +11,7 @@ import asyncio
 import math
 import threading
 import time
+from collections.abc import Mapping
 from concurrent.futures import Future
 from copy import deepcopy
 from dataclasses import dataclass, replace
@@ -107,7 +108,7 @@ class _LiveRun:
 
 def _merge_frame(
     snapshot: dict[str, dict[str, object]],
-    status: dict[str, object],
+    status: Mapping[str, object],
     provider: PrinterProvider | None,
 ) -> dict[str, dict[str, object]]:
     """Merge a partial frame into the snapshot and return what it carried."""
@@ -159,7 +160,7 @@ def _merge_frame(
 
 def _reconciliation_facts(
     print_stats: dict[str, object],
-    status: dict[str, object],
+    status: Mapping[str, object],
     client: PrinterProviderClient | None,
 ) -> dict[str, object]:
     """Copy the merged print fields and add only what this process vouches for."""
@@ -421,7 +422,7 @@ class PrinterHub:
             idle_session = idle.IdleSession(provider)
 
             async def on_status(
-                status: dict[str, object],
+                status: Mapping[str, object],
                 provider_client: PrinterProviderClient = client,
                 evidence: idle.IdleSession = idle_session,
                 source: object = connection,
@@ -442,7 +443,12 @@ class PrinterHub:
 
             try:
                 initial = await client.query_status()
-                initial_status = initial.get("result", {}).get("status", {})
+                result = initial.get("result", {})
+                if not isinstance(result, dict):
+                    raise ProviderError(
+                        "provider_invalid_response", code="provider_invalid_response"
+                    )
+                initial_status = result.get("status", {})
                 if isinstance(initial_status, dict) and initial_status:
                     await self._handle_status(
                         printer_id,
@@ -553,7 +559,7 @@ class PrinterHub:
     async def _handle_status(
         self,
         printer_id: int,
-        status: dict[str, object],
+        status: Mapping[str, object],
         *,
         client: PrinterProviderClient | None = None,
         connection: object | None = None,
@@ -776,7 +782,7 @@ class PrinterHub:
     async def _sync_materials(
         self,
         printer_id: int,
-        status: dict[str, object],
+        status: Mapping[str, object],
         changes: dict[str, dict[str, object]],
         snap: dict[str, dict[str, object]],
         provider: PrinterProvider | None,
