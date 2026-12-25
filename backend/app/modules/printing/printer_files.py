@@ -4,16 +4,18 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from itertools import batched
 from pathlib import PurePosixPath
-from typing import Any
 
+from printstash_core.printers import ProviderError
 from sqlalchemy import Select, func
 from sqlmodel import Session, col, select
 
 from app.core.errors import ErrorKind, OperationError
 from app.core.time import utcnow
+from app.db.integer_range import MAX_INTEGER, fits
 from app.db.models import File, FileType, Printer, PrinterFile, PrintJob
 from app.db.scopes import live
 from app.db.transactions import begin_write
@@ -33,24 +35,28 @@ _VAULT_MARKER_RE = re.compile(
 )
 
 
-def _remote_name(raw: Mapping[str, Any]) -> str | None:
+def _remote_name(raw: Mapping[str, object]) -> str | None:
     value = raw.get("path") or raw.get("filename") or raw.get("name")
-    if not value:
+    if not isinstance(value, str) or not value:
         return None
-    return str(value).strip().lstrip("/")
+    return value.strip().lstrip("/")
 
 
-def _remote_size(raw: Mapping[str, Any]) -> int | None:
+def _remote_size(raw: Mapping[str, object]) -> int | None:
     value = raw.get("size") if raw.get("size") is not None else raw.get("size_bytes")
+    if isinstance(value, bool) or not isinstance(value, (str, int, float)):
+        return None
+    if isinstance(value, float) and not value.is_integer():
+        return None
     try:
-        return int(value) if value is not None else None
-    except TypeError, ValueError:
+        return int(value)
+    except ValueError:
         return None
 
 
-def _remote_modified(raw: Mapping[str, Any]) -> datetime | None:
+def _remote_modified(raw: Mapping[str, object]) -> datetime | None:
     value = raw.get("modified") or raw.get("modified_at")
-    if value is None:
+    if not isinstance(value, (str, int, float)):
         return None
     try:
         # Moonraker reports a UTC Unix timestamp. Pin the tz so we don't get a
@@ -59,6 +65,50 @@ def _remote_modified(raw: Mapping[str, Any]) -> datetime | None:
         return datetime.fromtimestamp(float(value), tz=timezone.utc)
     except TypeError, ValueError, OSError:
         return None
+
+
+@dataclass(frozen=True, slots=True)
+class _ReportedFile:
+    name: str
+    size: int | None
+    digest: str | None
+    modified: datetime | None
+
+
+def _read_inventory(remote_files: object, *, max_size: int) -> list[_ReportedFile]:
+    """Validate the complete listing before absence can retire a stored file."""
+    invalid = "provider_invalid_response"
+    if not isinstance(remote_files, Sequence) or isinstance(remote_files, (str, bytes)):
+        raise ProviderError(invalid, code=invalid)
+    inventory = []
+    for raw in remote_files:
+        if not isinstance(raw, Mapping):
+            raise ProviderError(invalid, code=invalid)
+        name = _remote_name(raw)
+        digest = raw.get("sha256") or raw.get("hash")
+        try:
+            size = _remote_size(raw)
+            modified = _remote_modified(raw)
+        except OverflowError as exc:
+            raise ProviderError(invalid, code=invalid) from exc
+        if (
+            not name
+            or not name.strip()
+            or len(name) > 4096
+            or "\0" in name
+            or (
+                size is None
+                and (raw.get("size") is not None or raw.get("size_bytes") is not None)
+            )
+            or (size is not None and not 0 <= size <= max_size)
+            or (
+                digest is not None
+                and (not isinstance(digest, str) or len(digest) > 64 or "\0" in digest)
+            )
+        ):
+            raise ProviderError(invalid, code=invalid)
+        inventory.append(_ReportedFile(name, size, digest, modified))
+    return inventory
 
 
 def build_traceable_remote_filename(
@@ -105,6 +155,11 @@ def _marker_matches_digest(marker: re.Match[str], digest: str) -> bool:
     return digest.lower().startswith(marker.group("sha").lower())
 
 
+def _marker_id(marker: re.Match[str]) -> int | None:
+    value = int(marker.group("file_id"))
+    return value if fits(value) else None
+
+
 def confirmed_revision_id(session: Session, remote: PrinterFile) -> int | None:
     if remote.matched_by in {"upload_history", "vault_marker"}:
         if remote.file_id is None:
@@ -114,9 +169,8 @@ def confirmed_revision_id(session: Session, remote: PrinterFile) -> int | None:
         return None
 
     marker = _VAULT_MARKER_RE.search(PurePosixPath(remote.remote_filename).name)
-    if marker is None:
+    if marker is None or (file_id := _marker_id(marker)) is None:
         return None
-    file_id = int(marker.group("file_id"))
     revision = session.get(File, file_id)
     if (
         revision is None
@@ -138,7 +192,11 @@ def _inventory_matches(
         if (marker := _VAULT_MARKER_RE.search(PurePosixPath(key[0]).name))
     }
     if markers:
-        ids = {int(m.group("file_id")) for m in markers.values()}
+        ids = {
+            value
+            for marker in markers.values()
+            if (value := _marker_id(marker)) is not None
+        }
         digests = dict(
             session.exec(
                 select(col(File.id), col(File.sha256)).where(
@@ -147,8 +205,8 @@ def _inventory_matches(
             ).all()
         )
         for key, marker in markers.items():
-            file_id = int(marker.group("file_id"))
-            digest = digests.get(file_id)
+            file_id = _marker_id(marker)
+            digest = digests.get(file_id) if file_id is not None else None
             matches[key] = (
                 (file_id, "vault_marker")
                 if digest and _marker_matches_digest(marker, digest)
@@ -308,8 +366,12 @@ def sync_printer_files(
     session: Session,
     *,
     printer_id: int,
-    remote_files: Sequence[Mapping[str, Any]],
+    remote_files: Sequence[Mapping[str, object]],
 ) -> list[PrinterFile]:
+    max_size = (
+        2**31 - 1 if session.get_bind().dialect.name == "postgresql" else MAX_INTEGER
+    )
+    inventory = _read_inventory(remote_files, max_size=max_size)
     _lock_inventory(session, printer_id)
     existing = session.exec(
         select(PrinterFile).where(PrinterFile.printer_id == printer_id)
@@ -319,28 +381,25 @@ def sync_printer_files(
         by_name.setdefault(row.remote_filename, row)
     seen: set[str] = set()
     added: list[PrinterFile] = []
-    for batch in batched(remote_files, 256, strict=False):
-        reported = [
-            ((name, _remote_size(raw)), raw)
-            for raw in batch
-            if (name := _remote_name(raw))
-        ]
-        matches = _inventory_matches(session, printer_id, [key for key, _ in reported])
-        for key, raw in reported:
-            name, size = key
+    for batch in batched(inventory, 256, strict=False):
+        matches = _inventory_matches(
+            session, printer_id, [(file.name, file.size) for file in batch]
+        )
+        for file in batch:
+            name, size = file.name, file.size
             row = by_name.get(name)
             if row is None:
                 row = PrinterFile(printer_id=printer_id, remote_filename=name)
                 by_name[name] = row
                 added.append(row)
-            file_id, matched_by = matches.get(key, (None, "external"))
+            file_id, matched_by = matches.get((name, size), (None, "external"))
             _update_inventory_row(
                 row,
                 file_id,
                 matched_by,
                 size,
-                raw.get("sha256") or raw.get("hash"),
-                _remote_modified(raw),
+                file.digest,
+                file.modified,
                 refresh=True,
             )
             seen.add(name)

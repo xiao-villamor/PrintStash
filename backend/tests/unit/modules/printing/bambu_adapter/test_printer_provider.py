@@ -743,7 +743,7 @@ class TestMoonrakerProviderListFiles:
             files = asyncio.run(provider.list_files())
         assert files == [{"path": "a.gcode"}]
 
-    def test_list_files_tolerates_non_list_result(self):
+    def test_rejects_an_invalid_file_list_before_sync(self):
         provider = MoonrakerProvider("http://10.0.0.1:7125")
         with patch.object(
             provider.client,
@@ -751,8 +751,9 @@ class TestMoonrakerProviderListFiles:
             new_callable=AsyncMock,
             return_value={"result": {"unexpected": "shape"}},
         ):
-            files = asyncio.run(provider.list_files())
-        assert files == []
+            with pytest.raises(ProviderError) as failure:
+                asyncio.run(provider.list_files())
+        assert failure.value.code == "provider_invalid_response"
 
 
 class TestBaseProviderDefaults:

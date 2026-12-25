@@ -14,6 +14,7 @@ from __future__ import annotations
 
 from unittest.mock import AsyncMock, patch
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 from sqlmodel import Session, select
@@ -31,6 +32,7 @@ from app.db.models import (
     PrintJobState,
     User,
 )
+from app.modules.printing import moonraker
 from app.modules.printing.printer_provider import ProviderError
 from tests.factories import (
     build_collection,
@@ -45,6 +47,73 @@ from tests.integration.api.v1.printers._helpers import grant_printer, user_heade
 
 
 class TestPrinterFiles:
+    @pytest.mark.parametrize(
+        "invalid",
+        [
+            pytest.param({}, id="missing"),
+            pytest.param({"result": None}, id="null"),
+            pytest.param({"result": ["bracket.gcode"]}, id="string"),
+            pytest.param({"result": [{"path": "new.gcode"}, {}]}, id="partial"),
+            pytest.param({"result": [], "error": {"code": 1}}, id="error"),
+            pytest.param({"result": [{"path": "bad\0name.gcode"}]}, id="null-byte"),
+            pytest.param({"result": [{"path": "a", "sha256": ["bad"]}]}, id="digest"),
+            pytest.param({"result": [{"path": "a", "size": 2**64}]}, id="size"),
+            pytest.param({"result": [{"path": "a", "modified": 1e100}]}, id="time"),
+        ],
+    )
+    def test_incomplete_inventory_preserves_known_files(
+        self, client, auth_headers, db_session, monkeypatch, invalid
+    ):
+        _, file = self._setup_file(db_session)
+        printer = build_printer(db_session, moonraker_url="http://10.0.0.1:7125")
+        path = f"/api/v1/printers/{printer.id}/files"
+        listing = [
+            {"path": "bracket.gcode", "size": 100},
+            {"path": "external.gcode", "size": 200},
+        ]
+        replies = iter([{"result": listing}, invalid, {"result": []}])
+
+        def respond(request):
+            assert request.url.path == "/server/files/list"
+            assert request.url.params["root"] == "gcodes"
+            return httpx.Response(200, json=next(replies))
+
+        http = httpx.AsyncClient(transport=httpx.MockTransport(respond))
+        monkeypatch.setattr(moonraker, "get_http_client", lambda: http)
+
+        def sync():
+            return client.post(f"{path}/sync", headers=auth_headers)
+
+        def stored():
+            with Session(db_session.get_bind()) as reader:
+                return {
+                    row.remote_filename: (row.id, row.file_id, row.missing_since)
+                    for row in reader.exec(
+                        select(PrinterFile).where(PrinterFile.printer_id == printer.id)
+                    )
+                }
+
+        assert sync().status_code == 200
+        before = stored()
+        assert set(before) == {"bracket.gcode", "external.gcode"}
+        linked, external = before["bracket.gcode"], before["external.gcode"]
+        assert linked[1:] == (file.id, None)
+        assert external[1:] == (None, None)
+
+        failure = sync()
+        assert failure.status_code == 502
+        assert failure.json()["detail"] == "provider_invalid_response"
+        assert stored() == before
+        visible = client.get(path, headers=auth_headers)
+        assert visible.status_code == 200
+        assert {row["id"] for row in visible.json()} == {linked[0], external[0]}
+
+        assert sync().status_code == 200
+        remaining = stored()
+        assert set(remaining) == {"bracket.gcode"}
+        assert remaining["bracket.gcode"][:2] == linked[:2]
+        assert remaining["bracket.gcode"][2] is not None
+
     def test_inventory_resolves_library_visibility_once(
         self, client, db_session, make_model, make_file, make_collection, sql_statements
     ):

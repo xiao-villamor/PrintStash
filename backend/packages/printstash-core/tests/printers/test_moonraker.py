@@ -637,11 +637,33 @@ class TestListFiles:
             await client.aclose()
 
     @pytest.mark.asyncio
-    async def test_returns_nothing_when_the_result_is_not_a_list(self) -> None:
-        client = _client(lambda _request: httpx.Response(200, json={"result": None}))
+    async def test_accepts_a_confirmed_empty_inventory(self) -> None:
+        client = _client(lambda _request: httpx.Response(200, json={"result": []}))
         try:
-            # A caller iterates this; a `None` here would raise three frames up.
             assert await client.list_files() == []
+        finally:
+            await client.aclose()
+
+    @pytest.mark.parametrize(
+        "body",
+        [
+            pytest.param({}, id="missing"),
+            pytest.param({"result": None}, id="null"),
+            pytest.param({"result": {}}, id="object"),
+            pytest.param({"result": [], "error": {}}, id="error"),
+            pytest.param({"result": ["file.gcode"]}, id="string"),
+            pytest.param({"result": [{"path": "ok.gcode"}, {}]}, id="incomplete"),
+            pytest.param({"result": [{"path": 3}]}, id="number"),
+            pytest.param({"result": [{"path": " / "}]}, id="blank"),
+        ],
+    )
+    @pytest.mark.asyncio
+    async def test_rejects_an_incomplete_inventory(self, body: object) -> None:
+        client = _client(lambda _request: httpx.Response(200, json=body))
+        try:
+            with pytest.raises(MoonrakerError) as error:
+                await client.list_files()
+            assert error.value.invalid_response
         finally:
             await client.aclose()
 

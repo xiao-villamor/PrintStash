@@ -186,6 +186,33 @@ def _make_gcode(
 
 
 class TestSyncPrinterFiles:
+    @pytest.mark.parametrize(
+        "invalid",
+        [
+            pytest.param({"name": " "}, id="blank"),
+            pytest.param({"filename": 4}, id="wrong-type"),
+            pytest.param({"path": "bad", "size": -1}, id="negative"),
+            pytest.param({"path": "bad", "size": 0.5}, id="fraction"),
+            pytest.param({"path": "bad", "size": True}, id="boolean"),
+            pytest.param({"path": "bad", "size": "unknown"}, id="bad-size"),
+            pytest.param({"path": "bad", "hash": "x" * 65}, id="long-digest"),
+        ],
+    )
+    def test_refuses_partial_inventory_before_writing(
+        self, db_session, make_printer, sql_statements, invalid
+    ):
+        from printstash_core.printers import ProviderError
+
+        printer_id = make_printer().id
+        files = [{"path": f"valid-{i}.gcode"} for i in range(256)]
+        with sql_statements.recording(), pytest.raises(ProviderError) as failure:
+            sync_printer_files(
+                db_session, printer_id=printer_id, remote_files=[*files, invalid]
+            )
+
+        assert failure.value.code == "provider_invalid_response"
+        assert sql_statements.count == 0
+
     def test_inventory_audit_trail_scales_by_refresh(
         self, db_session, make_printer, make_user, sql_statements
     ):
@@ -478,6 +505,22 @@ class TestSyncPrinterFiles:
 
         assert rows[0].file_id == marked.id
         assert rows[0].matched_by == "vault_marker"
+
+    def test_refuses_a_marker_outside_the_database_range(
+        self, db_session, make_printer
+    ):
+        printer = make_printer()
+        _, known = _make_gcode(db_session)
+        name = f"part__vault-f{2**75}-{known.sha256[:12]}.gcode"
+        rows = sync_printer_files(
+            db_session,
+            printer_id=printer.id,
+            remote_files=[{"path": name, "size": known.size_bytes}],
+        )
+
+        assert rows[0].file_id is None
+        assert rows[0].matched_by == "vault_marker_mismatch"
+        assert pf.confirmed_revision_id(db_session, rows[0]) is None
 
     def test_sync_reports_marker_mismatch_without_guessing(self, db_session: Session):
         _, f = _make_gcode(db_session)

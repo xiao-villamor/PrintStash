@@ -24,7 +24,6 @@ from printstash_core.printers import (
     MachineControlError,
     MotionAxis,
     ProviderError,
-    ProviderRegistry,
     StartRefusal,
 )
 from printstash_core.printers.contracts import ProjectPrintClient
@@ -102,6 +101,7 @@ from app.modules.printing.printer_jobs import (
     start_failure_code,
 )
 from app.modules.printing.printer_provider import (
+    PrinterProviderRegistry,
     capabilities_for_provider,
     detect_printer_model,
     get_provider_client,
@@ -173,7 +173,7 @@ def _require_superuser_for_connection_update(
 
 def _provider_client(request: Request, printer: Printer):
     """Build a provider using this application's explicitly composed registry."""
-    registry: ProviderRegistry = request.app.state.printer_provider_registry
+    registry: PrinterProviderRegistry = request.app.state.printer_provider_registry
     return get_provider_client(printer, registry=registry)
 
 
@@ -1528,6 +1528,9 @@ async def sync_files_on_printer(
         )
     try:
         remote_files = await provider.list_files()
+        rows = sync_printer_files(
+            session, printer_id=printer_id, remote_files=remote_files
+        )
     except ProviderError as exc:
         p.last_error = exc.detail
         p.updated_at = utcnow()
@@ -1535,7 +1538,6 @@ async def sync_files_on_printer(
         session.commit()
         raise HTTPException(status_code=502, detail=exc.code) from exc
 
-    rows = sync_printer_files(session, printer_id=printer_id, remote_files=remote_files)
     return _printer_file_reads(
         session, list(rows), printer_name=p.name, user=current_user
     )
@@ -1587,12 +1589,11 @@ async def delete_file_on_printer(
 
     try:
         remote_files = await provider.list_files()
-    except ProviderError:
-        rows = list_printer_files(session, printer_id=printer_id)
-    else:
         rows = sync_printer_files(
             session, printer_id=printer_id, remote_files=remote_files
         )
+    except ProviderError:
+        rows = list_printer_files(session, printer_id=printer_id)
     return _printer_file_reads(
         session, list(rows), printer_name=p.name, user=current_user
     )
