@@ -285,3 +285,40 @@ class TestRevisionStatusFilter:
 
         sets = work(LibraryView.MULTIPART, 0)
         assert work(LibraryView.ALL, 1) <= sets * 1.1
+
+    @pytest.mark.parametrize("matches", [1, 2])
+    def test_multiple_statuses_skip_trashed_files_with_stale_statistics(
+        self,
+        db_session,
+        no_planner_statistics,
+        make_user,
+        make_model,
+        make_file,
+        matches,
+    ):
+        user = make_user(superuser=True)
+        model = make_model()
+        failed = FileRevisionStatus.FAILED
+        needs_test = FileRevisionStatus.NEEDS_TEST
+        query = BrowseQuery(revision_status=[failed, needs_test])
+        for status in (failed, needs_test)[:matches]:
+            make_file(model, status=status)
+        make_file(model, status=FileRevisionStatus.ARCHIVED, trashed=True)
+        build_library_at_scale(db_session, collections=1, models=300)
+        db_session.connection().exec_driver_sql("ANALYZE")
+        db_session.commit()
+
+        def work(count: int) -> int:
+            for _ in range(count):
+                make_file(model, status=FileRevisionStatus.ARCHIVED, trashed=True)
+            db_session.commit()
+            with sqlite_work(db_session) as counted:
+                entries = browse._entries(db_session, user, query)
+                total = entries.total(db_session)
+                rows = entries.rows(db_session, after=None, limit=1, total=total)
+            assert total == 1
+            assert [row.id for row in rows] == [model.id]
+            return counted.instructions
+
+        small = work(20)
+        assert work(180) <= small * 2

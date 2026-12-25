@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from sqlalchemy import func
+from sqlalchemy import and_, func
 from sqlmodel import Session, col, select
 
 from app.db.content_search import ranked_model_matches
@@ -46,18 +46,44 @@ def _reads_artifact_rows(filters: ModelFilters) -> bool:
     )
 
 
-def _revision_status_match(filters: ModelFilters, *, status_first: bool):
-    matches = select(File.model_id).where(
-        col(File.design_version_id) == Model.active_design_version_id,
-        live(File),
-        col(File.revision_status).in_(filters.revision_status),
+_MAX_STATUS_CANDIDATES = 64
+
+
+def rare_status_model_ids(
+    session: Session, filters: ModelFilters
+) -> tuple[int, ...] | None:
+    """Return matching Model IDs only when the status index yields a short list.
+
+    Keep a row for each candidate, even a trashed or inactive one, so the
+    limit counts all index hits before deciding whether the list is complete.
+    """
+    candidates = (
+        select(File.id)
+        .where(col(File.revision_status).in_(filters.revision_status))
+        .limit(_MAX_STATUS_CANDIDATES + 1)
+        .subquery()
     )
-    if not status_first:
-        return matches.where(File.model_id == Model.id).correlate(Model).exists()
-    return col(Model.id).in_(matches.join(Model, col(Model.id) == File.model_id))
+    matches = (
+        select(Model.id)
+        .select_from(candidates)
+        .outerjoin(File, and_(col(File.id) == candidates.c.id, live(File)))
+        .outerjoin(
+            Model,
+            and_(
+                col(Model.id) == File.model_id,
+                col(Model.active_design_version_id) == File.design_version_id,
+            ),
+        )
+    )
+    ids = session.exec(matches).all()
+    if len(ids) > _MAX_STATUS_CANDIDATES:
+        return None
+    return tuple(model_id for model_id in ids if model_id is not None)
 
 
-def _apply_structured_filters(stmt, filters: ModelFilters, *, status_first: bool):
+def _apply_structured_filters(
+    stmt, filters: ModelFilters, *, status_model_ids: tuple[int, ...] | None
+):
     if _reads_artifact_rows(filters):
         artifact_ids = select(File.model_id).where(live(File))
         metadata_filters = any(
@@ -108,8 +134,20 @@ def _apply_structured_filters(stmt, filters: ModelFilters, *, status_first: bool
         )
         stmt = stmt.where(of_type.correlate(Model).exists())
 
-    if filters.revision_status:
-        stmt = stmt.where(_revision_status_match(filters, status_first=status_first))
+    if status_model_ids is not None:
+        stmt = stmt.where(col(Model.id).in_(status_model_ids))
+    elif filters.revision_status:
+        stmt = stmt.where(
+            select(File.id)
+            .where(
+                File.model_id == Model.id,
+                col(File.design_version_id) == Model.active_design_version_id,
+                col(File.revision_status).in_(filters.revision_status),
+                live(File),
+            )
+            .correlate(Model)
+            .exists()
+        )
 
     if filters.untagged:
         stmt = stmt.where(library_search.untagged())
@@ -229,10 +267,13 @@ def filtered_with_rank(
     filters: ModelFilters,
     *,
     visible=None,
-    status_first: bool = False,
+    status_model_ids: tuple[int, ...] | None = None,
 ):
     stmt = select(Model).where(
-        live(Model), _not_the_sentinel(named=status_first or names_its_models(filters))
+        live(Model),
+        _not_the_sentinel(
+            named=status_model_ids is not None or names_its_models(filters)
+        ),
     )
     stmt = _apply_model_access(stmt, session, user, visible=visible)
     if filters.has_similar_candidates is not None:
@@ -276,7 +317,7 @@ def filtered_with_rank(
         tag_slugs=filters.tag,
         matches=matches,
     )
-    stmt = _apply_structured_filters(stmt, filters, status_first=status_first)
+    stmt = _apply_structured_filters(stmt, filters, status_model_ids=status_model_ids)
     present_model_ids = (
         select(File.model_id)
         .join(PrinterFile, col(PrinterFile.file_id) == File.id)
