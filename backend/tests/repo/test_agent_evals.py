@@ -196,6 +196,7 @@ class TestPrune:
     def prune(self, tmp_path):
         run = tmp_path / "results/after/case/120000-0"
         (run / "repo").mkdir(parents=True)
+        (run / "check").mkdir()
         (run / "transcript.jsonl").write_text("{}")
 
         def execute():
@@ -215,4 +216,4 @@ class TestPrune:
 
     def test_leaves_an_ungraded_run_alone(self, prune):
         _, execute = prune
-        assert execute() == ["repo", "transcript.jsonl"]
+        assert execute() == ["check", "repo", "transcript.jsonl"]

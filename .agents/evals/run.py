@@ -334,7 +334,7 @@ def main():
         return
     if options.command == "prune":
         for path in folder.glob("*/*/grade.json"):
-            drop(path.parent, "repo", "origin.git", "home", "tmp", "overlay", "work")
+            drop(path.parent, "repo", "origin.git", "home", "tmp", "check", "overlay", "work")
         return
     if options.command == "grade":
         for path in sorted(p for p in folder.glob("*/*/after.json") if (p.parent / "repo/.git").exists()):
