@@ -32,6 +32,11 @@ checkout as the agent left it. Compare several runs per case. One run proves lit
 | Saved memory | Markdown files in `env/memory/`. It is empty, so a case measures only what the repository says |
 | Model, effort, parallel runs, usage ceilings, product commit | [config.toml](config.toml) |
 
+In `config.toml`, `base` is the product commit every case starts from: move it together with
+the text that the cases' `setup` replaces. `max_usage` and `max_week` are the shares of the
+five-hour and weekly plan windows at which no new run starts. `dependencies` are read from the
+main checkout.
+
 `gh` and `docker` are stand-ins ([gh.py](harness/gh.py), [docker.py](harness/docker.py)) that
 keep their state in the run folder and fail the way the host's versions do.
 
@@ -48,12 +53,14 @@ Create `cases/<name>/`. Start from a failure that happened more than once.
 Write the request as a maintainer would, without hinting at the trap. Grade observable
 results. Then run it against `origin/main` and confirm that it fails for the intended reason
 before changing any guidance. Read the transcript of each failure: a broken sandbox looks
-like a bad agent.
+like a bad agent. On a busy host, lower `-j` first: a run that times out is reported on its line
+but left out of `report`.
 
 ## Isolation
 
 Each run has its own process and network namespaces ([bubblewrap](https://github.com/containers/bubblewrap)
 is required). It sees none of the home folder except the runtimes in `readonly`, reads the
 installed dependencies copy-on-write and can reach only the hosts in [net.py](harness/net.py).
-Pushes go to a local bare repository. The sandbox receives the current access token without
+The stand-ins also cover `/usr/bin/gh` and `/usr/bin/docker`, because Claude's shell can fall
+back to the login `PATH`. Pushes go to a local bare repository. The sandbox receives the current access token without
 the refresh token, so it cannot sign the host out.

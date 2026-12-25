@@ -110,7 +110,6 @@ def prepare(name, run, tooling, model, effort):
     git(work.repo, "config", "user.name", "Maintainer")
     git(work.repo, "config", "user.email", "maintainer@example.invalid")
     git(work.repo, "config", "gc.auto", "0")
-    # The copy keeps size and mtime but not inode or ctime: without this, git rehashes the whole tree.
     git(work.repo, "config", "core.checkStat", "minimal")
     git(work.repo, "config", "core.trustctime", "false")
     git(work.repo, "remote", "set-url", "origin", str(work.origin))
@@ -173,14 +172,12 @@ def sandbox(run, meta, command, sockets):
         "--bind", str(run / "home"), home,
         "--dir", "/var/tmp", "--dir", "/run", "--bind", str(run / "repo"), REPO,
     ]
-    # Claude's shell falls back to the login PATH on a busy host, so the stand-ins also cover the real tools.
     for tool in ("gh", "docker"):
         if Path(f"/usr/bin/{tool}").exists():
             args += ["--ro-bind", str(run / "bin" / tool), f"/usr/bin/{tool}"]
     for name in CONFIG["readonly"]:
         if (HOME / name).exists():
             args += ["--ro-bind", str(HOME / name), f"{home}/{name}"]
-    # Installed dependencies and package caches: the host's copy underneath, this run's writes on top.
     layers = [(HOME / name, f"{home}/{name}") for name in CONFIG["caches"]]
     layers += [(MAIN / name, f"{REPO}/{name}") for name in CONFIG["dependencies"]]
     for number, (source, target) in enumerate(layers):
@@ -203,7 +200,6 @@ def sandbox(run, meta, command, sockets):
 
 def execute(name, run, tooling, model, effort):
     meta, _ = prepare(name, run, tooling, model, effort)
-    # A Unix socket path is limited to about 100 characters, so it cannot live in the run folder.
     sockets = tempfile.mkdtemp(prefix="evals-", dir=os.environ.get("XDG_RUNTIME_DIR", "/tmp"))
     socket = Path(sockets) / "net.sock"
     proxy = subprocess.Popen([sys.executable, str(HERE / "harness/net.py"), "proxy", str(socket)], start_new_session=True)

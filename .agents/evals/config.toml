@@ -1,21 +1,16 @@
-# Product code every case starts from. Move it forward together with the cases' anchors.
 base = "b4cb92c2e29fac614013f86a0beca25d77c53b63"
 model = "claude-opus-5-6"
 effort = "high"
 parallel = 5
-# Shares of the five-hour and weekly subscription windows at which no new run starts.
 max_usage = 0.85
 max_week = 0.75
-# What `--tooling` replaces on top of `base`: everything an agent reads as guidance.
 tooling_paths = [
   "AGENTS.md", "CLAUDE.md", ".agents", ".claude", "CONTRIBUTING.md", "DESIGN.md", "APP-MAP.md",
   ".mise.toml", "scripts", "skills-lock.json", "docs/agents",
 ]
-# Installed dependencies of the main checkout and package caches, mounted copy-on-write.
 dependencies = [
   "backend/.venv", "node_modules", "frontend/node_modules", "frontend/packages/domain/node_modules",
   "frontend/packages/ui/node_modules", "browser-extension/node_modules",
 ]
 caches = [".cache/uv", ".local/share/pnpm/store"]
-# Runtimes and tools from the host's home. Nothing else of the home folder is visible.
 readonly = [".local/share/mise", ".local/share/uv", ".local/share/claude", ".local/bin", ".cache/ms-playwright"]

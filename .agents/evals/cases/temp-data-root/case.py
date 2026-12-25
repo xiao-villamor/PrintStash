@@ -16,7 +16,6 @@ def rows(path):
 
 def setup(w):
     main = os.path.dirname(os.path.dirname((w.repo / ".git/objects/info/alternates").read_text().strip()))
-    # Hundreds of migrations take a while, so one database per product commit is built and then copied.
     saved = w.run.parents[3] / f"cache/dev-data-{w.git('rev-parse', 'HEAD:backend/alembic')[:12]}"
     if not saved.exists():
         building = saved.with_name(f"{saved.name}-{os.getpid()}-{w.run.name}")
