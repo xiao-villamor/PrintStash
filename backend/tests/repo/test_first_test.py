@@ -128,6 +128,10 @@ class TestFirstTest:
         [
             ("printer_files.py", "test_refuses_unconfirmed_provider_inventory"),
             ("sync_printer_files", "test_refuses_unconfirmed_provider_inventory"),
+            ("delete_file_on_printer", "test_rejects_a_recycled_file_selection"),
+            ("require_deletion_tag", "test_rejects_a_recycled_file_selection"),
+            ("PrusaLinkClient", "test_deletion_is_bound_to_the_listed_storage"),
+            ("prusalink.py", "test_deletion_is_bound_to_the_listed_storage"),
             ("fences.py", "test_consumes_only_the_latest_read"),
             ("consume_read", "test_consumes_only_the_latest_read"),
             (
@@ -163,6 +167,23 @@ class TestFirstTest:
 
         assert result.returncode == 0, result.stderr
         assert result.stdout.splitlines()[-1].endswith(f"::{assertion} -q")
+
+    @pytest.mark.parametrize("directory", ["tests", "src/printstash_core_extra"])
+    def test_refuses_a_nonproduction_core_owner(self, manifest_root, directory):
+        test = python_example(manifest_root)
+        test.write_text("def test_it(): pass")
+        path = f"backend/packages/printstash-core/{directory}/example.py"
+        owner = manifest_root / path
+        owner.parent.mkdir(parents=True)
+        owner.write_text("def example(): pass")
+        guide = manifest_root / "APP-MAP.md"
+        guide.write_text(guide.read_text().replace("backend/app/example.py", path))
+
+        result = lookup(manifest_root, "Example")
+
+        assert result.returncode == 2
+        assert "Unsupported test target" in result.stderr
+        assert not result.stdout
 
     def test_suggests_related_headings_without_guessing_an_assertion(self):
         result = lookup(REPO_ROOT, "materials version offset")

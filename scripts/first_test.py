@@ -310,7 +310,11 @@ class WorkflowTest:
 def workflow_test(symbol: str, owner: str, name: str, test: str) -> WorkflowTest:
     if not defines(owner, symbol):
         raise ValueError(f"Missing owner {symbol} in {owner}")
-    if owner.startswith("backend/app/") and re.fullmatch(
+    backend_sources = (
+        "backend/app/",
+        "backend/packages/printstash-core/src/printstash_core/",
+    )
+    if owner.startswith(backend_sources) and re.fullmatch(
         r"backend/tests/(unit|integration)/[\w/]+/test_\w+\.py", test
     ):
         method = pytest_function(test, name)
