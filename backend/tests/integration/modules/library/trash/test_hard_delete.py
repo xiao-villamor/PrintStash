@@ -27,6 +27,7 @@ from app.core.time import utcnow
 from app.db.models import (
     Document,
     DocumentKind,
+    File,
     FilePlate,
     FileType,
     InboxItem,
@@ -62,6 +63,55 @@ from tests.fixtures.three_mf_projects import build_multi_plate_project
 
 
 class TestHardDeleteFile:
+    def test_rechecks_a_recommendation_promoted_before_purge(self, db_session, storage):
+        from app.api.v1.admin import admin_delete_resource
+        from app.db.models import User
+
+        actor = build_user(db_session, superuser=True)
+        model = build_model(db_session)
+        original = build_stored_file(
+            db_session,
+            storage,
+            model,
+            filename="first.gcode",
+            file_type=FileType.GCODE,
+            recommended=True,
+        )
+        survivor = build_stored_file(
+            db_session,
+            storage,
+            model,
+            filename="second.gcode",
+            file_type=FileType.GCODE,
+        )
+        latest = build_stored_file(
+            db_session,
+            storage,
+            model,
+            filename="latest.gcode",
+            file_type=FileType.GCODE,
+        )
+        survivor_id, latest_id = survivor.id, latest.id
+        assert latest.is_recommended is False
+        with Session(db_session.get_bind()) as other:
+            removed = admin_delete_resource(
+                "files",
+                original.id,
+                hard=False,
+                confirm_storage_risk=False,
+                current_user=other.get(User, actor.id),
+                session=other,
+            )
+            assert removed.status_code == 204
+            assert other.get(File, latest_id).is_recommended is True
+
+        trash.hard_delete_file(db_session, latest)
+        db_session.commit()
+
+        with Session(db_session.get_bind()) as fresh:
+            assert fresh.get(File, latest_id) is None
+            assert fresh.get(File, survivor_id).is_recommended is True
+
     def test_removes_the_spools_recorded_for_its_attempts(
         self, db_session: Session, storage
     ) -> None:

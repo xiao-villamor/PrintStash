@@ -383,6 +383,22 @@ describe("ShareDialog", () => {
       expect(await screen.findByText("No share links yet.")).toBeInTheDocument();
     });
 
+    it("lets the owner revoke an unavailable selection", async () => {
+      const user = userEvent.setup();
+      const link = aShareLink({ is_active: false, revision_file_ids: [] });
+      const { requestsWithMethod } = renderShare({
+        routes: {
+          "GET /api/v1/models/1/shares": json([link]),
+          [`DELETE /api/v1/shares/${link.id}`]: json({ ...link, revoked_at: FROZEN_NOW }),
+        },
+      });
+
+      expect(await screen.findByText(/Unavailable/)).toBeVisible();
+      expect(screen.queryByText(/all revs|Expired/)).toBeNull();
+      await user.click(screen.getByRole("button", { name: "Revoke" }));
+      await waitFor(() => expect(requestsWithMethod("DELETE")).toHaveLength(1));
+    });
+
     it("marks a revoked link as such", async () => {
       // A revoked link that still reads as active is a link somebody believes
       // still works.

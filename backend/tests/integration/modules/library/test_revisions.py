@@ -42,6 +42,30 @@ def revision_database(tmp_path):
 
 
 class TestRevisionConcurrency:
+    def test_repeated_admin_delete_after_another_commit(self, revision_database):
+        from sqlmodel import Session
+
+        from app.api.v1.admin import admin_delete_resource
+        from app.db.models import User
+
+        engine, (actor_id, _, first_id, _, newest_id) = revision_database
+        with Session(engine) as stale, Session(engine) as other:
+            cached = stale.get(File, first_id)
+            assert cached.deleted_at is None
+            for session in (other, stale):
+                result = admin_delete_resource(
+                    "files",
+                    first_id,
+                    hard=False,
+                    confirm_storage_risk=False,
+                    current_user=session.get(User, actor_id),
+                    session=session,
+                )
+                assert result.status_code == 204
+        with Session(engine) as session:
+            assert session.get(File, first_id).deleted_at is not None
+            assert session.get(File, newest_id).is_recommended is True
+
     def test_sqlite_deletions_serialize_before_choosing_the_survivor(
         self, revision_database, monkeypatch
     ):

@@ -151,17 +151,30 @@ class TestSelectedFileIds:
         [
             pytest.param("not json at all", id="unparseable"),
             pytest.param('{"file": 1}', id="not-a-list"),
+            pytest.param("", id="empty-column"),
+            pytest.param("null", id="json-null"),
+            pytest.param("[]", id="empty-list"),
+            pytest.param("[true]", id="boolean"),
+            pytest.param('[1, "2"]', id="mixed"),
+            pytest.param("[1.0]", id="fraction"),
+            pytest.param("[0]", id="zero"),
+            pytest.param("[-1]", id="negative"),
         ],
     )
-    def test_treats_unreadable_stored_scope_as_no_scope(
+    def test_refuses_unreadable_stored_scope(
         self, db_session: Session, stored: str
     ) -> None:
         model = _model(db_session, f"corrupt{len(stored)}")
-        link, _ = _create(db_session, model)
+        link, token = _create(db_session, model)
         link.selected_file_ids_json = stored
+        db_session.add(link)
+        db_session.commit()
 
-        # A corrupt column must not crash the public view; it degrades to "all files".
-        assert share._selected_file_ids(link) is None
+        with pytest.raises(OperationError) as raised:
+            share.resolve_share(db_session, token)
+
+        assert raised.value.detail == "not_found"
+        assert raised.value.kind == ErrorKind.NOT_FOUND
 
 
 class TestResolveShare:

@@ -489,6 +489,93 @@ class TestDeactivateUser:
             assert admin_api._active_superuser_count(session) == 1  # noqa: SLF001
 
 
+class TestRevisionLifecycle:
+    @pytest.mark.parametrize("repeat", [False, True], ids=["live", "already-trashed"])
+    def test_repairs_a_missing_recommendation(self, client, db_session, repeat):
+        headers = _headers(build_user(db_session, superuser=True))
+        model = build_model(db_session)
+        previous = build_file(db_session, model, trashed=True, recommended=True)
+        other = build_file(db_session, model)
+        newest = build_file(db_session, model)
+        target = previous if repeat else other
+
+        removed = client.delete(f"/api/v1/admin/files/{target.id}", headers=headers)
+
+        assert removed.status_code == 204, removed.text
+        fresh = client.get(f"/api/v1/models/{model.id}", headers=headers)
+        assert fresh.status_code == 200, fresh.text
+        assert [
+            row["id"] for row in fresh.json()["files"] if row["is_recommended"]
+        ] == [newest.id]
+
+    def test_promotes_the_newest_live_revision(self, client, db_session):
+        headers = _headers(build_user(db_session, superuser=True))
+        model = build_model(db_session)
+        chosen = build_file(db_session, model, recommended=True)
+        newest = build_file(db_session, model, version=7)
+        older = build_file(db_session, model, version=4)
+        build_file(db_session, model, version=8, trashed=True)
+        build_file(db_session, model, version=9, filename="preview.stl")
+        neighbour = build_file(db_session, build_model(db_session), recommended=True)
+
+        for _ in range(2):
+            removed = client.delete(f"/api/v1/admin/files/{chosen.id}", headers=headers)
+            assert removed.status_code == 204, removed.text
+            fresh = client.get(f"/api/v1/models/{model.id}", headers=headers)
+            assert fresh.status_code == 200, fresh.text
+            assert {
+                row["id"]: row["is_recommended"]
+                for row in fresh.json()["files"]
+                if row["file_type"] == "gcode"
+            } == {older.id: False, newest.id: True}
+        db_session.refresh(chosen)
+        assert chosen.deleted_at is not None
+        assert chosen.is_recommended is False
+        db_session.refresh(neighbour)
+        assert neighbour.is_recommended is True
+
+    def test_restores_the_only_revision(self, client, db_session):
+        headers = _headers(build_user(db_session, superuser=True))
+        model = build_model(db_session)
+        only = build_file(db_session, model, recommended=True)
+        path = f"/api/v1/models/{model.id}"
+        removed = client.delete(f"{path}/files/{only.id}/revision", headers=headers)
+        assert removed.status_code == 200, removed.text
+        assert removed.json()["files"] == []
+
+        for _ in range(2):
+            restored = client.post(
+                f"/api/v1/admin/files/{only.id}/restore", headers=headers
+            )
+            assert restored.status_code == 200, restored.text
+            fresh = client.get(path, headers=headers)
+            assert fresh.status_code == 200, fresh.text
+            assert [
+                (row["id"], row["is_recommended"]) for row in fresh.json()["files"]
+            ] == [(only.id, True)]
+
+    def test_discards_a_stale_recommendation_on_restore(self, client, db_session):
+        headers = _headers(build_user(db_session, superuser=True))
+        model = build_model(db_session)
+        chosen = build_file(db_session, model, recommended=True)
+        previous = build_file(db_session, model, trashed=True)
+        previous.is_recommended = True
+        db_session.add(previous)
+        db_session.commit()
+
+        restored = client.post(
+            f"/api/v1/admin/files/{previous.id}/restore", headers=headers
+        )
+
+        assert restored.status_code == 200, restored.text
+        fresh = client.get(f"/api/v1/models/{model.id}", headers=headers)
+        assert fresh.status_code == 200, fresh.text
+        assert {row["id"]: row["is_recommended"] for row in fresh.json()["files"]} == {
+            chosen.id: True,
+            previous.id: False,
+        }
+
+
 class TestAdminDeleteResource:
     def test_unknown_resource_404(
         self, client: TestClient, db_session: Session

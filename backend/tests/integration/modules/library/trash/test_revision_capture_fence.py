@@ -17,7 +17,7 @@ from sqlalchemy import Engine, text
 from sqlmodel import Session, SQLModel, select
 
 from app.api.v1.admin import admin_delete_resource
-from app.db.models import PrintJob, PrintJobState, User
+from app.db.models import File, PrintJob, PrintJobState, User
 from app.db.models.production_attempts import (
     MaterialExtractionState,
     ProductionAttempt,
@@ -25,6 +25,7 @@ from app.db.models.production_attempts import (
 from app.db.session import create_engine
 from app.db.url import normalize_database_url
 from app.modules.library.revisions import remove_revision
+from app.modules.library.trash import restore_resource
 from app.modules.printing import production_attempts
 from app.modules.printing.expenses import late_material
 from tests.containers import fresh_postgres_database
@@ -39,9 +40,14 @@ def _trash_revision(session: Session, actor: User, model_id: int, file_id: int):
     return remove_revision(session, actor, model_id, file_id)
 
 
-def _trash_from_admin(session: Session, _actor: User, _model_id: int, file_id: int):
+def _trash_from_admin(session: Session, actor: User, _model_id: int, file_id: int):
     return admin_delete_resource(
-        "files", file_id, hard=False, confirm_storage_risk=False, session=session
+        "files",
+        file_id,
+        hard=False,
+        confirm_storage_risk=False,
+        current_user=actor,
+        session=session,
     )
 
 
@@ -55,16 +61,102 @@ def fence_engine() -> Iterator[Engine]:
         engine.dispose()
 
 
-def _wait_for_lock_waiter(engine: Engine) -> None:
+def _wait_for_lock_waiter(engine: Engine, owner: Session) -> None:
+    blocker = owner.connection().exec_driver_sql("SELECT pg_backend_pid()").scalar_one()
     deadline = monotonic() + 15
-    with engine.connect() as probe:
+    with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as probe:
         while not probe.execute(
             text(
                 "SELECT count(*) FROM pg_stat_activity"
                 " WHERE wait_event_type = 'Lock' AND datname = current_database()"
-            )
+                " AND :blocker = ANY(pg_blocking_pids(pid))"
+            ),
+            {"blocker": blocker},
         ).scalar_one():
-            assert monotonic() < deadline, "capture never queued on the File"
+            assert monotonic() < deadline, "no waiter blocked by the Revision writer"
+
+
+@pytest.mark.postgres
+class TestConcurrentAdminDelete:
+    def test_reviews_the_revision_once(self, fence_engine: Engine, monkeypatch):
+        with Session(fence_engine) as session:
+            actor_id = build_user(session, superuser=True).id
+            model = build_model(session)
+            first = build_file(session, model, recommended=True)
+            second = build_file(session, model)
+            first_id, second_id, model_id = first.id, second.id, first.model_id
+            session.commit()
+
+        started = Event()
+        reviewed = []
+        review = late_material.revision_unavailable
+
+        def wait_for_second_delete(session, *args, **kwargs):
+            reviewed.append(session)
+            if not started.is_set():
+                started.set()
+                _wait_for_lock_waiter(fence_engine, session)
+            review(session, *args, **kwargs)
+
+        monkeypatch.setattr(
+            late_material, "revision_unavailable", wait_for_second_delete
+        )
+
+        def remove():
+            with Session(fence_engine) as session:
+                actor = session.get(User, actor_id)
+                assert actor is not None
+                return _trash_from_admin(session, actor, model_id, first_id).status_code
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            first_request = pool.submit(remove)
+            assert started.wait(timeout=15)
+            second_request = pool.submit(remove)
+            assert first_request.result(timeout=30) == 204
+            assert second_request.result(timeout=30) == 204
+
+        assert len(reviewed) == 1
+        with Session(fence_engine) as session:
+            rows = session.exec(select(File)).all()
+            assert {
+                row.id: (row.deleted_at is None, row.is_recommended) for row in rows
+            } == {first_id: (False, False), second_id: (True, True)}
+
+
+@pytest.mark.postgres
+class TestRevisionRestore:
+    def test_serializes_restoration_for_one_model(self, fence_engine: Engine):
+        with Session(fence_engine) as session:
+            model = build_model(session)
+            first = build_file(session, model, trashed=True)
+            second = build_file(session, model, trashed=True)
+            first_id, second_id = first.id, second.id
+            session.commit()
+
+        def restore_second():
+            with Session(fence_engine) as other:
+                row = other.get(File, second_id)
+                assert row is not None
+                restore_resource(other, row)
+
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            with Session(fence_engine) as session:
+                row = session.get(File, first_id)
+                assert row is not None
+                restore_resource(session, row, commit=False)
+                pending = pool.submit(restore_second)
+                _wait_for_lock_waiter(fence_engine, session)
+                session.commit()
+            pending.result(timeout=30)
+
+        with Session(fence_engine) as session:
+            rows = session.exec(select(File)).all()
+            assert {
+                row.id: row.is_recommended for row in rows if row.deleted_at is None
+            } == {
+                first_id: True,
+                second_id: False,
+            }
 
 
 @pytest.mark.postgres
@@ -99,7 +191,7 @@ class TestCaptureQueuedBehindTrash:
             # The trash holds its File lock here. Release the capture, then
             # review only once its File read is queued behind that lock.
             locked.set()
-            _wait_for_lock_waiter(fence_engine)
+            _wait_for_lock_waiter(fence_engine, session)
             review(session, *args, **kwargs)
 
         monkeypatch.setattr(

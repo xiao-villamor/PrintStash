@@ -50,7 +50,7 @@ def workflow_pairs() -> Iterator[Workflow]:
         raise ValueError("Missing First tests by workflow in APP-MAP.md")
     normalized = re.sub(r"\bStart\s+with\s+(?=\[)", "Start with ", section[1])
     for line in normalized.splitlines():
-        if line.startswith("#"):
+        if re.match(r" {0,3}#{1,3}(?:[ \t]|$)", line):
             break
         if pair := PAIR.fullmatch(line):
             yield Workflow(*pair.groups())

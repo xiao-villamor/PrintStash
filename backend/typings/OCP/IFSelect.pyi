@@ -1,0 +1,3 @@
+class IFSelect_ReturnStatus: ...
+
+IFSelect_RetDone: IFSelect_ReturnStatus

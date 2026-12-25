@@ -207,6 +207,40 @@ class TestPublicModelView:
 
         assert client.get(f"/api/v1/share/{created['token']}").status_code == 404
 
+    def test_refuses_a_share_with_a_damaged_selection(
+        self, client: TestClient, db_session: Session, auth_headers: dict[str, str]
+    ) -> None:
+        model = _make_model(db_session, slug="unreadable", hash_="a" * 64)
+        excluded = _make_file(
+            db_session, model, filename="private.gcode", ftype="gcode"
+        )
+        chosen = _make_file(
+            db_session, model, filename="public.gcode", ftype="gcode", version=2
+        )
+        created = _create_share(
+            client, auth_headers, model.id, revision_file_ids=[chosen.id]
+        )
+        link = db_session.get(ShareLink, created["id"])
+        assert link is not None
+        link.selected_file_ids_json = "["
+        db_session.add(link)
+        db_session.commit()
+        path = f"/api/v1/share/{created['token']}"
+
+        for endpoint in (path, f"{path}/files/{excluded.id}/gcode"):
+            refused = client.get(endpoint)
+            assert refused.status_code == 404
+            assert refused.json() == {"detail": "not_found"}
+        db_session.refresh(link)
+        assert link.access_count == 0
+        listed = client.get(f"/api/v1/models/{model.id}/shares", headers=auth_headers)
+        assert listed.status_code == 200
+        assert listed.json()[0]["is_active"] is False
+        assert listed.json()[0]["revision_file_ids"] == []
+        revoked = client.delete(f"/api/v1/shares/{created['id']}", headers=auth_headers)
+        assert revoked.status_code == 200
+        assert revoked.json()["revoked_at"] is not None
+
     def test_rejects_an_expired_token(
         self, client: TestClient, db_session: Session, auth_headers: dict[str, str]
     ) -> None:

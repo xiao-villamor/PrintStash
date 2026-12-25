@@ -153,6 +153,7 @@
     "app/modules/media/sliced_gcode.py",
     "app/modules/media/sliced_plate_identity.py",
     "app/modules/media/source_preparation.py",
+    "app/modules/media/step_geometry.py",
     "app/modules/media/stl_isolation.py",
     "app/modules/media/three_mf_native.py",
     "app/modules/media/three_mf_plates.py",

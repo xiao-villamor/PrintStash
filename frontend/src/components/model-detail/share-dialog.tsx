@@ -20,7 +20,7 @@ import { useModelShares } from "@/lib/queries/share";
 import { getSessionVersion } from "@/lib/session-transport";
 import { copyText } from "@/lib/clipboard";
 import { toast } from "@/lib/toast";
-import type { FileRead } from "@/types";
+import type { FileRead, ShareLinkRead } from "@/types";
 import { ErrorState } from "@/components/ui/error-state";
 import { Modal } from "@/components/ui/modal";
 import { Button } from "@/components/ui/button";
@@ -374,6 +374,12 @@ function NewShareLink({ lastToken, current }: { lastToken: string; current: () =
   );
 }
 
+function linkStatus(link: ShareLinkRead) {
+  if (link.revoked_at) return uiText("Revoked");
+  if (link.revision_file_ids?.length === 0) return uiText("Unavailable");
+  return link.is_active ? uiText("Active") : uiText("Expired");
+}
+
 function ActiveLinks({
   list,
   doRevoke,
@@ -395,17 +401,17 @@ function ActiveLinks({
             <div key={l.id} className="flex items-center justify-between gap-4 py-4">
               <div className="min-w-0">
                 <p className="text-sm font-medium text-on-surface">
-                  {l.is_active
-                    ? uiText("Active")
-                    : l.revoked_at
-                      ? uiText("Revoked")
-                      : uiText("Expired")}
-                  {l.allow_download ? uiText(" · downloadable") : uiText(" · view-only")}
-                  {l.revision_file_ids?.length
-                    ? uiText(" · {value1} revs", {
-                        value1: String(l.revision_file_ids.length),
-                      })
-                    : uiText(" · all revs")}
+                  {linkStatus(l)}
+                  {l.revision_file_ids?.length !== 0 && (
+                    <>
+                      {l.allow_download ? uiText(" · downloadable") : uiText(" · view-only")}
+                      {l.revision_file_ids
+                        ? uiText(" · {value1} revs", {
+                            value1: String(l.revision_file_ids.length),
+                          })
+                        : uiText(" · all revs")}
+                    </>
+                  )}
                 </p>
                 <p className="mt-1 text-xs text-on-surface-variant">
                   {uiText("expires {value1} · {value2} views", {
@@ -416,7 +422,7 @@ function ActiveLinks({
                   })}
                 </p>
               </div>
-              {l.is_active && (
+              {!l.revoked_at && (l.is_active || l.revision_file_ids?.length === 0) && (
                 <Button
                   type="button"
                   variant="danger"

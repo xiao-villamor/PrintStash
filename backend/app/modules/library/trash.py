@@ -842,6 +842,37 @@ def _clear_file_tombstone(
         session.add(tombstone)
 
 
+def _lock_trashed_revision(session: Session, revision: File) -> File:
+    begin_write(session, immediate=True)
+    parent = session.exec(
+        select(Model.id).where(Model.id == revision.model_id).with_for_update()
+    ).one_or_none()
+    if parent is None:
+        raise PurgeConflictError("storage_cleanup_blocked")
+    current = session.get(
+        File, revision.id, populate_existing=True, with_for_update=True
+    )
+    if current is None or current.model_id != parent:
+        raise PurgeConflictError("storage_cleanup_blocked")
+    return current
+
+
+def _has_recommended_revision(session: Session, model_id: int) -> bool:
+    return (
+        session.exec(
+            select(File.id)
+            .where(
+                File.model_id == model_id,
+                File.file_type == FileType.GCODE,
+                live(File),
+                col(File.is_recommended).is_(True),
+            )
+            .limit(1)
+        ).first()
+        is not None
+    )
+
+
 def restore_resource(session: Session, resource, *, commit: bool = True) -> None:
     """Restore one soft-deleted row unless a purge already owns it.
 
@@ -849,6 +880,8 @@ def restore_resource(session: Session, resource, *, commit: bool = True) -> None
     database boundary. Restoring that row would expose an object whose bytes can
     disappear underneath it, so every restore entrypoint shares this guard.
     """
+    if isinstance(resource, File) and resource.file_type == FileType.GCODE:
+        resource = _lock_trashed_revision(session, resource)
     if resource.deleted_at is None:
         return
     if getattr(resource, "purge_token", None) is not None:
@@ -856,6 +889,10 @@ def restore_resource(session: Session, resource, *, commit: bool = True) -> None
     if isinstance(resource, Model):
         _clear_model_tombstones(session, resource)
     elif isinstance(resource, File):
+        if resource.file_type == FileType.GCODE:
+            resource.is_recommended = not _has_recommended_revision(
+                session, resource.model_id
+            )
         _clear_file_tombstone(session, resource)
     if isinstance(resource, (Model, MultipartModel, Document)):
         resource.collection_id = restore_destination(session, resource)
@@ -977,16 +1014,15 @@ def hard_delete_file(
         model.updated_at = utcnow()
         session.add(model)
 
-    was_live_recommended = (
+    if (
         maintain_revision_invariant
         and file_row.file_type == FileType.GCODE
         and file_row.deleted_at is None
-        and file_row.is_recommended
-    )
-    if was_live_recommended:
-        file_row.is_recommended = False
-        session.add(file_row)
-        session.flush()
+    ):
+        session.refresh(file_row, attribute_names=["is_recommended"])
+        if file_row.is_recommended:
+            file_row.is_recommended = False
+            session.flush()
         replacement = session.exec(
             select(File)
             .where(
@@ -995,9 +1031,11 @@ def hard_delete_file(
                 File.file_type == FileType.GCODE,
                 live(File),
             )
-            .order_by(col(File.version).desc())
+            .order_by(col(File.is_recommended).desc(), col(File.version).desc())
+            .limit(1)
+            .execution_options(populate_existing=True)
         ).first()
-        if replacement is not None:
+        if replacement is not None and not replacement.is_recommended:
             replacement.is_recommended = True
             session.add(replacement)
 

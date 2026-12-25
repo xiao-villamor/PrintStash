@@ -70,16 +70,21 @@ def run_check(
     title="a reading",
     path="read.test.ts",
     fail="",
+    extra_xml="",
+    extra_cases=(),
 ):
     case = {"ancestorTitles": [name], "title": title, "status": status}
-    suite = {"name": str(project / "frontend/src" / path), "assertionResults": [case]}
+    suite = {
+        "name": str(project / "frontend/src" / path),
+        "assertionResults": [case, *extra_cases],
+    }
     return subprocess.run(
         [sys.executable, project / "scripts/check_workflow_tests.py"],
         cwd=project,
         env={
             "PATH": str(project),
             "TMPDIR": str(project),
-            "PYTHON_REPORT": f'<testsuite><testcase classname="tests.unit.store.test_store.{cls}" name="test_save[7]">{child}</testcase></testsuite>',
+            "PYTHON_REPORT": f'<testsuite><testcase classname="tests.unit.store.test_store.{cls}" name="test_save[7]">{child}</testcase>{extra_xml}</testsuite>',
             "WEB_REPORT": json.dumps({"testResults": [suite]}),
             "FAIL": fail,
         },
@@ -89,10 +94,117 @@ def run_check(
 
 
 class TestWorkflowEvidence:
+    def test_refuses_a_variant_excluded_before_execution(self, project):
+        backend = project / "backend"
+        (backend / "tests/__init__.py").touch()
+        shutil.copyfile(
+            REPO_ROOT / "backend/tests/_workflow.py", backend / "tests/_workflow.py"
+        )
+        (backend / "tests/unit/store/test_store.py").write_text(
+            "import pytest\n"
+            "class TestStore:\n"
+            "    @pytest.mark.parametrize('value', [1, pytest.param(2, marks=pytest.mark.slow)])\n"
+            "    def test_save(self, value): assert value > 0\n"
+        )
+        (backend / "scripts/test.sh").write_text(
+            f"#!{sys.executable}\n"
+            "import os, sys, pytest\n"
+            "os.environ['PYTEST_DISABLE_PLUGIN_AUTOLOAD'] = '1'\n"
+            "args = sys.argv[2:]\n"
+            "i = args.index('-n')\n"
+            "del args[i:i+2]\n"
+            "sys.exit(pytest.main(['-m', 'not slow', *args]))\n"
+        )
+
+        result = run_check(project)
+
+        assert result.returncode != 0
+        assert "test_save[2]" in result.stderr
+
     def test_accepts_complete_workflow_results(self, project):
         result = run_check(project)
         assert result.returncode == 0, result.stderr
         assert "2 workflows passed" in result.stdout
+
+    def test_accepts_all_reported_passes(self, project):
+        result = run_check(
+            project,
+            extra_xml='<testcase classname="tests.unit.store.test_store.TestStore" name="test_save[8]"/>',
+            extra_cases=[
+                {
+                    "ancestorTitles": ["reads value", "nested"],
+                    "title": "second",
+                    "status": "passed",
+                }
+            ],
+        )
+        assert result.returncode == 0, result.stderr
+        assert "2 workflows passed" in result.stdout
+
+    def test_ignores_filtered_homonyms(self, project):
+        result = run_check(
+            project,
+            extra_xml='<testcase classname="tests.unit.store.test_store.Other" name="test_save[8]"><skipped/></testcase>',
+            extra_cases=[
+                {
+                    "ancestorTitles": ["other"],
+                    "title": "reads value",
+                    "status": "pending",
+                }
+            ],
+        )
+        assert result.returncode == 0, result.stderr
+
+    @pytest.mark.parametrize("outcome", ["skipped", "failure", "error"])
+    def test_requires_every_python_variant(self, project, outcome):
+        result = run_check(
+            project,
+            child=f"<{outcome}/>",
+            extra_xml='<testcase classname="tests.unit.store.test_store.TestStore" name="test_save[8]"/>',
+        )
+        assert result.returncode == 1
+        assert "Missing pass for Save" in result.stderr
+
+    @pytest.mark.parametrize("status", ["pending", "skipped", "failed", "todo"])
+    def test_requires_every_suite_descendant(self, project, status):
+        result = run_check(
+            project,
+            extra_cases=[
+                {
+                    "ancestorTitles": ["reads value", "nested"],
+                    "title": "second",
+                    "status": status,
+                }
+            ],
+        )
+        assert result.returncode == 1
+        assert "Missing pass for Read" in result.stderr
+
+    def test_requires_every_matching_title(self, project):
+        (project / "frontend/src/read.test.ts").write_text(
+            'it("reads value", () => {});'
+        )
+        result = run_check(
+            project,
+            name="other",
+            title="reads value",
+            extra_cases=[
+                {
+                    "ancestorTitles": ["other"],
+                    "title": "reads value",
+                    "status": "pending",
+                }
+            ],
+        )
+        assert result.returncode == 1
+        assert "Missing pass for Read" in result.stderr
+
+    def test_rejects_malformed_subsection_rows(self, project):
+        with (project / "APP-MAP.md").open("a") as out:
+            print("#### Storage\n- Start with [broken]", file=out)
+        result = run_check(project, fail="yes")
+        assert result.returncode == 2
+        assert "Malformed first test" in result.stderr
 
     @pytest.mark.parametrize(
         "marker",

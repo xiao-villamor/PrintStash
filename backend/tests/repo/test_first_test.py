@@ -100,19 +100,20 @@ def lookup(root, *query):
     )
 
 
-def workflow_rows():
-    section = (
-        (REPO_ROOT / "APP-MAP.md")
-        .read_text()
-        .split("### First tests by workflow", 1)[1]
-        .split("\n#", 1)[0]
-    )
+def workflow_lines(markdown):
+    body = markdown.split("### First tests by workflow", 1)[1]
+    section = re.split(r"(?m)^ {0,3}#{1,3}(?=\s|$)", body, maxsplit=1)[0]
     rows = [
         line
         for line in re.sub(r"(?<=Start)\s+with\s+", " with ", section).splitlines()
         if "start with [" in " ".join(line.lower().split())
     ]
     assert len(rows) == " ".join(section.lower().split()).count("start with [")
+    return rows
+
+
+def workflow_rows():
+    rows = workflow_lines((REPO_ROOT / "APP-MAP.md").read_text())
     assert len(rows) >= 50
     return [
         pytest.param(line, id=line.partition("**")[2].partition("**")[0] or line)
@@ -321,6 +322,26 @@ class TestFirstTest:
         assert result.returncode == 2
         assert "Ambiguous query: Upload start, Upload finish" in result.stderr
         assert not result.stdout
+
+    @pytest.mark.parametrize("boundary", ["### Next", "## Next", "# Next"])
+    def test_inventory_includes_subsections(self, boundary):
+        row = "- **Quota** — [quota](quota.ts). Start with [quota ok](quota.test.ts)."
+        markdown = (
+            f"### First tests by workflow\n#### Storage\n{row}\n"
+            f"{boundary}\n- Start with [outside]\n"
+        )
+        assert workflow_lines(markdown) == [row]
+
+    @pytest.mark.parametrize("boundary", ["### Next", "## Next", "# Next"])
+    def test_looks_up_subsection_rows(self, vitest_root, boundary):
+        source = vitest_root / "APP-MAP.md"
+        source.write_text(
+            source.read_text().replace("- **Quota", "#### Storage\n- **Quota")
+            + f"{boundary}\n- Start with [outside]\n"
+        )
+        result = lookup(vitest_root, "Quota")
+        assert result.returncode == 0, result.stderr
+        assert "src/quota.test.ts -t 'quota ok'" in result.stdout
 
     @pytest.mark.parametrize("line", workflow_rows())
     def test_accepts_the_literal_workflow_headings(self, line):

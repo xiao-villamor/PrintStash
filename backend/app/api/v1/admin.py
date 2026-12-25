@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+from printstash_core.library import RevisionError
 from pydantic import BaseModel, Field
 from sqlmodel import Session, col, select
 
@@ -12,6 +13,7 @@ from app.db.models import (
     Collection,
     Document,
     File,
+    FileType,
     GcItem,
     GcRun,
     Model,
@@ -32,19 +34,17 @@ from app.modules.identity.auth import (
     hash_password,
     invalidate_user_sessions,
 )
-from app.modules.library import collection_tree
+from app.modules.library import collection_tree, revisions
 from app.modules.library.trash import (
     PurgeConflictError,
     StockPurgeConflictError,
     StorageRiskConfirmationRequired,
-    fence_revision_capture,
     guard_print_history_removal,
     hard_delete_collection,
     hard_delete_document,
     hard_delete_file,
     hard_delete_model,
     restore_collection,
-    review_unavailable_revision,
 )
 from app.modules.library.trash import restore_resource as trash_restore_resource
 from app.modules.printing import dispatch_leases
@@ -291,6 +291,7 @@ def admin_delete_resource(
     resource_id: int,
     hard: bool = Query(default=False),
     confirm_storage_risk: bool = Query(default=False),
+    current_user: User = Depends(require_superuser),
     session: Session = Depends(get_session),
 ) -> Response:
     model = _RESOURCE_MODEL.get(resource)
@@ -349,14 +350,18 @@ def admin_delete_resource(
                 status_code=status.HTTP_409_CONFLICT,
                 detail="storage_ownership_unverified",
             ) from exc
+    elif isinstance(row, File) and row.file_type == FileType.GCODE:
+        try:
+            revisions.trash_revision_from_admin(
+                session, current_user, row.model_id, resource_id
+            )
+        except RevisionError as exc:
+            code = 403 if exc.code == "collection_permission_denied" else 404
+            raise HTTPException(status_code=code, detail=exc.code) from exc
+        return Response(status_code=204)
     else:
-        if isinstance(row, File):
-            fence_revision_capture(session, row)
         row.deleted_at = utcnow()
         session.add(row)
-        if isinstance(row, File):
-            session.flush()
-            review_unavailable_revision(session, row)
     session.commit()
     if hard:
         process_storage_delete_intents()

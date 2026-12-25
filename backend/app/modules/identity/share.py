@@ -12,8 +12,10 @@ from __future__ import annotations
 import json
 import secrets
 from datetime import timedelta
+from typing import Annotated
 
 from printstash_core.mesh.preview_profile import PreviewLook
+from pydantic import Field, PositiveInt, TypeAdapter, ValidationError
 from sqlalchemy import BigInteger, NotNullable, literal, tuple_
 from sqlmodel import Session, col, select, update
 
@@ -28,18 +30,23 @@ from app.schemas.share import PublicFileRead, PublicModelRead, ShareLinkRead
 
 _TOKEN_BYTES = 32
 DEFAULT_SHARE_LIMIT = 100
+_REVISION_SELECTION = TypeAdapter(Annotated[list[PositiveInt], Field(min_length=1)])
+
+
+class _UnreadableSelection(OperationError):
+    def __init__(self) -> None:
+        super().__init__("not_found", kind=ErrorKind.NOT_FOUND)
 
 
 def _selected_file_ids(link: ShareLink) -> list[int] | None:
-    if not link.selected_file_ids_json:
+    if link.selected_file_ids_json is None:
         return None
     try:
-        parsed = json.loads(link.selected_file_ids_json)
-    except json.JSONDecodeError:
-        return None
-    if not isinstance(parsed, list):
-        return None
-    return [int(item) for item in parsed if isinstance(item, int)]
+        return _REVISION_SELECTION.validate_json(
+            link.selected_file_ids_json, strict=True
+        )
+    except ValidationError:
+        raise _UnreadableSelection() from None
 
 
 def is_active(link: ShareLink) -> bool:
@@ -48,16 +55,22 @@ def is_active(link: ShareLink) -> bool:
 
 
 def to_read(link: ShareLink) -> ShareLinkRead:
+    try:
+        selected_ids = _selected_file_ids(link)
+        active = is_active(link)
+    except _UnreadableSelection:
+        selected_ids = []
+        active = False
     return ShareLinkRead(
         id=stored_id(link),
         model_id=link.model_id,
         expires_at=link.expires_at,
         revoked_at=link.revoked_at,
         allow_download=link.allow_download,
-        revision_file_ids=_selected_file_ids(link),
+        revision_file_ids=selected_ids,
         access_count=link.access_count,
         created_at=link.created_at,
-        is_active=is_active(link),
+        is_active=active,
     )
 
 
@@ -156,6 +169,7 @@ def resolve_share(session: Session, token: str) -> ShareLink:
     ).first()
     if link is None or not is_active(link):
         raise OperationError("not_found", kind=ErrorKind.NOT_FOUND)
+    _selected_file_ids(link)
     model = session.get(Model, link.model_id)
     if model is None or model.deleted_at is not None:
         raise OperationError("not_found", kind=ErrorKind.NOT_FOUND)

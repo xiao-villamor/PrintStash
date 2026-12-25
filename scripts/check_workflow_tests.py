@@ -1,6 +1,7 @@
 """Run the initial assertions in APP-MAP and verify each runner's evidence."""
 
 import json
+import os
 import re
 import subprocess
 import sys
@@ -14,16 +15,33 @@ from first_test import ROOT, WorkflowTest, workflow_pairs
 
 def pytest_passes(targets: list[WorkflowTest], report: Path) -> set[WorkflowTest]:
     nodes = [f"{item.path}::{item.selector}" for item in targets]
+    backend = ROOT / "backend"
+    pythonpath = [str(backend)]
+    if os.environ.get("PYTHONPATH"):
+        pythonpath.append(os.environ["PYTHONPATH"])
     subprocess.run(
-        ["./scripts/test.sh", "fast", *nodes, "-q", "-n", "0", f"--junitxml={report}"],
-        cwd=ROOT / "backend",
+        [
+            "./scripts/test.sh",
+            "fast",
+            *nodes,
+            "-p",
+            "tests._workflow",
+            "-q",
+            "-n",
+            "0",
+            f"--junitxml={report}",
+        ],
+        cwd=backend,
+        env={**os.environ, "PYTHONPATH": os.pathsep.join(pythonpath)},
         check=True,
     )
-    passed = {
-        (case.attrib["classname"], case.attrib["name"].partition("[")[0])
-        for case in ET.parse(report).iter("testcase")
-        if not any(child.tag in {"failure", "error", "skipped"} for child in case)
-    }
+    results: dict[tuple[str, str], list[bool]] = defaultdict(list)
+    for case in ET.parse(report).iter("testcase"):
+        key = case.attrib["classname"], case.attrib["name"].partition("[")[0]
+        results[key].append(
+            not any(child.tag in {"failure", "error", "skipped"} for child in case)
+        )
+    passed = {key for key, outcomes in results.items() if all(outcomes)}
     matches = set()
     for target in targets:
         group, _, name = target.selector.rpartition("::")
@@ -58,13 +76,15 @@ def vitest_passes(targets: list[WorkflowTest], report: Path) -> set[WorkflowTest
         cwd=root,
         check=True,
     )
-    passed = set()
+    results: dict[tuple[Path, str, bool], list[bool]] = defaultdict(list)
     for suite in json.loads(report.read_text())["testResults"]:
         file = Path(suite["name"])
         for case in suite["assertionResults"]:
-            if case["status"] == "passed":
-                passed.add((file, case["title"], False))
-                passed.update((file, title, True) for title in case["ancestorTitles"])
+            success = case["status"] == "passed"
+            results[file, case["title"], False].append(success)
+            for title in case["ancestorTitles"]:
+                results[file, title, True].append(success)
+    passed = {key for key, outcomes in results.items() if all(outcomes)}
     return {t for t in targets if (root / t.path, t.selector, t.suite) in passed}
 
 

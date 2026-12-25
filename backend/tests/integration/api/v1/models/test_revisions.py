@@ -551,7 +551,7 @@ class TestUpdateRevision:
         selection,
         another,
     ) -> None:
-        chosen = make_file(model, is_recommended=True)
+        chosen = make_file(model, recommended=True)
         if another:
             make_file(model)
         path = f"/api/v1/models/{model.id}"
@@ -585,7 +585,7 @@ class TestUpdateRevision:
         make_user,
         headers_for,
     ) -> None:
-        opened = make_file(model, is_recommended=True)
+        opened = make_file(model, recommended=True)
         next_revision = make_file(model)
         second_editor = headers_for(make_user("second-editor", superuser=True))
         path = f"/api/v1/models/{model.id}"
