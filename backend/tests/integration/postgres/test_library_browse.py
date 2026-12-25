@@ -6,21 +6,36 @@ from datetime import datetime, timezone
 from threading import Barrier
 
 import pytest
-from sqlalchemy import text
+from sqlalchemy import event, text
 from sqlmodel import Session, create_engine
 
 from alembic import command
 from app.core.errors import OperationError
+from app.db.content_search import bind_content_search
 from app.db.migrate import _alembic_config, run_migrations
 from app.db.models import CollectionRole, FileType, Model, PrintJobState, User
 from app.db.url import normalize_database_url
 from app.modules.library import multipart_models
 from app.modules.library.edit_preconditions import EditPrecondition, claim
-from app.modules.library.model_views.browse import page_items, revision
-from app.schemas.library_browse import BrowseQuery
+from app.modules.library.model_views import extensions
+from app.modules.library.model_views.browse import (
+    page_items,
+    revision,
+    selection_items,
+)
+from app.schemas.library_browse import BrowseQuery, BrowseSelectionQuery
 from app.schemas.models import ModelSort
 from app.schemas.multipart_models import MultipartChoiceWrite, MultipartPartWrite
 from tests._browse_orders import build_ordered_library, entry, walk
+from tests._browse_selections import (
+    READER_VIEWS,
+    VIEWS,
+    NamedAlike,
+    NameSearch,
+    browsed,
+    build_filtered_library,
+    selected,
+)
 from tests.containers import fresh_postgres_database
 from tests.factories import (
     build_collection,
@@ -29,8 +44,10 @@ from tests.factories import (
     build_model_cover,
     build_multipart_model,
     build_print_job,
+    build_tag,
     build_user,
     grant_collection_role,
+    tag_model,
 )
 
 
@@ -844,3 +861,78 @@ class TestPrinterTelemetry:
             before = self._browse_revision(session)
             session.execute(heartbeat, {"id": printer_id})
             assert self._browse_revision(session) == before
+
+
+class TestLibrarySelection:
+    """One database serves every view: provisioning one per view is slow."""
+
+    @pytest.fixture
+    def bound_providers(self, monkeypatch):
+        previous = bind_content_search(NameSearch())
+        monkeypatch.setattr(extensions, "_annotations", NamedAlike())
+        yield
+        bind_content_search(previous)
+
+    def test_answers_what_every_view_browses(self, pg_library, bound_providers):
+        with Session(pg_library) as session:
+            library = build_filtered_library(session)
+            cases = [
+                *((library.administrator, name, view) for name, view in VIEWS.items()),
+                *((library.reader, name, view) for name, view in READER_VIEWS.items()),
+            ]
+            different = []
+            for user, name, view in cases:
+                listed, total = browsed(session, user, view)
+                for limit in (1, 3, 10_000):
+                    found, totals = selected(session, user, view, limit=limit)
+                    if found != listed or set(totals) != {total}:
+                        different.append((user.id, name, limit))
+
+        assert different == []
+
+    def test_requires_a_new_selection_after_an_access_change(self, pg_library):
+        query = BrowseSelectionQuery(limit=1)
+        with Session(pg_library) as session:
+            user = build_user(session, superuser=True)
+            build_model(session, "First")
+            build_model(session, "Second")
+            first = selection_items(session, user, query)
+            grant_collection_role(
+                session, build_user(session), build_collection(session, "Shared")
+            )
+
+            with pytest.raises(OperationError, match="browse_refresh_required"):
+                selection_items(
+                    session,
+                    user,
+                    query.model_copy(update={"cursor": first.next_cursor}),
+                )
+
+    def test_serves_the_snapshot_a_catalog_commit_races(self, pg_library):
+        with Session(pg_library) as setup:
+            user_id = build_user(setup, superuser=True).id
+            model_id = build_model(setup, "Original").id
+            tag_model(setup, setup.get_one(Model, model_id), build_tag(setup, "Kept"))
+        with Session(pg_library) as reader:
+            user = reader.get(User, user_id)
+            race = {"committed": False}
+
+            def writer(_conn, _cursor, statement, _parameters, _context, _many):
+                if "selected_entries" in statement and not race["committed"]:
+                    race["committed"] = True
+                    with Session(pg_library) as other:
+                        other.execute(
+                            text("DELETE FROM model_tags WHERE model_id=:id"),
+                            {"id": model_id},
+                        )
+                        other.commit()
+
+            event.listen(pg_library, "after_cursor_execute", writer)
+            try:
+                page = selection_items(reader, user, BrowseSelectionQuery())
+            finally:
+                event.remove(pg_library, "after_cursor_execute", writer)
+
+        assert race["committed"] is True
+        assert [tag.name for tag in page.tags] == ["Kept"]
+        assert page.models[0].tag_ids == [page.tags[0].id]

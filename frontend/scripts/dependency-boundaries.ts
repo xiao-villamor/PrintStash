@@ -92,6 +92,7 @@ export const FEATURE_PUBLIC_MODULES = new Set([
     "collection-overview",
     "filter-sections",
     "filters",
+    "matching-items",
     "model-detail",
     "model-previews",
     "moves",

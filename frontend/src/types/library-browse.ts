@@ -37,6 +37,31 @@ export interface LibraryBrowseParams extends Omit<ListModelsParams, "offset" | "
   limit: number;
 }
 
+/** What a batch action reads of a selected Model; a card carries all of it. */
+export type SelectedModel = Pick<
+  ModelListItem,
+  "id" | "name" | "edit_epoch" | "edit_version" | "collection" | "collection_id" | "tags"
+>;
+export type SelectedMultipart = Pick<MultipartModelListItem, "id" | "name">;
+
+/** One page of a whole view's items; `collections` and `tags` label the ids in `models`. */
+export interface LibrarySelectionPage {
+  edit_epoch: string;
+  models: {
+    id: number;
+    name: string;
+    edit_version: number;
+    collection_id: number | null;
+    tag_ids: number[];
+  }[];
+  multipart: SelectedMultipart[];
+  collections: { id: number; path: string }[];
+  tags: { id: number; name: string }[];
+  next_cursor: string | null;
+  total: number;
+  authorization_revision: string;
+}
+
 export interface LibraryThumbnailProjection {
   items: {
     model_id: number;

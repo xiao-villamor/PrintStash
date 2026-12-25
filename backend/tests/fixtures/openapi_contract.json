@@ -3566,6 +3566,174 @@
         "title": "BrowseRevisionRead",
         "type": "object"
       },
+      "BrowseSelectionCollection": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "path"
+        ],
+        "title": "BrowseSelectionCollection",
+        "type": "object"
+      },
+      "BrowseSelectionModel": {
+        "properties": {
+          "collection_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Collection Id"
+          },
+          "edit_version": {
+            "title": "Edit Version",
+            "type": "integer"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "tag_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Tag Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "edit_version",
+          "collection_id",
+          "tag_ids"
+        ],
+        "title": "BrowseSelectionModel",
+        "type": "object"
+      },
+      "BrowseSelectionMultipart": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "BrowseSelectionMultipart",
+        "type": "object"
+      },
+      "BrowseSelectionPage": {
+        "description": "What a batch action needs of each listed item; labels are sent once.",
+        "properties": {
+          "authorization_revision": {
+            "title": "Authorization Revision",
+            "type": "string"
+          },
+          "collections": {
+            "items": {
+              "$ref": "#/components/schemas/BrowseSelectionCollection"
+            },
+            "title": "Collections",
+            "type": "array"
+          },
+          "edit_epoch": {
+            "description": "Editing history every edit_version is in.",
+            "title": "Edit Epoch",
+            "type": "string"
+          },
+          "models": {
+            "items": {
+              "$ref": "#/components/schemas/BrowseSelectionModel"
+            },
+            "title": "Models",
+            "type": "array"
+          },
+          "multipart": {
+            "items": {
+              "$ref": "#/components/schemas/BrowseSelectionMultipart"
+            },
+            "title": "Multipart",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          },
+          "tags": {
+            "items": {
+              "$ref": "#/components/schemas/BrowseSelectionTag"
+            },
+            "title": "Tags",
+            "type": "array"
+          },
+          "total": {
+            "description": "Items the whole view lists.",
+            "minimum": 0.0,
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "edit_epoch",
+          "models",
+          "multipart",
+          "collections",
+          "tags",
+          "next_cursor",
+          "total",
+          "authorization_revision"
+        ],
+        "title": "BrowseSelectionPage",
+        "type": "object"
+      },
+      "BrowseSelectionTag": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "BrowseSelectionTag",
+        "type": "object"
+      },
       "BrowseThumbnail": {
         "properties": {
           "bounding_box": {
@@ -63933,6 +64101,500 @@
           }
         ],
         "summary": "Check library catalog and authorization revisions",
+        "tags": [
+          "models"
+        ]
+      }
+    },
+    "/api/v1/models/browse/selection": {
+      "get": {
+        "operationId": "browse_selection_api_v1_models_browse_selection_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "collection",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 2048,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Collection"
+            }
+          },
+          {
+            "in": "query",
+            "name": "direct",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Direct",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "tag",
+            "required": false,
+            "schema": {
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 64,
+              "title": "Tag",
+              "type": "array"
+            }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 512,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Q"
+            }
+          },
+          {
+            "in": "query",
+            "name": "printer_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "exclusiveMinimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Printer Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "printer_presence",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "any",
+                    "none"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Printer Presence"
+            }
+          },
+          {
+            "in": "query",
+            "name": "favorites",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Favorites",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "file_type",
+            "required": false,
+            "schema": {
+              "items": {
+                "$ref": "#/components/schemas/FileType"
+              },
+              "title": "File Type",
+              "type": "array"
+            }
+          },
+          {
+            "in": "query",
+            "name": "material_type",
+            "required": false,
+            "schema": {
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 64,
+              "title": "Material Type",
+              "type": "array"
+            }
+          },
+          {
+            "in": "query",
+            "name": "slicer_name",
+            "required": false,
+            "schema": {
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 64,
+              "title": "Slicer Name",
+              "type": "array"
+            }
+          },
+          {
+            "in": "query",
+            "name": "printer_model",
+            "required": false,
+            "schema": {
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 64,
+              "title": "Printer Model",
+              "type": "array"
+            }
+          },
+          {
+            "in": "query",
+            "name": "revision_status",
+            "required": false,
+            "schema": {
+              "items": {
+                "$ref": "#/components/schemas/FileRevisionStatus"
+              },
+              "title": "Revision Status",
+              "type": "array"
+            }
+          },
+          {
+            "in": "query",
+            "name": "printed",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Printed"
+            }
+          },
+          {
+            "in": "query",
+            "name": "print_outcome",
+            "required": false,
+            "schema": {
+              "items": {
+                "$ref": "#/components/schemas/PrintJobState"
+              },
+              "title": "Print Outcome",
+              "type": "array"
+            }
+          },
+          {
+            "in": "query",
+            "name": "storage",
+            "required": false,
+            "schema": {
+              "items": {
+                "enum": [
+                  "vault",
+                  "external"
+                ],
+                "type": "string"
+              },
+              "title": "Storage",
+              "type": "array"
+            }
+          },
+          {
+            "in": "query",
+            "name": "uploaded_after",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Uploaded After"
+            }
+          },
+          {
+            "in": "query",
+            "name": "uploaded_before",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Uploaded Before"
+            }
+          },
+          {
+            "description": "Inclusive finished_at lower bound; UTC when no offset is supplied.",
+            "in": "query",
+            "name": "printed_after",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Inclusive finished_at lower bound; UTC when no offset is supplied.",
+              "title": "Printed After"
+            }
+          },
+          {
+            "description": "Exclusive finished_at upper bound.",
+            "in": "query",
+            "name": "printed_before",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Exclusive finished_at upper bound.",
+              "title": "Printed Before"
+            }
+          },
+          {
+            "description": "Inclusive actual PrintJob duration; null durations do not match.",
+            "in": "query",
+            "name": "print_duration_min_s",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 2147483647,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Inclusive actual PrintJob duration; null durations do not match.",
+              "title": "Print Duration Min S"
+            }
+          },
+          {
+            "description": "Exclusive actual PrintJob duration: under three hours is 10800.",
+            "in": "query",
+            "name": "print_duration_max_s",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 2147483647,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Exclusive actual PrintJob duration: under three hours is 10800.",
+              "title": "Print Duration Max S"
+            }
+          },
+          {
+            "in": "query",
+            "name": "has_similar_candidates",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Has Similar Candidates"
+            }
+          },
+          {
+            "in": "query",
+            "name": "untagged",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Untagged",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "extent_x",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/ModelDimensionRange"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Extent X"
+            }
+          },
+          {
+            "in": "query",
+            "name": "extent_y",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/ModelDimensionRange"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Extent Y"
+            }
+          },
+          {
+            "in": "query",
+            "name": "extent_z",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/ModelDimensionRange"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Extent Z"
+            }
+          },
+          {
+            "description": "Expand an empty direct listing to its subtree in the same read.",
+            "in": "query",
+            "name": "auto_scope",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Expand an empty direct listing to its subtree in the same read.",
+              "title": "Auto Scope",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "view",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/LibraryView",
+              "default": "all"
+            }
+          },
+          {
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/ModelSort",
+              "default": "date-desc"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 10000,
+              "maximum": 10000,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 4096,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BrowseSelectionPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Batch-action facts of every item a library view lists",
         "tags": [
           "models"
         ]

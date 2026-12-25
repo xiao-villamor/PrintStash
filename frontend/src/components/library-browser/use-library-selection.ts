@@ -1,6 +1,5 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { LibraryEntry } from "@/features/library/navigation-state";
-import { getSessionVersion } from "@/lib/session-transport";
 import type { CollectionNodeRead } from "@/types";
 import type { LibraryAddress } from "./use-library-address";
 import type { LibraryPages } from "./use-library-pages";
@@ -52,22 +51,23 @@ export function useLibrarySelection(
     };
   }, [entry]);
   const displays = (origin: LibraryEntry) => displayedEntry.current === origin;
-  const matching = useMatchingSelection(
+  const { cancelMatching, ...matching } = useMatchingSelection(
+    entry,
     params,
-    () => displays(entry) && entry.session === getSessionVersion(),
-    (matches, multipart) => {
-      selectModels(matches, collectionRows.values());
+    ({ models, multipart }) => {
+      selectModels(models, collectionRows.values());
       selectMultipart(multipart);
     },
   );
 
   const start = useCallback(() => setStarted(true), []);
   const clear = useCallback(() => {
+    cancelMatching();
     clearModels();
     clearMultipart();
     setCollectionRows(new Map());
     setStarted(false);
-  }, [clearModels, clearMultipart]);
+  }, [cancelMatching, clearModels, clearMultipart]);
   const clearItems = useCallback(() => {
     clearModelItems();
     clearMultipartItems();
@@ -96,6 +96,7 @@ export function useLibrarySelection(
     ...pickedModels,
     ...pickedMultipart,
     ...matching,
+    cancelMatching,
     active: started || count > 0,
     count,
     collectionRows,

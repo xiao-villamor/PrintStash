@@ -1,6 +1,11 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { aVaultConfig, aPrinter, aRevision } from "../../src/test-support/factories";
+import {
+  aLibrarySelectionPage,
+  aVaultConfig,
+  aPrinter,
+  aRevision,
+} from "../../src/test-support/factories";
 import { NO_PREVIEWS } from "../../src/types/previews";
 import type { VaultConfigUpdate, PrinterUpdate } from "../../src/types";
 import { aCaption } from "../../src/test-support/captions";
@@ -1663,6 +1668,11 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
         .map((model) => ({ kind: "model", id: model.id, thumbnail_url: model.thumbnail_url })),
       authorization_revision: "a1",
     });
+    return;
+  }
+  if (url.pathname === "/api/v1/models/browse/selection") {
+    const listed = url.searchParams.get("view") === "multipart" ? [] : modelList;
+    sendJson(res, aLibrarySelectionPage(listed));
     return;
   }
   if (url.pathname === "/api/v1/models/browse") {

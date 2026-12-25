@@ -58,6 +58,7 @@ from app.api.command_actor import (
 from app.api.command_execution import bounded_command
 from app.api.edit_preconditions import edit_precondition
 from app.api.revision_upload import RevisionUploadActor, authorize_revision_upload
+from app.api.v1 import model_selection
 from app.core.config import settings
 from app.core.security import (
     ApiKeyOperation,
@@ -228,6 +229,7 @@ router = APIRouter(
     tags=["models"],
     dependencies=[Depends(_reject_retired_group_queries)],
 )
+router.include_router(model_selection.router)
 
 
 def _model_filters(**values) -> ModelFilters:

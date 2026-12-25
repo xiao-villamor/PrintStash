@@ -6,6 +6,7 @@ import type { TrashedCollectionRead, TrashedModelRead, TrashedMultipartModelRead
 import type { VolumeMeasurement } from "@/types/models";
 import type { ArtifactCacheRead } from "@/lib/api/artifact-cache";
 import type { MeshWorkersRead } from "@/lib/api/mesh-workers";
+import type { LibrarySelectionPage } from "@/types/library-browse";
 /**
  * Builders for API-shaped objects — the frontend's arrange step.
  *
@@ -367,6 +368,32 @@ export function aModelListItem(override?: Partial<ModelListItem>): ModelListItem
     print_summary: null,
     starred: false,
     similarity: { open_candidates: 0, confirmed: 0 },
+    ...override,
+  };
+}
+
+/** What the select-all read answers for the same items a listing shows as cards. */
+export function aLibrarySelectionPage(
+  models: Pick<ModelListItem, "id" | "name" | "edit_version" | "collection" | "tags">[],
+  override?: Partial<LibrarySelectionPage>,
+): LibrarySelectionPage {
+  const tags = [...new Set(models.flatMap((model) => model.tags))];
+  const paths = [...new Set(models.flatMap((model) => model.collection ?? []))];
+  return {
+    edit_epoch: anEditingBase().edit_epoch,
+    models: models.map((model) => ({
+      id: model.id,
+      name: model.name,
+      edit_version: model.edit_version,
+      collection_id: model.collection === null ? null : paths.indexOf(model.collection) + 1,
+      tag_ids: model.tags.map((tag) => tags.indexOf(tag) + 1),
+    })),
+    multipart: [],
+    collections: paths.map((path, index) => ({ id: index + 1, path })),
+    tags: tags.map((name, index) => ({ id: index + 1, name })),
+    next_cursor: null,
+    total: models.length + (override?.multipart?.length ?? 0),
+    authorization_revision: "a1",
     ...override,
   };
 }

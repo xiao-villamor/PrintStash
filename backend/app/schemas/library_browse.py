@@ -70,6 +70,46 @@ class BrowsePage(BaseModel):
     effective_direct: bool
 
 
+class BrowseSelectionQuery(BrowseQuery):
+    limit: int = Field(default=10_000, ge=1, le=10_000)
+
+
+class BrowseSelectionModel(BaseModel):
+    id: int
+    name: str
+    edit_version: int
+    collection_id: int | None
+    tag_ids: list[int]
+
+
+class BrowseSelectionMultipart(BaseModel):
+    id: int
+    name: str
+
+
+class BrowseSelectionCollection(BaseModel):
+    id: int
+    path: str
+
+
+class BrowseSelectionTag(BaseModel):
+    id: int
+    name: str
+
+
+class BrowseSelectionPage(BaseModel):
+    """What a batch action needs of each listed item; labels are sent once."""
+
+    edit_epoch: str = Field(description="Editing history every edit_version is in.")
+    models: list[BrowseSelectionModel]
+    multipart: list[BrowseSelectionMultipart]
+    collections: list[BrowseSelectionCollection]
+    tags: list[BrowseSelectionTag]
+    next_cursor: str | None
+    total: int = Field(ge=0, description="Items the whole view lists.")
+    authorization_revision: str
+
+
 class BrowseRevisionRead(BaseModel):
     browse_revision: str
     authorization_revision: str

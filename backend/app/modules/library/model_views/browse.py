@@ -37,13 +37,26 @@ import json
 import re
 from datetime import datetime
 from decimal import Decimal
-from typing import Literal, NamedTuple
+from typing import Any, Literal, NamedTuple
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
-from sqlalchemy import Float, and_, case, cast, func, literal, or_, select, union_all
+from sqlalchemy import (
+    Float,
+    Integer,
+    String,
+    and_,
+    case,
+    cast,
+    func,
+    literal,
+    null,
+    or_,
+    select,
+    union_all,
+)
 from sqlalchemy.orm import lazyload
 from sqlalchemy.orm.attributes import set_committed_value
-from sqlalchemy.sql import Subquery
+from sqlalchemy.sql import Select, Subquery
 from sqlmodel import Session, col
 
 from app.core.config import settings
@@ -72,6 +85,12 @@ from app.schemas.library_browse import (
     BrowsePage,
     BrowseQuery,
     BrowseRevisionRead,
+    BrowseSelectionCollection,
+    BrowseSelectionModel,
+    BrowseSelectionMultipart,
+    BrowseSelectionPage,
+    BrowseSelectionQuery,
+    BrowseSelectionTag,
     BrowseThumbnail,
     BrowseThumbnailsRead,
     CollectionPreviewRead,
@@ -84,7 +103,7 @@ from .access import accessible_live_model_ids_stmt
 from .filters import filtered_with_rank
 from .listing import read_items_by_ids
 from .pagination import _sort_value_and_statement
-from .projections import mesh_facts
+from .projections import mesh_facts, model_tags
 from .thumbnails import thumb_url
 
 
@@ -98,16 +117,31 @@ class Position(BaseModel):
     id: int = Field(gt=0, le=2**63 - 1)
 
 
-class Cursor(BaseModel):
+class _Continuation(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     version: Literal[2] = 2
     key: str
     authorization: str
     # Set only for a corpus-relative order (search relevance).
     revision: str | None
-    after: Position
     total: int = Field(ge=0)
     direct: bool
+
+
+class Cursor(_Continuation):
+    after: Position
+
+
+class SelectedEntry(BaseModel):
+    """The last item a selection read answered, in (kind, id) order."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    kind: BrowseKind
+    id: int = Field(gt=0, le=2**63 - 1)
+
+
+class SelectionCursor(_Continuation):
+    selected: SelectedEntry
 
 
 _LEGACY_OFFSET_CURSOR = re.compile(rb'^\{"version":1,')
@@ -220,7 +254,7 @@ def _key(user: User, query: BrowseQuery) -> str:
     return hashlib.sha256(raw).hexdigest()
 
 
-def _encode(cursor: Cursor) -> str:
+def _encode(cursor: _Continuation) -> str:
     data = (
         base64.urlsafe_b64encode(cursor.model_dump_json().encode()).decode().rstrip("=")
     )
@@ -230,7 +264,7 @@ def _encode(cursor: Cursor) -> str:
     return f"{data}.{signature}"
 
 
-def _decode(token: str, key: str) -> Cursor:
+def _decode[C: _Continuation](token: str, key: str, contract: type[C]) -> C:
     try:
         data, signature = token.split(".")
         expected = hmac.new(
@@ -245,7 +279,7 @@ def _decode(token: str, key: str) -> Cursor:
             legacy = True
         else:
             legacy = False
-            parsed = Cursor.model_validate_json(payload)
+            parsed = contract.model_validate_json(payload)
             if parsed.key != key:
                 raise ValueError("binding")
     except (ValueError, binascii.Error, ValidationError) as exc:
@@ -376,9 +410,49 @@ def _multipart_statement(session: Session, user: User, filters: ModelFilters, vi
 
 
 class _Source(NamedTuple):
-    entries: Subquery
+    models: Select
+    groups: Select
     # Ordered by search rank, which depends on the whole corpus.
     ranked: bool
+
+    @property
+    def entries(self) -> Subquery:
+        return union_all(self.models, self.groups).subquery("browse_entries")
+
+    def by_identity(self, selected: SelectedEntry | None, limit: int):
+        """The next ``limit`` items in (kind, id) order, each kind stopping early."""
+        models = (
+            self.models.outerjoin(
+                Collection, col(Collection.id) == col(Model.collection_id)
+            )
+            .with_only_columns(
+                literal(BrowseKind.MODEL.value).label("kind"),
+                col(Model.id).label("id"),
+                col(Model.name).label("name"),
+                col(Model.edit_version).label("edit_version"),
+                col(Model.collection_id).label("collection_id"),
+                col(Collection.path).label("path"),
+            )
+            .order_by(col(Model.id))
+        )
+        groups = self.groups.with_only_columns(
+            literal(BrowseKind.MULTIPART.value).label("kind"),
+            col(MultipartModel.id).label("id"),
+            col(MultipartModel.name).label("name"),
+            cast(null(), Integer).label("edit_version"),
+            cast(null(), Integer).label("collection_id"),
+            cast(null(), String).label("path"),
+        ).order_by(col(MultipartModel.id))
+        if selected is None:
+            parts = [models, groups]
+        elif selected.kind is BrowseKind.MODEL:
+            parts = [models.where(col(Model.id) > selected.id), groups]
+        else:
+            parts = [groups.where(col(MultipartModel.id) > selected.id)]
+        page = union_all(
+            *(select(part.limit(limit).subquery()) for part in parts)
+        ).subquery("selected_entries")
+        return select(page).order_by(page.c.kind, page.c.id).limit(limit)
 
 
 def _source(session: Session, user: User, query: BrowseQuery) -> _Source:
@@ -411,7 +485,8 @@ def _source(session: Session, user: User, query: BrowseQuery) -> _Source:
         group_value.label("value"),
     )
     return _Source(
-        union_all(model_rows, groups).subquery("browse_entries"),
+        models=model_rows,
+        groups=groups,
         ranked=query.sort is ModelSort.RELEVANCE and rank is not None,
     )
 
@@ -430,14 +505,41 @@ def page_items(session: Session, user: User, query: BrowseQuery) -> BrowsePage:
     return page
 
 
-def _page_items(
-    session: Session, user: User, query: BrowseQuery, *, snapshot: bool
-) -> BrowsePage:
+class _Listing[C: _Continuation](NamedTuple):
+    """One authorized view of the library, at its start or a continuation."""
+
+    authority: BrowseRevisionRead
+    geometry: bool
+    key: str
+    cursor: C | None
+    source: _Source
+    pinned_revision: str | None
+    total: int
+    direct: bool
+
+    def continuation(self) -> dict[str, Any]:
+        return {
+            "key": self.key,
+            "authorization": self.authority.authorization_revision,
+            "revision": self.pinned_revision,
+            "total": self.total,
+            "direct": self.direct,
+        }
+
+    def require_unchanged(self, session: Session) -> None:
+        if _bound(revision(session), geometry=self.geometry) != _bound(
+            self.authority, geometry=self.geometry
+        ):
+            raise OperationError("browse_refresh_required", kind=ErrorKind.CONFLICT)
+
+
+def _open_listing[C: _Continuation](
+    session: Session, user: User, query: BrowseQuery, contract: type[C]
+) -> _Listing[C]:
+    """Resolve who reads, which view, and from where, for every read of its items."""
     authenticated_version = user.auth_version
     authority = revision(session)
     browse_revision = authority.browse_revision
-    reads_geometry = _reads_geometry(query)
-    geometry_revision = authority.geometry_revision if reads_geometry else None
     # Refresh authorization inside the authority window instead of relying on
     # the identity map populated by the earlier authentication dependency.
     session.refresh(user)
@@ -448,28 +550,47 @@ def _page_items(
     ) and not user.is_superuser:
         raise OperationError("admin_required", kind=ErrorKind.FORBIDDEN)
     key = _key(user, query)
-    cursor = _decode(query.cursor, key) if query.cursor is not None else None
+    cursor = _decode(query.cursor, key, contract) if query.cursor is not None else None
     if cursor is not None and cursor.authorization != authority.authorization_revision:
         raise OperationError("browse_refresh_required", kind=ErrorKind.CONFLICT)
     effective_direct = cursor.direct if cursor is not None else query.direct
     source = _source(
         session, user, query.model_copy(update={"direct": effective_direct})
     )
-    if cursor is not None and cursor.revision != (
-        browse_revision if source.ranked else None
-    ):
+    pinned_revision = browse_revision if source.ranked else None
+    if cursor is not None and cursor.revision != pinned_revision:
         raise OperationError("browse_refresh_required", kind=ErrorKind.CONFLICT)
-    entries = source.entries
     total = (
         cursor.total
         if cursor is not None
-        else session.execute(select(func.count()).select_from(entries)).scalar_one()
+        else session.execute(
+            select(func.count()).select_from(source.entries)
+        ).scalar_one()
     )
     if cursor is None and query.auto_scope and effective_direct and total == 0:
         effective_direct = False
         source = _source(session, user, query.model_copy(update={"direct": False}))
-        entries = source.entries
-        total = session.execute(select(func.count()).select_from(entries)).scalar_one()
+        total = session.execute(
+            select(func.count()).select_from(source.entries)
+        ).scalar_one()
+    return _Listing(
+        authority=authority,
+        geometry=_reads_geometry(query),
+        key=key,
+        cursor=cursor,
+        source=source,
+        pinned_revision=pinned_revision,
+        total=total,
+        direct=effective_direct,
+    )
+
+
+def _page_items(
+    session: Session, user: User, query: BrowseQuery, *, snapshot: bool
+) -> BrowsePage:
+    listing = _open_listing(session, user, query, Cursor)
+    entries, cursor = listing.source.entries, listing.cursor
+    authority = listing.authority
     descending = query.sort in {
         ModelSort.DATE_DESC,
         ModelSort.NAME_DESC,
@@ -498,10 +619,8 @@ def _page_items(
         item.id: item
         for item in multipart_models.read_items_by_ids(session, user, group_ids)
     }
-    if not snapshot and _bound(revision(session), geometry=reads_geometry) != _bound(
-        authority, geometry=reads_geometry
-    ):
-        raise OperationError("browse_refresh_required", kind=ErrorKind.CONFLICT)
+    if not snapshot:
+        listing.require_unchanged(session)
     items = [
         BrowseModel(model=models[row.id])
         if row.kind == BrowseKind.MODEL.value
@@ -510,13 +629,8 @@ def _page_items(
     ]
     next_cursor = (
         _encode(
-            Cursor(
-                key=key,
-                authorization=authority.authorization_revision,
-                revision=browse_revision if source.ranked else None,
-                after=_position(rows[-1]),
-                total=total,
-                direct=effective_direct,
+            Cursor.model_validate(
+                listing.continuation() | {"after": _position(rows[-1])}
             )
         )
         if has_more
@@ -525,11 +639,88 @@ def _page_items(
     return BrowsePage(
         items=items,
         next_cursor=next_cursor,
-        total=total,
-        browse_revision=browse_revision,
+        total=listing.total,
+        browse_revision=authority.browse_revision,
         authorization_revision=authority.authorization_revision,
-        geometry_revision=geometry_revision,
-        effective_direct=effective_direct,
+        geometry_revision=authority.geometry_revision if listing.geometry else None,
+        effective_direct=listing.direct,
+    )
+
+
+def selection_items(
+    session: Session, user: User, query: BrowseSelectionQuery
+) -> BrowseSelectionPage:
+    """What a batch action needs of every item ``page_items`` lists for a view.
+
+    Items come in (kind, id) order: a selection has no visible order, and this
+    one spares each continuation from sorting the whole view again.
+    """
+    with read_snapshot(session) as snapshot:
+        page = _selection_items(session, user, query, snapshot=snapshot)
+    if snapshot:
+        _confirm_access(session, page.authorization_revision)
+    return page
+
+
+def _selection_items(
+    session: Session, user: User, query: BrowseSelectionQuery, *, snapshot: bool
+) -> BrowseSelectionPage:
+    listing = _open_listing(session, user, query, SelectionCursor)
+    selected = listing.cursor.selected if listing.cursor is not None else None
+    rows = list(session.execute(listing.source.by_identity(selected, query.limit + 1)))
+    has_more = len(rows) > query.limit
+    rows = rows[: query.limit]
+    models = [row for row in rows if row.kind == BrowseKind.MODEL.value]
+    paths = {
+        row.collection_id: row.path for row in models if row.collection_id is not None
+    }
+    tags = model_tags(session, [row.id for row in models])
+    edit_epoch = session.execute(
+        select(col(LibraryRevision.epoch)).where(col(LibraryRevision.id) == 1)
+    ).scalar_one()
+    if not snapshot:
+        listing.require_unchanged(session)
+    return BrowseSelectionPage(
+        edit_epoch=edit_epoch,
+        models=[
+            BrowseSelectionModel(
+                id=row.id,
+                name=row.name,
+                edit_version=row.edit_version,
+                collection_id=row.collection_id,
+                tag_ids=sorted(
+                    tags.by_model.get(row.id, []), key=tags.names.__getitem__
+                ),
+            )
+            for row in models
+        ],
+        multipart=[
+            BrowseSelectionMultipart(id=row.id, name=row.name)
+            for row in rows
+            if row.kind == BrowseKind.MULTIPART.value
+        ],
+        collections=[
+            BrowseSelectionCollection(id=collection_id, path=path)
+            for collection_id, path in paths.items()
+        ],
+        tags=[
+            BrowseSelectionTag(id=tag_id, name=name)
+            for tag_id, name in tags.names.items()
+        ],
+        next_cursor=_encode(
+            SelectionCursor.model_validate(
+                listing.continuation()
+                | {
+                    "selected": SelectedEntry(
+                        kind=BrowseKind(rows[-1].kind), id=rows[-1].id
+                    )
+                }
+            )
+        )
+        if has_more
+        else None,
+        total=listing.total,
+        authorization_revision=listing.authority.authorization_revision,
     )
 
 

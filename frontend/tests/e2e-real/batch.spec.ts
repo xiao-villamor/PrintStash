@@ -138,6 +138,46 @@ test.describe("batch actions", () => {
     await expect(modelCard(page, model)).toBeVisible();
   });
 
+  test("selects every match in one read, moves all but one, then undoes", async ({ page }) => {
+    const stamp = Date.now();
+    const source = `e2e-matching-src-${stamp}`;
+    const dest = `e2e-matching-dst-${stamp}`;
+    const names = ["a", "b", "c"].map((part) => `e2e-matching-${part}-${stamp}`);
+    const [kept, ...moved] = names;
+
+    await createCollectionViaVault(page, source);
+    await createCollectionViaVault(page, dest);
+    for (const name of names) await uploadModel(page, name, { collection: source });
+
+    await page.goto(`/?c=${source}`);
+    for (const name of names) await expect(modelCard(page, name)).toBeVisible();
+    await modelCard(page, kept!).hover();
+    const keptChoice = page.getByRole("checkbox", { name: `Select ${kept}`, exact: true });
+    await keptChoice.click();
+    const reads: string[] = [];
+    page.on("request", (request) => {
+      if (request.url().includes("/models/browse")) reads.push(new URL(request.url()).pathname);
+    });
+    await page.getByRole("button", { name: "Select all matching items" }).click();
+    await expect(page.getByText("3 selected").first()).toBeVisible();
+    expect(reads.filter((path) => !path.endsWith("/revision"))).toEqual([
+      "/api/v1/models/browse/selection",
+    ]);
+    await keptChoice.click();
+    await expect(page.getByText("2 selected").first()).toBeVisible();
+
+    await page.getByRole("button", { name: "Move", exact: true }).click();
+    const moveDialog = page.getByRole("dialog", { name: /^Move \d+ item/ });
+    await moveDialog.getByPlaceholder("Find destination").fill(dest);
+    await moveDialog.getByRole("option", { name: new RegExp(`^${dest} `) }).click();
+    await moveDialog.getByRole("button", { name: "Move here" }).click();
+    for (const name of moved) await expect(modelCard(page, name)).toHaveCount(0);
+    await expect(modelCard(page, kept!)).toBeVisible();
+
+    await page.getByRole("button", { name: "Undo" }).click();
+    for (const name of names) await expect(modelCard(page, name)).toBeVisible();
+  });
+
   test("bulk-apply a revision label across selected G-code revisions", async ({ page }) => {
     const name = `e2e-batch-labels-${Date.now()}`;
     const label = `verified-${Date.now()}`;

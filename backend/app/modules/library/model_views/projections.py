@@ -5,7 +5,8 @@ from __future__ import annotations
 import json
 from collections import defaultdict
 from functools import lru_cache
-from typing import Optional
+from itertools import batched
+from typing import NamedTuple, Optional
 
 from printstash_core.mesh.measurements import encode_volume
 from pydantic import ValidationError
@@ -60,6 +61,9 @@ from .viewer_meshes import viewer_mesh_urls
 # ---------------------------------------------------------------------------
 # Shared building blocks
 # ---------------------------------------------------------------------------
+
+
+_TAG_LOOKUP = 10_000
 
 
 def collection_name_for(model: Model) -> Optional[str]:
@@ -173,8 +177,13 @@ def _file_reads_with_revisions(
     ]
 
 
-def _model_tag_names(session: Session, model_ids: list[int]) -> dict[int, list[str]]:
-    """Load only one card batch's tag links and labels, without Model joins."""
+class ModelTags(NamedTuple):
+    by_model: dict[int, list[int]]
+    names: dict[int, str]
+
+
+def model_tags(session: Session, model_ids: list[int]) -> ModelTags:
+    """Load only one batch's tag links and labels, without Model joins."""
     # The ORM's many-to-many selectin loader joins the Model catalog again.
     # Stale SQLite statistics can turn that join into a whole-catalog scan.
     # Read links and then tags by their own keys, without a parent-table join.
@@ -200,17 +209,26 @@ def _model_tag_names(session: Session, model_ids: list[int]) -> dict[int, list[s
                 ModelTagLink.model_id.in_(model_ids)  # type: ignore[union-attr]
             )
         ).all()
-    tags_by_model: dict[int, list[str]] = defaultdict(list)
-    if tag_links:
-        tag_ids = {tag_id for _, tag_id in tag_links}
-        names_by_id = dict(
+    by_model: dict[int, list[int]] = defaultdict(list)
+    for model_id, tag_id in tag_links:
+        if model_id is None or tag_id is None:
+            raise ValueError("persisted_model_tag_link_missing_identity")
+        by_model[model_id].append(tag_id)
+    names: dict[int, str] = {}
+    linked = sorted({tag_id for tag_ids in by_model.values() for tag_id in tag_ids})
+    for tag_ids in batched(linked, _TAG_LOOKUP, strict=False):
+        names.update(
             session.exec(select(Tag.id, Tag.name).where(Tag.id.in_(tag_ids))).all()  # type: ignore[union-attr]
         )
-        for model_id, tag_id in tag_links:
-            if model_id is None or tag_id is None:
-                raise ValueError("persisted_model_tag_link_missing_identity")
-            tags_by_model[model_id].append(names_by_id[tag_id])
-    return dict(tags_by_model)
+    return ModelTags(dict(by_model), names)
+
+
+def _model_tag_names(session: Session, model_ids: list[int]) -> dict[int, list[str]]:
+    tags = model_tags(session, model_ids)
+    return {
+        model_id: [tags.names[tag_id] for tag_id in tag_ids]
+        for model_id, tag_ids in tags.by_model.items()
+    }
 
 
 @lru_cache(maxsize=1)

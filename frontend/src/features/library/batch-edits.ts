@@ -11,12 +11,9 @@ import {
 import { ApiError } from "@/lib/errors";
 import { libraryWrites, type LibraryAttempt } from "@/lib/library-changes";
 import { getSessionVersion, requireSessionVersion } from "@/lib/session-transport";
-import type { ModelBatchResult, ModelEditBatchResult, ModelListItem } from "@/types";
+import type { ModelBatchResult, ModelEditBatchResult } from "@/types";
+import type { SelectedModel } from "@/types/library-browse";
 
-type SelectedModel = Pick<
-  ModelListItem,
-  "id" | "edit_epoch" | "edit_version" | "collection" | "tags"
->;
 export type LibraryBatchCompletion =
   | { status: "complete" }
   | { status: "interrupted"; error: unknown; unconfirmedIds: number[]; unattemptedIds: number[] };

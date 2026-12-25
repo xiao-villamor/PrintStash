@@ -4,20 +4,38 @@ import type {
   LibraryAuthority,
   LibraryBrowsePage,
   LibraryBrowseParams,
+  LibrarySelectionPage,
   LibraryThumbnailProjection,
   LibraryCollectionPreview,
 } from "@/types/library-browse";
 
-export function listLibraryPage(
-  params: LibraryBrowseParams & { cursor?: string },
-  options?: GetJsonOptions,
-): Promise<LibraryBrowsePage> {
+type LibraryView = Omit<LibraryBrowseParams, "limit"> & { cursor?: string };
+
+function libraryViewSearch(params: LibraryView & { limit?: number }): URLSearchParams {
   const search = modelListSearch(params);
   search.set("view", params.view);
   search.set("sort", params.sort);
   if (params.auto_scope) search.set("auto_scope", "true");
   if (params.cursor) search.set("cursor", params.cursor);
-  return getJson<LibraryBrowsePage>(`/api/v1/models/browse?${search}`, options);
+  return search;
+}
+
+export function listLibraryPage(
+  params: LibraryBrowseParams & { cursor?: string },
+  options?: GetJsonOptions,
+): Promise<LibraryBrowsePage> {
+  return getJson<LibraryBrowsePage>(`/api/v1/models/browse?${libraryViewSearch(params)}`, options);
+}
+
+/** Every item the same parameters list, as many per answer as the server allows. */
+export function listLibrarySelection(
+  params: LibraryView,
+  options?: GetJsonOptions,
+): Promise<LibrarySelectionPage> {
+  return getJson<LibrarySelectionPage>(
+    `/api/v1/models/browse/selection?${libraryViewSearch(params)}`,
+    options,
+  );
 }
 
 export function getLibraryRevision(options?: GetJsonOptions): Promise<LibraryAuthority> {

@@ -35,7 +35,7 @@ from tests.paths import FIXTURES_DIR, REPO_ROOT
 MESH_PATHS = r"^/api/v1/(files/\d+|share/[^/]+/files/\d+)/(stl|viewer-mesh)$"
 # The regex location of the JSON reads the proxy compresses.
 COMPRESSED_READS = (
-    r"^/api/v1/(models/(browse|facets|\d+)|outliner/collections"
+    r"^/api/v1/(models/(browse|browse/selection|facets|\d+)|outliner/collections"
     r"|collections/children|tags)$"
 )
 # Raising this list is the review this file exists to force: each entry was
@@ -43,6 +43,7 @@ COMPRESSED_READS = (
 ASSESSED_COMPRESSED_READS = {
     "/api/v1/collections/children",
     "/api/v1/models/browse",
+    "/api/v1/models/browse/selection",
     "/api/v1/models/facets",
     "/api/v1/models/{model_id}",
     "/api/v1/outliner/collections",
