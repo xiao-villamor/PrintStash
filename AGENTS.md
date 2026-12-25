@@ -197,6 +197,8 @@ available. Explicitly allowlist maintained public docs in `.gitignore`.
 
 ## Local commands
 
+- Start a command that pipes a test, lint, type check or push with
+  `set -o pipefail;`, so a red check exits red: `set -o pipefail; pnpm lint 2>&1 | tail -20`.
 - Backend: `cd backend && ./scripts/test.sh fast <paths> -q`,
   `uv run ruff check app/ tests/`, `uv run python scripts/check_ty.py <files>`, and
   `uv run uvicorn app.main:app --reload`. Use `uv run python -m app.db.migrate`
