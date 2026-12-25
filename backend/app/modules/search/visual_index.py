@@ -14,6 +14,7 @@ from datetime import timedelta
 from pathlib import Path
 
 from printstash_core.inference import EmbeddingError
+from printstash_core.inference import EmbeddingSpace as Space
 from printstash_core.inference.context import InferenceContext
 from printstash_core.mesh.similarity import GeometryError
 from printstash_core.mesh.similarity.budgets import MAX_ANALYSIS_FACES
@@ -36,6 +37,7 @@ from app.db.models import (
 from app.db.models.media import ArtifactDerivative, DerivativeState
 from app.db.scopes import live
 from app.db.session import SessionFactory
+from app.db.stored_ids import stored_id
 from app.modules.inference.configuration import embedding_provider
 from app.modules.inference.local import acquire_slot, release_slot
 from app.modules.inference.remote import RemoteEmbeddingProvider
@@ -448,6 +450,71 @@ def record_failure(session, generation_id, token, item, code):
     session.commit()
 
 
+def _finish_pass(
+    session: Session,
+    generation: IndexGeneration,
+    token: str,
+    space: Space,
+    context: InferenceContext,
+) -> None:
+    generation_id = stored_id(generation)
+    if not generations.lock_owned(session, generation_id, token):
+        return
+    total, indexed, quarantine = visual_sources.counts(session, generation_id, space)
+    if total != indexed:
+        generation.phase = "verify_failed" if quarantine else "backfill"
+        generation.error_code = (
+            "search_generation_incomplete" if quarantine else generation.error_code
+        )
+    elif generation.index_state == "building":
+        vector_index.rebuild_partition(session, generation)
+    elif generation.state == "active" and generation.phase == "ready":
+        return
+    else:
+        # The exact encoder is canary-checked even for an empty library.
+        provider = embedding_provider(session, space)
+        session.rollback()
+        assert not isinstance(provider, RemoteEmbeddingProvider)
+        provider.validate(context=context)
+        if not generations.lock_owned(session, generation_id, token):
+            return
+        current = session.get(IndexGeneration, generation_id, populate_existing=True)
+        generations._lock_cutover(session, generation_id)
+        assert current is not None
+        generation = current
+        generations.verify_counts(session, generation)
+        sample = session.exec(
+            select(PassageVector)
+            .where(
+                col(PassageVector.id).in_(
+                    visual_sources.current_vectors(session, generation_id, space)
+                )
+            )
+            .order_by(col(PassageVector.id))
+            .limit(1)
+        ).first()
+        if sample is not None:
+            result = vector_store.query(
+                session,
+                generation_id=generation_id,
+                space=space,
+                vector=struct.unpack(f"<{space.dimension}f", sample.vector_blob),
+                allowed_ids=select(PassageVector.id).where(
+                    PassageVector.id == sample.id
+                ),
+                limit=1,
+                states=("building", "active"),
+            )
+            if not result.items or result.items[0].score < 0.99:
+                raise EmbeddingError("search_smoke_failed")
+        generation.phase = "ready"
+        generation.verified_at = utcnow()
+        generation.verified_count = total
+        generation.error_code = None
+    session.add(generation)
+    session.commit()
+
+
 def process(
     sessions: SessionFactory, generation_id: int, token: str, context: InferenceContext
 ):
@@ -463,70 +530,7 @@ def process(
         recipe = visual_sources.recipe_for(space)
         item = pending(session, generation)
         if item is None:
-            if not generations.lock_owned(session, generation_id, token):
-                return
-            total, indexed, quarantine = visual_sources.counts(
-                session, generation_id, space
-            )
-            if total != indexed:
-                generation.phase = "verify_failed" if quarantine else "backfill"
-                generation.error_code = (
-                    "search_generation_incomplete"
-                    if quarantine
-                    else generation.error_code
-                )
-            elif generation.index_state == "building":
-                vector_index.rebuild_partition(session, generation)
-            elif generation.state == "active" and generation.phase == "ready":
-                return
-            else:
-                # The exact encoder is canary-checked even for an empty library.
-                provider = embedding_provider(session, space)
-                session.rollback()
-                assert not isinstance(provider, RemoteEmbeddingProvider)
-                provider.validate(context=context)
-                if not generations.lock_owned(session, generation_id, token):
-                    return
-                generation = session.get(
-                    IndexGeneration, generation_id, populate_existing=True
-                )
-                generations._lock_cutover(session, generation_id)
-                assert generation is not None
-                generations.verify_counts(session, generation)
-                sample = session.exec(
-                    select(PassageVector)
-                    .where(
-                        col(PassageVector.id).in_(
-                            visual_sources.current_vectors(
-                                session, generation_id, space
-                            )
-                        )
-                    )
-                    .order_by(col(PassageVector.id))
-                    .limit(1)
-                ).first()
-                if sample is not None:
-                    result = vector_store.query(
-                        session,
-                        generation_id=generation_id,
-                        space=space,
-                        vector=struct.unpack(
-                            f"<{space.dimension}f", sample.vector_blob
-                        ),
-                        allowed_ids=select(PassageVector.id).where(
-                            PassageVector.id == sample.id
-                        ),
-                        limit=1,
-                        states=("building", "active"),
-                    )
-                    if not result.items or result.items[0].score < 0.99:
-                        raise EmbeddingError("search_smoke_failed")
-                generation.phase = "ready"
-                generation.verified_at = utcnow()
-                generation.verified_count = total
-                generation.error_code = None
-            session.add(generation)
-            session.commit()
+            _finish_pass(session, generation, token, space, context)
             return
         file = session.exec(_current_source(session, item)).first()
         if file is None:
