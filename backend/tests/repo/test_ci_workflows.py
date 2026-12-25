@@ -22,6 +22,7 @@ import pytest
 import yaml
 from _pytest.mark.expression import Expression
 
+from tests.native_build import cache_directory
 from tests.paths import REPO_ROOT
 
 LAYER_CACHE = "ghcr.io/${{ github.repository_owner }}/printstash-cache"
@@ -2143,6 +2144,29 @@ class TestImageGraph:
                     assert step["with"]["save-cache"] == (
                         "${{ github.ref == 'refs/heads/main' }}"
                     ), f"{name} fills the 10 GB cache with one copy per pull request"
+
+    def test_only_main_keeps_the_native_module(self) -> None:
+        steps = _workflow("ci.yml")["jobs"]["backend"]["steps"]
+        saves = [
+            step for step in steps if "actions/cache/save@" in step.get("uses", "")
+        ]
+
+        assert len(saves) == 1
+        assert "github.ref == 'refs/heads/main'" in saves[0]["if"]
+
+    def test_takes_the_native_module_it_kept(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.delenv("XDG_CACHE_HOME", raising=False)
+        steps = _workflow("ci.yml")["jobs"]["backend"]["steps"]
+        restore, save = (
+            step["with"] for step in steps if "actions/cache/" in step.get("uses", "")
+        )
+
+        assert restore == save
+        assert cache_directory().relative_to(Path.home()) == Path(
+            save["path"].removeprefix("~/")
+        )
 
     def test_promotes_only_smoked_digests(self) -> None:
         workflow = _workflow("container-publish.yml")
