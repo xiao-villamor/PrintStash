@@ -1,5 +1,6 @@
 """A revision-specific read can wait for exactly the requested source write."""
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 from functools import lru_cache
@@ -26,13 +27,17 @@ from app.modules.analytics.configuration import (
 from app.modules.analytics.generation import needs_rebuild
 from app.modules.analytics.health import projection_health
 from app.modules.analytics.metric_catalog import MetricKind
+from app.modules.analytics.metric_ranking import RankingCut, read_ranking
 from app.modules.analytics.metric_reads import (
     Calendar,
     MetricFilters,
     MetricProjectionObservation,
+    MetricReader,
     MetricReport,
     MetricRow,
     MetricStoreUnavailable,
+    RankedRows,
+    RankingReport,
     read_metric,
 )
 from app.modules.analytics.outbox import pending_query
@@ -126,14 +131,9 @@ def monthly_report(
     )
 
 
-def catalog_metric(
-    session: Session,
-    user: User,
-    kind: MetricKind,
-    filters: MetricFilters = MetricFilters(),
-    *,
-    calendar: Calendar | None = None,
-) -> MetricReport | MonthlyAnalyticsUnavailable:
+def _observed[Read](
+    session: Session, read: Callable[[MetricReader, bool], Read]
+) -> tuple[MetricProjectionObservation, Read] | MonthlyAnalyticsUnavailable:
     """Read the configured, compatible projection without waiting for outbox work."""
     config = analytics_configuration()
     if isinstance(config, AnalyticsUnavailableReason):
@@ -153,27 +153,61 @@ def catalog_metric(
     from app.modules.analytics.duckdb_metrics import DuckDBMetricReader
 
     reader = DuckDBMetricReader(config.path)
-
-    def read(settled: bool) -> list[MetricRow]:
-        return read_metric(
-            reader, session, user, kind, filters, calendar=calendar, settled=settled
-        )
-
     try:
         # A settled projection lets current grants scope it by collection
         # instead of shipping every visible print. If a change was pending,
         # or lands or is applied during the read, scope print by print.
-        rows = read(settled=not pending)
+        result = read(reader, not pending)
         if not pending and (
             session.exec(pending_query().limit(1)).first() is not None
             or session.exec(stamp).one() != generation
         ):
-            rows = read(settled=False)
+            result = read(reader, False)
     except MetricStoreUnavailable:
         return MonthlyAnalyticsUnavailable(
             reason=AnalyticsUnavailableReason.ENGINE_UNAVAILABLE
         )
-    return MetricReport(observed, rows)
+    return observed, result
+
+
+def catalog_metric(
+    session: Session,
+    user: User,
+    kind: MetricKind,
+    filters: MetricFilters = MetricFilters(),
+    *,
+    calendar: Calendar | None = None,
+) -> MetricReport | MonthlyAnalyticsUnavailable:
+    """Read every group of one catalog metric."""
+
+    def read(reader: MetricReader, settled: bool) -> list[MetricRow]:
+        return read_metric(
+            reader, session, user, kind, filters, calendar=calendar, settled=settled
+        )
+
+    result = _observed(session, read)
+    if isinstance(result, MonthlyAnalyticsUnavailable):
+        return result
+    return MetricReport(*result)
+
+
+def catalog_ranking(
+    session: Session,
+    user: User,
+    kind: MetricKind,
+    filters: MetricFilters,
+    cut: RankingCut,
+) -> RankingReport | MonthlyAnalyticsUnavailable:
+    """Read the first groups of one catalog metric and the totals of all of them."""
+
+    def read(reader: MetricReader, settled: bool) -> RankedRows:
+        return read_ranking(reader, session, user, kind, filters, cut, settled=settled)
+
+    result = _observed(session, read)
+    if isinstance(result, MonthlyAnalyticsUnavailable):
+        return result
+    observed, ranked = result
+    return RankingReport(observed, ranked.rows, ranked.totals)
 
 
 def projected_dashboard_prints(

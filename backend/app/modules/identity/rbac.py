@@ -4,7 +4,16 @@ from __future__ import annotations
 
 from typing import Iterable, cast
 
-from sqlalchemy import NotNullable, Select, func, literal, or_, true
+from sqlalchemy import (
+    ColumnElement,
+    NotNullable,
+    Select,
+    SQLColumnExpression,
+    func,
+    literal,
+    or_,
+    true,
+)
 from sqlalchemy import select as sa_select
 from sqlalchemy.dialects.postgresql import insert as postgres_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
@@ -213,6 +222,42 @@ def accessible_collection_ids_stmt(
     return select(NotNullable(col(Collection.id))).where(
         live(Collection), col(Collection.id).in_(select(reachable.c.collection_id))
     )
+
+
+def in_live_folder(folder: SQLColumnExpression[int | None]) -> ColumnElement[bool]:
+    """Whether column ``folder`` names the root or a folder outside the Trash.
+
+    Each row looks its own folder up. Listing every live folder to test a page
+    against costs more than reading the page.
+    """
+    reached = aliased(Collection)
+    return or_(
+        folder.is_(None),
+        select(col(reached.id))
+        .where(col(reached.id) == folder, live(reached))
+        .exists(),
+    )
+
+
+def among_live_folders(folder: SQLColumnExpression[int | None]) -> ColumnElement[bool]:
+    """The answer of ``in_live_folder``, for a read that checks most of the library.
+
+    One list serves every row, and PostgreSQL can share the rows among workers.
+    """
+    return or_(
+        folder.is_(None), folder.in_(select(col(Collection.id)).where(live(Collection)))
+    )
+
+
+def live_folder_scope(
+    folder: SQLColumnExpression[int | None], user: User, visible: SelectOfScalar[int]
+) -> ColumnElement[bool]:
+    """Restrict column ``folder`` to live folders *user* reaches.
+
+    ``visible`` is that reader's ``accessible_collection_ids_stmt``. Only an
+    administrator also reaches the root.
+    """
+    return in_live_folder(folder) if user.is_superuser else folder.in_(visible)
 
 
 def apply_model_access[T](

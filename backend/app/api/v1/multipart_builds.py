@@ -128,6 +128,11 @@ async def enqueue_part(
         stock = await builds.observe_enqueue_stock(
             session, user, build, part_id, payload
         )
+        plate = (
+            await builds.read_enqueue_plate(session, user, build, part_id, payload)
+            if stock is None
+            else None
+        )
         jobs = builds.enqueue(
             session,
             user,
@@ -136,6 +141,7 @@ async def enqueue_part(
             payload,
             stock=stock,
             capabilities=request.app.state.printer_provider_registry.capabilities,
+            plate=plate,
         )
     except fleet.FleetError as exc:
         raise HTTPException(

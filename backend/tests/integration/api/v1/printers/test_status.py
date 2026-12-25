@@ -116,6 +116,39 @@ class TestPrinterJobs:
         assert data[0]["state"] == "completed"
         assert data[0]["remote_filename"] == "model.gcode"
 
+    @pytest.mark.parametrize("path", ["/printers/{id}/jobs", "/fleet/queue"])
+    def test_unclassified_capture_failure_is_reported_by_its_code(
+        self, client: TestClient, auth_headers, db_session: Session, path: str
+    ) -> None:
+        """These reads are compressed, so an exception's own text stays out of them.
+
+        A storage or transport library decides what its message quotes, and a
+        secret in a compressed response can be guessed from its size.
+        """
+        model = build_model(db_session, name="Model", slug="model", hash="c" * 64)
+        file = build_file(db_session, model, filename="cube.gcode", file_type="gcode")
+        printer = build_printer(db_session, name="X1")
+        build_print_job(
+            db_session,
+            file,
+            printer=printer,
+            source="external",
+            artifact_evidence="capture_failed",
+            artifact_capture_error="artifact_capture_failed",
+            artifact_capture_error_code="artifact_capture_failed",
+            artifact_capture_error_message="PUT https://u:hunter2@nas.test failed",
+        )
+
+        resp = client.get(f"/api/v1{path.format(id=printer.id)}", headers=auth_headers)
+
+        assert resp.status_code == 200
+        (job,) = resp.json()
+        assert job["reproducibility"]["error"] == {
+            "code": "artifact_capture_failed",
+            "message": "artifact_capture_failed",
+        }
+        assert "hunter2" not in resp.text
+
     def test_non_superuser_cannot_list_jobs(
         self, client: TestClient, db_session: Session
     ):

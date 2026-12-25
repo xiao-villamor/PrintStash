@@ -6,32 +6,64 @@ from datetime import datetime, timezone
 from threading import Barrier
 
 import pytest
-from sqlalchemy import text
+from sqlalchemy import event, text
 from sqlmodel import Session, create_engine
 
 from alembic import command
 from app.core.errors import OperationError
+from app.db.content_search import bind_content_search
 from app.db.migrate import _alembic_config, run_migrations
 from app.db.models import CollectionRole, FileType, Model, PrintJobState, User
 from app.db.url import normalize_database_url
 from app.modules.library import multipart_models
 from app.modules.library.edit_preconditions import EditPrecondition, claim
-from app.modules.library.model_views.browse import page_items, revision
-from app.schemas.library_browse import BrowseQuery
+from app.modules.library.model_views import browse_entries, extensions
+from app.modules.library.model_views.browse import (
+    page_items,
+    revision,
+    selection_items,
+)
+from app.modules.library.model_views.card_revisions import card_revisions
+from app.schemas.library_browse import BrowseQuery, BrowseSelectionQuery
 from app.schemas.models import ModelSort
 from app.schemas.multipart_models import MultipartChoiceWrite, MultipartPartWrite
-from tests._browse_orders import build_ordered_library, entry, walk
+from tests._browse_orders import (
+    PART_FILTERS,
+    PLAIN_FILTERS,
+    build_ordered_library,
+    build_part_choices,
+    build_plain_models,
+    build_shared_library,
+    entry,
+    walk,
+)
+from tests._browse_selections import (
+    READER_VIEWS,
+    VIEWS,
+    NamedAlike,
+    NameSearch,
+    browsed,
+    build_filtered_library,
+    selected,
+)
 from tests.containers import fresh_postgres_database
 from tests.factories import (
     build_collection,
     build_file,
+    build_geometry_fingerprint,
     build_model,
     build_model_cover,
     build_multipart_model,
+    build_multipart_part,
     build_print_job,
+    build_similarity_candidate,
+    build_similarity_observation,
+    build_tag,
     build_user,
     grant_collection_role,
+    tag_model,
 )
+from tests.factories.manufacturing import build_multipart_model_choice
 
 
 @pytest.fixture
@@ -213,6 +245,48 @@ class TestLibraryBrowse:
             assert second.next_cursor is None
 
     @pytest.mark.parametrize(
+        ("similar", "expected"),
+        [
+            (True, ["First twin", "Second twin", "Set of twins"]),
+            (False, ["Alone"]),
+        ],
+        ids=["similar", "distinct"],
+    )
+    def test_filters_by_an_open_similar_pair(
+        self, pg_library, bound_similarity, similar, expected
+    ):
+        with Session(pg_library) as session:
+            user = build_user(session, superuser=True)
+            build_model(session, "Alone")
+            twins = [
+                build_model(session, f"{name} twin") for name in ("First", "Second")
+            ]
+            prints = [
+                build_geometry_fingerprint(
+                    session, build_file(session, twin), state="ready"
+                )
+                for twin in twins
+            ]
+            candidate = build_similarity_candidate(session, *twins)
+            build_similarity_observation(session, candidate, *prints)
+            group = build_multipart_model(session, "Set of twins")
+            build_multipart_model_choice(
+                session, build_multipart_part(session, group), twins[0]
+            )
+
+            page = page_items(
+                session,
+                user,
+                BrowseQuery(has_similar_candidates=similar, sort="name-asc", limit=10),
+            )
+
+        names = [
+            item.model.name if item.kind == "model" else item.multipart.name
+            for item in page.items
+        ]
+        assert names == expected
+
+    @pytest.mark.parametrize(
         "sort, names",
         [
             ("date-asc", ["Old", "Middle", "New"]),
@@ -266,6 +340,75 @@ class TestLibraryBrowse:
 
             assert walked == [entry(item) for item in whole.items]
             assert len(walked) == whole.total == 8
+
+    @pytest.mark.parametrize("sorted_matches", [0, 1_000], ids=["met", "collected"])
+    @pytest.mark.parametrize("sort", list(ModelSort), ids=lambda sort: sort.value)
+    def test_walks_a_granted_folder_without_gaps(
+        self, pg_library, monkeypatch, sort, sorted_matches
+    ):
+        monkeypatch.setattr(browse_entries, "SORTED_MATCHES", sorted_matches)
+        with Session(pg_library) as session:
+            reader = build_shared_library(session)
+            whole = page_items(session, reader, BrowseQuery(sort=sort, limit=100))
+
+            walked = walk(session, reader, BrowseQuery(sort=sort, limit=1))
+
+            assert walked == [entry(item) for item in whole.items]
+            assert len(walked) == whole.total == 8
+
+    @pytest.mark.parametrize("sorted_matches", [0, 1_000], ids=["met", "collected"])
+    @pytest.mark.parametrize("filters", PLAIN_FILTERS.values(), ids=PLAIN_FILTERS)
+    def test_a_filter_keeps_the_newest_first(
+        self, pg_library, monkeypatch, filters, sorted_matches
+    ):
+        monkeypatch.setattr(browse_entries, "SORTED_MATCHES", sorted_matches)
+        with Session(pg_library) as session:
+            user = build_user(session, superuser=True)
+            matching = build_plain_models(session)
+
+            walked = walk(session, user, BrowseQuery(limit=1, **filters))
+
+            assert walked == matching
+
+    @pytest.mark.parametrize("filters", PART_FILTERS.values(), ids=PART_FILTERS)
+    def test_a_set_is_shown_for_a_matching_part(self, pg_library, filters):
+        with Session(pg_library) as session:
+            user = build_user(session, superuser=True)
+            shown = build_part_choices(session)
+
+            page = page_items(session, user, BrowseQuery(view="multipart", **filters))
+
+            assert [entry(item) for item in page.items] == [shown]
+            assert page.total == 1
+
+    @pytest.mark.parametrize("direct", [True, False], ids=["direct", "subtree"])
+    @pytest.mark.parametrize("sort", [ModelSort.DATE_DESC, ModelSort.NAME_ASC])
+    @pytest.mark.parametrize("sorted_matches", [0, 1_000], ids=["met", "collected"])
+    def test_one_folder_holds_its_live_cards(
+        self, pg_library, monkeypatch, direct, sort, sorted_matches
+    ):
+        monkeypatch.setattr(browse_entries, "SORTED_MATCHES", sorted_matches)
+        with Session(pg_library) as session:
+            user = build_user(session, superuser=True)
+            folder = build_collection(session, "Shared")
+            below = build_collection(session, "Below", parent=folder)
+            gone = build_collection(session, "Gone", parent=folder, trashed=True)
+            held = build_model(session, collection=folder)
+            nested = build_model(session, collection=below)
+            build_model(session, collection=gone)
+            build_multipart_model(session, collection=gone)
+
+            page = page_items(
+                session,
+                user,
+                BrowseQuery(collection="shared", direct=direct, sort=sort),
+            )
+
+            shown = [held] if direct else [nested, held]
+            assert {entry(item) for item in page.items} == {
+                ("model", model.id) for model in shown
+            }
+            assert page.total == len(shown)
 
     def test_continues_after_committed_write(self, pg_library):
         with Session(pg_library) as session:
@@ -682,6 +825,67 @@ class TestBrowseThumbnails:
             assert race["committed"] is True
 
 
+class TestBrowseCardRevisions:
+    def test_groups_the_outcomes_of_each_shown_revision(self, pg_library):
+        with Session(pg_library) as session:
+            user = build_user(session, superuser=True)
+            first, second = build_model(session), build_model(session)
+            shown = build_file(session, first, filename="a.gcode", recommended=True)
+            build_file(session, first, filename="b.gcode")
+            other = build_file(session, second, filename="c.gcode")
+            for state, name in (
+                (PrintJobState.COMPLETED, "Workshop"),
+                (PrintJobState.COMPLETED, "Workshop"),
+                (PrintJobState.FAILED, ""),
+            ):
+                build_print_job(session, shown, state=state, printer_name=name)
+
+            result = card_revisions(session, user, [second.id, first.id])
+
+            assert [
+                (item.model_id, item.file_id, item.revision_number, item.is_recommended)
+                for item in result.items
+            ] == [(second.id, other.id, 1, False), (first.id, shown.id, 1, True)]
+            assert result.items[0].outcomes == []
+            assert {
+                (row.state, row.printer_name, row.count)
+                for row in result.items[1].outcomes or []
+            } == {
+                (PrintJobState.COMPLETED, "Workshop", 2),
+                (PrintJobState.FAILED, "Unknown printer", 1),
+            }
+
+    def test_rejects_permission_revocation_during_projection(self, pg_library):
+        with Session(pg_library) as reader:
+            folder = build_collection(reader, "Allowed")
+            user = build_user(reader)
+            model = build_model(reader, collection=folder)
+            build_file(reader, model, filename="a.gcode")
+            grant_collection_role(reader, user, folder, CollectionRole.VIEW)
+            model_id, user_id = model.id, user.id
+            race = {"committed": False}
+
+            def revoke(_conn, _cursor, statement, _parameters, _context, _many):
+                if "row_number()" in statement and not race["committed"]:
+                    race["committed"] = True
+                    with Session(pg_library) as writer:
+                        writer.execute(
+                            text(
+                                "DELETE FROM collection_permissions WHERE user_id=:id"
+                            ),
+                            {"id": user_id},
+                        )
+                        writer.commit()
+
+            event.listen(pg_library, "after_cursor_execute", revoke)
+            try:
+                with pytest.raises(OperationError, match="browse_refresh_required"):
+                    card_revisions(reader, user, [model_id])
+            finally:
+                event.remove(pg_library, "after_cursor_execute", revoke)
+            assert race["committed"] is True
+
+
 class TestProvenanceSnapshot:
     def test_reads_versioned_source(self, pg_library):
         from app.modules.library.model_views.detail import provenance_detail
@@ -844,3 +1048,78 @@ class TestPrinterTelemetry:
             before = self._browse_revision(session)
             session.execute(heartbeat, {"id": printer_id})
             assert self._browse_revision(session) == before
+
+
+class TestLibrarySelection:
+    """One database serves every view: provisioning one per view is slow."""
+
+    @pytest.fixture
+    def bound_providers(self, monkeypatch):
+        previous = bind_content_search(NameSearch())
+        monkeypatch.setattr(extensions, "_annotations", NamedAlike())
+        yield
+        bind_content_search(previous)
+
+    def test_answers_what_every_view_browses(self, pg_library, bound_providers):
+        with Session(pg_library) as session:
+            library = build_filtered_library(session)
+            cases = [
+                *((library.administrator, name, view) for name, view in VIEWS.items()),
+                *((library.reader, name, view) for name, view in READER_VIEWS.items()),
+            ]
+            different = []
+            for user, name, view in cases:
+                listed, total = browsed(session, user, view)
+                for limit in (1, 3, 10_000):
+                    found, totals = selected(session, user, view, limit=limit)
+                    if found != listed or set(totals) != {total}:
+                        different.append((user.id, name, limit))
+
+        assert different == []
+
+    def test_requires_a_new_selection_after_an_access_change(self, pg_library):
+        query = BrowseSelectionQuery(limit=1)
+        with Session(pg_library) as session:
+            user = build_user(session, superuser=True)
+            build_model(session, "First")
+            build_model(session, "Second")
+            first = selection_items(session, user, query)
+            grant_collection_role(
+                session, build_user(session), build_collection(session, "Shared")
+            )
+
+            with pytest.raises(OperationError, match="browse_refresh_required"):
+                selection_items(
+                    session,
+                    user,
+                    query.model_copy(update={"cursor": first.next_cursor}),
+                )
+
+    def test_serves_the_snapshot_a_catalog_commit_races(self, pg_library):
+        with Session(pg_library) as setup:
+            user_id = build_user(setup, superuser=True).id
+            model_id = build_model(setup, "Original").id
+            tag_model(setup, setup.get_one(Model, model_id), build_tag(setup, "Kept"))
+        with Session(pg_library) as reader:
+            user = reader.get(User, user_id)
+            race = {"committed": False}
+
+            def writer(_conn, _cursor, statement, _parameters, _context, _many):
+                if "selected_entries" in statement and not race["committed"]:
+                    race["committed"] = True
+                    with Session(pg_library) as other:
+                        other.execute(
+                            text("DELETE FROM model_tags WHERE model_id=:id"),
+                            {"id": model_id},
+                        )
+                        other.commit()
+
+            event.listen(pg_library, "after_cursor_execute", writer)
+            try:
+                page = selection_items(reader, user, BrowseSelectionQuery())
+            finally:
+                event.remove(pg_library, "after_cursor_execute", writer)
+
+        assert race["committed"] is True
+        assert [tag.name for tag in page.tags] == ["Kept"]
+        assert page.models[0].tag_ids == [page.tags[0].id]

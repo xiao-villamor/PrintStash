@@ -18,7 +18,7 @@ from sqlalchemy.exc import DBAPIError
 from sqlmodel import Session, col, select
 
 from app.core.errors import ErrorKind, OperationError
-from app.db.models import File, SearchPassage, User
+from app.db.models import Collection, File, SearchPassage, User
 from app.modules.library.model_views.listing import read_items_by_ids
 from app.modules.library.model_views.pagination import ordered_ids
 from app.modules.search import (
@@ -29,7 +29,7 @@ from app.modules.search import (
     structured,
     visual_sources,
 )
-from app.modules.search.access import passage_in_scope, visible_passage_ids
+from app.modules.search.access import in_set, visible_passage_ids
 from app.modules.search.dependencies import SUBJECT_MODELS
 from app.modules.search.lexical_index import capability
 from app.modules.search.lexical_query import (
@@ -43,6 +43,11 @@ from app.schemas.models import ModelFilters, ModelSort
 from app.schemas.search import SearchEvidence, SearchResponse, SearchResult
 
 MAX_CANDIDATES = 2048
+_SUBJECT_PAGES = {
+    SubjectType.MODEL: "/models",
+    SubjectType.DOCUMENT: "/documents",
+    SubjectType.MULTIPART_MODEL: "/multipart-models",
+}
 
 
 def evidence(passage: SearchPassage, query: str) -> SearchEvidence:
@@ -167,6 +172,41 @@ class _SearchPlan:
             )
             for leg in active
         ]
+
+
+@dataclass(frozen=True)
+class ResultTarget:
+    name: str
+    href: str
+
+
+def _result_targets(
+    session: Session, subjects: list[SearchSubject]
+) -> dict[SearchSubject, ResultTarget]:
+    """Name and link one page of results with a single read per Subject type."""
+    ids: dict[SubjectType, list[int]] = {}
+    for subject in subjects:
+        ids.setdefault(subject.subject_type, []).append(subject.subject_id)
+    targets = {}
+    for kind, subject_ids in ids.items():
+        if kind is SubjectType.COLLECTION:
+            for id, name, path in session.exec(
+                select(Collection.id, Collection.name, Collection.path).where(
+                    col(Collection.id).in_(subject_ids)
+                )
+            ).all():
+                targets[SearchSubject(kind, id)] = ResultTarget(
+                    name, "/?" + urlencode({"c": path})
+                )
+            continue
+        table = SUBJECT_MODELS[kind]
+        for id, name in session.exec(
+            select(table.id, table.name).where(col(table.id).in_(subject_ids))
+        ).all():
+            targets[SearchSubject(kind, id)] = ResultTarget(
+                name, f"{_SUBJECT_PAGES[kind]}/{id}"
+            )
+    return targets
 
 
 def search(
@@ -358,28 +398,22 @@ class _RankedResults:
         model_views = {
             row.id: row for row in read_items_by_ids(session, user, model_ids)
         }
+        targets = _result_targets(session, [match.subject for match in selected])
         items = []
         for match in selected:
             subject = match.subject
             kind = subject.subject_type
-            row = session.get(SUBJECT_MODELS[kind], subject.subject_id)
-            if row is None or (
+            target = targets.get(subject)
+            if target is None or (
                 kind is SubjectType.MODEL and subject.subject_id not in model_views
             ):
                 continue
-            href = {
-                SubjectType.MODEL: f"/models/{subject.subject_id}",
-                SubjectType.COLLECTION: "/?"
-                + urlencode({"c": getattr(row, "path", "")}),
-                SubjectType.DOCUMENT: f"/documents/{subject.subject_id}",
-                SubjectType.MULTIPART_MODEL: f"/multipart-models/{subject.subject_id}",
-            }[kind]
             items.append(
                 SearchResult(
                     subject_type=kind,
                     subject_id=subject.subject_id,
-                    name=row.name,
-                    href=href,
+                    name=target.name,
+                    href=target.href,
                     evidence=[
                         SearchEvidence(leg=name, field="filters", text="")
                         if name == "filters"
@@ -414,7 +448,7 @@ def _rank_results(
         else capability(session)
     )
     allowed = visible_passage_ids(session, user).where(
-        col(SearchPassage.subject_type).in_([kind.value for kind in plan.types])
+        in_set(SearchPassage.subject_type, [kind.value for kind in plan.types])
     )
     allowed = structured.passages(allowed, session, user, filters)
     try:
@@ -463,11 +497,11 @@ def _rank_results(
     if ids:
         passages = {
             row.id: row
-            for row in session.exec(
-                select(SearchPassage).where(
-                    col(SearchPassage.id).in_(ids), passage_in_scope(allowed)
+            for row in session.scalars(
+                allowed.with_only_columns(SearchPassage).where(
+                    col(SearchPassage.id).in_(ids)
                 )
-            ).all()
+            )
         }
     evidence_by_subject: dict[tuple[SearchSubject, str], SearchPassage] = {}
     rank_lists = []

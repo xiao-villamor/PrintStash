@@ -36,6 +36,7 @@ import {
 import { json, memberSession, renderApp, type RenderAppOptions } from "@/test-support/render";
 import { printerKeys } from "@/features/printers/queries";
 import { queryClient } from "@/lib/query-client";
+import { printerArtwork } from "@/lib/orca-printer-images";
 import { writePrinterCardImagePreference } from "@/lib/printer-card-display";
 import { setEventSocketFactory, type EventSocket } from "@/lib/events";
 import type { CameraCatalog } from "@/lib/api/printer-cameras";
@@ -209,10 +210,7 @@ describe("PrinterDetailPage", () => {
       writePrinterCardImagePreference(true);
       renderPrinter({ printer: aPrinter({ id: 4, model_name: "Unknown custom printer" }) });
       const machine = await screen.findByRole("region", { name: "Machine" });
-      expect(machine.querySelector("img")).toHaveAttribute(
-        "src",
-        "/images/printers/generic-fdm.png",
-      );
+      expect(machine.querySelector("img")).toHaveAttribute("src", printerArtwork(null).imageUrl);
 
       act(() => writePrinterCardImagePreference(false));
       expect(machine.querySelector("img")).toBeNull();
@@ -1928,10 +1926,7 @@ describe("PrinterDetailPage", () => {
         printer: aPrinter({ id: 4, provider: "bambu_lan", model_name: "Bambu Lab P1S" }),
       });
       const machine = await screen.findByRole("region", { name: "Machine" });
-      expect(machine.querySelector("img")).toHaveAttribute(
-        "src",
-        "/images/printers/generic-fdm.png",
-      );
+      expect(machine.querySelector("img")).toHaveAttribute("src", printerArtwork(null).imageUrl);
     });
 
     it("hides the Machine portrait when artwork is turned off", async () => {
@@ -1951,7 +1946,7 @@ describe("PrinterDetailPage", () => {
       expect(image).toHaveAttribute("src", expect.stringContaining("Bambu%20Lab%20P1S_cover.png"));
       if (!image) throw new Error("No Machine portrait");
       fireEvent.error(image);
-      expect(image).toHaveAttribute("src", "/images/printers/generic-fdm.png");
+      expect(image).toHaveAttribute("src", printerArtwork(null).imageUrl);
     });
 
     it("saves the details the operator changed", async () => {

@@ -24,6 +24,7 @@ from fastapi import (
     File as FileParam,
 )
 from sqlalchemy import func
+from sqlalchemy.orm import lazyload
 from sqlmodel import Session, col, delete, select
 from sqlmodel.sql.expression import Select
 
@@ -880,21 +881,25 @@ def delete_collection(
     ).all()
 
     if recursive:
-        descendants = session.exec(
-            select(Collection).where(
-                col(Collection.path).startswith(cat.path + "/"),
-                live(Collection),
-            )
-        ).all()
-        affected_ids = [cat.id] + [d.id for d in descendants]
-        for desc in descendants:
-            desc.deleted_at = now
-            session.add(desc)
+        below = (
+            col(Collection.path).startswith(cat.path + "/"),
+            live(Collection),
+        )
+        descendants = session.exec(select(Collection).where(*below)).all()
         # Models in the deleted tree go to the trash, detached from their
         # (now-deleted) collection so restoring lands them in All Models.
         models_in_tree = session.exec(
-            select(Model).where(live(Model), col(Model.collection_id).in_(affected_ids))
+            select(Model)
+            .where(
+                live(Model),
+                (col(Model.collection_id) == cat.id)
+                | col(Model.collection_id).in_(select(Collection.id).where(*below)),
+            )
+            .options(lazyload("*"))
         ).all()
+        for desc in descendants:
+            desc.deleted_at = now
+            session.add(desc)
         # Use the shared trash seam so external-library files receive durable
         # discovery tombstones and cannot reappear on the next scan.
         trash.soft_delete_models(session, models_in_tree)

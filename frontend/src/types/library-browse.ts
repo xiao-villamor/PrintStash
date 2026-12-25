@@ -1,5 +1,7 @@
+import type { PrintJobState } from "./printers";
 import type { ModelPreviews } from "./previews";
 import type {
+  FileRevisionStatus,
   LibraryViewMode,
   ListModelsParams,
   ModelBoundingBoxRead,
@@ -37,6 +39,31 @@ export interface LibraryBrowseParams extends Omit<ListModelsParams, "offset" | "
   limit: number;
 }
 
+/** What a batch action reads of a selected Model; a card carries all of it. */
+export type SelectedModel = Pick<
+  ModelListItem,
+  "id" | "name" | "edit_epoch" | "edit_version" | "collection" | "collection_id" | "tags"
+>;
+export type SelectedMultipart = Pick<MultipartModelListItem, "id" | "name">;
+
+/** One page of a whole view's items; `collections` and `tags` label the ids in `models`. */
+export interface LibrarySelectionPage {
+  edit_epoch: string;
+  models: {
+    id: number;
+    name: string;
+    edit_version: number;
+    collection_id: number | null;
+    tag_ids: number[];
+  }[];
+  multipart: SelectedMultipart[];
+  collections: { id: number; path: string }[];
+  tags: { id: number; name: string }[];
+  next_cursor: string | null;
+  total: number;
+  authorization_revision: string;
+}
+
 export interface LibraryThumbnailProjection {
   items: {
     model_id: number;
@@ -45,6 +72,25 @@ export interface LibraryThumbnailProjection {
     bounding_box: ModelBoundingBoxRead | null;
   }[];
   authorization_revision: string;
+}
+
+/** Live prints of one revision that share a result and a printer. */
+export interface CardPrintOutcome {
+  state: PrintJobState;
+  printer_name: string;
+  count: number;
+}
+
+/** The G-code revision a card shows: the recommended one, or the newest without one. */
+export interface CardRevision {
+  model_id: number;
+  file_id: number;
+  original_filename: string;
+  revision_number: number;
+  revision_label: string | null;
+  revision_status: FileRevisionStatus | null;
+  is_recommended: boolean;
+  outcomes: CardPrintOutcome[] | null;
 }
 
 export interface LibraryPreviewItem {

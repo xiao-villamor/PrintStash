@@ -17,8 +17,8 @@ import hmac
 import json
 
 import pytest
-from sqlalchemy import event, func, literal, select, text
-from sqlmodel import Session, SQLModel, col, create_engine
+from sqlalchemy import event, text
+from sqlmodel import Session, SQLModel, create_engine
 
 from app.core.config import settings
 from app.core.errors import OperationError
@@ -39,6 +39,7 @@ from app.modules.library.model_views.browse import (
 from app.schemas.library_browse import BrowseQuery
 from app.schemas.models import ModelBoundingBoxRead, ModelDimensionRange, ModelSort
 from tests._browse_orders import build_ordered_library, entry, walk
+from tests._browse_selections import NameSearch
 from tests.factories import (
     build_collection,
     build_derivative,
@@ -423,26 +424,9 @@ class TestDerivedMeasurements:
         }
 
 
-class _NameSearch:
-    """Ranks a model by whether its name contains the query."""
-
-    def model_matches(self, session, query, allowed_model_ids):
-        return (
-            select(
-                col(Model.id).label("model_id"),
-                literal(1.0).label("score"),
-            )
-            .where(
-                col(Model.id).in_(allowed_model_ids),
-                func.lower(col(Model.name)).contains(query.lower()),
-            )
-            .subquery()
-        )
-
-
 @pytest.fixture
 def name_search():
-    previous = bind_content_search(_NameSearch())
+    previous = bind_content_search(NameSearch())
     yield
     bind_content_search(previous)
 

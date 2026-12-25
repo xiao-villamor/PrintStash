@@ -11,7 +11,8 @@ import { displayModelName } from "@/lib/display-name";
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ModelListItem, FileRevisionStatus } from "@/types";
 import { ScanSearch, ArrowUpRight, Maximize2, PanelRight, Star, Tags } from "lucide-react";
-import { useCardDetail, cardDimensions } from "@/features/library/card-detail";
+import { cardDimensions } from "@/features/library/card-detail";
+import { useCardRevision } from "@/features/library/card-revisions";
 import { CardContextFooter, ModelCardRevision } from "@/components/model-card-revision";
 import { DropdownMenu } from "@/components/ui/dropdown-menu";
 import { LibraryCardSelection } from "@/components/library-card-selection";
@@ -155,16 +156,27 @@ function CardFacts({ model, favorites = false }: { model: ModelListItem; favorit
   );
 }
 
-type FooterProps = { model: ModelListItem; collectionLabel?: string | null };
+type FooterProps = {
+  model: ModelListItem;
+  collectionLabel?: string | null;
+  onIntent?: (id: number | null) => void;
+};
 
-// Only revision cards subscribe to detail, startup and session changes.
-// Hovering a mesh can warm the inspector without waking the card.
-const ModelCardFooter = memo(function ModelCardFooter({ model, collectionLabel }: FooterProps) {
+const ModelCardFooter = memo(function ModelCardFooter({
+  model,
+  collectionLabel,
+  onIntent,
+}: FooterProps) {
   useUiLocale();
   const dimensions = cardDimensions(model.bounding_box);
   if (model.gcode_file_count > 0) {
     return (
-      <RevisionSummary model={model} collectionLabel={collectionLabel} dimensions={dimensions} />
+      <RevisionSummary
+        model={model}
+        collectionLabel={collectionLabel}
+        dimensions={dimensions}
+        onIntent={onIntent}
+      />
     );
   }
   return (
@@ -176,8 +188,9 @@ function RevisionSummary({
   model,
   collectionLabel,
   dimensions,
+  onIntent,
 }: FooterProps & { dimensions: string | null }) {
-  const { ref, admitted, data: detail } = useCardDetail(model.id, true);
+  const { ref, revision } = useCardRevision(model.id);
   // Admit the whole card when its top enters view, even if its footer is clipped.
   const observeCard = useCallback(
     (node: HTMLDivElement | null) => ref(node?.closest("article") ?? null),
@@ -187,8 +200,8 @@ function RevisionSummary({
     <ModelCardRevision
       summaryRef={observeCard}
       model={model}
-      detail={detail}
-      admitted={admitted}
+      shown={revision}
+      onIntent={onIntent}
       status={model.recommended_revision_status}
       statusLabel={model.recommended_revision_label}
       dimensions={dimensions}
@@ -423,7 +436,13 @@ function ModelCardInner({
                   origin={origin}
                   href={`/models/${model.id}`}
                   onPointerEnter={preview.enter}
-                  onPointerLeave={preview.leave}
+                  onPointerMove={() => onIntent?.(model.id)}
+                  onPointerLeave={(event) => {
+                    preview.leave(event);
+                    onIntent?.(null);
+                  }}
+                  onFocus={() => onIntent?.(model.id)}
+                  onBlur={() => onIntent?.(null)}
                   trackPosition={false}
                   aria-label={uiText("Open full page")}
                   title={uiText("Open the full model page")}
@@ -434,7 +453,9 @@ function ModelCardInner({
             )}
           </ModelPreviewControls>
         )}
-        {!favorites && <ModelCardFooter model={model} collectionLabel={collectionLabel} />}
+        {!favorites && (
+          <ModelCardFooter model={model} collectionLabel={collectionLabel} onIntent={onIntent} />
+        )}
         {favorites && (
           <div className="flex items-center justify-between gap-2 px-3 pb-3 pt-1">
             <Button variant="outline" size="xs" asChild>

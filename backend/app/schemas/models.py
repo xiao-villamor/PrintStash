@@ -581,6 +581,12 @@ class ModelBatchDelete(BaseModel):
     model_ids: List[int] = Field(min_length=1, max_length=500)
 
 
+class ModelBatchRestore(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    model_ids: List[int] = Field(min_length=1, max_length=500)
+
+
 class StorageUsageRead(BaseModel):
     backend: str
     prefix: Optional[str] = None

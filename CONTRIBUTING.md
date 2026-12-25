@@ -422,7 +422,8 @@ To add an image:
    workflow reads that group.
 3. Add its check to `SMOKES` in
    [container_images.py](scripts/container_images.py). A release stops at a
-   published image that has none.
+   published image that has none. All checks run at once, so give yours its own
+   container names, volumes and ports.
 
 See [why images are declared once](docs/adr/0011-container-images.md).
 

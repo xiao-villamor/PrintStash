@@ -139,6 +139,38 @@ class TestMultipartBuilds:
         assert result.json()["parts"][0]["missing_units"] == 1
         assert db_session.exec(select(PrintJob)).one().state == PrintJobState.FAILED
 
+    def test_queueing_reads_the_plates_once_away_from_the_event_loop(
+        self,
+        client,
+        auth_headers,
+        build,
+        db_session,
+        sliced_container,
+        reads_on_the_loop,
+    ):
+        data, revision = build
+        revision.original_filename = sliced_container.original_filename
+        revision.path = sliced_container.path
+        db_session.add(revision)
+        db_session.commit()
+        part_id = data["parts"][0]["id"]
+        selected = client.patch(
+            f"/api/v1/multipart-builds/{data['id']}/parts/{part_id}",
+            headers=auth_headers,
+            json={"version": data["version"], "revision_id": revision.id},
+        )
+        assert selected.status_code == 200, selected.text
+
+        queued = client.post(
+            f"/api/v1/multipart-builds/{data['id']}/parts/{part_id}/queue",
+            headers=auth_headers,
+            json={"version": selected.json()["version"], "units_per_job": 4},
+        )
+
+        assert queued.status_code == 201, queued.text
+        assert db_session.exec(select(PrintJob.plate_index)).all() == [10]
+        assert reads_on_the_loop == [False]
+
     def test_active_jobs_reserve_planned_units(self, queued_build):
         part = queued_build["parts"][0]
         assert part["active_units"] == 4

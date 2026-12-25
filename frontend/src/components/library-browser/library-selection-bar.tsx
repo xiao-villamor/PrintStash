@@ -1,7 +1,13 @@
+import { Suspense } from "react";
 import { Button } from "@/components/ui/button";
+import { lazyImport } from "@/lib/lazy-component";
 import { uiText } from "@/lib/locale";
 import type { LibrarySelection } from "./use-library-selection";
 import type { LibraryListing } from "./use-library-snapshot";
+
+const SelectMatching = lazyImport(() =>
+  import("./select-matching").then((module) => ({ default: module.SelectMatching })),
+);
 
 /**
  * Selection controls float over the top of the content: entering selection mode
@@ -33,16 +39,19 @@ export function LibrarySelectionBar({
               {uiText("Select all on screen (")}
               {listing.models.length + listing.multipartModels.length + listing.collections.length})
             </button>
-            <button
-              type="button"
-              onClick={() => void selection.selectMatching()}
-              disabled={selection.selectingMatches}
-              className="inline-flex min-h-6 items-center font-medium text-primary hover:underline disabled:opacity-50"
+            <Suspense
+              fallback={
+                <span className="inline-flex min-h-6 items-center font-medium text-primary opacity-50">
+                  {uiText("library.selectAllMatching")}
+                </span>
+              }
             >
-              {selection.selectingMatches
-                ? uiText("Selecting…")
-                : uiText("library.selectAllMatching")}
-            </button>
+              <SelectMatching
+                entry={selection.entry}
+                params={selection.params}
+                onMatches={selection.selectMatches}
+              />
+            </Suspense>
           </>
         )}
         <Button size="xs" variant="outline" onClick={selection.clear}>

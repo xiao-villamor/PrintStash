@@ -2,11 +2,13 @@ from __future__ import annotations
 
 import json
 from contextvars import ContextVar
-from typing import Any
+from datetime import datetime
+from typing import Any, TypedDict
 
 from sqlalchemy import event, insert, inspect
 from sqlalchemy.orm import Session as SASession
 
+from app.core.time import utcnow
 from app.db.models import AuditLog
 
 _actor_id_ctx: ContextVar[int | None] = ContextVar("audit_actor_id", default=None)
@@ -112,10 +114,28 @@ def _resource_id(obj: Any) -> int | None:
     return int(val) if isinstance(val, int) else None
 
 
-def _diff_for_obj(obj: Any) -> dict[str, Any]:
+class _Change(TypedDict):
+    before: object
+    after: object
+
+
+class _Entry(TypedDict):
+    actor_id: int | None
+    action: str
+    resource_type: str
+    resource_id: int | None
+    diff_json: str
+    ip: str | None
+    created_at: datetime
+
+
+def _diff_for_obj(obj: Any) -> dict[str, _Change]:
     state = inspect(obj)
-    out: dict[str, Any] = {}
+    out: dict[str, _Change] = {}
+    unmodified = state.unmodified
     for attr in state.attrs:
+        if attr.key in unmodified:
+            continue
         hist = attr.history
         if not hist.has_changes():
             continue
@@ -138,23 +158,37 @@ def _diff_for_obj(obj: Any) -> dict[str, Any]:
     return out
 
 
-def _write_entries(session: SASession, rows: list[AuditLog]) -> None:
-    if rows:
+def _entry(
+    action: str, resource_type: str, resource_id: int | None, diff: dict[str, _Change]
+) -> _Entry:
+    actor_id, ip = current_audit_context()
+    return {
+        "actor_id": actor_id,
+        "action": action,
+        "resource_type": resource_type,
+        "resource_id": resource_id,
+        "diff_json": json.dumps(diff, default=str),
+        "ip": ip,
+        "created_at": utcnow(),
+    }
+
+
+def _write_entries(session: SASession, entries: list[_Entry]) -> None:
+    if entries:
         # The generated audit IDs are never consumed. Execute one batch in
         # the caller's transaction, including during the ORM after_flush hook.
-        session.connection().execute(
-            insert(AuditLog), [row.model_dump(exclude={"id"}) for row in rows]
-        )
+        session.connection().execute(insert(AuditLog), entries)
 
 
 def insert_audited_rows(
-    session: SASession, rows: list, correlation_key
+    session: SASession, rows: list, correlation_key, *, log_identity: bool = False
 ) -> dict[Any, int]:
     """Insert one type of new row; the caller's key is unique within this batch.
 
     RETURNING order varies by dialect. Use the returned business key to tie
     each create diff to its database-assigned identity without reloading it.
     Returns that key-to-ID mapping so callers can stage dependent rows.
+    ``log_identity`` puts the assigned ID in each diff, as an ORM insert does.
     """
     if not rows:
         return {}
@@ -171,21 +205,14 @@ def insert_audited_rows(
     if len(identities) != len(rows):
         raise ValueError("bulk create requires distinct correlation keys")
     if _installed and not getattr(table, "__audit_exclude__", False):
-        actor, ip = current_audit_context()
-        _write_entries(
-            session,
-            [
-                AuditLog(
-                    actor_id=actor,
-                    ip=ip,
-                    action="create",
-                    resource_type=table.__tablename__,
-                    resource_id=identities[getattr(row, correlation_key.key)],
-                    diff_json=json.dumps(_diff_for_obj(row), default=str),
-                )
-                for row in rows
-            ],
-        )
+        entries: list[_Entry] = []
+        for row in rows:
+            identity = identities[getattr(row, correlation_key.key)]
+            diff = _diff_for_obj(row)
+            if log_identity:
+                diff["id"] = {"before": None, "after": identity}
+            entries.append(_entry("create", table.__tablename__, identity, diff))
+        _write_entries(session, entries)
     return identities
 
 
@@ -196,9 +223,7 @@ def install_audit_listeners() -> None:
 
     @event.listens_for(SASession, "after_flush")
     def _after_flush(session: SASession, _ctx) -> None:
-        actor_id = _actor_id_ctx.get()
-        ip = _ip_ctx.get()
-        rows: list[AuditLog] = []
+        entries: list[_Entry] = []
         for obj in session.new:
             if (
                 isinstance(obj, AuditLog)
@@ -206,14 +231,9 @@ def install_audit_listeners() -> None:
                 or getattr(type(obj), "__audit_exclude__", False)
             ):
                 continue
-            rows.append(
-                AuditLog(
-                    actor_id=actor_id,
-                    action="create",
-                    resource_type=obj.__tablename__,
-                    resource_id=_resource_id(obj),
-                    diff_json=json.dumps(_diff_for_obj(obj), default=str),
-                    ip=ip,
+            entries.append(
+                _entry(
+                    "create", obj.__tablename__, _resource_id(obj), _diff_for_obj(obj)
                 )
             )
         for obj in session.dirty:
@@ -231,16 +251,7 @@ def install_audit_listeners() -> None:
                 action = "soft_delete"
             elif "deleted_at" in diff and diff["deleted_at"].get("after") is None:
                 action = "restore"
-            rows.append(
-                AuditLog(
-                    actor_id=actor_id,
-                    action=action,
-                    resource_type=obj.__tablename__,
-                    resource_id=_resource_id(obj),
-                    diff_json=json.dumps(diff, default=str),
-                    ip=ip,
-                )
-            )
+            entries.append(_entry(action, obj.__tablename__, _resource_id(obj), diff))
         for obj in session.deleted:
             if (
                 isinstance(obj, AuditLog)
@@ -248,16 +259,9 @@ def install_audit_listeners() -> None:
                 or getattr(type(obj), "__audit_exclude__", False)
             ):
                 continue
-            rows.append(
-                AuditLog(
-                    actor_id=actor_id,
-                    action="hard_delete",
-                    resource_type=obj.__tablename__,
-                    resource_id=_resource_id(obj),
-                    diff_json="{}",
-                    ip=ip,
-                )
+            entries.append(
+                _entry("hard_delete", obj.__tablename__, _resource_id(obj), {})
             )
-        _write_entries(session, rows)
+        _write_entries(session, entries)
 
     _installed = True

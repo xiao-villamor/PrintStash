@@ -12,7 +12,9 @@ A printer can repeat the last completion while the next copy of the same file wa
 
 Flush an external row for its ID and commit its first observed state in the same transaction. An intermediate commit would expose a fictitious queued job. Enqueue the terminal notification with the transition and request history for measured usage and outcome. Cancellation has its own event so operators can mute it separately from failures.
 
-[Run identity tests](../../backend/tests/integration/modules/printing/printer_hub/test_run_identity.py), [spool accounting tests](../../backend/tests/integration/modules/printing/printer_hub/test_spool_consumption.py) and [provider contract tests](../../backend/tests/contract/modules/printing/test_printer_hub.py) cover these distinctions.
+A finished print is reported every few seconds until the next one, on a printer whose history can hold tens of thousands of jobs. So each matching rule reads only the jobs it could accept, through a condition written beside the rule. The condition may let through more than the rule accepts and never less, because a job left out is recorded a second time. Rules read the unfinished jobs first, then the finished ones from the newest back, and stop at the first that fits. A run that the history no longer holds still searches the printer's own rows in the database. An index on the filename would avoid that, but PostgreSQL refuses an index entry above about 2,700 bytes and a filename can be longer, so a print could fail to save.
+
+[Run matching tests](../../backend/tests/integration/modules/printing/test_run_matching.py) compare every rule's decision with the one taken over the whole history. [Run identity tests](../../backend/tests/integration/modules/printing/printer_hub/test_run_identity.py), [spool accounting tests](../../backend/tests/integration/modules/printing/printer_hub/test_spool_consumption.py) and [provider contract tests](../../backend/tests/contract/modules/printing/test_printer_hub.py) cover these distinctions.
 
 ## Keep live evidence scoped to its source
 

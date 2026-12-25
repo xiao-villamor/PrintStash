@@ -26,6 +26,7 @@ from app.modules.storage.hashing import sha256_file
 from ..linked_files import follow_moved_models, move_linked_file
 from ..root_binding import ExternalRootBindingError
 from .folder_homes import ScanHomes, collection_path_for, mounted_collection
+from .indexed_files import IndexedFile
 from .indexing import model_for
 from .pinned_tree import PinnedFile, PinnedTree, open_pinned_file
 from .summary import ScanSummary
@@ -92,12 +93,12 @@ class Moves:
     ``hashes`` keeps every digest computed to compare, for indexing.
     """
 
-    files: dict[str, File] = field(default_factory=dict)
+    files: dict[str, IndexedFile] = field(default_factory=dict)
     hashes: dict[str, str] = field(default_factory=dict)
 
 
 def find_moves(
-    tree: PinnedTree, new_paths: Iterable[str], absent: Iterable[File]
+    tree: PinnedTree, new_paths: Iterable[str], absent: Iterable[IndexedFile]
 ) -> Moves:
     """Match new files to absent rows by size, then by content digest.
 
@@ -107,7 +108,7 @@ def find_moves(
     the indexing pass, which records the error.
     """
     moves = Moves()
-    by_size: dict[int, list[File]] = {}
+    by_size: dict[int, list[IndexedFile]] = {}
     for row in absent:
         by_size.setdefault(row.size_bytes, []).append(row)
     for path in new_paths:
@@ -133,19 +134,26 @@ def apply_moves(
     library: ExternalLibrary,
     tree: PinnedTree,
     moves: Moves,
-    indexed: dict[str, File],
+    indexed: dict[str, IndexedFile],
     summary: ScanSummary,
 ) -> None:
-    """Point each moved row at its new path, in the catalog and in *indexed*."""
+    """Point each moved row at its new path, in the catalog and in *indexed*.
+
+    A row purged since the comparison has nothing to follow the file: the next
+    scan finds the file new.
+    """
     moved_models: set[int] = set()
-    for path, row in moves.files.items():
+    for path, record in moves.files.items():
         entry = tree.files[path]
-        del indexed[row.path]
+        del indexed[record.path]
+        row = session.get(File, record.id)
+        if row is None:
+            continue
         move_linked_file(
             session, row, path=path, source_key=entry.key, source_mtime=entry.mtime
         )
-        indexed[path] = row
-        moved_models.add(row.model_id)
+        indexed[path] = record
+        moved_models.add(record.model_id)
         summary.moved += 1
     follow_moved_models(
         session, library, moved_models, lambda key: mounted_collection(session, key)

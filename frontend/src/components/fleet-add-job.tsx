@@ -46,7 +46,7 @@ import { providerLabel } from "@/lib/printer-providers";
 import { knownUiText } from "@/lib/locale";
 import { ConfirmModal } from "@/components/ui/confirm-modal";
 import { Modal } from "@/components/ui/modal";
-import { modelPrintJobsOptions } from "@/features/library/model-detail";
+import { printHistoryChanged } from "@/features/library/model-detail";
 import { refreshFleet } from "@/features/printers/queries";
 import {
   chooseSpool,
@@ -353,10 +353,7 @@ function AddJobForm({
     },
     onSuccess: (result, command) => {
       refreshFleet(client, command.session);
-      if (command.session === getSessionVersion())
-        void client.invalidateQueries({
-          queryKey: modelPrintJobsOptions(result.model_id).queryKey,
-        });
+      if (command.session === getSessionVersion()) printHistoryChanged(client, result.model_id);
     },
   });
   function close() {

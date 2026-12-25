@@ -1,12 +1,7 @@
 /* global self, caches */
-const CACHE = "printstash-shell-v11";
+const CACHE = "printstash-shell-v12";
 const BOOTSTRAP = ["/theme-bootstrap.js", "/locale-shell.js", "/startup-preload.js"];
-const PUBLIC_FILES = [
-  "/logo.svg",
-  "/logo-dark.svg",
-  "/logo.png",
-  "/images/printers/generic-fdm.png",
-];
+const PUBLIC_FILES = ["/logo.svg", "/logo-dark.svg", "/logo.png"];
 // Every localized manifest emitted by localization-assets.ts uses this root path.
 const LOCALIZED_MANIFEST = /^\/manifest\.[a-zA-Z0-9-]+\.webmanifest$/;
 // The API serves these documents itself (nginx.conf and vite.config.ts route the

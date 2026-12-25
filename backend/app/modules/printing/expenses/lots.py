@@ -15,6 +15,7 @@ from app.core.errors import ErrorKind, OperationError
 from app.core.time import ensure_utc, utcnow
 from app.db.models import (
     SENTINEL_MODEL_HASH,
+    AnalyticsFactKind,
     Model,
     MultipartBuild,
     MultipartBuildAttempt,
@@ -33,7 +34,7 @@ from app.db.models.production_attempts import ProductionAttempt
 from app.db.models.shipments import ShipmentClaim
 from app.db.scopes import live
 from app.db.transactions import begin_write, read_snapshot, rollback_on_failure
-from app.modules.analytics.outbox import invalidate_costs
+from app.modules.analytics.outbox import record_cost_changes
 from app.modules.printing.expenses.allocation import (
     ALLOCATION_VERSION,
     AllocationMethod,
@@ -717,7 +718,7 @@ def close(
             link.receipt = charge.model_dump(mode="json")
             session.add(link)
         session.add(lot)
-        invalidate_costs(session)
+        record_cost_changes(session, AnalyticsFactKind.COST_LOT, [lot_id])
         return _read(session, lot, links)
 
     return _write(session, actor, LotAction.CLOSE, lot_id, payload, key, apply)

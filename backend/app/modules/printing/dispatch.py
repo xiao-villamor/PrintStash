@@ -376,7 +376,7 @@ async def _admit_stock_start(
     require_file_role(session, current_user, artifact, CollectionRole.EDIT)
     if (
         stock is None
-        or fleet.admitted_plate(stock, artifact) != plate_index
+        or stock.plate_of(artifact) != plate_index
         or printer.provider != original_provider
     ):
         raise OperationError("stock_selection_changed", kind=ErrorKind.CONFLICT)

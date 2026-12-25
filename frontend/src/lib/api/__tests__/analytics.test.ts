@@ -182,4 +182,23 @@ describe("getMetricReport", () => {
 
     expect(query().params).toEqual({});
   });
+
+  it("asks for the first groups in the metric's own order", async () => {
+    await getMetricReport("top_models", {}, new AbortController().signal, {
+      limit: 8,
+      direction: "desc",
+    });
+
+    expect(query().params).toEqual({ limit: "8", direction: "desc" });
+  });
+
+  it("asks for the first groups by another column", async () => {
+    await getMetricReport("collection_totals", {}, new AbortController().signal, {
+      limit: 8,
+      sortBy: "total_cost",
+      direction: "asc",
+    });
+
+    expect(query().params).toEqual({ limit: "8", sort_by: "total_cost", direction: "asc" });
+  });
 });

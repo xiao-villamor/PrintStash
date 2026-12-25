@@ -3619,6 +3619,8 @@
     "one": "{value1} fichier ignoré — seuls les fichiers de modèle et les archives ({value3}) sont acceptés ici.",
     "other": "{value1} fichiers ignorés — seuls les fichiers de modèle et les archives ({value3}) sont acceptés ici."
   },
+  "uploads.waiting": "En attente",
+  "uploads.waitingForConnection": "En attente de la connexion. L’importation reprendra automatiquement.",
   "uploads.queued": {
     "one": "Importation de {value1} fichier mise en file — suivez sa progression dans le centre des tâches",
     "other": "Importation de {value1} fichiers mise en file — suivez sa progression dans le centre des tâches"
@@ -5470,6 +5472,11 @@
   "multipart.mixedDeleteHelp": "Les modèles et ensembles multiparties sélectionnés sont déplacés dans la corbeille. Les dossiers peuvent être restaurés depuis la corbeille ; leurs modèles, séparément. Les modèles référencés par un ensemble restent dans votre bibliothèque, sauf s’ils sont sélectionnés séparément ou dans un dossier sélectionné.",
   "library.selectAllMatching": "Tout sélectionner parmi les résultats",
   "library.matchingSelected": "{count} éléments correspondants sélectionnés",
+  "library.matchingProgress": "Sélection en cours… {count} sur {total}",
+  "library.matchingStoppedAt": "Sélection arrêtée à {count} sur {total}",
+  "library.matchingStopped": "Sélection arrêtée",
+  "library.continueMatching": "Continuer",
+  "library.tooManyMatching": "{count} éléments correspondent, mais {limit} au maximum peuvent être sélectionnés à la fois. Affinez la recherche ou les filtres.",
   "build.backToSet": "Retour à l’ensemble multipartie",
   "build.plan": "Détails de fabrication",
   "build.planHelp": "Nommez cette fabrication et choisissez le nombre d’objets complets à produire.",

@@ -5,7 +5,6 @@ from __future__ import annotations
 import pytest
 
 from app.modules.sources.absence_guard import AbsenceVerdict
-from app.modules.sources.archived_models import IndexedArchive
 from app.modules.sources.external_library.retirement import RetirementProposal
 from app.modules.sources.external_library.summary import ScanSummary
 
@@ -21,7 +20,7 @@ def _proposal(
     return RetirementProposal.compare(
         indexed_files=files,
         missing_files=missing,
-        archives={key: IndexedArchive(size=1) for key in archives},
+        archives=archives,
         present_archives=present,
         indexing=indexing,
     )

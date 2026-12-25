@@ -102,6 +102,26 @@ class TestSqlArtifactUploadManager:
 
         assert resumed.id == "upload-tie-f"
 
+    def test_starts_a_new_session_once_the_matching_one_expired(
+        self, db_session: Session, make_user, make_artifact_upload, tmp_path
+    ) -> None:
+        owner = make_user("expired-resume-owner")
+        request = replace(_upload_request(), options={"_idempotency_key": "resume"})
+        expired = make_artifact_upload(
+            owner,
+            declared_size=request.size_bytes,
+            request_json=json.dumps(
+                request.options, sort_keys=True, separators=(",", ":")
+            ),
+            expires_at=utcnow() - timedelta(seconds=1),
+        )
+        manager = SqlArtifactUploadManager(db_session, staging_root=tmp_path)
+
+        started = manager.create(request, owner)
+
+        assert started.id != expired.id
+        assert manager.plan(started.id, owner).mode == "simple"
+
     def test_offers_only_api_uploads_before_storage_is_bound(
         self, db_session: Session, tmp_path, monkeypatch: pytest.MonkeyPatch
     ) -> None:

@@ -9,7 +9,6 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from functools import cache
-from itertools import batched
 
 from printstash_core.search.passages import SearchSubject, SubjectType
 from sqlalchemy import Integer, String, and_, bindparam, literal, or_, union
@@ -194,9 +193,22 @@ class LibraryProjection:
             else sqlite_insert
         )
         now = utcnow()
-        # Keep each multi-row upsert below SQLite's conservative bind limit.
-        for batch in batched(sources, 64, strict=False):
-            statement = insert(SearchProjectionRequest).values(
+        if sources:
+            statement = insert(SearchProjectionRequest)
+            excluded = statement.excluded
+            session.connection().execute(
+                statement.on_conflict_do_update(
+                    index_elements=["source_kind", "source_id"],
+                    set_={
+                        "revision": col(SearchProjectionRequest.revision) + 1,
+                        "cursor_kind": excluded.cursor_kind,
+                        "cursor_id": excluded.cursor_id,
+                        "attempts": excluded.attempts,
+                        "next_attempt_at": excluded.next_attempt_at,
+                        "error_code": excluded.error_code,
+                        "updated_at": excluded.updated_at,
+                    },
+                ),
                 [
                     dict(
                         source_kind=source.kind,
@@ -206,27 +218,13 @@ class LibraryProjection:
                         cursor_id=0,
                         attempts=0,
                         next_attempt_at=now,
+                        error_code=None,
                         created_at=now,
                         updated_at=now,
                     )
-                    for source in batch
-                ]
+                    for source in sources
+                ],
             )
-            session.exec(
-                statement.on_conflict_do_update(
-                    index_elements=["source_kind", "source_id"],
-                    set_={
-                        "revision": SearchProjectionRequest.revision + 1,
-                        "cursor_kind": "",
-                        "cursor_id": 0,
-                        "attempts": 0,
-                        "next_attempt_at": now,
-                        "error_code": None,
-                        "updated_at": now,
-                    },
-                )
-            )
-        if sources:
             from app.modules.work.submission import nudge_after_commit
 
             # The request row is the intent; the nudge only makes it prompt.

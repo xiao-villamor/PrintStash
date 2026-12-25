@@ -482,6 +482,16 @@ async def lifespan(app: FastAPI):
             yield
 
 
+def _close_analytics() -> None:
+    from app.modules.analytics.configuration import configured_analytics
+
+    if configured_analytics() is None:
+        return
+    from app.modules.analytics.duckdb_projection import close_analytics_database
+
+    close_analytics_database()
+
+
 @asynccontextmanager
 async def _serve(app: FastAPI, prepared: PreparedProcess):
     logger.info("starting %s v%s", settings.app_name, settings.app_version)
@@ -539,6 +549,7 @@ async def _serve(app: FastAPI, prepared: PreparedProcess):
         if warmup is not None:
             await asyncio.to_thread(warmup.stop)
         await asyncio.to_thread(stop_work)
+        await asyncio.to_thread(_close_analytics)
         await bus.stop()
         await _close_outbound_clients()
         logger.info("shutting down")

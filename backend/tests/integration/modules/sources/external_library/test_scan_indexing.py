@@ -78,6 +78,40 @@ class TestScanLibrary:
         assert repaired is not None
         assert repaired.name == "testing"
 
+    @pytest.mark.parametrize(
+        "folders",
+        [
+            pytest.param(("testing", "Testing"), id="split-across-folders"),
+            pytest.param(("Elsewhere",), id="filed-by-choice"),
+        ],
+    )
+    def test_rescan_leaves_a_model_no_single_folder_explains(
+        self, tmp_path: Path, db_session: Session, folders: tuple[str, ...]
+    ) -> None:
+        use_local_storage(tmp_path)
+        enable_feature(db_session)
+        nas = tmp_path / "nas"
+        drop_gcode(nas / "Testing", "upper.gcode", marker="upper")
+        library = build_external_library(db_session, nas)
+        external_library.scan_library(library.id)
+        home = (
+            db_session.exec(select(Model).where(Model.name == "upper"))
+            .one()
+            .collection_id
+        )
+        for folder in folders:
+            drop_gcode(nas / folder, "same.gcode", marker="same")
+            external_library.scan_library(library.id)
+        model = db_session.exec(select(Model).where(Model.name == "same")).one()
+        model.collection_id = home
+        db_session.add(model)
+        db_session.commit()
+
+        external_library.scan_library(library.id)
+
+        db_session.refresh(model)
+        assert model.collection_id == home
+
     def test_scan_preserves_distinct_folder_spelling(
         self, tmp_path: Path, db_session: Session
     ) -> None:

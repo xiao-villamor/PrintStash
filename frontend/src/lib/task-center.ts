@@ -3,7 +3,7 @@
 import { uploadedModelForJobs, type UploadedModelResult } from "@/lib/model-upload-result";
 
 import { isEarlierApiInstant, parseApiInstant } from "./format";
-import { getErrorMessage } from "./errors";
+import { getErrorMessage, isConnectionFailure } from "./errors";
 import { getUser, isLoggedIn, onAuthChange } from "./auth-store";
 import { getSessionVersion, requireSessionVersion, withSessionRequest } from "./session-transport";
 
@@ -110,6 +110,7 @@ export interface TaskItem {
   retryable?: boolean;
   uploadSessionId?: string;
   uploadPaused?: boolean;
+  uploadWaiting?: boolean;
   staging?: JobStatus["staging"];
   failedItems?: Array<{ name: string; reason: string; retryable: boolean }>;
   archiveCollection?: string | null;
@@ -187,6 +188,7 @@ let syncDueAt: number | null = null;
 let syncRetryAt: number | null = null;
 let syncSubscribers = 0;
 let syncFailures = 0;
+let serverUnreachable = false;
 let syncInFlight = false;
 let lastSnapshotAt: number | null = null;
 let syncWakePending: number | null = null;
@@ -278,6 +280,7 @@ function recoverTaskAfterReload(task: TaskItem): TaskItem {
     progress: 100,
     retryable: resumable,
     uploadPaused: resumable,
+    uploadWaiting: false,
   };
 }
 
@@ -480,6 +483,7 @@ function retireTasks(errorForWaiter: (jobId: string) => Error): void {
   syncInFlight = false;
   syncWakePending = null;
   syncFailures = 0;
+  serverUnreachable = false;
   syncRetryAt = null;
   clearSyncTimer();
   tasks = [];
@@ -868,11 +872,16 @@ export function waitForImportJob(
           reject(error);
         },
       };
-      const timeout = setTimeout(() => {
+      const expire = () => {
+        if (serverUnreachable) {
+          timeout = setTimeout(expire, timeoutMs);
+          return;
+        }
         terminalWaiters.get(jobId)?.delete(waiter);
         stopSync();
         reject(new Error("Timed out waiting for ingestion to complete"));
-      }, timeoutMs);
+      };
+      let timeout = setTimeout(expire, timeoutMs);
       const waiters = terminalWaiters.get(jobId) ?? new Set();
       waiters.add(waiter);
       terminalWaiters.set(jobId, waiters);
@@ -1076,13 +1085,15 @@ async function pollImportJobs(): Promise<void> {
     const serverHasActiveJobs = await syncImportJobs();
     if (!isCurrentScope(scope)) return;
     syncFailures = 0;
+    serverUnreachable = false;
     syncRetryAt = null;
     if (serverHasActiveJobs || hasTrackedActiveJobs()) {
       scheduleImportJobSync(isEventSocketOpen() ? CONNECTED_JOB_POLL_MS : DISCONNECTED_JOB_POLL_MS);
     }
-  } catch {
+  } catch (cause) {
     if (!isCurrentScope(scope)) return;
     syncFailures += 1;
+    serverUnreachable = isConnectionFailure(cause);
     // We could not learn whether the server has active work. Retry at a
     // bounded backoff even when this browser has no local task record.
     const delay = Math.min(30_000, 1_000 * 2 ** Math.max(0, syncFailures - 1));

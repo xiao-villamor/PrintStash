@@ -10,12 +10,14 @@ import json
 import os
 import threading
 import time
+from collections import Counter
+from collections.abc import Sequence
 from datetime import datetime, timedelta
 from pathlib import Path
 from statistics import median
 
 from pydantic import BaseModel, Field
-from sqlalchemy import case, func
+from sqlalchemy import ColumnElement, Row, case, func
 from sqlalchemy import select as sa_select
 from sqlmodel import Session, col, select
 
@@ -485,6 +487,22 @@ def _locations(
     return locations
 
 
+def _size_evidence(
+    session: Session,
+    ledger: type[OwnedStorageObject] | type[StorageDeleteIntent],
+    current: ColumnElement[bool],
+) -> Sequence[Row[tuple[str | None, str, str, int | None, str]]]:
+    return session.execute(
+        sa_select(
+            col(ledger.provider_ref),
+            col(ledger.namespace),
+            col(ledger.key),
+            col(ledger.size_bytes),
+            col(ledger.object_kind),
+        ).where(current)
+    ).all()
+
+
 def inventory(
     session: Session,
     *,
@@ -522,50 +540,54 @@ def inventory(
     snapshot = ownership_snapshot(session, discover=False)
     objects: dict[tuple[str, str, str], int | None] = {}
     current_provider = provider_ref_for_backend(backend)
-    receipts = list(
-        session.exec(
-            select(OwnedStorageObject).where(
-                OwnedStorageObject.state != StorageObjectState.RETIRING
-            )
-        )
-    )
-    pending_deletions = list(
-        session.exec(
-            select(StorageDeleteIntent).where(StorageDeleteIntent.status != "completed")
-        )
-    )
-    owned_evidence = [*receipts, *pending_deletions]
+    owned_evidence = [
+        *_size_evidence(
+            session,
+            OwnedStorageObject,
+            col(OwnedStorageObject.state) != StorageObjectState.RETIRING,
+        ),
+        *_size_evidence(
+            session, StorageDeleteIntent, col(StorageDeleteIntent.status) != "completed"
+        ),
+    ]
     receipt_sizes = {
         (row.provider_ref or "legacy", row.namespace, row.key): row.size_bytes
         for row in owned_evidence
     }
+    namespace_for = backend.namespace_resolver()
+    provider_refs: dict[str, str] = {}
+    owned_counts: Counter[str] = Counter()
+    owned_bytes: Counter[str] = Counter()
     for blob in snapshot.primary + snapshot.derived + snapshot.embedded:
         try:
-            namespace = backend.namespace_for(blob.key)
+            namespace = namespace_for(blob.key)
         except StorageCollisionError:
             # A legacy invalid locator is evidence of an unknown object, not
             # authority to stat or claim bytes outside the managed roots.
             objects[(current_provider, "unresolved", blob.key)] = None
             continue
-        identity = (
-            provider_ref_for_backend(backend, namespace=namespace),
-            namespace,
-            blob.key,
-        )
+        if namespace not in provider_refs:
+            provider_refs[namespace] = provider_ref_for_backend(
+                backend, namespace=namespace
+            )
+        identity = (provider_refs[namespace], namespace, blob.key)
         known_size = blob.expected_size
         if known_size is None:
             known_size = receipt_sizes.get(identity)
         if identity not in objects or objects[identity] is None:
             objects[identity] = known_size
         if blob.resource_type != "file":
-            buckets.append(
-                InventoryBucket(
-                    category=blob.resource_type,
-                    lifecycle="owned",
-                    count=1,
-                    logical_bytes=known_size or 0,
-                )
-            )
+            owned_counts[blob.resource_type] += 1
+            owned_bytes[blob.resource_type] += known_size or 0
+    buckets.extend(
+        InventoryBucket(
+            category=category,
+            lifecycle="owned",
+            count=count,
+            logical_bytes=owned_bytes[category],
+        )
+        for category, count in owned_counts.items()
+    )
     backup_bytes = 0
     backup_count = 0
     for row in owned_evidence:

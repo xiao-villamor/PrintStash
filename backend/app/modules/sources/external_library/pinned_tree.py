@@ -142,13 +142,13 @@ def walk_pinned(
             if read_root_marker_fd(root_fd) != expected_marker:
                 raise ExternalRootBindingError("mismatch", "root_marker_mismatch")
 
-        def visit(directory_fd: int, directory: Path, parts: tuple[str, ...]) -> None:
+        def visit(directory_fd: int, directory: str, parts: tuple[str, ...]) -> None:
             with os.scandir(directory_fd) as entries:
                 for entry in entries:
                     name = entry.name
                     if entry.is_symlink():
                         continue
-                    path = directory / name
+                    path = os.path.join(directory, name)
                     if entry.is_dir(follow_symlinks=False):
                         child_fd = os.open(name, _DIRECTORY_FLAGS, dir_fd=directory_fd)
                         try:
@@ -162,7 +162,8 @@ def walk_pinned(
                         finally:
                             os.close(child_fd)
                         continue
-                    supported = path.suffix.lower() in SUFFIX_TO_FILE_TYPE
+                    suffix = os.path.splitext(name)[1].lower()
+                    supported = suffix in SUFFIX_TO_FILE_TYPE
                     if not supported and not (
                         archives and source_archives.archive_format(name) is not None
                     ):
@@ -171,8 +172,8 @@ def walk_pinned(
                     if not stat.S_ISREG(stat_result.st_mode):
                         continue
                     listing = tree.files if supported else tree.archives
-                    listing[str(path)] = PinnedFile(
-                        path=str(path),
+                    listing[path] = PinnedFile(
+                        path=path,
                         name=name,
                         parent=parts,
                         size=stat_result.st_size,
@@ -187,7 +188,7 @@ def walk_pinned(
             opened.append(directory_fd)
             scoped = os.fstat(directory_fd)
             tree.directories[scope[:depth]] = (scoped.st_dev, scoped.st_ino)
-        visit(directory_fd, root.joinpath(*scope), scope)
+        visit(directory_fd, str(root.joinpath(*scope)), scope)
         return tree
     except BaseException:
         tree.close()

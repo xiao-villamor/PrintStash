@@ -2,16 +2,18 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
+from typing import NamedTuple
 
-from sqlmodel import Session, select
+from sqlmodel import Session, col, select
 
 from app.core.logging import get_logger
-from app.db.models import ExternalLibrary, SourceArchive
+from app.db.models import Collection, ExternalLibrary, SourceArchive
 
-from .. import archived_models
+from .. import archived_models, source_archives
 from ..root_binding import ExternalRootBindingError
+from .folder_homes import mounted_archive_filing
 from .pinned_tree import PinnedFile, PinnedTree, open_pinned_file
 from .summary import ScanSummary
 
@@ -32,8 +34,9 @@ class ArchiveMoves:
 
 def find_archive_moves(
     tree: PinnedTree,
+    new_keys: Iterable[str],
     listed: Mapping[str, PinnedFile],
-    indexed: Mapping[str, archived_models.IndexedArchive],
+    vanished: Mapping[str, archived_models.IndexedArchive],
 ) -> ArchiveMoves:
     """Match new archives to vanished indexed ones by size, then by contents.
 
@@ -43,10 +46,10 @@ def find_archive_moves(
     the error.
     """
     moves = ArchiveMoves()
-    vanished = {key: archive for key, archive in indexed.items() if key not in listed}
     sizes = {archive.size for archive in vanished.values()}
-    for key, entry in listed.items():
-        if key in indexed or entry.size not in sizes:
+    for key in new_keys:
+        entry = listed[key]
+        if entry.size not in sizes:
             continue
         try:
             with open_pinned_file(tree, entry) as read_path:
@@ -69,6 +72,63 @@ def find_archive_moves(
     return moves
 
 
+def record_mounted_archives(
+    session: Session,
+    library: ExternalLibrary,
+    tree: PinnedTree,
+    *,
+    scan: str,
+    home: Callable[[str], Collection | None],
+) -> int:
+    """Record the listed archives, writing only what the listing changed.
+
+    Returns how many the source holds. An archive recorded as it is listed, in
+    the Collection of its folder, is left alone without reading its row.
+    """
+    if not tree.archives:
+        return 0
+    recorded = {
+        source_key: (size, mtime, collection_id)
+        for source_key, size, mtime, collection_id in session.exec(
+            select(
+                SourceArchive.source_key,
+                SourceArchive.size_bytes,
+                SourceArchive.source_mtime,
+                col(SourceArchive.collection_id),
+            ).where(SourceArchive.library_id == library.id)
+        ).all()
+    }
+    filed = mounted_archive_filing(session, library)
+
+    def unchanged(entry: PinnedFile) -> bool:
+        if entry.key not in recorded:
+            return False
+        size, mtime, collection_id = recorded[entry.key]
+        return (size, mtime) == (entry.size, entry.mtime) and filed(
+            collection_id, entry.parent
+        )
+
+    source_archives.record_archives(
+        session,
+        library,
+        [
+            source_archives.ArchiveSighting(entry.key, entry.size, entry.mtime)
+            for entry in tree.archives.values()
+            if not unchanged(entry)
+        ],
+        scan=scan,
+        home=home,
+        remark=False,
+    )
+    return len(tree.archives)
+
+
+class _IndexedAt(NamedTuple):
+    indexed_size: int | None
+    indexed_mtime: float | None
+    indexed_etag: str | None
+
+
 def index_mounted_archives(
     session: Session,
     library: ExternalLibrary,
@@ -84,9 +144,14 @@ def index_mounted_archives(
     failure is the scan's error, not evidence of what the archive holds.
     """
     indexed_rows = {
-        row.source_key: row
-        for row in session.exec(
-            select(SourceArchive).where(SourceArchive.library_id == library.id)
+        source_key: _IndexedAt(size, mtime, etag)
+        for source_key, size, mtime, etag in session.exec(
+            select(
+                SourceArchive.source_key,
+                SourceArchive.indexed_size,
+                SourceArchive.indexed_mtime,
+                SourceArchive.indexed_etag,
+            ).where(SourceArchive.library_id == library.id)
         ).all()
     }
     for entry in tree.archives.values():

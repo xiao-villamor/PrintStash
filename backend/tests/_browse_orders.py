@@ -6,17 +6,28 @@ and an average duration PostgreSQL computes as an exact decimal.
 """
 
 from datetime import datetime, timezone
+from typing import Any
 
+from sqlalchemy import update
 from sqlmodel import Session
 
-from app.db.models import FileType, PrintJobState, User
+from app.db.models import FileType, Model, MultipartModel, PrintJobState, User
 from app.modules.library.model_views.browse import page_items
 from app.schemas.library_browse import BrowseQuery
 from tests.factories import (
+    build_collection,
     build_file,
     build_model,
     build_multipart_model,
     build_print_job,
+    build_tag,
+    build_user,
+    grant_collection_role,
+    tag_model,
+)
+from tests.factories.manufacturing import (
+    build_multipart_model_choice,
+    build_multipart_part,
 )
 
 TIED = datetime(2025, 1, 1, 12, 0, 0, 123456)
@@ -66,6 +77,70 @@ def build_ordered_library(session: Session) -> None:
     )
     build_model(session, "Unprinted", updated_at=datetime(2023, 1, 1))
     session.commit()
+
+
+def build_shared_library(session: Session) -> User:
+    """The ordered library in one folder, a private card, and the folder's reader."""
+    folder = build_collection(session, "Shared")
+    reader = build_user(session)
+    grant_collection_role(session, reader, folder)
+    build_ordered_library(session)
+    for table in (Model, MultipartModel):
+        session.execute(update(table).values(collection_id=folder.id))
+    session.commit()
+    build_model(session, "Private", collection=build_collection(session))
+    return reader
+
+
+PLAIN_FILTERS: dict[str, dict[str, Any]] = {
+    "untagged": {"untagged": True},
+    "file-type": {"file_type": ["stl"]},
+    "not-printed": {"printed": False},
+}
+"""Filters each card answers for itself."""
+
+
+def build_plain_models(session: Session) -> list[tuple[str, int]]:
+    """Entries every plain filter keeps, newest first, beside a card all of them drop."""
+    matching = {}
+    for day in (3, 1, 2):
+        model = build_model(session, updated_at=datetime(2025, 1, day))
+        build_file(session, model, file_type=FileType.STL)
+        matching[day] = ("model", model.id)
+    other = build_model(session, updated_at=datetime(2025, 1, 4))
+    tag_model(session, other, build_tag(session, "Bracket"))
+    build_print_job(session, build_file(session, other, file_type=FileType.GCODE))
+    return [matching[day] for day in (3, 2, 1)]
+
+
+PART_FILTERS: dict[str, dict[str, Any]] = {
+    "material": {"material_type": ["pla"]},
+    "file-type": {"file_type": ["gcode"]},
+}
+"""One filter that lists matching Models and one that is asked of each Model."""
+
+
+def build_part_choices(session: Session) -> tuple[str, int]:
+    """Three sets, of which only the returned one has a live choice that matches."""
+    match = build_model(session, "Match")
+    build_file(
+        session, match, file_type=FileType.GCODE, metadata={"material_type": "PLA"}
+    )
+    discarded = build_file(session, match, file_type=FileType.STL, trashed=True)
+    other = build_model(session, "Other")
+    build_file(
+        session, other, file_type=FileType.STL, metadata={"material_type": "PETG"}
+    )
+    for name, member, source in (
+        ("Wrong part", other, None),
+        ("Part in Trash", match, discarded.id),
+        ("Matching part", match, None),
+    ):
+        group = build_multipart_model(session, name)
+        build_multipart_model_choice(
+            session, build_multipart_part(session, group), member, source_file_id=source
+        )
+    return ("multipart", group.id)
 
 
 def entry(item) -> tuple[str, int]:

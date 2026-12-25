@@ -13,6 +13,7 @@ from sqlmodel import Session, col, delete, select, update
 from app.core.errors import ErrorKind, OperationError
 from app.core.time import ensure_utc
 from app.db.models import (
+    AnalyticsFactKind,
     Printer,
     PrinterProvider,
     PrintJob,
@@ -32,6 +33,7 @@ from app.db.models.types import DISPATCH_OUTCOME_UNKNOWN, PROVIDER_JOB_DISAPPEAR
 from app.db.scopes import trashed
 from app.db.transactions import begin_write
 from app.modules.administration.audit import insert_audited_rows
+from app.modules.analytics.outbox import record_cost_changes
 from app.modules.printing import spool_receipts, spool_reservations
 from app.modules.printing.energy import sampling
 from app.modules.printing.expenses import jobs as settlement_jobs
@@ -91,6 +93,7 @@ def record(
         .execution_options(populate_existing=True)
     ).one_or_none()
     first_observation = attempt is None
+    previous_facts = _costed_run(attempt)
     previous_state = attempt.state if attempt is not None else None
     previous_material = attempt.gcode_material_evidence if attempt is not None else None
     if attempt is None:
@@ -121,6 +124,10 @@ def record(
         end_observed=end_observed if end_observed is not None else first_observation,
     )
     _set_window(attempt)
+    if _costed_run(attempt) != previous_facts:
+        session.flush()
+        assert attempt.id is not None
+        record_cost_changes(session, AnalyticsFactKind.COST_ATTEMPT, [attempt.id])
     if (
         first_observation
         and attempt.source is not ProductionAttemptSource.PRINTER_HISTORY
@@ -142,6 +149,19 @@ def record(
             session, job, production_attempt_id=attempt.id, receipt_id=receipt_id
         )
     return attempt
+
+
+def _costed_run(attempt: ProductionAttempt | None) -> tuple[object, ...] | None:
+    """What cost reports show of a finished run besides its receipt."""
+    if attempt is None or attempt.state not in TERMINAL or attempt.finished_at is None:
+        return None
+    return (
+        attempt.state,
+        attempt.started_at,
+        attempt.finished_at,
+        attempt.printer_id,
+        attempt.model_id,
+    )
 
 
 def _new_attempt(

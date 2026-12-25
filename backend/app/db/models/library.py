@@ -584,7 +584,20 @@ class Model(SQLModel, table=True):
     __tablename__ = "models"
     cover_filename: ClassVar[Mapped[str | None]]
     __table_args__ = (
-        Index("ix_models_deleted_updated_id", "deleted_at", "updated_at", "id"),
+        Index(
+            "ix_models_deleted_updated_id_collection",
+            "deleted_at",
+            "updated_at",
+            "id",
+            "collection_id",
+        ),
+        Index(
+            "ix_models_deleted_collection_updated_id",
+            "deleted_at",
+            "collection_id",
+            "updated_at",
+            "id",
+        ),
     )
 
     id: Optional[int] = Field(default=None, primary_key=True)
@@ -662,7 +675,16 @@ class MultipartModel(SQLModel, table=True):
     """
 
     __tablename__ = "multipart_models"
-    __table_args__ = (UniqueConstraint("slug", name="uq_multipart_models_slug"),)
+    __table_args__ = (
+        UniqueConstraint("slug", name="uq_multipart_models_slug"),
+        Index(
+            "ix_multipart_models_deleted_updated_id_collection",
+            "deleted_at",
+            "updated_at",
+            "id",
+            "collection_id",
+        ),
+    )
 
     id: Optional[int] = Field(default=None, primary_key=True)
     edit_epoch: ClassVar[Mapped[str]]

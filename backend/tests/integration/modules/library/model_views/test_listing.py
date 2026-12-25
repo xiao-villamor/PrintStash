@@ -686,6 +686,7 @@ class TestReadItemsByIds:
         assert item.bounding_box is None
         assert item.gcode_file_count == 0
 
+    @pytest.mark.usefixtures("no_planner_statistics")
     @pytest.mark.parametrize("statistics", ("none", "empty", "small"))
     @pytest.mark.parametrize("unrelated_tags", (False, True))
     def test_bounds_card_work_to_requested_identities(

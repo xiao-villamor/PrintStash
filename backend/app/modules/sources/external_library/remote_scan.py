@@ -37,7 +37,7 @@ from ..library_source import timestamp as source_timestamp
 from ..remote_discovery import report_progress, retire_inventory
 from .folder_homes import remote_archive_home
 from .progress import discovery_reporter
-from .remote_epoch import RemoteEpoch, is_archived
+from .remote_epoch import RemoteEpoch
 from .remote_items import (
     index_remote_archive,
     index_remote_file,
@@ -203,7 +203,7 @@ def _index_slice(
                 File.external_library_id == library_id,
                 live(File),
                 col(File.source_key).in_(keys),
-                ~is_archived(),
+                ~archived_models.is_archived(),
             )
         ).all()
     }

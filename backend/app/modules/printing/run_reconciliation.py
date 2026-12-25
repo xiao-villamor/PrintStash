@@ -9,7 +9,7 @@ notification either all land or none do.
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 
@@ -74,6 +74,8 @@ from app.modules.printing.start_evidence import RunAge, proves_own_run
 from .unattributed import ensure_unattributed_artifact
 
 logger = get_logger("app.modules.printing.printer_hub")
+
+_JOBS_READ_AT_ONCE = 50
 
 _JOB_STATES = {
     "printing": PrintJobState.PRINTING,
@@ -296,25 +298,6 @@ def _indexed_candidates(
     )
 
 
-def _report_candidates(report: RunReport) -> ColumnElement[bool]:
-    """Include the filenames and typed Bambu identities the matcher can follow."""
-    matches = [col(PrintJob.remote_filename) == report.filename]
-    if report.identity:
-        matches.extend(
-            col(getattr(PrintJob, field)) == value
-            for field, value in report.identity.items()
-        )
-        subtask = report.identity.get("external_subtask_id")
-        if subtask is not None:
-            matches.append(col(PrintJob.provider_job_id) == subtask)
-        path = report.cache_path
-        if isinstance(path, str) and path.startswith("/cache/"):
-            matches.append(
-                col(PrintJob.remote_filename) == path.removeprefix("/cache/")
-            )
-    return or_(*matches)
-
-
 def _match_report(
     session: Session, memory: RunMemory, report: RunReport
 ) -> MatchDecision:
@@ -328,6 +311,7 @@ def _match_report(
             cached_job, report, has_start_intent
         ):
             return Matched(cached_job)
+    jobs = PrinterJobs(session, report.printer_id)
     eligible = (
         select(PrintJob)
         .where(
@@ -346,32 +330,17 @@ def _match_report(
             report,
             named,
             has_start_intent,
-            unanswered=_unanswered_start(session, report.printer_id, named),
+            unanswered=_unanswered_start(session, report.printer_id, jobs),
         )
         if job is not None:
             return Matched(job)
-    elif report.identity.keys() == {"external_task_id"}:
-        identity = _indexed_candidates(
-            report.printer_id,
-            col(PrintJob.external_task_id),
-            report.identity["external_task_id"],
-        )
-        named = session.exec(eligible.where(identity)).all()
-        job = run_matching.match_typed_identity(report, named)
-        if job is not None:
-            return Matched(job)
-    rows = session.exec(
-        eligible.where(
-            PrintJob.printer_id == report.printer_id, _report_candidates(report)
-        )
-    ).all()
     now = utcnow()
-    job = run_matching.match_typed_identity(report, rows)
+    job = run_matching.match_typed_identity(report, jobs)
     if job is None:
         job = next(
             (
                 row
-                for row in run_matching.unknown_outcomes_named_by(report, rows, now=now)
+                for row in run_matching.unknown_outcomes_named_by(report, jobs, now=now)
                 if dispatch_leases.settle_unknown(
                     session, row, DispatchResolution.REBOUND
                 )
@@ -382,23 +351,65 @@ def _match_report(
         return Matched(job)
     return run_matching.match_run(
         report,
-        rows,
+        jobs,
         has_start_intent,
         now=now,
-        unanswered=_unanswered_start(session, report.printer_id, rows),
+        unanswered=_unanswered_start(session, report.printer_id, jobs),
     )
 
 
+class PrinterJobs(run_matching.RecordedJobs):
+    """Reads the printer's jobs from the database.
+
+    Without planner statistics SQLite prefers an index that is already in
+    order over a selective one, and then walks the whole history. So ``every``
+    sorts what it read, and only ``newest`` asks the database for the order.
+    The job it wants is usually the first, so that one is read on its own:
+    looking for a second could search the rest of the history.
+    """
+
+    def __init__(self, session: Session, printer_id: int) -> None:
+        self._session = session
+        self._history = select(PrintJob).where(
+            PrintJob.printer_id == printer_id,
+            col(PrintJob.state) != PrintJobState.QUEUED,
+            col(PrintJob.hold_reason).is_(None),
+            live(PrintJob),
+        )
+
+    def every(self, condition: ColumnElement[bool]) -> Sequence[PrintJob]:
+        return run_matching.newest_first(
+            self._session.exec(self._history.where(condition))
+        )
+
+    def newest(self, condition: ColumnElement[bool]) -> Iterator[PrintJob]:
+        matching = self._history.where(condition).order_by(
+            col(PrintJob.created_at).desc(), col(PrintJob.id).desc()
+        )
+        latest = self._session.exec(matching.limit(1)).first()
+        if latest is None:
+            return
+        yield latest
+        with self._session.exec(
+            matching.execution_options(yield_per=_JOBS_READ_AT_ONCE)
+        ) as jobs:
+            yield from (job for job in jobs if job is not latest)
+
+
 def _unanswered_start(
-    session: Session, printer_id: int, rows: Sequence[PrintJob]
+    session: Session, printer_id: int, jobs: PrinterJobs
 ) -> PrintJob | None:
     """The job with an unknown outcome that still keeps the printer reserved."""
-    unknown = [row for row in rows if row.error == dispatch_leases.OUTCOME_UNKNOWN]
-    if not unknown:
-        return None
     lease = session.get(PrinterDispatchLease, printer_id)
+    if lease is None:
+        return None
     return next(
-        (row for row in unknown if lease is not None and row.id == lease.job_id), None
+        (
+            row
+            for row in jobs.every(col(PrintJob.id) == lease.job_id)
+            if row.id == lease.job_id and row.error == dispatch_leases.OUTCOME_UNKNOWN
+        ),
+        None,
     )
 
 

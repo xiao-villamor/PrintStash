@@ -15,6 +15,9 @@ from typing import Dict, SupportsFloat, SupportsIndex
 
 from printstash_core.printers.models import telemetry_number
 
+from sqlalchemy import ColumnElement, true
+from sqlmodel import col
+
 from app.db.models import PrinterStatus, PrintJob, ProductionAttempt
 
 CLOCK_TOLERANCE = timedelta(seconds=15)
@@ -175,6 +178,20 @@ class ReportedRun:
             and job.provider_started_at is not None
             and abs(job.provider_started_at - self.started_at) > _RUN_START_TOLERANCE
         )
+
+    def uncontradicted_jobs(self) -> ColumnElement[bool]:
+        """The jobs :meth:`contradicts` lets pass, as a query condition."""
+        possible: ColumnElement[bool] = true()
+        if self.run_id is not None:
+            recorded_id = col(PrintJob.provider_job_id)
+            possible &= recorded_id.is_(None) | (recorded_id == self.run_id)
+        if self.started_at is not None:
+            recorded_start = col(PrintJob.provider_started_at)
+            possible &= recorded_start.is_(None) | recorded_start.between(
+                self.started_at - _RUN_START_TOLERANCE,
+                self.started_at + _RUN_START_TOLERANCE,
+            )
+        return possible
 
     def names(self, job: PrintJob) -> bool:
         """Whether ``job`` already carries this report's run ID."""

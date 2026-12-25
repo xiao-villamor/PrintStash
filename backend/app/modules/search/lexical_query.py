@@ -26,6 +26,7 @@ from app.db.models import (
 )
 from app.modules.search.access import passage_in_scope
 from app.modules.search.lexical_index import canonical_passage, capability
+from app.modules.search.vocabulary import nearby_terms
 
 
 def escaped_like(value: str) -> str:
@@ -57,9 +58,6 @@ def ranked_like(query: str, allowed_ids):
 def _original_statement(
     session: Session, query: str, allowed_ids, *, force_like: bool = False
 ):
-    allowed_ids = select(SearchPassage.id).where(
-        passage_in_scope(allowed_ids), canonical_passage()
-    )
     terms = query_terms(query)
     backend = "ranked_like" if force_like else capability(session)
     if not query.strip():
@@ -171,56 +169,32 @@ class LibrarySearch:
 
 
 def name_candidates(session: Session, query: str, allowed_ids, *, limit: int = 2048):
-    """Probe the vocabulary index, then verify authorized canonical title tokens.
+    """Recover passages whose title holds the token or a single edit of it.
 
-    Only single-token name queries need spelling recovery. The dictionary and
-    passage caps bound work independently of library size. Descriptions and tags
-    cannot turn a spelling correction into a name match.
+    Only single-token name queries need spelling recovery. Access applies to the
+    passages, so words from passages outside the scope never use up the limit.
+    Descriptions and tags cannot turn a spelling correction into a name match.
     """
     from printstash_core.search.lexical import terms
-    from printstash_core.search.names import candidate_prefixes, one_edit_apart
+    from printstash_core.search.names import MIN_CORRECTED_CHARS, one_edit_apart
 
     if not 1 <= limit <= 2048:
         raise ValueError("search_candidate_limit")
     tokens = query_terms(query)
-    if len(tokens) != 1 or len(tokens[0]) < 5:
+    if len(tokens) != 1 or len(tokens[0]) < MIN_CORRECTED_CHARS:
         return {}
     token = tokens[0]
-    prefixes = candidate_prefixes(token)
-    term = col(SearchLexicalTerm.term)
-    vocabulary = session.exec(
-        select(term)
-        .where(
-            term.in_(
-                select(SearchLexicalPosting.term).where(
-                    col(SearchLexicalPosting.passage_id).in_(allowed_ids)
-                )
-            )
-        )
-        .where(
-            or_(
-                *(
-                    (term >= prefix) & (term < prefix[:-1] + chr(ord(prefix[-1]) + 1))
-                    for prefix in prefixes
-                )
-            )
-        )
-        .order_by(case((term == token, 0), else_=1), term)
-        .limit(limit)
-    ).all()
-    matching = [
-        value for value in vocabulary if value == token or one_edit_apart(token, value)
-    ]
-    if not matching:
+    nearby = nearby_terms(session, token)
+    if not nearby:
         return {}
     rows = session.exec(
-        select(SearchPassage)
+        select(SearchPassage.id, SearchPassage.title)
         .where(
             passage_in_scope(allowed_ids),
             canonical_passage(),
             col(SearchPassage.id).in_(
                 select(SearchLexicalPosting.passage_id).where(
-                    col(SearchLexicalPosting.term).in_(matching)
+                    col(SearchLexicalPosting.term).in_(nearby)
                 )
             ),
         )
@@ -231,12 +205,12 @@ def name_candidates(session: Session, query: str, allowed_ids, *, limit: int = 2
         .limit(limit)
     ).all()
     matches = {}
-    for row in rows:
-        title = terms(row.title)
-        if token in title:
-            matches[row.id] = 3 if title == (token,) else 2
-        elif any(one_edit_apart(token, word) for word in title):
-            matches[row.id] = 1
+    for id, title in rows:
+        words = terms(title)
+        if token in words:
+            matches[id] = 3 if words == (token,) else 2
+        elif any(one_edit_apart(token, word) for word in words):
+            matches[id] = 1
     return matches
 
 

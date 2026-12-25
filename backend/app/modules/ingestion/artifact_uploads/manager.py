@@ -14,6 +14,7 @@ from pathlib import Path
 
 from printstash_core.files import PublicationStrategy
 from sqlalchemy import func, update
+from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, col, select
 
 from app.core.config import settings
@@ -137,6 +138,7 @@ class SqlArtifactUploadManager:
                     ),
                     ArtifactUploadSession.request_json == request_json,
                     col(ArtifactUploadSession.state).in_(_ACTIVE),
+                    ArtifactUploadSession.expires_at > utcnow(),
                 )
                 .order_by(
                     col(ArtifactUploadSession.created_at).desc(),
@@ -372,11 +374,8 @@ class SqlArtifactUploadManager:
             size_bytes=receipt.size_bytes,
             sha256=receipt.sha256.lower(),
         )
-        self.session.add(part)
-        self.transition(
-            upload,
-            ArtifactUploadState.UPLOADING,
-            received_bytes=previous_received + receipt.size_bytes,
+        self._record_part(
+            upload, part, received_bytes=previous_received + receipt.size_bytes
         )
         record_artifact_upload_bytes(
             upload.adapter_id, receipt.size_bytes, bypassed_api=False
@@ -456,15 +455,26 @@ class SqlArtifactUploadManager:
             sha256=checksum_sha256.lower(),
             provider_receipt_json=receipt_json,
         )
-        self.session.add(part)
-        self.transition(
-            upload,
-            ArtifactUploadState.UPLOADING,
-            received_bytes=previous_received + size_bytes,
-        )
+        self._record_part(upload, part, received_bytes=previous_received + size_bytes)
         record_artifact_upload_bytes(upload.adapter_id, size_bytes, bypassed_api=True)
         self.session.refresh(part)
         return part
+
+    def _record_part(
+        self,
+        upload: ArtifactUploadSession,
+        part: ArtifactUploadPart,
+        *,
+        received_bytes: int,
+    ) -> None:
+        self.session.add(part)
+        try:
+            self.transition(
+                upload, ArtifactUploadState.UPLOADING, received_bytes=received_bytes
+            )
+        except IntegrityError as exc:
+            self.session.rollback()
+            raise ArtifactUploadError("artifact_upload_state_conflict") from exc
 
     def finalize(
         self, session_id: str, actor: User

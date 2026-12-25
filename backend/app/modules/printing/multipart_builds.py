@@ -36,7 +36,7 @@ from app.db.models import (
 )
 from app.db.scopes import live
 from app.modules.identity import printer_rbac, rbac
-from app.modules.printing import fleet, print_spools
+from app.modules.printing import fleet, plate_reading, print_spools
 from app.modules.printing.printer_provider import (
     CapabilityLookup,
     capabilities_for_provider,
@@ -404,6 +404,20 @@ async def observe_enqueue_stock(
     )
 
 
+async def read_enqueue_plate(
+    session: Session,
+    user: User,
+    build: MultipartBuild,
+    part_id: int,
+    payload: BuildQueue,
+) -> plate_reading.PlateReading | None:
+    _, revision = _enqueue_target(session, user, build, part_id, payload)
+    assert revision.id is not None
+    return await plate_reading.read_plate(
+        session, file_id=revision.id, plate_index=None
+    )
+
+
 def enqueue(
     session: Session,
     user: User,
@@ -413,6 +427,7 @@ def enqueue(
     *,
     stock: fleet.StockAdmission | None = None,
     capabilities: CapabilityLookup = capabilities_for_provider,
+    plate: plate_reading.PlateReading | None = None,
 ) -> list[PrintJob]:
     part, revision = _enqueue_target(session, user, build, part_id, payload)
     routing = payload.routing
@@ -435,6 +450,7 @@ def enqueue(
         commit=False,
         capabilities=capabilities,
         stock=stock,
+        plate=plate,
     )
     for job in jobs:
         assert job.id is not None

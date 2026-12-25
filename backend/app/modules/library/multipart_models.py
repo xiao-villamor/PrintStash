@@ -9,7 +9,7 @@ from __future__ import annotations
 from collections import defaultdict
 from collections.abc import Iterable, Mapping, Sequence
 
-from sqlalchemy import false, func, or_, true
+from sqlalchemy import func, or_, true
 from sqlalchemy.orm import class_mapper, defer, lazyload
 from sqlalchemy.sql import ColumnElement
 from sqlmodel import Session, col, select
@@ -443,10 +443,7 @@ def read_items_by_ids(
         return []
 
     visible = rbac.accessible_collection_ids_stmt(session, user)
-    allowed = or_(
-        col(MultipartModel.collection_id).in_(visible),
-        col(MultipartModel.collection_id).is_(None) if user.is_superuser else false(),
-    )
+    allowed = rbac.live_folder_scope(col(MultipartModel.collection_id), user, visible)
     rows = list(
         session.exec(
             select(MultipartModel).where(
@@ -454,14 +451,8 @@ def read_items_by_ids(
             )
         )
     )
-    guide_scope = or_(
-        col(Document.collection_id).in_(visible),
-        col(Document.collection_id).is_(None) if user.is_superuser else false(),
-    )
-    member_scope = or_(
-        col(Model.collection_id).in_(visible),
-        col(Model.collection_id).is_(None) if user.is_superuser else false(),
-    )
+    guide_scope = rbac.live_folder_scope(col(Document.collection_id), user, visible)
+    member_scope = rbac.live_folder_scope(col(Model.collection_id), user, visible)
     return _card_items(
         session,
         user,
@@ -542,11 +533,15 @@ def _card_items(
     )
     members: dict[int, dict[int, Model]] = defaultdict(dict)
     first_thumbnail: dict[int, str] = {}
+    in_shown_sets = col(MultipartModelChoice.multipart_model_id).in_(ids)
     choices = (
         select(col(MultipartModelChoice.multipart_model_id), Model)
         .join(Model, col(Model.id) == col(MultipartModelChoice.model_id))
         .where(
-            col(MultipartModelChoice.multipart_model_id).in_(ids),
+            in_shown_sets,
+            col(Model.id).in_(
+                select(col(MultipartModelChoice.model_id)).where(in_shown_sets)
+            ),
             live(Model),
             member_scope,
             source_is_live,
