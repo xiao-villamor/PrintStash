@@ -29,7 +29,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from enum import StrEnum
 
-from sqlalchemy import and_, case, func, or_, update
+from sqlalchemy import and_, case, func, literal_column, or_, update
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, col, select
 from sqlmodel.sql.expression import SelectOfScalar
@@ -85,6 +85,7 @@ _TERMINAL_RECOVERY_BATCH = 500
 
 _MAX_LOOPS = 20
 _LANE_WAIT_LIMIT_S = 30
+_SQLITE_RECENT_FINISH_LIMIT = 64
 _DISCOVERY_PREFIX = "discovery:"
 
 
@@ -793,13 +794,23 @@ def _recently_finished(
     if not subject_keys or window <= 0:
         return {}
     since = now - timedelta(seconds=window)
+    in_window = col(Job.finished_at) > since
+    if session.get_bind().dialect.name == "sqlite":
+        overflow = session.exec(
+            select(Job.finished_at)
+            .where(in_window)
+            .offset(_SQLITE_RECENT_FINISH_LIMIT)
+            .limit(1)
+        ).first()
+        if overflow is None:
+            in_window = func.likelihood(in_window, literal_column("0.000001"))
     rows = session.exec(
         select(Job.subject_key, func.max(Job.finished_at), func.count(col(Job.id)))
         .where(
             col(Job.kind) == definition,
             col(Job.subject_key).in_(subject_keys),
             col(Job.state).in_(TERMINAL_STATES),
-            col(Job.finished_at) > since,
+            in_window,
             ~col(Job.status_json).contains(SkipReason.DERIVATIVE_GROUP_DISABLED.value),
         )
         .group_by(col(Job.subject_key))

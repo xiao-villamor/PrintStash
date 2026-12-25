@@ -210,14 +210,19 @@ class SparseNativeProvider:
             or not np.isfinite(values).all()
         ):
             raise EmbeddingError("embedding_output_invalid")
-        weights = np.max(np.log1p(np.maximum(values, 0)) * mask[:, :, None], axis=1)
+        if length == 0:
+            raise ValueError(
+                "zero-size array to reduction operation maximum which has no identity"
+            )
+        weights = np.max(values, axis=1, initial=0, where=mask.astype(bool)[:, :, None])
+        np.log1p(weights, out=weights)
         results = []
         for row, tokens in zip(weights, full, strict=True):
             ranked = sorted(
                 (
-                    (self.words[index], min(float(weight), 10.0))
-                    for index, weight in enumerate(row)
-                    if weight > 0 and index in self.words
+                    (self.words[index], min(float(row[index]), 10.0))
+                    for index in np.flatnonzero(row > 0).tolist()
+                    if index in self.words
                 ),
                 key=lambda item: (-item[1], item[0]),
             )

@@ -587,7 +587,7 @@ describe("InboxPage", () => {
         at: "/inbox",
         routes: {
           "GET /api/v1/inbox?include_completed=true": json([pendingImport]),
-          "GET /api/v1/inbox?include_completed=false": json([pendingImport]),
+          "GET /api/v1/inbox/count": json(1),
           "DELETE /api/v1/inbox/1": json(null, 204),
         },
       },
@@ -602,13 +602,16 @@ describe("InboxPage", () => {
         .filter((request) => request.method === "GET")
         .map((request) => request.url)
         .sort(),
-    ).toEqual(["/api/v1/inbox?include_completed=false", "/api/v1/inbox?include_completed=true"]);
+    ).toEqual(["/api/v1/inbox/count", "/api/v1/inbox?include_completed=true"]);
+    app.route({ "GET /api/v1/inbox/count": json(0) });
     await user.click(await screen.findByRole("button", { name: "Delete import" }));
     await user.click(
       within(screen.getByRole("dialog")).getByRole("button", { name: "Delete import" }),
     );
     expect(await screen.findByText("No imports in the queue")).toBeInTheDocument();
-    for (const badge of badges) expect(badge).not.toHaveTextContent("1");
+    await waitFor(() => {
+      for (const badge of badges) expect(badge).not.toHaveTextContent("1");
+    });
     expect(app.requestsWithMethod("DELETE").map((request) => request.url)).toEqual([
       "/api/v1/inbox/1",
     ]);
@@ -682,7 +685,7 @@ describe("InboxPage", () => {
         <BottomNavBar />
         <SidebarNav />
       </>,
-      { routes: { "GET /api/v1/inbox?include_completed=false": json([pendingImport]) } },
+      { routes: { "GET /api/v1/inbox/count": json(1) } },
     );
     await act(async () => {
       await vi.advanceTimersByTimeAsync(0);
@@ -695,6 +698,11 @@ describe("InboxPage", () => {
     await act(async () => {
       await vi.advanceTimersByTimeAsync(30_000);
     });
-    expect(app.requests().filter((request) => request.url.includes("/inbox"))).toHaveLength(2);
+    expect(
+      app
+        .requests()
+        .filter((request) => request.url.includes("/inbox"))
+        .map((request) => request.url),
+    ).toEqual(["/api/v1/inbox/count", "/api/v1/inbox/count"]);
   });
 });

@@ -802,13 +802,17 @@ class JobStore:
                 scope.append(col(Job.kind).in_(tuple(kinds)))
             active = session.exec(
                 select(Job)
-                .where(*scope, col(Job.state).in_(ACTIVE_JOB_STATES))
+                .where(*scope, active_job_predicate())
                 .order_by(*NEWEST_FIRST)
                 .limit(1000)
             ).all()
+            sqlite = session.get_bind().dialect.name == "sqlite"
+            terminal_state = col(Job.state).in_(TERMINAL_STATES)
             terminal = session.exec(
                 select(Job)
-                .where(*scope, col(Job.state).in_(TERMINAL_STATES))
+                .where(
+                    *scope, func.likely(terminal_state) if sqlite else terminal_state
+                )
                 .order_by(*NEWEST_FIRST)
                 .limit(terminal_limit)
             ).all()
@@ -829,20 +833,15 @@ class JobStore:
             statuses = [status_of(row) for row in ordered]
             for status in statuses:
                 status.result = listed_result(status.result)
-            selected = select(Job.id).where(
-                *scope,
-                or_(
-                    col(Job.state).in_(ACTIVE_JOB_STATES),
-                    col(Job.id).in_(
-                        select(Job.id)
-                        .where(*scope, col(Job.state).in_(TERMINAL_STATES))
-                        .order_by(*NEWEST_FIRST)
-                        .limit(terminal_limit)
-                    ),
-                    col(Job.id).in_(tracked_job_ids),
-                ),
-            )
-            attach_summaries(session, statuses, selected)
+            if statuses:
+                page_ids = list(rows)
+                if sqlite:
+                    page = func.json_each(json.dumps(page_ids)).table_valued("value")
+                    on_page = col(Job.id).in_(select(page.c.value))
+                else:
+                    on_page = col(Job.id).in_(page_ids)
+                selected = select(Job.id).where(*scope, on_page)
+                attach_summaries(session, statuses, selected)
             return statuses
 
     def activity_by_definition(self) -> dict[JobKind, DefinitionActivity]:

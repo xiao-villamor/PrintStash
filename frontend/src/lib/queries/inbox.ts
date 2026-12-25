@@ -3,6 +3,7 @@ import { type QueryClient, useMutation, useQuery, useQueryClient } from "@tansta
 import {
   batchPendingImports,
   capturePendingImport,
+  countPendingImports,
   dismissPendingImport,
   getPendingImport,
   importPendingImport,
@@ -27,7 +28,8 @@ export type InboxApi = typeof inboxApi;
 export const inboxKeys = {
   all: ["inbox"] as const,
   snapshots: ["inbox", "snapshot"] as const,
-  snapshot: (includeCompleted: boolean) => ["inbox", "snapshot", includeCompleted] as const,
+  history: ["inbox", "snapshot", "history"] as const,
+  count: ["inbox", "snapshot", "count"] as const,
   detail: (id: number | null) => ["inbox", "detail", id] as const,
 };
 const ACTIVE_STATES = new Set<InboxItem["state"]>(["captured", "resolving", "importing"]);
@@ -38,41 +40,52 @@ export function inboxIsTerminal(item: InboxItem) {
   return item.state === "completed" || item.state === "failed" || item.state === "dismissed";
 }
 
-function snapshotOptions(api: Pick<InboxApi, "listPendingImports">, includeCompleted: boolean) {
-  return {
-    queryKey: inboxKeys.snapshot(includeCompleted),
-    queryFn: ({ signal }: { signal: AbortSignal }) =>
-      api.listPendingImports(includeCompleted, signal),
-  };
+function publishHistoryCount(client: QueryClient, rows: InboxItem[]) {
+  if (!client.getQueryState(inboxKeys.count)) return;
+  if (!client.getQueryCache().find({ queryKey: inboxKeys.history })?.isActive()) return;
+  void client.cancelQueries({ queryKey: inboxKeys.count });
+  client.setQueryData(
+    inboxKeys.count,
+    rows.filter((item) => item.state !== "completed" && item.state !== "dismissed").length,
+  );
 }
 
 function publishSnapshotRow(client: QueryClient, item: InboxItem, includeNew = false) {
-  const version = getSessionVersion();
-  for (const [key, rows] of client.getQueriesData<InboxItem[]>({ queryKey: inboxKeys.snapshots })) {
-    if (!rows) continue;
-    requireSessionVersion(version);
-    const includeCompleted = key[2] === true;
-    const visible = item.state !== "dismissed" && (includeCompleted || item.state !== "completed");
-    const existing = rows.some((row) => row.id === item.id);
-    const next = rows.flatMap((row) => (row.id === item.id ? (visible ? [item] : []) : [row]));
-    client.setQueryData(key, includeNew && visible && !existing ? [item, ...next] : next);
-  }
+  client.setQueryData<InboxItem[]>(inboxKeys.history, (rows) => {
+    if (!rows) return;
+    if (item.state === "dismissed") return rows.filter((row) => row.id !== item.id);
+    if (includeNew && !rows.some((row) => row.id === item.id)) return [item, ...rows];
+    return rows.map((row) => (row.id === item.id ? item : row));
+  });
+}
+
+function refreshCount(client: QueryClient) {
+  void client.cancelQueries({ queryKey: inboxKeys.count });
+  void client.invalidateQueries({ queryKey: inboxKeys.count });
 }
 
 /** Complete queue/history projection; navigation excludes completed history. */
 export function useInboxSnapshot(api: Pick<InboxApi, "listPendingImports"> = inboxApi) {
+  const client = useQueryClient();
   return useQuery({
-    ...snapshotOptions(api, true),
+    queryKey: inboxKeys.history,
+    queryFn: async ({ signal }) => {
+      const countAtStart = client.getQueryState(inboxKeys.count);
+      const rows = await api.listPendingImports(true, signal);
+      if (!signal.aborted && client.getQueryState(inboxKeys.count) === countAtStart)
+        publishHistoryCount(client, rows);
+      return rows;
+    },
     refetchInterval: (query) => (query.state.data?.some(inboxIsActive) ? 1_500 : false),
   });
 }
 
 export function useInboxCount(enabled: boolean) {
   return useQuery({
-    ...snapshotOptions(inboxApi, false),
+    queryKey: inboxKeys.count,
+    queryFn: ({ signal }) => countPendingImports(signal),
     enabled,
-    select: (items) =>
-      items.filter((item) => item.state !== "completed" && item.state !== "dismissed").length,
+    refetchOnReconnect: "always",
     refetchInterval: 30_000,
   });
 }
@@ -103,6 +116,7 @@ export function useInboxItem(
     if (!query.data || client.getQueryData(inboxKeys.detail(query.data.id)) !== query.data) return;
     const item = query.data;
     publishSnapshotRow(client, item);
+    if (item.state === "completed" || item.state === "dismissed") refreshCount(client);
   }, [client, query.data]);
   return query;
 }
@@ -118,6 +132,9 @@ export function useInboxCommands(api: InboxApi = inboxApi) {
     requireSessionVersion(version);
     return version;
   };
+  const refresh = (session: number | undefined) => {
+    if (getSessionVersion() === session) refreshCount(client);
+  };
   const assertSession = (version: number | undefined) => {
     if (version === undefined) throw new Error("Inbox mutation session context is required");
     requireSessionVersion(version);
@@ -132,7 +149,7 @@ export function useInboxCommands(api: InboxApi = inboxApi) {
   };
   const remove = (ids: number[], version: number | undefined) => {
     assertSession(version);
-    client.setQueriesData<InboxItem[]>({ queryKey: inboxKeys.snapshots }, (items) => {
+    client.setQueryData<InboxItem[]>(inboxKeys.history, (items) => {
       assertSession(version);
       return items?.filter((item) => !ids.includes(item.id));
     });
@@ -148,10 +165,11 @@ export function useInboxCommands(api: InboxApi = inboxApi) {
         return api.capturePendingImport({ url });
       },
       onMutate: prepare,
+      onSettled: (_, _error, _variables, version) => refresh(version),
       onSuccess: async (item, _, version) => {
         await publish(item, version, true);
         assertSession(version);
-        void client.invalidateQueries({ queryKey: inboxKeys.snapshots });
+        void client.invalidateQueries({ queryKey: inboxKeys.history });
       },
     }),
     dismiss: useMutation({
@@ -160,6 +178,7 @@ export function useInboxCommands(api: InboxApi = inboxApi) {
         return api.dismissPendingImport(id);
       },
       onMutate: prepare,
+      onSettled: (_, _error, _variables, version) => refresh(version),
       onSuccess: async (_, { id }, version) => {
         assertSession(version);
         await cancel();
@@ -178,6 +197,7 @@ export function useInboxCommands(api: InboxApi = inboxApi) {
         return api.batchPendingImports(payload);
       },
       onMutate: prepare,
+      onSettled: (_, _error, _variables, version) => refresh(version),
       onSuccess: async (items, { payload }, version) => {
         assertSession(version);
         await cancel();
@@ -192,6 +212,7 @@ export function useInboxCommands(api: InboxApi = inboxApi) {
         return api.retryPendingImport(id);
       },
       onMutate: prepare,
+      onSettled: (_, _error, _variables, version) => refresh(version),
       onSuccess: async (item, _, version) => {
         await publish(item, version);
         assertSession(version);
@@ -212,6 +233,7 @@ export function useInboxCommands(api: InboxApi = inboxApi) {
         return api.updatePendingImport(id, payload);
       },
       onMutate: prepare,
+      onSettled: (_, _error, _variables, version) => refresh(version),
       onSuccess: (item, _, version) => publish(item, version),
     }),
     import: useMutation({
@@ -228,6 +250,7 @@ export function useInboxCommands(api: InboxApi = inboxApi) {
         return api.importPendingImport(id, selectedIds);
       },
       onMutate: prepare,
+      onSettled: (_, _error, _variables, version) => refresh(version),
       onSuccess: (item, _, version) => publish(item, version),
     }),
   };

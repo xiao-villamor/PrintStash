@@ -25,7 +25,7 @@ function renderMenu(options: RenderAppOptions & { mobile?: boolean } = {}) {
       <KeyboardShortcuts />
       <Location />
     </>,
-    { routes: { "GET /api/v1/inbox": json([]) }, ...rest },
+    { routes: { "GET /api/v1/inbox/count": json(0) }, ...rest },
   );
 }
 async function openMenu(mobile = false) {

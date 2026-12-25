@@ -12,6 +12,7 @@ from typing import Literal, NamedTuple, cast
 
 from pydantic import TypeAdapter, ValidationError
 from sqlmodel import Session, col, func, or_, select
+from sqlmodel.sql.expression import SelectOfScalar
 
 from app.core.config import settings
 from app.core.errors import ErrorKind, OperationError
@@ -222,15 +223,28 @@ def list_attention(session: Session, user: User) -> list[InboxAttentionRead]:
     ]
 
 
-def list_visible(
-    session: Session, user: User, *, include_completed: bool = True
-) -> list[InboxItemRead]:
-    stmt = select(InboxItem)
+def _apply_visibility[T](
+    stmt: SelectOfScalar[T], user: User, *, include_completed: bool
+) -> SelectOfScalar[T]:
     stmt = stmt.where(InboxItem.state != InboxItemState.DISMISSED)
     if not user.is_superuser:
         stmt = stmt.where(InboxItem.owner_user_id == user.id)
     if not include_completed:
         stmt = stmt.where(InboxItem.state != InboxItemState.COMPLETED)
+    return stmt
+
+
+def count_pending(session: Session, user: User) -> int:
+    stmt = select(func.count()).select_from(InboxItem)
+    return session.exec(_apply_visibility(stmt, user, include_completed=False)).one()
+
+
+def list_visible(
+    session: Session, user: User, *, include_completed: bool = True
+) -> list[InboxItemRead]:
+    stmt = _apply_visibility(
+        select(InboxItem), user, include_completed=include_completed
+    )
     rows = session.exec(
         stmt.order_by(col(InboxItem.updated_at).desc(), col(InboxItem.id).desc())
     ).all()

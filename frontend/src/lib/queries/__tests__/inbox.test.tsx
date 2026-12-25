@@ -1,11 +1,19 @@
 /** A retired inbox acknowledgement cannot cancel or replace reads from the next private incarnation. */
+import { onlineManager } from "@tanstack/react-query";
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { clearLogin } from "@/lib/auth-store";
 import { getSessionVersion } from "@/lib/session-transport";
 import { json, renderApp } from "@/test-support/render";
 import { FROZEN_NOW } from "@/test-support/factories";
-import { useInboxItem, useInboxCommands, inboxApi, useInboxSnapshot } from "@/lib/queries/inbox";
+import {
+  useInboxCount,
+  inboxKeys,
+  useInboxItem,
+  useInboxCommands,
+  inboxApi,
+  useInboxSnapshot,
+} from "@/lib/queries/inbox";
 import type { InboxItem } from "@/types";
 const sourceUrl = "https://example.test/model";
 const item: InboxItem = {
@@ -100,16 +108,25 @@ describe("confirmed inbox captures", () => {
         </>
       );
     }
-    renderApp(<Queue />, {
-      routes: {
-        "GET /api/v1/inbox": () => (++reads === 1 ? json([]) : refetch.promise),
-        "POST /api/v1/inbox": json(item, 201),
+    const app = renderApp(
+      <>
+        <Queue />
+        <Badge />
+      </>,
+      {
+        routes: {
+          "GET /api/v1/inbox/count": json(0),
+          "GET /api/v1/inbox": () => (++reads === 1 ? json([]) : refetch.promise),
+          "POST /api/v1/inbox": json(item, 201),
+        },
       },
-    });
+    );
     await screen.findByText("Empty queue");
+    app.route({ "GET /api/v1/inbox/count": json(1) });
     try {
       fireEvent.click(screen.getByRole("button", { name: "Capture for review" }));
       expect(await screen.findByText(item.display_title!)).toBeVisible();
+      expect(await screen.findByText("1")).toBeVisible();
     } finally {
       refetch.resolve(json([item]));
     }
@@ -219,5 +236,221 @@ describe("retired inbox acknowledgements", () => {
       cache.config.onSettled = previousSettled;
       paused.resolve();
     }
+  });
+});
+
+function Badge() {
+  const count = useInboxCount(true);
+  return <output>{count.data}</output>;
+}
+
+describe("navigation count", () => {
+  it("keeps the previous total until a failed refresh recovers on reconnect", async () => {
+    const app = renderApp(<Badge />, { routes: { "GET /api/v1/inbox/count": json(1) } });
+    await screen.findByText("1");
+    app.route({ "GET /api/v1/inbox/count": json({ detail: "offline" }, 503) });
+    await act(() => app.client.invalidateQueries({ queryKey: inboxKeys.snapshots }));
+    expect(app.client.getQueryState(inboxKeys.count)?.status).toBe("error");
+    expect(screen.getByText("1")).toBeVisible();
+    onlineManager.setOnline(false);
+    try {
+      app.route({ "GET /api/v1/inbox/count": json(0) });
+      onlineManager.setOnline(true);
+      expect(await screen.findByText("0")).toBeVisible();
+    } finally {
+      onlineManager.setOnline(true);
+    }
+  });
+
+  function History() {
+    const history = useInboxSnapshot();
+    return (
+      <>
+        {history.isError && <p>Unavailable</p>}
+        <p>{history.data?.[0]?.display_title}</p>
+        <Badge />
+      </>
+    );
+  }
+
+  it("keeps a cached history from replacing a fresh count", async () => {
+    renderApp(<History />, {
+      seed: [[inboxKeys.history, [item]]],
+      routes: { "GET /api/v1/inbox/count": json(2) },
+    });
+    expect(await screen.findByText("2")).toBeVisible();
+  });
+
+  it("keeps the count request live when a cached history fails to refresh", async () => {
+    const delayed = Promise.withResolvers<Response>();
+    const app = renderApp(<History />, {
+      seed: [[inboxKeys.history, [item]]],
+      routes: {
+        "GET /api/v1/inbox/count": () => delayed.promise,
+        "GET /api/v1/inbox": json({ detail: "offline" }, 503),
+      },
+    });
+    try {
+      await act(() => app.client.invalidateQueries({ queryKey: inboxKeys.history }));
+      await screen.findByText("Unavailable");
+    } finally {
+      await act(async () => delayed.resolve(json(2)));
+    }
+    expect(await screen.findByText("2")).toBeVisible();
+  });
+
+  it("keeps a newer count when an older history arrives late", async () => {
+    const delayed = Promise.withResolvers<Response>();
+    const started = Promise.withResolvers<void>();
+    const app = renderApp(<History />, {
+      routes: {
+        "GET /api/v1/inbox/count": json(1),
+        "GET /api/v1/inbox": json([item]),
+      },
+    });
+    await screen.findByText("1");
+    app.route({
+      "GET /api/v1/inbox": () => {
+        started.resolve();
+        return delayed.promise;
+      },
+      "GET /api/v1/inbox/count": json(0),
+    });
+    const history = app.client.invalidateQueries({ queryKey: inboxKeys.history });
+    try {
+      await started.promise;
+      await act(() => app.client.invalidateQueries({ queryKey: inboxKeys.count }));
+      await screen.findByText("0");
+    } finally {
+      await act(async () => {
+        delayed.resolve(json([{ ...item, display_title: "Older history" }]));
+        await history;
+      });
+    }
+    await screen.findByText("Older history");
+    expect(app.client.getQueryData(inboxKeys.count)).toBe(0);
+  });
+
+  it("uses a refreshed history even when an earlier count arrives late", async () => {
+    const delayed = Promise.withResolvers<Response>();
+    const started = Promise.withResolvers<void>();
+    const app = renderApp(<History />, {
+      routes: {
+        "GET /api/v1/inbox/count": json(1),
+        "GET /api/v1/inbox": json([item]),
+      },
+    });
+    await screen.findByText("1");
+    app.route({
+      "GET /api/v1/inbox/count": () => {
+        started.resolve();
+        return delayed.promise;
+      },
+      "GET /api/v1/inbox": json([
+        { ...item, state: "completed" },
+        { ...item, id: 2, state: "dismissed" },
+      ]),
+    });
+    try {
+      void app.client.invalidateQueries({ queryKey: inboxKeys.count });
+      await started.promise;
+      await act(() => app.client.invalidateQueries({ queryKey: inboxKeys.history }));
+      await screen.findByText("0");
+    } finally {
+      await act(async () => delayed.resolve(json(1)));
+    }
+    expect(screen.getByText("0")).toBeVisible();
+  });
+
+  it("refreshes the total on detail completion without a list", async () => {
+    const app = renderApp(
+      <>
+        <Badge />
+        <Editor kind="import" />
+      </>,
+      {
+        routes: {
+          "GET /api/v1/inbox/count": json(1),
+          "GET /api/v1/inbox/1": json(item),
+        },
+      },
+    );
+    await screen.findByText("1");
+    await screen.findByText(item.display_title!);
+    app.route({
+      "GET /api/v1/inbox/count": json(0),
+      "GET /api/v1/inbox/1": json({ ...item, state: "completed" }),
+    });
+    await act(() => app.client.invalidateQueries({ queryKey: inboxKeys.detail(1) }));
+    expect(await screen.findByText("0")).toBeVisible();
+  });
+
+  it.each(["dismiss", "batch-dismiss"] as const)(
+    "refreshes the total after %s with an outdated active history",
+    async (kind) => {
+      const app = renderApp(
+        <>
+          <History />
+          <Editor kind={kind} />
+        </>,
+        {
+          routes: {
+            "GET /api/v1/inbox": json([item]),
+            "GET /api/v1/inbox/1": json(item),
+            "GET /api/v1/inbox/count": json(1),
+            "DELETE /api/v1/inbox/1": json(null, 204),
+            "POST /api/v1/inbox/batch": json([]),
+          },
+        },
+      );
+      await waitFor(() => expect(screen.getAllByText(item.display_title!)).toHaveLength(2));
+      app.route({ "GET /api/v1/inbox/count": json(2) });
+      await act(() => app.client.invalidateQueries({ queryKey: inboxKeys.count }));
+      await screen.findByText("2");
+      app.route({ "GET /api/v1/inbox/count": json(1) });
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+      await waitFor(() => expect(app.client.getQueryData(inboxKeys.history)).toEqual([]));
+      expect(await screen.findByText("1")).toBeVisible();
+    },
+  );
+
+  it("refreshes the standalone total after batch dismissal", async () => {
+    const app = renderApp(
+      <>
+        <Badge />
+        <Editor kind="batch-dismiss" />
+      </>,
+      {
+        seed: [[inboxKeys.history, [item]]],
+        routes: {
+          "GET /api/v1/inbox/count": json(2),
+          "GET /api/v1/inbox/1": json(item),
+          "POST /api/v1/inbox/batch": json([]),
+        },
+      },
+    );
+    await screen.findByText("2");
+    app.route({ "GET /api/v1/inbox/count": json(1) });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByText("1")).toBeVisible();
+  });
+
+  it("discards a delayed total after logout", async () => {
+    const delayed = Promise.withResolvers<Response>();
+    let signal: AbortSignal | null | undefined;
+    const app = renderApp(<Badge />, {
+      routes: {
+        "GET /api/v1/inbox/count": (_url, init) => {
+          signal = init?.signal;
+          return delayed.promise;
+        },
+      },
+    });
+    await waitFor(() => expect(signal).toBeDefined());
+    app.unmount();
+    clearLogin();
+    await act(async () => delayed.resolve(json(1)));
+    expect(signal?.aborted).toBe(true);
+    expect(app.client.getQueriesData({ queryKey: inboxKeys.all })).toEqual([]);
   });
 });

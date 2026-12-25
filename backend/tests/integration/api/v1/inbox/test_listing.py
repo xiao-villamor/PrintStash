@@ -11,11 +11,13 @@ and whether retrying it is worth anything.
 
 from __future__ import annotations
 
+import pytest
 from fastapi.testclient import TestClient
 from sqlmodel import Session
 
 from app.core.time import utcnow
 from app.db.models import InboxItemResult, InboxItemResultState, InboxItemState
+from tests._statements import StatementLog
 from tests.factories import build_file, build_model
 
 
@@ -98,6 +100,47 @@ class TestListItems:
 
     def test_rejects_an_unauthenticated_caller(self, client: TestClient) -> None:
         assert client.get("/api/v1/inbox").status_code == 401
+
+
+class TestPendingCount:
+    @pytest.mark.parametrize(
+        "role,expected", [("owner", 5), ("stranger", 0), ("admin", 6)]
+    )
+    def test_matches_the_visible_pending_list(
+        self, client, make_user, make_item, headers_for, role, expected
+    ) -> None:
+        owner = make_user()
+        for state in InboxItemState:
+            make_item(owner, state=state)
+        make_item(make_user())
+        actor = owner if role == "owner" else make_user(superuser=role == "admin")
+        headers = headers_for(actor, scope="admin" if role == "admin" else "read")
+
+        pending = client.get("/api/v1/inbox?include_completed=false", headers=headers)
+        count = client.get("/api/v1/inbox/count", headers=headers)
+
+        assert pending.status_code == count.status_code == 200
+        assert count.json() == len(pending.json()) == expected
+
+    def test_rejects_an_unauthenticated_caller(self, client: TestClient) -> None:
+        assert client.get("/api/v1/inbox/count").status_code == 401
+
+    @pytest.mark.parametrize("size", [1, 10])
+    def test_reads_one_aggregate(
+        self, client, make_user, make_item, headers_for, size
+    ) -> None:
+        owner = make_user()
+        for _ in range(size):
+            make_item(owner)
+        headers = headers_for(owner)
+
+        with StatementLog().recording() as log:
+            response = client.get("/api/v1/inbox/count", headers=headers)
+
+        assert response.json() == size
+        (query,) = [stmt for stmt in log.statements if "inbox_items" in stmt.sql]
+        assert "count(" in query.sql.lower()
+        assert query.bound_parameters == 3
 
 
 class TestGetItem:
