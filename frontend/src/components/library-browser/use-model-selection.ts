@@ -1,5 +1,5 @@
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
-import { modelSelection } from "@/components/library-collection-selection";
+import { collectionCoverage, modelSelection } from "@/components/library-collection-selection";
 import type { CollectionNodeRead, ModelListItem } from "@/types";
 import type { SelectedModel } from "@/types/library-browse";
 import type { LibraryListing } from "./use-library-snapshot";
@@ -106,15 +106,15 @@ export function useModelSelection(
     if (explicit.size !== modelIds.size) setModelIds(explicit);
   }
   function select(rows: SelectedModel[], collections: Iterable<CollectionNodeRead>) {
-    const implying = [...collections];
-    setModelIds(
-      new Set(
-        rows
-          .filter((model) => modelSelection(model, modelIds, implying).kind !== "implied")
-          .map((model) => model.id),
-      ),
-    );
-    modelRows.current = new Map(rows.map((model) => [model.id, model]));
+    const isImplied = collectionCoverage(collections);
+    const explicit = new Set<number>();
+    const snapshots = new Map<number, SelectedModel>();
+    for (const model of rows) {
+      snapshots.set(model.id, model);
+      if (!isImplied(model)) explicit.add(model.id);
+    }
+    setModelIds(explicit);
+    modelRows.current = snapshots;
   }
   return {
     modelIds,

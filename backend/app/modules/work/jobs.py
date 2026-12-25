@@ -326,7 +326,7 @@ class JobStore:
             select(Job.id).where(
                 Job.kind == definition,
                 Job.subject_key == subject_key,
-                col(Job.state).in_(ACTIVE_JOB_STATES),
+                active_job_predicate(),
             )
         ).first()
 

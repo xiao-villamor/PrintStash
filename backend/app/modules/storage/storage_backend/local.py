@@ -1565,7 +1565,8 @@ def enroll_legacy_local_root(
             if stat.st_size != expected_size:
                 return False
             if expected_sha256 is not None:
-                digest = hashlib.sha256(candidate.read_bytes()).hexdigest()
+                with candidate.open("rb") as source:
+                    digest = hashlib.file_digest(source, "sha256").hexdigest()
                 if digest != expected_sha256.lower():
                     return False
         except OSError:
