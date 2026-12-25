@@ -95,6 +95,7 @@ Each row starts with the visible action. For Library, Prepare print and the view
 
 | Access and action | UI and related client | Router | Logic | Records |
 |---|---|---|---|---|
+| Files → Design history and Compare | `components/model-detail/design-versions/` `features/library/design-versions.ts` `lib/geometry-diff-engine.ts` | `design_versions.py` | `library/model_views/design_history.py` `library/design_versions.py` | `design_versions.py` `library.py` |
 | Overview → inspect geometry, rotate mesh or change cover | `components/stl-viewer.tsx` `components/model-detail/cover-editor.tsx` `lib/use-viewer-mesh.ts` | `files.py` `models.py` | `media/viewer_mesh.py` `library/model_covers.py` | `library.py` `media.py` |
 | Overview → browse gallery, attribution and sources | `components/model-gallery-drag.tsx` `components/model-detail/source-tab.tsx` `features/library/provenance.ts` | `models.py` | `library/provenance.py` `library/source_covers.py` | `provenance.py` |
 | Files → download, open in slicer or convert a project | `components/model-detail/files-tab.tsx` `components/slicer-open-button.tsx` `components/conversion-review-dialog.tsx` | `files.py` | `storage/artifact_delivery.py` `media/project_conversion.py` | `library.py` `media.py` |
@@ -242,6 +243,7 @@ Start with the component for a UI decision, the HTTP test for server behavior or
 
 **Model detail and documents.**
 
+- **Model detail → compare Design Versions** — [Geometry comparison](frontend/src/components/model-detail/design-versions/geometry-diff.tsx) measures both meshes in [workers](frontend/src/lib/geometry-diff-engine.ts). Start with [Design Versions](frontend/tests/e2e-real/design-versions.spec.ts) or [shared corners](frontend/src/lib/__tests__/mesh-weld.test.ts).
 - **Model detail → edit after an unconfirmed save** — [saveEdit](frontend/src/components/model-detail/use-model-edit.ts) blocks another write until review. Start with [keeps an unconfirmed draft blocked when review fails](frontend/src/components/model-detail/__tests__/index.test.tsx).
 - **Markdown Document creation → retry after a lost reply** — [create_markdown](backend/app/modules/library/document_creation.py) returns the existing Document on a retry with the same idempotency key and payload. Start with [test_returns_the_document_it_already_created](backend/tests/integration/api/v1/test_documents.py).
 - **Document name → blank rename** — [_require_document_name](backend/app/schemas/documents.py) rejects blank names before saving any edits. Start with [test_rejects_invalid_rename_without_modifying_the_document](backend/tests/integration/api/v1/test_documents.py).

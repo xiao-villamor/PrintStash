@@ -32,8 +32,11 @@ export function weldCorners(positions: Float32Array): WeldedCorners {
     const x = canonical(bits[corner * 3]);
     const y = canonical(bits[corner * 3 + 1]);
     const z = canonical(bits[corner * 3 + 2]);
-    let slot =
-      (Math.imul(x, 73_856_093) ^ Math.imul(y, 19_349_663) ^ Math.imul(z, 83_492_791)) & mask;
+    const hash =
+      Math.imul(x ^ (x >>> 16), 73_856_093) ^
+      Math.imul(y ^ (y >>> 16), 19_349_663) ^
+      Math.imul(z ^ (z >>> 16), 83_492_791);
+    let slot = (hash ^ (hash >>> 16)) & mask;
     for (;;) {
       const point = table[slot];
       if (point === EMPTY) {
