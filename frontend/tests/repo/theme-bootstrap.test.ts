@@ -33,6 +33,7 @@ function runBootstrap(savedTheme: string | null, prefersDark: boolean) {
             dark = enabled;
           },
         },
+        dataset: {},
       },
       createElement() {
         return favicon;
@@ -88,7 +89,7 @@ describe("startup recovery", () => {
   const reload = vi.fn<() => void>();
   const probe = vi.fn<(url: string) => Promise<{ status: number }>>();
   let page: AbortController;
-  let place: { href: string; reload: () => void };
+  const place = { href: "", reload };
   let storage: Pick<Storage, "getItem" | "setItem" | "removeItem">;
 
   const answering = async () => ({ status: 200 });
@@ -183,7 +184,7 @@ describe("startup recovery", () => {
     reload.mockReset();
     probe.mockReset();
     probe.mockImplementation(answering);
-    place = { href: "http://printstash.example/", reload };
+    place.href = "http://printstash.example/";
     openPage();
   });
 
@@ -337,14 +338,12 @@ describe("startup recovery", () => {
     expect(shownTexts()).toEqual(["failed"]);
   });
 
-  it("reloads on request after the automatic reloads are spent", async () => {
+  it("allows automatic reloads again once the reader reloads", async () => {
     await reloadsWhile(loseEntry, 2);
-    reload.mockClear();
 
-    notice().querySelector("button")!.click();
+    notice().querySelector("a")!.click();
 
-    expect(reload).toHaveBeenCalledOnce();
-    expect(sessionStorage.length).toBe(0);
+    expect(await reloadsWhile(loseEntry, 1)).toBe(2);
   });
 
   it("brings back a screen whose code was lost", async () => {

@@ -57,19 +57,29 @@
       #startup-notice p {
         margin: 0;
       }
-      #startup-notice button {
+      #startup-notice a {
         flex: none;
-        height: 2rem;
-        padding: 0 0.75rem;
+        padding: 0.25rem 0.75rem;
         border: 1px solid currentcolor;
         border-radius: 6px;
-        background: transparent;
         color: inherit;
-        font: inherit;
         font-weight: 500;
+        text-decoration: none;
       }
-      #root:not(:empty) + #startup-notice :is(button, [data-state="failed"]) {
+      #root:not(:empty) + #startup-notice :is(a, [data-state="failed"]) {
         display: none;
+      }
+      html:not([data-startup-watched]) #root:empty + #startup-notice {
+        display: flex;
+        animation: startup-notice-overdue 1ms 10s backwards;
+      }
+      html:not([data-startup-watched]) #startup-notice [data-state="failed"] {
+        display: block;
+      }
+      @keyframes startup-notice-overdue {
+        from {
+          visibility: hidden;
+        }
       }
     </style>
   </head>
@@ -86,7 +96,7 @@
       >
         Something went wrong in this browser tab. Reload the page and try again.
       </p>
-      <button type="button" data-message="Reload page">Reload page</button>
+      <a href="" data-message="Reload page">Reload page</a>
     </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

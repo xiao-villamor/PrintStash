@@ -22,6 +22,8 @@ When the app's own code is lost there is no session, no live connection and no R
 
 A reload cannot fix a file that is really missing or code that throws. The script reloads once when the server was reachable all along, and at most three times in five minutes when it was not. After that it says so and offers **Reload page**. A tab that cannot store the count never reloads by itself. Errors from browser extensions are ignored.
 
+This script can be lost too, and then nothing in the page can retry. The document's own styles cover that: ten seconds later they show the same text and a plain link that reloads the page. Neither needs a script. An inline script could retry by itself, but the Content-Security-Policy would need a hash that changes with every edit.
+
 A screen whose code was lost while moving to it uses the same script. If the reader has moved on to a page that works by the time the server answers, that page stays.
 
 ## Text without a language file

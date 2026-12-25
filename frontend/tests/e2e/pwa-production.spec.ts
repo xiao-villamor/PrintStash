@@ -421,7 +421,27 @@ test.describe("production startup recovery", () => {
     await expect(page.getByText(/^Something went wrong in this browser tab/)).toBeVisible();
     expect(documents).toBe(2);
     await context.unroute(/\/assets\/index-[^/]+\.js$/);
-    await page.getByRole("button", { name: "Reload page" }).click();
+    await page.getByRole("link", { name: "Reload page" }).click();
+    await expect(
+      page.getByRole("heading", { name: "Library", level: 1, exact: true }),
+    ).toBeVisible();
+  });
+
+  test("offers a reload when even the recovery script is lost", async ({ page, context }) => {
+    await context.route(/\/(theme-bootstrap|assets\/index-[^/]+)\.js$/, (route) =>
+      route.abort("connectionrefused"),
+    );
+
+    await page.goto("/");
+    await page.waitForLoadState("load");
+    const reload = page.getByRole("link", { name: "Reload page" });
+    await expect(reload).toBeHidden();
+    await expect(page.getByText(/^Something went wrong in this browser tab/)).toBeVisible({
+      timeout: 15_000,
+    });
+
+    await context.unroute(/\/(theme-bootstrap|assets\/index-[^/]+)\.js$/);
+    await reload.click();
     await expect(
       page.getByRole("heading", { name: "Library", level: 1, exact: true }),
     ).toBeVisible();

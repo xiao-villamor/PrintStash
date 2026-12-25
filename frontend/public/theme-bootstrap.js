@@ -33,6 +33,7 @@
   const OWN_CODE = /\/assets\/|module script/i;
 
   let failure = null;
+  document.documentElement.dataset.startupWatched = "";
 
   function started() {
     return Boolean(document.getElementById("root")?.childElementCount);
@@ -155,8 +156,6 @@
   addEventListener("online", probeSoon);
   document.addEventListener("visibilitychange", probeSoon);
   addEventListener("click", ({ target }) => {
-    if (!target.closest?.("#startup-notice button")) return;
-    forgetReloads();
-    location.reload();
+    if (target.closest?.("#startup-notice a")) forgetReloads();
   });
 })();
