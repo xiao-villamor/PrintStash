@@ -209,6 +209,40 @@ class TestEveryProvider:
         assert matched not in (None, job_id)
 
 
+class TestCopiesOfOneBatch:
+    """Every copy of a batch is created at the same instant."""
+
+    @pytest.mark.parametrize(
+        ("state", "finished_at", "reported"),
+        [
+            pytest.param(PrintJobState.PRINTING, None, "printing", id="running"),
+            pytest.param(
+                PrintJobState.COMPLETED, FIRST_PRINT, "complete", id="finished"
+            ),
+        ],
+    )
+    def test_a_report_without_identity_is_about_the_last_copy(
+        self, db_session: Session, make_printer, waiting, state, finished_at, reported
+    ) -> None:
+        printer = make_printer(provider=PrinterProvider.OCTOPRINT)
+        copies = [
+            waiting(printer.id, state=state, finished_at=finished_at) for _ in range(3)
+        ]
+        report = RunReport.from_print_stats(
+            {},
+            printer_id=printer.id,
+            provider=printer.provider,
+            state=reported,
+            filename=FILE,
+            observed_at=utcnow(),
+        )
+
+        decision = run_reconciliation._match_report(db_session, RunMemory(), report)
+
+        assert isinstance(decision, Matched)
+        assert decision.job.id == copies[-1]
+
+
 @pytest.mark.parametrize("provider", NAMES_ITS_RUNS, ids=lambda p: p.value)
 class TestNamedRun:
     def test_a_run_nobody_recorded_is_recorded_once(

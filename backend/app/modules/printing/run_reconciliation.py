@@ -336,7 +336,7 @@ class PrinterJobs(run_matching.RecordedJobs):
 
     def newest(self, condition: ColumnElement[bool]) -> Iterator[PrintJob]:
         matching = self._history.where(condition).order_by(
-            col(PrintJob.created_at).desc()
+            col(PrintJob.created_at).desc(), col(PrintJob.id).desc()
         )
         latest = self._session.exec(matching.limit(1)).first()
         if latest is None:
