@@ -56,9 +56,6 @@ def ranked_like(query: str, allowed_ids):
 def _original_statement(
     session: Session, query: str, allowed_ids, *, force_like: bool = False
 ):
-    allowed_ids = select(SearchPassage.id).where(
-        passage_in_scope(allowed_ids), canonical_passage()
-    )
     terms = query_terms(query)
     backend = "ranked_like" if force_like else capability(session)
     if not query.strip():

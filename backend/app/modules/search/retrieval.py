@@ -28,7 +28,7 @@ from app.modules.search import (
     structured,
     visual_sources,
 )
-from app.modules.search.access import passage_in_scope, visible_passage_ids
+from app.modules.search.access import in_set, visible_passage_ids
 from app.modules.search.dependencies import SUBJECT_MODELS
 from app.modules.search.lexical_index import capability
 from app.modules.search.lexical_query import (
@@ -291,7 +291,7 @@ def search(
         else capability(session)
     )
     allowed = visible_passage_ids(session, user).where(
-        SearchPassage.subject_type.in_([kind.value for kind in types])
+        in_set(SearchPassage.subject_type, [kind.value for kind in types])
     )
     allowed = structured.passages(allowed, session, user, filters)
     try:
@@ -344,11 +344,11 @@ def search(
     passages = (
         {
             row.id: row
-            for row in session.exec(
-                select(SearchPassage).where(
-                    SearchPassage.id.in_(ids), passage_in_scope(allowed)
+            for row in session.scalars(
+                allowed.with_only_columns(SearchPassage).where(
+                    SearchPassage.id.in_(ids)
                 )
-            ).all()
+            )
         }
         if ids
         else {}
