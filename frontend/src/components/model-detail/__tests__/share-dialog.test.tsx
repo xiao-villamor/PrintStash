@@ -100,6 +100,105 @@ afterEach(() => {
 });
 
 describe("ShareDialog", () => {
+  describe("older links", () => {
+    const first = "GET /api/v1/models/1/shares?limit=21";
+    const more = first + "&before_id=31";
+    const links = Array.from({ length: 21 }, (_, index) =>
+      aShareLink({ id: 50 - index, access_count: 50 - index, is_active: index === 20 }),
+    );
+
+    it("revokes a link beyond the first page", async () => {
+      const user = userEvent.setup();
+      const view = renderShare({
+        routes: {
+          [first]: json(links),
+          [more]: json(links.slice(20)),
+          "DELETE /api/v1/shares/30": json(aShareLink({ id: 30, is_active: false })),
+        },
+      });
+      const dialog = within(await screen.findByRole("dialog"));
+      const load = await dialog.findByRole("button", { name: "Load more" });
+      expect(dialog.getByText(/31 views/)).toBeVisible();
+      expect(dialog.queryByText(/30 views/)).toBeNull();
+      expect(view.requestsWithMethod("GET")).toHaveLength(1);
+      await user.click(load);
+      expect(await dialog.findByText(/30 views/)).toBeVisible();
+      expect(dialog.getByText(/31 views/)).toBeVisible();
+      expect(dialog.queryByRole("button", { name: "Load more" })).toBeNull();
+
+      view.route({ [first]: json(links.slice(0, 20)) });
+      await user.click(dialog.getByRole("button", { name: "Revoke" }));
+      await waitFor(() => expect(dialog.queryByText(/30 views/)).toBeNull());
+      expect(await dialog.findByText(/50 views/)).toBeVisible();
+      expect(dialog.queryByRole("button", { name: "Load more" })).toBeNull();
+      expect(view.requestsWithMethod("DELETE").map((call) => call.url)).toEqual([
+        "/api/v1/shares/30",
+      ]);
+    });
+
+    it("retries only the missing page while keeping earlier links", async () => {
+      const user = userEvent.setup();
+      const view = renderShare({
+        routes: { [first]: json(links), [more]: json({ detail: "unavailable" }, 503) },
+      });
+      const dialog = within(await screen.findByRole("dialog"));
+      await user.click(await dialog.findByRole("button", { name: "Load more" }));
+      const problem = await dialog.findByRole("alert");
+      expect(dialog.getByText(/50 views/)).toBeVisible();
+      view.route({ [more]: json(links.slice(20)) });
+      await user.click(within(problem).getByRole("button", { name: "Retry" }));
+      expect(await dialog.findByText(/30 views/)).toBeVisible();
+      expect(dialog.queryByRole("alert")).toBeNull();
+      expect(view.requestsWithMethod("GET").map((call) => "GET " + call.url)).toEqual([
+        first,
+        more,
+        more,
+      ]);
+    });
+
+    it.each([403, 404])("drops previous links when access ends with %i", async (status) => {
+      const user = userEvent.setup();
+      const view = renderShare({
+        routes: {
+          [first]: json(links.map((link) => ({ ...link, is_active: true }))),
+          [more]: json({ detail: "model_unavailable" }, status),
+        },
+      });
+      const dialog = within(await screen.findByRole("dialog"));
+      await user.click(await dialog.findByRole("button", { name: "Load more" }));
+      const problem = await dialog.findByRole("alert");
+      expect(dialog.queryByText(/50 views/)).toBeNull();
+      expect(dialog.queryByRole("button", { name: "Revoke" })).toBeNull();
+      view.route({ [first]: json([aShareLink({ id: 70, access_count: 70 })]) });
+      await user.click(within(problem).getByRole("button", { name: "Retry" }));
+      expect(await dialog.findByText(/70 views/)).toBeVisible();
+      expect(view.requestsWithMethod("GET").map((call) => "GET " + call.url)).toEqual([
+        first,
+        more,
+        first,
+      ]);
+    });
+
+    it("discards a late continuation when the model changes", async () => {
+      const user = userEvent.setup();
+      const pending = Promise.withResolvers<Response>();
+      const view = renderShare({
+        routes: {
+          [first]: json(links),
+          [more]: () => pending.promise,
+          "GET /api/v1/models/2/shares": json([]),
+        },
+      });
+      await user.click(await screen.findByRole("button", { name: "Load more" }));
+      await waitFor(() => expect(view.requestsWithMethod("GET")).toHaveLength(2));
+      view.rerender(<ShareDialog modelId={2} files={[]} open onClose={view.onClose} />);
+      await screen.findByText("No share links yet.");
+      await act(async () => pending.resolve(json(links.slice(20))));
+      expect(screen.queryByText(/30 views/)).toBeNull();
+      expect(screen.getByText("No share links yet.")).toBeVisible();
+    });
+  });
+
   describe("link list recovery", () => {
     it("recovers from a lost connection without creating a link", async () => {
       const user = userEvent.setup();

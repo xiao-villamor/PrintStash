@@ -381,24 +381,17 @@ function ActiveLinks({
   list: ReturnType<typeof useModelShares>["list"];
   doRevoke: (id: number) => Promise<void>;
 }) {
+  const links = list.data;
   return (
     <div>
       <h4 className="mb-2 text-sm font-semibold text-foreground">{uiText("Active links")}</h4>
-      {list.isPending ? (
-        <Loader2 className="h-4 w-4 animate-spin text-on-surface-variant" />
-      ) : list.isError ? (
-        <ErrorState
-          layout="inline"
-          message={userMessage(list.error)}
-          retryLabel={uiText("Retry")}
-          retrying={list.isFetching}
-          onRetry={() => void list.refetch()}
-        />
-      ) : list.data.length === 0 ? (
+      {list.isPending && <Loader2 className="h-4 w-4 animate-spin text-on-surface-variant" />}
+      {links?.length === 0 && (
         <p className="text-field text-muted-foreground">{uiText("No share links yet.")}</p>
-      ) : (
+      )}
+      {links && links.length > 0 && (
         <div className="divide-y divide-border border-y border-border">
-          {list.data.map((l) => (
+          {links.map((l) => (
             <div key={l.id} className="flex items-center justify-between gap-4 py-4">
               <div className="min-w-0">
                 <p className="text-sm font-medium text-on-surface">
@@ -438,6 +431,26 @@ function ActiveLinks({
           ))}
         </div>
       )}
+      {list.error ? (
+        <ErrorState
+          layout="inline"
+          message={userMessage(list.error)}
+          retryLabel={uiText("Retry")}
+          retrying={list.isFetching}
+          onRetry={list.retry}
+        />
+      ) : list.hasNextPage ? (
+        <Button
+          type="button"
+          className="mt-3"
+          variant="outline"
+          disabled={list.isFetching}
+          loading={list.isFetchingNextPage}
+          onClick={() => void list.fetchNextPage()}
+        >
+          {uiText("Load more")}
+        </Button>
+      ) : null}
     </div>
   );
 }

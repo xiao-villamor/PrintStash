@@ -377,6 +377,7 @@
     "app/schemas/cost_reports.py",
     "app/schemas/documents.py",
     "app/schemas/editing.py",
+    "app/schemas/endpoint_parameters.py",
     "app/schemas/energy.py",
     "app/schemas/energy_alerts.py",
     "app/schemas/energy_tariffs.py",

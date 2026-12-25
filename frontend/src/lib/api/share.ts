@@ -35,9 +35,13 @@ export function createModelShare(
 
 export function listModelShares(
   modelId: number,
-  options?: { signal?: AbortSignal },
+  options?: { signal?: AbortSignal; limit?: number; beforeId?: number },
 ): Promise<ShareLinkRead[]> {
-  return getJson<ShareLinkRead[]>(`/api/v1/models/${modelId}/shares`, options);
+  const params = new URLSearchParams();
+  if (options?.limit !== undefined) params.set("limit", String(options.limit));
+  if (options?.beforeId !== undefined) params.set("before_id", String(options.beforeId));
+  const path = `/api/v1/models/${modelId}/shares`;
+  return getJson<ShareLinkRead[]>(params.size ? `${path}?${params}` : path, options);
 }
 
 export function revokeShare(shareId: number): Promise<ShareLinkRead> {

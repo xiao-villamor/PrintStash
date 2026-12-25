@@ -198,6 +198,54 @@ test.describe("share links", () => {
     },
   );
 
+  test("revokes an older link from the next page", { tag: "@pr-smoke" }, async ({ page }) => {
+    const name = `e2e-older-link-${Date.now()}`;
+    await ingestModelFixture(page, name, "gcode");
+    const listing = page.waitForResponse(
+      (response) =>
+        response.request().method() === "GET" &&
+        /^\/api\/v1\/models\/\d+\/shares$/.test(new URL(response.url()).pathname),
+    );
+    await openShareDialog(page, name);
+    const path = new URL((await listing).url()).pathname;
+    const dialog = page.getByRole("dialog");
+    await expect(dialog.getByText("No share links yet.")).toBeVisible();
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await expect(dialog).toHaveCount(0);
+
+    const oldest = await page.request.post(path, { data: { allow_download: true } });
+    expect(oldest.ok()).toBe(true);
+    const { id } = await oldest.json();
+    for (let i = 0; i < 20; i++) {
+      const newer = await page.request.post(path, { data: { allow_download: false } });
+      expect(newer.ok()).toBe(true);
+    }
+
+    await clickModelAction(page, "Share");
+    const more = dialog.getByRole("button", { name: "Load more" });
+    const revoke = dialog.getByRole("button", { name: "Revoke" });
+    await expect(revoke).toHaveCount(20);
+    await expect(dialog.getByText("Active · downloadable")).toHaveCount(0);
+    await more.click();
+    await expect(dialog.getByText("Active · downloadable")).toBeVisible();
+    await expect(revoke).toHaveCount(21);
+    await expect(more).toHaveCount(0);
+    const deletion = page.waitForResponse(
+      (response) =>
+        response.request().method() === "DELETE" &&
+        new URL(response.url()).pathname === `/api/v1/shares/${id}`,
+    );
+    await revoke.last().click();
+    expect((await deletion).status()).toBe(200);
+    await expect(revoke).toHaveCount(20);
+    await expect(more).toHaveCount(0);
+    await page.reload();
+    await clickModelAction(page, "Share");
+    await expect(revoke).toHaveCount(20);
+    await expect(dialog.getByText("Active · downloadable")).toHaveCount(0);
+    await expect(more).toHaveCount(0);
+  });
+
   test(
     "recovers the management list after a connection loss",
     { tag: "@pr-smoke" },

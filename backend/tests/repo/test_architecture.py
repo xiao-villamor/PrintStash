@@ -1059,8 +1059,24 @@ class TestMutualOwnerDependencies:
                 "from app.modules.storage.files import Store\n",
                 "app.core -> app.modules.storage",
             ),
+            (
+                "app/core/browser_device_auth.py",
+                "from app.modules.ingestion.provider_connections import credential_matches\n",
+                "app.core -> app.modules.ingestion",
+            ),
+            (
+                "app/schemas/inference.py",
+                "from app.modules.inference.endpoint import EndpointParameters\n",
+                "app.schemas -> app.modules.inference",
+            ),
         ],
-        ids=["db-library", "core-library", "core-storage"],
+        ids=[
+            "db-library",
+            "core-library",
+            "core-storage",
+            "core-ingestion",
+            "schemas-inference",
+        ],
     )
     def test_rejects_each_declared_reverse_direction(
         self, tmp_path, relative, dependency, expected
@@ -1070,7 +1086,8 @@ class TestMutualOwnerDependencies:
             tmp_path,
             (
                 f"app/modules/{consumer}/reads.py",
-                "from app.db.session import get\nfrom app.core.config import settings\n",
+                "from app.db.session import get\nfrom app.core.config import settings\n"
+                "from app.schemas.inference import EndpointProposal\n",
             ),
             (relative, dependency),
         )

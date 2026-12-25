@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
-import hmac
 import secrets
 from collections.abc import Awaitable, Callable
 from dataclasses import replace
@@ -16,6 +14,7 @@ from sqlalchemy.orm.attributes import set_committed_value
 from sqlmodel import Session, col, select
 
 from app.core.config import settings
+from app.core.opaque_tokens import token_digest
 from app.core.time import ensure_utc, utcnow
 from app.db.models import (
     BrowserDevice,
@@ -88,15 +87,6 @@ def _secret_value(value: object) -> str:
     return value.strip() if isinstance(value, str) else ""
 
 
-def _hash(value: str) -> str:
-    return hashlib.sha256(value.encode("utf-8")).hexdigest()
-
-
-def credential_matches(value: str, credential_hash: str) -> bool:
-    """Constant-time comparison used by the browser-device authentication seam."""
-    return hmac.compare_digest(_hash(value), credential_hash)
-
-
 def _expired(value: datetime) -> bool:
     return (
         value.replace(tzinfo=timezone.utc) <= utcnow()
@@ -152,7 +142,7 @@ def begin_oauth(session: Session, user_id: int, redirect_uri: str) -> str:
         ProviderOAuthState(
             user_id=user_id,
             provider=CaptureProvider.MYMINIFACTORY,
-            state_hash=_hash(raw),
+            state_hash=token_digest(raw),
             redirect_uri=redirect_uri,
             expires_at=utcnow() + _OAUTH_TTL,
         )
@@ -181,14 +171,14 @@ def consume_oauth(
 ) -> ProviderOAuthState | None:
     now = utcnow()
     reserved = session.exec(
-        _oauth_reservation_statement(_hash(raw), redirect_uri, now)
+        _oauth_reservation_statement(token_digest(raw), redirect_uri, now)
     ).rowcount
     session.flush()
     if reserved != 1:
         return None
     return session.exec(
         select(ProviderOAuthState).where(
-            ProviderOAuthState.state_hash == _hash(raw),
+            ProviderOAuthState.state_hash == token_digest(raw),
             ProviderOAuthState.redirect_uri == redirect_uri,
         )
     ).first()
@@ -511,7 +501,7 @@ def create_pairing_code(
 ) -> tuple[str, BrowserPairingCode]:
     raw = secrets.token_urlsafe(24)
     row = BrowserPairingCode(
-        user_id=user_id, code_hash=_hash(raw), expires_at=utcnow() + _PAIRING_TTL
+        user_id=user_id, code_hash=token_digest(raw), expires_at=utcnow() + _PAIRING_TTL
     )
     session.add(row)
     session.flush()
@@ -552,7 +542,7 @@ def claim_pairing_code(
     than rolling it back with unrelated invalid-code failures.
     """
     now = utcnow()
-    code_hash = _hash(raw)
+    code_hash = token_digest(raw)
     # Serialize all claims for one owner at the database boundary.  The
     # correlated UPDATE acquires a row write lock before any snapshot/count
     # read: PostgreSQL honors the row lock and SQLite serializes the write
@@ -636,13 +626,13 @@ def claim_pairing_code(
     ).first()
     if device is None:
         device = BrowserDevice(
-            user_id=row.user_id, name=name, credential_hash=_hash(credential)
+            user_id=row.user_id, name=name, credential_hash=token_digest(credential)
         )
         session.add(device)
     else:
         # Reuse the revoked row so the global user/name constraint remains
         # valid while rotating the credential that was previously revoked.
-        device.credential_hash = _hash(credential)
+        device.credential_hash = token_digest(credential)
         device.revoked_at = None
     session.flush()
     return credential, device

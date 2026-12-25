@@ -21,6 +21,7 @@ credential.
 
 from __future__ import annotations
 
+import hashlib
 import threading
 import uuid
 
@@ -144,6 +145,7 @@ class TestPasswordsAndSessions:
     ) -> None:
         user = build_user(db_session, "api-key-user")
         record, raw_key = create_api_key(db_session, user.id, "Orca uploader")
+        assert record.key_hash == hashlib.sha256(raw_key.encode("utf-8")).hexdigest()
         assert record.last_used_at is None
 
         authenticated = authenticate_api_key(db_session, user.username, raw_key)

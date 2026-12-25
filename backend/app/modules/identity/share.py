@@ -14,19 +14,20 @@ import secrets
 from datetime import timedelta
 
 from printstash_core.mesh.preview_profile import PreviewLook
-from sqlalchemy import NotNullable
+from sqlalchemy import BigInteger, NotNullable, literal, tuple_
 from sqlmodel import Session, col, select, update
 
 from app.core.errors import ErrorKind, OperationError
+from app.core.opaque_tokens import token_digest
 from app.core.time import ensure_utc, utcnow
 from app.db.models import File, FileType, Metadata, Model, ShareLink
 from app.db.scopes import live
 from app.db.stored_ids import stored_id
-from app.modules.identity.auth import _token_hash
 from app.schemas.previews import ModelPreviewRead
 from app.schemas.share import PublicFileRead, PublicModelRead, ShareLinkRead
 
 _TOKEN_BYTES = 32
+DEFAULT_SHARE_LIMIT = 100
 
 
 def _selected_file_ids(link: ShareLink) -> list[int] | None:
@@ -89,7 +90,7 @@ def create_share(
             raise OperationError("invalid_revision_file_id", kind=ErrorKind.INVALID)
     link = ShareLink(
         model_id=model_id,
-        token_hash=_token_hash(raw_token),
+        token_hash=token_digest(raw_token),
         expires_at=utcnow() + timedelta(days=days),
         allow_download=allow_download,
         selected_file_ids_json=json.dumps(selected_ids) if selected_ids else None,
@@ -101,20 +102,36 @@ def create_share(
     return link, raw_token
 
 
-def list_shares(session: Session, model_id: int) -> list[ShareLink]:
+def list_shares(
+    session: Session,
+    model_id: int,
+    *,
+    limit: int = DEFAULT_SHARE_LIMIT,
+    before_id: int | None = None,
+) -> list[ShareLink]:
     # Revoked links are hidden from the management list. The row is kept (not
     # hard-deleted) so the token stays permanently invalid — the public lookup
     # still finds it, sees it's revoked, and returns the uniform 404.
-    return list(
-        session.exec(
-            select(ShareLink)
+    query = select(ShareLink).where(
+        ShareLink.model_id == model_id,
+        col(ShareLink.revoked_at).is_(None),
+    )
+    if before_id is not None:
+        pivot = (
+            select(ShareLink.created_at, ShareLink.id)
             .where(
                 ShareLink.model_id == model_id,
-                col(ShareLink.revoked_at).is_(None),
+                col(ShareLink.id) == literal(before_id, BigInteger),
             )
-            .order_by(col(ShareLink.created_at).desc(), col(ShareLink.id).desc())
-        ).all()
-    )
+            .scalar_subquery()
+        )
+        query = query.where(
+            tuple_(col(ShareLink.created_at), col(ShareLink.id)) < pivot
+        )
+    page = query.order_by(
+        col(ShareLink.created_at).desc(), col(ShareLink.id).desc()
+    ).limit(limit)
+    return list(session.exec(page).all())
 
 
 def revoke_share(session: Session, link: ShareLink) -> ShareLink:
@@ -135,7 +152,7 @@ def resolve_share(session: Session, token: str) -> ShareLink:
     if not token:
         raise OperationError("not_found", kind=ErrorKind.NOT_FOUND)
     link = session.exec(
-        select(ShareLink).where(ShareLink.token_hash == _token_hash(token))
+        select(ShareLink).where(ShareLink.token_hash == token_digest(token))
     ).first()
     if link is None or not is_active(link):
         raise OperationError("not_found", kind=ErrorKind.NOT_FOUND)

@@ -6,8 +6,8 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 
 from app.core.config import settings as environment
 from app.core.timezones import timezone_name
-from app.modules.inference.endpoint import EndpointParameters
 from app.schemas.editing import EditingBase
+from app.schemas.endpoint_parameters import EndpointParameters
 
 
 class EndpointProposal(EndpointParameters):

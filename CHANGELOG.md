@@ -44,6 +44,7 @@
 
 ### Changed
 
+- **Share links.** Choose **Load more** in the Share dialog to manage older links. The management API `GET /api/v1/models/{model_id}/shares` now returns the newest 100 links by default. Clients can request 1–200 links with `limit` and pass the last returned ID as `before_id` to continue. The response remains a JSON array.
 - **Settings** puts what you come to do first. Sections have plain names, related choices share one save bar, and the search opens the match.
   - **Users** lists everyone with the collections and printers they can use. Open a person to add several collections at once and change what they can do with each collection, printer and camera. Every choice applies immediately.
   - **API & assistants** holds API keys and assistant connections, also for members. Create a key in one dialog that explains each permission and copy it once.

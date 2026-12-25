@@ -52,7 +52,13 @@ ONE_WAY_OWNERS: Mapping[str, tuple[str, ...]] = {
         "app.modules.derivatives",
         "app.modules.ingestion",
     ),
-    "app.core": ("app.api", "app.modules.library", "app.modules.storage"),
+    "app.core": (
+        "app.api",
+        "app.modules.ingestion",
+        "app.modules.library",
+        "app.modules.storage",
+    ),
+    "app.schemas": ("app.modules.inference",),
 }
 _KIND_STRENGTH = {"runtime": 0, "deferred": 1, "type": 2}
 

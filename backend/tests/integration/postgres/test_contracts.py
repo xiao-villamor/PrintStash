@@ -13,6 +13,7 @@ everywhere or the session stops saying why. See ``tests/containers.py``.
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
 from threading import Barrier
 from typing import Iterator
 
@@ -47,6 +48,7 @@ from app.db.url import normalize_database_url
 from app.modules.identity.auth import create_refresh_token, rotate_refresh_token
 from app.modules.identity.printer_rbac import effective_printer_role
 from app.modules.identity.rbac import effective_collection_role
+from app.modules.identity.share import list_shares, revoke_share
 from app.modules.library import provenance, saved_views
 from app.modules.similarity import service as similarity
 from app.schemas.saved_views import SavedViewCreate, SavedViewFilters, SavedViewUpdate
@@ -57,6 +59,7 @@ from tests.factories import (
     build_metadata,
     build_model,
     build_printer,
+    build_share_link,
     build_similarity_run,
     build_user,
     grant_collection_role,
@@ -293,6 +296,27 @@ class TestCrud:
             session.add(printer_config("Conflicting default", is_default=True))
             with pytest.raises(IntegrityError):
                 session.commit()
+
+
+class TestShareHistory:
+    def test_continues_from_a_revoked_tie(self, postgres_engine):
+        with Session(postgres_engine) as session:
+            model = build_model(session)
+            instant = datetime(2026, 1, 2)
+            older = build_share_link(session, model, token="older", created_at=instant)
+            pivot = build_share_link(session, model, token="pivot", created_at=instant)
+            model_id = stored_id(model)
+            assert list_shares(session, model_id, limit=1) == [pivot]
+            revoke_share(session, pivot)
+
+            assert list_shares(session, model_id, before_id=stored_id(pivot)) == [older]
+
+    def test_accepts_the_largest_cursor(self, postgres_engine):
+        with Session(postgres_engine) as session:
+            model = build_model(session)
+            build_share_link(session, model)
+
+            assert list_shares(session, stored_id(model), before_id=2**63 - 1) == []
 
 
 class TestSimilarityHistory:

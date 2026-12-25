@@ -13,7 +13,7 @@ that points at another model's file or at a trashed one.
 
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 import pytest
 from sqlmodel import Session, select
@@ -254,6 +254,42 @@ class TestListShares:
             first.id,
             older.id,
         ]
+
+    def test_continues_across_a_tie_after_a_new_insert(
+        self, db_session: Session, make_model, make_share_link
+    ) -> None:
+        model = make_model()
+        instant = datetime(2026, 1, 2)
+        tied = make_share_link(model, token="tied", created_at=instant)
+        pivot = make_share_link(model, token="pivot", created_at=instant)
+        older = make_share_link(model, token="older", created_at=datetime(2026, 1, 1))
+        make_share_link(
+            make_model(), token="foreign", created_at=datetime(2025, 12, 31)
+        )
+
+        first = share.list_shares(db_session, pivot.model_id, limit=1)
+        make_share_link(model, token="recent", created_at=datetime(2026, 1, 3))
+        rest = share.list_shares(
+            db_session, pivot.model_id, limit=3, before_id=first[-1].id
+        )
+
+        assert first == [pivot]
+        assert rest == [tied, older]
+
+    def test_continues_from_a_revoked_pivot(
+        self, db_session: Session, make_model, make_share_link
+    ) -> None:
+        model = make_model()
+        older = make_share_link(model, token="older")
+        make_share_link(model, token="hidden", revoked=True)
+        pivot = make_share_link(model, token="pivot")
+        share.revoke_share(db_session, pivot)
+
+        page = share.list_shares(
+            db_session, pivot.model_id, before_id=pivot.id, limit=1
+        )
+
+        assert page == [older]
 
 
 class TestRecordAccess:

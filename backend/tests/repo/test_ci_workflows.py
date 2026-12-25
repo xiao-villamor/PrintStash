@@ -1145,7 +1145,7 @@ class TestQuickGate:
             "backup-recovery.spec.ts": 1,
             "documents.spec.ts": 1,
             "printer-cameras.spec.ts": 1,
-            "share.spec.ts": 2,
+            "share.spec.ts": 3,
             "revisions.spec.ts": 1,
             "library-inspector-send.spec.ts": 1,
             "harness/act.spec.ts": 1,
