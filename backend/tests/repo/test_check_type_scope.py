@@ -710,6 +710,27 @@ class TestRepositoryScope:
         assert after["architecture"] == before["architecture"]
         assert "backend/app/modules/library/contract.pyi" in after["unselected_paths"]
 
+    @pytest.mark.parametrize(
+        ("options", "ignores"),
+        [
+            ("reportAttributeAccessIssue = error", 0),
+            ("reportAttributeAccessIssue = true", 0),
+            ("strict, reportAttributeAccessIssue=false", 1),
+            ("strict, reportAttributeAccessIssue = warning, reportCallIssue=none", 1),
+            ("strict, reportAttributeAccessIssue = error, reportCallIssue=true", 0),
+        ],
+    )
+    def test_counts_pyright_directives_by_owner(self, repository, options, ignores):
+        _write(repository, "jobs.py", f"# pyright: {options}\n{SOURCE}")
+        _git(repository, "commit", "-qam", "configure module diagnostics")
+
+        result = _scope(repository, "--escapes")
+
+        assert result.returncode == 0, result.stderr
+        [snapshot] = json.loads(result.stdout)["snapshots"]
+        expected = {"any": 0, "ignores": 1, "files": 1}
+        assert snapshot["type_escapes"] == ({"app.jobs": expected} if ignores else {})
+
     def test_names_a_broken_stub_in_the_escape_report(self, repository):
         _write(repository, "work/broken.pyi", "def unfinished(\n")
         _git(repository, "add", ".")

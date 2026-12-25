@@ -13,8 +13,10 @@ with `FOR UPDATE`. SQLite ignores that clause. An update that assigns the
 Model its existing ID reserves the SQLite writer even when a transaction
 is already open. An authorization failure rolls the transaction back.
 
-After a wait, read the live Model and target again, replacing any cached
-values. If the target disappeared, the editor must leave the survivor's
+After a wait, read the live Model and account again. Reject an inactive
+account or a changed authentication version and check the current role
+before loading the target. Refresh cached values during these reads.
+If the target disappeared, the editor must leave the survivor's
 recommendation alone. Otherwise clear and flush the previous choice before
 setting the new one. Commit both changes together.
 

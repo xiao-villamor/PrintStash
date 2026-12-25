@@ -566,7 +566,12 @@ def update_file_revision(
         m = revision_choices.lock_live_model(session, model_id)
         if m is None:
             raise OperationError("model_not_found", kind=ErrorKind.NOT_FOUND)
-        _check_model_role(session, current_user, m, CollectionRole.EDIT)
+        actor = revision_choices.current_actor(session, current_user)
+        if actor is None:
+            raise OperationError(
+                "collection_permission_denied", kind=ErrorKind.FORBIDDEN
+            )
+        _check_model_role(session, actor, m, CollectionRole.EDIT)
         file_row = session.exec(
             select(File)
             .where(File.id == file_id, File.model_id == model_id, live(File))

@@ -45,6 +45,85 @@ def revision_database(tmp_path):
 
 
 class TestRevisionConcurrency:
+    @pytest.mark.parametrize("operation", ["promote", "remove"])
+    @pytest.mark.parametrize("revocation", ["disabled", "auth_version"])
+    def test_refuses_a_revoked_editor(self, revision_database, operation, revocation):
+        from sqlmodel import Session
+
+        engine, (actor_id, model_id, first_id, target_id, _) = revision_database
+        with Session(engine) as editor, Session(engine) as owner:
+            actor = editor.get(User, actor_id)
+            account = owner.get(User, actor_id)
+            if revocation == "disabled":
+                account.is_active = False
+            else:
+                account.auth_version += 1
+            owner.commit()
+            assert actor.is_active
+            if operation == "remove":
+                with pytest.raises(RevisionError, match="collection_permission_denied"):
+                    remove_revision(editor, actor, model_id, target_id)
+            else:
+                with pytest.raises(
+                    OperationError, match="collection_permission_denied"
+                ):
+                    update_file_revision(
+                        model_id,
+                        target_id,
+                        FileRevisionUpdate(is_recommended=True),
+                        actor,
+                        editor,
+                    )
+
+        with Session(engine) as check:
+            assert check.get(File, first_id).is_recommended is True
+            target = check.get(File, target_id)
+            assert target.deleted_at is None
+            assert target.is_recommended is False
+
+    def test_retries_a_rolled_back_promotion(self, revision_database, monkeypatch):
+        from sqlmodel import Session
+
+        from app.db.models import Model
+
+        engine, (actor_id, model_id, first_id, target_id, newest_id) = revision_database
+        change = FileRevisionUpdate(is_recommended=True, revision_notes="retry")
+
+        def choices(session):
+            return {
+                row.id: (row.is_recommended, row.revision_notes)
+                for row in session.exec(select(File))
+            }
+
+        promoted = {
+            first_id: (False, None),
+            target_id: (True, "retry"),
+            newest_id: (False, None),
+        }
+        with Session(engine) as editor:
+            before = choices(editor)
+            timestamp = editor.get(Model, model_id).updated_at
+            actor = editor.get(User, actor_id)
+
+            def refuse_commit():
+                editor.flush()
+                assert choices(editor) == promoted
+                raise RuntimeError("commit refused")
+
+            with monkeypatch.context() as patch:
+                patch.setattr(editor, "commit", refuse_commit)
+                with pytest.raises(RuntimeError, match="commit refused"):
+                    update_file_revision(model_id, target_id, change, actor, editor)
+
+            assert not editor.in_transaction()
+            with Session(engine) as check:
+                assert choices(check) == before
+                assert check.get(Model, model_id).updated_at == timestamp
+            update_file_revision(model_id, target_id, change, actor, editor)
+
+        with Session(engine) as check:
+            assert choices(check) == promoted
+
     def test_promotion_serializes_with_deletion_of_its_target(self, revision_database):
         import sqlite3
 

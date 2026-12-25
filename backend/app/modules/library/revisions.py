@@ -55,8 +55,11 @@ class SQLRevisionUnitOfWork:
         model = revision_choices.lock_live_model(self.session, model_id)
         if model is None:
             raise RevisionError("model_not_found")
+        current = revision_choices.current_actor(self.session, self.actor)
+        if current is None:
+            raise RevisionError("collection_permission_denied")
         role = rbac.effective_collection_role(
-            self.session, self.actor, model.collection_id
+            self.session, current, model.collection_id
         )
         if not rbac.role_allows(role, CollectionRole.EDIT):
             raise RevisionError("collection_permission_denied")

@@ -19,7 +19,8 @@ TYPING = ("typing", "typing_extensions")
 OURS = ("app", "printstash_core")
 IGNORE = re.compile(
     r"\b(?:type|pyright|ty):\s*ignore\b"
-    r"|\bpyright:\s*(?:basic\b|standard\b|report\w+\s*=\s*(?!error|true))"
+    r"|\bpyright:(?:[^,#]*,)*\s*(?:basic\b|standard\b"
+    r"|report\w+\s*=\s*(?:false|none|warning|information)\b)"
 )
 
 

@@ -85,9 +85,8 @@ def _wait_for_lock_waiter(engine: Engine, owner: Session) -> None:
 
 @pytest.mark.postgres
 class TestRevisionEdit:
-    def test_promotion_waiting_for_delete_rechecks_the_target(
-        self, fence_engine: Engine
-    ):
+    @pytest.fixture
+    def pending_promotion(self, fence_engine: Engine):
         with Session(fence_engine) as session:
             actor_id = build_user(session, superuser=True).id
             model = build_model(session)
@@ -104,11 +103,45 @@ class TestRevisionEdit:
                 update_file_revision(
                     model_id,
                     target_id,
-                    FileRevisionUpdate(is_recommended=True),
+                    FileRevisionUpdate(is_recommended=True, revision_notes="pending"),
                     actor,
                     editor,
                 )
 
+        return actor_id, model_id, first_id, target_id, promote
+
+    @pytest.mark.parametrize(
+        ("field", "reason"),
+        [
+            ("is_active", "collection_permission_denied"),
+            ("is_superuser", "root_collection_admin_required"),
+        ],
+    )
+    def test_promotion_rechecks_authority_after_waiting(
+        self, fence_engine: Engine, pending_promotion, field: str, reason: str
+    ):
+        actor_id, model_id, first_id, target_id, promote = pending_promotion
+        with ThreadPoolExecutor(max_workers=1) as pool, Session(fence_engine) as owner:
+            assert owner.get(Model, model_id, with_for_update=True) is not None
+            edit = pool.submit(promote)
+            _wait_for_lock_waiter(fence_engine, owner)
+            account = owner.get(User, actor_id)
+            assert account is not None
+            setattr(account, field, False)
+            owner.commit()
+            with pytest.raises(OperationError, match=reason):
+                edit.result(timeout=30)
+
+        with Session(fence_engine) as check:
+            assert {
+                row.id: (row.is_recommended, row.revision_notes)
+                for row in check.exec(select(File))
+            } == {first_id: (True, None), target_id: (False, None)}
+
+    def test_promotion_waiting_for_delete_rechecks_the_target(
+        self, fence_engine: Engine, pending_promotion
+    ):
+        actor_id, model_id, first_id, target_id, promote = pending_promotion
         with ThreadPoolExecutor(max_workers=1) as pool, Session(fence_engine) as writer:
             actor = writer.get(User, actor_id)
             assert actor is not None

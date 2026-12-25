@@ -3,7 +3,7 @@
 from sqlalchemy import update
 from sqlmodel import Session, col, select
 
-from app.db.models import File, FileType, Model
+from app.db.models import File, FileType, Model, User
 from app.db.scopes import live
 from app.db.transactions import begin_write
 
@@ -22,6 +22,17 @@ def lock_live_model(session: Session, model_id: int) -> Model | None:
         .with_for_update()
         .execution_options(populate_existing=True)
     ).first()
+
+
+def current_actor(session: Session, actor: User) -> User | None:
+    """Recheck the account and its credentials after waiting for the Model."""
+    if actor.id is None:
+        return None
+    version = actor.auth_version
+    current = session.get(User, actor.id, populate_existing=True)
+    if current is None or not current.is_active or current.auth_version != version:
+        return None
+    return current
 
 
 def recommend(session: Session, revision: File) -> None:
