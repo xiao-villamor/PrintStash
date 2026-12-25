@@ -156,6 +156,16 @@ class TestLocalNamespaces:
 
         assert answer(resolver) == answer(configured_backend.namespace_for)
 
+    def test_a_bulk_resolver_refuses_a_key_no_file_system_accepts(
+        self, configured_backend: LocalStorageBackend
+    ) -> None:
+        key = str(configured_backend.data_dir / "a\0.stl")
+
+        with pytest.raises(ValueError, match="null"):
+            configured_backend.namespace_for(key)
+        with pytest.raises(ValueError, match="null"):
+            configured_backend.namespace_resolver()(key)
+
     def test_a_bulk_resolver_keeps_root_precedence(
         self, configured_backend: LocalStorageBackend
     ) -> None:

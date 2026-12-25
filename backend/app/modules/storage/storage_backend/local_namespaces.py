@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import stat
 from collections.abc import Callable, Sequence
 from functools import lru_cache
 from pathlib import Path
@@ -10,6 +11,14 @@ from pathlib import Path
 from .contracts import StorageCollisionError
 
 _SHARED_DIRECTORY_DEPTH = 64
+
+
+def _is_link(path: str) -> bool:
+    """Unlike ``os.path.islink``, let a key no file system accepts raise."""
+    try:
+        return stat.S_ISLNK(os.lstat(path).st_mode)
+    except OSError:
+        return False
 
 
 def bulk_namespaces(roots: Sequence[tuple[str, Path]]) -> Callable[[str], str]:
@@ -32,7 +41,7 @@ def bulk_namespaces(roots: Sequence[tuple[str, Path]]) -> Callable[[str], str]:
         if (
             name in {"", ".", ".."}
             or path.count(os.sep) > _SHARED_DIRECTORY_DEPTH
-            or os.path.islink(path)
+            or _is_link(path)
         ):
             return os.path.realpath(path)
         return os.path.join(directory(parent), name)
