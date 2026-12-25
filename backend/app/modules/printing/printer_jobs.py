@@ -1123,7 +1123,8 @@ async def _claim_next(
 
 
 @runtime_checkable
-class _CapabilitySource(Protocol):
+class _DispatchProviders(Protocol):
+    def __call__(self, printer: Printer, /) -> PrinterProviderClient: ...
     def capabilities(self, provider: PrinterProvider, /) -> ProviderCapabilities: ...
 
 
@@ -1146,7 +1147,7 @@ async def dispatch_next(
     if capabilities is None:
         capabilities = (
             provider_builder.capabilities
-            if isinstance(provider_builder, _CapabilitySource)
+            if isinstance(provider_builder, _DispatchProviders)
             else capabilities_for_provider
         )
     excluded: set[int] = set()
