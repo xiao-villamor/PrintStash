@@ -346,9 +346,7 @@ test.describe("uploads", () => {
     expect(thumbnailResponses.length).toBeGreaterThanOrEqual(3);
   });
 
-  test("a bulk upload waits out a lost connection and imports every file once", async ({
-    page,
-  }) => {
+  test("a bulk upload imports every file once after a lost connection", async ({ page }) => {
     const collection = `e2e-offline-${Date.now()}`;
     const names = [0, 1, 2].map((index) => `${collection}-part-${index}`);
     await createCollectionViaVault(page, collection);
