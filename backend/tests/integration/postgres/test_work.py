@@ -235,6 +235,21 @@ class TestInteractiveClaims:
         assert len(refills) == 1
 
 
+class TestListForUser:
+    def test_lists_only_the_owners_jobs_across_states(self, pg) -> None:
+        owner = f.build_user(pg)
+        done = f.build_job(pg, owner=owner, **_expired())
+        active = f.build_job(pg, owner=owner)
+        hidden = f.build_job(pg, owner=f.build_user(pg))
+        assert owner.id is not None
+
+        listed = JobStore().list_for_user(
+            owner.id, terminal_limit=1, tracked_job_ids=(hidden.id,)
+        )
+
+        assert [job.job_id for job in listed] == [active.id, done.id]
+
+
 class TestRetention:
     def test_a_pending_import_outlives_the_job_that_resolved_it(self, pg) -> None:
         owner = f.build_user(pg, "pg-inbox-owner")
