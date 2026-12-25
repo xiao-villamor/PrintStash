@@ -73,6 +73,24 @@ test.describe("filter choices with thousands of tags", () => {
     await expect(page).not.toHaveURL(/tag=/);
   });
 
+  test("stacks the rows without gaps or overlaps", async ({ page }) => {
+    await page.goto("/");
+    const picker = await openTags(page);
+    await tag(page, 0).focus();
+    await page.keyboard.press("PageDown");
+    await page.keyboard.press("PageDown");
+    await expect(tag(page, 0)).not.toBeInViewport();
+
+    const steps = await picker.getByRole("listitem").evaluateAll((rows) =>
+      rows.slice(2, -2).map((row, index) => {
+        const next = rows[index + 3]!.getBoundingClientRect();
+        return Math.abs(next.top - row.getBoundingClientRect().bottom);
+      }),
+    );
+
+    expect(Math.max(...steps)).toBeLessThan(0.1);
+  });
+
   test("tabs from tag to tag past the first screen", async ({ page }) => {
     await page.goto("/");
     await openTags(page);
@@ -160,11 +178,15 @@ test.describe("filter choices with thousands of tags", () => {
     await picker.getByRole("searchbox").fill("t");
     const tags = picker.getByRole("region", { name: "Tags", exact: true });
 
-    await tags.getByRole("heading").scrollIntoViewIfNeeded();
-    await tags.getByRole("list").hover({ position: { x: 20, y: 5 } });
-    await page.mouse.wheel(0, 2800);
+    await expect(tag(page, 0)).toBeAttached();
+    await tags.getByRole("list").evaluate((list) => {
+      const results = list.closest("section")!.parentElement!;
+      const row = list.firstElementChild!.getBoundingClientRect();
+      results.scrollTop += row.top - results.getBoundingClientRect().top + 100 * row.height;
+    });
 
-    await expect(tag(page, 100)).toBeInViewport();
+    await expect(tag(page, 100)).toBeInViewport({ ratio: 1 });
+    await expect(tag(page, 110)).toBeInViewport({ ratio: 1 });
   });
 
   test("scrolls through every tag in a narrow window", async ({ page }) => {

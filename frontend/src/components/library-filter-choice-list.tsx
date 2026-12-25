@@ -3,7 +3,7 @@ import { defaultRangeExtractor, useVirtualizer, type Range } from "@tanstack/rea
 import { LibraryFilterChoice } from "@/components/library-filter-choice";
 
 const NATIVE_CHOICE_LIMIT = 100;
-const ROW_HEIGHT_REM = 1.75;
+const ESTIMATED_ROW_HEIGHT = 31;
 const OVERSCAN_ROWS = 12;
 
 export type FilterChoice = {
@@ -14,8 +14,8 @@ export type FilterChoice = {
   select: (checked: boolean) => void;
 };
 
-function rootFontSize() {
-  return parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+function measureRow(element: Element, entry: ResizeObserverEntry | undefined) {
+  return entry?.borderBoxSize?.[0]?.blockSize ?? element.getBoundingClientRect().height;
 }
 
 /** The values of one filter. A long list draws the rows near the reader and keeps every value reachable. */
@@ -28,7 +28,7 @@ export function LibraryFilterChoiceList({
 }) {
   "use no memo";
   const root = useRef<HTMLDivElement>(null);
-  const [rowHeight] = useState(() => ROW_HEIGHT_REM * rootFontSize());
+  const rowHeight = useRef(ESTIMATED_ROW_HEIGHT);
   const [scrollMargin, setScrollMargin] = useState(0);
   const [lastFocused, setLastFocused] = useState<string | null>(null);
   const windowed = choices.length > NATIVE_CHOICE_LIMIT;
@@ -42,7 +42,14 @@ export function LibraryFilterChoiceList({
     enabled: windowed,
     getScrollElement: () => scrollRef.current,
     initialOffset: () => scrollRef.current?.scrollTop ?? 0,
-    estimateSize: () => rowHeight,
+    getItemKey: useCallback((index: number) => choices[index]!.value, [choices]),
+    estimateSize: () => rowHeight.current,
+    measureElement: (element, entry) => {
+      const height = measureRow(element, entry);
+      if (height === 0) return rowHeight.current;
+      if (element.getAttribute("data-index") === "0") rowHeight.current = height;
+      return height;
+    },
     scrollMargin,
     overscan: OVERSCAN_ROWS,
     useFlushSync: false,
@@ -62,11 +69,16 @@ export function LibraryFilterChoiceList({
     const list = root.current;
     const scroll = scrollRef.current;
     if (!windowed || !list || !scroll) return;
-    setScrollMargin(
-      Math.round(
-        list.getBoundingClientRect().top - scroll.getBoundingClientRect().top + scroll.scrollTop,
-      ),
-    );
+    const measure = () =>
+      setScrollMargin(
+        Math.round(
+          list.getBoundingClientRect().top - scroll.getBoundingClientRect().top + scroll.scrollTop,
+        ),
+      );
+    measure();
+    const observer = new ResizeObserver(measure);
+    for (const section of scroll.children) observer.observe(section);
+    return () => observer.disconnect();
   }, [choices, windowed, scrollRef]);
 
   const rows = windowed
@@ -85,14 +97,14 @@ export function LibraryFilterChoiceList({
         return (
           <div
             key={choice.value}
+            ref={start === null ? undefined : virtualizer.measureElement}
+            data-index={index}
             role="listitem"
             aria-setsize={choices.length}
             aria-posinset={index + 1}
             onFocus={() => setLastFocused(choice.value)}
-            className={start === null ? undefined : "absolute inset-x-0 top-0 h-7"}
-            style={{
-              transform: start === null ? undefined : `translateY(${start - scrollMargin}px)`,
-            }}
+            className={start === null ? undefined : "absolute inset-x-0"}
+            style={{ top: start === null ? undefined : start - scrollMargin }}
           >
             <LibraryFilterChoice
               label={choice.label}

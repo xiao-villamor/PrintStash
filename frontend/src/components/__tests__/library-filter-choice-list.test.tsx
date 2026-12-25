@@ -12,7 +12,7 @@ import {
 import { renderApp } from "@/test-support/render";
 
 const VIEWPORT = 500;
-const ROW = 28;
+const ROW = 25;
 const onSelect = vi.fn<(value: string, checked: boolean) => void>();
 
 function someChoices(count: number, checked: string[] = []): FilterChoice[] {
@@ -64,7 +64,7 @@ beforeEach(() => {
   vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
     function (this: HTMLElement) {
       const scrolled = this.role === "list" ? (this.parentElement?.scrollTop ?? 0) : 0;
-      return new DOMRect(0, -scrolled, 340, VIEWPORT);
+      return new DOMRect(0, -scrolled, 340, this.role === "listitem" ? ROW : VIEWPORT);
     },
   );
 });
@@ -93,6 +93,12 @@ describe("LibraryFilterChoiceList", () => {
 
     expect(row).toHaveAttribute("aria-setsize", "5000");
     expect(row).toHaveAttribute("aria-posinset", "2511");
+  });
+
+  it("gives the scrollbar the height of every row", () => {
+    renderChoices(5000);
+
+    expect(screen.getByRole("list")).toHaveStyle({ height: `${5000 * ROW}px` });
   });
 
   it("clears a ticked value reached by scrolling", () => {
