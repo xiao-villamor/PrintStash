@@ -37,7 +37,9 @@ def _last_name(node: ast.expr) -> str | None:
     return None
 
 
-def _type_expressions(tree: ast.AST) -> Iterator[ast.expr]:
+def _type_expressions(
+    tree: ast.AST, modules: set[str], casts: set[str]
+) -> Iterator[ast.expr]:
     """Every expression that a checker reads as a type, where a string is code."""
     for node in ast.walk(tree):
         match node:
@@ -58,8 +60,18 @@ def _type_expressions(tree: ast.AST) -> Iterator[ast.expr]:
                 yield bound
             case ast.ClassDef(bases=bases):
                 yield from bases
-            case ast.Call(func=func, args=[target, *_]) if _last_name(func) == "cast":
-                yield target
+            case ast.Call(func=func, args=args, keywords=keywords) if (
+                isinstance(func, ast.Name)
+                and func.id in casts
+                or isinstance(func, ast.Attribute)
+                and func.attr == "cast"
+                and isinstance(func.value, ast.Name)
+                and func.value.id in modules
+            ):
+                if args:
+                    yield args[0]
+                else:
+                    yield from (arg.value for arg in keywords if arg.arg == "typ")
 
 
 def _quoted(node: ast.AST) -> Iterator[ast.expr]:
@@ -86,6 +98,7 @@ def _quoted(node: ast.AST) -> Iterator[ast.expr]:
 def _count_any(tree: ast.Module) -> int:
     names: set[str] = set()
     modules: set[str] = set()
+    casts: set[str] = set()
     for node in ast.walk(tree):
         match node:
             case ast.ImportFrom(module=str(module), names=aliases) if (
@@ -93,6 +106,9 @@ def _count_any(tree: ast.Module) -> int:
             ):
                 names |= {
                     item.asname or item.name for item in aliases if item.name == "Any"
+                }
+                casts |= {
+                    item.asname or item.name for item in aliases if item.name == "cast"
                 }
             case ast.Import(names=aliases):
                 modules |= {
@@ -111,7 +127,7 @@ def _count_any(tree: ast.Module) -> int:
 
     return used(tree) + sum(
         used(quoted)
-        for expression in _type_expressions(tree)
+        for expression in _type_expressions(tree, modules, casts)
         for quoted in _quoted(expression)
     )
 

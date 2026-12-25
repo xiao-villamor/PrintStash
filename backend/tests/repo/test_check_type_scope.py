@@ -447,6 +447,22 @@ class TestEscapes:
                 id="quoted-cast",
             ),
             pytest.param(
+                "from typing import Any, cast as convert\nfirst = convert('list[Any]', [])\n",
+                "Any",
+                id="quoted-aliased-cast",
+            ),
+            pytest.param(
+                "from typing_extensions import Any, cast as convert\n"
+                "first = convert(typ='Any', val=1)\n",
+                "Any",
+                id="quoted-keyword-cast",
+            ),
+            pytest.param(
+                "import typing as t\nfirst = t.cast(typ='t.Any', val=1)\n",
+                "Any",
+                id="quoted-qualified-keyword-cast",
+            ),
+            pytest.param(
                 "from typing import Any, TypeAlias\nOne: TypeAlias = 'Any'\n",
                 "Any",
                 id="quoted-alias",
@@ -529,6 +545,14 @@ class TestEscapes:
         "source",
         [
             pytest.param("from typing import Any\n", id="import"),
+            pytest.param(
+                "from typing import Any, cast as convert\nfirst = convert(str, 'Any')\n",
+                id="cast-string-value",
+            ),
+            pytest.param(
+                "from typing import Any\nfrom unrelated import cast\nfirst = cast('Any', 1)\n",
+                id="unrelated-cast",
+            ),
             pytest.param(
                 "from typing import no_type_check as bypass\n"
                 "class Checked:\n    bypass = True\n"
