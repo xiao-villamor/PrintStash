@@ -69,6 +69,7 @@ from app.modules.printing import (
     spoolman_editing,
 )
 from app.modules.printing import spool_reservations as stock
+from app.modules.printing.plate_reading import PlateReading
 from app.schemas.fleet import BatchCreate, FleetSummary
 from tests._statements import StatementLog
 from tests.containers import fresh_postgres_database
@@ -290,7 +291,7 @@ class TestCreateBatch:
                     printer_id=int(printer.id),
                 ),
                 member,
-                plate=fleet.PlateReading(int(artifact.id), artifact.sha256, None),
+                plate=PlateReading(int(artifact.id), artifact.sha256, None),
             )
 
         assert db_session.exec(select(PrintJob)).all() == []

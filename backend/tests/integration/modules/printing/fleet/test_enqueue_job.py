@@ -20,6 +20,7 @@ from sqlmodel import Session, select
 from app.core.errors import OperationError
 from app.db.models import CollectionRole, File, FileType, Printer, PrintJob, User
 from app.modules.printing import fleet
+from app.modules.printing.plate_reading import PlateReading
 from app.schemas.fleet import QueueJobCreate
 from tests.factories import grant_collection_role, grant_printer_role
 from tests.integration.modules.printing.fleet.conftest import load_manual_state
@@ -67,7 +68,7 @@ class TestEnqueueJob:
         self, db_session: Session, operator: User, printer: Printer, pla_artifact: File
     ) -> None:
         file_id = int(pla_artifact.id)
-        reading = fleet.PlateReading(file_id, "0" * 64, 10)
+        reading = PlateReading(file_id, "0" * 64, 10)
 
         with pytest.raises(OperationError, match="edit_conflict"):
             fleet.enqueue_job(
@@ -121,7 +122,7 @@ class TestEnqueueJob:
                     printer_id=int(printer.id),
                 ),
                 member,
-                plate=fleet.PlateReading(int(artifact.id), artifact.sha256, None),
+                plate=PlateReading(int(artifact.id), artifact.sha256, None),
             )
 
         assert db_session.exec(select(PrintJob)).all() == []

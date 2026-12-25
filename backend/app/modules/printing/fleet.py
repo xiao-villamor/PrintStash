@@ -58,7 +58,6 @@ from app.db.scopes import live
 from app.db.transactions import begin_write
 from app.modules.identity import printer_rbac, rbac
 from app.modules.media.sliced_gcode import (
-    is_container,
     is_sliced_filename,
     plate_filament_rows,
     selected_plate,
@@ -74,6 +73,7 @@ from app.modules.printing import (
 )
 from app.modules.printing.failure_categories import clear_failure_category
 from app.modules.printing.feed_fit import Feed, FeedFit, Need, fit_requirements
+from app.modules.printing.plate_reading import PlateReading
 from app.modules.printing.printer_files import build_traceable_remote_filename
 from app.modules.printing.printer_provider import capabilities_for_provider
 from app.modules.printing.production_costing import finish_job_cost
@@ -743,41 +743,6 @@ async def observe_admission(
     )
 
 
-@dataclass(frozen=True)
-class PlateReading:
-    """The plate chosen from one exact Artifact before its prints are queued."""
-
-    file_id: int
-    file_hash: str
-    plate_index: int | None
-
-
-async def read_plate(
-    session: Session, *, file_id: int, plate_index: int | None
-) -> PlateReading | None:
-    """Open a sliced container off the event loop, without an open transaction.
-
-    ``None`` means there is no container to open, so queueing decides from the
-    row alone.
-    """
-    artifact = session.get(File, file_id)
-    if (
-        artifact is None
-        or artifact.deleted_at is not None
-        or artifact.file_type != FileType.GCODE
-        or not is_container(artifact)
-    ):
-        return None
-    artifact_hash = artifact.sha256
-    session.expunge(artifact)
-    session.rollback()
-    return PlateReading(
-        file_id,
-        artifact_hash,
-        await asyncio.to_thread(selected_plate, artifact, plate_index),
-    )
-
-
 def admitted_plate(
     reading: StockAdmission | PlateReading, artifact: File
 ) -> int | None:
@@ -848,6 +813,23 @@ def _require_live_artifact(session: Session, actor: User, artifact: File) -> Non
     )
 
 
+def _plate_to_queue(
+    session: Session,
+    actor: User,
+    artifact: File,
+    payload: QueueJobCreate | BatchCreate,
+    reading: StockAdmission | PlateReading | None,
+) -> int | None:
+    if reading is None:
+        return selected_plate(artifact, payload.plate_index)
+    if payload.printer_id is not None:
+        printer_rbac.require_printer_role(
+            session, actor, payload.printer_id, PrinterRole.PRINT
+        )
+    _require_live_artifact(session, actor, artifact)
+    return admitted_plate(reading, artifact)
+
+
 def _require_bound_manual_confirmation(
     session: Session,
     file_id: int,
@@ -899,17 +881,8 @@ def enqueue_job(
     assert artifact.id is not None
     if artifact.file_type != FileType.GCODE:
         raise FleetError("file_not_gcode")
-    if plate is not None and payload.printer_id is not None:
-        printer_rbac.require_printer_role(
-            session, current_user, payload.printer_id, PrinterRole.PRINT
-        )
-    reading = stock or plate
-    if reading is not None:
-        _require_live_artifact(session, current_user, artifact)
-    plate_index = (
-        admitted_plate(reading, artifact)
-        if reading is not None
-        else selected_plate(artifact, payload.plate_index)
+    plate_index = _plate_to_queue(
+        session, current_user, artifact, payload, stock or plate
     )
     print_spools.check_plan(session, int(artifact.id), plan, plate_index)
     snapshot = build_routing_snapshot(session, {int(artifact.id)})
@@ -1065,17 +1038,8 @@ def create_batch(
     assert artifact.id is not None
     if artifact.file_type != FileType.GCODE:
         raise FleetError("file_not_gcode")
-    if plate is not None and payload.printer_id is not None:
-        printer_rbac.require_printer_role(
-            session, current_user, payload.printer_id, PrinterRole.PRINT
-        )
-    reading = stock or plate
-    if reading is not None:
-        _require_live_artifact(session, current_user, artifact)
-    plate_index = (
-        admitted_plate(reading, artifact)
-        if reading is not None
-        else selected_plate(artifact, payload.plate_index)
+    plate_index = _plate_to_queue(
+        session, current_user, artifact, payload, stock or plate
     )
     now = utcnow()
     batch = PrintBatch(

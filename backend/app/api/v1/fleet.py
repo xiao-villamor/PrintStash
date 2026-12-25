@@ -39,6 +39,7 @@ from app.modules.printing import (
     fleet_summary,
     materials,
     observations,
+    plate_reading,
     print_options,
     print_spools,
     queue_page,
@@ -338,7 +339,7 @@ async def create_queue_job(
                 selection_target=payload.spool_selection_target,
             )
             plate = (
-                await fleet.read_plate(
+                await plate_reading.read_plate(
                     session, file_id=payload.file_id, plate_index=payload.plate_index
                 )
                 if stock is None
@@ -433,7 +434,7 @@ async def create_batch(
                 selection_target=payload.spool_selection_target,
             )
             plate = (
-                await fleet.read_plate(
+                await plate_reading.read_plate(
                     session, file_id=payload.file_id, plate_index=payload.plate_index
                 )
                 if stock is None
