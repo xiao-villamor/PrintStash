@@ -8,6 +8,7 @@ import os
 import stat as stat_module
 import tempfile
 import uuid
+from functools import lru_cache
 from pathlib import Path
 from typing import BinaryIO, Callable, Collection, Iterator
 
@@ -49,6 +50,7 @@ logger = get_logger(__name__)
 # another mount, the filesystem has no hard links, or the inode is at its limit.
 _LINK_UNAVAILABLE = LINK_UNAVAILABLE_ERRNOS
 _CREATE_PREFIX = ".printstash-create-"
+_SHARED_DIRECTORY_DEPTH = 64
 
 
 def _stage_stream(src: ByteSource, out: BinaryIO) -> tuple[int, str]:
@@ -433,8 +435,7 @@ class LocalStorageBackend(StorageBackend):
         if pinned.st_dev != current.st_dev or pinned.st_ino != current.st_ino:
             raise StorageConfigurationError("storage_root_changed")
 
-    def _owned_namespace(self, path: Path) -> str | None:
-        resolved = path.resolve(strict=False)
+    def _namespace_roots(self) -> list[tuple[str, Path]]:
         roots: list[tuple[str, Path]] = [
             ("data", self.data_dir),
             ("thumb", self.thumb_dir),
@@ -443,7 +444,11 @@ class LocalStorageBackend(StorageBackend):
         if backup_root is not None:
             roots.append(("backup", backup_root))
         roots.extend((f"external:{root}", root) for root in self._external_roots)
-        for role, configured_root in roots:
+        return roots
+
+    def _owned_namespace(self, path: Path) -> str | None:
+        resolved = path.resolve(strict=False)
+        for role, configured_root in self._namespace_roots():
             root = Path(configured_root).resolve(strict=False)
             if resolved == root or resolved.is_relative_to(root):
                 return f"{role}:{root}"
@@ -454,6 +459,42 @@ class LocalStorageBackend(StorageBackend):
         if namespace is None:
             raise StorageCollisionError("storage_key_outside_managed_root")
         return namespace
+
+    def namespace_resolver(self) -> Callable[[str], str]:
+        """Resolve each root and directory once, and only the last name per key.
+
+        The last name is still looked up every time: a link there can leave the
+        managed root while its directory does not. A key nested past
+        ``_SHARED_DIRECTORY_DEPTH`` is resolved whole instead of by recursion.
+        """
+        roots = [(role, str(root)) for role, root in self._namespace_roots()]
+
+        @lru_cache(maxsize=None)
+        def root_namespace(role: str, configured: str) -> tuple[str, str, str]:
+            root = os.path.realpath(configured)
+            return f"{role}:{root}", root, os.path.join(root, "")
+
+        def resolve(path: str) -> str:
+            parent, name = os.path.split(path)
+            if (
+                name in {"", ".", ".."}
+                or path.count(os.sep) > _SHARED_DIRECTORY_DEPTH
+                or os.path.islink(path)
+            ):
+                return os.path.realpath(path)
+            return os.path.join(directory(parent), name)
+
+        directory = lru_cache(maxsize=1024)(resolve)
+
+        def namespace_for(key: str) -> str:
+            resolved = resolve(key)
+            for role, configured in roots:
+                namespace, root, prefix = root_namespace(role, configured)
+                if resolved == root or resolved.startswith(prefix):
+                    return namespace
+            raise StorageCollisionError("storage_key_outside_managed_root")
+
+        return namespace_for
 
     def validate_restore_key(self, key: str) -> None:
         path = self.direct_path(key)
