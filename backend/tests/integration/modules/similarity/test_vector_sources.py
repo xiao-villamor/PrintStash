@@ -66,6 +66,16 @@ class TestNativeStore:
                 writer=token,
             )
         rows = db_session.exec(select(PassageVector)).all()
+        assert {
+            (
+                row.subject_type,
+                row.subject_id,
+                row.model_id,
+                row.file_id,
+                row.passage_id,
+            )
+            for row in rows
+        } == {("model", model.id, model.id, file.id, None) for file in (first, second)}
         assert len({row.unit_key for row in rows}) == 3
         assert sorted(store.unit_component(row.unit_key) for row in rows) == [0, 0, 1]
         assert all(len(row.vector_blob) == 12 for row in rows)
@@ -90,15 +100,17 @@ class TestNativeStore:
         assert len(db_session.exec(select(PassageVector)).all()) == 1
 
     @pytest.mark.parametrize(
-        "fence", ["source", "superseded", "cancel", "trash", "queued"]
+        "fence", ["source", "superseded", "cancel", "trash", "queued", "access"]
     )
     def test_discards_fenced_publication(
-        self, db_session, index, make_model, make_file, fence
+        self, db_session, index, make_model, make_file, make_user, fence
     ):
         provider, generation_id, actor, run, token = index
         file = make_file(make_model())
         source_hash = file.sha256
-        if fence == "source":
+        if fence == "access":
+            actor = make_user()
+        elif fence == "source":
             file.sha256 = "f" * 64
         elif fence == "superseded":
             run.writer = "job:2"

@@ -34,7 +34,9 @@ import {
   printerCapabilities,
 } from "@/test-support/factories";
 import { json, memberSession, renderApp, type RenderAppOptions } from "@/test-support/render";
+import { printerKeys } from "@/features/printers/queries";
 import { queryClient } from "@/lib/query-client";
+import { printerArtwork } from "@/lib/orca-printer-images";
 import { writePrinterCardImagePreference } from "@/lib/printer-card-display";
 import { setEventSocketFactory, type EventSocket } from "@/lib/events";
 import type { CameraCatalog } from "@/lib/api/printer-cameras";
@@ -208,10 +210,7 @@ describe("PrinterDetailPage", () => {
       writePrinterCardImagePreference(true);
       renderPrinter({ printer: aPrinter({ id: 4, model_name: "Unknown custom printer" }) });
       const machine = await screen.findByRole("region", { name: "Machine" });
-      expect(machine.querySelector("img")).toHaveAttribute(
-        "src",
-        "/images/printers/generic-fdm.png",
-      );
+      expect(machine.querySelector("img")).toHaveAttribute("src", printerArtwork(null).imageUrl);
 
       act(() => writePrinterCardImagePreference(false));
       expect(machine.querySelector("img")).toBeNull();
@@ -1762,6 +1761,41 @@ describe("PrinterDetailPage", () => {
       expect(requestsWithMethod("DELETE")).toHaveLength(0);
     });
 
+    it("keeps the original delete tag when inventory reuses the file ID", async () => {
+      const user = userEvent.setup();
+      const original = aPrinterFile({ delete_etag: '"original"' });
+      const replacement = aPrinterFile({
+        remote_filename: "replacement.gcode",
+        delete_etag: '"new"',
+      });
+      const tags: (string | null)[] = [];
+      const app = renderPrinter({
+        routes: {
+          "GET /api/v1/printers/4/files": json([original]),
+          "DELETE /api/v1/printers/4/files/50": (_, init) => {
+            const tag = new Headers(init?.headers).get("If-Match");
+            tags.push(tag);
+            return tag === original.delete_etag ? json({ detail: "file_changed" }, 412) : json([]);
+          },
+        },
+      });
+      await openFiles(user);
+      const table = await screen.findByRole("table", { name: "Printer files" });
+      await user.click(await screen.findByRole("button", { name: "Delete" }));
+      const dialog = await screen.findByRole("dialog", { name: "Delete printer file?" });
+
+      act(() => {
+        app.client.setQueryData(printerKeys.files(4), [replacement]);
+      });
+      await within(table).findByText("replacement.gcode");
+      expect(dialog).toHaveTextContent("bracket.gcode");
+      await user.click(within(dialog).getByRole("button", { name: "Delete" }));
+
+      await waitFor(() => expect(dialog).not.toBeInTheDocument());
+      expect(tags).toEqual(['"original"']);
+      expect(within(table).getByText("replacement.gcode")).toBeVisible();
+    });
+
     it("deletes the file once confirmed", async () => {
       const user = userEvent.setup();
       const { requestsWithMethod } = renderPrinter({
@@ -1892,10 +1926,7 @@ describe("PrinterDetailPage", () => {
         printer: aPrinter({ id: 4, provider: "bambu_lan", model_name: "Bambu Lab P1S" }),
       });
       const machine = await screen.findByRole("region", { name: "Machine" });
-      expect(machine.querySelector("img")).toHaveAttribute(
-        "src",
-        "/images/printers/generic-fdm.png",
-      );
+      expect(machine.querySelector("img")).toHaveAttribute("src", printerArtwork(null).imageUrl);
     });
 
     it("hides the Machine portrait when artwork is turned off", async () => {
@@ -1915,7 +1946,7 @@ describe("PrinterDetailPage", () => {
       expect(image).toHaveAttribute("src", expect.stringContaining("Bambu%20Lab%20P1S_cover.png"));
       if (!image) throw new Error("No Machine portrait");
       fireEvent.error(image);
-      expect(image).toHaveAttribute("src", "/images/printers/generic-fdm.png");
+      expect(image).toHaveAttribute("src", printerArtwork(null).imageUrl);
     });
 
     it("saves the details the operator changed", async () => {
@@ -2409,6 +2440,24 @@ describe("PrinterDetailPage", () => {
       expect(await screen.findAllByText(/bracket\.gcode/)).not.toHaveLength(0);
     });
 
+    it("clears an unavailable percentage without losing a real zero", async () => {
+      renderPrinter();
+      const job = within(await screen.findByRole("region", { name: "Current job" }));
+      await pushSnapshot({
+        print_stats: { state: "printing", filename: "bracket.gcode" },
+        virtual_sdcard: { progress: 0.8 },
+      });
+      const progress = job.getByText("Progress").parentElement;
+      expect(progress).toHaveTextContent("80%");
+      await pushUpdate({ print_stats: { print_duration: 20 } });
+      expect(progress).toHaveTextContent("80%");
+      await pushUpdate({ virtual_sdcard: { progress: null } });
+      expect(progress).toHaveTextContent("—");
+      expect(job.queryByText("80%")).not.toBeInTheDocument();
+      await pushUpdate({ virtual_sdcard: { progress: 0 } });
+      expect(progress).toHaveTextContent("0%");
+    });
+
     it("distinguishes elapsed time from print time across sparse Klipper reports", async () => {
       renderPrinter();
       const job = within(await screen.findByRole("region", { name: "Current job" }));
@@ -2603,6 +2652,11 @@ describe("PrinterDetailPage", () => {
       await pushUpdate({ print_stats: { external_current_layer: 8 } });
 
       expect(within(job).getByText("8 / 120")).toBeVisible();
+
+      await pushUpdate({ print_stats: { external_current_layer: 0, external_total_layers: null } });
+
+      expect(within(job).queryByText("8 / 120")).not.toBeInTheDocument();
+      expect(within(job).queryByText("0 / 120")).not.toBeInTheDocument();
     });
 
     it("drops the previous Bambu job metrics when a new print starts", async () => {

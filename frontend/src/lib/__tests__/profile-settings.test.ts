@@ -1,4 +1,5 @@
 /** Equal observations group by preset and machine context, preserving distinct variants. */
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { groupProfileSettings } from "@/lib/profile-settings";
 import { aSlicerCapture } from "@/test-support/factories";

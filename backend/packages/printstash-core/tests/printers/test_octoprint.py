@@ -198,6 +198,21 @@ class TestQuerySnapshot:
 
 
 class TestNormalizeStatus:
+    @pytest.mark.parametrize(
+        "value", [None, "bad", "NaN", "-inf", float("inf"), True, 10**400]
+    )
+    def test_rejects_unusable_completion(self, value: object) -> None:
+        status = OctoPrintClient._normalize_status(
+            {},
+            {
+                "job": {"file": {"name": "part.gcode"}},
+                "progress": {"completion": value},
+            },
+        )
+
+        assert status["print_stats"]["state"] == "standby"
+        assert status["virtual_sdcard"] == {"progress": None}
+
     def test_falls_back_to_the_files_path_when_it_has_no_name(self) -> None:
         status = OctoPrintClient._normalize_status(
             {}, {"job": {"file": {"path": "folder/cube.gcode"}}}
@@ -249,12 +264,46 @@ class TestNormalizeStatus:
 
 
 class TestFlattenFiles:
+    def test_excludes_files_under_sd_folders(self) -> None:
+        entries = [
+            {
+                "type": "folder",
+                "name": "remote",
+                "origin": "sdcard",
+                "children": [{"name": "card.gcode"}],
+            },
+            {"name": "local.gcode", "origin": "local"},
+            {"name": "old.gcode"},
+        ]
+        files = OctoPrintClient._flatten_files(entries)
+        assert [row["path"] for row in files] == ["local.gcode", "old.gcode"]
+
+    @pytest.mark.parametrize("origin", [None, False, "", "other", [], {}])
+    def test_refuses_an_unknown_storage_origin(self, origin: object) -> None:
+        with pytest.raises(OctoPrintError) as failure:
+            OctoPrintClient._flatten_files([{"path": "part.gcode", "origin": origin}])
+        assert failure.value.code == "provider_invalid_response"
+
     def test_lists_a_file_at_the_top_level(self) -> None:
         files = OctoPrintClient._flatten_files(
             [{"name": "cube.gcode", "path": "cube.gcode", "type": "machinecode"}]
         )
 
         assert [item["path"] for item in files] == ["cube.gcode"]
+
+    def test_qualifies_short_names_under_their_parent(self) -> None:
+        part = {"name": "part.gcode"}
+        folder = {"name": "parts", "type": "folder", "children": [part]}
+        files = OctoPrintClient._flatten_files(
+            [
+                part,
+                {"type": "folder", "path": "root/sub", "children": [folder]},
+            ]
+        )
+        assert [row["path"] for row in files] == [
+            "part.gcode",
+            "root/sub/parts/part.gcode",
+        ]
 
     def test_descends_into_a_folder(self) -> None:
         files = OctoPrintClient._flatten_files(
@@ -304,16 +353,6 @@ class TestFlattenFiles:
 
         assert files == []
 
-    def test_skips_an_entry_that_is_not_an_object(self) -> None:
-        assert OctoPrintClient._flatten_files(["a.gcode"]) == []
-
-    def test_skips_a_folder_whose_children_are_the_wrong_shape(self) -> None:
-        files = OctoPrintClient._flatten_files(
-            [{"name": "f", "type": "folder", "children": "broken"}]
-        )
-
-        assert files == []
-
 
 class TestListFiles:
     @pytest.mark.asyncio
@@ -330,12 +369,106 @@ class TestListFiles:
         assert seen == ["http://octopi.local/api/files?recursive=true"]
 
     @pytest.mark.asyncio
-    async def test_returns_nothing_for_an_empty_listing(self) -> None:
-        assert await _client(listing([])).list_files() == []
+    @pytest.mark.parametrize("body", [[], {"files": []}], ids=["bare", "wrapped"])
+    async def test_returns_nothing_for_an_empty_listing(self, body: object) -> None:
+        assert (
+            await _client(lambda _r: httpx.Response(200, json=body)).list_files() == []
+        )
 
     @pytest.mark.asyncio
-    async def test_returns_nothing_when_the_listing_is_the_wrong_shape(self) -> None:
-        assert await _client(listing("unavailable")).list_files() == []
+    @pytest.mark.parametrize(
+        "reply",
+        [
+            pytest.param(httpx.Response(204), id="no-content"),
+            pytest.param(httpx.Response(206, json={"files": []}), id="partial"),
+            pytest.param(httpx.Response(302, json={"files": []}), id="redirect"),
+            pytest.param(httpx.Response(200, content="null"), id="null"),
+            pytest.param(httpx.Response(200, json={}), id="missing-files"),
+            pytest.param(
+                httpx.Response(200, json={"files": "unavailable"}), id="wrong-shape"
+            ),
+            pytest.param(
+                httpx.Response(200, json={"error": "busy", "files": []}), id="error"
+            ),
+            pytest.param(
+                httpx.Response(200, json={"success": False, "files": []}), id="failed"
+            ),
+            pytest.param(
+                httpx.Response(200, json={"ok": False, "files": []}), id="not-ok"
+            ),
+        ],
+    )
+    async def test_rejects_an_unconfirmed_listing(self, reply: httpx.Response) -> None:
+        with pytest.raises(OctoPrintError) as failure:
+            await _client(lambda _r: reply).list_files()
+
+        assert failure.value.code == "provider_invalid_response"
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "entry",
+        [
+            pytest.param("bad", id="scalar"),
+            pytest.param({}, id="missing-identity"),
+            pytest.param({"name": "a.gcode", "error": "busy"}, id="entry-error"),
+            pytest.param(
+                {"name": "a.gcode", "type": " machinecode "}, id="padded-type"
+            ),
+            pytest.param({"name": "a.gcode", "type": []}, id="invalid-type"),
+            pytest.param({"name": "a.gcode", "type": " "}, id="blank-type"),
+            pytest.param({"name": "a.gcode", "type": None}, id="null-type"),
+            pytest.param({"name": "a.gcode", "path": False}, id="invalid-path"),
+            pytest.param({"name": "a.gcode", "path": ""}, id="empty-path"),
+            pytest.param({"path": "a.gcode", "name": 1}, id="invalid-name"),
+            pytest.param({"name": " "}, id="blank-name"),
+            pytest.param({"path": " / "}, id="root"),
+            pytest.param(
+                {"type": "folder", "children": [{"name": "orphan.gcode"}]},
+                id="unknown-parent",
+            ),
+            pytest.param(
+                {"type": "folder", "name": "", "children": [{"name": "orphan.gcode"}]},
+                id="empty-parent",
+            ),
+            pytest.param({"name": "f", "type": "folder"}, id="missing-children"),
+            pytest.param(
+                {"type": "folder", "children": "broken"}, id="invalid-children"
+            ),
+            pytest.param(
+                {"type": "folder", "children": [{"name": "b.gcode"}, None]},
+                id="bad-child",
+            ),
+            pytest.param(
+                {"name": "a.gcode", "children": [{"name": "b.gcode"}]},
+                id="hidden-children",
+            ),
+        ],
+    )
+    async def test_rejects_an_incomplete_tree(self, entry: object) -> None:
+        client = _client(listing([{"name": "valid.gcode"}, entry]))
+
+        with pytest.raises(OctoPrintError) as failure:
+            await client.list_files()
+
+        assert failure.value.code == "provider_invalid_response"
+
+    @pytest.mark.asyncio
+    async def test_preserves_printable_files_in_a_mixed_tree(self) -> None:
+        nested = {"type": "machinecode", "path": "a/b/last.gcode"}
+        folder = {"type": "folder", "children": [nested]}
+        rows = [
+            {"name": "first.gcode"},
+            {"type": "model", "name": "part.stl"},
+            {"type": "folder", "children": []},
+            {"type": "folder", "children": [folder]},
+        ]
+
+        files = await _client(listing(rows)).list_files()
+
+        assert [(item["path"], item["filename"]) for item in files] == [
+            ("first.gcode", "first.gcode"),
+            ("a/b/last.gcode", "a/b/last.gcode"),
+        ]
 
     @pytest.mark.asyncio
     async def test_reads_a_listing_returned_as_a_bare_array(self) -> None:

@@ -2577,12 +2577,15 @@ describe("Model image recreation across sessions", () => {
   }
 
   async function readyToRecreate(views: boolean) {
-    const mode = await screen.findByRole("radio", {
+    const card = within(await screen.findByRole("group", { name: "Model preview images" }));
+    const mode = await card.findByRole("radio", {
       name: views ? "Angle views" : "One thumbnail",
     });
-    await waitFor(() => expect(mode).toBeEnabled());
-    await waitFor(() => expect(mode).toBeChecked());
-    return screen.getByRole("button", { name: "Recreate all images" });
+    await waitFor(() => {
+      expect(mode).toBeEnabled();
+      expect(mode).toBeChecked();
+    });
+    return card.getByRole("button", { name: "Recreate all images" });
   }
 
   const signInAsAnotherAdmin = () =>
@@ -2596,6 +2599,13 @@ describe("Model image recreation across sessions", () => {
   const toastTexts = () =>
     [...document.querySelectorAll("[data-sonner-toast]")].map((toast) => toast.textContent);
 
+  async function expectVisibleToast(message: string) {
+    const region = screen.getByRole("region", { name: /^Messages\b/ });
+    await waitFor(() => expect(within(region).queryByText(message)).toBeVisible(), {
+      container: region,
+    });
+  }
+
   it.each(MODES)("refreshes background work after queueing $mode", async ({ views, kinds }) => {
     const { app, commands } = renderRecreation(views);
     const button = await readyToRecreate(views);
@@ -2608,7 +2618,7 @@ describe("Model image recreation across sessions", () => {
       accepted(await sentCommands(commands, index + 1));
     }
 
-    expect(await screen.findByText(QUEUED)).toBeVisible();
+    await expectVisibleToast(QUEUED);
     expect(button).toBeEnabled();
     expect(commands.map((command) => command.kind)).toEqual(kinds);
     expect(app.client.getQueryState(workKeys.overview)?.isInvalidated).toBe(true);
@@ -2622,13 +2632,13 @@ describe("Model image recreation across sessions", () => {
     await userEvent.click(button);
     refused(await sentCommands(commands, 1));
 
-    expect(await screen.findByText(SERVER_FAILURE)).toBeVisible();
+    await expectVisibleToast(SERVER_FAILURE);
     expect(button).toBeEnabled();
     expect(commands.map((command) => command.kind)).toEqual(kinds.slice(0, 1));
 
     await userEvent.click(button);
     for (const index of kinds.keys()) accepted(await sentCommands(commands, index + 2));
-    expect(await screen.findByText(QUEUED)).toBeVisible();
+    await expectVisibleToast(QUEUED);
     expect(commands.map((command) => command.kind)).toEqual([kinds[0], ...kinds]);
   });
 
@@ -2639,7 +2649,7 @@ describe("Model image recreation across sessions", () => {
       act(() => onlineManager.setOnline(false));
       await userEvent.click(button);
       refused(await sentCommands(commands, 1));
-      expect(await screen.findByText(SERVER_FAILURE)).toBeVisible();
+      await expectVisibleToast(SERVER_FAILURE);
       expect(button).toBeEnabled();
     } finally {
       await act(async () => onlineManager.setOnline(true));
@@ -2657,7 +2667,7 @@ describe("Model image recreation across sessions", () => {
     accepted(await sentCommands(commands, 1));
     refused(await sentCommands(commands, 2));
 
-    expect(await screen.findByText(SERVER_FAILURE)).toBeVisible();
+    await expectVisibleToast(SERVER_FAILURE);
     expect(screen.queryByText(QUEUED)).toBeNull();
     expect(button).toBeEnabled();
     expect(app.client.getQueryState(workKeys.overview)?.isInvalidated).toBe(true);
@@ -2705,7 +2715,7 @@ describe("Model image recreation across sessions", () => {
 
     accepted(own);
     if (views) accepted(await sentCommands(commands, before + 3));
-    expect(await screen.findByText(QUEUED)).toBeVisible();
+    await expectVisibleToast(QUEUED);
     expect(toastTexts()).toEqual([QUEUED]);
     expect(button).toBeEnabled();
   });
@@ -2727,7 +2737,7 @@ describe("Model image recreation across sessions", () => {
 
     await userEvent.click(button);
     for (const index of kinds.keys()) accepted(await sentCommands(commands, stale + index + 1));
-    expect(await screen.findByText(QUEUED)).toBeVisible();
+    await expectVisibleToast(QUEUED);
     expect(toastTexts()).toEqual([QUEUED]);
   });
 });

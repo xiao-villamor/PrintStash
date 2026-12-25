@@ -546,6 +546,41 @@ two prints of the same file apart while the job is uncertain. A Moonraker print 
 selection is recorded separately if the printer did not say what its last print
 was.
 
+## Printer file sync
+
+Moonraker, OctoPrint and PrusaLink must return a complete file list before
+PrintStash can mark a previously listed file as missing. If the printer reports
+an error or sends a damaged listing, the Files tab keeps the last confirmed
+inventory. Retry the sync when the printer can return a complete list.
+
+For OctoPrint and PrusaLink, a folder must include its contents. An explicit
+empty list confirms that the folder is empty. A folder entry without its list
+of children leaves the contents unknown and stops the sync. PrusaLink can
+still identify a file by its short name when its display label is missing.
+
+PrintStash preserves spaces at the beginning and end of a listed filename.
+Use the exact listed name when starting a print through the API.
+
+OctoPrint file commands target local storage. Sync excludes SD card files,
+even when a local file has the same name. Older listings without an origin
+are treated as local. An unrecognized origin stops the sync.
+
+Moonraker and PrusaLink must return HTTP 200 for a complete listing. An
+accepted request (202) or a partial response (206) leaves the inventory
+unchanged. For PrusaLink, PrintStash remembers which storage held the file.
+If the printer switches from USB to local storage, sync and check the new
+list before deleting a file. The same applies to older entries whose storage
+is unknown. Firmware that answers storage discovery with 404 or 204 uses
+the legacy `/local` path.
+
+API clients must send the selected file's `delete_etag` as the `If-Match`
+header on `DELETE /api/v1/printers/{printer_id}/files/{printer_file_id}`.
+Keep the double quotes in the value. A missing header returns 428. A changed
+selection returns 412, a missing file returns 404 and a storage change returns
+409. Refresh the list and ask the operator to confirm the new selection
+before trying again. The tag identifies the last observation in PrintStash.
+Changes made directly on the printer may remain invisible until the next sync.
+
 ## Moonraker / Klipper
 
 Printer admins can send a single G-code command from **Status → Console**. The console shows the latest 100 commands and firmware replies, newest first. Select a past command or a loaded macro to edit it in the prompt, then press Enter or **Send**. **Refresh macros** reloads the list after a Klipper configuration change.
@@ -630,7 +665,10 @@ Current behavior:
 - choose upload only, send and start, or queue. The Queue map connects each queued Revision to its routing rule and assigned printer. Drag its output port to another printer, or select the job and choose **Edit routing**, then **Save job**. Printer nodes show reported progress and time remaining during a print. Select a printer to inspect its current job and next job. Switch to **Table** for a list of printers and routing holds.
 - pause, resume, and cancel controls
 - record externally-started jobs with the task, subtask, project, profile,
-  plate, layer, nozzle, and G-code identity fields the printer actually reports
+  plate, layer, nozzle, and G-code identity fields the printer actually reports.
+  An invalid plate or layer counter leaves the last valid reading for that
+  print intact. A new print starts with its own readings. A nozzle diameter
+  must be a positive, finite number to appear in the tool and print details.
 - best-effort archive of an external G-code or project 3MF while it remains in
   the printer's FTPS cache; the history labels whether the exact artifact was
   archived or only printer-reported metadata is available
@@ -752,7 +790,7 @@ using an `X-Api-Key`. Supported:
 - pushed printer/job status and temperatures over OctoPrint's socket, falling
   back to polling where the socket is unavailable
 - G-code upload and explicit start of an existing file
-- remote G-code inventory and deletion
+- G-code inventory and deletion on OctoPrint's local storage
 - pause, resume, and cancel controls
 - print history from each file's latest run
 
@@ -882,6 +920,12 @@ A print cancelled in PrintStash ends at once, and its duration and filament are
 added when the printer reports how it ended. The report must carry the identity
 of that print or come on the connection that watched it. Otherwise only a later
 history entry can add them.
+
+On Moonraker, if the cancelled print still has no recorded run identity,
+PrintStash keeps a run that reports a start after cancellation separate, even
+after a reconnect. A printer clock that runs ahead can therefore leave two
+records to review. An identity already recorded before cancellation still
+matches when the clock runs ahead.
 
 A run PrintStash already recorded on that printer is not added again. This
 includes a dispatch, live tracking, an earlier import, or a manual log. The

@@ -2,6 +2,7 @@
  * The observer reads printers and prints from the product and from the machines themselves. What
  * it does not know must stop it: a state that is taken for a good one hides a wrong print.
  */
+// @vitest-environment node
 import { createServer, type Server } from "node:http";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { ReadFailed } from "../e2e-real/observer/session";

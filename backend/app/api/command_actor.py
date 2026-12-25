@@ -13,7 +13,6 @@ from typing import Iterator, cast
 from fastapi import Depends, HTTPException, Request
 from sqlmodel import Session
 
-from app.api.session_cookie import extract_access_token
 from app.core.browser_device_auth import (
     require_user_or_browser_import_user,
     verify_browser_device,
@@ -25,6 +24,7 @@ from app.core.security import (
     oauth2_scheme,
     require_key_operation,
 )
+from app.core.session_cookie import extract_access_token
 from app.core.time import utcnow
 from app.db.models import ApiKey, User
 from app.db.session import get_session_factory

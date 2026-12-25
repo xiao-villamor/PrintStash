@@ -5,6 +5,7 @@ before aggregation and return the shared result shapes. Statistics keeps its
 transactional read path until projection parity is verified.
 """
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from enum import IntEnum
@@ -24,13 +25,17 @@ from app.modules.analytics.metric_catalog import (
     MetricPermission,
     MetricSource,
     MetricValueKind,
+    RankingSort,
+    SortDirection,
     supports_calendar,
 )
 from app.modules.analytics.print_facts import live_terminal_prints
 from app.modules.analytics.statistics_facts import STATISTICS_TABLES
 from app.modules.identity.printer_rbac import accessible_printer_ids
-from app.modules.identity.rbac import accessible_collection_ids_stmt
-from app.modules.library.model_views.access import accessible_live_model_ids_stmt
+from app.modules.identity.rbac import (
+    accessible_collection_ids_stmt,
+    accessible_live_model_ids_stmt,
+)
 
 
 class WeekStart(IntEnum):
@@ -117,6 +122,45 @@ class MetricRow:
     values: dict[str, Measurement | Rate]
 
 
+@dataclass(frozen=True)
+class RankingTotals:
+    """The whole ranking a cut was taken from.
+
+    *total* and *largest* describe the measure the metric ranks by, whatever
+    column ordered the cut. A metric that only names its groups has neither.
+    """
+
+    groups: int
+    total: int | float | None
+    largest: int | float | None
+
+
+@dataclass(frozen=True)
+class RankedRows:
+    rows: list[MetricRow]
+    totals: RankingTotals
+
+
+@dataclass(frozen=True)
+class RankedSubjects:
+    """Every ranked group's subject, in catalog order; None is the group without one."""
+
+    ids: list[int | None]
+    totals: RankingTotals
+
+
+@dataclass(frozen=True)
+class MeasureOrder:
+    """The first *limit* groups by one measure.
+
+    Groups without a reading come last either way and ties keep catalog order.
+    """
+
+    measure: RankingSort
+    direction: SortDirection
+    limit: int
+
+
 class MetricStoreUnavailable(RuntimeError):
     """The selected projection cannot be opened or read."""
 
@@ -133,6 +177,13 @@ class MetricProjectionObservation:
 class MetricReport:
     projection: MetricProjectionObservation
     rows: list[MetricRow]
+
+
+@dataclass(frozen=True)
+class RankingReport:
+    projection: MetricProjectionObservation
+    rows: list[MetricRow]
+    totals: RankingTotals
 
 
 @dataclass(frozen=True)
@@ -204,6 +255,24 @@ class MetricReader(Protocol):
         acknowledgment. Grant checks and the observed source generation do not
         advance the projection or wait for a particular revision.
         """
+        ...
+
+    def read_first(
+        self, request: MetricRequest, scope: MetricScope, order: MeasureOrder
+    ) -> RankedRows:
+        """Read the first ranked groups, sorted by the store before the cut."""
+        ...
+
+    def read_subjects(
+        self, request: MetricRequest, scope: MetricScope
+    ) -> RankedSubjects:
+        """Read which groups are ranked, without their measures."""
+        ...
+
+    def read_only(
+        self, request: MetricRequest, scope: MetricScope, ids: Sequence[int | None]
+    ) -> list[MetricRow]:
+        """Read just the groups of *ids*, in catalog order."""
         ...
 
 
@@ -297,21 +366,15 @@ def _scope(
     return VisiblePrints(models, jobs)
 
 
-def read_metric(
-    reader: MetricReader,
+def authorized_request(
     session: Session,
     user: User,
     kind: MetricKind,
-    filters: MetricFilters = MetricFilters(),
-    *,
-    calendar: Calendar | None = None,
-    settled: bool = False,
-) -> list[MetricRow]:
-    """Validate one catalog request and resolve current permissions before reading.
-
-    Pass *settled* only when the projection had no pending source changes; the
-    caller must read again unsettled if that stops being true during the read.
-    """
+    filters: MetricFilters,
+    calendar: Calendar | None,
+    settled: bool,
+) -> tuple[MetricRequest, MetricScope]:
+    """Validate one catalog request and resolve current permissions for it."""
     definition = METRICS[kind]
     if calendar is not None and not supports_calendar(kind):
         raise ValueError("This metric has no calendar series")
@@ -333,9 +396,34 @@ def read_metric(
         ):
             raise ValueError(f"This metric does not support {kind_filter.value}")
     scope = _scope(session, user, definition, filters, settled)
-    rows = reader.read(MetricRequest(kind, filters, calendar), scope)
+    return MetricRequest(kind, filters, calendar), scope
+
+
+def read_metric(
+    reader: MetricReader,
+    session: Session,
+    user: User,
+    kind: MetricKind,
+    filters: MetricFilters = MetricFilters(),
+    *,
+    calendar: Calendar | None = None,
+    settled: bool = False,
+) -> list[MetricRow]:
+    """Validate one catalog request and resolve current permissions before reading.
+
+    Pass *settled* only when the projection had no pending source changes; the
+    caller must read again unsettled if that stops being true during the read.
+    """
+    request, scope = authorized_request(session, user, kind, filters, calendar, settled)
+    return checked_rows(request, reader.read(request, scope))
+
+
+def checked_rows(request: MetricRequest, rows: list[MetricRow]) -> list[MetricRow]:
+    """Refuse rows whose keys or measures differ from the catalog's declaration."""
+    kind = request.kind
+    definition = METRICS[kind]
     keys = set(definition.keys)
-    if calendar is not None:
+    if request.calendar is not None:
         keys.add("bucket")
     for row in rows:
         if row.keys.keys() != keys or row.values.keys() != definition.outputs.keys():

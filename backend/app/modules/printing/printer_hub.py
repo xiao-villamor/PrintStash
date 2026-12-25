@@ -11,6 +11,7 @@ import asyncio
 import math
 import threading
 import time
+from collections.abc import Mapping
 from concurrent.futures import Future
 from copy import deepcopy
 from dataclasses import dataclass, replace
@@ -42,8 +43,13 @@ from app.modules.printing.energy import idle
 from app.modules.printing.energy.attribution import Interval
 from app.modules.printing.external_artifacts import capture_external_artifact
 from app.modules.printing.material_reports import record_material_report
-from app.modules.printing.printer_provider import PrinterProviderClient, ProviderError
+from app.modules.printing.printer_provider import (
+    PrinterProviderClient,
+    ProviderError,
+    status_from_reply,
+)
 from app.modules.printing.printer_reports import (
+    BAMBU_COUNTER_FIELDS,
     LIVE_RUN_KEYS,
     MOONRAKER_MEASUREMENTS,
     NO_ACTIVE_JOB_STATES,
@@ -106,7 +112,7 @@ class _LiveRun:
 
 def _merge_frame(
     snapshot: dict[str, dict[str, object]],
-    status: dict[str, object],
+    status: Mapping[str, object],
     provider: PrinterProvider | None,
 ) -> dict[str, dict[str, object]]:
     """Merge a partial frame into the snapshot and return what it carried."""
@@ -117,6 +123,40 @@ def _merge_frame(
         reset_moonraker_measurements(
             snapshot.setdefault("print_stats", {}), changes["print_stats"]
         )
+    if provider is PrinterProvider.BAMBU_LAN and "print_stats" in changes:
+        previous = snapshot.get("print_stats", {})
+        incoming = changes["print_stats"]
+        display_update = (
+            previous.get("external_gcode_file")
+            and not incoming.get("external_gcode_file")
+            and incoming.get("filename") is not None
+            and incoming["filename"] == incoming.get("external_display_name")
+        )
+        started = (
+            incoming.get("state") in ("printing", "paused")
+            and previous.get("state") in NO_ACTIVE_JOB_STATES | TERMINAL_REPORT_STATES
+        )
+        changed = any(
+            key in incoming
+            and previous.get(key) is not None
+            and incoming[key] != previous[key]
+            for key in LIVE_RUN_KEYS
+            if key != "filename" or not display_update
+        )
+        if display_update and not (started or changed):
+            changes["print_stats"] = {
+                key: value for key, value in incoming.items() if key != "filename"
+            }
+        if started or changed:
+            cleared = (*BAMBU_COUNTER_FIELDS, "external_nozzle_diameter")
+            changes["print_stats"] = {
+                **{field: None for field in cleared if field in previous},
+                **incoming,
+            }
+            changes["virtual_sdcard"] = {
+                "progress": None,
+                **changes.get("virtual_sdcard", {}),
+            }
     for name, fields in changes.items():
         snapshot.setdefault(name, {}).update(fields)
     return changes
@@ -124,13 +164,14 @@ def _merge_frame(
 
 def _reconciliation_facts(
     print_stats: dict[str, object],
-    status: dict[str, object],
+    status: Mapping[str, object],
     client: PrinterProviderClient | None,
 ) -> dict[str, object]:
     """Copy the merged print fields and add only what this process vouches for."""
     facts = dict(print_stats)
     for key in (
         "_moonraker_pending_start",
+        "_moonraker_pending_invalidated",
         "_moonraker_pending_terminal",
         "_moonraker_resume_active",
     ):
@@ -155,6 +196,7 @@ def _add_provisional_start(
     if window.pending_start is None:
         return
     facts["_moonraker_pending_start"] = window.pending_start
+    facts["_moonraker_pending_invalidated"] = window.invalidated
     if (
         state in TERMINAL_REPORT_STATES
         and window.identity is not None
@@ -384,7 +426,7 @@ class PrinterHub:
             idle_session = idle.IdleSession(provider)
 
             async def on_status(
-                status: dict[str, object],
+                status: Mapping[str, object],
                 provider_client: PrinterProviderClient = client,
                 evidence: idle.IdleSession = idle_session,
                 source: object = connection,
@@ -404,9 +446,12 @@ class PrinterHub:
                 )
 
             try:
-                initial = await client.query_status()
-                initial_status = initial.get("result", {}).get("status", {})
-                if isinstance(initial_status, dict) and initial_status:
+                initial_status = status_from_reply(await client.query_status())
+                if initial_status is None:
+                    raise ProviderError(
+                        "provider_invalid_response", code="provider_invalid_response"
+                    )
+                if initial_status:
                     await self._handle_status(
                         printer_id,
                         initial_status,
@@ -516,7 +561,7 @@ class PrinterHub:
     async def _handle_status(
         self,
         printer_id: int,
-        status: dict[str, object],
+        status: Mapping[str, object],
         *,
         client: PrinterProviderClient | None = None,
         connection: object | None = None,
@@ -739,7 +784,7 @@ class PrinterHub:
     async def _sync_materials(
         self,
         printer_id: int,
-        status: dict[str, object],
+        status: Mapping[str, object],
         changes: dict[str, dict[str, object]],
         snap: dict[str, dict[str, object]],
         provider: PrinterProvider | None,

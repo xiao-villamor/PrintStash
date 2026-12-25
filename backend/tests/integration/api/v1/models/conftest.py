@@ -18,8 +18,6 @@ from app.db.models import (
     Collection,
     CollectionPermission,
     CollectionRole,
-    File,
-    FileType,
     Model,
     User,
 )
@@ -43,38 +41,6 @@ def make_model(db_session: Session):
             hash=f"{made['n']:064d}",
             **overrides,
         )
-
-    return build
-
-
-@pytest.fixture
-def make_file(db_session: Session):
-    """A file under a model, versioned so repeated calls do not collide."""
-    made = {"n": 0}
-
-    def build(
-        model: Model,
-        *,
-        file_type: FileType = FileType.GCODE,
-        filename: str | None = None,
-        **overrides: Any,
-    ) -> File:
-        made["n"] += 1
-        name = filename or f"file-{made['n']}.gcode"
-        row = File(
-            model_id=model.id,
-            path=f"/data/files/{model.slug}/v{made['n']}/{name}",
-            original_filename=name,
-            file_type=file_type,
-            version=overrides.pop("version", made["n"]),
-            size_bytes=overrides.pop("size_bytes", 123),
-            sha256=overrides.pop("sha256", f"{made['n']:064d}"),
-            **overrides,
-        )
-        db_session.add(row)
-        db_session.commit()
-        db_session.refresh(row)
-        return row
 
     return build
 

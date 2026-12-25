@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from collections import OrderedDict
 from datetime import timedelta
 from typing import cast
 
@@ -82,6 +83,131 @@ def _seed_stale_cache(user_id: int) -> tuple[int, str, str]:
 
 class TestProviderMetadataCache:
     """Caching a provider's answer per owner, and re-checking when the connection changes."""
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "change",
+        ["reconnect", "refresh_before_reply", "other_owner", "other_provider"],
+    )
+    async def test_invalidation_during_provider_fetch(
+        self, db_session: Session, monkeypatch: pytest.MonkeyPatch, change: str
+    ) -> None:
+        monkeypatch.setattr(
+            provider_metadata_cache, "_provider_metadata_cache", OrderedDict()
+        )
+        user = build_user(db_session, "in-flight")
+        assert user.id is not None
+        owner = user.id
+        provider_connections.connect_cults(db_session, owner, "first", "password")
+        db_session.commit()
+        started = asyncio.Event()
+        release = asyncio.Event()
+        calls = 0
+        url = "https://cults3d.com/en/3d-model/art/widget"
+        context = import_resolvers.ProviderResolutionContext(
+            owner, SQLiteSessionFactory(db_session.get_bind().engine)
+        )
+
+        async def metadata(_session, _user_id: int, item: str):
+            nonlocal calls
+            calls += 1
+            title = "Original" if calls == 1 else "Updated"
+            if calls == 1:
+                started.set()
+                await release.wait()
+            return ProviderModelMetadata(
+                item,
+                title,
+                None,
+                None,
+                None,
+                identity=ProviderIdentity(
+                    provider_id=item, canonical_slug=item, canonical_url=url
+                ),
+            )
+
+        monkeypatch.setattr(
+            provider_connections, "fetch_cults_model_metadata", metadata
+        )
+
+        async def resolve_title() -> str:
+            manifest = await import_resolvers.resolve_connected_provider_capture(
+                url, context
+            )
+            assert manifest is not None
+            return manifest.source.fields["title"].value
+
+        async with asyncio.timeout(5), asyncio.TaskGroup() as group:
+            original = group.create_task(resolve_title())
+            await started.wait()
+            if change == "other_owner":
+                provider_metadata_cache.invalidate_provider_metadata_cache(
+                    owner + 1, "cults"
+                )
+            elif change == "other_provider":
+                provider_metadata_cache.invalidate_provider_metadata_cache(
+                    owner, "myminifactory"
+                )
+            else:
+                provider_connections.connect_cults(
+                    db_session, owner, "second", "password"
+                )
+                db_session.commit()
+                if change == "refresh_before_reply":
+                    assert await resolve_title() == "Updated"
+            release.set()
+
+        assert original.result() == "Original"
+        changed = change in {"reconnect", "refresh_before_reply"}
+        assert await resolve_title() == ("Updated" if changed else "Original")
+        assert calls == (2 if changed else 1)
+
+    @pytest.mark.asyncio
+    async def test_cache_hits_update_lru_without_extending_ttl(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(
+            provider_metadata_cache, "_provider_metadata_cache", OrderedDict()
+        )
+        monkeypatch.setattr(provider_metadata_cache, "_PROVIDER_CACHE_MAX", 2)
+        now = utcnow()
+        monkeypatch.setattr(provider_metadata_cache, "utcnow", lambda: now)
+        context = import_resolvers.ProviderResolutionContext(1, _factory())
+        calls: list[str] = []
+
+        async def metadata(_session, _user_id: int, item: str):
+            calls.append(item)
+            return ProviderModelMetadata(
+                item,
+                f"Version {len(calls)}",
+                None,
+                None,
+                None,
+                identity=ProviderIdentity(
+                    provider_id=item,
+                    canonical_url=f"https://www.myminifactory.com/object/{item}",
+                ),
+            )
+
+        monkeypatch.setattr(provider_connections, "fetch_mmf_model_metadata", metadata)
+
+        async def title(item: str) -> str:
+            manifest = await import_resolvers.resolve_connected_provider_capture(
+                f"https://www.myminifactory.com/object/{item}", context
+            )
+            assert manifest is not None
+            return manifest.source.fields["title"].value
+
+        assert await title("123") == "Version 1"
+        assert await title("456") == "Version 2"
+        now += timedelta(minutes=5) - timedelta(microseconds=1)
+        assert await title("123") == "Version 1"
+        assert await title("789") == "Version 3"
+        assert await title("123") == "Version 1"
+        assert await title("456") == "Version 4"
+        now += timedelta(microseconds=1)
+        assert await title("123") == "Version 5"
+        assert calls == ["123", "456", "789", "456", "123"]
 
     def test_provider_metadata_cache_is_owner_scoped(
         self,

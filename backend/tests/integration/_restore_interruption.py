@@ -473,7 +473,7 @@ class RestorableVault:
     def disconnect(self) -> None:
         """Drop what only the memory of the previous process held."""
         get_session_factory().dispose()
-        duckdb_projection._close_analytics_database()
+        duckdb_projection.close_analytics_database()
         capacity.forget_transient_claims()
 
     def contents(self) -> Installation:

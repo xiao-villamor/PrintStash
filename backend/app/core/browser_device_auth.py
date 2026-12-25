@@ -6,18 +6,16 @@ only the capture routes that explicitly opt in accept a paired browser.
 
 from __future__ import annotations
 
-import hashlib
-
 from fastapi import Depends, HTTPException, Request, status
 from sqlmodel import Session, select
 
-from app.api.session_cookie import extract_access_token
+from app.core.opaque_tokens import credential_matches, token_digest
 from app.core.security import oauth2_scheme
+from app.core.session_cookie import extract_access_token
 from app.core.time import utcnow
 from app.db.models import BrowserDevice, User
 from app.db.session import get_session
 from app.modules.identity.auth import verify_access_token
-from app.modules.ingestion.provider_connections import credential_matches
 
 
 def verify_browser_device(
@@ -35,7 +33,7 @@ def verify_browser_device(
     if not credential:
         raise invalid
     # The lookup value is deterministic but the stored value is never returned.
-    credential_hash = hashlib.sha256(credential.encode("utf-8")).hexdigest()
+    credential_hash = token_digest(credential)
     device = session.exec(
         select(BrowserDevice).where(BrowserDevice.credential_hash == credential_hash)
     ).first()

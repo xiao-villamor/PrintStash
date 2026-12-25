@@ -17,6 +17,25 @@ _INSTANT = datetime(2026, 2, 1, 0, 0, 7, tzinfo=UTC)
 
 
 class TestTelemetrySample:
+    @pytest.mark.parametrize(
+        ("temperatures", "expected"),
+        [
+            ({"chamber": 31}, 31),
+            ({"chamber": 31, "temperature_sensor chamber": 0}, 0),
+            ({"temperature_sensor cabinet": 32}, None),
+            ({"temperature_sensor chamber": float("inf")}, None),
+        ],
+        ids=["typed-legacy", "canonical-zero", "other-sensor", "nonfinite"],
+    )
+    def test_selects_the_chamber_sensor(self, temperatures, expected):
+        snapshot = PrinterSnapshot(
+            temperatures={
+                key: TemperatureSnapshot(value) for key, value in temperatures.items()
+            }
+        )
+
+        assert from_snapshot(1, _INSTANT, snapshot, None).chamber_c == expected
+
     def test_records_offline_as_missing_measurements(self):
         sample = from_snapshot(1, _INSTANT, None, 2)
 

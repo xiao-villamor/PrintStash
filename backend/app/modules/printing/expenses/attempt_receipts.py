@@ -13,6 +13,7 @@ from sqlmodel import Session, col, select
 from app.core.errors import ErrorKind, OperationError
 from app.core.time import utcnow
 from app.db.models import (
+    AnalyticsFactKind,
     CollectionRole,
     File,
     Model,
@@ -33,7 +34,7 @@ from app.db.models.production_attempts import (
 )
 from app.db.scopes import live
 from app.db.transactions import begin_write
-from app.modules.analytics.outbox import invalidate_costs
+from app.modules.analytics.outbox import record_cost_changes
 from app.modules.identity import printer_rbac, rbac
 from app.modules.printing.energy.attribution import Source
 from app.modules.printing.expenses.attempt_costs import compose_attempt
@@ -409,7 +410,7 @@ def persist(
         result.energy, from_attributes=True
     ).model_dump(mode="json")
     work.proposal = None
-    invalidate_costs(session)
+    record_cost_changes(session, AnalyticsFactKind.COST_ATTEMPT, [result.attempt_id])
     return result
 
 

@@ -26,6 +26,7 @@ import { useFileReading } from "@/lib/queries/file-reading";
 import { toast } from "@/lib/toast";
 import {
   FileRead,
+  FileRevisionUpdate,
   ArtifactOutcomeRead,
   FileRevisionStatus,
   ModelPrinterFileRead,
@@ -327,7 +328,7 @@ export function RevisionsTab({
   const [revisionLabel, setRevisionLabel] = useState("");
   const [revisionStatus, setRevisionStatus] = useState<FileRevisionStatus | "">("");
   const [revisionNotes, setRevisionNotes] = useState("");
-  const [revisionRecommended, setRevisionRecommended] = useState(false);
+  const [recommendOnSave, setRecommendOnSave] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<FileRead | null>(null);
   const [deleteBusy, setDeleteBusy] = useState(false);
   const [selecting, setSelecting] = useState(false);
@@ -402,16 +403,17 @@ export function RevisionsTab({
     setRevisionLabel(file.revision_label ?? "");
     setRevisionStatus(file.revision_status ?? "");
     setRevisionNotes(file.revision_notes ?? "");
-    setRevisionRecommended(file.is_recommended);
+    setRecommendOnSave(false);
   }
 
   async function saveRevision(file: FileRead) {
-    const ok = await update(file, {
+    const patch: FileRevisionUpdate = {
       revision_label: revisionLabel,
       revision_status: revisionStatus || null,
       revision_notes: revisionNotes,
-      is_recommended: revisionRecommended,
-    });
+    };
+    if (recommendOnSave) patch.is_recommended = true;
+    const ok = await update(file, patch);
     if (ok) setEditingRevisionId(null);
   }
 
@@ -946,7 +948,7 @@ export function RevisionsTab({
                             </label>
                             <ChoiceField
                               label={uiText("Recommended Revision")}
-                              value={revisionRecommended ? "recommend" : "keep"}
+                              value={recommendOnSave ? "recommend" : "keep"}
                               options={[
                                 { value: "keep", label: uiText("Keep current recommendation") },
                                 {
@@ -954,7 +956,7 @@ export function RevisionsTab({
                                   label: uiText("Make this Revision recommended"),
                                 },
                               ]}
-                              onChange={(value) => setRevisionRecommended(value === "recommend")}
+                              onChange={(value) => setRecommendOnSave(value === "recommend")}
                               inline
                             />
                             <p className="border-t border-border pt-4 text-xs text-muted-foreground">

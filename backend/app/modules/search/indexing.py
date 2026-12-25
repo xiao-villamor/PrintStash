@@ -13,12 +13,13 @@ from printstash_core.inference import EmbeddingSpace as Space
 from printstash_core.inference.context import InferenceContext
 from printstash_core.search.passages import SubjectType
 from sqlalchemy import case, delete, literal, or_, update
+from sqlalchemy import select as sa_select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlmodel import Session, col, select
 
 from app.core.config import settings
-from app.core.errors import OperationError
+from app.core.errors import ErrorKind, OperationError
 from app.core.time import utcnow
 from app.db.models import (
     EmbeddingSpace,
@@ -29,6 +30,7 @@ from app.db.models import (
     SearchReconciliationState,
 )
 from app.db.session import SessionFactory
+from app.db.stored_ids import stored_id
 from app.modules.inference.configuration import embedding_provider
 from app.modules.search import configuration, generations, vector_index, vector_store
 from app.modules.search.access import passage_in_scope
@@ -54,23 +56,23 @@ def claim(session: Session) -> tuple[int, str] | None:
     if not configuration.settings(session).enabled:
         return None
     available = or_(
-        IndexGeneration.lease_token.is_(None),
-        IndexGeneration.lease_expires_at <= utcnow(),
+        col(IndexGeneration.lease_token).is_(None),
+        col(IndexGeneration.lease_expires_at) <= utcnow(),
     )
     ids = session.exec(
         select(IndexGeneration.id)
-        .join(EmbeddingSpace, EmbeddingSpace.id == IndexGeneration.space_id)
+        .join(EmbeddingSpace, col(EmbeddingSpace.id) == IndexGeneration.space_id)
         .where(
             col(IndexGeneration.state).in_(("active", "building")),
             col(EmbeddingSpace.profile).in_(
                 ("semantic_text", "thumbnail", "multiview", "point_cloud")
             ),
-            IndexGeneration.version_token.is_not(None),
+            col(IndexGeneration.version_token).is_not(None),
             col(IndexGeneration.cancel_requested).is_(False),
             IndexGeneration.phase != "verify_failed",
             available,
         )
-        .order_by(IndexGeneration.last_activity_at, IndexGeneration.id)
+        .order_by(col(IndexGeneration.last_activity_at), col(IndexGeneration.id))
         .limit(8)
     ).all()
     for generation_id in ids:
@@ -78,7 +80,7 @@ def claim(session: Session) -> tuple[int, str] | None:
         result = session.connection().execute(
             update(IndexGeneration)
             .where(
-                IndexGeneration.id == generation_id,
+                col(IndexGeneration.id) == generation_id,
                 available,
                 col(IndexGeneration.cancel_requested).is_(False),
                 col(IndexGeneration.state).in_(("active", "building")),
@@ -100,7 +102,8 @@ def release(session: Session, generation_id: int, token: str) -> None:
     session.exec(
         update(IndexGeneration)
         .where(
-            IndexGeneration.id == generation_id, IndexGeneration.lease_token == token
+            col(IndexGeneration.id) == generation_id,
+            col(IndexGeneration.lease_token) == token,
         )
         .values(lease_token=None, lease_expires_at=None, last_activity_at=utcnow())
     )
@@ -116,15 +119,15 @@ def pending(session: Session, generation: IndexGeneration) -> list[WorkInput]:
             SearchIndexFailure.passage_id == SearchPassage.id,
             SearchIndexFailure.input_hash == SearchPassage.content_hash,
             or_(
-                SearchIndexFailure.state == "quarantined",
-                SearchIndexFailure.retry_after > utcnow(),
+                col(SearchIndexFailure.state) == "quarantined",
+                col(SearchIndexFailure.retry_after) > utcnow(),
             ),
         )
         .exists()
     )
     previous = (
         select(PassageVector.vector_blob)
-        .join(IndexGeneration, IndexGeneration.id == PassageVector.generation_id)
+        .join(IndexGeneration, col(IndexGeneration.id) == PassageVector.generation_id)
         .where(
             IndexGeneration.space_id == generation.space_id,
             IndexGeneration.id != generation.id,
@@ -133,7 +136,7 @@ def pending(session: Session, generation: IndexGeneration) -> list[WorkInput]:
             PassageVector.native_dimension == space.dimension,
             PassageVector.unit_kind == "passage",
         )
-        .order_by(PassageVector.id.desc())
+        .order_by(col(PassageVector.id).desc())
         .limit(1)
         .correlate(SearchPassage)
         .scalar_subquery()
@@ -141,14 +144,16 @@ def pending(session: Session, generation: IndexGeneration) -> list[WorkInput]:
     statement = (
         select(SearchPassage, previous)
         .where(
-            SearchPassage.id.in_(generations.missing(session, generation.id, space)),
+            col(SearchPassage.id).in_(
+                generations.missing(session, stored_id(generation), space)
+            ),
             ~deferred,
         )
-        .order_by(SearchPassage.id)
+        .order_by(col(SearchPassage.id))
         .limit(settings.embedding_batch_size)
     )
     rows = session.exec(
-        statement.where(SearchPassage.id > generation.passage_after_id)
+        statement.where(col(SearchPassage.id) > generation.passage_after_id)
     ).all()
     if not rows and generation.passage_after_id:
         rows = session.exec(statement).all()
@@ -157,7 +162,7 @@ def pending(session: Session, generation: IndexGeneration) -> list[WorkInput]:
         value, truncated = document_input(space, passage.text)
         work.append(
             WorkInput(
-                passage.id,
+                stored_id(passage),
                 passage.content_hash,
                 value,
                 truncated or passage.truncated,
@@ -173,15 +178,15 @@ def deferred_retry_at(
     """Earliest retry still owed to a current, eligible passage."""
     return session.exec(
         select(SearchIndexFailure.retry_after)
-        .join(SearchPassage, SearchPassage.id == SearchIndexFailure.passage_id)
+        .join(SearchPassage, col(SearchPassage.id) == SearchIndexFailure.passage_id)
         .where(
             SearchIndexFailure.generation_id == generation.id,
             SearchIndexFailure.state == "retry",
-            SearchIndexFailure.retry_after > utcnow(),
+            col(SearchIndexFailure.retry_after) > utcnow(),
             SearchIndexFailure.input_hash == SearchPassage.content_hash,
-            SearchPassage.id.in_(generations.eligible(session, space)),
+            col(SearchPassage.id).in_(generations.eligible(session, space)),
         )
-        .order_by(SearchIndexFailure.retry_after)
+        .order_by(col(SearchIndexFailure.retry_after))
         .limit(1)
     ).first()
 
@@ -213,18 +218,18 @@ def publish(
     ).first()
     if current_source is None:
         return False
-    source = select(
-        SearchPassage.subject_type,
-        SearchPassage.subject_id,
+    source = sa_select(
+        col(SearchPassage.subject_type),
+        col(SearchPassage.subject_id),
         case(
-            (SearchPassage.subject_type == "model", SearchPassage.subject_id),
+            (col(SearchPassage.subject_type) == "model", SearchPassage.subject_id),
             else_=None,
         ).label("model_id"),
         literal(None).label("file_id"),
-        SearchPassage.id.label("passage_id"),
+        col(SearchPassage.id).label("passage_id"),
     ).where(
-        SearchPassage.id == item.passage_id,
-        SearchPassage.content_hash == item.content_hash,
+        col(SearchPassage.id) == item.passage_id,
+        col(SearchPassage.content_hash) == item.content_hash,
         passage_in_scope(generations.eligible(session, space)),
         select(IndexGeneration.id)
         .where(*generations.owned(generation_id, token))
@@ -252,8 +257,8 @@ def publish(
         session.add(generation)
         session.exec(
             delete(SearchIndexFailure).where(
-                SearchIndexFailure.generation_id == generation_id,
-                SearchIndexFailure.passage_id == item.passage_id,
+                col(SearchIndexFailure.generation_id) == generation_id,
+                col(SearchIndexFailure.passage_id) == item.passage_id,
             )
         )
     session.commit()
@@ -389,7 +394,7 @@ class IndexProcessor:
         self, generation_id: int, token: str, context: InferenceContext
     ) -> None:
         with self.sessions.scoped_session() as session:
-            generation = session.get(IndexGeneration, generation_id)
+            generation = session.get_one(IndexGeneration, generation_id)
             space = generations.contract(session, generation)
             old = (
                 session.get(IndexGeneration, generation.replaces_generation_id)
@@ -427,11 +432,11 @@ class IndexProcessor:
                 sample = session.exec(
                     select(PassageVector)
                     .where(
-                        PassageVector.id.in_(
+                        col(PassageVector.id).in_(
                             generations.current_vectors(session, generation_id, space)
                         )
                     )
-                    .order_by(PassageVector.id)
+                    .order_by(col(PassageVector.id))
                     .limit(1)
                 ).first()
                 if sample is not None:
@@ -472,7 +477,7 @@ class IndexProcessor:
             from app.modules.search import visual_index, visual_sources
 
             with self.sessions.scoped_session() as session:
-                claimed = session.get(IndexGeneration, generation_id)
+                claimed = session.get_one(IndexGeneration, generation_id)
                 visual = (
                     generations.contract(session, claimed).profile
                     in visual_sources.PROFILES
@@ -481,7 +486,7 @@ class IndexProcessor:
                 visual_index.process(self.sessions, generation_id, token, context)
                 return True
             with self.sessions.scoped_session() as session:
-                generation = session.get(IndexGeneration, generation_id)
+                generation = session.get_one(IndexGeneration, generation_id)
                 if generation.phase in {"reconcile", "final_reconcile"}:
                     if not generations.lock_owned(session, generation_id, token):
                         return True
@@ -656,6 +661,10 @@ class IndexProcessor:
                     and generation.auto_activate
                 ):
                     try:
+                        if generation.version_token is None:
+                            raise OperationError(
+                                "search_generation_not_found", kind=ErrorKind.NOT_FOUND
+                            )
                         generations.activate(
                             session, generation_id, generation.version_token
                         )

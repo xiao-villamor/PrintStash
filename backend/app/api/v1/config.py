@@ -19,8 +19,9 @@ from app.core.config import settings
 from app.core.security import allow_mcp_administration, require_superuser, require_user
 from app.db.models import SystemConfig, User
 from app.db.session import get_session
+from app.db.setup_state import is_configured
 from app.db.transactions import rollback_on_failure
-from app.modules.administration import config_edits, config_repository, runtime_config
+from app.modules.administration import config_edits, runtime_config
 from app.modules.identity import oidc
 from app.modules.identity.oidc import OIDCCheckOutcome
 from app.modules.storage.storage_backend.runtime import get_backend
@@ -519,9 +520,7 @@ def update_config(
             # Runtime remapping would make row-derived keys point at a new root or
             # bucket. There is intentionally no in-place shortcut: a future storage
             # migration must copy, verify, and atomically switch every exact object.
-            if config_repository.is_configured(
-                session
-            ) or runtime_config.has_storage_state(session):
+            if is_configured(session) or runtime_config.has_storage_state(session):
                 raise HTTPException(
                     status_code=status.HTTP_409_CONFLICT,
                     detail="storage_migration_required",

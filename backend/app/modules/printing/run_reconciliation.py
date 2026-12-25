@@ -9,11 +9,13 @@ notification either all land or none do.
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 
-from sqlalchemy import or_, update
+from printstash_core.printers.models import telemetry_counter, telemetry_diameter
+from sqlalchemy import ColumnElement, or_, update
+from sqlalchemy.orm import Mapped
 from sqlmodel import Session, col, select
 
 from app.core.logging import get_logger
@@ -48,11 +50,12 @@ from app.modules.printing import (
 from app.modules.printing.expenses import jobs as settlement_jobs
 from app.modules.printing.jobs import wake_dispatch_after_commit
 from app.modules.printing.printer_reports import (
+    BAMBU_COUNTER_FIELDS,
     BAMBU_ID_FIELDS,
     NO_ACTIVE_JOB_STATES,
     bambu_identity,
+    reported_duration,
     reported_float,
-    reported_int,
     reported_text,
 )
 from app.modules.printing.run_matching import (
@@ -71,6 +74,8 @@ from app.modules.printing.start_evidence import RunAge, proves_own_run
 from .unattributed import ensure_unattributed_artifact
 
 logger = get_logger("app.modules.printing.printer_hub")
+
+_JOBS_READ_AT_ONCE = 50
 
 _JOB_STATES = {
     "printing": PrintJobState.PRINTING,
@@ -238,14 +243,18 @@ def _reconcile_report(
         ):
             return None
     if job is not None and job.finished_at is not None:
+        if watched is not None and run_matching.starts_after_unnamed_cancellation(
+            job, report
+        ):
+            return None
         if run_matching.repeats_finished_run(job, report):
-            _name_finished_run(session, job, report)
-            if run_matching.ends_cancelled_run(
+            _record_finished_run(
+                session,
                 job,
                 report,
+                print_stats,
                 watched=memory.watched_job_id(report.printer_id) == job.id,
-            ):
-                _measure_cancelled_run(session, job, print_stats)
+            )
             return None
         job = None
         memory.active_jobs.pop(report.printer_id, None)
@@ -270,6 +279,25 @@ def _reconcile_report(
     )
 
 
+def _indexed_candidates(
+    printer_id: int, column: Mapped[str | None], value: str
+) -> ColumnElement[bool]:
+    """Seek one key even if SQLite last analyzed an all-NULL identity index.
+
+    An inclusive range with equal bounds matches exactly the supplied key.
+    SQLite can still seek that range when it discounts equality on this index.
+    """
+    identifiers = (
+        select(PrintJob.id, PrintJob.printer_id)
+        .where(column.between(value, value))
+        .cte()
+        .prefix_with("MATERIALIZED", dialect="sqlite")
+    )
+    return col(PrintJob.id).in_(
+        select(identifiers.c.id).where(identifiers.c.printer_id == printer_id)
+    )
+
+
 def _match_report(
     session: Session, memory: RunMemory, report: RunReport
 ) -> MatchDecision:
@@ -283,23 +311,36 @@ def _match_report(
             cached_job, report, has_start_intent
         ):
             return Matched(cached_job)
-    rows = session.exec(
+    jobs = PrinterJobs(session, report.printer_id)
+    eligible = (
         select(PrintJob)
         .where(
-            PrintJob.printer_id == report.printer_id,
             col(PrintJob.state) != PrintJobState.QUEUED,
             col(PrintJob.hold_reason).is_(None),
             live(PrintJob),
         )
-        .order_by(col(PrintJob.created_at).desc())
-    ).all()
+        .order_by(col(PrintJob.created_at).desc(), col(PrintJob.id).desc())
+    )
+    if report.run.run_id is not None:
+        identity = _indexed_candidates(
+            report.printer_id, col(PrintJob.provider_job_id), report.run.run_id
+        )
+        named = session.exec(eligible.where(identity)).all()
+        job = run_matching.match_named_run(
+            report,
+            named,
+            has_start_intent,
+            unanswered=_unanswered_start(session, report.printer_id, jobs),
+        )
+        if job is not None:
+            return Matched(job)
     now = utcnow()
-    job = run_matching.match_typed_identity(report, rows)
+    job = run_matching.match_typed_identity(report, jobs)
     if job is None:
         job = next(
             (
                 row
-                for row in run_matching.unknown_outcomes_named_by(report, rows, now=now)
+                for row in run_matching.unknown_outcomes_named_by(report, jobs, now=now)
                 if dispatch_leases.settle_unknown(
                     session, row, DispatchResolution.REBOUND
                 )
@@ -310,23 +351,65 @@ def _match_report(
         return Matched(job)
     return run_matching.match_run(
         report,
-        rows,
+        jobs,
         has_start_intent,
         now=now,
-        unanswered=_unanswered_start(session, report.printer_id, rows),
+        unanswered=_unanswered_start(session, report.printer_id, jobs),
     )
 
 
+class PrinterJobs(run_matching.RecordedJobs):
+    """Reads the printer's jobs from the database.
+
+    Without planner statistics SQLite prefers an index that is already in
+    order over a selective one, and then walks the whole history. So ``every``
+    sorts what it read, and only ``newest`` asks the database for the order.
+    The job it wants is usually the first, so that one is read on its own:
+    looking for a second could search the rest of the history.
+    """
+
+    def __init__(self, session: Session, printer_id: int) -> None:
+        self._session = session
+        self._history = select(PrintJob).where(
+            PrintJob.printer_id == printer_id,
+            col(PrintJob.state) != PrintJobState.QUEUED,
+            col(PrintJob.hold_reason).is_(None),
+            live(PrintJob),
+        )
+
+    def every(self, condition: ColumnElement[bool]) -> Sequence[PrintJob]:
+        return run_matching.newest_first(
+            self._session.exec(self._history.where(condition))
+        )
+
+    def newest(self, condition: ColumnElement[bool]) -> Iterator[PrintJob]:
+        matching = self._history.where(condition).order_by(
+            col(PrintJob.created_at).desc(), col(PrintJob.id).desc()
+        )
+        latest = self._session.exec(matching.limit(1)).first()
+        if latest is None:
+            return
+        yield latest
+        with self._session.exec(
+            matching.execution_options(yield_per=_JOBS_READ_AT_ONCE)
+        ) as jobs:
+            yield from (job for job in jobs if job is not latest)
+
+
 def _unanswered_start(
-    session: Session, printer_id: int, rows: Sequence[PrintJob]
+    session: Session, printer_id: int, jobs: PrinterJobs
 ) -> PrintJob | None:
     """The job with an unknown outcome that still keeps the printer reserved."""
-    unknown = [row for row in rows if row.error == dispatch_leases.OUTCOME_UNKNOWN]
-    if not unknown:
-        return None
     lease = session.get(PrinterDispatchLease, printer_id)
+    if lease is None:
+        return None
     return next(
-        (row for row in unknown if lease is not None and row.id == lease.job_id), None
+        (
+            row
+            for row in jobs.every(col(PrintJob.id) == lease.job_id)
+            if row.id == lease.job_id and row.error == dispatch_leases.OUTCOME_UNKNOWN
+        ),
+        None,
     )
 
 
@@ -369,24 +452,29 @@ def _name_unanswered_run(session: Session, job: PrintJob, report: RunReport) -> 
     session.commit()
 
 
-def _name_finished_run(session: Session, job: PrintJob, report: RunReport) -> None:
+def _name_finished_run(job: PrintJob, report: RunReport) -> bool:
     """Remember which run an operator closed, so the next one is told apart."""
     if (
         job.provider_job_id is not None
         or job.provider_started_at is not None
         or job.state not in _FINISHED_JOB_STATES
         or job.error == dispatch_leases.OUTCOME_UNKNOWN
-        or report.age_for(job) is not RunAge.NEW
-        or not _fill_run_identity(job, report, None)
+        or (
+            report.age_for(job) is not RunAge.NEW
+            and not run_matching.confirms_cancelled_start(job, report)
+        )
     ):
-        return
-    session.add(job)
-    production_attempts.record(session, job)
-    session.commit()
+        return False
+    return _fill_run_identity(job, report, None)
 
 
-def _measure_cancelled_run(
-    session: Session, job: PrintJob, print_stats: dict[str, object]
+def _record_finished_run(
+    session: Session,
+    job: PrintJob,
+    report: RunReport,
+    print_stats: dict[str, object],
+    *,
+    watched: bool,
 ) -> None:
     """Keep what a print cancelled in PrintStash used, once its printer says so.
 
@@ -394,18 +482,24 @@ def _measure_cancelled_run(
     cancelled print draws on no spool, so only the measurements and the cost
     that depends on them change.
     """
-    if not _capture_job_measurements(
+    named = _name_finished_run(job, report)
+    measured = run_matching.ends_cancelled_run(
+        job, report, watched=watched
+    ) and _capture_job_measurements(
         session, job, print_stats, preserve_started_measurements=True
-    ):
+    )
+    if not named and not measured:
         return
-    production_costing.finish_job_cost(job)
-    job.updated_at = utcnow()
+    if measured:
+        production_costing.finish_job_cost(job)
+        job.updated_at = utcnow()
     session.add(job)
     attempt = production_attempts.record(session, job)
-    if attempt is not None:
+    if measured and attempt is not None:
         settlement_jobs.request(session, attempt)
     session.commit()
-    nudge_projection()
+    if measured:
+        nudge_projection()
 
 
 def _watched_terminal_job(
@@ -639,14 +733,10 @@ def _fill_reported_fields(job: PrintJob, print_stats: dict[str, object]) -> bool
             )
         },
         **{
-            name: reported_int(print_stats.get(name))
-            for name in (
-                "external_plate_index",
-                "external_current_layer",
-                "external_total_layers",
-            )
+            name: telemetry_counter(print_stats.get(name))
+            for name in BAMBU_COUNTER_FIELDS
         },
-        "external_nozzle_diameter": reported_float(
+        "external_nozzle_diameter": telemetry_diameter(
             print_stats.get("external_nozzle_diameter")
         ),
     }
@@ -756,13 +846,13 @@ def _capture_job_measurements(
     *,
     preserve_started_measurements: bool,
 ) -> bool:
-    duration = reported_float(print_stats.get("total_duration"))
+    duration = reported_duration(print_stats.get("total_duration"))
     if duration is None:
-        duration = reported_float(print_stats.get("print_duration"))
+        duration = reported_duration(print_stats.get("print_duration"))
     sample = print_stats.get("filament_used")
     used_mm = reported_float(sample) if not isinstance(sample, bool) else None
     changed = False
-    if duration is not None and math.isfinite(duration) and duration >= 0:
+    if duration is not None:
         seconds = int(duration)
         if preserve_started_measurements and job.actual_duration_s is not None:
             seconds = max(seconds, job.actual_duration_s)

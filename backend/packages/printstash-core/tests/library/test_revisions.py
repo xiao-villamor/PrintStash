@@ -51,6 +51,23 @@ class MemoryUnitOfWork:
 
 
 class TestDeleteRevision:
+    def test_repairs_a_missing_recommendation(self):
+        state = RevisionState(
+            None,
+            (
+                RevisionSnapshot(1, 1, "gcode", False),
+                RevisionSnapshot(2, 4, "gcode", False),
+                RevisionSnapshot(3, 2, "gcode", False),
+                RevisionSnapshot(4, 5, "stl", False),
+            ),
+        )
+        uow = MemoryUnitOfWork(state)
+
+        result = delete_revision(1, 1, uow=uow)
+
+        assert result.promote_file_id == 2
+        assert [row.id for row in uow.state.files if row.is_recommended] == [2]
+
     def test_promotes_the_newest_surviving_gcode(self):
         uow = MemoryUnitOfWork(
             RevisionState(

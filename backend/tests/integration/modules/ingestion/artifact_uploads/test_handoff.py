@@ -16,6 +16,7 @@ from __future__ import annotations
 import errno
 import hashlib
 import json
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -479,6 +480,43 @@ class TestRunVerifiedUploadIngestion:
             ).all()
             == []
         )
+
+
+class TestTerminalWrite:
+    @pytest.mark.parametrize("event", ["cancel", "failure", "completed"])
+    def test_records_the_terminal_instant_once(
+        self, db_session: Session, make_job: MakeJob, owner: User, monkeypatch, event
+    ) -> None:
+        upload, job_id = _verified(
+            db_session, make_job, owner, updated_at=datetime(2025, 1, 1), version=4
+        )
+        subject = handoff.subject_key(upload.id)
+        instant = datetime(2026, 3, 5, 6, 7, 8, 999999, tzinfo=UTC)
+        monkeypatch.setattr(handoff, "utcnow", lambda: instant)
+
+        if event == "cancel":
+            work_service.cancel(job_id, actor=owner)
+        elif event == "failure":
+            build_job_context(job_id).finish(
+                JobOutcome.FAILED, error="boom", retryable=True
+            )
+        else:
+            build_job_context(job_id).settle(JobOutcome.COMPLETED)
+        db_session.expire_all()
+        row = db_session.get_one(ArtifactUploadSession, upload.id)
+        expected = (5, instant.replace(tzinfo=None))
+        assert (row.version, row.updated_at) == expected
+        saved = (row.state, row.error_code, row.retryable)
+
+        monkeypatch.setattr(handoff, "utcnow", lambda: instant.replace(year=2027))
+        UPLOAD.cancel(db_session, subject)
+        UPLOAD.on_failure(db_session, subject, "late failure")
+        UPLOAD.on_settled(db_session, subject)
+        db_session.commit()
+        db_session.expire_all()
+        row = db_session.get_one(ArtifactUploadSession, upload.id)
+        assert (row.version, row.updated_at) == expected
+        assert (row.state, row.error_code, row.retryable) == saved
 
 
 class TestCancel:

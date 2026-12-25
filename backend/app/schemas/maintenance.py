@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-from datetime import datetime
-
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.db.models import (
@@ -10,6 +8,7 @@ from app.db.models import (
     VaultAuditRunState,
     VaultAuditSeverity,
 )
+from app.schemas.instants import UtcInstant
 
 
 class VaultAuditCreate(BaseModel):
@@ -31,8 +30,8 @@ class VaultAuditFindingRead(BaseModel):
     # The stored details are not a JSON object: ``details`` is empty and a
     # repair is refused rather than acting on a guessed target.
     details_unreadable: bool = False
-    created_at: datetime
-    resolved_at: datetime | None = None
+    created_at: UtcInstant
+    resolved_at: UtcInstant | None = None
     resolved_by: int | None = None
 
 
@@ -47,13 +46,13 @@ class VaultAuditRunRead(BaseModel):
     progress: float
     current_phase: str | None = None
     error_code: str | None = None
-    started_at: datetime | None = None
-    finished_at: datetime | None = None
-    created_at: datetime
+    started_at: UtcInstant | None = None
+    finished_at: UtcInstant | None = None
+    created_at: UtcInstant
     trigger: str = "manual"
     scope: str = "vault"
-    scheduled_for: datetime | None = None
-    deadline_at: datetime | None = None
+    scheduled_for: UtcInstant | None = None
+    deadline_at: UtcInstant | None = None
     baseline_run_id: int | None = None
     planned_bytes: int = 0
     bytes_read: int = 0

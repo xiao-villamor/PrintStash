@@ -27,8 +27,8 @@ from app.db.models import (
     WorkPriority,
 )
 from app.db.session import get_session_factory
+from app.db.setup_state import is_configured
 from app.db.transactions import begin_write
-from app.modules.administration.config_repository import is_configured
 
 from .contracts import JobContext, JobDefinition, SkipReason, Step, WorkItem
 

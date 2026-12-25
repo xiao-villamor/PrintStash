@@ -15,6 +15,7 @@ from typing import Any
 import httpx
 import pytest
 from fastapi.testclient import TestClient
+from printstash_core_testkit.print_sim import PrintSim
 from printstash_core_testkit.printer_faults import ReportFault
 from sqlalchemy.exc import OperationalError
 from sqlmodel import Session, col, select
@@ -374,16 +375,23 @@ class TestExternalInterruption:
 
 
 class TestCancel:
-    def test_a_cancelled_print_leaves_the_spool_untouched(
-        self, db_session: Session
-    ) -> None:
-        """A cancelled print finishes as CANCELLED and writes no usage to Spoolman."""
-        app, state = create_app(
+    @pytest.fixture
+    def cancellable_print(self):
+        app, state = create_app(announce_history_start=True)
+        clock = [0.0]
+        state.sim = PrintSim(
             total_mm=1000.0,
             total_seconds=10.0,
             print_seconds=5.0,
-            announce_history_start=True,
+            monotonic=lambda: clock[0],
         )
+        return app, state, clock
+
+    def test_a_cancelled_print_leaves_the_spool_untouched(
+        self, cancellable_print, db_session: Session
+    ) -> None:
+        """A cancelled print finishes as CANCELLED and writes no usage to Spoolman."""
+        app, state, clock = cancellable_print
         running = start_server(app)
         try:
             printer_id, job_id = _seed(db_session, running.base_url, selected_plan=True)
@@ -394,6 +402,7 @@ class TestCancel:
 
                     async def body() -> None:
                         await _start_selected_print(http, job_id)
+                        clock[0] = 1.25
                         await _wait_job_state(job_id, PrintJobState.PRINTING)
                         await http.post("/printer/print/cancel")
                         await _wait_job_state(job_id, PrintJobState.CANCELLED)
@@ -413,14 +422,13 @@ class TestCancel:
             running.stop()
 
     def test_a_print_cancelled_in_printstash_keeps_what_it_used(
-        self, db_session: Session, client: TestClient, auth_headers: dict[str, str]
+        self,
+        cancellable_print,
+        db_session: Session,
+        client: TestClient,
+        auth_headers: dict[str, str],
     ) -> None:
-        app, state = create_app(
-            total_mm=1000.0,
-            total_seconds=10.0,
-            print_seconds=5.0,
-            announce_history_start=True,
-        )
+        app, state, clock = cancellable_print
         running = start_server(app)
         try:
             printer_id, job_id = _seed(db_session, running.base_url, selected_plan=True)
@@ -440,6 +448,7 @@ class TestCancel:
 
                     async def body() -> None:
                         await _start_selected_print(http, job_id)
+                        clock[0] = 1.25
                         await _wait_job_state(job_id, PrintJobState.PRINTING)
                         response = await asyncio.to_thread(
                             client.post,
@@ -456,6 +465,7 @@ class TestCancel:
             with get_session_factory().session() as session:
                 [job] = session.exec(select(PrintJob)).all()
                 assert job.state is PrintJobState.CANCELLED
+                assert job.filament_used_mm == 250.0
                 assert job.filament_used_g is not None and job.filament_used_g > 0
             assert state.spoolman_use_count == 0
             assert state.spools[1]["remaining_weight"] == start_weight

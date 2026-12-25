@@ -78,7 +78,16 @@ export function isAuthoredErrorMessage(message: string): boolean {
 
 /** `fetch` rejection messages: Chromium, Firefox, WebKit, then Node/undici. */
 const FETCH_FAILURE =
-  /^(Failed to fetch|NetworkError when attempting to fetch resource\.?|Load failed|fetch failed)$/;
+  /^(Failed to fetch|network error|NetworkError when attempting to fetch resource\.?|Error in input stream|Load failed|The network connection was lost\.|The Internet connection appears to be offline\.|The request timed out\.|fetch failed)$/;
+
+const PROXY_FAILURE_STATUSES = new Set([502, 503, 504]);
+
+/** Whether PrintStash itself never answered: the network failed or a proxy replied in its place. */
+export function isConnectionFailure(cause: unknown): boolean {
+  if (cause instanceof ApiError)
+    return PROXY_FAILURE_STATUSES.has(cause.status) && cause.code === String(cause.status);
+  return cause instanceof TypeError && FETCH_FAILURE.test(cause.message);
+}
 
 /**
  * Parse a caught error value into an ApiError.
@@ -212,6 +221,7 @@ const ERROR_MESSAGES = {
     "The printer finished measuring, but the new grid could not be read. Refresh the bed mesh.",
   part_cooling_fan_unavailable: "The printer did not report a controllable part cooling fan.",
   operation_not_supported_for_provider: "This action is unavailable for the printer integration.",
+  provider_invalid_response: "The provider sent an invalid response. Try again later.",
   provider_transport_error:
     "Could not connect to the printer. Check its address and network connection, then retry.",
   printer_permission_denied: "Your role does not allow this printer action.",

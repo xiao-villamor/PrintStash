@@ -2,6 +2,7 @@
 
 import httpx
 import pytest
+from jsonschema import Draft202012Validator
 
 from app.db.models import PrinterRole
 from app.modules.printing import moonraker
@@ -291,7 +292,7 @@ class TestPrinterConfigFiles:
         assert response.status_code == 413
 
     def test_validation_never_echoes_config_contents(
-        self, client, auth_headers, remote
+        self, client, auth_headers, remote, app
     ):
         printer, _ = remote
         response = _save(
@@ -299,6 +300,18 @@ class TestPrinterConfigFiles:
         )
         assert response.status_code == 422
         assert "# sample secret" not in response.text
+        assert response.json() == {"detail": "request_validation_failed"}
+        document = app.openapi()
+        route = document["paths"]["/api/v1/printers/{printer_id}/config/file"]
+        for method in ("put", "get"):
+            schema = route[method]["responses"]["422"]["content"]["application/json"][
+                "schema"
+            ]
+            validator = Draft202012Validator(
+                {**schema, "components": document["components"]}
+            )
+            assert validator.is_valid(response.json()) == (method == "put")
+            assert not validator.is_valid({**response.json(), "content": "private"})
 
     def test_file_stream_limit_applies_even_when_listing_size_is_stale(
         self, client, auth_headers, remote, monkeypatch

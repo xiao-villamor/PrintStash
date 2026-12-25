@@ -1,4 +1,5 @@
 /** Every change to Home's grid yields a layout the server accepts: no overlap, no gap above. */
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { Placement } from "@/lib/api/home";
 import {

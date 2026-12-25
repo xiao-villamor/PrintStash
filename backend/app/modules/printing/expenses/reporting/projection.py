@@ -7,6 +7,7 @@ from datetime import datetime, timedelta
 from decimal import Decimal
 
 from app.core.time import ensure_utc
+from app.db.models.expense_catalog import ExpenseCategory
 from app.db.models.types import PrintJobState
 from app.modules.printing.energy.attribution import Source
 from app.schemas.attempt_receipts import EnergySummary
@@ -25,7 +26,6 @@ from app.schemas.cost_reports import (
     ReportTotals,
     TimeCoverage,
 )
-from app.schemas.expenses import ExpenseCategory
 
 from .facts import Attempt, Energy, Entry, known_sum, micro
 

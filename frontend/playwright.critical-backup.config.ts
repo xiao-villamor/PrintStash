@@ -1,3 +1,4 @@
+import { browserReporters } from "./tests/critical-reporter";
 import { defineConfig } from "@playwright/test";
 import { DESKTOP_CHROMIUM } from "./tests/playwright-desktop";
 
@@ -15,7 +16,7 @@ export default defineConfig({
   forbidOnly: Boolean(process.env.CI),
   retries: 0,
   workers: 1,
-  reporter: process.env.CI ? [["github"], ["html", { open: "never" }]] : "list",
+  reporter: browserReporters(),
   use: {
     baseURL: `http://127.0.0.1:${port}`,
     actionTimeout: 20_000,

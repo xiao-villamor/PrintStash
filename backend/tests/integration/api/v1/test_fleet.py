@@ -36,6 +36,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from jsonschema import Draft202012Validator
 from printstash_core.printers import LastRun
 from sqlalchemy import event
 from sqlmodel import Session, select
@@ -44,6 +45,7 @@ from app.core.time import ensure_utc, utcnow
 from app.db.models import (
     CollectionRole,
     FeedHoldReason,
+    File,
     FileRevisionStatus,
     FileType,
     JobKind,
@@ -373,6 +375,36 @@ class TestCreateQueueJobRouting:
 
 class TestListQueueJobs:
     """Reading and reordering the queue."""
+
+    @pytest.mark.parametrize(
+        ("evidence", "exact"),
+        [
+            ("project_archived", True),
+            ("gcode_archived", True),
+            ("legacy_archived", False),
+        ],
+    )
+    def test_preserves_unassigned_job_evidence(
+        self,
+        client,
+        auth_headers,
+        make_print_job,
+        make_file,
+        make_model,
+        evidence,
+        exact,
+    ):
+        job = make_print_job(
+            make_file(make_model()), source="external", artifact_evidence=evidence
+        )
+        response = client.get("/api/v1/fleet/queue", headers=auth_headers)
+        assert response.status_code == 200
+        [row] = response.json()
+        assert row["id"] == job.id
+        assert row["printer_id"] is None
+        assert "stock_held" not in row
+        assert row["artifact_evidence"] == evidence
+        assert (row["reproducibility"]["level"] == "exact") is exact
 
     def test_keeps_a_total_queue_order_through_a_reorder_then_a_delete(
         self,
@@ -1096,6 +1128,31 @@ class TestCheckCompatibility:
 class TestCreateBatch:
     """`POST /fleet/batches` — queue N copies of one file across the fleet."""
 
+    def test_reads_the_plates_once_away_from_the_event_loop(
+        self,
+        client: TestClient,
+        auth_headers: dict[str, str],
+        make_printer: MakePrinter,
+        sliced_container: File,
+        reads_on_the_loop: list[bool],
+    ) -> None:
+        printer = make_printer(status=PrinterStatus.READY)
+
+        response = client.post(
+            "/api/v1/fleet/batches",
+            headers=auth_headers,
+            json={
+                "file_id": sliced_container.id,
+                "quantity": 2,
+                "strategy": "manual",
+                "printer_id": printer.id,
+            },
+        )
+
+        assert response.status_code == 201, response.text
+        assert [job["plate_index"] for job in response.json()["jobs"]] == [10, 10]
+        assert reads_on_the_loop == [False]
+
     def test_refuses_an_automatic_strategy_from_a_non_superuser(
         self, client: TestClient, db_session: Session
     ) -> None:
@@ -1236,7 +1293,7 @@ class TestCreateBatch:
         assert len(db_session.exec(select(PrintJob)).all()) == 3
 
     def test_refuses_another_batch_under_a_used_request(
-        self, client: TestClient, auth_headers, db_session: Session
+        self, client: TestClient, auth_headers, db_session: Session, app: FastAPI
     ) -> None:
         _fleet_printer(db_session, "Batch target")
         artifact = a_gcode_artifact(db_session, "Queue cube")
@@ -1250,6 +1307,16 @@ class TestCreateBatch:
 
         assert changed.status_code == 409, changed.text
         assert changed.json()["detail"] == "enqueue_request_conflict"
+        document = app.openapi()
+        response = document["paths"]["/api/v1/fleet/batches"]["post"]["responses"][
+            "409"
+        ]
+        schema = response["content"]["application/json"]["schema"]
+        validator = Draft202012Validator(
+            {**schema, "components": document["components"]}
+        )
+        validator.validate(changed.json())
+        assert not validator.is_valid({"detail": "unrecognized_conflict"})
         assert len(db_session.exec(select(PrintJob)).all()) == 3
 
     def test_a_repeat_requires_the_role_on_every_current_printer(
@@ -1345,6 +1412,55 @@ class TestCreateBatch:
 
 
 class TestCreateQueueJob:
+    def test_reads_the_plates_once_away_from_the_event_loop(
+        self,
+        client: TestClient,
+        auth_headers: dict[str, str],
+        make_printer: MakePrinter,
+        sliced_container: File,
+        reads_on_the_loop: list[bool],
+    ) -> None:
+        printer = make_printer(status=PrinterStatus.READY)
+
+        response = client.post(
+            "/api/v1/fleet/queue",
+            headers=auth_headers,
+            json={
+                "file_id": sliced_container.id,
+                "strategy": "manual",
+                "printer_id": printer.id,
+            },
+        )
+
+        assert response.status_code == 201, response.text
+        assert response.json()["plate_index"] == 10
+        assert reads_on_the_loop == [False]
+
+    def test_refuses_a_plate_the_container_does_not_have(
+        self,
+        client: TestClient,
+        auth_headers: dict[str, str],
+        db_session: Session,
+        make_printer: MakePrinter,
+        sliced_container: File,
+    ) -> None:
+        printer = make_printer(status=PrinterStatus.READY)
+
+        response = client.post(
+            "/api/v1/fleet/queue",
+            headers=auth_headers,
+            json={
+                "file_id": sliced_container.id,
+                "strategy": "manual",
+                "printer_id": printer.id,
+                "plate_index": 3,
+            },
+        )
+
+        assert response.status_code == 400, response.text
+        assert response.json()["detail"] == "embedded_gcode_not_found"
+        assert db_session.exec(select(PrintJob)).all() == []
+
     def test_create_queue_job_403_for_non_superuser_non_manual_strategy(
         self, client: TestClient, db_session: Session
     ) -> None:
@@ -1494,6 +1610,92 @@ class TestRequireQueueJobRole:
 
 
 class TestPatchQueueJob:
+    @pytest.fixture
+    def queued_job(
+        self, client: TestClient, auth_headers, db_session: Session, make_printer
+    ) -> dict:
+        make_printer()
+        artifact = a_gcode_artifact(db_session, "Queue cube")
+        return client.post(
+            "/api/v1/fleet/queue",
+            headers=auth_headers,
+            json={"file_id": artifact.id, "strategy": "least_busy"},
+        ).json()
+
+    @pytest.mark.parametrize(
+        ("shift", "suffix"),
+        [(timedelta(), ""), (timedelta(), "Z"), (timedelta(hours=2), "+02:00")],
+        ids=["naive-utc", "utc", "offset"],
+    )
+    def test_accepts_returned_version_in_equivalent_timezones(
+        self,
+        client: TestClient,
+        auth_headers,
+        queued_job: dict,
+        shift: timedelta,
+        suffix: str,
+    ) -> None:
+        version = datetime.fromisoformat(queued_job["updated_at"]).replace(tzinfo=None)
+        expected = (version + shift).isoformat() + suffix
+
+        response = client.patch(
+            f"/api/v1/fleet/queue/{queued_job['id']}",
+            headers=auth_headers,
+            json={"priority": "rush", "expected_updated_at": expected},
+        )
+
+        assert response.status_code == 200, response.text
+        assert response.json()["priority"] == "rush"
+
+    @pytest.mark.parametrize(
+        ("shift", "suffix"),
+        [(timedelta(), "+02:00"), (timedelta(microseconds=1), "Z")],
+        ids=["same-wall-time", "one-microsecond"],
+    )
+    def test_rejects_different_instant_without_writing(
+        self,
+        client: TestClient,
+        auth_headers,
+        queued_job: dict,
+        shift: timedelta,
+        suffix: str,
+    ) -> None:
+        version = datetime.fromisoformat(queued_job["updated_at"]).replace(tzinfo=None)
+        expected = (version + shift).isoformat() + suffix
+
+        response = client.patch(
+            f"/api/v1/fleet/queue/{queued_job['id']}",
+            headers=auth_headers,
+            json={"priority": "rush", "expected_updated_at": expected},
+        )
+
+        assert response.status_code == 409, response.text
+        assert response.json()["detail"] == "queue_job_changed"
+        [saved] = client.get("/api/v1/fleet/queue", headers=auth_headers).json()
+        assert saved["priority"] == queued_job["priority"]
+        assert saved["updated_at"] == queued_job["updated_at"]
+
+    @pytest.mark.parametrize(
+        "expected", ["0001-01-01T00:00:00+01:00", "9999-12-31T23:59:59-01:00"]
+    )
+    def test_rejects_an_unrepresentable_version_without_writing(
+        self,
+        client: TestClient,
+        auth_headers,
+        queued_job: dict,
+        expected: str,
+    ) -> None:
+        response = client.patch(
+            f"/api/v1/fleet/queue/{queued_job['id']}",
+            headers=auth_headers,
+            json={"priority": "rush", "expected_updated_at": expected},
+        )
+
+        assert response.status_code == 422, response.text
+        [saved] = client.get("/api/v1/fleet/queue", headers=auth_headers).json()
+        assert saved["priority"] == queued_job["priority"]
+        assert saved["updated_at"] == queued_job["updated_at"]
+
     def test_patch_queue_job_404_for_missing_job(
         self, client: TestClient, auth_headers: dict[str, str]
     ) -> None:
@@ -2193,7 +2395,57 @@ class TestGetMaintenanceLog:
         assert resp.json()["detail"] == "printer_not_found"
 
 
+_invalid_log_fields = pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        pytest.param("category", " \t", id="blank-category"),
+        pytest.param("note", "\n ", id="blank-note"),
+        pytest.param("category", "x" * 64 + " ", id="long-category"),
+        pytest.param("note", "x" * 4096 + " ", id="long-note"),
+        pytest.param("performed_at", "0001-01-01T00:00:00+02:00", id="underflow"),
+    ],
+)
+
+
 class TestPostMaintenanceLog:
+    @pytest.mark.parametrize(
+        "performed_at",
+        ["2025-01-02T00:15:00.123456+02:00", "2025-01-01T22:15:00.123456"],
+    )
+    def test_records_the_utc_instant(
+        self, client, auth_headers, db_session, performed_at
+    ):
+        printer = build_printer(db_session)
+        url = f"/api/v1/fleet/printers/{printer.id}/maintenance-log"
+        response = client.post(
+            url,
+            headers=auth_headers,
+            json={
+                "category": "x" * 64,
+                "note": "n" * 4096,
+                "performed_at": performed_at,
+            },
+        )
+
+        assert response.status_code == 201, response.text
+        assert response.json()["performed_at"] == "2025-01-01T22:15:00.123456Z"
+        [saved] = client.get(url, headers=auth_headers).json()
+        assert saved == response.json()
+
+    @_invalid_log_fields
+    def test_rejects_invalid_entries_without_writing(
+        self, client, auth_headers, db_session, field, value
+    ):
+        printer = build_printer(db_session)
+        url = f"/api/v1/fleet/printers/{printer.id}/maintenance-log"
+        payload = {"category": "service", "note": "cleaned"}
+        payload[field] = value
+
+        response = client.post(url, headers=auth_headers, json=payload)
+
+        assert response.status_code == 422, response.text
+        assert client.get(url, headers=auth_headers).json() == []
+
     def test_post_maintenance_log_404_for_missing_printer(
         self, client: TestClient, auth_headers: dict[str, str]
     ) -> None:
@@ -2207,6 +2459,41 @@ class TestPostMaintenanceLog:
 
 
 class TestPatchMaintenanceLog:
+    def test_updates_the_utc_instant(self, client, auth_headers, db_session):
+        printer = build_printer(db_session)
+        log = build_printer_maintenance_log(db_session, printer)
+        url = f"/api/v1/fleet/printers/{printer.id}/maintenance-log"
+
+        response = client.patch(
+            f"{url}/{log.id}",
+            headers=auth_headers,
+            json={"performed_at": "2025-01-02T00:15:00.123456+02:00"},
+        )
+
+        assert response.status_code == 200, response.text
+        assert response.json()["performed_at"] == "2025-01-01T22:15:00.123456Z"
+        [saved] = client.get(url, headers=auth_headers).json()
+        assert saved == response.json()
+
+    @_invalid_log_fields
+    def test_rejects_invalid_edits_atomically(
+        self, client, auth_headers, db_session, field, value
+    ):
+        printer = build_printer(db_session)
+        log = build_printer_maintenance_log(db_session, printer)
+        url = f"/api/v1/fleet/printers/{printer.id}/maintenance-log"
+        before = client.get(url, headers=auth_headers).json()
+        assert before[0]["id"] == log.id
+
+        response = client.patch(
+            f"{url}/{log.id}",
+            headers=auth_headers,
+            json={field: value, "counter_value": 5},
+        )
+
+        assert response.status_code == 422, response.text
+        assert client.get(url, headers=auth_headers).json() == before
+
     def test_patch_maintenance_log_404_for_missing_log(
         self, client: TestClient, auth_headers: dict[str, str], db_session: Session
     ) -> None:
@@ -2612,10 +2899,7 @@ class TestFleet:
             "connection_name": "Private meter",
             "health": "connected",
             "watts": 163.5,
-            # Stored and served as naive UTC, like the meter endpoint.
-            "observed_at": (now - timedelta(seconds=30))
-            .replace(tzinfo=None)
-            .isoformat(),
+            "observed_at": (now - timedelta(seconds=30)).strftime("%Y-%m-%dT%H:%M:%SZ"),
         }
 
     def test_summary_withholds_power_older_than_ten_minutes(
@@ -2986,6 +3270,7 @@ class TestFleetOverview:
 
         assert response.status_code == 200
         assert [row["kind"] for row in response.json()["attention"]] == expected
+        assert response.json()["attention"][0]["updated_at"].endswith("Z")
         assert {row["printer"]["id"] for row in response.json()["attention"]} == {
             printer.id,
             errored.id,

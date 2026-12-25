@@ -46,7 +46,7 @@ export function usePrinterFileInventory(
       await mutation.mutateAsync({
         kind: "delete",
         printerId,
-        fileId: target.id,
+        file: target,
         signal: request.signal,
       });
       if (!request.isCurrent()) return;

@@ -106,11 +106,11 @@ def extraction_dependencies(
     if isinstance(row, MultipartModel):
         members = session.exec(
             select(MultipartModelChoice.model_id)
-            .where(MultipartModelChoice.multipart_model_id == row.id)
+            .where(col(MultipartModelChoice.multipart_model_id) == row.id)
             .order_by(
-                MultipartModelChoice.multipart_part_id,
-                MultipartModelChoice.sort_order,
-                MultipartModelChoice.id,
+                col(MultipartModelChoice.multipart_part_id),
+                col(MultipartModelChoice.sort_order),
+                col(MultipartModelChoice.id),
             )
             .limit(MAX_FIELD_ITEMS + 1)
         ).all()

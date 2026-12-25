@@ -14,6 +14,7 @@ from pathlib import Path
 
 from printstash_core.files import PublicationStrategy
 from sqlalchemy import func, update
+from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, col, select
 
 from app.core.config import settings
@@ -38,7 +39,7 @@ from ..staging_leases import holds_a_slot
 from .api_chunks import CHUNK_SIZE, ApiChunkUploadAdapter
 from .contracts import ChunkReceipt, UploadPlan, UploadRequest, VerifiedStagedArtifact
 from .native_parts import NativeMultipartUploadAdapter
-from .state import require_transition
+from .state import ArtifactUploadTransitionError, require_transition
 
 
 class ArtifactUploadError(ValueError):
@@ -137,6 +138,7 @@ class SqlArtifactUploadManager:
                     ),
                     ArtifactUploadSession.request_json == request_json,
                     col(ArtifactUploadSession.state).in_(_ACTIVE),
+                    ArtifactUploadSession.expires_at > utcnow(),
                 )
                 .order_by(
                     col(ArtifactUploadSession.created_at).desc(),
@@ -372,11 +374,8 @@ class SqlArtifactUploadManager:
             size_bytes=receipt.size_bytes,
             sha256=receipt.sha256.lower(),
         )
-        self.session.add(part)
-        self.transition(
-            upload,
-            ArtifactUploadState.UPLOADING,
-            received_bytes=previous_received + receipt.size_bytes,
+        self._record_part(
+            upload, part, received_bytes=previous_received + receipt.size_bytes
         )
         record_artifact_upload_bytes(
             upload.adapter_id, receipt.size_bytes, bypassed_api=False
@@ -456,15 +455,26 @@ class SqlArtifactUploadManager:
             sha256=checksum_sha256.lower(),
             provider_receipt_json=receipt_json,
         )
-        self.session.add(part)
-        self.transition(
-            upload,
-            ArtifactUploadState.UPLOADING,
-            received_bytes=previous_received + size_bytes,
-        )
+        self._record_part(upload, part, received_bytes=previous_received + size_bytes)
         record_artifact_upload_bytes(upload.adapter_id, size_bytes, bypassed_api=True)
         self.session.refresh(part)
         return part
+
+    def _record_part(
+        self,
+        upload: ArtifactUploadSession,
+        part: ArtifactUploadPart,
+        *,
+        received_bytes: int,
+    ) -> None:
+        self.session.add(part)
+        try:
+            self.transition(
+                upload, ArtifactUploadState.UPLOADING, received_bytes=received_bytes
+            )
+        except IntegrityError as exc:
+            self.session.rollback()
+            raise ArtifactUploadError("artifact_upload_state_conflict") from exc
 
     def finalize(
         self, session_id: str, actor: User
@@ -550,13 +560,33 @@ class SqlArtifactUploadManager:
         upload = self.get(session_id, actor)
         if upload.state == ArtifactUploadState.ABORTED:
             return upload
-        if upload.state in {ArtifactUploadState.COMPLETED, ArtifactUploadState.EXPIRED}:
-            raise ArtifactUploadError("artifact_upload_state_conflict")
-        self.adapter_for(upload).abort_owned(upload)
-        for part in self.parts(upload):
-            self.session.delete(part)
-        self.transition(upload, ArtifactUploadState.ABORTED)
-        return upload
+        self._require_abortable(upload)
+        with self.operation(session_id) as acquired:
+            if not acquired:
+                raise ArtifactUploadError("artifact_upload_state_conflict")
+            self.session.refresh(upload)
+            if upload.state == ArtifactUploadState.ABORTED:
+                return upload
+            self._require_abortable(upload)
+            adapter = self.adapter_for(upload)
+            if upload.state != ArtifactUploadState.FAILED or upload.retryable:
+                self.transition(
+                    upload,
+                    ArtifactUploadState.FAILED,
+                    error_code="artifact_upload_abort_pending",
+                    retryable=False,
+                )
+            adapter.abort_owned(upload)
+            for part in self.parts(upload):
+                self.session.delete(part)
+            return self.transition(upload, ArtifactUploadState.ABORTED, error_code=None)
+
+    @staticmethod
+    def _require_abortable(upload: ArtifactUploadSession) -> None:
+        try:
+            require_transition(upload.state, ArtifactUploadState.ABORTED)
+        except ArtifactUploadTransitionError as exc:
+            raise ArtifactUploadError("artifact_upload_state_conflict") from exc
 
     def adapter_for(
         self, upload: ArtifactUploadSession

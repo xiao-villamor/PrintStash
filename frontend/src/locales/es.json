@@ -3619,6 +3619,8 @@
     "one": "Se ha omitido {value1} archivo — aquí solo se aceptan archivos de modelo y archivos comprimidos ({value3}).",
     "other": "Se han omitido {value1} archivos — aquí solo se aceptan archivos de modelo y archivos comprimidos ({value3})."
   },
+  "uploads.waiting": "En espera",
+  "uploads.waitingForConnection": "Esperando la conexión. La carga continúa sola.",
   "uploads.queued": {
     "one": "{value1} carga en cola — sigue el progreso en el centro de tareas",
     "other": "{value1} cargas en cola — sigue el progreso en el centro de tareas"
@@ -5470,6 +5472,11 @@
   "multipart.mixedDeleteHelp": "Los modelos y conjuntos seleccionados se mueven a la papelera. Las carpetas se pueden restaurar desde la Papelera; sus modelos, por separado. Los modelos de un conjunto permanecen en la biblioteca salvo que también estén seleccionados o dentro de una carpeta seleccionada.",
   "library.selectAllMatching": "Seleccionar todos los elementos coincidentes",
   "library.matchingSelected": "{count} elementos coincidentes seleccionados",
+  "library.matchingProgress": "Seleccionando… {count} de {total}",
+  "library.matchingStoppedAt": "Selección detenida en {count} de {total}",
+  "library.matchingStopped": "Selección detenida",
+  "library.continueMatching": "Continuar",
+  "library.tooManyMatching": "Coinciden {count} elementos y solo se pueden seleccionar {limit} a la vez. Acota la búsqueda o los filtros.",
   "build.backToSet": "Volver al conjunto multiparte",
   "build.plan": "Detalles de la fabricación",
   "build.planHelp": "Asigna un nombre y elige cuántos objetos completos fabricar.",

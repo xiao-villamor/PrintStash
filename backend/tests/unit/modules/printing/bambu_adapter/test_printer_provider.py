@@ -26,6 +26,7 @@ import json
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import httpx
 import pytest
 from paho.mqtt import client as mqtt
 from paho.mqtt.packettypes import PacketTypes
@@ -732,27 +733,31 @@ class TestBambuLanProvider:
 
 
 class TestMoonrakerProviderListFiles:
+    async def _list(self, status: int, payload: object):
+        def respond(request: httpx.Request) -> httpx.Response:
+            assert request.method == "GET"
+            assert request.url.raw_path == b"/server/files/list?root=gcodes"
+            return httpx.Response(status, json=payload)
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+            with patch(
+                "app.modules.printing.moonraker.get_http_client", return_value=http
+            ):
+                provider = MoonrakerProvider("http://printer.invalid:7125")
+                return await provider.list_files()
+
     def test_list_files_returns_result_list(self):
-        provider = MoonrakerProvider("http://10.0.0.1:7125")
-        with patch.object(
-            provider.client,
-            "list_gcode_files",
-            new_callable=AsyncMock,
-            return_value={"result": [{"path": "a.gcode"}]},
-        ):
-            files = asyncio.run(provider.list_files())
+        files = asyncio.run(self._list(200, {"result": [{"path": "a.gcode"}]}))
         assert files == [{"path": "a.gcode"}]
 
-    def test_list_files_tolerates_non_list_result(self):
-        provider = MoonrakerProvider("http://10.0.0.1:7125")
-        with patch.object(
-            provider.client,
-            "list_gcode_files",
-            new_callable=AsyncMock,
-            return_value={"result": {"unexpected": "shape"}},
-        ):
-            files = asyncio.run(provider.list_files())
-        assert files == []
+    @pytest.mark.parametrize(
+        ("status", "payload"),
+        [(200, {"result": {"unexpected": "shape"}}), (206, {"result": []})],
+    )
+    def test_rejects_an_invalid_file_list_before_sync(self, status, payload):
+        with pytest.raises(ProviderError) as failure:
+            asyncio.run(self._list(status, payload))
+        assert failure.value.code == "provider_invalid_response"
 
 
 class TestBaseProviderDefaults:

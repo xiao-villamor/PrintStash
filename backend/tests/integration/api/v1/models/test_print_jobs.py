@@ -15,9 +15,11 @@ the comparison.
 
 from __future__ import annotations
 
+from datetime import datetime
+
 import pytest
 from fastapi.testclient import TestClient
-from sqlmodel import Session
+from sqlmodel import Session, select
 
 from app.core.time import utcnow
 from app.db.models import (
@@ -28,10 +30,13 @@ from app.db.models import (
     PrinterFile,
     PrinterProvider,
     PrintJobState,
+    ProductionAttempt,
 )
 from tests.factories import (
+    build_filament_profile,
     build_print_job,
     build_printer,
+    build_printer_file,
 )
 
 
@@ -77,6 +82,52 @@ class TestModelPrinterFiles:
         assert listed["printer_name"] == "Ender"
         assert listed["matched_by"] == "upload_history"
 
+    def test_orders_only_linked_files_by_printer_then_name(
+        self, client, auth_headers, db_session, model, make_file
+    ):
+        revision = make_file(model)
+        second = build_printer(db_session, name="Second")
+        first = build_printer(db_session, name="First")
+        build_printer_file(db_session, second, file=revision, remote_filename="a.gcode")
+        build_printer_file(db_session, first, file=revision, remote_filename="c.gcode")
+        build_printer_file(db_session, first, remote_filename="a.gcode")
+        build_printer_file(db_session, first, file=revision, remote_filename="b.gcode")
+
+        response = client.get(
+            f"/api/v1/models/{model.id}/printer-files", headers=auth_headers
+        )
+
+        assert response.status_code == 200, response.text
+        assert [
+            (row["printer_id"], row["remote_filename"]) for row in response.json()
+        ] == [
+            (first.id, "b.gcode"),
+            (first.id, "c.gcode"),
+            (second.id, "a.gcode"),
+        ]
+
+    def test_breaks_equal_display_names_by_inventory_id(
+        self, client, auth_headers, db_session, model, make_file
+    ):
+        revision = make_file(model)
+        first = build_printer(db_session, name="Twin")
+        second = build_printer(db_session, name="Twin")
+        for printer, identity in [(first, 502), (second, 501)]:
+            build_printer_file(
+                db_session,
+                printer,
+                id=identity,
+                file=revision,
+                remote_filename="same.gcode",
+            )
+
+        response = client.get(
+            f"/api/v1/models/{model.id}/printer-files", headers=auth_headers
+        )
+
+        assert response.status_code == 200, response.text
+        assert [row["printer_id"] for row in response.json()] == [second.id, first.id]
+
     def test_says_a_revision_is_on_no_printer(
         self, client: TestClient, auth_headers, model: Model, make_file
     ) -> None:
@@ -104,6 +155,38 @@ class TestListModelPrintJobs:
 
         assert response.status_code == 200, response.text
         assert response.json() == []
+
+    def test_skips_profile_reads_for_an_empty_history(
+        self, client, auth_headers, model, sql_statements
+    ):
+        with sql_statements.recording():
+            response = client.get(
+                f"/api/v1/models/{model.id}/print-jobs", headers=auth_headers
+            )
+
+        assert response.status_code == 200, response.text
+        assert response.json() == []
+        assert not any("filament_profiles" in q.sql for q in sql_statements.statements)
+
+    def test_prices_jobs_with_the_synced_filament_profile(
+        self, client, auth_headers, db_session, printer, model, make_file
+    ):
+        build_filament_profile(db_session, spoolman_filament_id=39, cost_per_kg=30.0)
+        build_print_job(
+            db_session,
+            make_file(model),
+            printer=printer,
+            state=PrintJobState.COMPLETED,
+            spool_filament_id=39,
+            filament_used_g=50.0,
+        )
+        response = client.get(
+            f"/api/v1/models/{model.id}/print-jobs", headers=auth_headers
+        )
+
+        assert response.status_code == 200, response.text
+        [job] = response.json()
+        assert job["filament_cost"] == 1.5
 
     def test_names_the_printer_each_job_ran_on(
         self,
@@ -192,6 +275,74 @@ class TestListModelPrintJobs:
 
 
 class TestCreateManualPrintJob:
+    @pytest.mark.parametrize(
+        ("started_at", "finished_at"),
+        [
+            ("2025-01-02T00:15:00.123456+02:00", "2025-01-02T01:15:00.654321+02:00"),
+            ("2025-01-01T22:15:00.123456", "2025-01-01T23:15:00.654321"),
+        ],
+    )
+    def test_records_the_same_utc_times_as_the_attempt(
+        self,
+        client,
+        auth_headers,
+        db_session,
+        model,
+        make_file,
+        printer,
+        started_at,
+        finished_at,
+    ):
+        url = f"/api/v1/models/{model.id}/print-jobs"
+        response = client.post(
+            url,
+            headers=auth_headers,
+            json={
+                "printer_id": printer.id,
+                "file_id": make_file(model).id,
+                "started_at": started_at,
+                "finished_at": finished_at,
+            },
+        )
+
+        assert response.status_code == 200, response.text
+        receipt = response.json()
+        [saved] = client.get(url, headers=auth_headers).json()
+        assert saved["id"] == receipt["id"]
+        attempt = db_session.exec(
+            select(ProductionAttempt).where(ProductionAttempt.job_id == receipt["id"])
+        ).one()
+        assert (
+            receipt["started_at"]
+            == saved["started_at"]
+            == "2025-01-01T22:15:00.123456Z"
+        )
+        assert (
+            receipt["finished_at"]
+            == saved["finished_at"]
+            == "2025-01-01T23:15:00.654321Z"
+        )
+        assert attempt.started_at == datetime(2025, 1, 1, 22, 15, 0, 123456)
+        assert attempt.finished_at == datetime(2025, 1, 1, 23, 15, 0, 654321)
+
+    @pytest.mark.parametrize("field", ["started_at", "finished_at"])
+    def test_rejects_utc_overflow_without_writing(
+        self, client, auth_headers, model, make_file, field
+    ):
+        url = f"/api/v1/models/{model.id}/print-jobs"
+        response = client.post(
+            url,
+            headers=auth_headers,
+            json={
+                "printer_name": "Garage Prusa",
+                "file_id": make_file(model).id,
+                field: "9999-12-31T23:59:59-02:00",
+            },
+        )
+
+        assert response.status_code == 422, response.text
+        assert client.get(url, headers=auth_headers).json() == []
+
     def test_links_a_job_to_a_printer_the_library_knows(
         self,
         client: TestClient,
@@ -355,7 +506,7 @@ class TestImportPrintJobsFromPrinter:
         settlement_queued,
     ):
         import httpx
-        from sqlmodel import col, select
+        from sqlmodel import col
 
         from app.db.models import AuditLog, FileRevisionStatus, JobKind, PrintJob
         from app.modules.administration.audit import install_audit_listeners

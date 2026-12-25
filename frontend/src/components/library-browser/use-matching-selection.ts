@@ -1,39 +1,79 @@
-import { useState } from "react";
-import { listLibraryPage } from "@/lib/api/library-browse";
+import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  MATCHING_ITEMS_LIMIT,
+  MatchingItems,
+  TooManyMatchingItems,
+} from "@/features/library/matching-items";
+import type { LibraryEntry } from "@/features/library/navigation-state";
+import { isUnknownOutcome } from "@/lib/errors";
+import { formatNumber } from "@/lib/format";
 import { uiText } from "@/lib/locale";
+import { getSessionVersion } from "@/lib/session-transport";
 import { toast } from "@/lib/toast";
-import type { ModelListItem, MultipartModelListItem } from "@/types";
 import type { LibraryPages } from "./use-library-pages";
 
-/** Reads every page of the current filters, and drops the answer once its visit has ended. */
+export interface MatchingRead {
+  status: "reading" | "interrupted";
+  count: number;
+  total: number | null;
+}
+
+/**
+ * Selects every item of the current filters. The read belongs to the visit that
+ * asked: leaving it or cancelling drops the answer, and a lost connection keeps
+ * what has arrived so the same read can go on.
+ */
 export function useMatchingSelection(
+  entry: LibraryEntry,
   params: LibraryPages["params"],
-  isCurrent: () => boolean,
-  onMatches: (models: ModelListItem[], multipart: MultipartModelListItem[]) => void,
+  onMatches: (matches: MatchingItems) => void,
 ) {
-  const [selectingMatches, setSelectingMatches] = useState(false);
-  async function selectMatching() {
-    setSelectingMatches(true);
+  const [state, setState] = useState<{ entry: LibraryEntry; read: MatchingRead } | null>(null);
+  const active = useRef<{ items: MatchingItems; controller: AbortController } | null>(null);
+  const cancelMatching = useCallback(() => {
+    active.current?.controller.abort();
+    active.current = null;
+    setState(null);
+  }, []);
+  useEffect(() => cancelMatching, [entry, cancelMatching]);
+
+  async function read(items: MatchingItems) {
+    const controller = new AbortController();
+    active.current?.controller.abort();
+    active.current = { items, controller };
+    const isCurrent = () => !controller.signal.aborted && entry.session === getSessionVersion();
+    const show = (status: MatchingRead["status"]) =>
+      setState({ entry, read: { status, count: items.count, total: items.total } });
+    show("reading");
     try {
-      const matches: ModelListItem[] = [];
-      const multipart: MultipartModelListItem[] = [];
-      let cursor: string | undefined;
-      do {
-        const page = await listLibraryPage({ ...params, cursor });
-        if (!isCurrent()) return;
-        multipart.push(
-          ...page.items.flatMap((item) => (item.kind === "multipart" ? [item.multipart] : [])),
-        );
-        matches.push(...page.items.flatMap((item) => (item.kind === "model" ? [item.model] : [])));
-        cursor = page.next_cursor ?? undefined;
-      } while (cursor !== undefined);
-      onMatches(matches, multipart);
-      toast.info(uiText("library.matchingSelected", { count: matches.length + multipart.length }));
+      await items.readOn(controller.signal, () => {
+        if (isCurrent()) show("reading");
+      });
+      if (!isCurrent()) return;
+      cancelMatching();
+      onMatches(items);
+      toast.info(uiText("library.matchingSelected", { count: items.count }));
     } catch (error) {
-      if (isCurrent()) toast.error(error);
-    } finally {
-      if (isCurrent()) setSelectingMatches(false);
+      if (!isCurrent()) return;
+      if (error instanceof TooManyMatchingItems) {
+        cancelMatching();
+        toast.error(
+          uiText("library.tooManyMatching", {
+            count: formatNumber(error.total),
+            limit: formatNumber(MATCHING_ITEMS_LIMIT),
+          }),
+        );
+        return;
+      }
+      if (isUnknownOutcome(error)) show("interrupted");
+      else cancelMatching();
+      toast.error(error);
     }
   }
-  return { selectingMatches, selectMatching };
+  return {
+    matchingRead: state?.entry === entry ? state.read : null,
+    selectMatching: () => read(new MatchingItems(params)),
+    resumeMatching: () => read(active.current?.items ?? new MatchingItems(params)),
+    cancelMatching,
+  };
 }

@@ -1467,6 +1467,27 @@ describe("attachTaskToImportJob", () => {
     unsubscribe();
   });
 
+  it("advances a restored legacy Job only for newer API instants", async () => {
+    tc.trackImportJob("legacy", "Import parts");
+    async function sync(updated_at: string, progress: number) {
+      listJobs.mockResolvedValue([
+        aJob({ job_id: "legacy", state: "running", updated_at, progress }),
+      ]);
+      await tc.syncImportJobs();
+    }
+    await sync("2026-06-14T12:00:00", 30);
+    vi.resetModules();
+    tc = await loadTaskCenter();
+    expect(tc.listTasks()[0]).toMatchObject({
+      serverUpdatedAt: "2026-06-14T12:00:00",
+      progress: 30,
+    });
+    await sync("2026-06-14T12:01:00.000002Z", 50);
+    expect(tc.listTasks()[0]).toMatchObject({ progress: 50 });
+    await sync("2026-06-14T14:01:00.000001+02:00", 40);
+    expect(tc.listTasks()[0]).toMatchObject({ progress: 50 });
+  });
+
   it("keeps a running Job's newer progress over a late older snapshot", async () => {
     const taskId = tc.createTask({
       title: "Prepare parts.zip",
@@ -1954,6 +1975,28 @@ describe("waitForImportJob", () => {
     // listening before it: with the first handler attached only afterwards, node
     // reports an unhandled rejection and vitest counts it as a run error even
     // though the test passes.
+    void pending.catch(() => {});
+    await vi.advanceTimersByTimeAsync(6_000);
+
+    await expect(pending).rejects.toThrow(/Timed out/);
+  });
+
+  it("waits out an outage longer than its own limit", async () => {
+    listJobs.mockRejectedValue(new TypeError("Failed to fetch"));
+    const pending = tc.waitForImportJob("job-1", "Import", 5_000);
+    void pending.catch(() => {});
+    await vi.advanceTimersByTimeAsync(60_000);
+
+    listJobs.mockResolvedValue([jobOne({ state: "completed" })]);
+    window.dispatchEvent(new Event("online"));
+    await vi.advanceTimersByTimeAsync(100);
+
+    await expect(pending).resolves.toMatchObject({ state: "completed" });
+  });
+
+  it("gives up when the server answers without the Jobs", async () => {
+    listJobs.mockRejectedValue(new Error("internal_server_error"));
+    const pending = tc.waitForImportJob("job-1", "Import", 5_000);
     void pending.catch(() => {});
     await vi.advanceTimersByTimeAsync(6_000);
 

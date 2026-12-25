@@ -54,17 +54,14 @@ def summaries(
 
 
 def has_open_candidates(session: Session, actor: User) -> ColumnElement[bool]:
-    return (
+    open_pairs = (
         visible_query(session, actor)
-        .with_only_columns(SimilarityCandidate.id)
-        .where(
-            or_(
-                SimilarityCandidate.model_a_id == Model.id,
-                SimilarityCandidate.model_b_id == Model.id,
-            ),
-            SimilarityCandidate.review_state == "open",
-            current_evidence(),
+        .with_only_columns(
+            SimilarityCandidate.model_a_id, SimilarityCandidate.model_b_id
         )
-        .correlate(Model)
-        .exists()
+        .where(SimilarityCandidate.review_state == "open", current_evidence())
+        .cte()
+    )
+    return col(Model.id).in_(
+        union_all(select(open_pairs.c.model_a_id), select(open_pairs.c.model_b_id))
     )

@@ -413,3 +413,35 @@ class TestRegenerateDerivatives:
         )
 
         assert response.status_code == 403, response.text
+
+    def test_rejects_a_read_only_admin_token(
+        self, client: TestClient, admin: User, db_session: Session, work_engine
+    ) -> None:
+        response = client.post(
+            f"/api/v1/admin/work/derivatives/{DerivativeKind.THUMBNAIL}/regenerate",
+            headers=_headers(admin, scope="read"),
+            json={"mode": "all"},
+        )
+
+        assert response.status_code == 401, response.text
+        assert response.json()["detail"] == "insufficient_scope"
+        assert db_session.exec(select(DerivativeGroupRegeneration)).all() == []
+        assert not _nudged(work_engine)
+
+    @pytest.mark.parametrize("mode", ["missing", "all"])
+    def test_reports_disabled_producers_as_a_conflict(
+        self, client: TestClient, admin: User, make_system_config, work_engine, mode
+    ) -> None:
+        make_system_config(
+            derivatives_mesh_enabled=False, derivatives_gcode_enabled=False
+        )
+
+        response = client.post(
+            f"/api/v1/admin/work/derivatives/{DerivativeKind.THUMBNAIL}/regenerate",
+            headers=_headers(admin),
+            json={"mode": mode},
+        )
+
+        assert response.status_code == 409, response.text
+        assert response.json()["detail"] == "derivative_group_disabled"
+        assert not _nudged(work_engine)

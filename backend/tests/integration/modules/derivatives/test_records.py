@@ -1205,6 +1205,8 @@ class TestRegenerations:
         make_derivative_group_regeneration,
         later: str,
     ) -> None:
+        from tests._statements import StatementLog
+
         earlier, newer = utcnow() - timedelta(hours=2), utcnow() - timedelta(hours=1)
         make_derivative_regeneration(
             DerivativeKind.THUMBNAIL,
@@ -1216,6 +1218,10 @@ class TestRegenerations:
             requested_at=newer if later == "group" else earlier,
         )
 
-        assert records.regenerations(
-            db_session, definitions=[JobKind.DERIVATIVES_MESH]
-        ) == {DerivativeKind.THUMBNAIL: newer}
+        with StatementLog().recording() as sql:
+            requests = records.regenerations(
+                db_session, definitions=[JobKind.DERIVATIVES_MESH]
+            )
+
+        assert requests == {DerivativeKind.THUMBNAIL: newer}
+        assert sql.count == 1

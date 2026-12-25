@@ -23,9 +23,10 @@ from pathlib import Path
 import pytest
 
 from app.main import app
-from tests.paths import BACKEND_DIR, FIXTURES_DIR
+from tests.paths import BACKEND_DIR, FIXTURES_DIR, REPO_ROOT
 
 CONTRACT_PATH = FIXTURES_DIR / "openapi_contract.json"
+JOB_FIELDS = REPO_ROOT / "frontend/src/generated/print-job-fields.ts"
 # Derived from this module, so the hint cannot name a file that moved away.
 REGENERATE_COMMAND = (
     "UPDATE_OPENAPI_CONTRACT=1 uv run pytest "
@@ -67,7 +68,59 @@ def _canonical_contract() -> str:
     return json.dumps(document, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
 
 
+def _job_field_type(field: dict, schemas: dict) -> str:
+    if "$ref" in field:
+        field = schemas[field["$ref"].removeprefix("#/components/schemas/")]
+    if "anyOf" in field:
+        return " | ".join(_job_field_type(part, schemas) for part in field["anyOf"])
+    if "enum" in field:
+        return " | ".join(json.dumps(value) for value in field["enum"])
+    return {
+        "integer": "number",
+        "number": "number",
+        "string": "string",
+        "boolean": "boolean",
+        "null": "null",
+    }[field["type"]]
+
+
+def _job_fields(schemas: dict) -> str:
+    job = schemas["PrintJobRead"]
+    fields = [
+        f"  {name}: {_job_field_type(job['properties'][name], schemas)};"
+        for name in job["required"]
+    ]
+    return "\n".join(["export interface PrintJobFields {", *fields, "}", ""])
+
+
 class TestOpenapi:
+    def test_requires_the_printer_file_deletion_tag(self) -> None:
+        path = "/api/v1/printers/{printer_id}/files/{printer_file_id}"
+        delete = app.openapi()["paths"][path]["delete"]
+        (tag,) = [
+            item
+            for item in delete["parameters"]
+            if item["in"] == "header" and item["name"].lower() == "if-match"
+        ]
+        assert tag["required"] is True
+        assert tag["schema"]["type"] == "string"
+        assert {"412", "428"} <= delete["responses"].keys()
+
+    def test_publishes_required_print_job_fields(self) -> None:
+        generated = _job_fields(app.openapi()["components"]["schemas"])
+        if os.environ.get("UPDATE_OPENAPI_CONTRACT") == "1":
+            JOB_FIELDS.write_text(generated, encoding="utf-8")
+        assert JOB_FIELDS.is_file(), REGENERATE_COMMAND
+        assert JOB_FIELDS.read_text(encoding="utf-8") == generated, REGENERATE_COMMAND
+
+    def test_print_job_requires_nullable_printer(self) -> None:
+        job = app.openapi()["components"]["schemas"]["PrintJobRead"]
+        assert "printer_id" in job["required"]
+        assert {"type": "null"} in job["properties"]["printer_id"]["anyOf"]
+        assert "artifact_evidence" in job["required"]
+        assert "stock_held" not in job["required"]
+        assert job["properties"]["stock_held"]["type"] == "boolean"
+
     def test_openapi_contract(self) -> None:
         current_contract = _canonical_contract()
 

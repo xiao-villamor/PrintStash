@@ -2,6 +2,7 @@
  * Session scopes combine caller and account cancellation without newer browser APIs.
  * A completed scope releases subscriptions so later cancellation cannot affect it.
  */
+// @vitest-environment node
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { clearLogin } from "@/lib/auth-store";
 import { withSessionRequest } from "@/lib/session-transport";

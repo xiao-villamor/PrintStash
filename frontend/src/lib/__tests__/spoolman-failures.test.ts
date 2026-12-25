@@ -4,6 +4,7 @@
  * unknown one must still say Spoolman is unavailable, and failures that are not
  * Spoolman's must keep the shared error messages.
  */
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 
 import { ApiError } from "@/lib/errors";

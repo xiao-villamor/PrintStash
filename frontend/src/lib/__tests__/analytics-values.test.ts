@@ -1,4 +1,5 @@
 /** Daily evidence preserves empty buckets when rendering measured values. */
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { dailyAnalyticsValues } from "../analytics-values";
 

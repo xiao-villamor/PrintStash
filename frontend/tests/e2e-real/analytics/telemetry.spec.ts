@@ -1,4 +1,5 @@
 /** A printer's real sampled readings remain available through shareable telemetry ranges. */
+import type { TelemetrySeries } from "../../../src/lib/api/analytics";
 import { test, expect } from "../helpers";
 import { collapseNavigationSidebar, ingestModelFixture } from "../util";
 
@@ -66,13 +67,16 @@ test.describe("Printer telemetry history", () => {
       await page.mouse.up();
       await expect(page).toHaveURL(/[?&]from=.*[&]to=/);
       await telemetry.getByRole("button", { name: "Reset zoom" }).click();
-      await expect(range).toHaveValue("1h");
+      await expect(page).not.toHaveURL(/[?&](from|to)=/);
+      await expect(range.getByRole("radio", { name: "1h", exact: true })).toBeChecked();
     } finally {
       expect((await page.request.delete(`/api/v1${path}`)).ok()).toBe(true);
     }
   });
 
   test("keeps live print telemetry available in completed history", async ({ page }) => {
+    const sampling = await page.request.get("/api/v1/analytics/telemetry/sampling");
+    expect(await sampling.json()).toMatchObject({ enabled: true, interval: "5s", available: true });
     const name = `e2e-live-telemetry-${Date.now()}`;
     const model = `${name}-model`;
     await ingestModelFixture(page, model, "gcode");
@@ -109,23 +113,43 @@ test.describe("Printer telemetry history", () => {
       const print: { id: number } = await receipt.json();
       await expect(current.getByRole("button", { name: "Pause" })).toBeEnabled();
 
-      const incremental = page.waitForResponse((response) => {
+      await page.getByRole("tab", { name: "Telemetry", exact: true }).click();
+      const telemetry = page.getByRole("region", { name: "Telemetry", exact: true });
+      const thisPrint = telemetry.getByRole("radio", { name: "This print", exact: true });
+      await expect(thisPrint).toBeVisible();
+      const jobSeries = (url: URL) =>
+        url.pathname === "/api/v1/analytics/series" &&
+        url.searchParams.get("printer_id") === printerId &&
+        url.searchParams.get("job_id") === String(print.id);
+      const [initial] = await Promise.all([
+        page.waitForResponse((response) => {
+          const url = new URL(response.url());
+          return jobSeries(url) && !url.searchParams.has("since");
+        }),
+        thisPrint.click(),
+      ]);
+      expect(initial.ok()).toBe(true);
+      const baseline: TelemetrySeries = await initial.json();
+      expect(baseline.job).toMatchObject({ id: print.id, finished_at: null });
+      const previous = new Map(
+        baseline.t.map((time, index) => [time, baseline.series.nozzle?.n[index] ?? 0]),
+      );
+      await page.waitForResponse(async (response) => {
         const url = new URL(response.url());
-        return (
-          url.pathname === "/api/v1/analytics/series" &&
-          url.searchParams.get("job_id") === String(print.id) &&
-          url.searchParams.has("since") &&
-          response.ok()
+        const since = url.searchParams.get("since");
+        if (!jobSeries(url) || !since) return false;
+        expect(response.ok()).toBe(true);
+        expect(url.searchParams.get("since_step")).toBe("5s");
+        const delta: TelemetrySeries = await response.json();
+        expect(delta.job).toMatchObject({ id: print.id, finished_at: null });
+        return delta.t.some(
+          (time, index) =>
+            Date.parse(time) > Date.parse(since) &&
+            (delta.series.nozzle?.n[index] ?? 0) > (previous.get(time) ?? 0),
         );
       });
-      await page.goto(`${path}?tab=telemetry&job=${print.id}`);
-      const telemetry = page.getByRole("region", { name: "Telemetry", exact: true });
-      await expect(
-        telemetry
-          .getByRole("radiogroup", { name: "Range" })
-          .getByRole("radio", { name: "This print" }),
-      ).toBeChecked();
-      await incremental;
+      await expect(thisPrint).toBeChecked();
+      await expect(page).toHaveURL((url) => url.searchParams.get("job") === String(print.id));
       await expect(telemetry.getByRole("figure", { name: "Printer state" })).toContainText(
         /printing/i,
       );

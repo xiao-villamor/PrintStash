@@ -17,7 +17,36 @@ function revRow(page: import("@playwright/test").Page, n: number) {
     .filter({ has: page.getByRole("button", { name: new RegExp(`^Rev ${n}\\b`) }) });
 }
 
-test.describe("revisions", () => {
+test.describe("revisions", { tag: "@pr-smoke" }, () => {
+  test("keeps the recommended Revision after a failed print", async ({ page }) => {
+    const name = `e2e-keep-revision-${Date.now()}`;
+    await uploadGcodeModel(page, name);
+    await openModelPage(page, name);
+    const print = page.getByRole("tab", { name: /^Print(?: \d+)?$/ });
+    await print.press("Enter");
+    const revision = revRow(page, 1);
+    await expect(revision.getByText("Recommended", { exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "Edit revision", exact: true }).click();
+    const editor = page.getByRole("dialog", { name: "Edit revision", exact: true });
+    await expect(editor.getByRole("radio", { name: "Keep current recommendation" })).toBeChecked();
+    await editor.getByRole("radio", { name: "Failed", exact: true }).check();
+    const saved = page.waitForResponse(
+      (response) =>
+        response.request().method() === "PATCH" &&
+        /^\/api\/v1\/models\/\d+\/files\/\d+\/revision$/.test(new URL(response.url()).pathname),
+    );
+    await editor.getByRole("button", { name: "Save Revision", exact: true }).click();
+    const receipt = await saved;
+    expect(receipt.status()).toBe(200);
+    expect(receipt.request().postDataJSON()).not.toHaveProperty("is_recommended");
+    await expect(editor).toBeHidden();
+
+    await page.reload();
+    await print.press("Enter");
+    await expect(revision.getByText("Failed", { exact: true })).toBeVisible();
+    await expect(revision.getByText("Recommended", { exact: true })).toBeVisible();
+  });
+
   test("g-code revision workflow: auto-recommend, re-recommend, status, compare", async ({
     page,
   }) => {

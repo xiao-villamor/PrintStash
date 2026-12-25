@@ -11,15 +11,16 @@ def invalidate_passage(session: Session, passage_id: int) -> int:
     removed = 0
     while True:
         rows = session.exec(
-            select(PassageVector.id, PassageVector.generation_id)
-            .where(PassageVector.passage_id == passage_id)
-            .order_by(PassageVector.id)
+            select(PassageVector.id, IndexGeneration)
+            .select_from(PassageVector)
+            .outerjoin(IndexGeneration)
+            .where(col(PassageVector.passage_id) == passage_id)
+            .order_by(col(PassageVector.id))
             .limit(128)
         ).all()
         if not rows:
             break
-        for vector_id, generation_id in rows:
-            generation = session.get(IndexGeneration, generation_id)
+        for vector_id, generation in rows:
             if generation is not None:
                 vector_index.remove(session, generation, vector_id)
         session.exec(
@@ -29,6 +30,8 @@ def invalidate_passage(session: Session, passage_id: int) -> int:
         )
         removed += len(rows)
     session.exec(
-        delete(SearchIndexFailure).where(SearchIndexFailure.passage_id == passage_id)
+        delete(SearchIndexFailure).where(
+            col(SearchIndexFailure.passage_id) == passage_id
+        )
     )
     return removed

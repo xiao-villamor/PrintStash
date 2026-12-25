@@ -13,6 +13,7 @@ from __future__ import annotations
 import hashlib
 import sqlite3
 from contextlib import closing
+from copy import deepcopy
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -145,7 +146,18 @@ class TestUpgradeFromV0121:
     def test_owner_finds_everything_v0121_served(
         self, upgrade: Upgrade, section: str
     ) -> None:
-        assert upgrade.library[section] == SERVED["owner"][section]
+        expected = deepcopy(SERVED["owner"][section])
+        utc_fields = {
+            "revisions": ("uploaded_at",),
+            "print_jobs": ("started_at", "finished_at"),
+        }
+        if section in utc_fields:
+            for rows in expected.values():
+                for row in rows:
+                    for field in utc_fields[section]:
+                        if row[field] is not None:
+                            row[field] += "Z"
+        assert upgrade.library[section] == expected
 
     def test_artifacts_keep_their_preview(self, upgrade: Upgrade) -> None:
         """Previews are prepared again after an upgrade, so their bytes may differ."""

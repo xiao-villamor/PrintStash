@@ -1,4 +1,5 @@
 /** Geometry reflects machine coordinates, extrusion deltas and circular interpolation. */
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { parseGcode } from "../gcode";
 import { TEST_HEIGHT_RAMP } from "@/test-support/toolpath";

@@ -19,6 +19,7 @@ from app.db.models import (
     SystemConfig,
     User,
 )
+from app.db.scopes import live
 from app.db.session import get_session_factory
 from app.db.transactions import begin_write
 from app.modules.printing import spoolman, spoolman_editing
@@ -67,7 +68,7 @@ def _inventory_admins():
     return select(col(User.id)).where(
         col(User.is_active).is_(True),
         col(User.is_superuser).is_(True),
-        col(User.deleted_at).is_(None),
+        live(User),
     )
 
 

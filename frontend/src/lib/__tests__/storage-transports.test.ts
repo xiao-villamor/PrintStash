@@ -3,6 +3,7 @@
  * the Library-source picker read it, so a kind missing here would be rejected
  * as input or never offered.
  */
+// @vitest-environment node
 
 import { describe, expect, it } from "vitest";
 

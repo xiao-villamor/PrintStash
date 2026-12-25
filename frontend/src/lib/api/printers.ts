@@ -216,11 +216,13 @@ export function syncPrinterFiles(id: number, options?: GetJsonOptions): Promise<
 
 export async function deletePrinterFile(
   id: number,
-  printerFileId: number,
+  file: Pick<PrinterFileRead, "id" | "delete_etag">,
   options?: GetJsonOptions,
 ): Promise<PrinterFileRead[]> {
-  return requestApi<PrinterFileRead[]>(`/api/v1/printers/${id}/files/${printerFileId}`, {
+  if (!/^"[^"\s]+"$/.test(file.delete_etag)) throw new Error("Invalid printer file ETag");
+  return requestApi<PrinterFileRead[]>(`/api/v1/printers/${id}/files/${file.id}`, {
     method: "DELETE",
+    headers: { "If-Match": file.delete_etag },
     signal: options?.signal,
   });
 }

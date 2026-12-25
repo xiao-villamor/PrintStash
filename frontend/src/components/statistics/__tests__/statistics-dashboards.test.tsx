@@ -441,6 +441,86 @@ describe("StatisticsDashboards", () => {
     expect(list.getByRole("link", { name: "Benchy" })).toHaveAttribute("href", "/models/5");
   });
 
+  it("asks for the rows a library list draws, in the panel's order", async () => {
+    const user = userEvent.setup();
+    const panel: DashboardPanel = {
+      id: "models",
+      kind: "catalog",
+      sort_by: "value",
+      direction: "desc",
+      metric: "top_models",
+      printer_id: null,
+      collection_id: null,
+      material_type: null,
+      width: 1,
+    };
+    const base = dashboard(1, "Library", [panel]);
+    const model = (id: number, completed: number) =>
+      json({
+        rows: [{ keys: { model_id: id }, n: 1, values: { completed: { value: completed, n: 1 } } }],
+        labels: { printers: {}, models: { "5": "Benchy", "9": "Clip" }, collections: {} },
+        ranking: { groups: 20_000, total: 50_000, largest: 58 },
+      });
+    const { requests } = renderDashboards([base], {
+      [`PATCH ${BASE}/1`]: patched(base),
+      "GET /api/v1/analytics/metrics/top_models": (url: string) =>
+        url.includes("direction=asc") ? model(9, 1) : model(5, 58),
+    });
+    const list = await screen.findByRole("list", { name: "Most printed Models" });
+    expect(await within(list).findByText("Benchy")).toBeVisible();
+
+    await user.click(screen.getByRole("button", { name: "Actions for Most printed Models" }));
+    await user.click(await screen.findByRole("menuitemradio", { name: "Smallest first" }));
+
+    expect(await screen.findByText("Clip")).toBeVisible();
+    const orders = requests()
+      .filter(({ url }) => url.includes("/metrics/top_models"))
+      .map(({ url }) => new URL(url, window.location.origin).searchParams)
+      .map((query) => [query.get("limit"), query.get("sort_by"), query.get("direction")]);
+    expect(orders).toEqual([
+      ["8", null, "desc"],
+      ["8", null, "asc"],
+    ]);
+  });
+
+  it("counts the unprinted Models it leaves out from the whole library", async () => {
+    const panel: DashboardPanel = {
+      id: "unprinted",
+      kind: "catalog",
+      sort_by: "value",
+      direction: "asc",
+      metric: "unprinted_models",
+      printer_id: null,
+      collection_id: null,
+      material_type: null,
+      width: 1,
+    };
+    const ids = Array.from({ length: 8 }, (_, index) => index + 1);
+    const { requests } = renderDashboards([dashboard(1, "Library", [panel])], {
+      "GET /api/v1/analytics/metrics/unprinted_models": json({
+        rows: ids.map((id) => ({
+          keys: { model_id: id },
+          n: 1,
+          values: { completed: { value: 0, n: 1 } },
+        })),
+        labels: {
+          printers: {},
+          models: Object.fromEntries(ids.map((id) => [String(id), `Clip ${id}`])),
+          collections: {},
+        },
+        ranking: { groups: 81_400, total: null, largest: null },
+      }),
+    });
+
+    const list = within(await screen.findByRole("list", { name: "Never printed" }));
+    const items = (await list.findAllByRole("listitem")).map((item) => item.textContent);
+    expect(items[0]).toBe("Clip 1");
+    expect(items).toHaveLength(9);
+    expect(items[8]).toMatch(/81392/);
+    const read = requests().find(({ url }) => url.includes("unprinted_models"));
+    expect(read?.url).toMatch(/limit=8&sort_by=name&direction=asc/);
+  });
+
   it("says when a panel is for administrators only", async () => {
     const panel: DashboardPanel = {
       id: "wait",

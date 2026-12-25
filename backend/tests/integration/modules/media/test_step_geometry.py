@@ -28,6 +28,24 @@ def ocp_box(tmp_path):
 
 
 class TestStepGeometry:
+    def test_unmeshed_step_face_has_no_triangulation(self, ocp_box):
+        from OCP.BRep import BRep_Tool
+        from OCP.IFSelect import IFSelect_RetDone
+        from OCP.STEPControl import STEPControl_Reader
+        from OCP.TopAbs import TopAbs_FACE
+        from OCP.TopExp import TopExp_Explorer
+        from OCP.TopLoc import TopLoc_Location
+        from OCP.TopoDS import TopoDS
+
+        reader = STEPControl_Reader()
+        assert reader.ReadFile(str(ocp_box)) == IFSelect_RetDone
+        assert reader.TransferRoots() > 0
+        explorer = TopExp_Explorer(reader.OneShape(), TopAbs_FACE)
+        assert explorer.More()
+        face = TopoDS.Face(explorer.Current())
+
+        assert BRep_Tool.Triangulation_s(face, TopLoc_Location()) is None
+
     def test_uses_shared_dense_budget_for_step(self, ocp_box, monkeypatch):
         from printstash_core.mesh.similarity.budgets import MAX_ANALYSIS_FACES
 
@@ -41,7 +59,9 @@ class TestStepGeometry:
             limits.append(int(kwargs["env"]["PRINTSTASH_STEP_TRIANGLE_LIMIT"]))
             return native_popen(command, **kwargs)
 
-        monkeypatch.setattr(mesh_isolation.worker_launch.subprocess, "Popen", observed_worker)
+        monkeypatch.setattr(
+            mesh_isolation.worker_launch.subprocess, "Popen", observed_worker
+        )
 
         mesh = mesh_loading.load_step_mesh(ocp_box, include_brep=True)
 
@@ -273,7 +293,9 @@ class TestStepWorkerContainment:
             processes.append(child)
             return child
 
-        monkeypatch.setattr(mesh_isolation.worker_launch.subprocess, "Popen", faulty_worker)
+        monkeypatch.setattr(
+            mesh_isolation.worker_launch.subprocess, "Popen", faulty_worker
+        )
         monkeypatch.setitem(
             _overlay, "mesh_step_timeout_seconds", 0.1 if failure == "timeout" else 5
         )

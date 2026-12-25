@@ -27,6 +27,7 @@ from app.core.config import (
 from app.core.logging import get_logger
 from app.core.time import utcnow
 from app.db.models import File, LibraryRevision, SystemConfig
+from app.db.setup_state import is_configured
 from app.modules.administration import withheld_secrets as withheld
 from app.modules.storage.storage_providers import (
     SFTPProviderConfig,
@@ -42,7 +43,7 @@ from app.runtime.maintenance import guarded_storage_configuration
 from app.schemas.editing import EditingBase
 from app.schemas.production_costing import PricingRates
 
-from .config_repository import get_or_create, is_configured
+from .config_repository import get_or_create
 
 logger = get_logger(__name__)
 
@@ -128,9 +129,9 @@ def enroll_legacy_local_roots(session: Session) -> dict[str, bool]:
     candidate_files = session.exec(
         select(File)
         .where(File.is_external == False)  # noqa: E712
-        .where(File.sha256.is_not(None))
+        .where(col(File.sha256).is_not(None))
         .where(func.length(File.sha256) == 64)
-        .order_by(File.id)  # pyright: ignore[reportArgumentType]
+        .order_by(col(File.id))
         .limit(32)
     ).all()
     files = [
@@ -364,7 +365,7 @@ def _typed_environment_provider_config() -> dict[str, object]:
         if f"VAULT_{name.upper()}" in os.environ:
             return True
         try:
-            return name in settings._frozen.model_fields_set  # type: ignore[attr-defined]
+            return name in settings.frozen.model_fields_set
         except AttributeError:
             return value not in (None, "")
 
@@ -527,6 +528,8 @@ def _stored_provider_json(
             config.storage_provider_secret_json, code=_STORED_PROVIDER_INVALID
         )
     except ValueError as exc:
+        if config.storage_provider is None:
+            raise
         raise StoredProviderUnreadable(config.storage_provider) from exc
     return nonsecret, {str(k): str(v) for k, v in secrets_json.items() if v}
 
@@ -1032,10 +1035,12 @@ def update_config(
         if db_val is not None:
             pending_overlay[field_name] = db_val
         else:
-            fallback = _env_or_default(field_name)
+            fallback = _env_or_default(field_name) or 0
             try:
-                pending_overlay[field_name] = int(fallback or 0)
-            except ValueError, TypeError:
+                pending_overlay[field_name] = (
+                    int(fallback) if isinstance(fallback, (str, int)) else 30
+                )
+            except ValueError:
                 pending_overlay[field_name] = 30
 
     def _apply_bool(field_name: str, value: Optional[bool]) -> None:
@@ -1107,12 +1112,6 @@ def auto_mark_known_good_enabled(session: Session) -> bool:
     return True if config is None else bool(config.auto_mark_known_good)
 
 
-def external_libraries_enabled(session: Session) -> bool:
-    """Master opt-in switch for NAS folder mirroring. Off by default."""
-    config = session.get(SystemConfig, 1)
-    return False if config is None else bool(config.external_libraries_enabled)
-
-
 def update_backup_schedule(
     session: Session,
     *,
@@ -1134,12 +1133,6 @@ def update_backup_schedule(
     )
 
 
-def notifications_enabled(session: Session) -> bool:
-    """Master opt-in switch for outbound notifications. Off by default."""
-    config = session.get(SystemConfig, 1)
-    return False if config is None else bool(config.notifications_enabled)
-
-
 def set_notifications_enabled(
     session: Session, enabled: bool, *, commit: bool = True
 ) -> SystemConfig:
@@ -1153,12 +1146,6 @@ def set_notifications_enabled(
         session.flush()
     session.refresh(config)
     return config
-
-
-def spoolman_enabled(session: Session) -> bool:
-    """Master opt-in switch for the Spoolman integration. Off by default."""
-    config = session.get(SystemConfig, 1)
-    return False if config is None else bool(config.spoolman_enabled)
 
 
 def set_spoolman_enabled(

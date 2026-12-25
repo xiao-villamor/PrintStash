@@ -1,4 +1,4 @@
-"""Read the meshless-archive publication using the Artifact's current bytes."""
+"""Read published plate estimates and meshless archive images for sliced Artifacts."""
 
 import json
 from functools import lru_cache
@@ -15,7 +15,21 @@ from app.db.models import (
     FileType,
 )
 from app.db.scopes import live
+from app.modules.derivatives import records
 from app.modules.media.sliced_archive import ArchiveImage, SlicedGeometry
+from app.schemas.plates import GcodePlateMetadataRead
+
+
+def plate_metadata(session: Session, file: File) -> list[GcodePlateMetadataRead]:
+    """Return plate estimates from the current published metadata derivative."""
+    row = records.rows_for(session, file).get(DerivativeKind.METADATA)
+    if row is None or row.state is not DerivativeState.READY:
+        return []
+    output = json.loads(row.output_json)
+    return [
+        GcodePlateMetadataRead.model_validate(item)
+        for item in output.get("plate_metadata", [])
+    ]
 
 
 def meshless_archive_rows(dialect: str, model_ids: BindParameter):

@@ -2,6 +2,7 @@
  * The bench stands between PrintStash and the printers. If it cut the wrong line, or lost what a
  * slow one still carries, the explorer would blame the product for it.
  */
+// @vitest-environment node
 import { createServer, type Server } from "node:http";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { emulatorOf, openBench, PRINTERS, type Bench } from "../e2e-real/harness/bench";

@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { isCancelledError, useQueryClient } from "@tanstack/react-query";
 import { libraryBrowseKeys } from "@/features/library/browse";
+import { refreshCardRevisions } from "@/features/library/card-revisions";
 import type { LibraryEntry } from "@/features/library/navigation-state";
 import { listCollectionChildren, searchCollections } from "@/lib/api";
 import { parseApiError, userMessage } from "@/lib/errors";
@@ -43,6 +44,9 @@ export function useLibraryRefreshState(entry: LibraryEntry) {
  * The saved identity is resolved before its current children, whose new parent
  * key may have no observer yet, so that entry is fetched explicitly. Other
  * metadata is only marked stale, without starting duplicate reads of this view.
+ *
+ * The cards on screen read their revisions again after the swap, so a finished
+ * print shows in an open tab.
  *
  * Ingest completion replaces ongoing reads, and further catalog writes can reject
  * both first-page attempts. Such a refresh ends as "stale": the displayed
@@ -130,7 +134,9 @@ export function useLibraryRefresh(
         queryClient.invalidateQueries({ queryKey: queryKeys.multipartModels }),
         queryClient.invalidateQueries({ queryKey: queryKeys.tags }),
       ]);
-      if (isCurrent()) setState(null);
+      if (!isCurrent()) return;
+      void refreshCardRevisions(queryClient);
+      setState(null);
     } catch (error) {
       if (!isCurrent()) return;
       const interrupted = isCancelledError(error);

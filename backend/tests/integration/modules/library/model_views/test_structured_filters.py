@@ -45,7 +45,11 @@ from tests.factories import (
     build_model,
     build_print_job,
     build_printer,
+    build_tag,
     build_user,
+    tag_collection,
+    tag_file,
+    tag_model,
 )
 
 
@@ -102,6 +106,48 @@ class TestListItems:
         )
 
         assert [row.id for row in rows] == [untagged.id]
+
+    @pytest.mark.parametrize("placed_on", ["artifact", "folder", "parent-folder"])
+    def test_a_tag_a_model_inherits_makes_it_tagged(self, db_session, placed_on):
+        user = build_user(db_session, superuser=True)
+        parent = build_collection(db_session, "Parent")
+        folder = build_collection(db_session, "Folder", parent=parent)
+        untagged = build_model(db_session, "Untagged")
+        artifact = build_file(
+            db_session, build_model(db_session, "Tagged", collection=folder)
+        )
+        tag = build_tag(db_session)
+        if placed_on == "artifact":
+            tag_file(db_session, artifact, tag)
+        else:
+            tag_collection(db_session, folder if placed_on == "folder" else parent, tag)
+
+        rows = models_listing.list_items(
+            db_session, user, filters=ModelFilters(untagged=True)
+        )
+
+        assert [row.id for row in rows] == [untagged.id]
+
+    @pytest.mark.parametrize("trashed", ["tag", "folder-tag", "artifact"])
+    def test_a_trashed_tag_source_leaves_a_model_untagged(self, db_session, trashed):
+        user = build_user(db_session, superuser=True)
+        folder = build_collection(db_session, "Folder")
+        model = build_model(db_session, collection=folder)
+        if trashed == "artifact":
+            artifact = build_file(db_session, model, trashed=True)
+            tag_file(db_session, artifact, build_tag(db_session))
+        else:
+            tag = build_tag(db_session, deleted_at=datetime(2026, 1, 1))
+            if trashed == "tag":
+                tag_model(db_session, model, tag)
+            else:
+                tag_collection(db_session, folder, tag)
+
+        rows = models_listing.list_items(
+            db_session, user, filters=ModelFilters(untagged=True)
+        )
+
+        assert [row.id for row in rows] == [model.id]
 
     def test_structured_filters_require_metadata_on_same_artifact(
         self,

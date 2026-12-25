@@ -4,8 +4,6 @@ from __future__ import annotations
 
 import json
 from collections import defaultdict
-from typing import Literal
-from typing import cast as type_cast
 
 from sqlmodel import Session, col, select
 
@@ -26,7 +24,8 @@ from app.db.models import (
     ProvenanceCapture,
     User,
 )
-from app.db.scopes import live
+from app.db.scopes import live, trashed
+from app.db.stored_ids import stored_id
 from app.modules.derivatives import records as derivative_records
 from app.modules.identity import rbac
 from app.modules.library import collection_tree, provenance
@@ -66,9 +65,10 @@ def provenance_detail(session: Session, model_id: int) -> ModelProvenanceRead:
     # Never attach a newer editing base to values composed from the older one.
     if session.exec(version_query).one_or_none() != version:
         raise OperationError("edit_snapshot_changed", kind=ErrorKind.CONFLICT)
+    edit_version, edit_epoch = version
     return ModelProvenanceRead(
-        edit_version=version.edit_version,
-        edit_epoch=version.edit_epoch,
+        edit_version=edit_version,
+        edit_epoch=edit_epoch,
         sources=sources,
     )
 
@@ -83,35 +83,31 @@ def _provenance_sources(session: Session, model_id: int) -> list[ProvenanceSourc
         session.exec(
             select(ModelProvenanceSource)
             .where(ModelProvenanceSource.model_id == model_id)
-            .order_by(ModelProvenanceSource.id.asc())
+            .order_by(col(ModelProvenanceSource.id).asc())
         ).all()
     )
-    source_ids = [source.id for source in sources if source.id is not None]
+    source_ids = [stored_id(source) for source in sources]
     if not source_ids:
         return []
     fields_by_source: dict[int, list[ProvenanceFieldRead]] = defaultdict(list)
     for field in session.exec(
         select(ModelProvenanceField)
-        .where(ModelProvenanceField.provenance_source_id.in_(source_ids))  # type: ignore[union-attr]
-        .order_by(ModelProvenanceField.field_name.asc())
+        .where(col(ModelProvenanceField.provenance_source_id).in_(source_ids))
+        .order_by(col(ModelProvenanceField.field_name).asc())
     ).all():
+        origin = field.captured_origin
+        assert origin in ("confirmed", "inferred")
         fields_by_source[field.provenance_source_id].append(
             ProvenanceFieldRead(
                 field_name=field.field_name,
                 captured_value=json.loads(field.captured_value_json),
-                captured_origin=field.captured_origin,
+                captured_origin=origin,
                 user_value=json.loads(field.user_value_json)
                 if field.user_value_json is not None
                 else None,
                 user_override_set=field.user_override_set,
                 effective_value=provenance.effective_value(field),
-                effective_origin=(
-                    "user"
-                    if field.user_override_set
-                    else type_cast(
-                        Literal["confirmed", "inferred"], field.captured_origin
-                    )
-                ),
+                effective_origin="user" if field.user_override_set else origin,
                 captured_at=field.captured_at,
                 user_updated_at=field.user_updated_at,
             )
@@ -121,12 +117,14 @@ def _provenance_sources(session: Session, model_id: int) -> list[ProvenanceSourc
     )
     for capture in session.exec(
         select(ProvenanceCapture)
-        .where(ProvenanceCapture.provenance_source_id.in_(source_ids))  # type: ignore[union-attr]
-        .order_by(ProvenanceCapture.captured_at.desc())
+        .where(col(ProvenanceCapture.provenance_source_id).in_(source_ids))
+        .order_by(
+            col(ProvenanceCapture.captured_at).desc(), col(ProvenanceCapture.id).desc()
+        )
     ).all():
         captures_by_source[capture.provenance_source_id].append(
             ProvenanceCaptureSummaryRead(
-                id=capture.id,  # type: ignore[arg-type]
+                id=stored_id(capture),
                 snapshot_sha256=capture.snapshot_sha256,
                 adapter_version=capture.adapter_version,
                 source_revision=capture.source_revision,
@@ -145,7 +143,7 @@ def _provenance_sources(session: Session, model_id: int) -> list[ProvenanceSourc
     }
     return [
         ProvenanceSourceRead(
-            id=source.id,  # type: ignore[arg-type]
+            id=source_id,
             provider=source.provider,
             source_item_id=source.source_item_id,
             canonical_url=source.canonical_url,
@@ -153,11 +151,11 @@ def _provenance_sources(session: Session, model_id: int) -> list[ProvenanceSourc
             tags=json.loads(source.tags_json),
             first_captured_at=source.first_captured_at,
             last_checked_at=source.last_checked_at,
-            fields=fields_by_source[source.id],  # type: ignore[index]
-            captures=captures_by_source[source.id],  # type: ignore[index]
-            cover=covers.get(source.id),
+            fields=fields_by_source[source_id],
+            captures=captures_by_source[source_id],
+            cover=covers.get(source_id),
         )
-        for source in sources
+        for source, source_id in zip(sources, source_ids, strict=True)
     ]
 
 
@@ -174,14 +172,15 @@ def detail(session: Session, model_id: int, user: User) -> ModelRead | None:
         select(File, Metadata)
         .where(File.model_id == model_id)
         .where(live(File))
-        .outerjoin(Metadata, Metadata.file_id == File.id)
-        .order_by(File.version.asc())  # type: ignore[attr-defined]
+        .outerjoin(Metadata, col(Metadata.file_id) == File.id)
+        .order_by(col(File.version).asc())
     ).all()
+    assert isinstance(files_with_meta, list)
     trashed_sources = session.exec(
         select(File)
         .where(
             col(File.model_id) == model_id,
-            col(File.deleted_at).is_not(None),
+            trashed(File),
             col(File.file_type) != FileType.GCODE,
             col(File.is_external).is_(False),
         )
@@ -206,7 +205,7 @@ def detail(session: Session, model_id: int, user: User) -> ModelRead | None:
         similarity=similarity_summaries(session, user, [model_id]).get(model_id, {}),
         edit_epoch=m.edit_epoch,
         edit_version=m.edit_version,
-        id=m.id,  # type: ignore[arg-type]
+        id=stored_id(m),
         name=m.name,
         slug=m.slug,
         hash=m.hash,
@@ -240,7 +239,7 @@ def _library_source(session: Session, model_id: int) -> ModelLibrarySourceRead |
     file when write-back is on there, and in the vault otherwise; with Library
     sources switched off everything goes to the vault and no source is named.
     """
-    from app.modules.administration.runtime_config import external_libraries_enabled
+    from app.db.setup_state import external_libraries_enabled
 
     if not external_libraries_enabled(session):
         return None
@@ -267,14 +266,16 @@ def artifact_outcomes(
     """Aggregate measured print outcomes for selected live Artifacts."""
     ids = list(dict.fromkeys(file_ids))
     files = session.exec(
-        select(File.id).where(File.model_id == model_id, File.id.in_(ids), live(File))
+        select(File.id).where(
+            File.model_id == model_id, col(File.id).in_(ids), live(File)
+        )
     ).all()
     if len(files) != len(ids):
         return []
     jobs = session.exec(
         select(PrintJob).where(
             PrintJob.model_id == model_id,
-            PrintJob.file_id.in_(ids),
+            col(PrintJob.file_id).in_(ids),
             live(PrintJob),
         )
     ).all()

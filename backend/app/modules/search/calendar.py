@@ -39,6 +39,7 @@ def bounds(period: str, now: datetime, timezone: str) -> tuple[datetime, datetim
         return ensure_utc(current - timedelta(days=30)), ensure_utc(current)
     else:
         raise ValueError("search_period_invalid")
-    return tuple(
-        ensure_utc(datetime.combine(day, time.min, tzinfo=zone)) for day in (start, end)
+    return (
+        ensure_utc(datetime.combine(start, time.min, tzinfo=zone)),
+        ensure_utc(datetime.combine(end, time.min, tzinfo=zone)),
     )

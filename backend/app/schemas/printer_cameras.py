@@ -1,6 +1,5 @@
 """Wire contracts for camera management and image access."""
 
-from datetime import datetime
 from typing import Annotated
 from uuid import UUID
 
@@ -13,6 +12,7 @@ from app.db.models.cameras import (
     CameraRole,
     CameraTranscode,
 )
+from app.schemas.instants import UtcInstant
 
 CameraName = Annotated[
     str, StringConstraints(strip_whitespace=True, min_length=1, max_length=128)
@@ -64,7 +64,7 @@ class CameraRead(BaseModel):
     can_live: bool
     transcode: CameraTranscode
     hardware: CameraHardware
-    updated_at: datetime
+    updated_at: UtcInstant
 
 
 class CameraCatalog(BaseModel):

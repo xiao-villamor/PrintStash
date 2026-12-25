@@ -2545,6 +2545,32 @@
         "title": "AutomaticCover",
         "type": "object"
       },
+      "BatchConflict": {
+        "additionalProperties": false,
+        "properties": {
+          "detail": {
+            "anyOf": [
+              {
+                "enum": [
+                  "material_mismatch_confirmation_required",
+                  "enqueue_request_conflict"
+                ],
+                "type": "string"
+              },
+              {
+                "pattern": "^feed_.+",
+                "type": "string"
+              }
+            ],
+            "title": "Detail"
+          }
+        },
+        "required": [
+          "detail"
+        ],
+        "title": "BatchConflict",
+        "type": "object"
+      },
       "BatchCreate": {
         "additionalProperties": false,
         "properties": {
@@ -3421,6 +3447,96 @@
         "title": "Body_upload_document_image_api_v1_documents__document_id__images_post",
         "type": "object"
       },
+      "BrowseCardRevision": {
+        "properties": {
+          "file_id": {
+            "title": "File Id",
+            "type": "integer"
+          },
+          "is_recommended": {
+            "title": "Is Recommended",
+            "type": "boolean"
+          },
+          "model_id": {
+            "title": "Model Id",
+            "type": "integer"
+          },
+          "original_filename": {
+            "title": "Original Filename",
+            "type": "string"
+          },
+          "outcomes": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/CardPrintOutcome"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Every live print of this revision, latest group first; null for readers without access to print history.",
+            "title": "Outcomes"
+          },
+          "revision_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revision Label"
+          },
+          "revision_number": {
+            "exclusiveMinimum": 0.0,
+            "title": "Revision Number",
+            "type": "integer"
+          },
+          "revision_status": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FileRevisionStatus"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "model_id",
+          "file_id",
+          "original_filename",
+          "revision_number",
+          "revision_label",
+          "revision_status",
+          "is_recommended",
+          "outcomes"
+        ],
+        "title": "BrowseCardRevision",
+        "type": "object"
+      },
+      "BrowseCardRevisionsRead": {
+        "properties": {
+          "items": {
+            "description": "One entry per requested Model with a readable G-code revision; any other Model is left out.",
+            "items": {
+              "$ref": "#/components/schemas/BrowseCardRevision"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "BrowseCardRevisionsRead",
+        "type": "object"
+      },
       "BrowseKind": {
         "enum": [
           "model",
@@ -3564,6 +3680,174 @@
           "geometry_revision"
         ],
         "title": "BrowseRevisionRead",
+        "type": "object"
+      },
+      "BrowseSelectionCollection": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "path"
+        ],
+        "title": "BrowseSelectionCollection",
+        "type": "object"
+      },
+      "BrowseSelectionModel": {
+        "properties": {
+          "collection_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Collection Id"
+          },
+          "edit_version": {
+            "title": "Edit Version",
+            "type": "integer"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "tag_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Tag Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "edit_version",
+          "collection_id",
+          "tag_ids"
+        ],
+        "title": "BrowseSelectionModel",
+        "type": "object"
+      },
+      "BrowseSelectionMultipart": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "BrowseSelectionMultipart",
+        "type": "object"
+      },
+      "BrowseSelectionPage": {
+        "description": "What a batch action needs of each listed item; labels are sent once.",
+        "properties": {
+          "authorization_revision": {
+            "title": "Authorization Revision",
+            "type": "string"
+          },
+          "collections": {
+            "items": {
+              "$ref": "#/components/schemas/BrowseSelectionCollection"
+            },
+            "title": "Collections",
+            "type": "array"
+          },
+          "edit_epoch": {
+            "description": "Editing history every edit_version is in.",
+            "title": "Edit Epoch",
+            "type": "string"
+          },
+          "models": {
+            "items": {
+              "$ref": "#/components/schemas/BrowseSelectionModel"
+            },
+            "title": "Models",
+            "type": "array"
+          },
+          "multipart": {
+            "items": {
+              "$ref": "#/components/schemas/BrowseSelectionMultipart"
+            },
+            "title": "Multipart",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          },
+          "tags": {
+            "items": {
+              "$ref": "#/components/schemas/BrowseSelectionTag"
+            },
+            "title": "Tags",
+            "type": "array"
+          },
+          "total": {
+            "description": "Items the whole view lists.",
+            "minimum": 0.0,
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "edit_epoch",
+          "models",
+          "multipart",
+          "collections",
+          "tags",
+          "next_cursor",
+          "total",
+          "authorization_revision"
+        ],
+        "title": "BrowseSelectionPage",
+        "type": "object"
+      },
+      "BrowseSelectionTag": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "BrowseSelectionTag",
         "type": "object"
       },
       "BrowseThumbnail": {
@@ -6516,6 +6800,29 @@
           "process"
         ],
         "title": "CapturedSettingsRead",
+        "type": "object"
+      },
+      "CardPrintOutcome": {
+        "properties": {
+          "count": {
+            "exclusiveMinimum": 0.0,
+            "title": "Count",
+            "type": "integer"
+          },
+          "printer_name": {
+            "title": "Printer Name",
+            "type": "string"
+          },
+          "state": {
+            "$ref": "#/components/schemas/PrintJobState"
+          }
+        },
+        "required": [
+          "state",
+          "printer_name",
+          "count"
+        ],
+        "title": "CardPrintOutcome",
         "type": "object"
       },
       "CatalogExpenseCopy": {
@@ -14724,17 +15031,49 @@
         "type": "string"
       },
       "HTTPValidationError": {
-        "properties": {
-          "detail": {
-            "items": {
-              "$ref": "#/components/schemas/ValidationError"
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "detail": {
+                "const": "request_validation_failed",
+                "type": "string"
+              },
+              "errors": {
+                "items": {
+                  "$ref": "#/components/schemas/ValidationError"
+                },
+                "minItems": 1,
+                "type": "array"
+              }
             },
-            "title": "Detail",
-            "type": "array"
+            "required": [
+              "detail",
+              "errors"
+            ],
+            "type": "object"
+          },
+          {
+            "not": {
+              "required": [
+                "errors"
+              ]
+            },
+            "properties": {
+              "detail": {
+                "not": {
+                  "const": "request_validation_failed"
+                },
+                "pattern": "\\S",
+                "type": "string"
+              }
+            },
+            "required": [
+              "detail"
+            ],
+            "type": "object"
           }
-        },
-        "title": "HTTPValidationError",
-        "type": "object"
+        ]
       },
       "HeaviestModelRead": {
         "description": "A Model and the bytes its live files take.",
@@ -21717,6 +22056,16 @@
           "projection": {
             "$ref": "#/components/schemas/MetricProjectionObservation"
           },
+          "ranking": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RankingTotals"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "rows": {
             "items": {
               "$ref": "#/components/schemas/MetricRow"
@@ -22397,6 +22746,25 @@
           "model_ids"
         ],
         "title": "ModelBatchMove",
+        "type": "object"
+      },
+      "ModelBatchRestore": {
+        "additionalProperties": false,
+        "properties": {
+          "model_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "maxItems": 500,
+            "minItems": 1,
+            "title": "Model Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "model_ids"
+        ],
+        "title": "ModelBatchRestore",
         "type": "object"
       },
       "ModelBatchResult": {
@@ -28695,7 +29063,6 @@
             "title": "Artifact Capture Error Message"
           },
           "artifact_evidence": {
-            "default": "vault",
             "title": "Artifact Evidence",
             "type": "string"
           },
@@ -28742,7 +29109,6 @@
             "type": "string"
           },
           "dispatch_attempts": {
-            "default": 0,
             "title": "Dispatch Attempts",
             "type": "integer"
           },
@@ -29040,7 +29406,6 @@
             "title": "Provider Job Id"
           },
           "queue_position": {
-            "default": 0,
             "title": "Queue Position",
             "type": "integer"
           },
@@ -29073,16 +29438,13 @@
             "title": "Requested By"
           },
           "retryable": {
-            "default": false,
             "title": "Retryable",
             "type": "boolean"
           },
           "routing_strategy": {
-            "$ref": "#/components/schemas/RoutingStrategy",
-            "default": "manual"
+            "$ref": "#/components/schemas/RoutingStrategy"
           },
           "source": {
-            "default": "vault",
             "title": "Source",
             "type": "string"
           },
@@ -29158,11 +29520,39 @@
         },
         "required": [
           "id",
+          "printer_id",
           "file_id",
           "model_id",
           "remote_filename",
           "state",
           "progress",
+          "source",
+          "external_display_name",
+          "external_task_id",
+          "external_subtask_id",
+          "external_project_id",
+          "external_profile_id",
+          "external_gcode_file",
+          "external_plate_index",
+          "plate_index",
+          "external_current_layer",
+          "external_total_layers",
+          "external_nozzle_diameter",
+          "artifact_evidence",
+          "artifact_capture_error",
+          "error",
+          "routing_strategy",
+          "queue_position",
+          "provider_job_id",
+          "blocked_reason",
+          "dispatch_claimed_at",
+          "dispatch_attempts",
+          "retryable",
+          "requested_by",
+          "spool_id",
+          "spool_name",
+          "started_at",
+          "finished_at",
           "created_at",
           "updated_at"
         ],
@@ -30538,6 +30928,11 @@
             "title": "Created At",
             "type": "string"
           },
+          "delete_etag": {
+            "description": "Send this exact value in If-Match to delete the observed file.",
+            "title": "Delete Etag",
+            "type": "string"
+          },
           "file_id": {
             "anyOf": [
               {
@@ -30679,6 +31074,7 @@
         },
         "required": [
           "id",
+          "delete_etag",
           "printer_id",
           "remote_filename",
           "matched_by",
@@ -33955,6 +34351,65 @@
         "title": "QueueShortage",
         "type": "object"
       },
+      "RankingSort": {
+        "description": "What a ranking orders its groups by: their name or one of its measures.",
+        "enum": [
+          "name",
+          "completed",
+          "failed",
+          "cancelled",
+          "print_hours",
+          "filament_kg",
+          "total_cost",
+          "revisions"
+        ],
+        "title": "RankingSort",
+        "type": "string"
+      },
+      "RankingTotals": {
+        "description": "The whole ranking a cut was taken from.\n\n*total* and *largest* describe the measure the metric ranks by, whatever\ncolumn ordered the cut. A metric that only names its groups has neither.",
+        "properties": {
+          "groups": {
+            "title": "Groups",
+            "type": "integer"
+          },
+          "largest": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Largest"
+          },
+          "total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total"
+          }
+        },
+        "required": [
+          "groups",
+          "total",
+          "largest"
+        ],
+        "title": "RankingTotals",
+        "type": "object"
+      },
       "Rate": {
         "description": "Return components in domain units, with no quotient for zero denominator.",
         "properties": {
@@ -34407,6 +34862,76 @@
         ],
         "title": "RecordedHeaterSample",
         "type": "object"
+      },
+      "RedactedValidationError": {
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "detail": {
+                "const": "request_validation_failed",
+                "type": "string"
+              },
+              "errors": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "loc": {
+                      "items": {
+                        "anyOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "integer"
+                          }
+                        ]
+                      },
+                      "title": "Location",
+                      "type": "array"
+                    },
+                    "type": {
+                      "title": "Error Type",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "loc",
+                    "type"
+                  ],
+                  "type": "object"
+                },
+                "minItems": 1,
+                "type": "array"
+              }
+            },
+            "required": [
+              "detail",
+              "errors"
+            ],
+            "type": "object"
+          },
+          {
+            "not": {
+              "required": [
+                "errors"
+              ]
+            },
+            "properties": {
+              "detail": {
+                "not": {
+                  "const": "request_validation_failed"
+                },
+                "pattern": "\\S",
+                "type": "string"
+              }
+            },
+            "required": [
+              "detail"
+            ],
+            "type": "object"
+          }
+        ]
       },
       "RefreshRequest": {
         "additionalProperties": false,
@@ -36710,6 +37235,27 @@
         "title": "SemanticNeighbors",
         "type": "object"
       },
+      "SendDomainError": {
+        "additionalProperties": false,
+        "properties": {
+          "detail": {
+            "enum": [
+              "integer_out_of_range",
+              "spool_id_invalid",
+              "spool_plan_mixes_whole_print_and_tools",
+              "spool_plan_duplicate_tool",
+              "spool_plan_unknown_tool"
+            ],
+            "title": "Detail",
+            "type": "string"
+          }
+        },
+        "required": [
+          "detail"
+        ],
+        "title": "SendDomainError",
+        "type": "object"
+      },
       "SendToPrinter": {
         "additionalProperties": false,
         "properties": {
@@ -36837,6 +37383,63 @@
           "file_id"
         ],
         "title": "SendToPrinter",
+        "type": "object"
+      },
+      "SendValidationError": {
+        "additionalProperties": false,
+        "properties": {
+          "detail": {
+            "const": "request_validation_failed",
+            "title": "Detail",
+            "type": "string"
+          },
+          "errors": {
+            "items": {
+              "$ref": "#/components/schemas/SendValidationIssue"
+            },
+            "minItems": 1,
+            "title": "Errors",
+            "type": "array"
+          }
+        },
+        "required": [
+          "detail",
+          "errors"
+        ],
+        "title": "SendValidationError",
+        "type": "object"
+      },
+      "SendValidationIssue": {
+        "properties": {
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "title": "Loc",
+            "type": "array"
+          },
+          "msg": {
+            "title": "Msg",
+            "type": "string"
+          },
+          "type": {
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "loc",
+          "type",
+          "msg"
+        ],
+        "title": "SendValidationIssue",
         "type": "object"
       },
       "SensorRead": {
@@ -48092,6 +48695,62 @@
               ],
               "title": "Slicer Name"
             }
+          },
+          {
+            "description": "Return only the first groups of a metric with one group per Model or collection, sorted before the cut. `ranking` then describes every group. Omit it to read them all.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 100,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Return only the first groups of a metric with one group per Model or collection, sorted before the cut. `ranking` then describes every group. Omit it to read them all.",
+              "title": "Limit"
+            }
+          },
+          {
+            "description": "With `limit`: a name or measure. Defaults to the metric's.",
+            "in": "query",
+            "name": "sort_by",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/RankingSort"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "With `limit`: a name or measure. Defaults to the metric's.",
+              "title": "Sort By"
+            }
+          },
+          {
+            "description": "With `limit`: names start at A, measures at the largest.",
+            "in": "query",
+            "name": "direction",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/SortDirection"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "With `limit`: names start at A, measures at the largest.",
+              "title": "Direction"
+            }
           }
         ],
         "responses": {
@@ -52538,7 +53197,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/RedactedValidationError"
                 }
               }
             },
@@ -52584,7 +53243,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/RedactedValidationError"
                 }
               }
             },
@@ -52635,7 +53294,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/RedactedValidationError"
                 }
               }
             },
@@ -52709,7 +53368,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/RedactedValidationError"
                 }
               }
             },
@@ -52755,7 +53414,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/RedactedValidationError"
                 }
               }
             },
@@ -52802,7 +53461,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/RedactedValidationError"
                 }
               }
             },
@@ -52859,7 +53518,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/RedactedValidationError"
                 }
               }
             },
@@ -52916,7 +53575,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/RedactedValidationError"
                 }
               }
             },
@@ -52973,7 +53632,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/RedactedValidationError"
                 }
               }
             },
@@ -55630,7 +56289,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/RedactedValidationError"
                 }
               }
             },
@@ -55674,7 +56333,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/RedactedValidationError"
                 }
               }
             },
@@ -55721,7 +56380,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/RedactedValidationError"
                 }
               }
             },
@@ -55776,7 +56435,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/RedactedValidationError"
                 }
               }
             },
@@ -55833,7 +56492,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/RedactedValidationError"
                 }
               }
             },
@@ -55890,7 +56549,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/RedactedValidationError"
                 }
               }
             },
@@ -55961,7 +56620,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/RedactedValidationError"
                 }
               }
             },
@@ -58064,6 +58723,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BatchConflict"
+                }
+              }
+            },
+            "description": "Conflict"
           },
           "422": {
             "content": {
@@ -63258,6 +63927,53 @@
         ]
       }
     },
+    "/api/v1/models/batch/restore": {
+      "post": {
+        "description": "Restores each given model under the rules of a single restore. A model that is missing, held by a purge or bound for a collection the caller may not edit is reported in `failed`, and the others are still restored. A model that is already live counts as restored and is left unchanged, so the request can be repeated.",
+        "operationId": "batch_restore_models_api_v1_models_batch_restore_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ModelBatchRestore"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelBatchResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Restore several models from the trash",
+        "tags": [
+          "models"
+        ]
+      }
+    },
     "/api/v1/models/batch/revision-labels": {
       "patch": {
         "operationId": "batch_set_revision_labels_api_v1_models_batch_revision_labels_patch",
@@ -63863,6 +64579,59 @@
         ]
       }
     },
+    "/api/v1/models/browse/card-revisions": {
+      "get": {
+        "operationId": "browse_card_revisions_api_v1_models_browse_card_revisions_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "model_id",
+            "required": true,
+            "schema": {
+              "items": {
+                "exclusiveMinimum": 0,
+                "type": "integer"
+              },
+              "maxItems": 100,
+              "minItems": 1,
+              "title": "Model Id",
+              "type": "array"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BrowseCardRevisionsRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Read the G-code revision each displayed card shows, with its print outcomes",
+        "tags": [
+          "models"
+        ]
+      }
+    },
     "/api/v1/models/browse/collection-preview": {
       "get": {
         "operationId": "collection_preview_api_v1_models_browse_collection_preview_get",
@@ -63933,6 +64702,500 @@
           }
         ],
         "summary": "Check library catalog and authorization revisions",
+        "tags": [
+          "models"
+        ]
+      }
+    },
+    "/api/v1/models/browse/selection": {
+      "get": {
+        "operationId": "browse_selection_api_v1_models_browse_selection_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "collection",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 2048,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Collection"
+            }
+          },
+          {
+            "in": "query",
+            "name": "direct",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Direct",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "tag",
+            "required": false,
+            "schema": {
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 64,
+              "title": "Tag",
+              "type": "array"
+            }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 512,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Q"
+            }
+          },
+          {
+            "in": "query",
+            "name": "printer_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "exclusiveMinimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Printer Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "printer_presence",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "any",
+                    "none"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Printer Presence"
+            }
+          },
+          {
+            "in": "query",
+            "name": "favorites",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Favorites",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "file_type",
+            "required": false,
+            "schema": {
+              "items": {
+                "$ref": "#/components/schemas/FileType"
+              },
+              "title": "File Type",
+              "type": "array"
+            }
+          },
+          {
+            "in": "query",
+            "name": "material_type",
+            "required": false,
+            "schema": {
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 64,
+              "title": "Material Type",
+              "type": "array"
+            }
+          },
+          {
+            "in": "query",
+            "name": "slicer_name",
+            "required": false,
+            "schema": {
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 64,
+              "title": "Slicer Name",
+              "type": "array"
+            }
+          },
+          {
+            "in": "query",
+            "name": "printer_model",
+            "required": false,
+            "schema": {
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 64,
+              "title": "Printer Model",
+              "type": "array"
+            }
+          },
+          {
+            "in": "query",
+            "name": "revision_status",
+            "required": false,
+            "schema": {
+              "items": {
+                "$ref": "#/components/schemas/FileRevisionStatus"
+              },
+              "title": "Revision Status",
+              "type": "array"
+            }
+          },
+          {
+            "in": "query",
+            "name": "printed",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Printed"
+            }
+          },
+          {
+            "in": "query",
+            "name": "print_outcome",
+            "required": false,
+            "schema": {
+              "items": {
+                "$ref": "#/components/schemas/PrintJobState"
+              },
+              "title": "Print Outcome",
+              "type": "array"
+            }
+          },
+          {
+            "in": "query",
+            "name": "storage",
+            "required": false,
+            "schema": {
+              "items": {
+                "enum": [
+                  "vault",
+                  "external"
+                ],
+                "type": "string"
+              },
+              "title": "Storage",
+              "type": "array"
+            }
+          },
+          {
+            "in": "query",
+            "name": "uploaded_after",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Uploaded After"
+            }
+          },
+          {
+            "in": "query",
+            "name": "uploaded_before",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Uploaded Before"
+            }
+          },
+          {
+            "description": "Inclusive finished_at lower bound; UTC when no offset is supplied.",
+            "in": "query",
+            "name": "printed_after",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Inclusive finished_at lower bound; UTC when no offset is supplied.",
+              "title": "Printed After"
+            }
+          },
+          {
+            "description": "Exclusive finished_at upper bound.",
+            "in": "query",
+            "name": "printed_before",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Exclusive finished_at upper bound.",
+              "title": "Printed Before"
+            }
+          },
+          {
+            "description": "Inclusive actual PrintJob duration; null durations do not match.",
+            "in": "query",
+            "name": "print_duration_min_s",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 2147483647,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Inclusive actual PrintJob duration; null durations do not match.",
+              "title": "Print Duration Min S"
+            }
+          },
+          {
+            "description": "Exclusive actual PrintJob duration: under three hours is 10800.",
+            "in": "query",
+            "name": "print_duration_max_s",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 2147483647,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Exclusive actual PrintJob duration: under three hours is 10800.",
+              "title": "Print Duration Max S"
+            }
+          },
+          {
+            "in": "query",
+            "name": "has_similar_candidates",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Has Similar Candidates"
+            }
+          },
+          {
+            "in": "query",
+            "name": "untagged",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Untagged",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "extent_x",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/ModelDimensionRange"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Extent X"
+            }
+          },
+          {
+            "in": "query",
+            "name": "extent_y",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/ModelDimensionRange"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Extent Y"
+            }
+          },
+          {
+            "in": "query",
+            "name": "extent_z",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/ModelDimensionRange"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Extent Z"
+            }
+          },
+          {
+            "description": "Expand an empty direct listing to its subtree in the same read.",
+            "in": "query",
+            "name": "auto_scope",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Expand an empty direct listing to its subtree in the same read.",
+              "title": "Auto Scope",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "view",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/LibraryView",
+              "default": "all"
+            }
+          },
+          {
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/ModelSort",
+              "default": "date-desc"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 10000,
+              "maximum": 10000,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 4096,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BrowseSelectionPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Batch-action facts of every item a library view lists",
         "tags": [
           "models"
         ]
@@ -67350,7 +68613,18 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/HTTPValidationError"
+                    },
+                    {
+                      "const": {
+                        "detail": {
+                          "code": "printer_required"
+                        }
+                      }
+                    }
+                  ]
                 }
               }
             },
@@ -68094,6 +69368,36 @@
             "schema": {
               "title": "Model Id",
               "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "before_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 9223372036854775807,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Before Id"
             }
           }
         ],
@@ -73418,7 +74722,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/RedactedValidationError"
                 }
               }
             },
@@ -73473,7 +74777,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/RedactedValidationError"
                 }
               }
             },
@@ -73524,7 +74828,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/RedactedValidationError"
                 }
               }
             },
@@ -73574,7 +74878,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/RedactedValidationError"
                 }
               }
             },
@@ -73624,7 +74928,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/RedactedValidationError"
                 }
               }
             },
@@ -73689,7 +74993,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/RedactedValidationError"
                 }
               }
             },
@@ -73739,7 +75043,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/RedactedValidationError"
                 }
               }
             },
@@ -73789,7 +75093,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/RedactedValidationError"
                 }
               }
             },
@@ -73839,7 +75143,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/RedactedValidationError"
                 }
               }
             },
@@ -74094,7 +75398,16 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/HTTPValidationError"
+                    },
+                    {
+                      "const": {
+                        "detail": "request_validation_failed"
+                      }
+                    }
+                  ]
                 }
               }
             },
@@ -75033,6 +76346,15 @@
               "title": "Printer File Id",
               "type": "integer"
             }
+          },
+          {
+            "description": "Exact delete_etag from the selected printer file.",
+            "in": "header",
+            "name": "If-Match",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -75050,6 +76372,9 @@
             },
             "description": "Successful Response"
           },
+          "412": {
+            "description": "The selected file has changed. Refresh the selection."
+          },
           "422": {
             "content": {
               "application/json": {
@@ -75059,6 +76384,9 @@
               }
             },
             "description": "Validation Error"
+          },
+          "428": {
+            "description": "The If-Match header is required."
           }
         },
         "security": [
@@ -75789,11 +77117,19 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/SendDomainError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/SendValidationError"
+                    }
+                  ],
+                  "title": "Response 422 Send To Printer Api V1 Printers  Printer Id  Send Post"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Unprocessable Content"
           }
         },
         "security": [

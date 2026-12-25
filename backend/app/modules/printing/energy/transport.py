@@ -6,7 +6,7 @@ import json
 import re
 import socket
 import ssl
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -112,7 +112,7 @@ class EnergyEndpoint:
 
 
 @asynccontextmanager
-async def energy_session(endpoint: EnergyEndpoint) -> AsyncIterator["EnergySession"]:
+async def energy_session(endpoint: EnergyEndpoint) -> AsyncGenerator["EnergySession"]:
     """Resolve anew for each pass and keep the chosen peer through the pass."""
     try:
         async with asyncio.timeout(_PASS_TIMEOUT):

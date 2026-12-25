@@ -13,7 +13,12 @@ import { RankingList } from "@/components/statistics/ranking-list";
 import { namedFirst } from "@/lib/statistics-readings";
 import { TrendChart } from "@/components/statistics/trend-chart";
 import type { TrendPoint } from "@/components/statistics/chart-format";
-import { type BusinessMetricRow, type MetricReportRow } from "@/lib/api/analytics";
+import {
+  RANKED_METRICS,
+  type BusinessMetricRow,
+  type MetricReportRow,
+  type RankingCut,
+} from "@/lib/api/analytics";
 import type {
   AnalyticsPanel,
   ListOrder,
@@ -58,6 +63,8 @@ import {
 } from "@/lib/statistics-overview";
 
 type Step = TrendPanel["step"];
+
+const LIST_ROWS = 8;
 
 /** Where a measure going up is good news, bad news, or neither. */
 const UP_IS = {
@@ -376,6 +383,16 @@ function MaterialsBody({
   );
 }
 
+function panelCut(panel: CatalogPanel): RankingCut | undefined {
+  if (!RANKED_METRICS.some((metric) => metric === panel.metric)) return undefined;
+  const byName = panel.sort_by === "name" || CATALOG_SPECS[panel.metric].reading === "names";
+  return {
+    limit: LIST_ROWS,
+    sortBy: byName ? "name" : undefined,
+    direction: panel.direction,
+  };
+}
+
 function CatalogBody({
   panel,
   windows,
@@ -398,8 +415,8 @@ function CatalogBody({
   const comparing = spec.reading === "figure" && windows !== null;
   // A library's growth is read over all of its months, not the selected period.
   const window = spec.reading === "months" ? undefined : windows?.current;
-  const current = useReport(panel.metric, window, scope);
-  const previous = useReport(panel.metric, windows?.previous, scope, comparing);
+  const current = useReport(panel.metric, window, scope, { cut: panelCut(panel) });
+  const previous = useReport(panel.metric, windows?.previous, scope, { enabled: comparing });
   // A figure with a calendar series draws its days under the reading.
   const dailyMetric = spec.reading === "figure" ? catalogDailyMetric(panel.metric) : null;
   const daily = useSeries(
@@ -417,7 +434,7 @@ function CatalogBody({
       identity={panelIdentity(panel)}
       height={spec.reading === "figure" ? 56 : 96}
     >
-      {({ rows, labels }) => {
+      {({ rows, labels, ranking }) => {
         const ctx = { labels, currency };
         switch (spec.reading) {
           case "figure": {
@@ -492,6 +509,7 @@ function CatalogBody({
             );
           case "names": {
             const names = sortRows(catalogNames(rows, ctx), (name) => name.label, panel.direction);
+            const left = (ranking?.groups ?? names.length) - limit;
             if (!names.length)
               return (
                 <p className="py-6 text-sm text-muted-foreground">
@@ -511,9 +529,9 @@ function CatalogBody({
                     )}
                   </li>
                 ))}
-                {names.length > limit && (
+                {left > 0 && (
                   <li className="text-muted-foreground">
-                    {uiText("dashboards.moreNames", { count: names.length - limit })}
+                    {uiText("dashboards.moreNames", { count: left })}
                   </li>
                 )}
               </ul>
@@ -555,7 +573,7 @@ export function DashboardPanelBody({
   preview?: boolean;
 }) {
   const height = preview ? 88 : 200;
-  const limit = preview ? 3 : 8;
+  const limit = preview ? 3 : LIST_ROWS;
   switch (panel.kind) {
     case "cost_report":
       return preview ? null : <CostDashboardPanel panel={panel} />;

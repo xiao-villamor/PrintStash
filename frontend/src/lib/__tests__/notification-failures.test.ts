@@ -4,6 +4,7 @@
  * reason must read as a sentence an administrator can act on, and an outcome
  * that did not fail must say nothing.
  */
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 
 import { notificationFailureMessage, notificationFailureTitle } from "@/lib/notification-failures";

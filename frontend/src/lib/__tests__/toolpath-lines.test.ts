@@ -1,4 +1,5 @@
 /** Extrusions draw as print-width tubes, and the legend and layer controls cull them on the GPU. */
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { parseGcode } from "@/lib/gcode";
 import { TEST_HEIGHT_RAMP } from "@/test-support/toolpath";

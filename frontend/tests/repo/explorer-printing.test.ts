@@ -3,6 +3,7 @@
  * queue and the history. An act that asked for something else than its user does would blame a
  * sound product, or let a lost or doubled print pass.
  */
+// @vitest-environment node
 import type { Page } from "@playwright/test";
 import { describe, expect, it } from "vitest";
 import { actOf, type Bare } from "../e2e-real/explorer/domains";

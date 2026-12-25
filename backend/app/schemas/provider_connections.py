@@ -6,6 +6,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.schemas.editing import EditingBase
+from app.schemas.instants import UtcInstant
 
 
 class ProviderConnectionRead(BaseModel):
@@ -26,7 +27,7 @@ class CultsConnectRequest(BaseModel):
 
 class BrowserPairingCreateRead(BaseModel):
     code: str
-    expires_at: datetime
+    expires_at: UtcInstant
 
 
 class BrowserPairingClaim(BaseModel):

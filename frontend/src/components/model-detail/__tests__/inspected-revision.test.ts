@@ -1,4 +1,5 @@
 /* A removed inspected revision falls back to a real available file, never a stale ID. */
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { inspectedRevision } from "../inspected-revision";
 import { aRevision } from "@/test-support/factories";

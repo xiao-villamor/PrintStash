@@ -1,4 +1,5 @@
 /** Converting an OrcaSlicer or Bambu Studio project waits for it and names refusals. */
+// @vitest-environment node
 import { describe, expect, it, vi } from "vitest";
 import type { getDerivedBlob, getDerivedJson, saveBlob } from "@/lib/api/request";
 import { ApiError } from "@/lib/errors";

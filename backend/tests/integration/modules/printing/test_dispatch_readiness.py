@@ -45,6 +45,7 @@ _NOT_READY = [
     pytest.param(_status(None), id="null-state"),
     pytest.param(_status(["ready"]), id="non-string-state"),
     pytest.param({}, id="missing-result"),
+    pytest.param({**_status("ready"), "error": {"code": 1}}, id="conflicting-error"),
     pytest.param(
         {"result": {"status": None}, "print_stats": {"state": "ready"}},
         id="invalid-envelope",
@@ -71,6 +72,14 @@ def commands(monkeypatch):
         calls.attach_mock(command, method)
         for provider in PROVIDERS.values():
             monkeypatch.setattr(provider, method, command)
+
+    async def upload_with_storage(_provider, local, remote):
+        await calls.upload(local, remote)
+        return "usb"
+
+    monkeypatch.setattr(
+        PROVIDERS[PrinterProvider.PRUSALINK], "upload_with_storage", upload_with_storage
+    )
     last_run = AsyncMock(return_value=LastRun(state="standby", filename=None))
     calls.attach_mock(last_run, "last_run")
     monkeypatch.setattr(PROVIDERS[PrinterProvider.MOONRAKER], "last_run", last_run)

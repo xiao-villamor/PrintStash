@@ -5,6 +5,7 @@
  * so they are negative east of Greenwich. A time that crosses midnight must stay a
  * time of day.
  */
+// @vitest-environment node
 import { afterEach, describe, expect, it } from "vitest";
 
 import {

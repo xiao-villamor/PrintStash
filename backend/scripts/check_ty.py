@@ -1,6 +1,6 @@
 """Run ty over the files CI requires, the ones Pyright checks, or explicit paths.
 
-    uv run --locked python scripts/check_ty.py --required
+    uv run --locked --extra dev --extra full --extra gpu python scripts/check_ty.py --required
     uv run --locked python scripts/check_ty.py
     uv run --locked python scripts/check_ty.py app/modules/printing/dispatch_leases.py
 

@@ -227,9 +227,9 @@ class TestContentProjection:
         assert db_session.exec(select(SearchPassage)).all() == []
         bind_content_projection(previous)
 
-    @pytest.mark.parametrize(("size", "expected_batches"), [(1, 1), (64, 1), (129, 3)])
-    def test_bulk_registration_bounds_write_batches(
-        self, projection, db_session, sql_statements, size, expected_batches
+    @pytest.mark.parametrize("size", [1, 64, 129])
+    def test_bulk_registration_writes_one_bounded_statement(
+        self, projection, db_session, sql_statements, size
     ):
         # Half the source IDs already have work waiting. The change must reset those
         # cursors and advance their revisions atomically alongside the new requests.
@@ -242,8 +242,8 @@ class TestContentProjection:
             for s in sql_statements.statements
             if s.sql.startswith("INSERT INTO search_projection_requests")
         ]
-        assert len(writes) == expected_batches
-        assert max(s.bound_parameters for s in writes) <= 999
+        assert len(writes) == 1
+        assert writes[0].bound_parameters <= 999
         revisions = dict(
             db_session.exec(
                 select(
@@ -326,6 +326,26 @@ class TestAffectedSubjects:
 
 
 class TestPreparePending:
+    def test_prepares_tied_requests_in_registration_order(
+        self, db_session, make_model, make_search_projection_request
+    ):
+        from app.core.time import utcnow
+
+        older, newer = make_model("Older"), make_model("Newer")
+        due = utcnow() - timedelta(seconds=1)
+        first = make_search_projection_request(
+            ContentSource("model", newer.id), next_attempt_at=due
+        )
+        make_search_projection_request(
+            ContentSource("model", older.id), next_attempt_at=due
+        )
+
+        page = prepare_pending(db_session, limit=1)
+
+        assert page is not None
+        assert [request.request_id for request in page.requests] == [first.id]
+        assert [subject.subject_id for subject, _ in page.subjects] == [newer.id]
+
     def test_reads_the_page_without_writing(
         self, db_session, make_model, make_search_projection_request, statements
     ):

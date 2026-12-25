@@ -230,5 +230,5 @@ export const ELSEWHERE = {
 
 /** What sends a change without a function of `src/lib/api`, by its path in `src`. */
 export const APART = {
-  "lib/artifact-upload.ts": of("a storage bucket, which the explorer has not", "transfer"),
+  "lib/artifact-upload.ts": of("a storage bucket, which the explorer has not", "sendPart"),
 } satisfies Record<string, Elsewhere>;

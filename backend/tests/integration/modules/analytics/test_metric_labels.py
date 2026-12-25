@@ -6,7 +6,10 @@ from sqlmodel import Session
 
 from app.modules.analytics.metric_labels import MetricLabels, metric_labels
 from app.modules.analytics.metric_reads import Measurement, MetricRow
+from tests._statements import StatementLog
 from tests.factories.protocols import MakeCollection, MakeModel, MakePrinter
+
+_SQLITE_VARIABLES = 32_766
 
 
 def _row(**keys: int | str | None) -> MetricRow:
@@ -59,3 +62,30 @@ class TestMetricLabels:
         labels = metric_labels(db_session, [_row(material_type="PLA", model_id=None)])
 
         assert labels == MetricLabels()
+
+    def test_names_more_subjects_than_one_statement_can_bind(
+        self,
+        db_session: Session,
+        sql_statements: StatementLog,
+        make_model: MakeModel,
+        make_printer: MakePrinter,
+        make_collection: MakeCollection,
+    ) -> None:
+        model = make_model(name="Benchy")
+        printer = make_printer(name="Voron")
+        collection = make_collection("Brackets")
+        absent = range(1_000_000, 1_000_000 + _SQLITE_VARIABLES + 1)
+        named = _row(
+            model_id=model.id, printer_id=printer.id, collection_id=collection.id
+        )
+        rows = [_row(model_id=id, printer_id=id, collection_id=id) for id in absent]
+
+        with sql_statements.recording() as log:
+            labels = metric_labels(db_session, [*rows, named])
+
+        assert labels == MetricLabels(
+            printers={printer.id: "Voron"},
+            models={model.id: "Benchy"},
+            collections={collection.id: "Brackets"},
+        )
+        assert log.max_bound_parameters <= 1_000

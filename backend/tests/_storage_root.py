@@ -7,25 +7,14 @@ from collections.abc import Mapping
 from pathlib import Path
 
 
-def private_storage_root(shared: Path) -> Path:
-    """A root of this run's own under *shared*, removed when it ends.
+def owned_storage_root(shared: Path, environment: Mapping[str, str]) -> Path:
+    """Allocate a fresh directory even when xdist restarts a worker.
 
-    Every test empties its storage root, so two runs sharing one would delete
-    each other's files.
+    Every test empties its storage root. Only remove the directory this
+    process created, regardless of earlier runs or reused worker names.
     """
     shared.mkdir(parents=True, exist_ok=True)
-    root = Path(tempfile.mkdtemp(prefix="serial-", dir=shared))
+    prefix = "worker-" if environment.get("PYTEST_XDIST_WORKER") else "serial-"
+    root = Path(tempfile.mkdtemp(prefix=prefix, dir=shared))
     atexit.register(shutil.rmtree, root, ignore_errors=True)
     return root
-
-
-def owned_storage_root(shared: Path, environment: Mapping[str, str]) -> Path:
-    """The root under *shared* that belongs to this process alone.
-
-    Workers of one run are told apart by name and runs by their UID, because two
-    concurrent runs both have a gw0. A run without xdist has neither.
-    """
-    worker = environment.get("PYTEST_XDIST_WORKER")
-    if not worker:
-        return private_storage_root(shared)
-    return shared / f"{environment.get('PYTEST_XDIST_TESTRUNUID') or 'xdist'}-{worker}"

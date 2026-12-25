@@ -43,3 +43,16 @@ class TestApplyLibrarySearch:
         )
 
         assert [row.id for row in db_session.exec(statement).all()] == [bracket.id]
+
+    def test_matches_an_underscore_literally_in_artifact_names(
+        self, db_session, make_model, make_file
+    ):
+        bracket = make_model("Bracket")
+        make_file(bracket, filename="mount_left.stl")
+        make_file(make_model("Adapter"), filename="mountXleft.stl")
+
+        statement = apply_library_search(
+            select(Model).where(live(Model)), query="mount_left", tag_slugs=[]
+        )
+
+        assert [row.id for row in db_session.exec(statement).all()] == [bracket.id]

@@ -7,7 +7,7 @@ import re
 import zipfile
 from pathlib import Path
 
-from lxml import etree
+import lxml.etree as etree
 
 from app.modules.media import three_mf_package as package
 from app.modules.media.three_mf_profile import PROJECT_SETTINGS

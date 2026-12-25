@@ -13,18 +13,23 @@ from tests._storage_root import owned_storage_root
 from tests.paths import BACKEND_DIR
 
 HOLD_ROOT = (
-    "import sys\n"
+    "import os, sys\n"
     "from pathlib import Path\n"
-    "from tests._storage_root import private_storage_root\n"
-    "print(private_storage_root(Path(sys.argv[1])), flush=True)\n"
+    "from tests._storage_root import owned_storage_root\n"
+    "print(owned_storage_root(Path(sys.argv[1]), os.environ), flush=True)\n"
     "input()\n"
 )
 
 
-def _start_run(shared: Path) -> subprocess.Popen[str]:
+def _start_run(shared: Path, *, worker: bool = False) -> subprocess.Popen[str]:
     return subprocess.Popen(
         [sys.executable, "-c", HOLD_ROOT, str(shared)],
         cwd=BACKEND_DIR,
+        env=dict(
+            os.environ,
+            PYTEST_XDIST_WORKER="gw0" if worker else "",
+            PYTEST_XDIST_TESTRUNUID="original",
+        ),
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         text=True,
@@ -55,6 +60,29 @@ class TestPrivateStorageRoot:
 
 
 class TestOwnedStorageRoot:
+    def test_worker_restarts_use_fresh_storage(self, tmp_path: Path) -> None:
+        shared = tmp_path / "_data"
+        shared.mkdir()
+        existing = shared / "original-gw0"
+        existing.mkdir()
+        marker = existing / "keep"
+        marker.write_text("unrelated")
+
+        with (
+            _start_run(shared, worker=True) as first,
+            _start_run(shared, worker=True) as second,
+        ):
+            assert first.stdout and second.stdout
+            roots = [Path(run.stdout.readline().strip()) for run in (first, second)]
+            present = set(shared.iterdir())
+            for run in (first, second):
+                run.communicate("\n", timeout=60)
+
+        assert len({*roots, existing}) == 3
+        assert present == {*roots, existing}
+        assert list(shared.iterdir()) == [existing]
+        assert marker.read_text() == "unrelated"
+
     def test_a_run_without_xdist_gets_a_root_of_its_own(self, tmp_path: Path) -> None:
         """The gate runs under xdist, so its own root never takes this path."""
         roots = [owned_storage_root(tmp_path, {}) for _ in range(2)]

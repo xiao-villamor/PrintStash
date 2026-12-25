@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import re
 from collections.abc import Iterator
 from dataclasses import dataclass
 from enum import StrEnum
@@ -110,7 +109,6 @@ _SHARED_TABLES = frozenset(
     }
 )
 _GATEWAY_ANSWERS = frozenset({502, 503, 504})
-_NAIVE_TIME = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?")
 
 
 class Rules:
@@ -190,58 +188,26 @@ def _code(response: httpx2.Response) -> str | None:
 
 
 def _outside_contract(exchange: Exchange) -> Iterator[Violation]:
-    """Judge the accepted answers.
-
-    Refusals are not judged: the document publishes FastAPI's own 422 body for
-    every operation while the application answers ``request_validation_failed``
-    with a list of errors, so each one would be the same single finding.
-    """
+    """Check successes and each declared refusal without echoing rejected data."""
     response = exchange.response
-    if response.status_code >= 400:
-        return
     published = exchange.operation.definition.raw["responses"]
+    refusal = response.status_code >= 400
     if str(response.status_code) not in published:
-        yield Violation(Rule.CONTRACT, f"{response.status_code} is not published")
+        if not refusal:
+            yield Violation(Rule.CONTRACT, f"{response.status_code} is not published")
         return
     try:
-        exchange.operation.validate_response(_with_offsets(response))
+        exchange.operation.validate_response(response)
     except* AssertionError as failures:
         first: BaseException = failures
         while isinstance(first, BaseExceptionGroup):
             first = first.exceptions[0]
-        yield Violation(Rule.CONTRACT, " ".join(str(first).split())[:300])
-
-
-def _with_offsets(response: httpx2.Response) -> httpx2.Response:
-    """The answer with the UTC offset its timestamps leave out.
-
-    The document publishes them as ``date-time``, which requires an offset, and
-    the application leaves it out everywhere: one finding, not one per field.
-    """
-    if not response.headers.get("content-type", "").startswith("application/json"):
-        return response
-
-    def complete(value: Any) -> Any:
-        if isinstance(value, dict):
-            return {name: complete(item) for name, item in value.items()}
-        if isinstance(value, list):
-            return [complete(item) for item in value]
-        if isinstance(value, str) and _NAIVE_TIME.fullmatch(value):
-            return f"{value}Z"
-        return value
-
-    try:
-        body = response.json()
-    except ValueError:
-        return response
-    completed = httpx2.Response(
-        response.status_code,
-        headers={"content-type": response.headers["content-type"]},
-        content=json.dumps(complete(body)),
-        request=response.request,
-    )
-    completed.elapsed = response.elapsed
-    return completed
+        detail = (
+            f"{response.status_code} outside published schema"
+            if refusal
+            else " ".join(str(first).split())[:300]
+        )
+        yield Violation(Rule.CONTRACT, detail)
 
 
 def _refused_change(exchange: Exchange) -> Iterator[Violation]:
@@ -258,10 +224,20 @@ def _refused_change(exchange: Exchange) -> Iterator[Violation]:
 
 
 def _inconsistent(exchange: Exchange) -> Iterator[Violation]:
-    if exchange.response.status_code < 400 and exchange.changes.stranded_collections:
+    if exchange.response.status_code >= 400:
+        return
+    if exchange.changes.stranded_collections:
         yield Violation(
             Rule.CONSISTENCY, "a live collection is inside one in the Trash"
         )
+    for change in exchange.changes.rows:
+        if change.table != "documents" or change.after is None:
+            continue
+        key = change.after["create_request_key"]
+        fingerprint = change.after["create_request_fingerprint"]
+        if (key is None) != (fingerprint is None):
+            yield Violation(Rule.CONSISTENCY, "incomplete document request identity")
+            return
 
 
 def _administrator_operations(app: FastAPI) -> Iterator[str]:

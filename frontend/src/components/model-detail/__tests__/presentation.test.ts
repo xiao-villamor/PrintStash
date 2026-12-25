@@ -7,6 +7,7 @@
  * to pick the newest rather than render both, because two badges reading
  * "recommended" on one model gives a user no way to know which file to print.
  */
+// @vitest-environment node
 
 import { afterEach, describe, expect, it } from "vitest";
 import { setLocale } from "@/lib/locale";

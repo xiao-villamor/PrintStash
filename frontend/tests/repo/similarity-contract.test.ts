@@ -3,6 +3,7 @@
  * promised values against the actual clients during typecheck. Only describe
  * fields the clients read. Evidence, counters and checkpoints can omit any key.
  */
+// @vitest-environment node
 import { describe, expect, expectTypeOf, it } from "vitest";
 import snapshot from "../../../backend/tests/fixtures/openapi_contract.json";
 import type {

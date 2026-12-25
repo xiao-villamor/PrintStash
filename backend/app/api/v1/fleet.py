@@ -4,7 +4,16 @@ from itertools import batched
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response, status
+from fastapi import (
+    APIRouter,
+    Depends,
+    Header,
+    HTTPException,
+    Query,
+    Request,
+    Response,
+    status,
+)
 from sqlalchemy import and_
 from sqlmodel import Session, col, select
 
@@ -30,6 +39,7 @@ from app.db.models import (
     User,
 )
 from app.db.session import get_session
+from app.db.stored_ids import stored_id
 from app.modules.analytics.queue_advice import QueueAdvice, read_queue_advice
 from app.modules.identity import printer_rbac, rbac
 from app.modules.printing import (
@@ -39,6 +49,7 @@ from app.modules.printing import (
     fleet_summary,
     materials,
     observations,
+    plate_reading,
     print_options,
     print_spools,
     queue_page,
@@ -50,6 +61,7 @@ from app.modules.printing.printer_jobs import reproducibility_payload
 from app.schemas.feed_assignments import FeedAssignmentRead
 from app.schemas.fleet import (
     ActiveJobResolution,
+    BatchConflict,
     BatchCreate,
     DispatchOutcomeResolution,
     FleetOverviewRead,
@@ -102,8 +114,8 @@ def _print_job_read(session: Session, job: PrintJob) -> PrintJobRead:
     return _job_item(
         job,
         artifact.file_type if artifact is not None else None,
-        feed_assignments.selections_for_jobs(session, {int(job.id)}).get(
-            int(job.id), []
+        feed_assignments.selections_for_jobs(session, {stored_id(job)}).get(
+            stored_id(job), []
         )
         if job.plate_index is not None
         else [],
@@ -179,6 +191,7 @@ def get_fleet_summary(
 )
 @allow_mcp_printer_operation(McpPrinterOperation.READ)
 def get_print_options(
+    request: Request,
     model_id: int,
     printer_id: int = Query(gt=0),
     cost_basis: PrintCostBasis = Query(default="material"),
@@ -203,6 +216,7 @@ def get_print_options(
         session,
         model_id,
         printer,
+        capabilities=request.app.state.printer_provider_registry.capabilities,
         cost_basis=cost_basis,
         limit=limit,
         plate_index=plate_index,
@@ -278,14 +292,14 @@ def get_queue(
             ).all()
         )
     assignments = feed_assignments.selections_for_jobs(
-        session, {int(job.id) for job in rows if job.plate_index is not None}
+        session, {stored_id(job) for job in rows if job.plate_index is not None}
     )
     held = _stock_held_jobs(session, rows)
     return [
         _job_item(
             job,
             types.get(job.file_id),
-            assignments.get(int(job.id)),
+            assignments.get(stored_id(job)),
             stock_held=job.id in held,
         )
         for job in rows
@@ -299,6 +313,7 @@ def get_queue(
 )
 @allow_mcp_printer_operation(McpPrinterOperation.QUEUE)
 async def create_queue_job(
+    request: Request,
     payload: QueueJobCreate,
     current_user: User = Depends(require_user),
     session: Session = Depends(get_session),
@@ -337,8 +352,21 @@ async def create_queue_job(
                 plan=payload.requested_plan(),
                 selection_target=payload.spool_selection_target,
             )
+            plate = (
+                await plate_reading.read_plate(
+                    session, file_id=payload.file_id, plate_index=payload.plate_index
+                )
+                if stock is None
+                else None
+            )
             job = fleet.enqueue_job(
-                session, payload, current_user, request_id=request_id, stock=stock
+                session,
+                payload,
+                current_user,
+                request_id=request_id,
+                stock=stock,
+                capabilities=request.app.state.printer_provider_registry.capabilities,
+                plate=plate,
             )
     except fleet.FleetError as exc:
         raise _queue_error(exc) from exc
@@ -377,9 +405,13 @@ def check_compatibility(
 
 
 @router.post(
-    "/batches", response_model=PrintBatchRead, status_code=status.HTTP_201_CREATED
+    "/batches",
+    response_model=PrintBatchRead,
+    status_code=status.HTTP_201_CREATED,
+    responses={409: {"model": BatchConflict}},
 )
 async def create_batch(
+    request: Request,
     payload: BatchCreate,
     current_user: User = Depends(require_user),
     session: Session = Depends(get_session),
@@ -420,8 +452,21 @@ async def create_batch(
                 ),
                 selection_target=payload.spool_selection_target,
             )
+            plate = (
+                await plate_reading.read_plate(
+                    session, file_id=payload.file_id, plate_index=payload.plate_index
+                )
+                if stock is None
+                else None
+            )
             created = fleet.create_batch(
-                session, payload, current_user, request_id=request_id, stock=stock
+                session,
+                payload,
+                current_user,
+                request_id=request_id,
+                stock=stock,
+                capabilities=request.app.state.printer_provider_registry.capabilities,
+                plate=plate,
             )
         batch, jobs = created
     except fleet.FleetError as exc:
@@ -440,7 +485,7 @@ async def create_batch(
             _require_queue_job_role(session, current_user, job.id, PrinterRole.PRINT)
     wake_dispatch()
     assignments = feed_assignments.selections_for_jobs(
-        session, {int(job.id) for job in jobs} if payload.feed_assignment else set()
+        session, {stored_id(job) for job in jobs} if payload.feed_assignment else set()
     )
     held = _stock_held_jobs(session, jobs)
     return PrintBatchRead(
@@ -449,7 +494,7 @@ async def create_batch(
             _job_item(
                 job,
                 artifact.file_type if artifact is not None else None,
-                assignments.get(int(job.id)),
+                assignments.get(stored_id(job)),
                 stock_held=job.id in held,
             )
             for job in jobs
@@ -541,6 +586,7 @@ def get_job_spools(
 @router.patch("/queue/{job_id}", response_model=PrintJobRead)
 @allow_mcp_printer_operation(McpPrinterOperation.QUEUE)
 def patch_queue_job(
+    request: Request,
     job_id: int,
     payload: QueueJobUpdate,
     current_user: User = Depends(require_user),
@@ -557,7 +603,13 @@ def patch_queue_job(
             session, current_user, payload.printer_id, PrinterRole.PRINT
         )
     try:
-        job = fleet.update_queue_job(session, job_id, payload, current_user)
+        job = fleet.update_queue_job(
+            session,
+            job_id,
+            payload,
+            current_user,
+            capabilities=request.app.state.printer_provider_registry.capabilities,
+        )
     except fleet.FleetError as exc:
         raise _queue_error(exc) from exc
     if job.spool_selection_target is not None:
@@ -622,13 +674,19 @@ def resolve_dispatch_outcome(
 @router.post("/queue/{job_id}/retry", response_model=PrintJobRead)
 @allow_mcp_printer_operation(McpPrinterOperation.QUEUE)
 async def retry_queue_job(
+    request: Request,
     job_id: int,
     current_user: User = Depends(require_user),
     session: Session = Depends(get_session),
 ) -> PrintJobRead:
     _require_queue_job_role(session, current_user, job_id, PrinterRole.PRINT)
     try:
-        job = fleet.retry_queue_job(session, job_id, current_user)
+        job = fleet.retry_queue_job(
+            session,
+            job_id,
+            current_user,
+            capabilities=request.app.state.printer_provider_registry.capabilities,
+        )
     except fleet.FleetError as exc:
         raise _queue_error(exc) from exc
     wake_dispatch()
@@ -671,7 +729,7 @@ def patch_printer_routing(
         status_code = 409 if exc.code == "default_printer_conflict" else 404
         raise HTTPException(status_code=status_code, detail=exc.code) from exc
     return PrinterRoutingRead(
-        printer_id=printer.id,  # type: ignore[arg-type]
+        printer_id=stored_id(printer),
         is_default=printer.is_default,
         drain_mode=printer.drain_mode,
         drain_reason=printer.drain_reason,

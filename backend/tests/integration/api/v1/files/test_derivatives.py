@@ -181,6 +181,7 @@ class TestListFileDerivatives:
             "render_failed",
         )
         assert rows[DerivativeKind.THUMBNAIL]["retryable"] is True
+        assert rows[DerivativeKind.THUMBNAIL]["updated_at"].endswith("Z")
         assert (
             rows[DerivativeKind.METADATA]["state"],
             rows[DerivativeKind.METADATA]["retryable"],

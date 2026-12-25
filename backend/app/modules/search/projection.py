@@ -9,7 +9,6 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from functools import cache
-from itertools import batched
 
 from printstash_core.search.passages import SearchSubject, SubjectType
 from sqlalchemy import Integer, String, and_, bindparam, literal, or_, union
@@ -70,8 +69,8 @@ def _page_read(kind: str, collection_found: bool):
         )
     statements = [
         select(
-            SearchDependency.subject_type.label("kind"),
-            SearchDependency.subject_id.label("subject_id"),
+            col(SearchDependency.subject_type).label("kind"),
+            col(SearchDependency.subject_id).label("subject_id"),
         ).where(
             SearchDependency.source_kind == source_kind,
             SearchDependency.source_id == source_id,
@@ -88,7 +87,7 @@ def _page_read(kind: str, collection_found: bool):
     elif kind == "collection" and collection_found:
         descendants = select(Collection.id).where(
             or_(
-                Collection.id == source_id,
+                col(Collection.id) == source_id,
                 col(Collection.path).like(
                     bindparam(_COLLECTION_PREFIX, type_=String), escape="\\"
                 ),
@@ -167,8 +166,8 @@ def _page(session: Session, source: ContentSource, after: tuple[str, int], limit
             .replace("_", "\\_")
         )
         params[_COLLECTION_PREFIX] = prefix + "/%"
-    return session.execute(
-        _page_read(source.kind, collection is not None), params
+    return session.exec(
+        _page_read(source.kind, collection is not None), params=params
     ).all()
 
 
@@ -194,9 +193,22 @@ class LibraryProjection:
             else sqlite_insert
         )
         now = utcnow()
-        # Keep each multi-row upsert below SQLite's conservative bind limit.
-        for batch in batched(sources, 64, strict=False):
-            statement = insert(SearchProjectionRequest).values(
+        if sources:
+            statement = insert(SearchProjectionRequest)
+            excluded = statement.excluded
+            session.connection().execute(
+                statement.on_conflict_do_update(
+                    index_elements=["source_kind", "source_id"],
+                    set_={
+                        "revision": col(SearchProjectionRequest.revision) + 1,
+                        "cursor_kind": excluded.cursor_kind,
+                        "cursor_id": excluded.cursor_id,
+                        "attempts": excluded.attempts,
+                        "next_attempt_at": excluded.next_attempt_at,
+                        "error_code": excluded.error_code,
+                        "updated_at": excluded.updated_at,
+                    },
+                ),
                 [
                     dict(
                         source_kind=source.kind,
@@ -206,27 +218,13 @@ class LibraryProjection:
                         cursor_id=0,
                         attempts=0,
                         next_attempt_at=now,
+                        error_code=None,
                         created_at=now,
                         updated_at=now,
                     )
-                    for source in batch
-                ]
+                    for source in sources
+                ],
             )
-            session.execute(
-                statement.on_conflict_do_update(
-                    index_elements=["source_kind", "source_id"],
-                    set_={
-                        "revision": SearchProjectionRequest.revision + 1,
-                        "cursor_kind": "",
-                        "cursor_id": 0,
-                        "attempts": 0,
-                        "next_attempt_at": now,
-                        "error_code": None,
-                        "updated_at": now,
-                    },
-                )
-            )
-        if sources:
             from app.modules.work.submission import nudge_after_commit
 
             # The request row is the intent; the nudge only makes it prompt.
@@ -272,7 +270,10 @@ def prepare_pending(session: Session, *, limit: int = 8) -> PreparedPage | None:
     requests = session.exec(
         select(SearchProjectionRequest)
         .where(SearchProjectionRequest.next_attempt_at <= utcnow())
-        .order_by(SearchProjectionRequest.next_attempt_at, SearchProjectionRequest.id)
+        .order_by(
+            col(SearchProjectionRequest.next_attempt_at),
+            col(SearchProjectionRequest.id),
+        )
         .limit(SOURCE_BATCH_SIZE)
     ).all()
     if not requests:

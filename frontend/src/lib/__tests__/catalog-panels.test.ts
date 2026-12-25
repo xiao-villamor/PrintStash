@@ -1,4 +1,5 @@
 /** Every catalog metric reads its report rows into a figure, a ranked list, names or months. */
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 
 import type { MetricReportRow } from "@/lib/api/analytics";

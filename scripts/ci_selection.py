@@ -4,10 +4,13 @@
     python scripts/ci_selection.py --explain frontend/src/main.tsx README.md
 
 `RULES` is the declared map. The first rule that matches a path decides it, and a path
-without a rule selects every job. Only a pull request into `main` is selected: a push to
-`main`, a merge group and a manual run select everything. So does a pull request into
+without a rule selects every job. Only a pull request into `main` is selected by its
+paths: a merge group and a manual run select everything. So does a pull request into
 another branch, whose checks stay when its base becomes `main` and its change grows.
 Neither the title, the labels nor the author of a change is read.
+
+A push to `main` selects everything but the jobs its pull request already passed on the
+same tree, which `scripts/ci_proven.py` names and `--proven` receives.
 
 A rule may leave a job out only when nothing that job runs can read the path.
 `backend/tests/repo/test_ci_selection.py` compares the map with the tree.
@@ -21,6 +24,24 @@ import subprocess
 import sys
 from collections.abc import Iterable
 from fnmatch import fnmatchcase
+from glob import glob
+from pathlib import Path
+
+WORKFLOW_INPUTS = {
+    "APP-MAP.md",
+    "scripts/first_test.py",
+    "scripts/check_workflow_tests.py",
+    "frontend/scripts/vitest-compact.mjs",
+    "backend/scripts/test.sh",
+    "backend/tests/_workflow.py",
+    "backend/pyproject.toml",
+    "backend/uv.lock",
+    "frontend/vite.config.ts",
+    "frontend/package.json",
+    "frontend/pnpm-lock.yaml",
+    "scripts/ci_selection.py",
+    ".github/workflows/ci.yml",
+}
 
 BACKEND_SUITES = {
     "unit": "tests/unit",
@@ -32,7 +53,8 @@ BACKEND_SUITES = {
     ),
     "integration-api-domains": (
         "tests/integration/api/v1/auth tests/integration/api/v1/config"
-        " tests/integration/api/v1/files tests/integration/api/v1/inbox"
+        " tests/integration/api/v1/files tests/integration/api/v1/fleet"
+        " tests/integration/api/v1/inbox"
         " tests/integration/api/v1/ingest tests/integration/api/v1/models"
         " tests/integration/api/v1/printers"
         " tests/integration/api/v1/provider_connections"
@@ -106,6 +128,7 @@ PYTHON = NATIVE | {"printer-core", "browser-harness"}
 RULES: tuple[tuple[str, frozenset[str]], ...] = (
     (".github/workflows/ci.yml", EVERYTHING),
     ("scripts/ci_selection.py", EVERYTHING),
+    ("scripts/ci_proven.py", EVERYTHING),
     (".python-version", EVERYTHING),
     ("backend/.python-version", EVERYTHING),
     ("testdata/*", EVERYTHING),
@@ -140,7 +163,7 @@ RULES: tuple[tuple[str, frozenset[str]], ...] = (
     (".mise.toml", REPOSITORY),
     (".node-version", REPOSITORY),
     ("ca_profile.xml", REPOSITORY),
-    ("critical-capabilities.json", REPOSITORY),
+    ("critical-capabilities.json", BACKEND | WEB | {"browser-smoke"}),
     ("dev_start.sh", REPOSITORY),
     ("docker-bake.hcl", REPOSITORY | {"frontend"}),
     ("docker-compose*.yml", REPOSITORY),
@@ -260,15 +283,55 @@ def select(paths: Iterable[str]) -> frozenset[str]:
     return frozenset().union(*(targets(path) for path in changed)) | REPOSITORY
 
 
-def outputs(selected: frozenset[str]) -> dict[str, str]:
+def workflow_tests_changed(paths: list[str]) -> bool:
+    if not paths or not WORKFLOW_INPUTS.isdisjoint(paths):
+        return True
+    if any(
+        path.startswith("backend/tests/")
+        and path.endswith("/conftest.py")
+        or path.startswith("frontend/")
+        and "/vitest." in path
+        for path in paths
+    ):
+        return True
+    from first_test import workflow_pairs
+
+    changed = set(paths)
+    return any(row.owner in changed or row.test in changed for row in workflow_pairs())
+
+
+def without_proven(selected: frozenset[str], proven: dict) -> frozenset[str]:
+    """What is left to run. The repository checks never count as proven."""
+    unknown = set(proven["targets"]) - EVERYTHING
+    if unknown or (proven["targets"] and not proven["run"]):
+        raise ValueError(f"unusable proof: {proven}")
+    return selected - set(proven["targets"]) | REPOSITORY
+
+
+def outputs(
+    selected: frozenset[str], proven: dict | None = None, *, workflows: bool = True
+) -> dict[str, str]:
     """The step outputs: the jobs to run, and the rows of the backend matrix."""
     jobs = [job for job in JOBS if job in selected or job == "backend"]
-    rows = [
-        {"suite": suite, "paths": paths}
-        for suite, paths in BACKEND_SUITES.items()
-        if f"backend:{suite}" in selected
-    ]
-    return {"jobs": json.dumps(jobs), "backend": json.dumps(rows)}
+    rows = [{"suite": name} for name in BACKEND_SUITES if f"backend:{name}" in selected]
+    return {
+        "jobs": json.dumps(jobs),
+        "backend": json.dumps(rows),
+        "workflows": json.dumps(workflows),
+        "proven": json.dumps(proven or {"run": None, "targets": []}),
+    }
+
+
+def backend_paths(backend: Path, suite: str) -> list[str]:
+    targets = []
+    for pattern in BACKEND_SUITES[suite].split():
+        matched = sorted(glob(pattern, root_dir=backend))
+        if not matched:
+            raise ValueError(f"Empty test pattern in {suite}: {pattern}")
+        targets.extend(matched)
+    if not targets:
+        raise ValueError(f"Empty backend suite: {suite}")
+    return targets
 
 
 def changed_paths(base: str) -> list[str]:
@@ -287,24 +350,44 @@ def main() -> int:
     parser.add_argument("--event", help="the event that started the workflow")
     parser.add_argument("--into", help="the branch a pull request merges into")
     parser.add_argument("--base", help="the commit a pull request starts from")
+    parser.add_argument("--proven", type=json.loads, help="what ci_proven.py wrote")
     parser.add_argument("--explain", nargs="+", metavar="PATH", help="paths to look up")
+    parser.add_argument("--backend-paths", choices=BACKEND_SUITES)
     args = parser.parse_args()
+    if args.backend_paths:
+        try:
+            paths = backend_paths(
+                Path(__file__).resolve().parents[1] / "backend", args.backend_paths
+            )
+        except ValueError as exc:
+            parser.error(str(exc))
+        print(*paths, sep="\n")
+        return 0
+    workflows = True
     if args.explain:
         for path in args.explain:
             rule = rule_for(path)
             print(f"{path}: {rule[0] if rule else 'no rule, everything'}")
         selected = select(args.explain)
+        workflows = workflow_tests_changed(args.explain)
     elif args.event == "pull_request":
         if not args.base or not args.into:
             parser.error("--into and --base are required for a pull request")
         changed = changed_paths(args.base)
         selected = select(changed) if args.into == "main" else EVERYTHING
+        if args.into == "main":
+            workflows = workflow_tests_changed(changed)
+    elif args.event == "push" and args.proven:
+        selected = without_proven(EVERYTHING, args.proven)
     elif args.event:
         selected = EVERYTHING
     else:
         parser.error("--event or --explain is required")
 
-    values = outputs(selected)
+    values = outputs(
+        selected, args.proven if args.event == "push" else None, workflows=workflows
+    )
+    print(f"Run mapped assertions: {workflows}")
     print(f"Runs: {', '.join(sorted(selected))}")
     print(f"Leaves out: {', '.join(sorted(EVERYTHING - selected)) or 'nothing'}")
     if destination := os.environ.get("GITHUB_OUTPUT"):

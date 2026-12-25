@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Literal
 
 from sqlmodel import Session, select
 
@@ -232,29 +233,47 @@ def _step(ctx) -> None:
     )
 
 
+def _finish_ingestion(
+    session: Session,
+    upload: ArtifactUploadSession,
+    *,
+    error: Literal["artifact_upload_cancelled", "artifact_ingestion_failed"] | None,
+    retryable: bool,
+) -> None:
+    target = (
+        ArtifactUploadState.COMPLETED if error is None else ArtifactUploadState.FAILED
+    )
+    require_transition(upload.state, target, retryable=upload.retryable)
+    upload.state = target
+    upload.error_code = error
+    upload.retryable = retryable
+    upload.version += 1
+    upload.updated_at = utcnow()
+    session.add(upload)
+
+
 def _cancel(session: Session, subject: str) -> None:
     upload = session.get(ArtifactUploadSession, _upload_id(subject))
     if upload is None or upload.state != ArtifactUploadState.INGESTING:
         return
-    upload.state = ArtifactUploadState.FAILED
-    upload.error_code = "artifact_upload_cancelled"
-    upload.retryable = False
-    upload.version += 1
-    session.add(upload)
+    _finish_ingestion(
+        session, upload, error="artifact_upload_cancelled", retryable=False
+    )
 
 
 def _on_failure(session: Session, subject: str, reason: str) -> None:
     upload = session.get(ArtifactUploadSession, _upload_id(subject))
     if upload is None or upload.state != ArtifactUploadState.INGESTING:
         return
-    upload.state = ArtifactUploadState.FAILED
-    upload.error_code = "artifact_ingestion_failed"
     job = registry.row(session, upload.job_id) if upload.job_id is not None else None
     if job is None:
         raise RuntimeError("artifact_upload_job_missing")
-    upload.retryable = bool(status_of(job).retryable)
-    upload.version += 1
-    session.add(upload)
+    _finish_ingestion(
+        session,
+        upload,
+        error="artifact_ingestion_failed",
+        retryable=bool(status_of(job).retryable),
+    )
     del reason
 
 
@@ -283,17 +302,9 @@ def _settled(session: Session, subject: str) -> None:
         select(StagingLease).where(StagingLease.job_id == job.id)
     ).all():
         session.delete(lease)
-    require_transition(
-        ArtifactUploadState.INGESTING,
-        ArtifactUploadState.COMPLETED,
-        retryable=upload.retryable,
+    _finish_ingestion(
+        session, upload, error=None, retryable=bool(status_of(job).retryable)
     )
-    upload.state = ArtifactUploadState.COMPLETED
-    upload.error_code = None
-    upload.retryable = bool(status_of(job).retryable)
-    upload.version += 1
-    upload.updated_at = utcnow()
-    session.add(upload)
 
 
 def _recover_uploads() -> dict[str, int]:

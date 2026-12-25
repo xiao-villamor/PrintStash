@@ -133,6 +133,25 @@ class TestNextRetryDelay:
 # --------------------------------------------------------------------------- #
 
 
+class TestNotificationsEnabled:
+    def test_is_off_by_default(self, db_session):
+        assert notifications.notifications_enabled(db_session) is False
+
+    def test_reads_the_saved_preference(self, db_session):
+        set_notifications_enabled(db_session, True)
+        db_session.expire_all()
+
+        assert notifications.notifications_enabled(db_session) is True
+
+    def test_reads_the_callers_uncommitted_preference(self, db_session):
+        set_notifications_enabled(db_session, False)
+        set_notifications_enabled(db_session, True, commit=False)
+
+        assert notifications.notifications_enabled(db_session) is True
+        db_session.rollback()
+        assert notifications.notifications_enabled(db_session) is False
+
+
 class TestEnqueueForEvent:
     """Which channels an event reaches, and which it must not."""
 
@@ -476,20 +495,39 @@ class TestDeliveryJob:
 
         set_notifications_enabled(db_session, True)
         ch = _channel(db_session, events=[NotificationEventType.PRINTER_OFFLINE])
-        notifications.enqueue_for_event(
-            db_session, NotificationEventType.PRINTER_OFFLINE, printer_id=printer.id
-        )
-        db_session.commit()
-
-        with patch.object(
-            notifications, "_client_for", new=_client_factory(_http_returning(204))
-        ):
+        client = _http_returning(204)
+        with patch.object(notifications, "_client_for", new=_client_factory(client)):
+            notifications.enqueue_for_event(
+                db_session, NotificationEventType.PRINTER_OFFLINE, printer_id=printer.id
+            )
             drain_work()
+            client.request.assert_not_awaited()
+            db_session.commit()
+            drain_work()
+        assert client.request.await_count == 1
 
         db_session.expire_all()
         assert (
             _deliveries(db_session, ch.id)[0].status == NotificationDeliveryStatus.SENT
         )
+
+    def test_discards_an_uncommitted_delivery(self, printer: Printer, db_session):
+        from tests.integration.api.v1._ingest_assertions import drain_work
+
+        set_notifications_enabled(db_session, True)
+        channel = _channel(db_session, events=[NotificationEventType.PRINTER_OFFLINE])
+        client = _http_returning(204)
+        with patch.object(notifications, "_client_for", new=_client_factory(client)):
+            count = notifications.enqueue_for_event(
+                db_session, NotificationEventType.PRINTER_OFFLINE, printer_id=printer.id
+            )
+            assert count == 1
+            db_session.flush()
+            db_session.rollback()
+            drain_work()
+
+        client.request.assert_not_awaited()
+        assert _deliveries(db_session, channel.id) == []
 
     def test_a_successful_dispatch_records_the_channel_as_healthy(
         self, printer: Printer, db_session
@@ -960,6 +998,22 @@ class TestEnqueueStorageEvent:
         assert all(row in session.new for row in added)
         return len(added)
 
+    @pytest.mark.parametrize(
+        ("enabled", "expected"), [(False, 1), (True, 2)], ids=["off", "on"]
+    )
+    def test_reads_the_delivery_policy_once(
+        self, db_session, sql_statements, enabled, expected
+    ):
+        set_notifications_enabled(db_session, enabled)
+        _channel(db_session, events=[NotificationEventType.STORAGE_REGRESSION])
+        db_session.expire_all()
+
+        with sql_statements.recording():
+            count = self._enqueue(db_session)
+
+        assert count == int(enabled)
+        assert sql_statements.count == expected
+
     def test_a_storage_event_is_delivered_once_its_transaction_commits(
         self, db_session
     ):
@@ -970,11 +1024,13 @@ class TestEnqueueStorageEvent:
         set_notifications_enabled(db_session, True)
         ch = _channel(db_session, events=[NotificationEventType.STORAGE_REGRESSION])
 
-        assert self._enqueue(db_session) == 1
-        db_session.commit()
         client = _http_returning(204)
         with patch.object(notifications, "_client_for", new=_client_factory(client)):
+            assert self._enqueue(db_session) == 1
+            client.request.assert_not_awaited()
+            db_session.commit()
             drain_work()
+        assert client.request.await_count == 1
 
         db_session.expire_all()
         (delivery,) = _deliveries(db_session, ch.id)

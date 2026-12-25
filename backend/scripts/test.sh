@@ -48,6 +48,10 @@ Anything after the lane goes to pytest, so a path or `-k` still works:
   ./scripts/test.sh fast tests/unit/modules/media/test_gcode_parser.py
   ./scripts/test.sh full -k "trash and not slow" -x
 
+A parallel lane starts as many workers as the selection and the host allow: none
+for one file, and fewer while other work keeps the host busy. CI takes every core.
+Add `-n 4` to choose the count yourself.
+
 Coverage is measured with branches on, so a guard clause whose false path never
 runs counts as half-covered rather than covered. Read the gap three ways:
 
@@ -141,13 +145,16 @@ case "$lane" in
     add_paths tests/e2e
     exec uv run pytest "${parallel[@]}" -m "not coverage_gate and $not_scale" ${lane_paths[@]+"${lane_paths[@]}"} ${pytest_args[@]+"${pytest_args[@]}"}
     ;;
-  critical)
-    add_paths tests
-    if [[ "$has_target" == true ]]; then
-      exec uv run pytest "${parallel[@]}" -m "critical and not coverage_gate and $not_scale" ${pytest_args[@]+"${pytest_args[@]}"}
+  critical|critical-release)
+    require_results=""
+    if [[ "$lane" == critical-release ]]; then
+      require_results=1
     fi
-    uv run pytest "${parallel[@]}" -m "critical and not coverage_gate and $not_scale and $non_resource_expression" tests ${pytest_args[@]+"${pytest_args[@]}"}
-    exec uv run pytest -m "critical and ($resource_expression)" tests ${pytest_args[@]+"${pytest_args[@]}"}
+    if [[ "$has_target" == true ]]; then
+      exec uv run pytest "${parallel[@]}" -m "critical and not coverage_gate and $not_scale" "${pytest_args[@]}" ${require_results:+--critical-suite=all}
+    fi
+    uv run pytest "${parallel[@]}" -m "critical and not coverage_gate and $not_scale and $non_resource_expression" tests ${pytest_args[@]+"${pytest_args[@]}"} ${require_results:+--critical-suite=ordinary}
+    exec uv run pytest -m "critical and ($resource_expression)" tests ${pytest_args[@]+"${pytest_args[@]}"} ${require_results:+--critical-suite=resources}
     ;;
   full-ordinary)
     add_paths tests

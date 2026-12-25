@@ -569,6 +569,7 @@ class TestReportingTheSet:
 
         assert status["resulting_multipart_model_id"] == made
         assert [row["resulting_multipart_model_id"] for row in history] == [made]
+        assert history[0]["updated_at"].endswith("Z")
 
     def test_the_receipt_says_where_the_models_went(self, library: Library) -> None:
         files = {"base.stl": BASE, "lid.stl": LID}

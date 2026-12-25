@@ -29,7 +29,7 @@ from app.core.logging import get_logger
 from app.core.topology import shared_runtime, try_lease
 from app.db.models import ExternalLibrary, JobKind, LibrarySourceKind
 from app.db.session import get_session_factory
-from app.modules.administration.runtime_config import external_libraries_enabled
+from app.db.setup_state import external_libraries_enabled
 from app.modules.sources import external_library
 from app.modules.storage.filesystem import detect_fs_kind
 

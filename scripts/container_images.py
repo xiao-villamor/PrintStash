@@ -5,20 +5,24 @@
 
 `docker-bake.hcl` is the only list of images: its `publish` group says what a release
 holds. `names` prints that list for the job that tags each image. `verify` reads what
-`docker buildx bake publish --metadata-file` wrote, smokes every image by digest and then
-writes one empty file per image, `<image>/<arch>--<digest>`.
+`docker buildx bake publish --metadata-file` wrote, smokes every image by digest, all at
+once, and then writes one empty file per image, `<image>/<arch>--<digest>`.
 """
 
 import argparse
 import json
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.request
 from collections.abc import Callable, Mapping
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
+from typing import IO
 
 ROOT = Path(__file__).resolve().parents[1]
 BACKEND = ROOT / "backend"
@@ -28,28 +32,36 @@ STARTUP_SECONDS = 120
 type References = Mapping[str, str]
 """The image reference of every published target, by target."""
 
+type Smoke = Callable[[References, IO[str]], None]
+"""Raises when the image does not work. Its commands write to the given log."""
 
-def run(*command: str, cwd: Path = ROOT) -> None:
-    subprocess.run(command, cwd=cwd, check=True)
+
+def run(*command: str, log: IO[str], cwd: Path = ROOT) -> None:
+    subprocess.run(command, cwd=cwd, check=True, stdout=log, stderr=subprocess.STDOUT)
 
 
-def docker(*arguments: str) -> str:
+def docker(*arguments: str, log: IO[str]) -> str:
     result = subprocess.run(
-        ["docker", *arguments], stdout=subprocess.PIPE, check=True, text=True
+        ["docker", *arguments],
+        stdout=subprocess.PIPE,
+        stderr=log,
+        check=True,
+        text=True,
     )
     return result.stdout.strip()
 
 
-def smoke_api(target: str, variant: str) -> Callable[[References], None]:
-    def smoke(references: References) -> None:
+def smoke_api(target: str, variant: str) -> Smoke:
+    def smoke(references: References, log: IO[str]) -> None:
         image = ["--image", references[target], "--variant", variant]
-        run("./scripts/test.sh", "image", *image, cwd=BACKEND)
+        run("./scripts/test.sh", "image", *image, cwd=BACKEND, log=log)
 
     return smoke
 
 
-def smoke_unified(references: References) -> None:
-    run("bash", "scripts/test-unified-image.sh", references["unified"], cwd=BACKEND)
+def smoke_unified(references: References, log: IO[str]) -> None:
+    script = ["bash", "scripts/test-unified-image.sh"]
+    run(*script, references["unified"], cwd=BACKEND, log=log)
 
 
 def answers(url: str) -> bytes | None:
@@ -69,33 +81,33 @@ def serves_the_api(base: str) -> bool:
     return json.loads(health).get("status") == "ok"
 
 
-def smoke_frontend(references: References) -> None:
+def smoke_frontend(references: References, log: IO[str]) -> None:
     """The proxy finds the API by the name `api`."""
     network = f"printstash-smoke-{time.time_ns()}"
     containers: list[str] = []
-    docker("network", "create", network)
+    docker("network", "create", network, log=log)
     try:
         api = ["--network-alias", "api", "-e", "VAULT_SETUP_MODE=trusted_network"]
         containers.append(
-            docker("run", "-d", "--network", network, *api, references["api"])
+            docker("run", "-d", "--network", network, *api, references["api"], log=log)
         )
         web = ["-p", "127.0.0.1::3000", references["frontend"]]
-        containers.append(docker("run", "-d", "--network", network, *web))
-        address = docker("port", containers[-1], "3000/tcp").splitlines()[0]
+        containers.append(docker("run", "-d", "--network", network, *web, log=log))
+        address = docker("port", containers[-1], "3000/tcp", log=log).splitlines()[0]
         deadline = time.monotonic() + STARTUP_SECONDS
         while not serves_the_api(f"http://{address}"):
             if time.monotonic() > deadline:
                 for container in containers:
-                    run("docker", "logs", container)
-                raise SystemExit("The web image did not reach the API")
+                    run("docker", "logs", container, log=log)
+                raise RuntimeError("The web image did not reach the API")
             time.sleep(1)
     finally:
         for container in containers:
-            docker("rm", "-f", "-v", container)
-        docker("network", "rm", network)
+            docker("rm", "-f", "-v", container, log=log)
+        docker("network", "rm", network, log=log)
 
 
-SMOKES: dict[str, Callable[[References], None]] = {
+SMOKES: dict[str, Smoke] = {
     "api": smoke_api("api", "full"),
     "api-lite": smoke_api("api-lite", "lite"),
     "frontend": smoke_frontend,
@@ -137,6 +149,34 @@ def built(images: Mapping[str, str], metadata: Mapping[str, dict]) -> dict[str, 
     return digests
 
 
+def smoke_all(references: References) -> None:
+    """Smoke every image at once, and let each finish so one run names every fault."""
+    started = time.monotonic()
+    failed: set[str] = set()
+    with ThreadPoolExecutor(len(references)) as pool:
+        logs = {
+            target: tempfile.TemporaryFile("w+", errors="replace")
+            for target in references
+        }
+        running = {
+            pool.submit(SMOKES[target], references, logs[target]): target
+            for target in references
+        }
+        for smoke in as_completed(running):
+            target = running[smoke]
+            error = smoke.exception()
+            seconds = time.monotonic() - started
+            with logs[target] as log:
+                log.seek(0)
+                print(f"== {target} ({references[target]}), {seconds:.0f} s")
+                shutil.copyfileobj(log, sys.stdout)
+            print(f"== {target}: {error or 'passed'}", flush=True)
+            if error:
+                failed.add(target)
+    if failed:
+        raise SystemExit(f"Smoke test failed for: {', '.join(sorted(failed))}")
+
+
 def verify(metadata: Mapping[str, dict], arch: str, into: Path) -> None:
     images = repositories()
     if unchecked := sorted(images.keys() - SMOKES.keys()):
@@ -144,10 +184,8 @@ def verify(metadata: Mapping[str, dict], arch: str, into: Path) -> None:
     digests = built(images, metadata)
     references = {target: f"{images[target]}@{digests[target]}" for target in images}
     for reference in references.values():
-        run("docker", "pull", "--quiet", reference)
-    for target in images:
-        print(f"Smoking {references[target]}", flush=True)
-        SMOKES[target](references)
+        run("docker", "pull", "--quiet", reference, log=sys.stdout)
+    smoke_all(references)
     for target, digest in digests.items():
         directory = into / image_name(images[target])
         directory.mkdir(parents=True, exist_ok=True)

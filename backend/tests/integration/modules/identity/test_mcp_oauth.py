@@ -10,6 +10,7 @@ import pytest_asyncio
 from mcp.server.auth.provider import (
     AuthorizationParams,
     AuthorizeError,
+    IdentityAssertionParams,
     RegistrationError,
     TokenError,
 )
@@ -155,6 +156,12 @@ class TestRefreshGrant:
 
 @pytest.mark.asyncio
 class TestClientRegistration:
+    async def test_declines_an_identity_assertion_grant(self, provider, client_record):
+        params = IdentityAssertionParams(assertion="unsupported", resource=RESOURCE)
+        with pytest.raises(TokenError) as error:
+            await provider.exchange_identity_assertion(client_record, params)
+        assert error.value.error == "unsupported_grant_type"
+
     @pytest.mark.parametrize(
         "uri",
         [
@@ -174,7 +181,7 @@ class TestClientRegistration:
             update={"redirect_uris": [AnyUrl("https://client.example.test/callback")]}
         )
 
-        await provider.register_client(client)
+        await provider.register_client(client_info=client)
 
         assert (
             await provider.get_client(client.client_id)

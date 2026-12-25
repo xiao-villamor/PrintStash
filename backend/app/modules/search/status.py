@@ -4,7 +4,7 @@ import importlib.util
 
 from printstash_core.inference import EmbeddingError
 from sqlalchemy import and_, exists, or_
-from sqlmodel import Session, select
+from sqlmodel import Session, col, select
 
 from app.db.models import (
     File,
@@ -58,7 +58,7 @@ def read(session: Session, user: User) -> SearchStatus:
     )
     try:
         active = semantic.registry(session, settings)
-    except (ValueError, TypeError):
+    except ValueError, TypeError:
         result.degraded.append("search_semantic_unavailable")
         return result
     hosts = set()
@@ -73,7 +73,7 @@ def read(session: Session, user: User) -> SearchStatus:
             # provider only checks saved identity/assets, never contacts a host
             # or loads a native inference session.
             provider = embedding_provider(session, leg.space)
-        except (EmbeddingError, ValueError, TypeError):
+        except EmbeddingError, ValueError, TypeError:
             if "search_semantic_unavailable" not in result.degraded:
                 result.degraded.append("search_semantic_unavailable")
             continue
@@ -86,9 +86,9 @@ def read(session: Session, user: User) -> SearchStatus:
             session.exec(
                 generations.missing(session, leg.generation_id, leg.space)
                 .where(
-                    File.id.in_(visual_sources.eligible(session, user))
+                    col(File.id).in_(visual_sources.eligible(session, user))
                     if leg.space.profile in visual_sources.PROFILES
-                    else SearchPassage.id.in_(visible_passage_ids(session, user))
+                    else col(SearchPassage.id).in_(visible_passage_ids(session, user))
                 )
                 .limit(1)
             ).first()

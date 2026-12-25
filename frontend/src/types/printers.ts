@@ -1,3 +1,4 @@
+import type { PrintJobFields } from "@/generated/print-job-fields";
 import type { EditingBase } from "./editing";
 import type { JobProductionCost } from "./production-costing";
 import type { PlannedSpoolWrite } from "./print-spools";
@@ -36,17 +37,9 @@ export type PrinterVariant =
   | "elegoo_centauri_carbon_2";
 export type PrusaLinkAuthMode = "digest" | "api_key";
 
-export type PrintJobState =
-  | "queued"
-  | "uploading"
-  | "started"
-  | "printing"
-  | "paused"
-  | "completed"
-  | "cancelled"
-  | "failed";
+export type PrintJobState = PrintJobFields["state"];
 export type ReproducibilityLevel = "exact" | "metadata" | "basic";
-export type RoutingStrategy = "manual" | "default" | "least_busy";
+export type RoutingStrategy = PrintJobFields["routing_strategy"];
 export type JobPriority = "low" | "normal" | "rush";
 export type CompatibilityPolicy = "safe" | "allow_mismatch";
 export type CompatibilityVerdict = "compatible" | "mismatch" | "unknown";
@@ -167,6 +160,7 @@ export interface MoonrakerConfigRead {
 }
 
 export interface PrinterFileRead {
+  delete_etag: string;
   plate_index?: number | null;
   id: number;
   printer_id: number;
@@ -253,39 +247,12 @@ export interface FeedAssignment extends FeedSelection {
   printer_estimated_usage_pct_points?: number | null;
 }
 
-export interface PrintJobRead {
+export interface PrintJobRead extends PrintJobFields {
   feed_assignment?: FeedAssignment[];
   hold_reason?: string | null;
   stock_held?: boolean;
-  id: number;
-  printer_id: number | null;
-  file_id: number;
-  model_id: number;
-  remote_filename: string;
-  state: PrintJobState;
-  progress: number;
   actual_duration_s?: number | null;
   production_cost?: JobProductionCost | null;
-  source: string;
-  external_display_name: string | null;
-  external_task_id: string | null;
-  external_subtask_id: string | null;
-  external_project_id: string | null;
-  external_profile_id: string | null;
-  external_gcode_file: string | null;
-  external_plate_index: number | null;
-  plate_index: number | null;
-  external_current_layer: number | null;
-  external_total_layers: number | null;
-  external_nozzle_diameter: number | null;
-  artifact_evidence:
-    | "vault"
-    | "metadata_only"
-    | "capture_pending"
-    | "gcode_archived"
-    | "project_archived"
-    | "capture_failed";
-  artifact_capture_error: string | null;
   artifact_capture_error_code?: string | null;
   artifact_capture_error_message?: string | null;
   reproducibility_level?: ReproducibilityLevel;
@@ -294,15 +261,6 @@ export interface PrintJobRead {
   metadata?: PrintJobReportedMetadataRead;
   reproducibility?: PrintJobReproducibilityRead;
   download_url?: string | null;
-  error: string | null;
-  routing_strategy: RoutingStrategy;
-  queue_position: number;
-  provider_job_id: string | null;
-  blocked_reason: string | null;
-  dispatch_claimed_at: string | null;
-  dispatch_attempts: number;
-  retryable: boolean;
-  requested_by: number | null;
   batch_id?: number | null;
   copy_index?: number | null;
   priority?: JobPriority;
@@ -313,12 +271,6 @@ export interface PrintJobRead {
   operator_gate_state?: "not_required" | "pending" | "released" | "held";
   operator_decided_by?: number | null;
   operator_decided_at?: string | null;
-  spool_id: number | null;
-  spool_name: string | null;
-  started_at: string | null;
-  finished_at: string | null;
-  created_at: string;
-  updated_at: string;
 }
 
 export interface PrintJobIdentityRead {
@@ -394,12 +346,13 @@ export interface PrinterSnapshot {
     print_duration?: number;
     total_duration?: number;
     remaining_minutes?: number | null;
-    external_current_layer?: number;
-    external_total_layers?: number;
+    external_plate_index?: number | null;
+    external_current_layer?: number | null;
+    external_total_layers?: number | null;
     message?: string;
   };
   virtual_sdcard?: {
-    progress?: number;
+    progress?: number | null;
     file_position?: number;
     file_size?: number;
   };

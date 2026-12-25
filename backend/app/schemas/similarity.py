@@ -3,7 +3,9 @@
 from typing import Annotated, Literal, TypedDict
 
 from printstash_core.mesh.similarity.verification import EvidenceClass
-from pydantic import BaseModel, Field, NaiveDatetime, with_config
+from pydantic import BaseModel, Field, with_config
+
+from app.schemas.instants import StoredUtcInstant
 
 
 class SimilarityModelRef(BaseModel):
@@ -67,8 +69,8 @@ class SimilarityObservation(BaseModel):
     contained_side: Literal["a", "b"] | None
     multiplicity_a: int
     multiplicity_b: int
-    created_at: NaiveDatetime
-    updated_at: NaiveDatetime
+    created_at: StoredUtcInstant
+    updated_at: StoredUtcInstant
     evidence: SimilarityEvidence
     source_a: SimilaritySource | None
     source_b: SimilaritySource | None
@@ -93,9 +95,9 @@ class SimilarityCandidateRead(BaseModel):
     reviewer_id: int | None
     reconsidered_candidate_id: int | None
     version: int
-    created_at: NaiveDatetime
-    updated_at: NaiveDatetime
-    reviewed_at: NaiveDatetime | None
+    created_at: StoredUtcInstant
+    updated_at: StoredUtcInstant
+    reviewed_at: StoredUtcInstant | None
     summary: SimilarityEvidence
     allowed_actions: list[
         Literal["confirm_evidence", "create_multipart", "reject", "later", "reopen"]
@@ -157,14 +159,14 @@ class SimilarityRunRead(BaseModel):
     phase: Literal["fingerprint", "embeddings", "candidates"]
     checkpoint: SimilarityCheckpoint
     counters: SimilarityCounters
-    cutoff: NaiveDatetime
+    cutoff: StoredUtcInstant
     cancel_requested: bool
     failure_code: str | None
     trigger: Literal["manual", "schedule", "ingest"]
     peak_rss_bytes: int | None
-    created_at: NaiveDatetime
-    started_at: NaiveDatetime | None
-    finished_at: NaiveDatetime | None
+    created_at: StoredUtcInstant
+    started_at: StoredUtcInstant | None
+    finished_at: StoredUtcInstant | None
 
 
 class SimilarityQueryResult(SimilarityCandidatePage):

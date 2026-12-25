@@ -16,6 +16,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 from contextlib import contextmanager
+from dataclasses import replace
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -43,7 +44,7 @@ from app.db.models import (
 from app.db.session import get_session_factory
 from app.modules.administration import runtime_config
 from app.modules.library import trash
-from app.modules.printing import spoolman, spoolman_editing
+from app.modules.printing import printer_provider, spoolman, spoolman_editing
 from app.modules.printing.printer_files import (
     build_traceable_remote_filename,
     sync_printer_files,
@@ -184,6 +185,59 @@ def _withdraw_during_storage_check(monkeypatch, file_id, withdraw):
 
     monkeypatch.setattr(backend, "exists", check)
     return confirmed
+
+
+class TestPrinterCapabilities:
+    def test_reads_capabilities_from_the_serving_registry(
+        self, client, auth_headers, db_session, monkeypatch
+    ):
+        adapter = printer_provider.MoonrakerProvider
+
+        class NoInventory(adapter):
+            capabilities = replace(
+                adapter.capabilities,
+                supported=adapter.capabilities.supported
+                - {printer_provider.Capability.LIST_FILES},
+            )
+
+        printer = build_printer(db_session, moonraker_url="http://10.0.0.1:7125")
+        path = f"/api/v1/printers/{printer.id}"
+        initial = client.app.state.printer_provider_registry
+        monkeypatch.setitem(
+            printer_provider.PROVIDERS, PrinterProvider.MOONRAKER, NoInventory
+        )
+        alternate = printer_provider.build_provider_registry()
+        monkeypatch.setattr(adapter, "info", AsyncMock(return_value={}))
+        monkeypatch.setattr(
+            adapter, "query_status", AsyncMock(return_value={"result": {"status": {}}})
+        )
+        listing = AsyncMock(return_value=[])
+        monkeypatch.setattr(adapter, "list_files", listing)
+
+        def read(url):
+            response = client.get(url, headers=auth_headers)
+            assert response.status_code == 200
+            return response.json()
+
+        try:
+            for registry, expected in [(alternate, False), (initial, True)]:
+                client.app.state.printer_provider_registry = registry
+                summaries = read("/api/v1/health/details")["components"][
+                    "printer_providers"
+                ]["providers"]
+                for body in [
+                    next(row for row in summaries if row["provider"] == "moonraker"),
+                    read("/api/v1/printers")[0],
+                    read(path),
+                    read(f"{path}/status")["printer"],
+                    read(f"{path}/diagnostics"),
+                ]:
+                    assert body["capabilities"]["can_list_files"] is expected
+                response = client.post(f"{path}/files/sync", headers=auth_headers)
+                assert response.status_code == (200 if expected else 409)
+                assert listing.await_count == int(expected)
+        finally:
+            client.app.state.printer_provider_registry = initial
 
 
 class TestBambuPrinter:

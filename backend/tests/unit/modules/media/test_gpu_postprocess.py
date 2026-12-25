@@ -1,9 +1,27 @@
-"""Resolution-dependent data is small and independent of model pixels."""
+"""Only complete GPU workspaces can be reused for a resolution or encoded."""
+
+import sys
 
 import numpy as np
 import pytest
 
-from app.modules.media.gpu_postprocess import coefficients, workspace_bytes
+from app.modules.media.gpu_postprocess import (
+    Postprocessor,
+    coefficients,
+    workspace_bytes,
+)
+from tests.fakes.gpu_device import API, Buffer, Device, Texture
+
+
+@pytest.fixture
+def owner(monkeypatch):
+    monkeypatch.setitem(sys.modules, "wgpu", API)
+    monkeypatch.setattr(API.TextureUsage, "COPY_DST", 2, raising=False)
+    processor = Postprocessor(Device())
+    try:
+        yield processor
+    finally:
+        processor.close()
 
 
 class TestCoefficients:
@@ -33,43 +51,96 @@ class TestCoefficients:
 
 
 class TestPostprocessor:
-    def test_uploads_the_canonical_vignette_in_pixel_order(self, monkeypatch):
-        import sys
+    @pytest.mark.parametrize("allocated", range(6))
+    def test_releases_partial_workspace(self, owner, allocated):
+        device = owner.device
+        device.fail_allocation = allocated
+        with pytest.raises(MemoryError, match="injected allocation failure"):
+            owner.prepare(17, 13, 2)
 
-        from app.modules.media.gpu_postprocess import Postprocessor
-        from tests.fakes.gpu_device import API, Device
+        assert owner.size is None
+        assert len(device.buffers) == allocated
+        assert all(buffer.destroyed for buffer in device.buffers)
+        assert not owner.buffers
 
-        monkeypatch.setitem(sys.modules, "wgpu", API)
+    def test_retries_failed_filter_upload(self, owner):
+        device = owner.device
+        device.fail_allocation = 2
+        with pytest.raises(MemoryError, match="injected allocation failure"):
+            owner.prepare(17, 13, 2)
+        device.fail_allocation = None
+
+        owner.prepare(17, 13, 2)
+
+        assert owner.size == (17, 13, 2)
+        fresh = device.buffers[2:]
+        assert len(fresh) == 6
+        assert all(not buffer.destroyed for buffer in fresh)
+        assert owner.uniform.data == np.asarray([17, 13, 26, 2], dtype="<u4").tobytes()
+        owner.encode(
+            device.create_command_encoder(), Texture(), Buffer(17 * 13 * 4, device), 0
+        )
+        assert device.dispatches == [(3, 4), (3, 2)]
+        assert {
+            entry["resource"]["buffer"]
+            for group in device.groups
+            for entry in group["entries"]
+            if entry["binding"] != 0
+        } == set(fresh)
+
+    def test_reuses_ready_workspace(self, owner):
+        owner.prepare(17, 13, 2)
+        original = owner.device.buffers.copy()
+
+        owner.prepare(17, 13, 2)
+
+        assert owner.device.buffers == original
+        assert all(not buffer.destroyed for buffer in original)
+
+    @pytest.mark.parametrize("failed_resize", [False, True])
+    def test_refuses_encoding_released_workspace(self, owner, failed_resize):
+        device = owner.device
+        owner.prepare(8, 8, 1)
+        if failed_resize:
+            device.fail_allocation = len(device.buffers) + 2
+            with pytest.raises(MemoryError):
+                owner.prepare(17, 13, 2)
+        else:
+            owner.close()
+
+        with pytest.raises(RuntimeError, match="compute_postprocess_unprepared"):
+            owner.encode(
+                device.create_command_encoder(), Texture(), Buffer(256, device), 0
+            )
+        assert not device.groups
+        assert all(buffer.destroyed for buffer in device.buffers)
+
+    def test_uploads_the_canonical_vignette_in_pixel_order(self, owner):
         width, height = 37, 23
         x, y = np.meshgrid(
             np.linspace(-1, 1, width, dtype=np.float32),
             np.linspace(-1, 1, height, dtype=np.float32),
         )
         expected = 1.0 - 0.18 * np.clip(x**2 + y**2, 0, 1)
-        owner = Postprocessor(Device())
-        try:
-            owner.prepare(width, height, 2)
-            assert owner.vignette.data == expected.tobytes()
-        finally:
-            owner.close()
+        owner.prepare(width, height, 2)
+        assert owner.vignette.data == expected.tobytes()
 
 
 class TestNativeCanary:
+    def test_releases_texture_on_readback_allocation_failure(self, owner, monkeypatch):
+        device = owner.device
+        texture = Texture()
+        monkeypatch.setattr(device, "create_texture", lambda **kwargs: texture)
+        device.fail_allocation = 6
+
+        with pytest.raises(MemoryError, match="injected allocation failure"):
+            owner.canary()
+
+        assert texture.destroyed
+
     @pytest.mark.parametrize("valid", [True, False])
-    def test_validates_postprocess_readback(self, monkeypatch, valid):
-        import sys
-        from types import SimpleNamespace
-
-        from app.modules.media.gpu_postprocess import Postprocessor
-        from tests.fakes.gpu_device import API, Buffer, Device
-
-        device = Device()
-        api = SimpleNamespace(
-            BufferUsage=API.BufferUsage,
-            MapMode=API.MapMode,
-            TextureUsage=SimpleNamespace(COPY_DST=2, TEXTURE_BINDING=4),
-        )
-        monkeypatch.setitem(sys.modules, "wgpu", api)
+    def test_validates_postprocess_readback(self, owner, monkeypatch, valid):
+        device = owner.device
         expected = []
 
         def write_texture(target, pixels, layout, size):
@@ -81,7 +152,6 @@ class TestNativeCanary:
         monkeypatch.setattr(
             Buffer, "read_mapped", lambda self: expected[-1] if valid else b"invalid"
         )
-        owner = Postprocessor(device)
         if valid:
             assert owner.canary() is None
         else:

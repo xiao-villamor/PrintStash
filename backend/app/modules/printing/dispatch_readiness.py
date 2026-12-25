@@ -79,7 +79,10 @@ def reason_to_wait(blocked: str | None, refusal: str | None) -> str | None:
 
 def proves_no_start(code: str) -> bool:
     """Whether a failed start with this code certainly began no print."""
-    return code == _REFUSED_BY_THE_PRINTER or code in StartRefusal
+    return (
+        code in {_REFUSED_BY_THE_PRINTER, "provider_storage_changed"}
+        or code in StartRefusal
+    )
 
 
 async def _current_run(provider: ReadinessClient) -> LastRun | None:

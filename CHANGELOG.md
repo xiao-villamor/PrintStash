@@ -4,6 +4,10 @@
 
 ### Security
 
+- **Printer file deletion.** An old confirmation could delete a different file if the printer inventory reused an ID. PrintStash now checks the selected file and its PrusaLink storage before deletion. API clients must [send the file's `delete_etag` in `If-Match`](docs/provider-support.md#printer-file-sync).
+- **Printer file names.** Sync, print and delete preserve spaces at the ends of file names. OctoPrint lists only files on local storage so an SD card entry cannot select a local file with the same name.
+- **Revision access.** An edit or deletion that waited for another change could still go through after an administrator disabled the account or removed its privileges. PrintStash now checks the account and its current access again before writing.
+- **Shared Revisions.** A link with a damaged list of selected Revisions could expose every Revision on the Model. These links now return 404. You can still revoke them in the Share dialog, where they appear as **Unavailable**.
 - **Open live connections.** Signing out, deactivating an account, resetting its password or removing a printer or collection grant now also ends the live status and event connections that were already open, within five seconds. Before, they kept receiving updates until the page was closed.
 - **Development server.** The app, browser extension and viewer pilot now resolve Vite 8.4.4. Reinstall dependencies before starting a development server. [GHSA-p4f5-76q4-ffq7](https://github.com/vitejs/vite/security/advisories/GHSA-p4f5-76q4-ffq7) affects Vite development servers exposed to the network. The static production build does not run that server.
 
@@ -44,6 +48,7 @@
 
 ### Changed
 
+- **Share links.** Choose **Load more** in the Share dialog to manage older links. The management API `GET /api/v1/models/{model_id}/shares` now returns the newest 100 links by default. Clients can request 1–200 links with `limit` and pass the last returned ID as `before_id` to continue. The response remains a JSON array.
 - **Settings** puts what you come to do first. Sections have plain names, related choices share one save bar, and the search opens the match.
   - **Users** lists everyone with the collections and printers they can use. Open a person to add several collections at once and change what they can do with each collection, printer and camera. Every choice applies immediately.
   - **API & assistants** holds API keys and assistant connections, also for members. Create a key in one dialog that explains each permission and copy it once.
@@ -67,9 +72,49 @@
 - The printer's **Telemetry** tab places the temperature history across the top, then the outlet's power and energy beside its outlet, tariff and alert setup. Each reading shows its latest value above its chart, and charts pick their window from **1h / 24h / 7d** buttons.
 - Electricity reads one way everywhere: power in watts with one decimal and energy in kWh to the watt-hour, on the printer, in cost reports and in **Statistics**. Statistics and printer charts share one style, hover card and legend.
 - At startup, PrintStash removes access for other host users from its data directories. The `PGID` group keeps its access. The all-in-one image runs its camera gateway as the reserved user `10002`, which cannot read the data. That image must start as root, and `PUID`/`PGID` cannot be `10002`. To run the image as a non-root Docker user, set `VAULT_CAMERA_GATEWAY_URL=` to run without the gateway.
+- **Select all matching items** takes seconds instead of minutes in a large library. It shows how many items it has read, can be cancelled, and continues from where it stopped after a lost connection. Up to 250,000 items can be selected at once.
 
 ### Fixed
 
+- **Uploads survive a lost connection.** Model and G-code uploads, one file or many, now wait when the connection drops or the server restarts, and then continue with the part that was in flight. Before, a short Wi-Fi drop failed the file and every file queued behind it. **Notifications** shows that the upload is waiting, and **Cancel upload** works meanwhile and for queued files. ZIP archives still start over. See [Interrupted connections](docs/artifact-uploads.md#interrupted-connections).
+- Cancelling an upload whose import had already started no longer deletes the file under that import.
+- In the **Library**, pressing **Done** while all matching items are being selected no longer brings the selection back afterwards, and opening another folder no longer leaves **Select all matching items** disabled.
+- **Library.** Filtering by print outcome or by similar Models no longer hangs when the library has thousands of Models and prints. The list, the filter counts and the folder tree answer about as fast as without the filter.
+- **Statistics → Rankings** and the **Never printed** panel load in libraries with more than 32,766 Models to list. They used to fail.
+- **Printer files.** If Moonraker, OctoPrint or PrusaLink returns an incomplete list or conflicting details for the same path, PrintStash keeps the last confirmed inventory and reports the sync failure. A confirmed empty list still clears missing files from the active list. Files with the same name in separate OctoPrint folders keep their distinct paths.
+- **Printer configuration.** If Moonraker returns an error or a malformed configuration document, PrintStash reports a failed read without displaying a partial configuration.
+- The printer monitor now marks an invalid initial status as offline and retries before showing new readings.
+- **Vault audits.** Repairing a missing recommendation now keeps the Revision you chose after the scan. If the repair cannot be recorded, the choice stays unchanged and you can retry the finding.
+- Choosing a Revision while someone deletes it now leaves a surviving G-code Revision recommended. If the deletion finishes first, the edit reports that the file is gone.
+- Similar Models ignores a cached vector when its Artifact has moved to another Model.
+- Sliced 3MF imports keep the other plate details when the estimated print time rounds beyond the supported range.
+- **Admin Trash.** Deleting the recommended Revision promotes the newest remaining one. Restoring a Revision keeps your current choice, even if the restored file was once recommended. Restoring the only Revision recommends it automatically.
+- **Revisions.** Saving a label, status or note with **Keep current recommendation** preserves the recommended G-code, even if someone chose a different Revision while the editor was open.
+- **Visual search.** Indexing now skips work that another worker has taken over and checks for removed or replaced meshes before preparing the encoder.
+- **Sharing a Model.** If the list of links fails to load, you can retry it in the dialog. A link you just created stays available to copy during the retry. Revoking that link or switching accounts clears it.
+- **Natural language filters.** If you withdraw consent or an administrator disables the feature while a search is waiting to start, PrintStash keeps the original query local.
+- **Shared links.** When two people open a link at the same time, both visits now count. Links and Model captures with identical timestamps appear in a consistent order, newest entry first.
+- **Similar Models** now checks the parts of each file pair even when other files on the same two Models are identical. Run detection again to check pairs skipped by earlier versions.
+- **Bambu LAN** keeps recording a print when the printer sends an invalid plate number, layer number or nozzle diameter. A new print no longer inherits the previous print's counters.
+- **Print history** uses the reported print duration when the total duration is invalid. Looking up an identified print in a long history now uses its run ID first.
+- When Moonraker identifies a print just after you cancel it, the run identity and filament usage are saved together. After a reconnect, a later start of the same file stays separate from the cancelled print.
+- On SQLite, rolling back a search index update now restores the index entries and their progress together, including interrupted rebuilds and cleanup.
+- If the GPU runs out of memory while preparing or resizing a preview, the next attempt rebuilds any missing textures and buffers. Incomplete frames stay out of the preview cache.
+- Printers with the same name now keep a consistent order. The printer dashboard counts active jobs in the database without loading the complete job history.
+- Restoring a local backup now preserves archive and cache receipt times without relying on Python’s deprecated SQLite date adapter.
+
+- **Printer service history.** Maintenance totals now count each displayed printer once, even when its service windows overlap. A retired printer no longer inflates the total. Equal timestamps have a stable order in the maintenance log and schedule.
+- **Service dates and manual prints.** New and edited maintenance records and newly logged prints keep the correct instant when the submitted time includes a UTC offset. Older records stay unchanged because their original offsets were lost. A maintenance category or note must contain more than whitespace.
+- **Document names.** Creating or renaming a Markdown document with only whitespace now returns 422. A rejected edit leaves the name and body intact.
+- **Collection moves.** A destination made of slashes and spaces is rejected before any changes are saved, both for individual Models and for batch moves. An empty destination still moves Models to the root.
+- **API clients.** OpenAPI describes validation errors, including the reduced details returned by sensitive settings, and conflicts when creating a print batch.
+- **Resumable uploads.** Cancelling an upload during finalization or ingestion now returns a conflict and leaves the staged files available to the active operation.
+- **Saved views** reject names made entirely of spaces. A rejected rename leaves the original name and filters intact.
+- **API timestamps.** Responses for Models, printers, jobs, saved views, resumable uploads and other resources now include the UTC offset on stored timestamps. Clients can read the original instant in any time zone.
+- **Printer history** now records chamber temperatures reported by Bambu LAN and Elegoo Centauri printers, including 0 °C. Earlier gaps remain empty.
+- **Printer progress.** Missing or invalid progress from Bambu LAN, Elegoo Centauri, OctoPrint and PrusaLink leaves a gap in history. An unreadable OctoPrint percentage no longer interrupts readings from other printers.
+- **Documents.** The list now shows the correct time since your last edit in any time zone, even when an older server omits the UTC offset.
+- When you review a conflicting Model edit, an older reply can no longer replace a newer version. A tag created after you close the editor no longer appears in a new draft.
 - Building the images from a checkout works again. `docker buildx bake` builds the single container, and [deployment](docs/deployment.md#images-from-a-fork-or-a-local-build) shows how to build every image for your own registry.
 - **Statistics → Time series** keeps days without prints on the axis, so the chart runs to the end of the chosen range.
 - The **Library** panel on Home draws the columns of earlier weeks, which were invisible.
@@ -234,18 +279,35 @@
 
 ### Performance
 
-- **Statistics after a restart.** PrintStash keeps the analytics database's write log under 1 MiB and folds a log left by an earlier run into the file the first time it opens. The first Home or Statistics read after a restart no longer waits several seconds while that log is replayed.
+- **Filters with thousands of tags.** Opening Tags in the Library filter picker, searching it and clearing the search no longer freeze the page. The picker draws only the values around the visible part of a long list. Every tag is still there when you scroll or use the keyboard. The browser's own page search finds only the drawn values, so use the picker's search box. The list loads when you point to **Filters**, focus it or open it, so the Library itself has less to download. On a phone, a category now starts at its first value after you scroll down to reach it.
+- **Library cards.** Cards that show G-code read their revision and print results together, in one request for the cards that come into view instead of two for every card. The print results on a card now count every print of its revision; before, they missed prints older than the Model's 50 most recent ones and could say **Not printed yet**. An open Library also shows a print that just ended without a reload.
+- **Tagging, moving and deleting many Models.** A bulk edit is now written as one set instead of Model by Model, so a selection of 500 saves in well under a second and other saves wait much less behind it. Deleting or restoring a folder with thousands of Models is several times faster. A Model that someone else changed in the meantime is still reported on its own and left as it was.
+- **Undo after deleting many Models.** Undo now restores the whole selection at once instead of one Model at a time, so 200 Models come back in about the time it took to delete them. A Model that cannot be restored no longer holds back the display of the others. The API has the same operation as `POST /api/v1/models/batch/restore`.
+- **One-word searches.** Searching for a single word of five letters or more no longer checks every Model you can open before looking at the word, so results in a large library arrive several times sooner. Near spellings are now found even when thousands of other words start the same way. Every search also loads the names on a results page together instead of one by one.
+- **Storage inventory.** Opening Settings > Storage, the hourly storage sample and the start of a backup use about a tenth of the processor time for the inventory. With 20,000 files that is 3 seconds instead of 33. The figures are the same.
+- **Costs after a print.** Finishing a print, issuing a receipt, closing a lot, updating a shipment or compacting a power meter now updates only that record in the analytics database. Before, each one read every receipt, lot, shipment and meter total again, which kept background work busy for seconds in a large workshop. The first start after the update reads everything once.
+- **Statistics rankings in large libraries.** **Most printed Models** and **Top collections** read the first rows instead of every Model and collection, and totals and shares still count all of them. Sorting by another column asks the server for that order when the library has more than 50 rows. Scripts can do the same with [`limit`](docs/statistics.md).
+- **Sending large files.** Sending a G-code file from an external library or remote storage no longer stops PrintStash for everyone while the file is read. The same applies when you queue a sliced 3MF.
+- **Printer history on a slow connection.** A printer's job history, the print queue, the fleet summary and the Models in the Library sidebar now travel compressed, about a tenth of their size or less. The Jobs list and **Background work** stay uncompressed, because an error there can quote a private address. [Which API responses are compressed](docs/adr/0022-compressed-api-reads.md)
+- **Large Library pages.** Opening the Library, a folder or the next page no longer reads and sorts every card first. With 100,000 Models on SQLite, pages in date order take about a tenth of the time, and scrolling is as fast at the end as at the start. On PostgreSQL the next page and filters such as **Untagged** are faster too. Sorting by name, cost or print results still reads every matching card. The one-time index update takes a few seconds and pauses writes on SQLite.
+- **Searches on PostgreSQL.** Searching for a common word no longer reads the whole library again for every match. In a library of a few thousand Models the results took several seconds, and in a very large one they did not arrive. They now take a fraction of a second with a few thousand Models and about a second with 100,000. Installations on SQLite were not affected.
+- **Printer telemetry and disk wear.** Saving a telemetry sample no longer rewrites megabytes of the analytics database. With one printer sampled every 30 seconds, PrintStash writes about 0.2 GB a day for telemetry instead of about 10 GB.
+- **Statistics after a restart.** PrintStash keeps the analytics database's write log short and folds a log left by an earlier run into the file the first time it opens. The first Home or Statistics read after a restart no longer waits several seconds while that log is replayed.
 - **ZIP imports.** PrintStash can unpack the next file while saving the current one. It still confirms each file in order and checks that there is space for both. Import workers skip redundant queue checks as they finish batches. Advanced Compose forwards both [batch limits](docs/deployment.md) to the API.
 - **Large libraries.** Saving a file looks up its storage key directly, even with a long history of deleted files. The one-time index update pauses writes on SQLite. On PostgreSQL, reads and writes to the two storage tables can wait for the update to finish.
 - **Model geometry.** The bundled CPU extension groups connected faces for volume measurements. Closed meshes need less work, and STL previews reuse measurements after checking that the vertices match. Large STL previews can go straight to WebP. The renderer adapts to the processor and also works on CPUs without AVX2.
 - **3MF imports.** The isolated geometry worker reuses the package check that admission already made while sizing its memory, instead of reading the 3MF's model parts again before lib3mf loads them. A package that changed since then, or that admission could not check with certainty, is checked again as before. The bundled CPU extension converts each mesh's coordinates and triangles into the scene in one pass, with less temporary memory.
 - **OBJ thumbnails.** The bundled CPU extension reads common OBJ files for thumbnails, including files with stored normals. The thumbnails, size and time limits and refusals are unchanged, and other OBJ syntax still uses the existing reader.
+- **Costs of past prints.** After an upgrade or a printer history import, PrintStash works out the costs of past prints in pages instead of queueing one background job per print. A thousand prints now take under a minute, and other maintenance runs between pages. Under **Background work**, cancelling or retrying one of these jobs applies to its whole page. A print that fails gets its own job with its own error.
+- **Finished prints.** A printer that keeps showing its last print as complete no longer makes PrintStash read that printer's whole print history every five seconds. With tens of thousands of prints this held up everyone else's saves.
+- **External libraries.** Rescanning a folder in which nothing changed no longer reads the database once per file or per archive folder. With 2,000 files it needs about a twentieth of the processor time, so backups and other maintenance wait less.
 - **Printer history.** Recording readings updates only the affected time ranges. Idle printers need fewer background writes at the same sampling rate.
 - Large Library grids keep Model cards and thumbnails in place when the sidebar changes the column count. Scrolling and selecting more Models update fewer cards, and each card loads its menu on first use. Upload loads when you point to it, focus it or open it.
 - Library card images and previews read only the requested Models and their files. On SQLite they no longer check sliced-archive metadata across the whole catalog first, so card images stay fast as the library grows.
 - **Similar Models.** Scans reuse prepared geometry for fingerprints and views. The bundled CPU extension computes geometry hashes in small blocks, skips hidden faces when shading fingerprint views and speeds up surface comparisons. Existing fingerprints and review decisions remain valid.
 - **Model imports.** The bundled CPU extension speeds up STL volume checks and smooths thumbnail surfaces in small groups of neighboring faces. Measuring closed meshes skips unused mass calculations. CPU thumbnail rendering skips corner normals for hidden faces and uses less temporary memory when shading the final image.
 - A collapsed sidebar loads the collection tree when you first open it. Settings loads library totals only on Overview.
+- **Printer pictures.** The drawing shown for a printer without its own picture is 39 KB instead of 872 KB, and the browser keeps it. Before, Printers and each printer page downloaded it again on every visit.
 - Printer pages keep form fields and job history stable during temperature updates. Configuration and diagnostics load when you open their tabs.
 
 ## 0.17.1

@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from datetime import datetime
 from typing import Any, Literal, Optional
 
 from printstash_core.printers import MotionAxis, PrintArtifactFormat, TuningControl
@@ -18,6 +17,7 @@ from app.db.models import (
 )
 from app.schemas.editing import EditingBase
 from app.schemas.feed_assignments import FeedAssignmentRead, FeedSelection
+from app.schemas.instants import UtcInstant
 from app.schemas.materials import CompatibilityConfirmation
 from app.schemas.print_spools import SpoolPlanRequest
 from app.schemas.production_costing import JobProductionCost
@@ -26,15 +26,14 @@ from app.schemas.production_costing import JobProductionCost
 def validate_remote_filename_value(value: Optional[str]) -> Optional[str]:
     if value is None:
         return value
-    cleaned = value.strip()
-    if not cleaned:
-        return cleaned
-    parts = cleaned.replace("\\", "/").split("/")
-    if cleaned.startswith("/") or any(part in {"", ".", ".."} for part in parts):
+    if not value.strip():
+        return ""
+    parts = value.replace("\\", "/").split("/")
+    if value.startswith("/") or any(part.strip() in {"", ".", ".."} for part in parts):
         raise ValueError("remote_filename_invalid")
-    if any(ord(char) < 32 for char in cleaned):
+    if any(ord(char) < 32 for char in value):
         raise ValueError("remote_filename_invalid")
-    return cleaned
+    return value
 
 
 class PrinterCapabilities(BaseModel):
@@ -112,8 +111,8 @@ class PrinterPermissionRead(BaseModel):
     username: str
     printer_id: int
     role: PrinterRole
-    created_at: datetime
-    updated_at: datetime
+    created_at: UtcInstant
+    updated_at: UtcInstant
 
 
 class PrinterCreate(BaseModel):
@@ -259,15 +258,15 @@ class PrinterRead(EditingBase):
     is_default: bool = False
     drain_mode: bool = False
     drain_reason: Optional[str] = None
-    drain_updated_at: Optional[datetime] = None
+    drain_updated_at: Optional[UtcInstant] = None
     provider_material_sync_enabled: bool = True
     operator_release_required: bool = False
     cost_profile_id: int | None = None
     status: PrinterStatus
-    last_seen_at: Optional[datetime] = None
+    last_seen_at: Optional[UtcInstant] = None
     last_error: Optional[str] = None
-    created_at: datetime
-    updated_at: datetime
+    created_at: UtcInstant
+    updated_at: UtcInstant
 
 
 class MoonrakerConfigRead(BaseModel):
@@ -298,7 +297,7 @@ class SendToPrinter(SpoolPlanRequest):
     @field_validator("remote_filename")
     @classmethod
     def validate_remote_filename(cls, value: Optional[str]) -> Optional[str]:
-        return validate_remote_filename_value(value)
+        return validate_remote_filename_value(value.strip() if value else value)
 
 
 class StartPrinterFile(BaseModel):
@@ -406,7 +405,7 @@ class TunePrinter(BaseModel):
 
 class PrintJobRead(BaseModel):
     id: int
-    printer_id: Optional[int] = None
+    printer_id: Optional[int]
     file_id: int
     model_id: int
     remote_filename: str
@@ -414,20 +413,20 @@ class PrintJobRead(BaseModel):
     progress: float
     actual_duration_s: int | None = None
     production_cost: JobProductionCost | None = None
-    source: str = "vault"
-    external_display_name: Optional[str] = None
-    external_task_id: Optional[str] = None
-    external_subtask_id: Optional[str] = None
-    external_project_id: Optional[str] = None
-    external_profile_id: Optional[str] = None
-    external_gcode_file: Optional[str] = None
-    external_plate_index: Optional[int] = None
-    plate_index: int | None = None
-    external_current_layer: Optional[int] = None
-    external_total_layers: Optional[int] = None
-    external_nozzle_diameter: Optional[float] = None
-    artifact_evidence: str = "vault"
-    artifact_capture_error: Optional[str] = None
+    source: str
+    external_display_name: Optional[str]
+    external_task_id: Optional[str]
+    external_subtask_id: Optional[str]
+    external_project_id: Optional[str]
+    external_profile_id: Optional[str]
+    external_gcode_file: Optional[str]
+    external_plate_index: Optional[int]
+    plate_index: int | None
+    external_current_layer: Optional[int]
+    external_total_layers: Optional[int]
+    external_nozzle_diameter: Optional[float]
+    artifact_evidence: str
+    artifact_capture_error: Optional[str]
     artifact_capture_error_code: Optional[str] = None
     artifact_capture_error_message: Optional[str] = None
     reproducibility_level: Literal["exact", "metadata", "basic"] = "basic"
@@ -440,39 +439,42 @@ class PrintJobRead(BaseModel):
     )
     download_url: Optional[str] = None
     toolpath_preview_url: Optional[str] = None
-    error: Optional[str] = None
-    routing_strategy: RoutingStrategy = RoutingStrategy.MANUAL
-    queue_position: int = 0
-    provider_job_id: Optional[str] = None
+    error: Optional[str]
+    routing_strategy: RoutingStrategy
+    queue_position: int
+    provider_job_id: Optional[str]
     hold_reason: str | None = None
     # Fleet can explain a pause without exposing the administrator's inventory.
     stock_held: bool = Field(default=False, exclude_if=lambda held: not held)
     feed_assignment: list[FeedAssignmentRead] = Field(default_factory=list)
-    blocked_reason: Optional[str] = None
-    dispatch_claimed_at: Optional[datetime] = None
-    dispatch_attempts: int = 0
-    retryable: bool = False
-    requested_by: Optional[int] = None
+    blocked_reason: Optional[str]
+    dispatch_claimed_at: Optional[UtcInstant]
+    dispatch_attempts: int
+    retryable: bool
+    requested_by: Optional[int]
     batch_id: Optional[int] = None
     copy_index: Optional[int] = None
     priority: JobPriority = JobPriority.NORMAL
     target_group: Optional[str] = None
     compatibility_policy: CompatibilityPolicy = CompatibilityPolicy.SAFE
     material_override_by: Optional[int] = None
-    material_override_at: Optional[datetime] = None
+    material_override_at: Optional[UtcInstant] = None
     operator_gate_state: OperatorGateState = OperatorGateState.NOT_REQUIRED
     operator_decided_by: Optional[int] = None
-    operator_decided_at: Optional[datetime] = None
-    spool_id: Optional[int] = None
-    spool_name: Optional[str] = None
-    started_at: Optional[datetime] = None
-    finished_at: Optional[datetime] = None
-    created_at: datetime
-    updated_at: datetime
+    operator_decided_at: Optional[UtcInstant] = None
+    spool_id: Optional[int]
+    spool_name: Optional[str]
+    started_at: Optional[UtcInstant]
+    finished_at: Optional[UtcInstant]
+    created_at: UtcInstant
+    updated_at: UtcInstant
 
 
 class PrinterFileRead(BaseModel):
     id: int
+    delete_etag: str = Field(
+        description="Send this exact value in If-Match to delete the observed file."
+    )
     printer_id: int
     printer_name: Optional[str] = None
     file_id: Optional[int] = None
@@ -484,8 +486,8 @@ class PrinterFileRead(BaseModel):
     size_bytes: Optional[int] = None
     sha256: Optional[str] = None
     matched_by: str
-    modified_at: Optional[datetime] = None
-    last_seen_at: datetime
-    missing_since: Optional[datetime] = None
-    created_at: datetime
-    updated_at: datetime
+    modified_at: Optional[UtcInstant] = None
+    last_seen_at: UtcInstant
+    missing_since: Optional[UtcInstant] = None
+    created_at: UtcInstant
+    updated_at: UtcInstant

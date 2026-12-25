@@ -7,10 +7,11 @@ import json
 import os
 import re
 import runpy
+import shlex
 import subprocess
 import sys
 import tomllib
-from collections import defaultdict
+from collections import Counter, defaultdict
 from fnmatch import fnmatch
 from glob import glob
 from io import BytesIO
@@ -22,6 +23,7 @@ import pytest
 import yaml
 from _pytest.mark.expression import Expression
 
+from tests.native_build import cache_directory
 from tests.paths import REPO_ROOT
 
 LAYER_CACHE = "ghcr.io/${{ github.repository_owner }}/printstash-cache"
@@ -38,7 +40,8 @@ def _selection() -> dict:
 def _backend_rows() -> list[dict[str, str]]:
     """The complete backend matrix, which `main` always runs."""
     module = _selection()
-    return json.loads(module["outputs"](module["EVERYTHING"])["backend"])
+    rows = json.loads(module["outputs"](module["EVERYTHING"])["backend"])
+    return [dict(row, paths=module["BACKEND_SUITES"][row["suite"]]) for row in rows]
 
 
 def _selected(job: str) -> str:
@@ -379,7 +382,10 @@ class TestRequiredTypeCheck:
         )
 
         assert result.returncode == status, result.stderr
-        assert result.stdout == ("run --locked python scripts/check_ty.py --required\n")
+        assert result.stdout == (
+            "run --locked --extra dev --extra full --extra gpu "
+            "python scripts/check_ty.py --required\n"
+        )
 
     def test_core_is_checked_from_its_own_environment(self) -> None:
         for workflow in ("ci.yml", "deep-ci.yml"):
@@ -399,11 +405,12 @@ class TestRequiredTypeCheck:
     @pytest.mark.parametrize(
         "script",
         [
+            "scripts/check_migrations.py",
             "scripts/check_type_scope.py",
             "scripts/architecture.py",
             "scripts/check_sizes.py",
         ],
-        ids=["type-scope", "private-names", "sizes"],
+        ids=["migrations", "type-scope", "private-names", "sizes"],
     )
     def test_ratchet_is_compared_with_the_commit_a_change_starts_from(
         self, script: str
@@ -525,13 +532,16 @@ class TestQuickGate:
                 assert jobs[name]["if"] == _selected(name)
 
     def test_selection_compares_the_change_with_its_base(self) -> None:
-        checkout, step = _workflow("ci.yml")["jobs"]["select"]["steps"]
+        checkout, proof, step = _workflow("ci.yml")["jobs"]["select"]["steps"]
 
         assert checkout["with"]["fetch-depth"] == 2
+        assert proof["id"] == "proven"
+        assert 'scripts/ci_proven.py --event "$GITHUB_EVENT_NAME"' in proof["run"]
+        assert step["env"] == {"PROVEN": "${{ steps.proven.outputs.proven }}"}
         assert step["id"] == "select"
         assert step["run"] == (
             'python3 scripts/ci_selection.py --event "$GITHUB_EVENT_NAME"'
-            ' --into "$GITHUB_BASE_REF" --base HEAD^1'
+            ' --into "$GITHUB_BASE_REF" --base HEAD^1 --proven "$PROVEN"'
         )
         assert not step.get("continue-on-error")
 
@@ -571,6 +581,45 @@ class TestQuickGate:
     def test_gate_accepts_what_the_selection_left_out(self, path: str) -> None:
         assert self._gate(self._needs(path))
 
+    @pytest.mark.parametrize("event", ["pull_request", "push"])
+    def test_gate_refuses_substituted_paths(self, event: str) -> None:
+        needs = self._needs(".github/workflows/ci.yml")
+        outputs = needs["select"]["outputs"]
+        rows = json.loads(outputs["backend"])
+        for row in rows:
+            row["paths"] = "tests/unit"
+        outputs["backend"] = json.dumps(rows)
+
+        assert not self._gate(needs, event=event)
+
+    def test_backend_invocation_resolves_declared_targets(self) -> None:
+        backend = REPO_ROOT / "backend"
+        steps = _workflow("ci.yml")["jobs"]["backend"]["steps"]
+        step = next(s for s in steps if "./scripts/test.sh pr " in s.get("run", ""))
+        assert step["env"] == {"SUITE": "${{ matrix.suite }}"}
+        command = step["run"].replace("./scripts/test.sh", "printf '%s\\n'")
+        for suite, patterns in _selection()["BACKEND_SUITES"].items():
+            result = subprocess.run(
+                ["bash", "-ec", command],
+                cwd=backend,
+                env={**os.environ, "SUITE": suite},
+                capture_output=True,
+                text=True,
+            )
+            assert result.returncode == 0, (suite, result.stderr)
+            targets = [
+                path
+                for pattern in patterns.split()
+                for path in sorted(glob(pattern, root_dir=backend))
+            ]
+            assert result.stdout.splitlines() == [
+                "pr",
+                *targets,
+                "-q",
+                "--durations=20",
+                f"--critical-suite={suite}",
+            ]
+
     @pytest.mark.parametrize("result", ["skipped", "cancelled", "failure", None])
     @pytest.mark.parametrize("job", ["select", *_selection()["JOBS"]])
     def test_gate_rejects_a_selected_job_that_did_not_pass(
@@ -596,6 +645,41 @@ class TestQuickGate:
         assert self._gate(self._needs(), event=event)
 
     @pytest.mark.parametrize(
+        "value",
+        [None, "", "typo", "TRUE", True, False],
+        ids=[
+            "missing",
+            "empty",
+            "unknown",
+            "uppercase",
+            "boolean-true",
+            "boolean-false",
+        ],
+    )
+    def test_gate_validates_mapped_test_selection(
+        self, value: str | bool | None
+    ) -> None:
+        needs = self._needs("docs/README.md")
+        outputs = needs["select"]["outputs"]
+        if value is None:
+            del outputs["workflows"]
+        else:
+            outputs["workflows"] = value
+
+        assert not self._gate(needs)
+
+    @pytest.mark.parametrize(
+        "event", ["pull_request", "push", "merge_group", "workflow_dispatch"]
+    )
+    def test_gate_allows_explicit_map_omission_only_on_pull_requests(
+        self, event: str
+    ) -> None:
+        needs = self._needs()
+        needs["select"]["outputs"]["workflows"] = "false"
+
+        assert self._gate(needs, event=event) == (event == "pull_request")
+
+    @pytest.mark.parametrize(
         "jobs",
         ["", "[]", "null", '["frontend"]', '["backend", "other"]'],
         ids=["empty", "none", "null", "no-backend", "unknown"],
@@ -619,6 +703,44 @@ class TestQuickGate:
 
         assert not self._gate(needs, event=event)
 
+    @staticmethod
+    def _proven_needs(*targets: str, run: str | None = "https://run") -> dict:
+        """What GitHub reports when a push leaves out what its pull request proved."""
+        module = _selection()
+        proven = {"run": run, "targets": list(targets)}
+        outputs = module["outputs"](module["EVERYTHING"] - set(targets), proven)
+        selected = json.loads(outputs["jobs"])
+        return {
+            "select": {"result": "success", "outputs": outputs},
+            **{
+                job: {"result": "success" if job in selected else "skipped"}
+                for job in module["JOBS"]
+            },
+        }
+
+    def test_gate_accepts_a_push_its_pull_request_proved(self) -> None:
+        assert self._gate(
+            self._proven_needs("backend:unit", "installations"), event="push"
+        )
+
+    @pytest.mark.parametrize("event", ["pull_request", "merge_group"])
+    def test_gate_accepts_a_proof_only_for_a_push(self, event: str) -> None:
+        assert not self._gate(self._proven_needs("installations"), event=event)
+
+    def test_gate_rejects_a_proof_without_its_run(self) -> None:
+        needs = self._proven_needs("installations", run=None)
+
+        assert not self._gate(needs, event="push")
+
+    @pytest.mark.parametrize("missing", ["backend:unit", "installations"])
+    def test_gate_rejects_a_push_with_an_unproven_gap(self, missing: str) -> None:
+        needs = self._proven_needs("backend:unit", "installations")
+        proven = json.loads(needs["select"]["outputs"]["proven"])
+        proven["targets"].remove(missing)
+        needs["select"]["outputs"]["proven"] = json.dumps(proven)
+
+        assert not self._gate(needs, event="push")
+
     @pytest.mark.parametrize(
         "suites",
         [
@@ -631,7 +753,7 @@ class TestQuickGate:
     )
     def test_gate_rejects_unusable_suites(self, suites: list[str]) -> None:
         needs = self._needs("docs/README.md")
-        rows = [{"suite": suite, "paths": "tests"} for suite in suites]
+        rows = [{"suite": suite} for suite in suites]
         needs["select"]["outputs"]["backend"] = json.dumps(rows)
 
         assert not self._gate(needs)
@@ -651,8 +773,14 @@ class TestQuickGate:
     def test_pr_workflow_grants_a_read_only_token(self) -> None:
         workflow = _workflow("ci.yml")
         assert workflow["permissions"] == {"contents": "read"}
-        for job in workflow["jobs"].values():
-            assert "permissions" not in job
+        granted = {
+            name: job["permissions"]
+            for name, job in workflow["jobs"].items()
+            if "permissions" in job
+        }
+        assert granted == {
+            "select": {"actions": "read", "contents": "read", "pull-requests": "read"}
+        }
 
     def test_queues_main_runs_without_stopping_the_one_in_progress(self) -> None:
         concurrency = _workflow("ci.yml")["concurrency"]
@@ -729,10 +857,42 @@ class TestQuickGate:
         assert commands.count("pnpm --filter @printstash/domain test") == 1
         assert "pnpm test\n" not in commands
 
+    @pytest.mark.parametrize("workflow", ["ci.yml", "deep-ci.yml"])
+    def test_gates_the_backend_partition(self, workflow: str) -> None:
+        job = _workflow(workflow)["jobs"]["backend"]
+        [step] = [
+            step for step in job["steps"] if "./scripts/test.sh " in step.get("run", "")
+        ]
+
+        assert step["env"]["SUITE"] == "${{ matrix.suite }}"
+        assert '--critical-suite="$SUITE"' in step["run"]
+
+    def test_critical_partitions_exist(self) -> None:
+        manifest = json.loads((REPO_ROOT / "critical-capabilities.json").read_text())
+        rows = _workflow("deep-ci.yml")["jobs"]["backend"]["strategy"]["matrix"][
+            "include"
+        ]
+        suites = {row["suite"] for row in rows}
+        ordinary = {row["suite"] for row in _backend_rows()}
+        required = {
+            target["node"]: set(target["suites"])
+            for capability in manifest["capabilities"]
+            for target in capability["tests"]
+            if target["runtime"] == "pytest"
+        }
+
+        assert all(names and names <= suites for names in required.values()), required
+        assert {
+            name
+            for names in required.values()
+            for name in names
+            if not name.startswith("services-")
+        } <= ordinary
+
     def test_runs_backend_pr_lane_once(self) -> None:
         jobs = _workflow("ci.yml")["jobs"]
         commands = _commands(jobs["backend"])
-        assert commands.count("./scripts/test.sh pr ${{ matrix.paths }} -q") == 1
+        assert commands.count('./scripts/test.sh pr "${paths[@]}" -q') == 1
         assert "./scripts/test.sh coverage" not in commands
         runner = (REPO_ROOT / "backend/scripts/test.sh").read_text()
         assert (
@@ -942,6 +1102,73 @@ class TestQuickGate:
             "frontend/test-results/",
         }
 
+    def test_requires_execution_of_changed_workflow_maps(self) -> None:
+        steps = _workflow("ci.yml")["jobs"]["backend"]["steps"]
+        guarded = [
+            step
+            for step in steps
+            if step.get("if")
+            == "matrix.suite == 'repository' && needs.select.outputs.workflows == 'true'"
+        ]
+        pnpm, node, install, run = guarded
+        assert pnpm["uses"].startswith("pnpm/action-setup@")
+        assert node["uses"].startswith("actions/setup-node@")
+        assert install["working-directory"] == "frontend"
+        assert install["run"] == "pnpm install --frozen-lockfile"
+        assert run["working-directory"] == "."
+        assert run["run"] == "python3 scripts/check_workflow_tests.py"
+        assert all(not step.get("continue-on-error") for step in guarded)
+        assert run["id"] == "mapped"
+        check = steps[steps.index(run) + 1]
+        assert check["if"] == "matrix.suite == 'repository'"
+        assert check["env"] == {
+            "REQUESTED": "${{ needs.select.outputs.workflows }}",
+            "RESULT": "${{ steps.mapped.outcome }}",
+        }
+        assert not check.get("continue-on-error")
+
+    @pytest.mark.parametrize(
+        "selection,outcome,accepted",
+        [
+            ("true", "success", True),
+            ("false", "skipped", True),
+            ("true", "skipped", False),
+            ("true", "failure", False),
+            ("true", "", False),
+            ("false", "success", False),
+            ("", "skipped", False),
+        ],
+    )
+    def test_requires_the_mapped_test_outcome(self, selection, outcome, accepted):
+        steps = _workflow("ci.yml")["jobs"]["backend"]["steps"]
+        check = next(s for s in steps if s.get("name") == "Check mapped test outcome")
+        result = subprocess.run(
+            ["bash", "-ec", check["run"]],
+            env={"REQUESTED": selection, "RESULT": outcome},
+            capture_output=True,
+        )
+
+        assert (result.returncode == 0) == accepted
+
+    def test_requires_passing_browser_smokes(self) -> None:
+        steps = _workflow("ci.yml")["jobs"]["browser-smoke"]["steps"]
+        [step] = [s for s in steps if s.get("run", "").startswith("pnpm test:e2e:pr ")]
+        manifest = json.loads((REPO_ROOT / "critical-capabilities.json").read_text())
+
+        assert step["env"]["PRINTSTASH_CRITICAL"] == "pr-smoke"
+        assert {
+            capability["id"]
+            for capability in manifest["capabilities"]
+            for test in capability["tests"]
+            if test.get("prSmoke")
+        } == {
+            "backup-browser-recovery",
+            "model-lifecycle-browser",
+            "document-create-lost-reply",
+            "printer-camera-browser",
+            "printer-revision-delivery",
+        }
+
     def test_selects_pr_browser_smokes(self) -> None:
         package = json.loads((REPO_ROOT / "frontend/package.json").read_text())
         assert package["scripts"]["test:mesh"] == (
@@ -962,7 +1189,11 @@ class TestQuickGate:
         assert tagged == {
             "models.spec.ts": 1,
             "backup-recovery.spec.ts": 1,
+            "documents.spec.ts": 1,
             "printer-cameras.spec.ts": 1,
+            "printer-file-history.spec.ts": 1,
+            "share.spec.ts": 3,
+            "revisions.spec.ts": 1,
             "library-inspector-send.spec.ts": 1,
             "harness/act.spec.ts": 1,
             "printing/withdrawn-revision.spec.ts": 1,
@@ -1059,6 +1290,7 @@ class TestDeepSuite:
                 "storage",
                 "sessions",
                 "printing",
+                "analytics",
             )
         ]
         step = next(
@@ -1075,6 +1307,78 @@ class TestDeepSuite:
         config = (REPO_ROOT / "frontend/playwright.real.config.ts").read_text()
         assert "workers: 1" in config
         assert "fullyParallel: false" in config
+
+    def test_runs_every_local_browser_configuration(self):
+        package = json.loads((REPO_ROOT / "frontend/package.json").read_text())
+        local = package["scripts"]["test:e2e:real"]
+        expected = Counter()
+        for invocation in local.split("&&"):
+            command = " ".join(shlex.split(invocation))
+            match = re.fullmatch(
+                r"(?:(\w+=\S+) )?playwright test (?:--config[= ]|-c )([\w.-]+)", command
+            )
+            assert match, f"Unaccounted browser invocation: {invocation}"
+            expected[match.groups()] += 1
+        job = _workflow("deep-ci.yml")["jobs"]["browser-real"]
+        suites = {row["suite"] for row in job["strategy"]["matrix"]["include"]}
+        run = next(
+            step["run"]
+            for step in job["steps"]
+            if step.get("name") == "Run isolated browser suite"
+        )
+        commands = re.findall(r"(?ms)^ +([\w-]+)\)\n(.*?)^ +;;", run)
+        actual = Counter()
+        for suite, body in commands:
+            if suite not in suites:
+                continue
+            for line in body.splitlines():
+                if "pnpm exec playwright test" not in line:
+                    continue
+                command = " ".join(shlex.split(line))
+                match = re.fullmatch(
+                    r"(?:(\w+=\S+) )?pnpm exec playwright test (?:--config[= ]|-c )([\w.-]+)"
+                    r"(?: --shard=\$SHARD)? --fail-on-flaky-tests(?: --global-timeout=\d+)?",
+                    command,
+                )
+                assert match, f"Unaccounted browser invocation in {suite}: {line}"
+                mode, config = match.groups()
+                actual[
+                    None if mode and mode.startswith("PRINTSTASH_CRITICAL=") else mode,
+                    config,
+                ] += 1
+
+        assert not expected - actual, expected - actual
+        assert {key: actual[key] for key in expected} == expected
+
+    def test_deep_browser_requires_actual_pass(self):
+        jobs = _workflow("deep-ci.yml")["jobs"]
+        job = jobs["browser-real"]
+        run = next(
+            step
+            for step in job["steps"]
+            if step.get("name") == "Run isolated browser suite"
+        )
+
+        assert {
+            line.split("--config=")[1].split()[0]
+            for line in run["run"].splitlines()
+            if "PRINTSTASH_CRITICAL=" in line
+        } == {
+            "playwright.real.config.ts",
+            "playwright.storage.config.ts",
+            "playwright.critical-backup.config.ts",
+        }
+        [upload] = [
+            step
+            for step in job["steps"]
+            if step.get("name") == "Save critical browser results"
+        ]
+        assert upload["if"] == "matrix.suite == 'main'"
+        assert upload["with"]["if-no-files-found"] == "error"
+        assert upload["with"]["name"] == "critical-real-${{ matrix.shard }}"
+        assert "PRINTSTASH_CRITICAL_SHARD=" in run["run"]
+        assert jobs["browser-critical"]["needs"] == "browser-real"
+        assert "verify-critical-shards" in _commands(jobs["browser-critical"])
 
     def test_browser_shards_publish_distinct_reports(self):
         job = _workflow("deep-ci.yml")["jobs"]["browser-real"]
@@ -1114,9 +1418,9 @@ class TestDeepSuite:
         rows = job["strategy"]["matrix"]["include"]
         ordinary = [row for row in rows if row["lane"] == "full-ordinary"]
         quick_rows = _backend_rows()
-        assert {row["suite"]: row["paths"] for row in ordinary} == {
-            row["suite"]: row["paths"] for row in quick_rows
-        }
+        assert ordinary == [
+            {"suite": row["suite"], "lane": "full-ordinary"} for row in quick_rows
+        ]
         assert len({row["suite"] for row in rows}) == len(rows)
         resources = [row for row in rows if row["lane"] == "full-resources"]
         assert {row["suite"] for row in resources} == {
@@ -1144,40 +1448,70 @@ class TestDeepSuite:
         assert all(row["lane"] in {"full-ordinary", "full-resources"} for row in rows)
         assert job["strategy"]["fail-fast"] is False
         assert job["env"]["COVERAGE_FILE"] == ".coverage.${{ matrix.suite }}"
-        assert test_step["run"] == (
-            "./scripts/test.sh ${{ matrix.lane }} ${{ matrix.paths }} -q "
-            "--cov --cov-report= --durations=20"
-        )
         assert "./scripts/test.sh coverage" not in str(jobs)
         assert not job.get("continue-on-error", False)
+
+    @staticmethod
+    def _invoke_partition(row: dict[str, str]) -> subprocess.CompletedProcess[str]:
+        job = _workflow("deep-ci.yml")["jobs"]["backend"]
+        step = next(step for step in job["steps"] if step.get("name") == "Test backend")
+        assert "if" not in step and not step.get("continue-on-error")
+
+        def render(text: str) -> str:
+            return re.sub(
+                r"\$\{\{ matrix\.(\w+) \}\}",
+                lambda match: row.get(match[1], ""),
+                text,
+            )
+
+        return subprocess.run(
+            [
+                "bash",
+                "-ec",
+                render(step["run"]).replace("./scripts/test.sh", "printf '%s\\n'"),
+            ],
+            cwd=REPO_ROOT / "backend",
+            env={**os.environ, **{k: render(v) for k, v in step["env"].items()}},
+            capture_output=True,
+            text=True,
+        )
 
     def test_ordinary_coverage_partitions_cover_every_file_once(self):
         rows = _workflow("deep-ci.yml")["jobs"]["backend"]["strategy"]["matrix"][
             "include"
         ]
-        roots = [
-            path
-            for row in rows
-            if row["lane"] == "full-ordinary"
-            for path in row["paths"].split()
-        ]
-        files = [
-            path.relative_to(REPO_ROOT / "backend")
-            for path in (REPO_ROOT / "backend/tests").rglob("test_*.py")
-            if path.relative_to(REPO_ROOT / "backend/tests").parts[0]
-            in {"unit", "integration", "contract", "e2e", "repo"}
-        ]
-        occurrences = {
-            str(file): sum(
-                fnmatch(str(file), root) if "*" in root else file.is_relative_to(root)
-                for root in roots
-            )
-            for file in files
-        }
-        assert occurrences
-        assert set(occurrences.values()) == {1}, {
-            file: count for file, count in occurrences.items() if count != 1
-        }
+        ordinary = []
+        backend = REPO_ROOT / "backend"
+        for row in rows:
+            result = self._invoke_partition(row)
+            assert result.returncode == 0, (row, result.stderr)
+            suite = row["suite"]
+            if row["lane"] == "full-ordinary":
+                patterns = _selection()["BACKEND_SUITES"][suite]
+                ordinary.append(dict(suite=suite, paths=patterns))
+            else:
+                patterns = row["paths"]
+            paths = [
+                path
+                for pattern in patterns.split()
+                for path in sorted(glob(pattern, root_dir=backend))
+            ]
+            assert paths
+            assert result.stdout.splitlines() == [
+                row["lane"],
+                *paths,
+                "-q",
+                "--cov",
+                "--cov-report=",
+                "--durations=20",
+                f"--critical-suite={suite}",
+            ]
+        _pr_owners(backend, ordinary)
+
+    def test_rejects_an_unknown_ordinary_partition(self):
+        result = self._invoke_partition({"suite": "unknown", "lane": "full-ordinary"})
+        assert result.returncode != 0
+        assert not result.stdout
 
     def test_resource_partitions_select_each_file_marker_combination_once(self):
         rows = _workflow("deep-ci.yml")["jobs"]["backend"]["strategy"]["matrix"][
@@ -1978,10 +2312,15 @@ class TestPublicationGuards:
         assert module.main() == 1
         assert reason.format(workflow=workflow) in capsys.readouterr().err
 
-    def test_accepts_successful_main_result(self, monkeypatch, capsys) -> None:
+    @pytest.mark.parametrize("workflow", ["ci.yml", "deep-ci.yml"])
+    def test_accepts_successful_main_result(
+        self, monkeypatch, capsys, workflow
+    ) -> None:
         module = _verifier_module()
         sha = "a" * 40
-        document = {"workflow_runs": [_api_run(sha, "completed", "success")]}
+        document = {
+            "workflow_runs": [_api_run(sha, "completed", "success", workflow=workflow)]
+        }
         monkeypatch.setattr(
             module,
             "urlopen",
@@ -1989,17 +2328,18 @@ class TestPublicationGuards:
         )
         monkeypatch.setenv("GITHUB_REPOSITORY", "example/PrintStash")
         monkeypatch.setenv("GITHUB_TOKEN", "test-only")
-        monkeypatch.setattr(sys, "argv", ["verify-ci-run.py", "ci.yml", sha])
+        monkeypatch.setattr(sys, "argv", ["verify-ci-run.py", workflow, sha])
 
         assert module.main() == 0
-        assert "Verified ci.yml" in capsys.readouterr().out
+        assert f"Verified {workflow}" in capsys.readouterr().out
 
-    def test_does_not_reuse_green_result_from_another_commit(self) -> None:
+    @pytest.mark.parametrize("workflow", ["ci.yml", "deep-ci.yml"])
+    def test_does_not_reuse_green_result_from_another_commit(self, workflow) -> None:
         choose = _verifier_module().latest_main_run
         wanted = "a" * 40
-        other_commit = _api_run("b" * 40, "completed", "success")
+        other_commit = _api_run("b" * 40, "completed", "success", workflow=workflow)
         other_branch = {
-            **_api_run(wanted, "completed", "success"),
+            **_api_run(wanted, "completed", "success", workflow=workflow),
             "head_branch": "feature",
         }
 
@@ -2007,7 +2347,7 @@ class TestPublicationGuards:
             choose(
                 {"workflow_runs": [other_commit, other_branch]},
                 sha=wanted,
-                workflow="ci.yml",
+                workflow=workflow,
             )
             is None
         )
@@ -2143,6 +2483,29 @@ class TestImageGraph:
                     assert step["with"]["save-cache"] == (
                         "${{ github.ref == 'refs/heads/main' }}"
                     ), f"{name} fills the 10 GB cache with one copy per pull request"
+
+    def test_only_main_keeps_the_native_module(self) -> None:
+        steps = _workflow("ci.yml")["jobs"]["backend"]["steps"]
+        saves = [
+            step for step in steps if "actions/cache/save@" in step.get("uses", "")
+        ]
+
+        assert len(saves) == 1
+        assert "github.ref == 'refs/heads/main'" in saves[0]["if"]
+
+    def test_takes_the_native_module_it_kept(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.delenv("XDG_CACHE_HOME", raising=False)
+        steps = _workflow("ci.yml")["jobs"]["backend"]["steps"]
+        restore, save = (
+            step["with"] for step in steps if "actions/cache/" in step.get("uses", "")
+        )
+
+        assert restore == save
+        assert cache_directory().relative_to(Path.home()) == Path(
+            save["path"].removeprefix("~/")
+        )
 
     def test_promotes_only_smoked_digests(self) -> None:
         workflow = _workflow("container-publish.yml")

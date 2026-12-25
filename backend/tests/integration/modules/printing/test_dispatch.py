@@ -2,13 +2,15 @@
 
 import asyncio
 from collections.abc import Callable
-from types import SimpleNamespace
+from datetime import datetime
+from pathlib import Path
 from unittest.mock import AsyncMock
 
 import httpx
 import pytest
-from printstash_core.printers import Capability, PrintArtifactFormat
-from sqlmodel import Session, create_engine, delete, select
+from printstash_core.printers import Capability, LastRun, PrintArtifactFormat
+from pydantic import JsonValue
+from sqlmodel import Session, col, create_engine, delete, select
 
 from app.core.errors import ErrorKind, OperationError
 from app.core.time import utcnow
@@ -17,6 +19,7 @@ from app.db.models import (
     ArtifactDerivative,
     File,
     PrinterDispatchLease,
+    PrinterFile,
     PrintJob,
     PrintJobState,
     SpoolReservationAttempt,
@@ -32,9 +35,13 @@ from app.modules.administration import runtime_config
 from app.modules.printing import dispatch_leases, fleet, spoolman, spoolman_editing
 from app.modules.printing.dispatch import require_live_gcode, send_to_printer
 from app.modules.printing.moonraker import MoonrakerClient
-from app.modules.printing.printer_provider import ProviderCapabilities
+from app.modules.printing.printer_provider import (
+    BaseProvider,
+    ProviderCapabilities,
+    ProviderError,
+)
 from app.modules.storage.storage_backend.runtime import get_backend
-from app.schemas.printers import SendToPrinter
+from app.schemas.printers import PrintJobRead, SendToPrinter
 from tests.containers import fresh_postgres_database
 from tests.factories import a_stored_gcode_artifact, build_printer, build_user
 from tests.factories.stock_reservations import build_plain_demand
@@ -109,6 +116,160 @@ class TestRequireLiveGcode:
         assert raised.value.kind is ErrorKind.INVALID
 
 
+class _LocalPrinter(BaseProvider):
+    def __init__(self) -> None:
+        self.capabilities = ProviderCapabilities(
+            frozenset({Capability.UPLOAD, Capability.START}),
+            frozenset({PrintArtifactFormat.GCODE_TEXT}),
+        )
+        self.state = "standby"
+        self.lose_reply = False
+        self.uploads: list[tuple[str, bytes]] = []
+        self.starts: list[tuple[str, datetime | None, datetime | None]] = []
+
+    async def last_run(self) -> LastRun:
+        return LastRun(self.state, None)
+
+    async def upload(
+        self, local_path: Path, remote_filename: str
+    ) -> dict[str, JsonValue]:
+        self.uploads.append((remote_filename, local_path.read_bytes()))
+        return {}
+
+    async def start(self, remote_filename: str) -> dict[str, JsonValue]:
+        with get_session_factory().session() as session:
+            lease = session.exec(select(PrinterDispatchLease)).one()
+            job = session.get_one(PrintJob, lease.job_id)
+            self.starts.append(
+                (remote_filename, job.start_requested_at, job.start_confirmed_at)
+            )
+        if self.lose_reply:
+            raise ProviderError("lost reply", code=dispatch_leases.OUTCOME_UNKNOWN)
+        return {}
+
+
+class TestImmediateStart:
+    @pytest.fixture
+    def send(
+        self, db_session, make_user, make_printer, stored
+    ) -> Callable[[_LocalPrinter], PrintJobRead]:
+        actor = make_user(superuser=True)
+        printer = make_printer()
+        artifact = stored("part.gcode", b"G28\n")
+        payload = SendToPrinter(
+            file_id=artifact.id, start_print=True, remote_filename="part"
+        )
+
+        def dispatch(provider: _LocalPrinter) -> PrintJobRead:
+            return asyncio.run(
+                send_to_printer(
+                    printer.id,
+                    payload,
+                    actor,
+                    db_session,
+                    provider_builder=lambda _printer: provider,
+                    backend_provider=get_backend,
+                )
+            )
+
+        return dispatch
+
+    def test_confirms_one_delivery_after_acknowledgement(self, send, db_session):
+        provider = _LocalPrinter()
+
+        result = send(provider)
+
+        db_session.expire_all()
+        job = db_session.exec(select(PrintJob)).one()
+        assert result.id == job.id
+        assert provider.uploads == [("part.gcode", b"G28\n")]
+        assert job.start_requested_at is not None
+        assert provider.starts == [("part.gcode", job.start_requested_at, None)]
+        assert job.state is PrintJobState.STARTED
+        assert job.start_confirmed_at is not None
+        assert job.started_at == job.start_confirmed_at
+        assert db_session.exec(select(PrinterDispatchLease)).all() == []
+
+    @pytest.mark.parametrize(
+        ("capabilities", "code"),
+        [
+            pytest.param(
+                ProviderCapabilities(frozenset()),
+                "operation_not_supported_for_provider",
+                id="no-upload",
+            ),
+            pytest.param(
+                ProviderCapabilities(
+                    frozenset({Capability.UPLOAD}),
+                    frozenset({PrintArtifactFormat.BGCODE_BINARY}),
+                ),
+                "artifact_format_not_supported",
+                id="unsupported-format",
+            ),
+        ],
+    )
+    def test_rejects_unsupported_delivery_without_effects(
+        self, send, db_session, capabilities, code
+    ):
+        provider = _LocalPrinter()
+        provider.capabilities = capabilities
+
+        with pytest.raises(OperationError) as raised:
+            send(provider)
+
+        assert (raised.value.code, raised.value.kind) == (code, ErrorKind.CONFLICT)
+        assert provider.uploads == []
+        assert provider.starts == []
+        assert db_session.exec(select(PrintJob)).all() == []
+        assert db_session.exec(select(PrinterDispatchLease)).all() == []
+        assert db_session.exec(select(PrinterFile)).all() == []
+
+    def test_withdraws_a_busy_send_without_delivery(self, send, db_session):
+        provider = _LocalPrinter()
+        provider.state = "printing"
+
+        with pytest.raises(OperationError) as raised:
+            send(provider)
+
+        assert (raised.value.code, raised.value.kind) == (
+            "printer_busy",
+            ErrorKind.CONFLICT,
+        )
+        assert provider.uploads == []
+        assert provider.starts == []
+        assert db_session.exec(select(PrintJob)).all() == []
+        assert db_session.exec(select(PrinterDispatchLease)).all() == []
+        assert db_session.exec(select(PrinterFile)).all() == []
+
+    def test_blocks_redelivery_after_a_lost_start_reply(self, send, db_session):
+        provider = _LocalPrinter()
+        provider.lose_reply = True
+
+        with pytest.raises(OperationError) as lost:
+            send(provider)
+        with pytest.raises(OperationError) as retry:
+            send(provider)
+
+        assert (lost.value.code, lost.value.kind) == (
+            dispatch_leases.OUTCOME_UNKNOWN,
+            ErrorKind.UPSTREAM,
+        )
+        assert (retry.value.code, retry.value.kind) == (
+            "printer_not_ready",
+            ErrorKind.CONFLICT,
+        )
+        job = db_session.exec(select(PrintJob)).one()
+        assert job.state is PrintJobState.FAILED
+        assert job.error == dispatch_leases.OUTCOME_UNKNOWN
+        assert not job.retryable
+        assert job.start_requested_at is not None
+        assert job.start_confirmed_at is None
+        assert db_session.exec(select(PrinterDispatchLease)).one().job_id == job.id
+        assert db_session.exec(select(PrinterFile)).one().file_id == job.file_id
+        assert provider.uploads == [("part.gcode", b"G28\n")]
+        assert provider.starts == [("part.gcode", job.start_requested_at, None)]
+
+
 class TestUploadSettlement:
     @pytest.fixture
     def artifact(self, stored):
@@ -174,7 +335,7 @@ def _trash(session: Session, file_id: int) -> None:
 
 def _purge(session: Session, file_id: int) -> None:
     session.exec(
-        delete(ArtifactDerivative).where(ArtifactDerivative.file_id == file_id)
+        delete(ArtifactDerivative).where(col(ArtifactDerivative.file_id) == file_id)
     )
     session.delete(session.get_one(File, file_id))
 
@@ -270,12 +431,7 @@ class TestStockLock:
         )
         override_session_factory(SQLiteSessionFactory(engine))
         lock_admission = fleet.lock_admission
-        provider = SimpleNamespace(
-            capabilities=ProviderCapabilities(
-                frozenset({Capability.UPLOAD, Capability.START}),
-                frozenset({PrintArtifactFormat.GCODE_TEXT}),
-            )
-        )
+        provider = _LocalPrinter()
 
         def purge_after_lock(*args, **kwargs):
             proof = lock_admission(*args, **kwargs)
@@ -303,6 +459,8 @@ class TestStockLock:
                 actor = build_user(session, superuser=True)
                 printer = build_printer(session)
                 artifact = a_stored_gcode_artifact(session, "Contended stock")
+                assert artifact.id is not None
+                assert printer.id is not None
                 file_id = artifact.id
                 build_plain_demand(session, artifact, 60)
                 runtime_config.set_spoolman_config(

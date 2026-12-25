@@ -15,7 +15,7 @@ from app.api.mcp_oauth_pages import (
     invalid_origin_page,
     sign_in_page,
 )
-from app.api.session_cookie import SESSION_COOKIE_NAME
+from app.core.session_cookie import SESSION_COOKIE_NAME
 from app.modules.identity.mcp_oauth import PrintStashOAuth
 
 

@@ -62,7 +62,7 @@ Format: .agents/skills/create-tests/references/testing.md -->
 
 - [ ] Every new test file opens with a contract header saying what it defends
 - [ ] Every new test asserts **one** behaviour — no name contains "and"
-- [ ] No `skip`/`xfail`/`.skip` without an issue URL, and no commented-out tests
+- [ ] Python tests use neither `skip` nor `xfail`. Any frontend `.skip` links to an issue. No commented-out tests.
 - [ ] Every new endpoint has a 401 row and, if it is role-gated, a 403 row
 
 ### Fixtures and factories

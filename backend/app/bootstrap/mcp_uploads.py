@@ -21,8 +21,8 @@ from app.modules.identity.mcp_upload import (
     issue_upload_ticket,
 )
 
-READS = ToolAnnotations(readOnlyHint=True)
-ADDS = ToolAnnotations(readOnlyHint=False, destructiveHint=False)
+READS = ToolAnnotations(read_only_hint=True)
+ADDS = ToolAnnotations(read_only_hint=False, destructive_hint=False)
 ModelId = Annotated[int, Field(gt=0, le=2**63 - 1)]
 ModelName = Annotated[str, Field(min_length=1, max_length=255)]
 InlineContent = Annotated[str, Field(min_length=4, max_length=2_800_000)]

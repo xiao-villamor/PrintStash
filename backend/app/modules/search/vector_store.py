@@ -22,6 +22,7 @@ from printstash_core.inference.vectors import (
     normalize,
 )
 from sqlalchemy import Integer, Select, cast, literal
+from sqlalchemy import select as sa_select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.exc import IntegrityError
@@ -98,7 +99,7 @@ def _validate_stored_space(row: EmbeddingSpace, contract: SpaceContract) -> None
 def active_generation(session: Session, space: SpaceContract) -> IndexGeneration | None:
     return session.exec(
         select(IndexGeneration)
-        .join(EmbeddingSpace, EmbeddingSpace.id == IndexGeneration.space_id)
+        .join(EmbeddingSpace, col(EmbeddingSpace.id) == IndexGeneration.space_id)
         .where(
             EmbeddingSpace.config_hash == space.config_hash,
             IndexGeneration.state == "active",
@@ -115,7 +116,7 @@ def generation_for(
 ) -> IndexGeneration:
     row = session.exec(
         select(IndexGeneration)
-        .join(EmbeddingSpace, EmbeddingSpace.id == IndexGeneration.space_id)
+        .join(EmbeddingSpace, col(EmbeddingSpace.id) == IndexGeneration.space_id)
         .where(
             IndexGeneration.id == generation_id,
             EmbeddingSpace.config_hash == space.config_hash,
@@ -206,7 +207,7 @@ def publish(
         )
         .exists()
     )
-    values = select(
+    values = sa_select(
         literal(generation_id),
         literal(unit_kind),
         literal(unit_key),
@@ -259,8 +260,8 @@ def publish(
                     "created_at",
                 )
             },
-            where=PassageVector.input_hash != statement.excluded.input_hash,
-        ).returning(PassageVector.id)
+            where=col(PassageVector.input_hash) != statement.excluded.input_hash,
+        ).returning(col(PassageVector.id))
     )
     row = result.first()
     if row is None:
@@ -294,20 +295,19 @@ def query(
         .correlate(PassageVector)
         .exists()
     )
+    scope = (
+        col(PassageVector.generation_id) == generation_id,
+        col(PassageVector.native_dimension) == space.dimension,
+        eligible,
+    )
     statement = select(
         PassageVector.id,
         PassageVector.subject_type,
         PassageVector.subject_id,
         PassageVector.vector_blob,
-    ).where(
-        PassageVector.generation_id == generation_id,
-        PassageVector.native_dimension == space.dimension,
-        eligible,
-    )
+    ).where(*scope)
     query_blob = normalize(vector, space.dimension)
-    scoped_ids = statement.with_only_columns(PassageVector.id).order_by(
-        PassageVector.id
-    )
+    scoped_ids = select(PassageVector.id).where(*scope).order_by(col(PassageVector.id))
     candidates = vector_index.shortlist(
         session,
         generation,
@@ -339,7 +339,7 @@ def query(
             truncated=capped,
         )
     rows = session.exec(
-        statement.order_by(PassageVector.id)
+        statement.order_by(col(PassageVector.id))
         .limit(max_scan + 1)
         .execution_options(yield_per=256)
     )

@@ -17,7 +17,13 @@
 
 import { describe, expect, it } from "vitest";
 
-import { ApiError, getErrorMessage, parseApiError, userMessage } from "@/lib/errors";
+import {
+  ApiError,
+  getErrorMessage,
+  isConnectionFailure,
+  parseApiError,
+  userMessage,
+} from "@/lib/errors";
 import { uiText } from "@/lib/locale";
 
 describe("ApiError", () => {
@@ -324,6 +330,13 @@ describe("provider connection errors", () => {
     );
   });
 
+  it("explains a rejected printer inventory", () => {
+    const message = userMessage(new ApiError(502, "provider_invalid_response", "", "abc123"));
+    expect(message).toBe(
+      "The provider sent an invalid response. Try again later. Reference: abc123",
+    );
+  });
+
   it("explains an invalid provider response", () => {
     expect(userMessage(new Error('HTTP 502: {"detail":"provider_response_invalid"}'))).toMatch(
       /provider.*response/i,
@@ -418,5 +431,29 @@ describe("localized error recovery", () => {
     } finally {
       localStorage.removeItem("printstash.locale");
     }
+  });
+});
+
+describe("isConnectionFailure", () => {
+  it.each([
+    ["Chromium", new TypeError("Failed to fetch")],
+    ["Chromium mid-answer", new TypeError("network error")],
+    ["Firefox", new TypeError("NetworkError when attempting to fetch resource.")],
+    ["Safari", new TypeError("The network connection was lost.")],
+    ["a proxy's own page", new ApiError(502, "502", "<html>Bad Gateway</html>")],
+    ["a proxy timeout", new ApiError(504, "504", "")],
+  ])("recognizes %s", (_label, cause) => {
+    expect(isConnectionFailure(cause)).toBe(true);
+  });
+
+  it.each([
+    ["a page fault", new TypeError("undefined is not a function")],
+    ["a cancellation", new DOMException("Upload paused", "AbortError")],
+    ["a server refusal", new ApiError(503, "restore_in_progress", "")],
+    ["a server fault", new ApiError(500, "internal_server_error", "")],
+    ["an unexplained server fault", new ApiError(500, "500", "")],
+    ["a missing resource", new ApiError(404, "404", "")],
+  ])("keeps %s final", (_label, cause) => {
+    expect(isConnectionFailure(cause)).toBe(false);
   });
 });

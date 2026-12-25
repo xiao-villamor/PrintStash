@@ -5,7 +5,7 @@ import json
 
 from printstash_core.search.passages import SearchSubject, SubjectType
 from printstash_core.search.visual_inputs import VisualRecipe
-from sqlmodel import Session, select
+from sqlmodel import Session, col, select
 
 from app.db.models import File
 from app.modules.search.visual_sources import eligible
@@ -46,6 +46,6 @@ def source(session: Session, subject: SearchSubject):
         return None
     return session.exec(
         select(File)
-        .where(File.model_id == subject.subject_id, File.id.in_(eligible(session)))
+        .where(File.model_id == subject.subject_id, col(File.id).in_(eligible(session)))
         .limit(1)
     ).first()

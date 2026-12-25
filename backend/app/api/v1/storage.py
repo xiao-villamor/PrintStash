@@ -181,7 +181,7 @@ def cleanup_storage_staging(
     session: Session = Depends(get_session),
     actor: User = Depends(require_superuser),
 ):
-    from app.modules.storage.storage_inventory import cleanup_expired_staging
+    from app.modules.ingestion.staging_cleanup import cleanup_expired_staging
 
     return cleanup_expired_staging(session, actor)
 

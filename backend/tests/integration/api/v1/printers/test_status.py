@@ -11,29 +11,42 @@ from __future__ import annotations
 
 import asyncio
 import socket
+from datetime import timedelta
 from unittest.mock import AsyncMock, patch
 
+import pytest
 from fastapi.testclient import TestClient
 from sqlmodel import Session, select
 
+from app.api.v1.printers import farm_dashboard
+from app.core.time import utcnow
 from app.db.models import (
     CollectionRole,
     FileType,
+    PrinterRole,
     PrinterStatus,
     PrintJobState,
     User,
 )
+from app.db.stored_ids import stored_id
 from app.modules.printing import printer_address
 from app.modules.printing.printer_provider import ProviderError
+from tests._statements import StatementLog
 from tests.factories import (
+    a_gcode_artifact,
+    bearer,
     build_collection,
     build_file,
     build_model,
     build_print_job,
     build_printer,
+    build_user,
     grant_collection_role,
+    grant_printer_role,
     printer_config,
 )
+from tests.factories.print_history_scale import build_print_history_at_scale
+from tests.fakes.sqlite_work import sqlite_work
 from tests.integration.api.v1.printers._helpers import user_headers
 
 
@@ -102,6 +115,39 @@ class TestPrinterJobs:
         assert len(data) == 1
         assert data[0]["state"] == "completed"
         assert data[0]["remote_filename"] == "model.gcode"
+
+    @pytest.mark.parametrize("path", ["/printers/{id}/jobs", "/fleet/queue"])
+    def test_unclassified_capture_failure_is_reported_by_its_code(
+        self, client: TestClient, auth_headers, db_session: Session, path: str
+    ) -> None:
+        """These reads are compressed, so an exception's own text stays out of them.
+
+        A storage or transport library decides what its message quotes, and a
+        secret in a compressed response can be guessed from its size.
+        """
+        model = build_model(db_session, name="Model", slug="model", hash="c" * 64)
+        file = build_file(db_session, model, filename="cube.gcode", file_type="gcode")
+        printer = build_printer(db_session, name="X1")
+        build_print_job(
+            db_session,
+            file,
+            printer=printer,
+            source="external",
+            artifact_evidence="capture_failed",
+            artifact_capture_error="artifact_capture_failed",
+            artifact_capture_error_code="artifact_capture_failed",
+            artifact_capture_error_message="PUT https://u:hunter2@nas.test failed",
+        )
+
+        resp = client.get(f"/api/v1{path.format(id=printer.id)}", headers=auth_headers)
+
+        assert resp.status_code == 200
+        (job,) = resp.json()
+        assert job["reproducibility"]["error"] == {
+            "code": "artifact_capture_failed",
+            "message": "artifact_capture_failed",
+        }
+        assert "hunter2" not in resp.text
 
     def test_non_superuser_cannot_list_jobs(
         self, client: TestClient, db_session: Session
@@ -188,6 +234,81 @@ class TestPrinterJobs:
 
 
 class TestDashboard:
+    def test_counts_only_visible_active_jobs_without_loading_history(
+        self, client: TestClient, db_session: Session, sql_statements: StatementLog
+    ) -> None:
+        viewer = build_user(db_session, "dashboard-viewer")
+        visible = build_printer(db_session, "Visible")
+        private = build_printer(db_session, "Private")
+        grant_printer_role(db_session, viewer, visible, PrinterRole.VIEW)
+        file = a_gcode_artifact(db_session, "Cube")
+        survivor = build_print_job(db_session, file, printer=visible)
+        for state in (
+            PrintJobState.UPLOADING,
+            PrintJobState.STARTED,
+            PrintJobState.PRINTING,
+            PrintJobState.PAUSED,
+            PrintJobState.COMPLETED,
+        ):
+            build_print_job(db_session, file, printer=visible, state=state)
+        build_print_job(db_session, file, printer=private)
+        build_print_job(db_session, file, printer=visible, deleted_at=utcnow())
+        build_print_job(
+            db_session,
+            file,
+            printer=visible,
+            dedupe_absorbed_at=utcnow(),
+            dedupe_survivor_id=survivor.id,
+        )
+        headers = bearer(viewer)
+
+        with sql_statements.recording():
+            response = client.get("/api/v1/printers/dashboard", headers=headers)
+
+        assert response.status_code == 200
+        assert response.json()["total_printers"] == 1
+        assert response.json()["active_jobs"] == 5
+        jobs = [
+            s.sql.lower()
+            for s in sql_statements.statements
+            if "FROM print_jobs" in s.sql
+        ]
+        assert len(jobs) == 1
+        assert jobs[0].startswith("select count(")
+
+    @pytest.mark.usefixtures("no_planner_statistics")
+    @pytest.mark.parametrize("analyzed", [False, True])
+    def test_dashboard_work_stays_flat_as_history_grows(
+        self, db_session: Session, analyzed: bool
+    ) -> None:
+        admin = build_user(db_session, "dashboard-admin", superuser=True)
+        printer = build_printer(db_session, "Dashboard")
+        file = a_gcode_artifact(db_session, "Live")
+        build_print_job(db_session, file, printer=printer)
+
+        def work_for_history(name: str, prints: int) -> int:
+            model = build_model(db_session, name)
+            build_print_history_at_scale(
+                db_session,
+                model_ids=[stored_id(model)],
+                printer_ids=[stored_id(printer)],
+                prints=prints,
+                start=utcnow() - timedelta(days=1),
+                spacing=timedelta(seconds=1),
+            )
+            if analyzed:
+                db_session.connection().exec_driver_sql("ANALYZE")
+                db_session.commit()
+            db_session.expire_all()
+            with sqlite_work(db_session) as work:
+                dashboard = farm_dashboard(admin, db_session)
+            assert dashboard["active_jobs"] == 1
+            return work.instructions
+
+        small = work_for_history("Initial", 20)
+        large = work_for_history("Completed", 2000)
+        assert large - small < 2000
+
     def test_dashboard_empty(self, client: TestClient, auth_headers):
         resp = client.get("/api/v1/printers/dashboard", headers=auth_headers)
         assert resp.status_code == 200
@@ -245,7 +366,6 @@ class TestPrinterDiagnostics:
     def test_diagnostics_404_deleted_printer(
         self, client: TestClient, auth_headers, db_session: Session
     ):
-        from app.core.time import utcnow
 
         p = printer_config("Gone", moonraker_url="http://gone.local")
         p.deleted_at = utcnow()
@@ -364,7 +484,6 @@ class TestPrinterDiagnostics:
     def test_reports_a_printer_that_was_deleted(
         self, client: TestClient, auth_headers, db_session: Session
     ) -> None:
-        from app.core.time import utcnow
 
         printer = build_printer(
             db_session, name="Gone", moonraker_url="http://gone.local:7125"
@@ -397,7 +516,6 @@ class TestStoredSnapshot:
     def test_abandoned_connection_expires(self, client, auth_headers, db_session):
         from datetime import timedelta
 
-        from app.core.time import utcnow
         from tests.factories.printers import record_observation
 
         printer = build_printer(db_session)

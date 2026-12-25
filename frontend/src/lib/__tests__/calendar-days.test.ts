@@ -1,4 +1,5 @@
 /** Local calendar days and the two-pick range the date pickers share. */
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 
 import { isDayKey, monthGrid, pickRangeDay } from "@/lib/calendar-days";

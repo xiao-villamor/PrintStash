@@ -7,6 +7,7 @@ from collections.abc import Iterator
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from jsonschema import Draft202012Validator
 
 from app.core import config
 from app.core.config import _overlay
@@ -180,3 +181,75 @@ class TestSchemaStrictness:
         )
 
         assert response.status_code == 422, response.text
+
+
+class TestPublishedValidation:
+    @pytest.mark.parametrize(
+        "method,path,target",
+        [
+            ("post", "/api/v1/auth/login", "/api/v1/auth/login"),
+            ("get", "/api/v1/models/{model_id}", f"/api/v1/models/{2**63}"),
+        ],
+    )
+    def test_describes_request_refusals(
+        self, app, client, auth_headers, method, path, target
+    ):
+        response = client.request(
+            method,
+            target,
+            headers=auth_headers,
+            content=b'{"username":' if method == "post" else None,
+        )
+
+        assert response.status_code == 422
+        schema = self._schema(app, path, method)
+        schema.validate(response.json())
+
+    @pytest.mark.parametrize(
+        "body",
+        [
+            {},
+            {"detail": []},
+            {"detail": ""},
+            {"detail": "request_validation_failed"},
+            {"detail": "request_validation_failed", "errors": []},
+            {"detail": "request_validation_failed", "errors": [{}]},
+            {
+                "detail": "request_validation_failed",
+                "errors": [{"loc": ["body"], "type": "missing"}],
+            },
+        ],
+    )
+    def test_rejects_broken_validation_bodies(self, app, body):
+        assert not self._schema(app, "/api/v1/documents", "post").is_valid(body)
+
+    def test_limits_missing_printer_to_manual_logging(self, app):
+        refusal = {"detail": {"code": "printer_required"}}
+        manual = self._schema(app, "/api/v1/models/{model_id}/print-jobs", "post")
+        assert manual.is_valid(refusal)
+        assert not manual.is_valid({"detail": {"code": "something_else"}})
+        assert not self._schema(app, "/api/v1/documents", "post").is_valid(refusal)
+
+    def test_requires_redacted_validation(self, app, client, auth_headers):
+        path = "/api/v1/config/ai-search"
+        response = client.put(path, headers=auth_headers, json={"unknown": "private"})
+        assert response.status_code == 422
+        assert "private" not in response.text
+        schema = self._schema(app, path, "put")
+        schema.validate(response.json())
+        issue = {"loc": ["body"], "type": "missing"}
+        body = {"detail": "request_validation_failed", "errors": [issue]}
+        assert schema.is_valid(body)
+        for key in ["input", "msg", "ctx"]:
+            assert not schema.is_valid({**body, "errors": [{**issue, key: "private"}]})
+
+    @staticmethod
+    def _schema(app, path, method):
+        schema = app.openapi()
+        response = schema["paths"][path][method]["responses"]["422"]
+        return Draft202012Validator(
+            {
+                **response["content"]["application/json"]["schema"],
+                "components": schema["components"],
+            }
+        )

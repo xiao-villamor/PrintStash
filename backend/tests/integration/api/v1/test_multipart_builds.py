@@ -3,7 +3,7 @@
 import pytest
 from sqlmodel import select
 
-from app.db.models import FileType, PrintJob, PrintJobState
+from app.db.models import FileType, MultipartBuild, PrintJob, PrintJobState
 
 
 @pytest.fixture
@@ -138,6 +138,38 @@ class TestMultipartBuilds:
         assert result.status_code == 200, result.text
         assert result.json()["parts"][0]["missing_units"] == 1
         assert db_session.exec(select(PrintJob)).one().state == PrintJobState.FAILED
+
+    def test_queueing_reads_the_plates_once_away_from_the_event_loop(
+        self,
+        client,
+        auth_headers,
+        build,
+        db_session,
+        sliced_container,
+        reads_on_the_loop,
+    ):
+        data, revision = build
+        revision.original_filename = sliced_container.original_filename
+        revision.path = sliced_container.path
+        db_session.add(revision)
+        db_session.commit()
+        part_id = data["parts"][0]["id"]
+        selected = client.patch(
+            f"/api/v1/multipart-builds/{data['id']}/parts/{part_id}",
+            headers=auth_headers,
+            json={"version": data["version"], "revision_id": revision.id},
+        )
+        assert selected.status_code == 200, selected.text
+
+        queued = client.post(
+            f"/api/v1/multipart-builds/{data['id']}/parts/{part_id}/queue",
+            headers=auth_headers,
+            json={"version": selected.json()["version"], "units_per_job": 4},
+        )
+
+        assert queued.status_code == 201, queued.text
+        assert db_session.exec(select(PrintJob.plate_index)).all() == [10]
+        assert reads_on_the_loop == [False]
 
     def test_active_jobs_reserve_planned_units(self, queued_build):
         part = queued_build["parts"][0]
@@ -329,6 +361,17 @@ class TestMultipartBuilds:
             f"/api/v1/multipart-builds/{build[0]['id']}", headers=user_headers()
         )
         assert response.status_code == 403
+
+    def test_create_requires_collection_access(
+        self, client, user_headers, composition, db_session
+    ):
+        response = client.post(
+            "/api/v1/multipart-builds",
+            headers=user_headers(),
+            json={"multipart_model_id": composition[0]["id"], "name": "Unauthorized"},
+        )
+        assert response.status_code == 403
+        assert db_session.exec(select(MultipartBuild)).all() == []
 
     def test_read_scope_cannot_create_a_build(self, client, user_headers, composition):
         response = client.post(

@@ -61,9 +61,11 @@ from app.modules.printing import (
 )
 from app.modules.printing import jobs as printing_jobs
 from app.modules.printing import printer_hub as printer_hub_module
+from app.modules.printing.bambu_adapter import BambuLanProvider
 from app.modules.printing.material_reports import record_material_report
 from app.modules.printing.printer_hub import PrinterHub
 from app.modules.printing.printer_provider import ProviderError
+from app.modules.printing.prusalink import PrusaLinkClient
 from app.modules.printing.run_reconciliation import ReconciledJob
 from app.modules.work import nudge
 from app.modules.work.sources import mark_idle
@@ -80,6 +82,9 @@ from tests.factories import (
     build_printer,
 )
 from tests.factories.printers import record_observation
+from tests.factories.protocols import MakeSystemConfig
+from tests.fakes.mock_bambu import make_mqtt_factory
+from tests.fakes.print_sim import PrintSim
 from tests.integration.modules.printing._hub_sessions import run_session
 
 _ACTIVE_SPOOL = {
@@ -214,6 +219,99 @@ class TestPrinterHubChaosReconnect:
     """Simulate the Wi-Fi-flap / dropped-socket / reboot-mid-print scenario:
     the transport dies mid-print, the worker backs off and reconnects, and
     the printer must recover to its live state without duplicating the job."""
+
+    @pytest.mark.parametrize(
+        "reply",
+        [
+            pytest.param({"result": ["untrusted reply"]}, id="result-list"),
+            pytest.param({"result": {"status": []}}, id="status-list"),
+            pytest.param({"result": {"status": None}}, id="status-null"),
+            pytest.param({"result": {}}, id="absent-status"),
+            pytest.param({}, id="absent-result"),
+            pytest.param(
+                {
+                    "error": {"code": 1},
+                    "result": {"status": {"webhooks": {"state": "ready"}}},
+                },
+                id="conflicting-error",
+            ),
+        ],
+    )
+    def test_rejects_an_invalid_initial_status_before_subscribing(
+        self, hub, db_session, make_printer, monkeypatch, reply
+    ):
+        printer = make_printer(status=PrinterStatus.READY)
+        stop = asyncio.Event()
+        delays = []
+
+        class InvalidReply:
+            async def query_status(self):
+                return reply
+
+            async def subscribe_status(self, on_status, *, stop_event=None):
+                pytest.fail("subscribed after an invalid reply")
+
+        async def backoff(delay):
+            delays.append(delay)
+            stop.set()
+
+        hub._provider_builder = lambda _: InvalidReply()
+        monkeypatch.setattr(
+            hub,
+            "_request_history_after_connect",
+            lambda _: pytest.fail("history requested"),
+        )
+        monkeypatch.setattr("app.modules.printing.printer_hub.asyncio.sleep", backoff)
+
+        asyncio.run(hub._run_printer(printer.id, stop))
+
+        db_session.refresh(printer)
+        assert printer.status == PrinterStatus.OFFLINE
+        assert printer.last_error == "provider_invalid_response"
+        assert delays == [1.0]
+
+    def test_recovers_with_fresh_status_after_an_invalid_reply(
+        self, hub, db_session, make_printer, monkeypatch
+    ):
+        printer = make_printer(status=PrinterStatus.READY)
+        stop = asyncio.Event()
+        hub.snapshots[printer.id] = {"extruder": {"temperature": 190}}
+        fresh = {"webhooks": {"state": "ready"}, "extruder": {"temperature": 22}}
+        replies = iter([{"result": {"status": None}}, {"result": {"status": fresh}}])
+        events = []
+
+        class RecoveringClient:
+            async def query_status(self):
+                return next(replies)
+
+            async def subscribe_status(self, on_status, *, stop_event=None):
+                events.append("subscribed")
+                stop.set()
+
+        async def backoff(delay):
+            db_session.refresh(printer)
+            events.append((delay, printer.status, printer.last_error))
+            assert printer.id not in hub.snapshots
+            assert len(events) == 1
+
+        async def history(printer_id):
+            events.append(("history", printer_id))
+
+        hub._provider_builder = lambda _: RecoveringClient()
+        monkeypatch.setattr(hub, "_request_history_after_connect", history)
+        monkeypatch.setattr("app.modules.printing.printer_hub.asyncio.sleep", backoff)
+
+        asyncio.run(hub._run_printer(printer.id, stop))
+
+        assert events == [
+            (1.0, PrinterStatus.OFFLINE, "provider_invalid_response"),
+            ("history", printer.id),
+            "subscribed",
+        ]
+        db_session.refresh(printer)
+        assert printer.status == PrinterStatus.READY
+        assert printer.last_error is None
+        assert hub.snapshots[printer.id]["extruder"]["temperature"] == 22
 
     def test_reconnect_after_socket_drop_mid_print_recovers_without_duplicate_job(
         self, hub, db_session
@@ -410,6 +508,191 @@ class TestPrinterHubHandleStatus:
         assert snap["print_stats"]["state"] == "printing"
         assert snap["virtual_sdcard"]["progress"] == 0.25
 
+    @pytest.mark.asyncio
+    async def test_forgets_progress_when_a_new_print_lacks_it(self, printer, hub):
+        hub.snapshots[printer.id] = {
+            "print_stats": {"state": "printing", "filename": "old.gcode"},
+            "virtual_sdcard": {"progress": 0.8},
+        }
+        status = PrusaLinkClient._normalize_status(
+            {}, {"state": "printing", "filename": "new.gcode"}
+        )
+
+        await hub._handle_status(printer.id, status, provider=PrinterProvider.PRUSALINK)
+
+        snapshot = hub.snapshots[printer.id]
+        assert snapshot["print_stats"]["filename"] == "new.gcode"
+        assert snapshot["virtual_sdcard"]["progress"] is None
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("report", "expected"),
+        [
+            pytest.param({"msg": 0, "gcode_file": "old.gcode"}, None, id="full"),
+            pytest.param({"msg": 1, "gcode_file": "new.gcode"}, None, id="new-file"),
+            pytest.param({"msg": 1, "mc_percent": True}, None, id="boolean"),
+            pytest.param({"msg": 1, "gcode_file": "old.gcode"}, 0.8, id="same-file"),
+            pytest.param({"msg": 1, "bed_temper": 50}, 0.8, id="delta"),
+            pytest.param(
+                {"msg": 0, "gcode_file": "new.gcode", "mc_percent": 0}, 0.0, id="zero"
+            ),
+        ],
+    )
+    async def test_distinguishes_full_bambu_reports_from_updates(
+        self, printer, hub, report, expected
+    ):
+        hub.snapshots[printer.id] = {
+            "print_stats": {"state": "printing", "filename": "old.gcode"},
+            "virtual_sdcard": {"progress": 0.8},
+        }
+        client = BambuLanProvider("printer.invalid", "TEST-SERIAL", "test-code")
+        status = client._normalize_status(
+            {"print": {"command": "push_status", "gcode_state": "RUNNING", **report}}
+        )
+        await hub._handle_status(printer.id, status, provider=PrinterProvider.BAMBU_LAN)
+
+        assert hub.snapshots[printer.id]["virtual_sdcard"]["progress"] == expected
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("task", ["A", None])
+    async def test_preserves_bambu_layers_across_a_display_name_delta(
+        self, make_printer, hub, task
+    ):
+        printer = make_printer(provider=PrinterProvider.BAMBU_LAN)
+        client = BambuLanProvider("printer.invalid", "TEST-SERIAL", "test-code")
+        initial = client._normalize_status(
+            {
+                "print": {
+                    "task_id": "A",
+                    "gcode_file": "cube.gcode",
+                    "layer_num": 8,
+                    "total_layer_num": 120,
+                    "mc_percent": 20,
+                }
+            }
+        )
+        await hub._handle_status(printer.id, initial, provider=printer.provider)
+        sink = AsyncMock()
+        await hub.attach(printer.id, sink)
+        update = client._normalize_status(
+            {"print": {"task_id": task, "subtask_name": "Cube"}}
+        )
+        await hub._handle_status(printer.id, update, provider=printer.provider)
+
+        snapshot = hub.snapshots[printer.id]
+        stats = snapshot["print_stats"]
+        assert stats["external_current_layer"] == 8
+        assert stats["external_total_layers"] == 120
+        assert stats["filename"] == "cube.gcode"
+        assert stats["external_display_name"] == "Cube"
+        assert snapshot["virtual_sdcard"]["progress"] == 0.2
+        delta = sink.await_args.args[0]["data"]["print_stats"]
+        assert "external_current_layer" not in delta
+        assert "external_total_layers" not in delta
+
+    @pytest.mark.asyncio
+    async def test_preserves_the_layer_when_a_wire_fraction_rounds_to_an_integer(
+        self, make_printer, hub
+    ):
+        printer = make_printer(provider=PrinterProvider.BAMBU_LAN)
+        for reading in (b"8", b"1.0000000000000000000001"):
+            payload = (
+                b'{"print":{"gcode_state":"RUNNING","gcode_file":"cube.gcode",'
+                b'"task_id":"A","plate_num":2.0,"layer_num":' + reading + b"}}"
+            )
+            factory, _ = make_mqtt_factory(
+                PrintSim(total_mm=1000, total_seconds=10, print_seconds=1),
+                pushall_report=payload,
+            )
+            client = BambuLanProvider(
+                "printer.invalid",
+                "TEST-SERIAL",
+                "test-code",
+                mqtt_client_factory=factory,
+            )
+            status = (await client.query_status())["result"]["status"]
+            await hub._handle_status(printer.id, status, provider=printer.provider)
+
+        assert hub.snapshots[printer.id]["print_stats"]["external_current_layer"] == 8
+        with get_session_factory().session() as session:
+            job = session.exec(
+                select(PrintJob).where(PrintJob.printer_id == printer.id)
+            ).one()
+            assert job.external_current_layer == 8
+            assert job.external_plate_index == 2
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "task,counters,expected",
+        [
+            ("old", {}, (4, 33, 40)),
+            ("next", {}, (None, None, None)),
+            ("next", {"external_current_layer": 0}, (None, 0, None)),
+        ],
+    )
+    async def test_persists_bambu_counters_only_for_their_run(
+        self, make_printer, hub, task, counters, expected
+    ):
+        printer = make_printer(provider=PrinterProvider.BAMBU_LAN)
+        hub.snapshots[printer.id] = {
+            "print_stats": {
+                "state": "printing",
+                "filename": "part.gcode",
+                "external_task_id": "old",
+                "external_plate_index": 4,
+                "external_current_layer": 33,
+                "external_total_layers": 40,
+                "external_nozzle_diameter": 0.4,
+            }
+        }
+        incoming = {
+            "print_stats": {"state": "printing", "external_task_id": task, **counters}
+        }
+        await hub._handle_status(printer.id, incoming, provider=printer.provider)
+        with get_session_factory().session() as session:
+            job = session.exec(
+                select(PrintJob).where(PrintJob.printer_id == printer.id)
+            ).one()
+            assert job.external_task_id == task
+            assert job.external_nozzle_diameter == (0.4 if task == "old" else None)
+            assert (
+                job.external_plate_index,
+                job.external_current_layer,
+                job.external_total_layers,
+            ) == expected
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("state", "fields"),
+        [
+            ("complete", {}),
+            ("standby", {}),
+            ("printing", {"external_task_id": "next"}),
+        ],
+    )
+    async def test_resets_bambu_progress_for_a_repeated_filename(
+        self, printer, hub, state, fields
+    ):
+        hub.snapshots[printer.id] = {
+            "print_stats": {
+                "state": state,
+                "filename": "part.gcode",
+                "external_task_id": "old",
+            },
+            "virtual_sdcard": {"progress": 1.0},
+        }
+        incoming = {
+            "print_stats": {"state": "printing", "filename": "part.gcode", **fields}
+        }
+        sink = AsyncMock()
+        await hub.attach(printer.id, sink)
+        await hub._handle_status(
+            printer.id, incoming, provider=PrinterProvider.BAMBU_LAN
+        )
+
+        assert hub.snapshots[printer.id]["virtual_sdcard"]["progress"] is None
+        assert sink.await_args.args[0]["data"]["virtual_sdcard"] == {"progress": None}
+
     def test_handle_status_updates_existing(self, printer: Printer, hub):
         hub.snapshots[1] = {
             "print_stats": {"state": "printing", "filename": "old.gcode"},
@@ -439,13 +722,46 @@ class TestPrinterHubHandleStatus:
         assert "print_stats" not in snap
         assert "virtual_sdcard" in snap
 
-    @pytest.mark.parametrize("value", ["bad", object()], ids=["string", "object"])
-    def test_reported_int_is_none_for_a_value_that_is_not_a_number(
-        self, value: object
+    @pytest.mark.parametrize(
+        "value",
+        ["bad", object(), True, -1, 0.5, 2**31, float("inf"), 10**80],
+        ids=[
+            "string",
+            "object",
+            "bool",
+            "negative",
+            "fraction",
+            "overflow",
+            "inf",
+            "large",
+        ],
+    )
+    def test_malformed_counters_preserve_the_recorded_plate(
+        self, hub, db_session, make_printer, make_print_job, a_gcode_artifact, value
     ) -> None:
-        assert printer_reports.reported_int(value) is None
+        printer = make_printer(provider=PrinterProvider.BAMBU_LAN)
+        job = make_print_job(
+            a_gcode_artifact("Cube"),
+            printer=printer,
+            remote_filename="cube.gcode",
+            state=PrintJobState.PRINTING,
+            external_task_id="task-42",
+            external_plate_index=4,
+        )
+        hub._sync_active_job_db(
+            printer.id,
+            "paused",
+            "cube.gcode",
+            0.25,
+            {"external_task_id": "task-42", "external_plate_index": value},
+        )
+        db_session.refresh(job)
+        assert job.state == PrintJobState.PAUSED
+        assert job.external_plate_index == 4
 
-    @pytest.mark.parametrize("value", ["bad", object()], ids=["string", "object"])
+    @pytest.mark.parametrize(
+        "value", ["bad", object(), 10**400], ids=["string", "object", "overflow"]
+    )
     def test_reported_float_is_none_for_a_value_that_is_not_a_number(
         self, value: object
     ) -> None:
@@ -659,8 +975,9 @@ class TestPrinterHubSyncActiveJob:
             assert rows[0].finished_at is not None
 
     @pytest.mark.parametrize(("age", "same_job"), [(1, True), (120, False)])
+    @pytest.mark.parametrize("filename", ["sync.gcode", "renamed.gcode"])
     def test_bambu_plain_start_matches_only_a_recent_explicit_cache_start(
-        self, hub, db_session, age, same_job
+        self, hub, db_session, age, same_job, filename
     ):
         from datetime import timedelta
 
@@ -676,7 +993,7 @@ class TestPrinterHubSyncActiveJob:
             hub._sync_active_job_db(
                 pid,
                 state,
-                "sync.gcode",
+                filename,
                 0.5,
                 {
                     "external_subtask_id": "device-assigned",
@@ -834,6 +1151,50 @@ class TestPrinterHubSyncActiveJob:
             assert job.source == "external"
             assert job.state == PrintJobState.PRINTING
             assert job.artifact_evidence == "metadata_only"
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "reading,expected",
+        [
+            ("4", 4),
+            (0, 0),
+            (True, None),
+            (float("inf"), None),
+            (10**21, None),
+            (2**31, None),
+            (2.5, None),
+            (-1, None),
+        ],
+    )
+    async def test_stores_only_valid_bambu_counters(
+        self, make_printer, hub, reading, expected
+    ) -> None:
+        printer = make_printer(provider=PrinterProvider.BAMBU_LAN)
+        report = {
+            "gcode_state": "RUNNING",
+            "gcode_file": "cube.gcode",
+            "task_id": "job-1",
+            "plate_num": reading,
+            "layer_num": reading,
+            "total_layer_num": 120,
+        }
+        factory, _ = make_mqtt_factory(
+            PrintSim(total_mm=1000, total_seconds=10, print_seconds=1),
+            pushall_report={"print": report},
+        )
+        client = BambuLanProvider(
+            "printer.invalid", "TEST-SERIAL", "test-code", mqtt_client_factory=factory
+        )
+        status = (await client.query_status())["result"]["status"]
+        await hub._handle_status(printer.id, status, provider=printer.provider)
+        with get_session_factory().session() as session:
+            job = session.exec(
+                select(PrintJob).where(PrintJob.printer_id == printer.id)
+            ).one()
+            assert job.external_plate_index == expected
+            assert job.external_current_layer == expected
+            assert job.external_total_layers == 120
+            assert job.external_task_id == "job-1"
 
     def test_external_bambu_job_preserves_reported_identity(
         self, printer: Printer, hub
@@ -1557,8 +1918,16 @@ class TestPrinterHubSyncActiveJob:
 
     @pytest.mark.parametrize("legacy", [False, True])
     def test_records_moonraker_number_without_resolving_inventory(
-        self, hub: PrinterHub, printer: Printer, db_session: Session, legacy: bool
+        self,
+        hub: PrinterHub,
+        printer: Printer,
+        db_session: Session,
+        legacy: bool,
+        make_system_config: MakeSystemConfig,
     ) -> None:
+        make_system_config(
+            spoolman_enabled=True, spoolman_base_url="http://inventory-b"
+        )
         if legacy:
             build_material_slot(
                 db_session,
@@ -1582,14 +1951,8 @@ class TestPrinterHubSyncActiveJob:
                 },
             }
         )
-        with (
-            patch.object(runtime_config, "spoolman_enabled", return_value=True),
-            patch.object(
-                runtime_config,
-                "spoolman_config",
-                return_value={"base_url": "http://inventory-b"},
-            ),
-            patch("app.modules.printing.spoolman.SpoolmanClient.get_spool", new=lookup),
+        with patch(
+            "app.modules.printing.spoolman.SpoolmanClient.get_spool", new=lookup
         ):
             asyncio.run(
                 hub._handle_status(

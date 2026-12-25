@@ -63,6 +63,33 @@ def _receipt(
 
 
 class TestRetention:
+    def test_rolls_up_only_power_pairs_in_the_same_epoch(self, meter: Meter) -> None:
+        from app.db.models.energy_rollups import EnergyRollup, RollupGrain
+        from app.modules.printing.energy.retention import compact
+
+        binding = meter.bind(START)
+        for offset, epoch in enumerate((0, 1, 1)):
+            meter.reading(
+                binding,
+                START + offset * MINUTE,
+                42_000,
+                quantity=Quantity.POWER,
+                epoch=epoch,
+            )
+        meter.session.commit()
+
+        counts = compact(meter.session, now=NOW)
+        meter.session.commit()
+
+        assert counts["pairs_retained"] == 1
+        assert counts["pairs_compacted"] == 1
+        assert counts["readings_deleted"] == 0
+        hour = meter.session.exec(
+            select(EnergyRollup).where(EnergyRollup.grain == RollupGrain.HOUR)
+        ).one()
+        assert hour.power_covered_us == 60_000_000
+        assert hour.power_integral_twice_mw_us == 2 * 42_000 * 60_000_000
+
     def test_preserves_receipt_history_after_compaction(
         self, meter: Meter, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -222,6 +249,24 @@ class TestRetention:
         assert compact(meter.session, now=NOW)["readings_deleted"] == 0
         assert len(meter.session.exec(select(EnergyReading)).all()) == 3
         assert not meter.session.exec(select(EnergyRollup)).all()
+
+    def test_compacts_evidence_of_a_withdrawn_settlement(self, meter: Meter) -> None:
+        from app.modules.printing.energy.retention import compact
+
+        binding = meter.bind(START - MINUTE)
+        attempt = meter.attempt((START, START + MINUTE))
+        assert attempt.id is not None
+        _receipt(meter.session, attempt, review=False)
+        meter.session.add(
+            AttemptSettlement(
+                attempt_id=attempt.id, error_code="reconciliation_withdrawn"
+            )
+        )
+        for i in range(3):
+            meter.reading(binding, START + (i - 1) * MINUTE, i * 1000)
+        meter.session.commit()
+
+        assert compact(meter.session, now=NOW)["readings_deleted"] > 0
 
     def test_resumes_without_recounting(self, meter: Meter) -> None:
         from app.db.models.energy_rollups import EnergyRollup, RollupGrain

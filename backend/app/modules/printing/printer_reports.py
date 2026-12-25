@@ -11,7 +11,11 @@ import math
 from collections.abc import Buffer
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import Dict, SupportsFloat, SupportsIndex, SupportsInt
+from typing import Dict, SupportsFloat, SupportsIndex
+
+from printstash_core.printers.models import telemetry_number
+from sqlalchemy import ColumnElement, true
+from sqlmodel import col
 
 from app.db.models import PrinterStatus, PrintJob, ProductionAttempt
 
@@ -97,19 +101,6 @@ def reported_text(value: object) -> str | None:
     return str(value) if value is not None and value != "" else None
 
 
-def reported_int(value: object) -> int | None:
-    try:
-        return (
-            int(value)
-            if value is not None
-            and value != ""
-            and isinstance(value, (str, Buffer, SupportsInt, SupportsIndex))
-            else None
-        )
-    except TypeError, ValueError:
-        return None
-
-
 def reported_float(value: object) -> float | None:
     try:
         return (
@@ -119,8 +110,13 @@ def reported_float(value: object) -> float | None:
             and isinstance(value, (str, Buffer, SupportsFloat, SupportsIndex))
             else None
         )
-    except TypeError, ValueError:
+    except TypeError, ValueError, OverflowError:
         return None
+
+
+def reported_duration(value: object) -> float | None:
+    seconds = telemetry_number(value)
+    return seconds if seconds is not None and 0 <= seconds < 2**31 else None
 
 
 _RUN_START_TOLERANCE = timedelta(seconds=2)
@@ -182,6 +178,20 @@ class ReportedRun:
             and abs(job.provider_started_at - self.started_at) > _RUN_START_TOLERANCE
         )
 
+    def uncontradicted_jobs(self) -> ColumnElement[bool]:
+        """The jobs :meth:`contradicts` lets pass, as a query condition."""
+        possible: ColumnElement[bool] = true()
+        if self.run_id is not None:
+            recorded_id = col(PrintJob.provider_job_id)
+            possible &= recorded_id.is_(None) | (recorded_id == self.run_id)
+        if self.started_at is not None:
+            recorded_start = col(PrintJob.provider_started_at)
+            possible &= recorded_start.is_(None) | recorded_start.between(
+                self.started_at - _RUN_START_TOLERANCE,
+                self.started_at + _RUN_START_TOLERANCE,
+            )
+        return possible
+
     def names(self, job: PrintJob) -> bool:
         """Whether ``job`` already carries this report's run ID."""
         return self.run_id is not None and job.provider_job_id == self.run_id
@@ -211,8 +221,8 @@ def reset_moonraker_measurements(
     reset_elapsed = False
     if new_state in ("printing", "paused"):
         for field in ("total_duration", "print_duration"):
-            before = reported_float(previous.get(field))
-            after = reported_float(incoming.get(field))
+            before = reported_duration(previous.get(field))
+            after = reported_duration(incoming.get(field))
             if before is not None and after is not None and 0 <= after < before:
                 reset_elapsed = True
                 break
@@ -228,6 +238,12 @@ BAMBU_ID_FIELDS = (
     "external_task_id",
     "external_subtask_id",
     "external_project_id",
+)
+
+BAMBU_COUNTER_FIELDS = (
+    "external_plate_index",
+    "external_current_layer",
+    "external_total_layers",
 )
 
 

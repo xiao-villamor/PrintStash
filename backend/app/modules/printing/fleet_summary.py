@@ -6,7 +6,8 @@ from collections import defaultdict
 from collections.abc import Iterable, Mapping
 from math import isfinite
 
-from sqlalchemy import func, or_, true
+from sqlalchemy import func, or_, text, true
+from sqlalchemy.orm import aliased, class_mapper
 from sqlmodel import Session, col, select
 
 from app.core.time import utcnow
@@ -15,7 +16,6 @@ from app.db.models import (
     MaterialSlotState,
     OperatorGateState,
     Printer,
-    PrinterMaintenanceWindow,
     PrinterMaterialSlot,
     PrinterStatus,
     PrinterTool,
@@ -29,7 +29,11 @@ from app.db.models.printing import (
 )
 from app.db.scopes import live
 from app.modules.printing.energy import bindings as energy_bindings
-from app.modules.printing.fleet import effective_physical_slots, effective_tools
+from app.modules.printing.fleet import (
+    active_maintenance_ids,
+    effective_physical_slots,
+    effective_tools,
+)
 from app.modules.printing.queue_page import visible_jobs
 from app.schemas.fleet import FleetPrinterTelemetry
 
@@ -61,8 +65,8 @@ def fleet_summary(
         _live_work(session, printer_ids, include_unassigned_queue) if reads_jobs else []
     )
     failed_jobs = _failed_print_count(session, printer_ids) if reads_jobs else 0
-    maintained = _printers_under_maintenance(session, printer_ids)
     ids = {int(row.id) for row in printers if row.id is not None}
+    maintained = active_maintenance_ids(session, ids, utcnow())
     slots = _material_slots(session, ids)
     tools = _tools(session, ids)
     power = energy_bindings.power_snapshots(session, ids)
@@ -125,14 +129,29 @@ def _live_work(
     """Queued and running jobs, and those awaiting an operator's release.
 
     Terminal history is nearly all of ``print_jobs``, and of it the summary only
-    counts failures. Each kind of live work has its own partial index.
+    counts failures. Pin each SQLite branch to its partial index because old
+    estimates for an empty queue can turn the disjunction into a full scan.
     """
-    query = select(PrintJob).where(
-        live(PrintJob),
-        or_(ACTIVE_PRINT_STATE_PREDICATE, PENDING_RELEASE_PREDICATE),
-    )
+    if session.get_bind().dialect.name == "sqlite":
+        active = ACTIVE_PRINT_STATE_PREDICATE.text
+        pending = PENDING_RELEASE_PREDICATE.text
+        working = text(
+            f"SELECT * FROM print_jobs INDEXED BY ix_print_jobs_active_queue WHERE {active} "
+            "UNION ALL "
+            f"SELECT * FROM print_jobs INDEXED BY ix_print_jobs_pending_release "
+            f"WHERE {pending} AND NOT ({active})"
+        ).columns(*class_mapper(PrintJob).local_table.c)
+        job = aliased(PrintJob, working.subquery())
+        query = select(job).where(live(job))
+    else:
+        job = PrintJob
+        query = select(job).where(
+            live(job), or_(ACTIVE_PRINT_STATE_PREDICATE, PENDING_RELEASE_PREDICATE)
+        )
     if printer_ids is not None:
-        query = query.where(visible_jobs(printer_ids, include_unassigned_queue))
+        query = query.where(
+            visible_jobs(printer_ids, include_unassigned_queue, job=job)
+        )
     return list(session.exec(query).all())
 
 
@@ -153,24 +172,6 @@ def _failed_print_count(session: Session, printer_ids: set[int] | None) -> int:
             else true(),
         )
     ).one()
-
-
-def _printers_under_maintenance(
-    session: Session, printer_ids: set[int] | None
-) -> set[int]:
-    query = select(PrinterMaintenanceWindow).where(live(PrinterMaintenanceWindow))
-    if printer_ids is not None:
-        query = query.where(col(PrinterMaintenanceWindow.printer_id).in_(printer_ids))
-    now = utcnow()
-    return {
-        window.printer_id
-        for window in session.exec(
-            query.where(
-                PrinterMaintenanceWindow.starts_at <= now,
-                PrinterMaintenanceWindow.ends_at > now,
-            )
-        ).all()
-    }
 
 
 def _material_slots(

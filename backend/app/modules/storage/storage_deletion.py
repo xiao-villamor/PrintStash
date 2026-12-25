@@ -8,6 +8,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from itertools import batched
+from typing import Literal
 
 from sqlalchemy import ColumnElement, update
 from sqlmodel import Session, and_, col, or_, select
@@ -51,7 +52,9 @@ class DeleteIntentResult:
     blocked: int = 0
 
 
-def cleanup_status(result: DeleteIntentResult) -> str:
+def cleanup_status(
+    result: DeleteIntentResult,
+) -> Literal["completed", "pending", "blocked", "partial"]:
     """Return the durable outcome of an exact-delete batch for API callers."""
     if result.blocked:
         return "blocked" if not result.completed and not result.pending else "partial"

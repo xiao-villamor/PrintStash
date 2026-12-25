@@ -40,7 +40,7 @@ from tests.factories.printers import (
     build_printer_maintenance_window,
     build_printer_tool,
 )
-from tests.fakes.sqlite_work import sqlite_work
+from tests.fakes.sqlite_work import query_plans, sqlite_work
 
 NOW = datetime(2026, 3, 1, 12)
 TICK = timedelta(microseconds=1)
@@ -172,6 +172,29 @@ class TestFleetSummaryScope:
         assert summary["maintenance_printers"] == int(under_maintenance)
         assert _row(summary, printer)["maintenance"] is under_maintenance
 
+    @pytest.mark.parametrize("scoped", [False, True])
+    def test_counts_only_displayed_printers_under_maintenance(
+        self,
+        db_session: Session,
+        printer: Printer,
+        scoped: bool,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        monkeypatch.setattr(fleet_summary, "utcnow", lambda: NOW)
+        removed = build_printer(db_session, trashed=True)
+        other = build_printer(db_session)
+        for owner in (printer, printer, removed, other):
+            build_printer_maintenance_window(db_session, owner, starts_at=NOW)
+
+        ids = {printer.id, removed.id} if scoped else None
+        summary = fleet_summary.fleet_summary(db_session, ids)
+
+        expected = {printer.id} if scoped else {printer.id, other.id}
+        assert summary["maintenance_printers"] == len(expected)
+        assert {
+            row["printer_id"] for row in summary["printers"] if row["maintenance"]
+        } == expected
+
     def test_ignores_a_deleted_maintenance_window(
         self, db_session: Session, printer: Printer
     ) -> None:
@@ -284,6 +307,23 @@ class TestFleetSummaryAttention:
         summary = fleet_summary.fleet_summary(db_session, {printer.id})
 
         assert (summary["queued_jobs"], summary["attention_jobs"]) == (2, 2)
+
+    def test_counts_an_active_print_awaiting_release_once(
+        self, db_session: Session, printer: Printer, artifact: File
+    ) -> None:
+        for owner in (printer, build_printer(db_session)):
+            build_print_job(
+                db_session,
+                artifact,
+                printer=owner,
+                state=PrintJobState.PAUSED,
+                operator_gate_state=OperatorGateState.PENDING,
+            )
+
+        summary = fleet_summary.fleet_summary(db_session, {printer.id})
+
+        assert summary["active_jobs"] == 1
+        assert _row(summary, printer)["pending_operator_release"] is True
 
     def test_counts_a_failed_print_awaiting_release_once(
         self, db_session: Session, printer: Printer, artifact: File
@@ -532,10 +572,10 @@ class TestFleetSummaryWork:
     """PrintStash never gathers statistics, but an operator may ANALYZE a vault."""
 
     @pytest.mark.parametrize(
-        "analyzed", [False, True], ids=["without-statistics", "after-analyze"]
+        "statistics", ["without-statistics", "after-analyze", "stale", "active-only"]
     )
     def test_work_stays_flat_as_print_history_grows(
-        self, db_session: Session, analyzed: bool
+        self, db_session: Session, statistics: str
     ) -> None:
         """One added print in 20 fails and needs attention; the rest is history.
 
@@ -563,6 +603,8 @@ class TestFleetSummaryWork:
             ).all()
         )
 
+        reads = []
+
         def summary_work(
             prints: int, models: list[int]
         ) -> tuple[dict[str, object], int]:
@@ -574,18 +616,24 @@ class TestFleetSummaryWork:
                 start=utcnow() - timedelta(days=30),
                 spacing=timedelta(seconds=1),
             )
-            if analyzed:
+            if statistics == "after-analyze" or (
+                statistics == "stale" and prints == 20
+            ):
                 db_session.connection().exec_driver_sql("ANALYZE")
                 db_session.commit()
             db_session.expire_all()
-            with sqlite_work(db_session) as work:
+            with query_plans(db_session) as plans, sqlite_work(db_session) as work:
                 summary = fleet_summary.fleet_summary(db_session, ids)  # type: ignore[arg-type]
+            reads.extend(plan for plan in plans if "print_jobs" in plan)
             return summary, work.instructions
 
+        if statistics == "active-only":
+            db_session.connection().exec_driver_sql("ANALYZE print_jobs")
+            db_session.commit()
         added = 2000
         small, small_work = summary_work(20, model_ids[:20])
         large, large_work = summary_work(added, model_ids[20:])
 
         assert (small["attention_jobs"], large["attention_jobs"]) == (1, 101)
         assert small["printers"] == large["printers"]
-        assert large_work - small_work <= added
+        assert large_work - small_work <= added, (large_work, small_work, reads)

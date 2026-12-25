@@ -22,8 +22,8 @@ from app.api.errors import (
     operation_error_response,
     storage_access_response,
 )
-from app.api.session_cookie import extract_access_token
 from app.api.v1 import api_router
+from app.api.validation import PrintStashAPI, redacts_validation
 from app.api.vault_generation import VaultGenerationMiddleware
 from app.bootstrap.lifecycle import (
     lifespan,
@@ -46,6 +46,7 @@ from app.core.metrics import (
 )
 from app.core.metrics import registry as _metrics_registry
 from app.core.request_timing import capture_sql_timing
+from app.core.session_cookie import extract_access_token
 from app.db.session import get_session_factory
 from app.modules.administration.audit import (
     clear_audit_context,
@@ -69,7 +70,7 @@ async def app_lifespan(application: FastAPI):
         yield
 
 
-app = FastAPI(
+app = PrintStashAPI(
     title=settings.app_name,
     version=settings.app_version,
     description=(
@@ -117,10 +118,7 @@ async def validation_exception_handler(
     _request: Request, exc: RequestValidationError
 ) -> JSONResponse:
     errors = exc.errors()
-    path = _request.url.path
-    if path.startswith(("/api/v1/config/ai-search", "/api/v1/energy/")) or (
-        path.startswith("/api/v1/printers/") and path.split("/")[5:6] == ["cameras"]
-    ):
+    if redacts_validation(_request.url.path):
         # Pydantic includes the entire submitted object for a model validator.
         # This boundary accepts credentials, so even invalid inputs stay secret.
         errors = [{"type": error["type"], "loc": error["loc"]} for error in errors]
@@ -313,7 +311,7 @@ def _refresh_fleet_gauges() -> None:
             ).all()
             blocked = session.exec(
                 select(func.count(col(PrintJob.id))).where(
-                    PrintJob.blocked_reason.is_not(None)  # type: ignore[union-attr]
+                    col(PrintJob.blocked_reason).is_not(None)
                 )
             ).one()
     except Exception:

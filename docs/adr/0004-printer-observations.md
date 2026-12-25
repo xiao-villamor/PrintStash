@@ -12,7 +12,9 @@ A printer can repeat the last completion while the next copy of the same file wa
 
 Flush an external row for its ID and commit its first observed state in the same transaction. An intermediate commit would expose a fictitious queued job. Enqueue the terminal notification with the transition and request history for measured usage and outcome. Cancellation has its own event so operators can mute it separately from failures.
 
-[Run identity tests](../../backend/tests/integration/modules/printing/printer_hub/test_run_identity.py), [spool accounting tests](../../backend/tests/integration/modules/printing/printer_hub/test_spool_consumption.py) and [provider contract tests](../../backend/tests/contract/modules/printing/test_printer_hub.py) cover these distinctions.
+A finished print is reported every few seconds until the next one, on a printer whose history can hold tens of thousands of jobs. So each matching rule reads only the jobs it could accept, through a condition written beside the rule. The condition may let through more than the rule accepts and never less, because a job left out is recorded a second time. Rules read the unfinished jobs first, then the finished ones from the newest back, and stop at the first that fits. A run that the history no longer holds still searches the printer's own rows in the database. An index on the filename would avoid that, but PostgreSQL refuses an index entry above about 2,700 bytes and a filename can be longer, so a print could fail to save.
+
+[Run matching tests](../../backend/tests/integration/modules/printing/test_run_matching.py) compare every rule's decision with the one taken over the whole history. [Run identity tests](../../backend/tests/integration/modules/printing/printer_hub/test_run_identity.py), [spool accounting tests](../../backend/tests/integration/modules/printing/printer_hub/test_spool_consumption.py) and [provider contract tests](../../backend/tests/contract/modules/printing/test_printer_hub.py) cover these distinctions.
 
 ## Keep live evidence scoped to its source
 
@@ -25,3 +27,9 @@ A completed or cancelled job can leave its printer ready. An authoritative idle 
 [QIDI Box updates](../../backend/tests/integration/modules/printing/printer_hub/test_qidi_box.py) use the merged snapshot because Klipper replaces each changed top-level field as a whole. Suppress identical reports only after applying them on this connection, so enabling sync can admit a previously refused update. A reported spool number alone cannot identify an inventory or prove occupancy. Refreshing observation time alone must leave manual edits valid.
 
 [Hub tests](../../backend/tests/integration/modules/printing/test_printer_hub.py) exercise reconnects, simultaneous reports and capture. Raw executor threads need explicit session context to reproduce the worker's database access. Capture stages beside the library so publication can use a hard link across directories on the same filesystem. Cancellation must reach an in-flight download so shutdown can finish.
+
+## Retain meter readings outside print attempts
+
+[Attribution](../../backend/app/modules/printing/energy/attribution.py) charges a print only for its own interval. [Retention](../../backend/app/modules/printing/energy/retention.py) also needs power readings between prints. Both use the same rules for pairing observations. A meter reset starts a new epoch, so readings on opposite sides of the reset cannot form a pair.
+
+When a valid interval crosses a time boundary, round the cumulative amount and assign each part the difference from the previous rounded amount. Rounding each part independently could change the total. The [shared calculation](../../backend/app/modules/printing/energy/units.py) rounds halves up for nonnegative energy and cost inputs. [Retention tests](../../backend/tests/integration/modules/printing/energy/test_retention.py) cover resets and midnight boundaries. [Tariff tests](../../backend/tests/unit/modules/printing/energy/test_tariffs.py) cover monetary rounding.

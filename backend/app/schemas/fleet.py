@@ -14,7 +14,6 @@ from pydantic import (
 )
 from pydantic.json_schema import SkipJsonSchema
 
-from app.core.time import ensure_utc
 from app.db.models import (
     CompatibilityPolicy,
     JobPriority,
@@ -25,6 +24,12 @@ from app.db.models import (
 from app.db.models.energy import EnergyHealth
 from app.db.models.types import DISPATCH_OUTCOME_UNKNOWN as UNKNOWN_DISPATCH_CODE
 from app.schemas.feed_assignments import FeedSelection
+from app.schemas.instants import (
+    InputInstant,
+    UtcInstant,
+    VersionInstant,
+    utc_input_validator,
+)
 from app.schemas.materials import CompatibilityConfirmation
 from app.schemas.print_spools import SpoolPlanRequest, SpoolSelectionTarget
 from app.schemas.printers import PrintJobRead
@@ -57,7 +62,7 @@ class QueueJobUpdate(BaseModel):
     strategy: Optional[RoutingStrategy] = None
     printer_id: Optional[int] = Field(default=None, gt=0)
     queue_position: Optional[int] = Field(default=None, ge=1)
-    expected_updated_at: Optional[datetime] = None
+    expected_updated_at: Optional[VersionInstant] = None
     priority: Optional[JobPriority] = None
     target_group: Optional[str] = Field(default=None, max_length=128)
     compatibility_policy: Optional[CompatibilityPolicy] = None
@@ -104,6 +109,15 @@ class BatchCreate(BatchRouting):
     quantity: int = Field(gt=0)
 
 
+class BatchConflict(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    detail: (
+        Literal["material_mismatch_confirmation_required", "enqueue_request_conflict"]
+        | Annotated[str, Field(pattern=r"^feed_.+")]
+    )
+
+
 class PrintBatchRead(BaseModel):
     id: int
     file_id: int
@@ -114,8 +128,8 @@ class PrintBatchRead(BaseModel):
     target_group: Optional[str] = None
     compatibility_policy: CompatibilityPolicy
     requested_by: Optional[int] = None
-    created_at: datetime
-    updated_at: datetime
+    created_at: UtcInstant
+    updated_at: UtcInstant
     jobs: list[PrintJobRead] = Field(default_factory=list)
 
 
@@ -138,17 +152,12 @@ class PrinterRoutingRead(BaseModel):
     is_default: bool
     drain_mode: bool
     drain_reason: Optional[str] = None
-    drain_updated_at: Optional[datetime] = None
+    drain_updated_at: Optional[UtcInstant] = None
 
 
-def _utc_window_bound(value: datetime) -> datetime:
-    try:
-        return ensure_utc(value)
-    except OverflowError as exc:
-        raise ValueError("maintenance_window_invalid") from exc
-
-
-MaintenanceWindowBound = Annotated[datetime, AfterValidator(_utc_window_bound)]
+MaintenanceWindowBound = Annotated[
+    datetime, utc_input_validator("maintenance_window_invalid")
+]
 
 
 class MaintenanceWindowCreate(BaseModel):
@@ -168,11 +177,11 @@ class MaintenanceWindowCreate(BaseModel):
 class MaintenanceWindowRead(BaseModel):
     id: int
     printer_id: int
-    starts_at: datetime
-    ends_at: datetime
+    starts_at: UtcInstant
+    ends_at: UtcInstant
     reason: Optional[str] = None
-    created_at: datetime
-    updated_at: datetime
+    created_at: UtcInstant
+    updated_at: UtcInstant
 
 
 class MaintenanceWindowUpdate(BaseModel):
@@ -183,12 +192,26 @@ class MaintenanceWindowUpdate(BaseModel):
     reason: Optional[str] = Field(default=None, max_length=512)
 
 
+def _require_log_text(value: str) -> str:
+    if not value.strip():
+        raise ValueError("maintenance_log_field_required")
+    return value
+
+
+MaintenanceCategory = Annotated[
+    str, Field(min_length=1, max_length=64), AfterValidator(_require_log_text)
+]
+MaintenanceNote = Annotated[
+    str, Field(min_length=1, max_length=4096), AfterValidator(_require_log_text)
+]
+
+
 class MaintenanceLogCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    performed_at: Optional[datetime] = None
-    category: str = Field(min_length=1, max_length=64)
-    note: str = Field(min_length=1, max_length=4096)
+    performed_at: Optional[InputInstant] = None
+    category: MaintenanceCategory
+    note: MaintenanceNote
     counter_value: Optional[float] = None
     counter_unit: Optional[str] = Field(default=None, max_length=32)
 
@@ -196,25 +219,21 @@ class MaintenanceLogCreate(BaseModel):
 class MaintenanceLogRead(BaseModel):
     id: int
     printer_id: int
-    performed_at: datetime
+    performed_at: UtcInstant
     category: str
     note: str
     counter_value: Optional[float] = None
     counter_unit: Optional[str] = None
-    created_at: datetime
-    updated_at: datetime
+    created_at: UtcInstant
+    updated_at: UtcInstant
 
 
 class MaintenanceLogUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    performed_at: datetime | SkipJsonSchema[None] = None
-    category: (
-        Annotated[str, Field(min_length=1, max_length=64)] | SkipJsonSchema[None]
-    ) = None
-    note: (
-        Annotated[str, Field(min_length=1, max_length=4096)] | SkipJsonSchema[None]
-    ) = None
+    performed_at: InputInstant | SkipJsonSchema[None] = None
+    category: MaintenanceCategory | SkipJsonSchema[None] = None
+    note: MaintenanceNote | SkipJsonSchema[None] = None
     counter_value: Optional[float] = None
     counter_unit: Optional[str] = Field(default=None, max_length=32)
 
@@ -248,7 +267,7 @@ class FleetPrinterPower(BaseModel):
     health: EnergyHealth
     # Latest power report from the last ten minutes, or null when none is recent.
     watts: float | None
-    observed_at: datetime | None
+    observed_at: UtcInstant | None
 
 
 class FleetSpoolLevel(BaseModel):
@@ -264,7 +283,7 @@ class FleetSpoolLevels(BaseModel):
 
     status: Literal["available", "not_configured", "unavailable"]
     # When the inventory was last read; null when no read was needed or possible.
-    read_at: datetime | None
+    read_at: UtcInstant | None
     levels: list[FleetSpoolLevel]
 
 
@@ -334,7 +353,7 @@ class FleetOverviewJob(BaseModel):
 
 class FleetAttentionRead(BaseModel):
     kind: FleetAttentionKind
-    updated_at: datetime
+    updated_at: UtcInstant
     printer: FleetOverviewPrinter | None
     job: FleetOverviewJob | None
 
@@ -343,8 +362,8 @@ class FleetRunningRead(BaseModel):
     printer: FleetOverviewPrinter
     status: PrinterStatus
     progress: float | None = Field(ge=0, le=1)
-    observed_at: datetime | None
-    estimated_finish_at: datetime | None
+    observed_at: UtcInstant | None
+    estimated_finish_at: UtcInstant | None
     current_job: FleetOverviewJob | None
     next_job: FleetOverviewJob | None
 

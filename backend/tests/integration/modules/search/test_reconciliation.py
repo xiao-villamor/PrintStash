@@ -1,5 +1,7 @@
 """Durable bounded partitions repair edits that bypass content notifications."""
 
+from datetime import datetime
+
 import pytest
 from printstash_core.search.passages import SearchSubject, SubjectType
 from sqlmodel import delete, select
@@ -118,15 +120,42 @@ class TestReconciliation:
         }
 
     def test_reaches_the_next_partition(self, db_session, make_document):
-        documents = [make_document(f"Guide {i}") for i in range(4)]
-        reconcile_partition(db_session, SubjectType.DOCUMENT, limit=2)
+        earlier = datetime(2025, 1, 1)
+        later = datetime(2025, 1, 2)
+        first, second, third, fourth, fifth = [
+            make_document(f"Guide {i}", updated_at=stamp).id
+            for i, stamp in enumerate((later, later, earlier, earlier, earlier))
+        ]
+
+        assert reconcile_partition(db_session, SubjectType.DOCUMENT, limit=2) == 4
         db_session.commit()
-
-        reconcile_partition(db_session, SubjectType.DOCUMENT, limit=2)
-
+        state = db_session.exec(select(SearchReconciliationState)).one()
+        assert (state.watermark_at, state.watermark_id) == (earlier, fourth)
+        assert state.partition_after_id == second
         assert set(db_session.exec(select(SearchPassage.subject_id)).all()) == {
-            document.id for document in documents
+            first,
+            second,
+            third,
+            fourth,
         }
+
+        assert reconcile_partition(db_session, SubjectType.DOCUMENT, limit=2) == 5
+        db_session.commit()
+        assert (state.watermark_at, state.watermark_id) == (later, first)
+        assert state.partition_after_id == fourth
+        assert state.orphan_after_id == second
+        assert set(db_session.exec(select(SearchPassage.subject_id)).all()) == {
+            first,
+            second,
+            third,
+            fourth,
+            fifth,
+        }
+
+        assert reconcile_partition(db_session, SubjectType.DOCUMENT, limit=2) == 4
+        assert state.partition_after_id == 0
+        assert state.orphan_after_id == fourth
+        assert state.watermark_id == 0
 
     def test_removes_an_orphan_dependency_without_a_passage(
         self, db_session, make_document

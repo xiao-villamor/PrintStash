@@ -56,6 +56,25 @@ describe("Playwright desktop defaults", () => {
 });
 
 describe("Playwright evidence", () => {
+  it.each(["real", "storage", "critical-backup"])(
+    "requires execution evidence for the %s critical lane",
+    async (suite) => {
+      const file = `playwright.${suite}.config.ts`;
+      const normal = await loadPlaywrightConfig(file, { PRINTSTASH_CRITICAL: undefined, CI: "1" });
+      const critical = await loadPlaywrightConfig(file, {
+        PRINTSTASH_CRITICAL: "release",
+        CI: "1",
+      });
+
+      expect(normal.reporter).toEqual([["github"], ["html", { open: "never" }]]);
+      expect(critical.reporter).toEqual([
+        ["github"],
+        ["html", { open: "never" }],
+        ["./tests/critical-reporter.ts"],
+      ]);
+    },
+  );
+
   it.each(["playwright.config.ts", "playwright.real.config.ts"])(
     "keeps the trace of a first attempt that failed in %s",
     async (name) => {

@@ -16,7 +16,6 @@ from sqlmodel import Session, col, select
 
 from app.core.time import utcnow
 from app.db.models import (
-    ArchiveMember,
     ExternalLibrary,
     ExternalLibraryCheckpoint,
     ExternalLibraryObservation,
@@ -32,11 +31,6 @@ from ..library_source import SourceEntry
 from ..remote_discovery import key_hash
 from .retirement import RetirementProposal
 from .summary import MISSING_SAMPLE, ScanSummary
-
-
-def is_archived() -> ColumnElement[bool]:
-    """Whether a File is a model inside an archive (reconciled per archive)."""
-    return exists().where(col(ArchiveMember.file_id) == col(File.id))
 
 
 @dataclass(frozen=True)
@@ -190,13 +184,13 @@ class RemoteEpoch:
             live(File),
             col(File.source_key).is_not(None),
             ~suppressed,
-            ~is_archived(),
+            ~archived_models.is_archived(),
         )
         unseen = ~self._observed()
         count = select(func.count()).select_from(File).where(*indexed)
         indexed_files = session.exec(count).one()
         missing_files = session.exec(count.where(unseen)).one()
-        archives = archived_models.indexed_archives(session, self.library_id)
+        archives = archived_models.indexed_archive_keys(session, self.library_id)
         proposal = RetirementProposal.compare(
             indexed_files=indexed_files,
             missing_files=missing_files,
@@ -219,7 +213,7 @@ class RemoteEpoch:
                 summary, [row.source_key for row in missing if row.source_key]
             )
         else:
-            proposal.apply(session, missing, summary, outcome)
+            proposal.apply(session, self.library_id, missing, summary, outcome)
             source_archives.forget_absent(
                 session, self.library_id, scan=self.checkpoint.epoch
             )

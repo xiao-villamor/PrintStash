@@ -83,6 +83,11 @@ Port 3000 serves the published app when the default Compose stack is running.
 Use Vite to see frontend source edits.
 Run `VITE_QUERY_DEVTOOLS=true pnpm dev` to show React Query Devtools.
 
+For an existing local setup, `mise run dev` installs the project dependencies
+and Chromium, checks ports 8000 and 3000, then prepares the database under
+`backend/_data` and starts Uvicorn and Vite. It stops if either port is in
+use. Ctrl+C shuts down the servers started by this run.
+
 See [AGENTS.md](AGENTS.md) for repository conventions and verification guidance.
 
 ## Checks
@@ -95,15 +100,37 @@ cd backend
 uv run ruff check app/ tests/
 uv run ruff format <files you changed>
 uv run --locked python scripts/check_pyright.py
-uv run --locked python scripts/check_ty.py --required
+uv run --locked --extra dev --extra full --extra gpu python scripts/check_ty.py --required
 ```
+
+### Backend dependencies
+
+Run `uv run python scripts/architecture.py` from `backend/` to check the
+working tree. After committing, run
+`uv run python scripts/architecture.py --base $(git merge-base origin/main HEAD)`.
+The PR check rejects new private imports and new pairs of application owners
+that import each other, including deferred and type-only imports. The base
+commit records existing pairs. Removing one protects that direction in later PRs.
+
+From the repository root, `mise run repo:scope origin/main HEAD` compares the
+committed application trees in JSON. It counts private imports, mutual owner
+pairs and the union of files selected by Pyright and required ty. To find the
+remaining paths, run `mise run repo:scope -- --unselected HEAD`. These counts
+describe selection. Run the checks above to see whether the code passes.
+
+Use `mise run repo:scope -- --escapes origin/main HEAD` to see which owners
+use `Any` or suppress diagnostics. Each entry counts the uses, the suppressions
+and the files containing either, including Python stubs. Owners with neither
+are omitted. Compare the entries to spot moves between modules even when the
+application totals stay the same.
 
 ### Required ty check
 
 CI runs Pyright and ty. The ty check covers the modules listed in
-[backend/ty-required.json](backend/ty-required.json), and
-`uv run --locked python scripts/check_ty.py --required` runs the same check
-from `backend/`. Type errors, tool failures, missing paths and an empty list
+[backend/ty-required.json](backend/ty-required.json). Run the [same command](#checks)
+from `backend/`. The `gpu` extra supplies the Python imports for the WebGPU
+adapters. Type checking needs no GPU hardware.
+Type errors, tool failures, missing paths and an empty list
 fail it, and so do a coroutine nobody awaits and an argument Pydantic would
 drop. Other warnings appear in the output as `warning[rule]` without failing it.
 The check refuses to run under a `ty.toml`, or any `[tool.ty]` setting other than
@@ -117,9 +144,11 @@ selects. Pyright alone exits 0 in both cases. For the core package, run
 `.venv/bin/python ../../scripts/check_pyright.py --config pyproject.toml` from
 `backend/packages/printstash-core/`.
 
-A file covered by either check stays covered while it exists. CI compares both
-lists with the commit the change starts from. Register a renamed module under
-its new path, and remove a deleted one. To compare locally after committing, run
+Every new `.py` or `.pyi` path under `backend/app/` must belong to the
+`include` list of `backend/pyrightconfig.json` or `backend/ty-required.json`.
+A listed directory covers its descendants. Existing files keep each checker
+that covers them, including after a rename. Register the destination and
+remove obsolete entries. To compare locally after committing, run
 `uv run --locked python scripts/check_type_scope.py --base $(git merge-base origin/main HEAD)`.
 
 The same comparison fails when Pyright becomes less strict: a lower
@@ -128,10 +157,14 @@ The same comparison fails when Pyright becomes less strict: a lower
 `strictParameterNoneValue` turned off. Raising the mode while exempting rules
 that the earlier mode did not report passes.
 
-It also fails when `backend/app` gains uses of `Any`, or `# type: ignore`,
-`# pyright: ignore` and `# ty: ignore` comments. The two totals are compared
-separately. A use may move to another file, and the output names each file that
-holds more than before. Give the value the type it has: an existing model, a
+The check counts uses of `Any` separately from suppressions such as
+`# type: ignore`, `# pyright: ignore` and `# ty: ignore`. Neither count may grow
+in `backend/app` or within any architecture owner (`app.modules.<module>` or
+`app.<area>`). You can move a use within its owner. For a Git rename, the
+destination owner inherits the file’s earlier counts. Inspect both revisions
+with `mise run repo:scope -- --escapes origin/main HEAD`.
+
+Give the value the type it has. Use an existing model, a
 `TypedDict`, a `Protocol` or an array type. `object`, a cast or an alias for `Any`
 says no more than `Any` does.
 
@@ -225,8 +258,33 @@ Review exceptions and parser limitations when using
 From the repository root, `mise run test:first library collection filter`
 prints the owner and the first test command for a
 [mapped workflow](APP-MAP.md#first-tests-by-workflow). Replace the example
-with action words, a symbol or a linked path. An ambiguous or unknown query
-exits with status 2. Run the printed command from the root.
+with action words, a symbol or a linked path. When an exact lookup fails,
+combine a subject with words from its workflow description, for example
+`mise run test:first chamber elegoo`. An ambiguous or unknown query
+exits with status 2. Run the printed command from the root and check that
+the intended case ran. The lookup excludes literal skipped suites but cannot
+predict runtime conditions such as an unavailable service.
+
+For an unmapped scenario, run `python3 scripts/first_test.py --find` with
+two or more distinct descriptive words. It recognizes common English
+inflections and treats File and Artifact as one term. It ranks up to five file and line references
+from pytest, Vitest, Playwright and WebdriverIO. It checks test names,
+paths, Python classes and literal titles of enclosing web test suites
+first. An assertion can move a matching case up the list when it
+mentions another search term. For equal word counts, the search shows
+distinct combinations of those words before repeating one.
+It fills any remaining slots using indented lines starting
+with `assert`, `expect(` or `await expect(` to distinguish similar cases.
+Read the assertions before choosing a test. Static discovery can miss
+generated cases and cannot establish whether a test passed. Unmatched
+lookups can also suggest locations on stderr while retaining exit code 2.
+
+Run `mise run test:map` after changing the map or the lookup. The PR gate
+runs this check for edits to a mapped owner or test, the map itself, its
+lookup or verification scripts and shared test configuration.
+It groups the mapped unit and integration targets by project. Each workflow
+must produce a passing case in its named test or suite. A skip alone fails
+the check. The separate critical capability manifest remains outside this run.
 
 When jsdom repeatedly reports an unimplemented `Window.scrollTo`, run
 `node scripts/vitest-compact.mjs <test file>` from `frontend/` with the usual
@@ -241,6 +299,53 @@ storage can still run on a small volume, as can `--collect-only`. The
 diagnostic names the relevant setting. For the default temporary volume,
 set `TMPDIR` to a writable directory with enough room. For `--basetemp`,
 use a fresh path because pytest clears that directory.
+
+## Checking committed migrations
+
+From `backend/`, run
+`uv run --locked python scripts/check_migrations.py --base "$(git merge-base origin/main HEAD)"`
+after committing. CI compares the proposed merge with its first parent.
+Preserve existing paths and contents under `backend/alembic/versions/`.
+Add an autogenerated revision for an approved schema change.
+
+## Print job responses
+
+The queue and direct send use the same `PrintJobRead` schema. The printer
+ID is present even when it is null. A job without a stock hold can omit
+`stock_held`. Preserve historical evidence strings on the wire. The
+presentation checks for known archived artifacts before offering a download.
+
+After reviewing an intentional contract change, run the following command
+from `backend/` to refresh both the OpenAPI snapshot and the required
+TypeScript fields. Review both diffs and run `pnpm typecheck` in `frontend/`.
+
+```bash
+UPDATE_OPENAPI_CONTRACT=1 uv run --locked pytest tests/repo/test_openapi_contract.py -q
+```
+
+## Critical workflows
+
+[The manifest](critical-capabilities.json) names the required tests.
+Each selected backend CI partition checks its own `suites` entries against
+passing pytest results. A parameterized node needs a passing case in each
+named partition. When a partition lists `required_variants`, every named
+parameter value needs its own pass there. Use stable values such as the
+provider name. A display ID or an extra case cannot replace a missing
+variant. A skipped case fails the check. For remote storage, the PR checks
+the provider values declared directly in `pytest.mark.parametrize`. Deep CI
+and release checks require passing results from the actual services. The PR
+browser smoke job checks the `prSmoke` entries by configuration, file
+and title. It requires a passing result for recovery, Model lifecycle,
+Document creation after a lost reply, delivery of the chosen Revision
+to an emulated printer and verified camera playback.
+Deep CI combines passing identities from the main browser shards. Extra
+tests are welcome.
+
+Use `./scripts/test.sh critical <path>` from `backend/` to investigate one
+flow. Run `./scripts/test-critical.sh` from the repository root for the full
+check on Linux with Docker and Chromium. The camera fixture requires
+access to its container’s private address. A filtered run of
+that command fails if it omits a required test.
 
 ## Performance experiments
 
@@ -317,7 +422,8 @@ To add an image:
    workflow reads that group.
 3. Add its check to `SMOKES` in
    [container_images.py](scripts/container_images.py). A release stops at a
-   published image that has none.
+   published image that has none. All checks run at once, so give yours its own
+   container names, volumes and ports.
 
 See [why images are declared once](docs/adr/0011-container-images.md).
 
@@ -350,6 +456,20 @@ hand instead of waiting for the weekly proposal.
 Set `persist-credentials: false` on `actions/checkout` unless a later step
 runs an authenticated Git command.
 
+### Dependency updates
+
+Dependabot proposes weekly changes for the backend uv workspace and
+GitHub Actions. Frontend maintainers update the pnpm workspace manually.
+For changes to the extension or native libraries, the maintainer reviewing
+the dependency change checks the corresponding lockfile and job below.
+
+| Lockfile | Required verification for the change |
+| --- | --- |
+| `backend/uv.lock` | Backend suites, printer core and native kernels |
+| `frontend/pnpm-lock.yaml` | Frontend build, tests and browser smoke |
+| `browser-extension/pnpm-lock.yaml` | Browser extension |
+| `backend/rust/Cargo.lock` and `backend/packages/printstash-3mf/Cargo.lock` | Native kernels |
+
 ### Diagnose a browser smoke failure
 
 The PR gate requires both the mesh and real-backend browser checks to pass
@@ -372,7 +492,9 @@ commit IDs you reviewed. This optional check reads GitHub metadata and the
 patch without checking out PR code. It recognizes only a one-line English
 Library label correction or consumption of the New collection URL flag.
 It checks independent approval on the head, review threads, merge state,
-the CI workflow and its PR gate, then rereads the PR for changes.
+the CI workflow and its PR gate, then rereads the PR for changes. The
+complete set of checks must come from one workflow run. Every selected job
+must pass and only the jobs excluded by the Library selection may be skipped.
 
 Any other scope, stale result or incomplete evidence requires manual review.
 A candidate still needs independent regression and security checks. The

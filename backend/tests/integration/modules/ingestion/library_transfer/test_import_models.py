@@ -454,7 +454,7 @@ class TestImportVolumeEvidence:
     def test_portable_archive_retains_public_volume_evidence(
         self, db_session, auth_headers, tmp_path, volume
     ):
-        from app.modules.library.volume_metadata import apply_volume, read_volume
+        from app.db.volume_metadata import apply_volume, read_volume
 
         user, _, artifact = seed_library(db_session, tmp_path)
         metadata = db_session.exec(
@@ -499,7 +499,7 @@ class TestImportVolumeEvidence:
     def test_imports_scalar_only_archive_without_certifying_volume(
         self, db_session, auth_headers, tmp_path, scalar
     ):
-        from app.modules.library.volume_metadata import read_volume
+        from app.db.volume_metadata import read_volume
 
         user, _, _ = seed_library(db_session, tmp_path)
         archive = library_export.create_archive(db_session, user)

@@ -1,16 +1,21 @@
 """Store the embedded telemetry ledger in calendar-month partitions."""
 
 from collections import defaultdict
-from collections.abc import Iterator, Sequence
-from datetime import datetime
+from collections.abc import Iterable, Iterator, Sequence
+from datetime import datetime, timedelta
 from itertools import batched
+from typing import TYPE_CHECKING
 
 from app.core.telemetry_sampling import LEGACY_SAMPLE_SECONDS
+from app.core.time import ensure_utc
 from app.modules.analytics.layout import (
     TELEMETRY_LEDGER,
     TELEMETRY_TARGET_COLUMNS,
     physical_columns,
 )
+
+if TYPE_CHECKING:
+    from duckdb import DuckDBPyConnection
 
 _RAW = "printer_telemetry"
 _TEMPLATE = "printer_telemetry_schema"
@@ -76,6 +81,35 @@ def sample_seconds(engine, alias: str = "") -> str:
 
 def _month_table(at: datetime) -> str:
     return f"{_RAW}_{at.year:04d}{at.month:02d}"
+
+
+def recorded_printers(analytics: DuckDBPyConnection, sampled_at: datetime) -> list[int]:
+    """Look up one occurrence in its month, including pre-partitioned stores."""
+    at = ensure_utc(sampled_at).replace(tzinfo=None)
+    month = _month_table(at)
+    table = analytics.execute(
+        "SELECT table_name FROM information_schema.tables "
+        "WHERE table_schema = 'main' AND table_type = 'BASE TABLE' "
+        "AND table_name IN ('printer_telemetry', ?) "
+        "ORDER BY table_name LIMIT 1",
+        [month],
+    ).fetchone()
+    if table is None:
+        return []
+    rows = analytics.execute(
+        f"SELECT printer_id FROM main.{table[0]} WHERE sampled_at = ? ORDER BY printer_id",
+        [at],
+    ).fetchall()
+    return [printer_id for (printer_id,) in rows]
+
+
+def first_recorded_at(analytics: DuckDBPyConnection) -> datetime | None:
+    """Recover a missing vault marker from the committed ledger before pruning."""
+    if not has_telemetry_target(analytics, "printer_telemetry", "sampled_at"):
+        return None
+    row = analytics.execute("SELECT min(sampled_at) FROM printer_telemetry").fetchone()
+    assert row is not None
+    return ensure_utc(row[0]) if row[0] is not None else None
 
 
 def _partitions(engine) -> set[str]:
@@ -214,8 +248,73 @@ def prune_duckdb_records(engine, cutoff: datetime) -> None:
         engine.execute(f"DELETE FROM {boundary} WHERE sampled_at < ?", [cutoff])
 
 
-def clear_duckdb_ledger(engine) -> None:
+def reset_ledger_for_restore(engine: DuckDBPyConnection) -> None:
+    """Stage an empty ledger with no retention watermark in the restore transaction."""
+    ensure_duckdb_ledger(engine)
     partitions = _partitions(engine)
     _replace_view(engine, set())
     for table in sorted(partitions):
         engine.execute(f"DROP TABLE {table}")
+    _ensure_duckdb_retention(engine)
+    engine.execute("DELETE FROM printer_telemetry_retention")
+
+
+def _ensure_duckdb_retention(analytics: DuckDBPyConnection) -> None:
+    analytics.execute("""
+        CREATE TABLE IF NOT EXISTS printer_telemetry_retention (
+            id BOOLEAN PRIMARY KEY CHECK (id),
+            pruned_at TIMESTAMP NOT NULL,
+            days INTEGER
+        )
+    """)
+    analytics.execute(
+        "ALTER TABLE printer_telemetry_retention ADD COLUMN IF NOT EXISTS days INTEGER"
+    )
+
+
+def append_ledger_records(
+    analytics: DuckDBPyConnection,
+    incoming: Iterable[tuple],
+    retention_days: int | None,
+    *,
+    at: datetime | None,
+) -> tuple[list[tuple[int, datetime]], datetime | None]:
+    """Stage retained readings and return the keys and prune cutoff for rollups."""
+    ensure_duckdb_ledger(analytics)
+    _ensure_duckdb_retention(analytics)
+    records = list(incoming)
+    previous = analytics.execute(
+        "SELECT pruned_at, days FROM printer_telemetry_retention"
+    ).fetchone()
+    observed = [row[1] for row in records]
+    if at is not None:
+        observed.append(ensure_utc(at).replace(tzinfo=None))
+    cutoff = None
+    if observed:
+        sampled_at = max(observed)
+        if previous is not None:
+            sampled_at = max(sampled_at, previous[0])
+        if retention_days is not None:
+            cutoff = sampled_at - timedelta(days=retention_days)
+            records = [row for row in records if row[1] >= cutoff]
+        due = (
+            previous is None
+            or previous[1] != retention_days
+            or (
+                retention_days is not None
+                and previous[0] < sampled_at - timedelta(hours=1)
+            )
+        )
+        if due:
+            if cutoff is not None:
+                prune_duckdb_records(analytics, cutoff)
+            analytics.execute(
+                "INSERT INTO printer_telemetry_retention VALUES (true, ?, ?) "
+                "ON CONFLICT (id) DO UPDATE SET pruned_at = excluded.pruned_at, days = excluded.days",
+                [sampled_at, retention_days],
+            )
+        else:
+            cutoff = None
+    if records:
+        insert_duckdb_records(analytics, records)
+    return [(row[0], row[1]) for row in records], cutoff

@@ -10,7 +10,7 @@ from collections.abc import Sequence
 from typing import Any
 
 from sqlalchemy import Select
-from sqlalchemy.orm import lazyload
+from sqlalchemy.orm import class_mapper, lazyload
 from sqlmodel import Session, col, select
 from sqlmodel.sql.expression import SelectOfScalar
 
@@ -38,7 +38,7 @@ from app.schemas.models import (
 )
 
 from .access import _apply_model_access
-from .projections import _file_tag_names, metadata_read, thumb_url
+from .projections import _file_tag_names, lazy_model_tags, metadata_read, thumb_url
 
 _EXPORT_CSV_FIELDS = [
     "model_id",
@@ -100,12 +100,13 @@ def export_payload(session: Session, user: User) -> dict:
         select(Model)
         .where(live(Model))
         .where(Model.hash != SENTINEL_MODEL_HASH)
-        .order_by(Model.name.asc()),  # type: ignore[attr-defined]
+        .order_by(col(Model.name).asc(), col(Model.id).asc()),
         session,
         user,
     )
+    collection_rel = class_mapper(Model).get_property("collection_rel").class_attribute
     model_rows = session.exec(
-        scope.options(lazyload(Model.tags), lazyload(Model.collection_rel))
+        scope.options(lazy_model_tags(), lazyload(collection_rel))
     ).all()
     models = _model_entries(session, model_rows, scope) if model_rows else []
     return {
