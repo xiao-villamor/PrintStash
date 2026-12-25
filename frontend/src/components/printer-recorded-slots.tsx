@@ -7,7 +7,11 @@ import {
 } from "@/components/printer-material-observation";
 import { Button } from "@/components/ui/button";
 import { printerMaterialsOptions } from "@/features/printers/materials";
-import { filamanSpoolReference, spoolIdentityLabel } from "@/features/printers/spool-display";
+import {
+  filamanSpoolReference,
+  spoolDisplayColor,
+  spoolIdentityLabel,
+} from "@/features/printers/spool-display";
 import { useUiLocale } from "@/lib/i18n";
 import { uiText } from "@/lib/locale";
 import type { MaterialSlotRead } from "@/types";
@@ -35,7 +39,8 @@ function recordedSpool(slot: MaterialSlotRead): string | null {
   if (slot.stale || slot.state !== "loaded") return null;
   if (slot.source === "qidi_box") return filamanSpoolReference(slot);
   if (slot.spool_id !== null) return spoolIdentityLabel(slot.spool_id, slot.spool_name);
-  return slot.material_type;
+  const color = spoolDisplayColor(slot.color_hex)?.label;
+  return [slot.material_type, color].filter(Boolean).join(" · ") || null;
 }
 
 /** Observations about this printer carry no proof of the current inventory identity. */

@@ -20,7 +20,11 @@ from functools import partial
 from typing import Any, Callable, Dict
 
 from printstash_core.printers import ArtifactCaptureClient
-from printstash_core.printers.qidi_box import qidi_box_material_slots
+from printstash_core.printers.creality_cfs import (
+    CREALITY_CFS_OBJECTS,
+    creality_cfs_material_slots,
+)
+from printstash_core.printers.qidi_box import QIDI_BOX_OBJECTS, qidi_box_material_slots
 from sqlmodel import select
 
 from app.core.config import settings
@@ -217,6 +221,25 @@ def _start_is_recent(window: SpoolUsageWindow, received_at: datetime) -> bool:
     )
 
 
+@dataclass(frozen=True, slots=True)
+class _KlipperFeeds:
+    source: MaterialSource
+    objects: frozenset[str]
+    read: Callable[[Mapping[str, object]], list[dict[str, object]] | None]
+
+
+_KLIPPER_FEEDS = (
+    _KlipperFeeds(
+        MaterialSource.QIDI_BOX, frozenset(QIDI_BOX_OBJECTS), qidi_box_material_slots
+    ),
+    _KlipperFeeds(
+        MaterialSource.CREALITY_CFS,
+        frozenset(CREALITY_CFS_OBJECTS),
+        creality_cfs_material_slots,
+    ),
+)
+
+
 class PrinterHub:
     def __init__(
         self,
@@ -229,7 +252,9 @@ class PrinterHub:
         self.live_print_observations: dict[int, LivePrintObservation] = {}
         self._live_runs: dict[int, _LiveRun] = {}
         self._status_connections: dict[int, object] = {}
-        self._qidi_box_reports: dict[int, tuple[object, list[dict[str, object]]]] = {}
+        self._feed_reports: dict[
+            int, dict[MaterialSource, tuple[object, list[dict[str, object]]]]
+        ] = {}
         self._status_frame = 0
         self._loop: asyncio.AbstractEventLoop | None = None
         self._refresh: Future[None] | None = None
@@ -297,7 +322,7 @@ class PrinterHub:
             self._subscriptions.pop(printer_id, None)
             self._status_connections.pop(printer_id, None)
             self._usage.forget(printer_id)
-            self._qidi_box_reports.pop(printer_id, None)
+            self._feed_reports.pop(printer_id, None)
             self.snapshots.pop(printer_id, None)
             self._clear_live_print(printer_id)
             self._last_status_write.pop(printer_id, None)
@@ -526,7 +551,7 @@ class PrinterHub:
     async def _provider_offline(self, printer_id: int, error: str) -> None:
         self._status_connections.pop(printer_id, None)
         self._usage.forget(printer_id)
-        self._qidi_box_reports.pop(printer_id, None)
+        self._feed_reports.pop(printer_id, None)
         self._history_requested.discard(printer_id)
         self.snapshots.pop(printer_id, None)
         self._clear_live_print(printer_id)
@@ -838,10 +863,10 @@ class PrinterHub:
                 )
             finally:
                 end_mutating_operation()
-        if provider is PrinterProvider.MOONRAKER and (
-            "multi_color_controller" in changes or "save_variables" in changes
-        ):
-            await self._sync_qidi_box(printer_id, snap, connection)
+        if provider is PrinterProvider.MOONRAKER:
+            for feeds in _KLIPPER_FEEDS:
+                if not feeds.objects.isdisjoint(changes):
+                    await self._sync_klipper_feeds(printer_id, feeds, snap, connection)
 
     def _clear_live_print(self, printer_id: int) -> None:
         self.live_print_observations.pop(printer_id, None)
@@ -890,16 +915,18 @@ class PrinterHub:
             estimated_finish_at=eta,
         )
 
-    async def _sync_qidi_box(
+    async def _sync_klipper_feeds(
         self,
         printer_id: int,
+        feeds: _KlipperFeeds,
         snap: dict[str, dict[str, object]],
         connection: object | None,
     ) -> None:
-        slots = qidi_box_material_slots(snap)
+        slots = feeds.read(snap)
         if slots is None:
             return
-        reported = self._qidi_box_reports.get(printer_id)
+        reports = self._feed_reports.setdefault(printer_id, {})
+        reported = reports.get(feeds.source)
         if (
             connection is not None
             and reported is not None
@@ -916,15 +943,17 @@ class PrinterHub:
                 printer_id,
                 list(slots),
                 provider=PrinterProvider.MOONRAKER,
-                source=MaterialSource.QIDI_BOX,
+                source=feeds.source,
             )
         except Exception:
             logger.exception(
-                "printer hub: QIDI Box state sync failed for %s", printer_id
+                "printer hub: %s state sync failed for %s",
+                feeds.source.value,
+                printer_id,
             )
         else:
             if applied and connection is not None:
-                self._qidi_box_reports[printer_id] = (connection, slots)
+                reports[feeds.source] = (connection, slots)
         finally:
             end_mutating_operation()
 

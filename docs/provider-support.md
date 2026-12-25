@@ -42,6 +42,18 @@ as an advisory only.
   reports it as `external_spool_id`. A Box slot reports no material or color.
   It plays no part in compatibility checks, routing or spool selection, and
   it is not mapped to a slicer tool. Other Box layouts report no slots.
+- Moonraker on a Creality K2 with a CFS reports the slots of each connected
+  unit as **CFS 1** to **CFS 4**, slots A to D. A slot reads as loaded when
+  the CFS reports an RFID tag or an untagged spool. It then shows the material
+  and color the printer gives for it. Any other slot reads as unknown, even
+  when it is empty: the printer can keep showing the last material after a
+  spool is removed, and some firmware reports an untagged spool like an empty
+  slot. After a restart the slots appear once the CFS connects, which can take
+  about 30 seconds. CFS material plays no part in compatibility checks, routing
+  or spool selection, and a slot is not mapped to a slicer tool. PrintStash
+  does not keep the CFS serial number or RFID data, and does not show the
+  external spool holder. This reader follows a K2 capture and has not yet been
+  tried against a live printer.
 - PrusaLink, OctoPrint, and Elegoo feeds are manual in this release.
 
 Provider synchronization can be disabled per printer. A current Bambu feed

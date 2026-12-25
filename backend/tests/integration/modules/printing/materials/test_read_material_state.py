@@ -345,6 +345,32 @@ class TestReadMaterialState:
         assert {slot.confidence for slot in slots} == {"provider_reported"}
         assert {slot.stale for slot in slots} == {status == PrinterStatus.OFFLINE}
 
+    @pytest.mark.parametrize("status", [PrinterStatus.READY, PrinterStatus.OFFLINE])
+    def test_projects_a_cfs_slot_with_its_reported_material(
+        self, db_session: Session, printer: Printer, status: PrinterStatus
+    ) -> None:
+        printer.status = status
+        db_session.add(printer)
+        build_material_slot(
+            db_session,
+            printer,
+            source=MaterialSource.CREALITY_CFS,
+            slot_key="creality_cfs:1:A",
+            material_type="PLA",
+            color_hex="#9EA7AE",
+        )
+
+        (slot,) = materials.read_material_state(db_session, int(printer.id)).slots
+
+        assert (slot.state, slot.material_type, slot.color_hex) == (
+            "loaded",
+            "PLA",
+            "#9EA7AE",
+        )
+        assert (slot.spool_id, slot.external_spool_id) == (None, None)
+        assert slot.confidence == "provider_reported"
+        assert slot.stale == (status == PrinterStatus.OFFLINE)
+
     def test_reports_a_printer_that_does_not_exist(self, db_session: Session) -> None:
         with pytest.raises(materials.MaterialStateError, match="printer_not_found"):
             materials.read_material_state(db_session, 999_999)

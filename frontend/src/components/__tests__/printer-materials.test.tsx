@@ -375,6 +375,29 @@ describe("PrinterMaterials", () => {
       expect(screen.queryByRole("button", { name: "Edit" })).not.toBeInTheDocument();
     });
 
+    it("lists CFS material read-only", async () => {
+      renderMaterials({
+        state: materialState({
+          slots: [
+            aSlot({
+              slot_key: "creality_cfs:1:A",
+              label: "CFS 1 slot A",
+              tool_key: null,
+              source: "creality_cfs",
+              confidence: "provider_reported",
+              state: "loaded",
+              material_type: "PLA",
+              material_brand: null,
+            }),
+          ],
+        }),
+      });
+
+      const slot = await screen.findByRole("heading", { name: "CFS 1 slot A" });
+      expect(slot.parentElement).toHaveTextContent("Provider state · PLA · Loaded");
+      expect(screen.queryByRole("button", { name: "Edit" })).not.toBeInTheDocument();
+    });
+
     it.each([null, undefined])(
       "omits a Moonraker row without a reported number (%s)",
       async (number) => {

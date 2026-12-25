@@ -20,6 +20,7 @@ from websockets.exceptions import WebSocketException
 
 from ..networking.http_address import require_http_address
 from .contracts import PrinterClient, SnapshotCallback
+from .creality_cfs import CREALITY_CFS_OBJECTS, creality_cfs_report
 from .history import HistoryPage, LastRun, ProviderRun
 from .models import (
     Capability,
@@ -130,6 +131,7 @@ SUBSCRIPTIONS: dict[str, list[str] | None] = {
     "webhooks": ["state", "state_message"],
     # Optional QIDI Box objects; Klipper omits objects a printer lacks.
     **QIDI_BOX_OBJECTS,
+    **CREALITY_CFS_OBJECTS,
 }
 
 _BED_MEASUREMENT_OBJECTS = {
@@ -367,7 +369,8 @@ class MoonrakerClient:
         if isinstance(status_result, dict) and isinstance(
             status_result.get("status"), dict
         ):
-            live_status = status_result["status"]
+            live_status = _without_cfs_identity(status_result["status"])
+            status_result["status"] = live_status
             live_status["material_slots"] = material_slots
             tracker = RunTracker()
             tracker.observe_status(live_status)
@@ -920,7 +923,9 @@ class MoonrakerClient:
                                     runs.observe_history_job(
                                         await self._latest_history_job()
                                     )
-                                await on_status(_with_run(dict(status), runs))
+                                await on_status(
+                                    _with_run(_without_cfs_identity(status), runs)
+                                )
                             continue
 
                         if message.get("method") == "notify_status_update":
@@ -929,7 +934,9 @@ class MoonrakerClient:
                                 status = params[0]
                                 if isinstance(status, Mapping):
                                     runs.observe_status(status)
-                                    await on_status(_with_run(dict(status), runs))
+                                    await on_status(
+                                        _with_run(_without_cfs_identity(status), runs)
+                                    )
                             continue
                         if message.get("method") == "notify_history_changed":
                             params = message.get("params") or []
@@ -1085,6 +1092,16 @@ class MoonrakerClient:
             await on_snapshot(PrinterSnapshot.from_legacy_payload(status))
 
         await self.subscribe(convert, stop_event=stop_event)
+
+
+def _without_cfs_identity(status: Mapping[str, Any]) -> dict[str, Any]:
+    """Replace the raw CFS object with its report, so no serial or RFID record leaves."""
+    shared = dict(status)
+    if "box" in shared:
+        report = creality_cfs_report(shared.pop("box"))
+        if report:
+            shared["box"] = report
+    return shared
 
 
 def _with_run(status: dict[str, Any], runs: RunTracker) -> dict[str, Any]:

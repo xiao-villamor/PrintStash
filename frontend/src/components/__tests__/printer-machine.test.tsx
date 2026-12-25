@@ -1,4 +1,4 @@
-/** The printer desk draws a reported QIDI Box as one bank of numbered slots. */
+/** The printer desk draws each reported QIDI Box or CFS unit as one bank of slots. */
 import "@testing-library/jest-dom/vitest";
 import { screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
@@ -62,5 +62,41 @@ describe("MachineMaterials with a QIDI Box", () => {
     const box = within(screen.getByRole("region", { name: "QIDI Box 1" }));
     expect(box.getByRole("listitem")).toHaveTextContent("Slot 1Loaded · Stale");
     expect(box.queryByText(/FilaMan/)).not.toBeInTheDocument();
+  });
+});
+
+describe("MachineMaterials with a Creality CFS", () => {
+  const cfsSlot = (unit: number, position: string, over: Partial<MaterialSlotRead> = {}) =>
+    boxSlot(1, {
+      slot_key: `creality_cfs:${unit}:${position}`,
+      label: `CFS ${unit} slot ${position}`,
+      source: "creality_cfs",
+      ...over,
+    });
+
+  it("lists the slots by physical position with the reported material", () => {
+    renderDesk([
+      cfsSlot(1, "C", { state: "unknown" }),
+      cfsSlot(1, "A", { material_type: "PLA", color_hex: "#9EA7AE" }),
+      cfsSlot(1, "D"),
+      cfsSlot(1, "B", { material_type: "PETG" }),
+    ]);
+
+    const unit = within(screen.getByRole("region", { name: "CFS 1" }));
+    expect(unit.getAllByRole("listitem").map((slot) => slot.textContent)).toEqual([
+      "Slot APLA",
+      "Slot BPETG",
+      "Slot Cunknown",
+      "Slot DLoaded",
+    ]);
+    expect(unit.getByTitle("#9EA7AE")).toBeInTheDocument();
+  });
+
+  it("keeps each unit in its own bank", () => {
+    renderDesk([cfsSlot(2, "A"), cfsSlot(1, "A"), cfsSlot(1, "B")]);
+
+    const count = (name: string) =>
+      within(screen.getByRole("region", { name })).getAllByRole("listitem").length;
+    expect([count("CFS 1"), count("CFS 2")]).toEqual([2, 1]);
   });
 });

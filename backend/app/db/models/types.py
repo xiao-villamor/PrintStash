@@ -406,6 +406,7 @@ class MaterialSource(str, Enum):
     BAMBU_AMS = "bambu_ams"
     MOONRAKER_SPOOLMAN = "moonraker_spoolman"
     QIDI_BOX = "qidi_box"
+    CREALITY_CFS = "creality_cfs"
 
 
 class JobPriority(str, Enum):
