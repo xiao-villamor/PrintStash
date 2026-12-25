@@ -563,6 +563,34 @@ class PrinterHub:
                 epoch=epoch,
             )
 
+    async def _publish_snapshot(
+        self,
+        printer_id: int,
+        snap: dict[str, dict[str, object]],
+        changes: dict[str, dict[str, object]],
+        received_at: datetime,
+        printer_version: int | None,
+        printer_epoch: str | None,
+    ) -> None:
+        if begin_mutating_operation():
+            try:
+                await asyncio.to_thread(
+                    self._persist_snapshot,
+                    printer_id,
+                    deepcopy(snap),
+                    self.live_print_observations.get(printer_id),
+                    received_at,
+                    printer_version,
+                    printer_epoch,
+                )
+            finally:
+                end_mutating_operation()
+
+        await self._broadcast(
+            printer_id,
+            {"type": "update", "printer_id": printer_id, "data": changes},
+        )
+
     async def _handle_status(
         self,
         printer_id: int,
@@ -601,11 +629,10 @@ class PrinterHub:
             and snap.get("webhooks", {}).get("state") != "shutdown"
         )
         run_changed = previous_key != live_run_key(print_stats)
-        if (
-            provider is PrinterProvider.PRUSALINK
-            and not filename
-            and ms_state == "complete"
-        ):
+        prusa_complete = (
+            provider is PrinterProvider.PRUSALINK and ms_state == "complete"
+        )
+        if prusa_complete and not filename:
             observed = self.live_print_observations.get(printer_id)
             if observed is None or observed.job_id is None:
                 self._runs.last_writes.pop(printer_id, None)
@@ -653,11 +680,7 @@ class PrinterHub:
         ):
             usage = unwatched_completion_evidence(filename, reported_stats)
         reconcile = self._sync_active_job
-        if (
-            provider is PrinterProvider.PRUSALINK
-            and run_changed
-            and ms_state == "complete"
-        ):
+        if prusa_complete and run_changed:
             reconcile = partial(reconcile, force_reconcile=True)
         elif usage.observed is not None or new_usage_start:
             reconcile = partial(reconcile, usage=usage, force_reconcile=new_usage_start)
@@ -683,23 +706,8 @@ class PrinterHub:
 
         if connection is not None and not self._is_connected(printer_id, connection):
             return
-        if begin_mutating_operation():
-            try:
-                await asyncio.to_thread(
-                    self._persist_snapshot,
-                    printer_id,
-                    deepcopy(snap),
-                    self.live_print_observations.get(printer_id),
-                    received_at,
-                    printer_version,
-                    printer_epoch,
-                )
-            finally:
-                end_mutating_operation()
-
-        await self._broadcast(
-            printer_id,
-            {"type": "update", "printer_id": printer_id, "data": changes},
+        await self._publish_snapshot(
+            printer_id, snap, changes, received_at, printer_version, printer_epoch
         )
 
         if (
