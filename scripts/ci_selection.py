@@ -50,7 +50,8 @@ BACKEND_SUITES = {
     ),
     "integration-api-domains": (
         "tests/integration/api/v1/auth tests/integration/api/v1/config"
-        " tests/integration/api/v1/files tests/integration/api/v1/inbox"
+        " tests/integration/api/v1/files tests/integration/api/v1/fleet"
+        " tests/integration/api/v1/inbox"
         " tests/integration/api/v1/ingest tests/integration/api/v1/models"
         " tests/integration/api/v1/printers"
         " tests/integration/api/v1/provider_connections"
