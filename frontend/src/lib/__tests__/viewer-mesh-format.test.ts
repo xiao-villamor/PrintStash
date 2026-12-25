@@ -5,6 +5,7 @@
  * and `backend/rust/tests/viewer_mesh.rs` fails when the encoder no longer
  * writes exactly these bytes, so both sides share one format.
  */
+// @vitest-environment node
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { MeshoptDecoder } from "meshoptimizer/decoder";

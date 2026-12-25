@@ -1,4 +1,5 @@
 /** A seed must remain replayable and unrelated failures must not produce a proposal. */
+// @vitest-environment node
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import {

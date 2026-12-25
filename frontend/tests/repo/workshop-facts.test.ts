@@ -2,6 +2,7 @@
  * What the observer reads off the pages about printers decides whether a user was told the truth
  * about a print, so a page that shows another printer, state or order must read as another one.
  */
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { artifact } from "../e2e-real/explorer/files";
 import { compareShown, type Fact, type Stored } from "../e2e-real/observer/judge";

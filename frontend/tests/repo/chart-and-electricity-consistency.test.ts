@@ -8,6 +8,7 @@
  *   hovered dot; `src/components/ui/chart.tsx` owns the fill, colour key and
  *   hover card.
  */
+// @vitest-environment node
 
 import fs from "node:fs";
 import path from "node:path";

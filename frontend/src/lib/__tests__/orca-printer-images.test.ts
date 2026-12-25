@@ -6,6 +6,7 @@
  * failed load rather than as a gap in a mapping. The local fallback is what keeps
  * a user's custom printer from looking broken next to the recognised ones.
  */
+// @vitest-environment node
 
 import { describe, expect, it } from "vitest";
 import { printerArtwork } from "@/lib/orca-printer-images";

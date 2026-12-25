@@ -1,4 +1,5 @@
 /** Controlled facets translate without changing printer or filament names. */
+// @vitest-environment node
 import { afterEach, describe, expect, it } from "vitest";
 import { filterValueText } from "../filter-labels";
 import { setLocale } from "../locale";

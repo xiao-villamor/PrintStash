@@ -1,4 +1,5 @@
 /** Two ranges share one calendar: moving between them keeps every shared day in step with its axis. */
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 
 import {

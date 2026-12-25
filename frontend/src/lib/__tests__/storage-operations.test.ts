@@ -1,4 +1,5 @@
 /** Storage operation reason codes become localized recovery copy at the UI boundary. */
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 
 import { storageOperationMessage } from "@/lib/storage-operations";

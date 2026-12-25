@@ -2,6 +2,7 @@
  * UI consistency guards from the 2026-11 UI/UX audit. Each rule is a
  * DESIGN.md rule that drifted; reading the source keeps it from drifting again.
  */
+// @vitest-environment node
 
 import fs from "node:fs";
 import path from "node:path";

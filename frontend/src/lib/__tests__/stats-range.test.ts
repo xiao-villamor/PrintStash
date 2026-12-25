@@ -1,4 +1,5 @@
 /** The Statistics range: read from and written to the URL, and resolved to whole local days. */
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 
 import { dayKey } from "@/lib/calendar-days";

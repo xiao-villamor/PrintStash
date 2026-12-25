@@ -1,4 +1,5 @@
 /** Preview progress reports server counts, including incomplete and failed work. */
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { aPreviewActivity } from "@/test-support/factories";
 import { lowerBaseline, previewProgress, previewRunActivity } from "../preview-activity";

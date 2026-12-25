@@ -1,4 +1,5 @@
 /** A folder's archives are read page by page until the server's total is reached. */
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { nextArchiveOffset } from "@/features/library/source-archives";
 import type { SourceArchive, SourceArchivePage } from "@/types";

@@ -8,6 +8,7 @@
  * an override replaces only what it names, and that two builds never share a
  * nested object — a shared one lets one test's mutation leak into the next.
  */
+// @vitest-environment node
 
 import { describe, expect, it } from "vitest";
 

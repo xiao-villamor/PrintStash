@@ -3,6 +3,7 @@
  * always opens; of everything else, only the most recent few come back, because
  * restoring a whole session's expansion rebuilt a tree as tall as the library.
  */
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 
 import { REMEMBERED_EXPANSIONS, restoredExpansions } from "../use-outliner-restoration";

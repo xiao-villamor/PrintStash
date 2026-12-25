@@ -1,4 +1,5 @@
 /** Every reason a queued job can wait for has its own sentence. */
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 
 import { queueHoldLabel, RESTORED_FROM_BACKUP } from "@/lib/queue-holds";

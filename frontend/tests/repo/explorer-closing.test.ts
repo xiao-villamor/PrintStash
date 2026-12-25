@@ -1,4 +1,5 @@
 /** What a run found must outlive a failure to end what it used, and that failure must be told. */
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { failuresAmong, thenClose } from "../e2e-real/explorer/closing";
 

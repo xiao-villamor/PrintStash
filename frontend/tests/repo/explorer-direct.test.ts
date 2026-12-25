@@ -2,6 +2,7 @@
  * The first guess of the reducer decides how long a reduction takes. It must be a journey that a
  * person could do from the Library, and must keep everything that was done to the thing at stake.
  */
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { Step } from "../e2e-real/explorer/domains";
 import { direct } from "../e2e-real/explorer/direct";
