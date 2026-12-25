@@ -1,8 +1,14 @@
-/** Query keys nest under their resource, which is what invalidation matches on. */
-// @vitest-environment node
-import { describe, expect, it } from "vitest";
+/**
+ * Query keys nest under their resource, which is what invalidation matches on.
+ * The shared client repeats reads lost with the connection for the session that
+ * asked for them and for nobody else.
+ */
+import { QueryObserver } from "@tanstack/react-query";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { queryKeys } from "@/lib/query-client";
+import { clearLogin, storeLogin } from "@/lib/auth-store";
+import { setEventSocketFactory, type EventSocket } from "@/lib/events";
+import { queryClient, queryKeys } from "@/lib/query-client";
 
 describe("queryKeys", () => {
   it("derives detail keys as a prefix of the resource key for partial matching", () => {
@@ -15,5 +21,49 @@ describe("queryKeys", () => {
   it("maps filament/printer profile keys to their backend resource roots", () => {
     expect(queryKeys.filamentProfiles).toEqual(["filament-profiles"]);
     expect(queryKeys.printerProfiles).toEqual(["printer-profiles"]);
+  });
+});
+
+describe("the shared client after a lost connection", () => {
+  const read = vi.fn<() => Promise<string>>();
+  const opened = vi.fn<() => Promise<EventSocket>>();
+  let stop: () => void;
+
+  beforeEach(async () => {
+    vi.useFakeTimers();
+    vi.spyOn(Math, "random").mockReturnValue(0);
+    storeLogin("", { id: 7, username: "maker", email: null, is_superuser: false });
+    opened.mockReset().mockRejectedValue(new TypeError("Failed to fetch"));
+    setEventSocketFactory(opened);
+    read.mockReset().mockRejectedValue(new TypeError("Failed to fetch"));
+    stop = new QueryObserver(queryClient, {
+      queryKey: ["read"],
+      queryFn: read,
+      retry: false,
+    }).subscribe(() => {});
+    await vi.advanceTimersByTimeAsync(0);
+  });
+
+  afterEach(() => {
+    stop();
+    clearLogin();
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it("waits for the server to return", async () => {
+    await vi.advanceTimersByTimeAsync(60_000);
+
+    expect(opened.mock.calls.length).toBeGreaterThan(1);
+  });
+
+  it("stops waiting after sign-out", async () => {
+    clearLogin();
+    opened.mockClear();
+
+    await vi.advanceTimersByTimeAsync(60_000);
+
+    expect(opened).not.toHaveBeenCalled();
+    expect(read).toHaveBeenCalledOnce();
   });
 });

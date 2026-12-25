@@ -1,5 +1,6 @@
 import { QueryClient } from "@tanstack/react-query";
 import { onAuthChange } from "@/lib/auth-store";
+import { createReadRecovery } from "@/lib/read-recovery";
 
 import type { OutlinerParams } from "@/types/outliner";
 import type { CollectionRole } from "@/types";
@@ -19,7 +20,9 @@ import type { CollectionRole } from "@/types";
  * Feature command owners declare invalidation; transport never imports this module.
  * A library write declares its change through `library-changes.ts`.
  */
+const recovery = createReadRecovery();
 export const queryClient = new QueryClient({
+  queryCache: recovery.cache,
   defaultOptions: {
     queries: {
       staleTime: 30_000,
@@ -31,7 +34,10 @@ export const queryClient = new QueryClient({
 });
 
 // Authentication retires private Query state independently of HTTP imports.
-onAuthChange(() => queryClient.clear());
+onAuthChange(() => {
+  recovery.forget();
+  queryClient.clear();
+});
 
 // ---------------------------------------------------------------------------
 // Query keys — one factory, mirroring the backend resource roots so keys stay

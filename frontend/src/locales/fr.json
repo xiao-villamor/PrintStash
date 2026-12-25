@@ -3821,6 +3821,7 @@
   "shell.offlineHeading": "PrintStash est hors ligne",
   "shell.offlineHelp": "Les écrans mis en cache restent disponibles. Les modifications de l’imprimante et de la bibliothèque nécessitent une connexion à votre serveur.",
   "shell.retry": "Réessayer",
+  "shell.unreachable": "Impossible de joindre PrintStash. Nouvelle tentative…",
   "stable": "Stable",
   "beta": "Bêta",
   "local": "Local",

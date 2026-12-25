@@ -47,6 +47,10 @@ export function createLocalizationAssets(): Map<string, string> {
             "shell.offlineHeading": messages["shell.offlineHeading"],
             "shell.offlineHelp": messages["shell.offlineHelp"],
             "shell.retry": messages["shell.retry"],
+            "shell.unreachable": messages["shell.unreachable"],
+            "Reload page": messages["Reload page"],
+            "Something went wrong in this browser tab. Reload the page and try again.":
+              messages["Something went wrong in this browser tab. Reload the page and try again."],
           },
         },
       ];

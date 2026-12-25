@@ -326,7 +326,6 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
             <div className="library-content-reveal flex-1 flex flex-col bg-background">
               <LibraryNotices
                 result={result}
-                pages={pages}
                 reading={surface.reading}
                 onLeave={() => navigation.openCollection(null)}
               />

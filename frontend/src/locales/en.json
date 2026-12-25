@@ -3821,6 +3821,7 @@
   "shell.offlineHeading": "PrintStash is offline",
   "shell.offlineHelp": "Cached app screens remain available. Printer and library changes need a connection to your server.",
   "shell.retry": "Try again",
+  "shell.unreachable": "Cannot reach PrintStash. Trying again…",
   "stable": "Stable",
   "beta": "Beta",
   "local": "Local",

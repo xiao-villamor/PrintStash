@@ -1,26 +1,23 @@
 import { Button } from "@/components/ui/button";
 import { ErrorState } from "@/components/ui/error-state";
 import { uiText } from "@/lib/locale";
-import type { LibraryPages } from "./use-library-pages";
 import type { LibraryResult } from "./use-library-result";
 import type { LibrarySurface } from "./use-library-surface";
 
 /** What went wrong with the listing or the reader's place in it, and how to try again. */
 export function LibraryNotices({
-  result: { snapshot, authority, error, pageError, unavailable, refresh, refreshing },
-  pages: { query },
+  result: { snapshot, authority, error, failedReads, refused, refresh, refreshing },
   reading,
   onLeave,
 }: {
   result: LibraryResult;
-  pages: LibraryPages;
   reading: LibrarySurface["reading"];
   onLeave: () => void;
 }) {
-  const rereadsPages = !unavailable && !!pageError && !query.isFetchNextPageError;
+  const canReread = !refused && failedReads.length > 0;
   function retry() {
     if (refreshing) void (snapshot ? reading.refresh(refresh) : refresh());
-    else void query.refetch();
+    else for (const read of failedReads) void read.refetch();
   }
   return (
     <>
@@ -49,7 +46,7 @@ export function LibraryNotices({
         <ErrorState
           className="mx-4 mt-4 sm:mx-6"
           message={
-            unavailable ? (
+            refused ? (
               uiText("library.collectionUnavailableHelp")
             ) : (
               <>
@@ -59,15 +56,15 @@ export function LibraryNotices({
             )
           }
           actions={
-            unavailable ? (
+            refused ? (
               <Button variant="outline" size="sm" className="shrink-0" onClick={onLeave}>
                 {uiText("aiSearch.backToLibrary")}
               </Button>
             ) : undefined
           }
           retryLabel={uiText("Retry")}
-          retrying={refreshing?.status === "pending" || query.isFetching}
-          onRetry={refreshing || rereadsPages ? retry : undefined}
+          retrying={refreshing?.status === "pending" || failedReads.some((read) => read.isFetching)}
+          onRetry={refreshing || canReread ? retry : undefined}
         />
       )}
     </>

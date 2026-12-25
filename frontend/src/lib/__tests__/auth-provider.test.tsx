@@ -7,6 +7,9 @@
  * Trusting local storage instead leaves the app rendering an admin's UI for
  * somebody whose account was turned off, until the first write 403s.
  *
+ * A check lost with the connection says nothing about the session, so it is
+ * asked again when the server returns, a bounded number of times.
+ *
  * `loading` is what the shell waits on, and it must be false immediately when
  * there is nothing to confirm: a visitor with no session would otherwise sit
  * behind a spinner waiting for a request that is never made.
@@ -27,6 +30,8 @@ import { ApiError } from "@/lib/errors";
 import { AuthProvider } from "@/lib/auth-provider";
 import { useAuth, type AuthApi } from "@/lib/auth-context";
 import { clearLogin, getUser, storeLogin } from "@/lib/auth-store";
+import { setEventSocketFactory, type EventSocket } from "@/lib/events";
+import { RECOVERY_LIMIT } from "@/lib/read-recovery";
 import type { UserRead } from "@/types";
 
 function aUser(over: Partial<UserRead> = {}): UserRead {
@@ -489,6 +494,112 @@ describe("AuthProvider", () => {
 });
 
 /** A late lifecycle operation must not replace or clear a newer verified session. */
+describe("a session check lost with the connection", () => {
+  const getMe = vi.fn<AuthApi["getMe"]>();
+  let sockets: EventSocket[];
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.spyOn(Math, "random").mockReturnValue(0);
+    sockets = [];
+    setEventSocketFactory(async () => {
+      const socket: EventSocket = {
+        onopen: null,
+        onclose: null,
+        onmessage: null,
+        send: () => {},
+        close: () => {},
+      };
+      sockets.push(socket);
+      return socket;
+    });
+    getMe.mockReset();
+    getMe.mockRejectedValue(new TypeError("Failed to fetch"));
+    withStoredSession();
+  });
+
+  afterEach(() => {
+    clearLogin();
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  async function start() {
+    const view = renderProvider({ getMe });
+    await act(async () => vi.advanceTimersByTimeAsync(0));
+    return view;
+  }
+
+  async function serverReturns() {
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10_000);
+      const socket = sockets.at(-1);
+      socket?.onopen?.();
+      socket?.onmessage?.({ data: JSON.stringify({ type: "resync" }) });
+      await vi.advanceTimersByTimeAsync(0);
+    });
+  }
+
+  it("verifies the session by itself once the server returns", async () => {
+    await start();
+    expect(screen.getByText("unverified session")).toBeVisible();
+    getMe.mockResolvedValue(aUser());
+
+    await serverReturns();
+
+    expect(screen.getByText("verified session")).toBeVisible();
+    expect(getMe).toHaveBeenCalledTimes(2);
+  });
+
+  it("never repeats a check the server failed", async () => {
+    getMe.mockRejectedValue(new ApiError(500, "internal", "Failed"));
+    await start();
+
+    await serverReturns();
+
+    expect(getMe).toHaveBeenCalledOnce();
+    expect(sockets).toHaveLength(0);
+  });
+
+  it("stops after a bounded number of repeats", async () => {
+    await start();
+
+    for (let returns = 0; returns < RECOVERY_LIMIT + 3; returns += 1) await serverReturns();
+
+    expect(getMe).toHaveBeenCalledTimes(1 + RECOVERY_LIMIT);
+  });
+
+  it("forgets the check after sign-out", async () => {
+    await start();
+
+    act(() => clearLogin());
+    await serverReturns();
+
+    expect(getMe).toHaveBeenCalledOnce();
+  });
+
+  it("forgets the check when the reader verifies the session first", async () => {
+    await start();
+    getMe.mockResolvedValue(aUser());
+    fireEvent.click(screen.getByRole("button", { name: "refresh" }));
+    await act(async () => vi.advanceTimersByTimeAsync(0));
+
+    await serverReturns();
+
+    expect(screen.getByText("verified session")).toBeVisible();
+    expect(getMe).toHaveBeenCalledTimes(2);
+  });
+
+  it("forgets the check when the provider leaves", async () => {
+    const { unmount } = await start();
+
+    unmount();
+    await serverReturns();
+
+    expect(getMe).toHaveBeenCalledOnce();
+  });
+});
+
 describe("session transition races", () => {
   it("retains verified identity after stale refresh", async () => {
     withStoredSession();

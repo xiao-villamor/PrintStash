@@ -343,3 +343,48 @@ test.describe("production route recovery", () => {
     expect(documents).toBe(3);
   });
 });
+
+test.describe("production startup recovery", () => {
+  test.use({ serviceWorkers: "block" });
+
+  test("opens by itself after the connection drops while the code downloads", async ({
+    page,
+    context,
+  }) => {
+    let connected = false;
+    await context.route(/\/(assets\/.*\.js|api\/.*)$/, (route) =>
+      connected ? route.fallback() : route.abort("connectionrefused"),
+    );
+
+    await page.goto("/");
+
+    await expect(page.getByText("Cannot reach PrintStash. Trying again…")).toBeVisible();
+    connected = true;
+    await expect(
+      page.getByRole("heading", { name: "Library", level: 1, exact: true }),
+    ).toBeVisible();
+  });
+
+  test("explains a start that keeps failing without reloading forever", async ({
+    page,
+    context,
+  }) => {
+    let documents = 0;
+    page.on("request", (request) => {
+      if (request.isNavigationRequest() && request.frame() === page.mainFrame()) documents += 1;
+    });
+    await context.route(/\/assets\/index-[^/]+\.js$/, (route) =>
+      route.fulfill({ status: 404, body: "Missing deployed entry" }),
+    );
+
+    await page.goto("/");
+
+    await expect(page.getByText(/^Something went wrong in this browser tab/)).toBeVisible();
+    expect(documents).toBe(2);
+    await context.unroute(/\/assets\/index-[^/]+\.js$/);
+    await page.getByRole("button", { name: "Reload page" }).click();
+    await expect(
+      page.getByRole("heading", { name: "Library", level: 1, exact: true }),
+    ).toBeVisible();
+  });
+});

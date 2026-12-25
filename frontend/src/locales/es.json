@@ -3821,6 +3821,7 @@
   "shell.offlineHeading": "PrintStash está sin conexión",
   "shell.offlineHelp": "Las pantallas guardadas siguen disponibles. Los cambios en impresoras y bibliotecas necesitan una conexión con tu servidor.",
   "shell.retry": "Volver a intentar",
+  "shell.unreachable": "No se puede conectar con PrintStash. Reintentando…",
   "stable": "Estable",
   "beta": "Beta",
   "local": "Local",

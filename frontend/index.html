@@ -17,9 +17,77 @@
     <script async src="/startup-preload.js"></script>
     <!-- Blocking pre-paint bootstrap: external so the production CSP permits it. -->
     <script src="/theme-bootstrap.js"></script>
+    <style>
+      #startup-notice {
+        position: fixed;
+        inset: auto 1rem 1rem;
+        z-index: 100;
+        display: flex;
+        gap: 1rem;
+        align-items: center;
+        justify-content: center;
+        width: fit-content;
+        margin-inline: auto;
+        padding: 0.75rem 1rem;
+        border: 1px solid #a1a1a1;
+        border-radius: 8px;
+        background: #ffffff;
+        color: #171717;
+        font:
+          0.875rem / 1.5 "Inter Variable",
+          ui-sans-serif,
+          system-ui,
+          sans-serif;
+      }
+      .dark #startup-notice {
+        background: #171717;
+        color: #fafafa;
+      }
+      #startup-notice[hidden] {
+        display: none;
+      }
+      #root:empty + #startup-notice {
+        inset: 0;
+        flex-direction: column;
+        width: auto;
+        border: 0;
+        border-radius: 0;
+        text-align: center;
+      }
+      #startup-notice p {
+        margin: 0;
+      }
+      #startup-notice button {
+        flex: none;
+        height: 2rem;
+        padding: 0 0.75rem;
+        border: 1px solid currentcolor;
+        border-radius: 6px;
+        background: transparent;
+        color: inherit;
+        font: inherit;
+        font-weight: 500;
+      }
+      #root:not(:empty) + #startup-notice :is(button, [data-state="failed"]) {
+        display: none;
+      }
+    </style>
   </head>
   <body class="min-h-dvh">
     <div id="root"></div>
+    <div id="startup-notice" role="status" hidden>
+      <p data-state="unreachable" data-message="shell.unreachable" hidden>
+        Cannot reach PrintStash. Trying again…
+      </p>
+      <p
+        data-state="failed"
+        data-message="Something went wrong in this browser tab. Reload the page and try again."
+        hidden
+      >
+        Something went wrong in this browser tab. Reload the page and try again.
+      </p>
+      <button type="button" data-message="Reload page">Reload page</button>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

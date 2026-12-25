@@ -4644,6 +4644,30 @@ describe("ModelBrowser", () => {
       expect(mainHas("Current model")).toBeVisible();
     });
 
+    it.each([
+      { read: "folder list", path: "GET /api/v1/collections/children" },
+      { read: "folder lookup", path: "GET /api/v1/collections/lookup" },
+      { read: "Model page", path: "GET /api/v1/models/browse" },
+    ])("offers Retry when the first $read is lost", async ({ path }) => {
+      const user = userEvent.setup();
+      const connected = {
+        ...collectionTreeRoutes([aCollection()]),
+        "GET /api/v1/models/browse": modelPage("Current model"),
+      };
+      const app = renderVault({
+        at: "/?c=parts",
+        collections: [aCollection()],
+        routes: { ...connected, [path]: json({ detail: "Bad Gateway" }, 502) },
+      });
+      const retry = await screen.findByRole("button", { name: "Retry" }, { timeout: 5000 });
+
+      app.route(connected);
+      await user.click(retry);
+
+      expect(await within(screen.getByRole("main")).findByText("Current model")).toBeVisible();
+      expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
+    });
+
     it("retires a missing folder snapshot", async () => {
       const user = userEvent.setup();
       const retry = Promise.withResolvers<Response>();

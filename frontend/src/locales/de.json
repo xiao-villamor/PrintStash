@@ -3821,6 +3821,7 @@
   "shell.offlineHeading": "PrintStash ist offline",
   "shell.offlineHelp": "Zwischengespeicherte App-Bildschirme sind weiterhin verfügbar. Änderungen an Druckern und der Bibliothek erfordern eine Verbindung zu deinem Server.",
   "shell.retry": "Erneut versuchen",
+  "shell.unreachable": "PrintStash ist nicht erreichbar. Neuer Versuch läuft…",
   "stable": "Stabil",
   "beta": "Beta",
   "local": "Lokal",

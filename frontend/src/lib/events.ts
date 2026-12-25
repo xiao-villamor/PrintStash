@@ -17,12 +17,14 @@
 
 import { createEventsTicket } from "@/lib/api/work";
 import { isLoggedIn, onAuthChange } from "@/lib/auth-store";
+import { isConnectionFailure } from "@/lib/errors";
 import { withSessionRequest } from "@/lib/session-transport";
 import { getWsUrl } from "@/lib/api/request";
 import type { DerivativeState, JobState } from "@/types";
 
 export type EventNotice =
   | { type: "resync" }
+  | { type: "answered" }
   | { type: "derivative_policy" }
   | { type: "telemetry"; printer_id: number }
   | { type: "analytics_changed" }
@@ -62,6 +64,7 @@ export type EventSocketFactory = (signal: AbortSignal) => Promise<EventSocket>;
 
 const RECONNECT_MIN_MS = 1_000;
 const RECONNECT_MAX_MS = 30_000;
+const UNREACHABLE_RECONNECT_MAX_MS = 10_000;
 const IDLE_CLOSE_MS = 10_000;
 
 async function openEventSocket(signal: AbortSignal): Promise<EventSocket> {
@@ -160,14 +163,29 @@ function send(message: { subscribe: string } | { unsubscribe: string }): void {
   if (socket && open) socket.send(JSON.stringify(message));
 }
 
-function scheduleReconnect(): void {
+function scheduleReconnect(longestMs = RECONNECT_MAX_MS): void {
   if (reconnectTimer !== null || listeners.size === 0 || !isLoggedIn()) return;
-  const delay = Math.min(RECONNECT_MAX_MS, RECONNECT_MIN_MS * 2 ** failures);
+  const delay = Math.min(longestMs, RECONNECT_MIN_MS * 2 ** failures);
   failures += 1;
-  reconnectTimer = setTimeout(() => {
-    reconnectTimer = null;
-    void connect();
-  }, delay);
+  reconnectTimer = setTimeout(
+    () => {
+      reconnectTimer = null;
+      if (!document.hidden) void connect();
+    },
+    delay * (1 - Math.random() / 2),
+  );
+}
+
+function clearReconnect(): void {
+  if (reconnectTimer !== null) clearTimeout(reconnectTimer);
+  reconnectTimer = null;
+}
+
+function reconnectSoon(): void {
+  if (socket || connecting || document.hidden) return;
+  clearReconnect();
+  failures = 0;
+  scheduleReconnect();
 }
 
 async function connect(): Promise<void> {
@@ -179,11 +197,11 @@ async function connect(): Promise<void> {
   let next: EventSocket;
   try {
     next = await socketFactory(controller.signal);
-  } catch {
+  } catch (error) {
     if (version !== generation) return;
     ticketController = null;
     connecting = false;
-    scheduleReconnect();
+    scheduleReconnect(isConnectionFailure(error) ? UNREACHABLE_RECONNECT_MAX_MS : undefined);
     return;
   }
   if (version !== generation) {
@@ -212,9 +230,11 @@ async function connect(): Promise<void> {
     next.onopen = null;
     next.onclose = null;
     next.onmessage = null;
+    const refused = !open;
     socket = null;
     open = false;
     scheduleReconnect();
+    if (refused) deliver({ type: "answered" }, () => version === generation);
   };
 }
 
@@ -229,6 +249,8 @@ function retire(): void {
   disconnect();
   stopAuth?.();
   stopAuth = null;
+  window.removeEventListener("online", reconnectSoon);
+  document.removeEventListener("visibilitychange", reconnectSoon);
 }
 
 function disconnect(): void {
@@ -238,10 +260,7 @@ function disconnect(): void {
   ticketController?.abort();
   ticketController = null;
   connecting = false;
-  if (reconnectTimer !== null) {
-    clearTimeout(reconnectTimer);
-    reconnectTimer = null;
-  }
+  clearReconnect();
   const current = socket;
   socket = null;
   open = false;
@@ -278,6 +297,8 @@ export function subscribeEvents(listener: EventListener): () => void {
     failures = 0;
     void connect();
   });
+  window.addEventListener("online", reconnectSoon);
+  document.addEventListener("visibilitychange", reconnectSoon);
   void connect();
   let active = true;
   return () => {
@@ -290,6 +311,20 @@ export function subscribeEvents(listener: EventListener): () => void {
     if (socket === null) retire();
     else idleTimer = setTimeout(retire, IDLE_CLOSE_MS);
   };
+}
+
+export function whenServerReturns(resume: () => void): () => void {
+  const stop = subscribeEvents((notice) => {
+    if (notice.type !== "resync" && notice.type !== "answered") return;
+    stop();
+    resume();
+  });
+  if (socket && open) {
+    const doubted = socket;
+    doubted.onclose?.();
+    doubted.close();
+  }
+  return stop;
 }
 
 /**

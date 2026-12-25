@@ -1,4 +1,6 @@
 /** Installation metadata and offline copy share the application's locale registry. */
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { runInNewContext } from "node:vm";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createLocalizationAssets } from "../../scripts/localization-assets";
@@ -71,6 +73,26 @@ describe("running locale shell", () => {
     startShell();
 
     expect(shellState()).toEqual(["zh-CN", "/manifest.zh-CN.webmanifest"]);
+  });
+
+  it.each(SUPPORTED_LOCALES)("explains a lost connection in %s before React starts", (locale) => {
+    localStorage.setItem("printstash.locale", locale);
+    const html = readFileSync(resolve(import.meta.dirname, "../../index.html"), "utf8");
+    const notice = new DOMParser()
+      .parseFromString(html, "text/html")
+      .getElementById("startup-notice")!;
+    const texts = [...notice.querySelectorAll<HTMLElement>("[data-message]")];
+    document.body.append(notice);
+
+    startShell();
+
+    const { messages } = localeDefinitions[locale];
+    expect(texts.map((text) => text.textContent)).toEqual([
+      messages["shell.unreachable"],
+      messages["Something went wrong in this browser tab. Reload the page and try again."],
+      messages["Reload page"],
+    ]);
+    notice.remove();
   });
 
   it("keeps the shell on the latest locale when an earlier catalog finishes last", async () => {

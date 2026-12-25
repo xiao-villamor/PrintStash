@@ -419,6 +419,9 @@ for published builds.
   assets. API data, printer state, uploads, and library mutations always require
   a live connection to the self-hosted server and are never cached by the service
   worker.
+- Screens repeat the reads they lost in a connection drop once the server
+  answers. This needs a signed-in session. The sign-in page and shared links
+  keep their error until you try again.
 - English and Spanish establish the localization seam. Remaining feature-heavy
   screens will be extracted incrementally; untranslated strings fall back to
   English.

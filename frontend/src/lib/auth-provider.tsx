@@ -1,6 +1,8 @@
 "use client";
 
-import { ApiError } from "@/lib/errors";
+import { ApiError, isConnectionFailure } from "@/lib/errors";
+import { whenServerReturns } from "@/lib/events";
+import { RECOVERY_LIMIT } from "@/lib/read-recovery";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import {
   getUser,
@@ -78,7 +80,8 @@ export function AuthProvider({
       for (const controller of active.current)
         controller.abort(new DOMException("auth_provider_disposed", "AbortError"));
     };
-    function verifyStoredSession(hint: StoredUser, external = false) {
+    function verifyStoredSession(hint: StoredUser, external = false, attempt = 0) {
+      identityProbe.current?.abort();
       const current = new AbortController();
       identityProbe.current = current;
       const checkingVersion = getSessionVersion();
@@ -113,6 +116,12 @@ export function AuthProvider({
         })
         .catch((error: Error) => {
           if (!isCurrent()) return;
+          if (isConnectionFailure(error) && attempt < RECOVERY_LIMIT) {
+            const stopWaiting = whenServerReturns(() =>
+              verifyStoredSession(hint, external, attempt + 1),
+            );
+            current.signal.addEventListener("abort", stopWaiting);
+          }
           if (external && isTransientAuthFailure(error)) {
             // The failed probe owns this retry until another attempt or a
             // session event replaces it. Storage never supplies private identity.
@@ -125,12 +134,12 @@ export function AuthProvider({
             setLoading(false);
             return;
           }
-          identityProbe.current = null;
           if (isTransientAuthFailure(error)) {
             setUser(hint);
             setLoading(false);
             return;
           }
+          identityProbe.current = null;
           clearLogin();
         });
     }

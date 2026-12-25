@@ -94,6 +94,10 @@ export function useLibraryResult(
     (address.collection !== null ? destination.lookup.error?.message : null) ??
     folders.pages.error?.message ??
     null;
+  const failedReads = [
+    ...[query, folders.pages].filter((read) => read.isError && !read.isFetchNextPageError),
+    ...[destination.lookup].filter((read) => read.isError),
+  ];
   const loading = snapshot === null && !ready && error === null;
   const { settle } = startup;
   useEffect(() => {
@@ -110,13 +114,14 @@ export function useLibraryResult(
     ready,
     firstPage,
     unavailable,
+    refused: destination.refused,
     authority,
     onAuthorityRetired,
     refresh,
     refreshing,
     bindQuietRefresh,
     error,
-    pageError,
+    failedReads,
     loading,
     busy:
       refreshing?.status === "pending" ||

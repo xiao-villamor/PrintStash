@@ -7,24 +7,20 @@ import { parseAppSearch } from "@/lib/router-search";
 afterAll(() => router.history.destroy());
 
 describe("router", () => {
-  it("reloads when a route chunk cannot be loaded", () => {
-    const reload = vi.fn<() => void>();
-    vi.stubGlobal("window", { location: { reload } });
-    try {
-      router.options.defaultOnCatch?.(
-        new TypeError("Failed to fetch dynamically imported module"),
-        { componentStack: "" },
-      );
+  it("hands a route chunk that cannot be loaded to the page's recovery", () => {
+    const lost = vi.fn<() => void>();
+    window.addEventListener("printstash:code-lost", lost, { once: true });
 
-      expect(reload).toHaveBeenCalledOnce();
-      expect(sessionStorage.getItem("chunk-reload")).toBe("1");
-    } finally {
-      vi.unstubAllGlobals();
-      sessionStorage.removeItem("chunk-reload");
-    }
+    router.options.defaultOnCatch?.(new TypeError("Failed to fetch dynamically imported module"), {
+      componentStack: "",
+    });
+
+    expect(lost).toHaveBeenCalledOnce();
   });
 
-  it("does not consume the reload budget for a thrown string", () => {
+  it("does not ask for recovery after a thrown string", () => {
+    const lost = vi.fn<() => void>();
+    window.addEventListener("printstash:code-lost", lost, { once: true });
     // SAFETY: React can pass a thrown string at runtime; the callback checks instanceof Error.
     const onCatch = router.options.defaultOnCatch as (
       error: Error | string,
@@ -32,7 +28,8 @@ describe("router", () => {
     ) => void;
     onCatch("Failed to fetch dynamically imported module", { componentStack: "" });
 
-    expect(sessionStorage.getItem("chunk-reload")).toBeNull();
+    expect(lost).not.toHaveBeenCalled();
+    window.removeEventListener("printstash:code-lost", lost);
   });
 
   it.each([

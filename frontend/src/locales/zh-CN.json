@@ -3779,6 +3779,7 @@
   "shell.offlineHeading": "PrintStash 已离线",
   "shell.offlineHelp": "仍可使用缓存的应用界面。更改打印机和模型库需要连接到你的服务器。",
   "shell.retry": "重试",
+  "shell.unreachable": "无法连接到 PrintStash。正在重试…",
   "stable": "稳定",
   "beta": "测试版",
   "local": "本地",

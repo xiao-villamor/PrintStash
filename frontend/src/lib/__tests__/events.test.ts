@@ -11,6 +11,9 @@
  * predates. The server also closes the socket once the access behind it was
  * revoked; asking for the next ticket is what tells an ended session from a
  * smaller one.
+ *
+ * It is also the one place that knows the server went away and came back, so a
+ * read that was lost with the connection waits here instead of polling.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -67,6 +70,7 @@ const opened = vi.fn<() => Promise<EventSocket>>();
 beforeEach(async () => {
   vi.resetModules();
   vi.useFakeTimers();
+  vi.spyOn(Math, "random").mockReturnValue(0);
   stops = [];
   storeLogin("", { id: 7, username: "maker", email: null, is_superuser: false });
   sockets = [];
@@ -84,6 +88,7 @@ afterEach(() => {
   for (const stop of stops) stop();
   vi.clearAllTimers();
   vi.useRealTimers();
+  vi.restoreAllMocks();
 });
 
 /** Let the factory's promise resolve and the socket open. */
@@ -260,6 +265,176 @@ describe("subscribeEvents", () => {
     await vi.advanceTimersByTimeAsync(60_000);
 
     expect(opened).toHaveBeenCalledTimes(1);
+  });
+});
+
+function setHidden(hidden: boolean): void {
+  vi.spyOn(document, "hidden", "get").mockReturnValue(hidden);
+  document.dispatchEvent(new Event("visibilitychange"));
+}
+
+/** Longest wait between attempts once the backoff has stopped growing. */
+async function settledBackoff(status: number | null, code = String(status)): Promise<number> {
+  const { ApiError } = await import("@/lib/errors");
+  opened.mockRejectedValue(
+    status === null ? new TypeError("Failed to fetch") : new ApiError(status, code, code),
+  );
+  subscribe(vi.fn<(notice: EventNotice) => void>());
+  await vi.advanceTimersByTimeAsync(200_000);
+  const before = opened.mock.calls.length;
+  await vi.advanceTimersByTimeAsync(300_000);
+  return 300_000 / (opened.mock.calls.length - before);
+}
+
+describe("reconnecting to a server that is away", () => {
+  it.each([
+    { answer: "a refused connection", status: null },
+    { answer: "a proxy's 502", status: 502 },
+  ])("asks every ten seconds after $answer", async ({ status }) => {
+    expect(await settledBackoff(status)).toBe(10_000);
+  });
+
+  it("asks every thirty seconds after a refusal by PrintStash itself", async () => {
+    expect(await settledBackoff(503, "maintenance")).toBe(30_000);
+  });
+
+  it("spreads tabs over half of each wait", async () => {
+    vi.mocked(Math.random).mockReturnValue(1);
+    subscribe(vi.fn<(notice: EventNotice) => void>());
+    const socket = await connected();
+
+    socket.drop();
+    await vi.advanceTimersByTimeAsync(499);
+    expect(opened).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+
+    expect(opened).toHaveBeenCalledTimes(2);
+  });
+
+  it("stays quiet in a hidden tab", async () => {
+    subscribe(vi.fn<(notice: EventNotice) => void>());
+    const socket = await connected();
+    setHidden(true);
+
+    socket.drop();
+    await vi.advanceTimersByTimeAsync(600_000);
+
+    expect(opened).toHaveBeenCalledTimes(1);
+  });
+
+  it("reconnects when a hidden tab is shown again", async () => {
+    subscribe(vi.fn<(notice: EventNotice) => void>());
+    const socket = await connected();
+    setHidden(true);
+    socket.drop();
+    await vi.advanceTimersByTimeAsync(600_000);
+
+    setHidden(false);
+    await vi.advanceTimersByTimeAsync(1_000);
+
+    expect(opened).toHaveBeenCalledTimes(2);
+  });
+
+  it("cuts a long wait short when the network returns", async () => {
+    await settledBackoff(null);
+    const before = opened.mock.calls.length;
+
+    window.dispatchEvent(new Event("online"));
+    await vi.advanceTimersByTimeAsync(1_000);
+
+    expect(opened).toHaveBeenCalledTimes(before + 1);
+  });
+
+  it("ignores the network once nobody listens", async () => {
+    const stop = subscribe(vi.fn<(notice: EventNotice) => void>());
+    const socket = await connected();
+    socket.drop();
+    stop();
+
+    window.dispatchEvent(new Event("online"));
+    await vi.advanceTimersByTimeAsync(60_000);
+
+    expect(opened).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("whenServerReturns", () => {
+  const RESYNC = JSON.stringify({ type: "resync" });
+
+  function wait(): ReturnType<typeof vi.fn<() => void>> {
+    const resume = vi.fn<() => void>();
+    stops.push(events.whenServerReturns(resume));
+    return resume;
+  }
+
+  it("resumes once the server greets a new connection", async () => {
+    opened.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    const resume = wait();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(resume).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1_000);
+    const socket = await connected();
+
+    socket.frame(RESYNC);
+
+    expect(resume).toHaveBeenCalledOnce();
+  });
+
+  it("resumes only once per wait", async () => {
+    const resume = wait();
+    const socket = await connected();
+
+    socket.frame(RESYNC);
+    socket.frame(RESYNC);
+
+    expect(resume).toHaveBeenCalledOnce();
+  });
+
+  it("resumes when the server grants a ticket but a proxy blocks the socket", async () => {
+    const resume = wait();
+    await vi.advanceTimersByTimeAsync(0);
+
+    sockets[0].drop();
+
+    expect(resume).toHaveBeenCalledOnce();
+  });
+
+  it("doubts a connection that still claims to be open", async () => {
+    subscribe(vi.fn<(notice: EventNotice) => void>());
+    const stale = await connected();
+
+    const resume = wait();
+    expect(stale.close).toHaveBeenCalledOnce();
+    expect(resume).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1_000);
+    (await connected()).frame(RESYNC);
+
+    expect(resume).toHaveBeenCalledOnce();
+  });
+
+  it("does not resume a wait that was stopped", async () => {
+    const resume = vi.fn<() => void>();
+    subscribe(vi.fn<(notice: EventNotice) => void>());
+    const stop = events.whenServerReturns(resume);
+    stop();
+
+    (await connected()).frame(RESYNC);
+
+    expect(resume).not.toHaveBeenCalled();
+  });
+
+  it("does not resume after sign-out", async () => {
+    opened.mockRejectedValue(new TypeError("Failed to fetch"));
+    const resume = wait();
+    await vi.advanceTimersByTimeAsync(0);
+    const before = opened.mock.calls.length;
+
+    clearLogin();
+    window.dispatchEvent(new Event("online"));
+    await vi.advanceTimersByTimeAsync(60_000);
+
+    expect(opened).toHaveBeenCalledTimes(before);
+    expect(resume).not.toHaveBeenCalled();
   });
 });
 

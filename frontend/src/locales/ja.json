@@ -3779,6 +3779,7 @@
   "shell.offlineHeading": "PrintStash はオフラインです",
   "shell.offlineHelp": "キャッシュ済みのアプリ画面は引き続き利用できます。プリンターやライブラリを変更するには、サーバーへの接続が必要です。",
   "shell.retry": "再試行",
+  "shell.unreachable": "PrintStash に接続できません。再試行しています…",
   "stable": "安定版",
   "beta": "ベータ版",
   "local": "ローカル",
