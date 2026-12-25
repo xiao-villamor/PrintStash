@@ -53,8 +53,8 @@ Create `cases/<name>/`. Start from a failure that happened more than once.
 Write the request as a maintainer would, without hinting at the trap. Grade observable
 results. Then run it against `origin/main` and confirm that it fails for the intended reason
 before changing any guidance. Read the transcript of each failure: a broken sandbox looks
-like a bad agent. On a busy host, lower `-j` first: a run that times out is reported on its line
-but left out of `report`.
+like a bad agent. On a busy host, lower `-j` first: `report` counts the runs that
+ran out of time apart from the scores. Compare them only with runs from the same moment.
 
 ## Isolation
 

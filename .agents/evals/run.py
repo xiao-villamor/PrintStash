@@ -271,11 +271,13 @@ def line(record):
 
 
 def report(folder):
-    rows = {}
+    rows, unfinished = {}, {}
     for path in sorted(folder.glob("*/*/grade.json")):
         record = json.loads(path.read_text())
         if not record.get("error"):
             rows.setdefault(record["case"], []).append(record)
+        elif "'timeout'" in record["error"]:
+            unfinished[record["case"]] = unfinished.get(record["case"], 0) + 1
     print(f"{'case':28}{'pass':>7}{'score':>7}{'cost':>7}{'turns':>7}{'sec':>6}  failed checks")
     scores = []
     for name, records in rows.items():
@@ -293,6 +295,8 @@ def report(folder):
             f"{sum(r.get('turns', 0) for r in records) / n:>7.0f}{sum(r.get('seconds', 0) for r in records) / n:>6.0f}  "
             + ", ".join(f"{k} {v}/{n}" for k, v in sorted(misses.items(), key=lambda x: -x[1]))
         )
+    for name, count in unfinished.items():
+        print(f"{name:28}{count} more ran out of time")
     if scores:
         print(f"\nmean score {sum(s for s, _ in scores) / len(scores):.3f}   mean pass rate {sum(p for _, p in scores) / len(scores):.3f}")
 
