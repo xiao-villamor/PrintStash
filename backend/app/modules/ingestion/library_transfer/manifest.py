@@ -132,19 +132,21 @@ class PortableModel(BaseModel):
             if referenced or self.active_design_version_source_id is not None:
                 raise ValueError("design versions are referenced but not listed")
             return self
-        numbers: dict[int, int] = {}
+        seen_ids: set[int] = set()
+        previous_number: int | None = None
         for version in sorted(self.design_versions, key=lambda row: row.number):
-            if version.source_id in numbers or version.number in numbers.values():
+            if version.source_id in seen_ids or version.number == previous_number:
                 raise ValueError("design versions must be unique")
             if len(set(version.parent_source_ids)) != len(version.parent_source_ids):
                 raise ValueError("design version parents must be unique")
-            if any(parent not in numbers for parent in version.parent_source_ids):
+            if any(parent not in seen_ids for parent in version.parent_source_ids):
                 raise ValueError("design version parents must be earlier versions")
             for digest in version.source_hashes:
                 if len(digest) != 64 or any(c not in HEX_DIGITS for c in digest):
                     raise ValueError("design version source hash invalid")
-            numbers[version.source_id] = version.number
-        if not referenced <= set(numbers):
+            seen_ids.add(version.source_id)
+            previous_number = version.number
+        if not referenced <= seen_ids:
             raise ValueError("artifacts reference an unlisted design version")
         if any(
             artifact.design_version_source_id is None for artifact in self.artifacts
@@ -152,7 +154,7 @@ class PortableModel(BaseModel):
             raise ValueError("artifacts must name their design version")
         if (
             self.active_design_version_source_id is not None
-            and self.active_design_version_source_id not in numbers
+            and self.active_design_version_source_id not in seen_ids
         ):
             raise ValueError("active design version is not listed")
         return self
