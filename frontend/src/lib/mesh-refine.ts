@@ -53,29 +53,14 @@ export function refineSoup(positions: Float32Array, maxEdge: number): Float32Arr
         continue;
       }
       const edge = longest === ab ? 0 : longest === bc ? 1 : 2;
-      const from = top + edge * 3;
-      const to = top + ((edge + 1) % 3) * 3;
-      const m = [0, 1, 2].map((axis) => Math.fround((stack[from + axis] + stack[to + axis]) / 2));
-      const a = [stack[top], stack[top + 1], stack[top + 2]];
-      const b = [stack[top + 3], stack[top + 4], stack[top + 5]];
-      const c = [stack[top + 6], stack[top + 7], stack[top + 8]];
-      const [first, second] =
-        edge === 0
-          ? [
-              [a, m, c],
-              [m, b, c],
-            ]
-          : edge === 1
-            ? [
-                [a, b, m],
-                [a, m, c],
-              ]
-            : [
-                [a, b, m],
-                [m, b, c],
-              ];
-      stack.set(first.flat(), top);
-      stack.set(second.flat(), top + 9);
+      const firstMid = top + (edge === 0 ? 3 : 6);
+      const secondMid = top + 9 + (edge === 1 ? 3 : 0);
+      for (let index = 0; index < 9; index += 1) stack[top + 9 + index] = stack[top + index];
+      for (let axis = 0; axis < 3; axis += 1) {
+        const midpoint = Math.fround((stack[firstMid + axis] + stack[secondMid + axis]) / 2);
+        stack[firstMid + axis] = midpoint;
+        stack[secondMid + axis] = midpoint;
+      }
       depth += 2;
     }
   }

@@ -21,10 +21,13 @@ from app.modules.media.thumbnail_publication import (
     ThumbnailPublicationError,
     point_at,
     publish_thumbnail,
+    represent_active_version,
 )
 from app.modules.storage.storage_backend.runtime import get_backend
+from tests._statements import StatementLog
 from tests.factories import build_design_version
 from tests.factories.protocols import MakeFile, MakeModel
+from tests.fakes.sqlite_work import query_plans
 
 WEBP = b"RIFF\x1a\x00\x00\x00WEBPVP8 thumbnail-bytes"
 OTHER_WEBP = b"RIFF\x1a\x00\x00\x00WEBPVP8 other-thumbnail"
@@ -267,6 +270,81 @@ class TestPointAt:
 
         db_session.refresh(model)
         assert model.thumbnail_file_id == gcode.id
+
+
+class TestRepresentActiveVersion:
+    @pytest.mark.parametrize("mesh_id", [-1, 0, 10])
+    def test_prefers_the_newest_live_mesh(
+        self,
+        db_session: Session,
+        make_model: MakeModel,
+        make_file: MakeFile,
+        mesh_id: int,
+    ) -> None:
+        model = make_model()
+        make_file(model, id=-3, thumbnail_path="first.webp")
+        make_file(model, id=mesh_id, file_type=FileType.OBJ, thumbnail_path="mesh.webp")
+        make_file(model, id=-2, file_type=FileType.STL, thumbnail_path="older.webp")
+        make_file(
+            model,
+            file_type=FileType.STL,
+            trashed=True,
+            thumbnail_path="trash.webp",
+        )
+        make_file(model, file_type=FileType.STL, thumbnail_path=None)
+        inactive = build_design_version(db_session, model)
+        make_file(
+            model,
+            design_version=inactive,
+            file_type=FileType.STL,
+            thumbnail_path="inactive.webp",
+        )
+
+        represent_active_version(db_session, model)
+        db_session.flush()
+        db_session.refresh(model)
+
+        assert (model.thumbnail_file_id, model.thumbnail_path) == (mesh_id, "mesh.webp")
+
+    def test_falls_back_to_the_oldest_thumbnail(
+        self, db_session: Session, make_model: MakeModel, make_file: MakeFile
+    ) -> None:
+        model = make_model()
+        make_file(model, thumbnail_path="later.webp")
+        make_file(model, id=-1, thumbnail_path="first.webp")
+
+        represent_active_version(db_session, model)
+
+        assert (model.thumbnail_file_id, model.thumbnail_path) == (-1, "first.webp")
+
+    def test_clears_a_stale_thumbnail_when_none_qualify(
+        self, db_session: Session, make_model: MakeModel, make_file: MakeFile
+    ) -> None:
+        model = make_model()
+        old = make_file(model, thumbnail_path="old.webp")
+        build_design_version(db_session, model, activate=True)
+        model.thumbnail_file_id, model.thumbnail_path = old.id, old.thumbnail_path
+
+        represent_active_version(db_session, model)
+
+        assert (model.thumbnail_file_id, model.thumbnail_path) == (None, None)
+
+    def test_limits_the_thumbnail_lookup_to_the_active_version(
+        self, db_session: Session, make_model: MakeModel, make_file: MakeFile
+    ) -> None:
+        model = make_model()
+        make_file(model, thumbnail_path="first.webp")
+        make_file(model, thumbnail_path="later.webp")
+        db_session.refresh(model)
+
+        with query_plans(db_session) as plans, StatementLog().recording() as log:
+            represent_active_version(db_session, model)
+
+        assert any("design_version_id=?" in plan for plan in plans), plans
+        (statement,) = log.statements
+        sql = " ".join(statement.sql.split())
+        assert sql.startswith("SELECT files.id, files.thumbnail_path FROM files ")
+        assert " LIMIT " in sql
 
 
 class TestPublicationEnrollment:
