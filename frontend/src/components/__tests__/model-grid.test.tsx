@@ -60,6 +60,7 @@ import {
   memberSession,
   renderApp,
   type RenderAppOptions,
+  type RouteTable,
 } from "@/test-support/render";
 
 function aCollection(override: Partial<CollectionRead> = {}): CollectionRead {
@@ -5474,6 +5475,86 @@ describe("ModelBrowser", () => {
       fireEvent.dragLeave(main, { dataTransfer: fileDrag() });
 
       await waitFor(() => expect(screen.queryByText("Drop to upload")).toBeNull());
+    });
+  });
+
+  describe("undoing a deletion", () => {
+    const outcome = (failed: { model_id: number; reason: string }[]) => ({
+      succeeded_ids: failed.length ? [] : [1],
+      succeeded_count: failed.length ? 0 : 1,
+      failed,
+      failed_count: failed.length,
+    });
+    async function deleteThenUndo(answer: RouteTable[string]) {
+      const user = userEvent.setup();
+      const app = renderVault({
+        models: [aModelListItem({ id: 1, name: "Benchy" })],
+        routes: {
+          "POST /api/v1/models/batch/delete": json(outcome([])),
+          "POST /api/v1/models/batch/restore": answer,
+        },
+      });
+      await within(screen.getByRole("main")).findByText("Benchy");
+      await waitForLibraryActions();
+      await user.click(screen.getByRole("checkbox", { name: "Select Benchy" }));
+      await user.click(await screen.findByRole("button", { name: "Delete" }));
+      const dialog = await screen.findByRole("dialog");
+      await user.click(within(dialog).getByRole("button", { name: /Delete|Move to trash/ }));
+      await user.click(await screen.findByRole("button", { name: "Undo" }));
+      const pagesReadAfterUndo = () => {
+        const calls = app.requests();
+        const undone = calls.findIndex((call) => call.url.endsWith("/batch/restore"));
+        return calls.slice(undone).filter((call) => call.url.includes("/models/browse?"));
+      };
+      return { ...app, pagesReadAfterUndo };
+    }
+
+    it("says that the Models are back", async () => {
+      const app = await deleteThenUndo(json(outcome([])));
+
+      expect(await screen.findByText("Models restored")).toBeInTheDocument();
+      const sent = app.requestsWithMethod("POST").find((call) => call.url.endsWith("/restore"));
+      expect(JSON.parse(sent?.body ?? "{}")).toEqual({ model_ids: [1] });
+    });
+
+    it.each([
+      { reason: "model_not_found", message: "This model no longer exists." },
+      { reason: "collection_permission_denied", message: /permission/ },
+      { reason: "root_collection_admin_required", message: /^Only an administrator can use/ },
+      {
+        reason: "storage_cleanup_blocked",
+        message: /^The server had a problem\. Try again in a moment\./,
+      },
+    ])("gives the reason for a refusal: $reason", async ({ reason, message }) => {
+      await deleteThenUndo(json(outcome([{ model_id: 1, reason }])));
+
+      expect(await screen.findByText(message)).toBeInTheDocument();
+      expect(screen.queryByText("Models restored")).toBeNull();
+    });
+
+    it("shows what came back when one Model is refused", async () => {
+      const app = await deleteThenUndo(json(outcome([{ model_id: 1, reason: "model_not_found" }])));
+
+      await waitFor(() => expect(app.pagesReadAfterUndo()).not.toEqual([]));
+    });
+
+    describe("whose answer was lost", () => {
+      const lost = () => {
+        throw new TypeError("Failed to fetch");
+      };
+
+      it("says that the server was not reached", async () => {
+        await deleteThenUndo(lost);
+
+        expect(await screen.findByText(/^Couldn't reach the server\./)).toBeInTheDocument();
+        expect(screen.queryByText("Models restored")).toBeNull();
+      });
+
+      it("reads the library again", async () => {
+        const app = await deleteThenUndo(lost);
+
+        await waitFor(() => expect(app.pagesReadAfterUndo()).not.toEqual([]));
+      });
     });
   });
 

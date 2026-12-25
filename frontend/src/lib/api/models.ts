@@ -312,6 +312,12 @@ export function batchDeleteModels(modelIds: number[]): Promise<ModelBatchResult>
   });
 }
 
+export function batchRestoreModels(modelIds: number[]): Promise<ModelBatchResult> {
+  return sendJson<ModelBatchResult>("/api/v1/models/batch/restore", "POST", {
+    model_ids: modelIds,
+  });
+}
+
 export function listTrash(options: GetJsonOptions = {}): Promise<TrashedModelRead[]> {
   return getJson<TrashedModelRead[]>("/api/v1/models/trash", options);
 }

@@ -174,6 +174,7 @@ from app.schemas.models import (
     ManualPrintJobCreate,
     ModelBatchDelete,
     ModelBatchMove,
+    ModelBatchRestore,
     ModelBatchResult,
     ModelBatchTags,
     ModelCoverSource,
@@ -1928,6 +1929,29 @@ def batch_delete_models(
     session: Session = Depends(get_session),
 ) -> ModelBatchResult:
     return model_commands.batch_delete_models(
+        payload=payload, current_user=current_user, session=session
+    )
+
+
+@router.post(
+    "/batch/restore",
+    response_model=ModelBatchResult,
+    dependencies=[Depends(require_auth)],
+    summary="Restore several models from the trash",
+    description=(
+        "Restores each given model under the rules of a single restore. A model that "
+        "is missing, held by a purge or bound for a collection the caller may not edit "
+        "is reported in `failed`, and the others are still restored. A model that is "
+        "already live counts as restored and is left unchanged, so the request can be "
+        "repeated."
+    ),
+)
+def batch_restore_models(
+    payload: ModelBatchRestore,
+    current_user: User = Depends(require_user),
+    session: Session = Depends(get_session),
+) -> ModelBatchResult:
+    return model_commands.batch_restore_models(
         payload=payload, current_user=current_user, session=session
     )
 

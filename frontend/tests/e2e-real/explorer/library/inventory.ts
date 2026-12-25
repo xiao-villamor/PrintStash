@@ -65,7 +65,8 @@ export const WRITES = {
     batchTagModels: by("tag", "untag", "tag-several", "undo-tag"),
     batchDeleteModels: by("delete-several", "undo-delete"),
     batchSetRevisionLabels: by("label-revisions"),
-    restoreModel: by("restore", "restore-several", "undo-delete"),
+    batchRestoreModels: by("undo-delete"),
+    restoreModel: by("restore", "restore-several"),
     purgeModel: by("purge", "purge-several"),
     updateFileRevision: by("judge-revision", "recommend-revision"),
     replaceFileTags: {

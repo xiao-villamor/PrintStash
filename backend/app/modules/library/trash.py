@@ -13,7 +13,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Iterable
 
-from sqlalchemy import Integer, any_, false, func, literal, or_, update
+from sqlalchemy import Integer, and_, any_, false, func, literal, or_, update
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.sql import ColumnElement
 from sqlmodel import Session, col, delete, select
@@ -817,17 +817,25 @@ def _record_model_tombstones(session: Session, model: Model) -> None:
         record_source_tombstone(session, file_row, "model_trashed")
 
 
-def _clear_model_tombstones(session: Session, model: Model) -> None:
-    if model.id is None:
-        return
+def _clear_model_tombstones(session: Session, models: Iterable[Model]) -> None:
     now = utcnow()
-    for file_row in session.exec(select(File).where(File.model_id == model.id)).all():
-        _clear_file_tombstone(session, file_row, now=now)
+    for tombstone in session.exec(
+        select(ExternalLibraryTombstone)
+        .join(
+            File,
+            and_(
+                col(File.external_library_id) == ExternalLibraryTombstone.library_id,
+                col(File.source_key) == ExternalLibraryTombstone.source_key,
+            ),
+        )
+        .where(col(File.model_id).in_([model.id for model in models]))
+    ):
+        if tombstone.cleared_at is None:
+            tombstone.cleared_at = now
+            session.add(tombstone)
 
 
-def _clear_file_tombstone(
-    session: Session, file_row: File, *, now: datetime | None = None
-) -> None:
+def _clear_file_tombstone(session: Session, file_row: File) -> None:
     if file_row.external_library_id is None or not file_row.source_key:
         return
     tombstone = session.exec(
@@ -838,8 +846,23 @@ def _clear_file_tombstone(
         )
     ).first()
     if tombstone is not None:
-        tombstone.cleared_at = now or utcnow()
+        tombstone.cleared_at = utcnow()
         session.add(tombstone)
+
+
+def _is_owned_by_purge(resource) -> bool:
+    return getattr(resource, "purge_token", None) is not None
+
+
+def _stage_restore(session: Session, resource) -> None:
+    if isinstance(resource, (Model, MultipartModel, Document)):
+        resource.collection_id = restore_destination(session, resource)
+    resource.deleted_at = None
+    if hasattr(resource, "deleted_by"):
+        resource.deleted_by = None
+    if hasattr(resource, "updated_at"):
+        resource.updated_at = utcnow()
+    session.add(resource)
 
 
 def restore_resource(session: Session, resource, *, commit: bool = True) -> None:
@@ -851,20 +874,13 @@ def restore_resource(session: Session, resource, *, commit: bool = True) -> None
     """
     if resource.deleted_at is None:
         return
-    if getattr(resource, "purge_token", None) is not None:
+    if _is_owned_by_purge(resource):
         raise PurgeConflictError("storage_cleanup_blocked")
     if isinstance(resource, Model):
-        _clear_model_tombstones(session, resource)
+        _clear_model_tombstones(session, [resource])
     elif isinstance(resource, File):
         _clear_file_tombstone(session, resource)
-    if isinstance(resource, (Model, MultipartModel, Document)):
-        resource.collection_id = restore_destination(session, resource)
-    resource.deleted_at = None
-    if hasattr(resource, "deleted_by"):
-        resource.deleted_by = None
-    if hasattr(resource, "updated_at"):
-        resource.updated_at = utcnow()
-    session.add(resource)
+    _stage_restore(session, resource)
     if isinstance(resource, File):
         content_changed(session, "model", [resource.model_id])
     elif isinstance(resource, MultipartModel):
@@ -873,6 +889,23 @@ def restore_resource(session: Session, resource, *, commit: bool = True) -> None
         content_changed(session, type(resource).__name__.lower(), [resource.id])
     if commit:
         session.commit()
+
+
+def restore_models(session: Session, models: Iterable[Model]) -> list[Model]:
+    """Restore several Models without committing; return those a purge owns.
+
+    The same guard as ``restore_resource``, reported instead of raised so that one
+    refusal leaves the others restored. Models that are already live are kept as
+    they are. Caller owns the ``session.commit()``.
+    """
+    trashed_models = [model for model in models if model.deleted_at is not None]
+    refused = [model for model in trashed_models if _is_owned_by_purge(model)]
+    restored = [model for model in trashed_models if not _is_owned_by_purge(model)]
+    _clear_model_tombstones(session, restored)
+    for model in restored:
+        _stage_restore(session, model)
+    content_changed(session, "model", [model.id for model in restored])
+    return refused
 
 
 def soft_delete_multipart(

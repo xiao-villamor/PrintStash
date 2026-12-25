@@ -4,8 +4,8 @@ import type { EditingBase } from "@/types/editing";
 import {
   batchDeleteModels,
   batchMoveModels,
+  batchRestoreModels,
   batchTagModels,
-  restoreModel,
   updateModel,
 } from "@/lib/api/models";
 import { ApiError } from "@/lib/errors";
@@ -234,35 +234,52 @@ export async function tagLibraryModels(
   };
 }
 
+const emptyReceipt = (): ModelBatchResult => ({
+  succeeded_ids: [],
+  failed: [],
+  succeeded_count: 0,
+  failed_count: 0,
+});
+function appendReceipt(result: ModelBatchResult, part: ModelBatchResult): void {
+  result.succeeded_ids.push(...part.succeeded_ids);
+  result.failed.push(...part.failed);
+  result.succeeded_count += part.succeeded_count;
+  result.failed_count += part.failed_count;
+}
+
 export async function trashLibraryModels(
   client: QueryClient,
   ids: readonly number[],
 ): Promise<ModelBatchResult> {
-  const result: ModelBatchResult = {
-    succeeded_ids: [],
-    failed: [],
-    succeeded_count: 0,
-    failed_count: 0,
-  };
+  const result = emptyReceipt();
   await libraryWrites(client, async (attempt) => {
     for (let index = 0; index < ids.length; index += BATCH_LIMIT) {
       const selected = ids.slice(index, index + BATCH_LIMIT);
-      const part = await attempt(() => batchDeleteModels(selected), hasSucceeded);
-      result.succeeded_ids.push(...part.succeeded_ids);
-      result.failed.push(...part.failed);
-      result.succeeded_count += part.succeeded_count;
-      result.failed_count += part.failed_count;
+      appendReceipt(result, await attempt(() => batchDeleteModels(selected), hasSucceeded));
     }
   });
   return result;
 }
 
-/** Undo of a batch deletion. A refusal of one leaves the others restored. */
+/** Undo of a batch deletion. A refusal, or a lost block, leaves the others restored. */
 export async function restoreLibraryModels(
   client: QueryClient,
   ids: readonly number[],
-): Promise<void> {
-  await libraryWrites(client, (attempt) =>
-    Promise.all(ids.map((id) => attempt(() => restoreModel(id)))),
-  );
+): Promise<ModelBatchResult> {
+  const session = getSessionVersion();
+  const result = emptyReceipt();
+  const interruptions: unknown[] = [];
+  await libraryWrites(client, async (attempt) => {
+    for (let index = 0; index < ids.length; index += BATCH_LIMIT) {
+      requireSessionVersion(session);
+      const selected = ids.slice(index, index + BATCH_LIMIT);
+      try {
+        appendReceipt(result, await attempt(() => batchRestoreModels(selected), hasSucceeded));
+      } catch (error) {
+        interruptions.push(error);
+      }
+    }
+  });
+  if (interruptions.length) throw interruptions[0];
+  return result;
 }

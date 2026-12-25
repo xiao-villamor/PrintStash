@@ -1,6 +1,6 @@
 import type { LibraryBatchOutcome } from "@/features/library/batch-edits";
 import type { LibraryEntry } from "@/features/library/navigation-state";
-import { getErrorMessage } from "@/lib/errors";
+import { ApiError, getErrorMessage } from "@/lib/errors";
 import { uiText } from "@/lib/locale";
 import { toast } from "@/lib/toast";
 import type { CollectionNodeRead, ModelListItem } from "@/types";
@@ -32,6 +32,11 @@ export function modelFailures(failed: BatchFailures): string[] {
       value2: getErrorMessage(failure.reason),
     }),
   );
+}
+export function restoreRefusal(reason: string): Error {
+  return reason === "storage_cleanup_blocked"
+    ? new ApiError(500, reason, reason)
+    : new Error(reason);
 }
 export function warnSkipped(count: number, details: string[]) {
   toast.warning(uiText("{value1} skipped", { value1: String(count) }), details.join(" · "));

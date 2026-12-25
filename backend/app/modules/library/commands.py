@@ -39,7 +39,9 @@ from app.modules.library.edit_preconditions import (
     validate_batch,
 )
 from app.modules.library.edit_preconditions import claim as claim_edit
+from app.modules.library.restore_destination import restore_destination
 from app.modules.library.trash import (
+    restore_models,
     soft_delete_models,
 )
 from app.schemas.editing import EditingBase
@@ -48,6 +50,7 @@ from app.schemas.models import (
     ModelBatchDelete,
     ModelBatchFailure,
     ModelBatchMove,
+    ModelBatchRestore,
     ModelBatchResult,
     ModelBatchTags,
     ModelEditBatchResult,
@@ -471,6 +474,71 @@ def batch_delete_models(
             failed=[],
             succeeded_count=len(editable),
             failed_count=0,
+        )
+
+
+def _restore_refusal(
+    session: Session,
+    user: User,
+    model: Model | None,
+    roles: dict[int | None, CollectionRole | None],
+) -> str | None:
+    if model is None:
+        return "model_not_found"
+    destination = restore_destination(session, model)
+    if destination is None and not user.is_superuser:
+        return "root_collection_admin_required"
+    if not rbac.role_allows(roles[destination], CollectionRole.EDIT):
+        return "collection_permission_denied"
+    return None
+
+
+def batch_restore_models(
+    payload: ModelBatchRestore, current_user: User, session: Session
+) -> ModelBatchResult:
+    with rollback_on_failure(session):
+        if not current_user.is_active:
+            raise OperationError(
+                "collection_permission_denied", kind=ErrorKind.FORBIDDEN
+            )
+        model_ids = _dedupe_ids(payload.model_ids)
+        begin_write(session, immediate=True)
+        by_id = {
+            model.id: model
+            for model in session.exec(
+                select(Model)
+                .where(col(Model.id).in_(model_ids))
+                .order_by(col(Model.id))
+                .with_for_update()
+            )
+        }
+        roles = rbac.effective_roles_for_collections(
+            session,
+            current_user,
+            [restore_destination(session, model) for model in by_id.values()],
+        )
+        refusals: dict[int, str] = {}
+        for model_id in model_ids:
+            reason = _restore_refusal(session, current_user, by_id.get(model_id), roles)
+            if reason is not None:
+                refusals[model_id] = reason
+        for model in restore_models(
+            session, [by_id[id] for id in model_ids if id not in refusals]
+        ):
+            assert model.id is not None
+            refusals[model.id] = "storage_cleanup_blocked"
+        session.commit()
+        succeeded = [id for id in model_ids if id not in refusals]
+        failed = [
+            ModelBatchFailure(model_id=id, reason=refusals[id])
+            for id in model_ids
+            if id in refusals
+        ]
+        return ModelBatchResult(
+            succeeded_ids=succeeded,
+            failed=failed,
+            succeeded_count=len(succeeded),
+            failed_count=len(failed),
         )
 
 

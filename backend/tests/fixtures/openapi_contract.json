@@ -22399,6 +22399,25 @@
         "title": "ModelBatchMove",
         "type": "object"
       },
+      "ModelBatchRestore": {
+        "additionalProperties": false,
+        "properties": {
+          "model_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "maxItems": 500,
+            "minItems": 1,
+            "title": "Model Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "model_ids"
+        ],
+        "title": "ModelBatchRestore",
+        "type": "object"
+      },
       "ModelBatchResult": {
         "properties": {
           "failed": {
@@ -63253,6 +63272,53 @@
           }
         ],
         "summary": "Move several models to a collection",
+        "tags": [
+          "models"
+        ]
+      }
+    },
+    "/api/v1/models/batch/restore": {
+      "post": {
+        "description": "Restores each given model under the rules of a single restore. A model that is missing, held by a purge or bound for a collection the caller may not edit is reported in `failed`, and the others are still restored. A model that is already live counts as restored and is left unchanged, so the request can be repeated.",
+        "operationId": "batch_restore_models_api_v1_models_batch_restore_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ModelBatchRestore"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelBatchResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Restore several models from the trash",
         "tags": [
           "models"
         ]

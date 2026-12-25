@@ -6,7 +6,7 @@ import { userMessage } from "@/lib/errors";
 import { uiText } from "@/lib/locale";
 import { getSessionVersion } from "@/lib/session-transport";
 import { toast } from "@/lib/toast";
-import { modelFailures, warnSkipped, type BatchRun } from "./batch-run";
+import { modelFailures, restoreRefusal, warnSkipped, type BatchRun } from "./batch-run";
 
 /** Deletes sets, Models and folders in that order, while the visit that asked is on screen. */
 export function useBatchDelete({ selection, entry, refresh, busy, setBusy }: BatchRun) {
@@ -64,9 +64,10 @@ export function useBatchDelete({ selection, entry, refresh, busy, setBusy }: Bat
             count: Number(deletedModelIds.length),
           }),
           async () => {
-            await restoreLibraryModels(queryClient, deletedModelIds);
+            const { failed: refused } = await restoreLibraryModels(queryClient, deletedModelIds);
             void refresh();
-            toast.success(uiText("Models restored"));
+            if (refused.length) toast.error(restoreRefusal(refused[0].reason));
+            else toast.success(uiText("Models restored"));
           },
         );
       else if (succeeded) toast.success(uiText("Deleted {value1}", { value1: String(succeeded) }));

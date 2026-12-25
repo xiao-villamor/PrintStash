@@ -101,6 +101,31 @@ test.describe("batch actions", () => {
     await expect(purgeButtons).toHaveCount(0);
   });
 
+  test("undo of a batch delete brings both models back in one request", async ({ page }) => {
+    const stamp = Date.now();
+    const col = `e2e-batch-undelete-${stamp}`;
+    const names = [`e2e-batch-undelete-a-${stamp}`, `e2e-batch-undelete-b-${stamp}`];
+    await createCollectionViaVault(page, col);
+    for (const name of names) await ingestModelFixture(page, name, "gcode", { collection: col });
+    await page.goto(`/?c=${col}`);
+    await modelCard(page, names[0]).hover();
+    await page.getByRole("checkbox", { name: `Select ${names[0]}`, exact: true }).click();
+    await page.getByRole("button", { name: /Select all on screen \(2\)/ }).click();
+    await page.getByRole("button", { name: "Delete", exact: true }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "Delete", exact: true }).click();
+    for (const name of names) await expect(modelCard(page, name)).toHaveCount(0);
+    const restores: string[] = [];
+    page.on("request", (request) => {
+      if (request.url().endsWith("/restore")) restores.push(new URL(request.url()).pathname);
+    });
+
+    await page.getByRole("button", { name: "Undo" }).click();
+
+    await expect(page.getByText("Models restored")).toBeVisible();
+    for (const name of names) await expect(modelCard(page, name)).toBeVisible();
+    expect(restores).toEqual(["/api/v1/models/batch/restore"]);
+  });
+
   test("bulk-move a collection's models to another folder, then undo", async ({ page }) => {
     const stamp = Date.now();
     const source = `e2e-batch-move-src-${stamp}`;
