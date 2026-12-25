@@ -39,7 +39,8 @@ def _selection() -> dict:
 def _backend_rows() -> list[dict[str, str]]:
     """The complete backend matrix, which `main` always runs."""
     module = _selection()
-    return json.loads(module["outputs"](module["EVERYTHING"])["backend"])
+    rows = json.loads(module["outputs"](module["EVERYTHING"])["backend"])
+    return [dict(row, paths=module["BACKEND_SUITES"][row["suite"]]) for row in rows]
 
 
 def _selected(job: str) -> str:
@@ -576,6 +577,45 @@ class TestQuickGate:
     def test_gate_accepts_what_the_selection_left_out(self, path: str) -> None:
         assert self._gate(self._needs(path))
 
+    @pytest.mark.parametrize("event", ["pull_request", "push"])
+    def test_gate_refuses_substituted_paths(self, event: str) -> None:
+        needs = self._needs(".github/workflows/ci.yml")
+        outputs = needs["select"]["outputs"]
+        rows = json.loads(outputs["backend"])
+        for row in rows:
+            row["paths"] = "tests/unit"
+        outputs["backend"] = json.dumps(rows)
+
+        assert not self._gate(needs, event=event)
+
+    def test_backend_invocation_resolves_declared_targets(self) -> None:
+        backend = REPO_ROOT / "backend"
+        steps = _workflow("ci.yml")["jobs"]["backend"]["steps"]
+        step = next(s for s in steps if "./scripts/test.sh pr " in s.get("run", ""))
+        assert step["env"] == {"SUITE": "${{ matrix.suite }}"}
+        command = step["run"].replace("./scripts/test.sh", "printf '%s\\n'")
+        for suite, patterns in _selection()["BACKEND_SUITES"].items():
+            result = subprocess.run(
+                ["bash", "-ec", command],
+                cwd=backend,
+                env={**os.environ, "SUITE": suite},
+                capture_output=True,
+                text=True,
+            )
+            assert result.returncode == 0, (suite, result.stderr)
+            targets = [
+                path
+                for pattern in patterns.split()
+                for path in sorted(glob(pattern, root_dir=backend))
+            ]
+            assert result.stdout.splitlines() == [
+                "pr",
+                *targets,
+                "-q",
+                "--durations=20",
+                f"--critical-suite={suite}",
+            ]
+
     @pytest.mark.parametrize("result", ["skipped", "cancelled", "failure", None])
     @pytest.mark.parametrize("job", ["select", *_selection()["JOBS"]])
     def test_gate_rejects_a_selected_job_that_did_not_pass(
@@ -671,7 +711,7 @@ class TestQuickGate:
     )
     def test_gate_rejects_unusable_suites(self, suites: list[str]) -> None:
         needs = self._needs("docs/README.md")
-        rows = [{"suite": suite, "paths": "tests"} for suite in suites]
+        rows = [{"suite": suite} for suite in suites]
         needs["select"]["outputs"]["backend"] = json.dumps(rows)
 
         assert not self._gate(needs)
@@ -778,7 +818,8 @@ class TestQuickGate:
             if "./scripts/test.sh " in step.get("run", "")
         ]
 
-        assert "--critical-suite=${{ matrix.suite }}" in command
+        selector = '"$SUITE"' if workflow == "ci.yml" else "${{ matrix.suite }}"
+        assert f"--critical-suite={selector}" in command
 
     def test_critical_partitions_exist(self) -> None:
         manifest = json.loads((REPO_ROOT / "critical-capabilities.json").read_text())
@@ -805,7 +846,7 @@ class TestQuickGate:
     def test_runs_backend_pr_lane_once(self) -> None:
         jobs = _workflow("ci.yml")["jobs"]
         commands = _commands(jobs["backend"])
-        assert commands.count("./scripts/test.sh pr ${{ matrix.paths }} -q") == 1
+        assert commands.count('./scripts/test.sh pr "${paths[@]}" -q') == 1
         assert "./scripts/test.sh coverage" not in commands
         runner = (REPO_ROOT / "backend/scripts/test.sh").read_text()
         assert (

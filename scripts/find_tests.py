@@ -5,6 +5,7 @@ import re
 from collections import Counter
 from collections.abc import Iterator
 from dataclasses import dataclass
+from itertools import groupby
 from math import log
 from pathlib import Path
 
@@ -92,20 +93,35 @@ def _rank(matches: list[_Match]) -> list[Candidate]:
     frequency = Counter(word for _, title, scope in matches for word in title | scope)
     weight = {word: 1 + log(len(matches) / count) for word, count in frequency.items()}
 
+    def overlap(match: _Match) -> int:
+        return len(match[1] | match[2])
+
     def order(match: _Match) -> tuple:
         candidate, title, scope = match
         score = sum(
             weight[word] * (2 if word in title else 1) for word in sorted(title | scope)
         )
         return (
-            -len(title | scope),
+            -overlap(match),
             -score,
             len(candidate.title),
             candidate.path,
             candidate.line,
         )
 
-    return [candidate for candidate, _, _ in sorted(matches, key=order)]
+    ranked: list[Candidate] = []
+    for _, tied in groupby(sorted(matches, key=order), key=overlap):
+        seen: set[frozenset[str]] = set()
+        repeated: list[Candidate] = []
+        for candidate, title, scope in tied:
+            terms = frozenset(title | scope)
+            if terms in seen:
+                repeated.append(candidate)
+            else:
+                seen.add(terms)
+                ranked.append(candidate)
+        ranked.extend(repeated)
+    return ranked
 
 
 def ranked_tests(root: Path, query: str) -> list[Candidate]:

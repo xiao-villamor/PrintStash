@@ -477,6 +477,21 @@ def _outputs(repository: Path) -> dict[str, list | bool]:
 
 
 class TestCommand:
+    def test_rejects_an_unknown_backend_suite(self, repository: Path):
+        result = _run(repository, "--backend-paths", "unknown")
+
+        assert result.returncode == 2
+        assert not result.stdout
+        assert "unknown" in result.stderr
+        assert not (repository / "output").exists()
+
+    def test_refuses_partial_backend_suite(self, tmp_path: Path):
+        backend = tmp_path / "backend"
+        (backend / "tests/e2e/scripts").mkdir(parents=True)
+
+        with pytest.raises(ValueError, match="Empty test pattern"):
+            selection.backend_paths(backend, "e2e-b")
+
     def test_a_pull_request_writes_what_its_paths_select(self, repository: Path):
         result = _run(
             repository, "--event", "pull_request", "--into", "main", "--base", "HEAD^1"
@@ -486,7 +501,7 @@ class TestCommand:
         assert _outputs(repository) == {
             "jobs": ["backend"],
             "workflows": False,
-            "backend": [{"suite": "repository", "paths": "tests/repo"}],
+            "backend": [{"suite": "repository"}],
         }
 
     @pytest.mark.parametrize(
@@ -527,9 +542,9 @@ class TestCommand:
         written = _outputs(repository)
         assert written["workflows"] is True
         assert written["jobs"] == list(selection.JOBS)
-        assert {row["suite"]: row["paths"] for row in written["backend"]} == (
-            selection.BACKEND_SUITES
-        )
+        assert written["backend"] == [
+            {"suite": suite} for suite in selection.BACKEND_SUITES
+        ]
 
     def test_a_pull_request_into_another_branch_runs_everything(
         self, repository: Path

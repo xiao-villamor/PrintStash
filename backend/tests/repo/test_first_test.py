@@ -885,6 +885,26 @@ class TestCandidateSearch:
             == lookup(project, "--find", "stock entry depleted").stdout.splitlines()
         )
 
+    def test_includes_distinct_matches_before_repeated_terms(self, project):
+        examples = project / "backend/tests/e2e/test_labels.py"
+        examples.write_text(
+            "def test_stock_entry_repair(): pass\n"
+            + "".join(f"def test_label_entry_{i}(): pass\n" for i in range(8))
+        )
+        other = project / "backend/tests/e2e/test_stock.py"
+        other.write_text(
+            "".join(f"def test_stock_repair_{i}(): pass\n" for i in range(8))
+        )
+
+        result = lookup(project, "--find", "stock label entry repair")
+
+        assert result.returncode == 0, result.stderr
+        rows = result.stdout.splitlines()
+        assert len(rows) == 5
+        assert rows[0].endswith("  test_stock_entry_repair")
+        assert any("test_label_entry_" in row for row in rows[1:3])
+        assert any("test_stock_repair_" in row for row in rows[1:3])
+
     def test_skipped_declarations_do_not_hide_a_match(self, project):
         case = project / "backend/tests/e2e/test_stock.py"
         case.write_text(

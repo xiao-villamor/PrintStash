@@ -9,11 +9,12 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Iterator, Sequence
 from datetime import timedelta
 from typing import Literal
 
 from pydantic import TypeAdapter, ValidationError
-from sqlalchemy import update
+from sqlalchemy import NotNullable, update
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, col, or_, select
 
@@ -21,6 +22,7 @@ from app.core.errors import ErrorKind, OperationError
 from app.core.time import utcnow
 from app.db.models import (
     Collection,
+    CollectionRole,
     ExternalLibrary,
     File,
     FileType,
@@ -29,6 +31,7 @@ from app.db.models import (
     User,
 )
 from app.db.scopes import live
+from app.modules.identity.rbac import accessible_collection_ids_stmt
 from app.modules.media.fingerprints import ALGORITHM_VERSION
 from app.modules.similarity import pairs
 from app.modules.similarity.configuration import read_settings
@@ -39,6 +42,7 @@ Scope = Literal["library", "collections", "models", "sources"]
 _SCOPE: TypeAdapter[Scope] = TypeAdapter(Scope)
 TERMINAL = ("completed", "cancelled", "failed")
 REUSE_ATTEMPTS = 3
+MAX_SCOPE_IDS = 1000
 
 
 def _checked_scope(value: str, ids: object) -> tuple[Scope, tuple[int, ...]]:
@@ -48,7 +52,7 @@ def _checked_scope(value: str, ids: object) -> tuple[Scope, tuple[int, ...]]:
         raise OperationError("similarity_scope_invalid") from exc
     if (
         not isinstance(ids, list)
-        or len(ids) > 1000
+        or len(ids) > MAX_SCOPE_IDS
         or any(type(item) is not int or not 1 <= item < 2**63 for item in ids)
     ):
         raise OperationError("similarity_scope_invalid")
@@ -80,43 +84,79 @@ def normalize_scope(
     return normalized
 
 
+def _scope_allowed(actor: User, scope: Scope) -> bool:
+    return actor.is_superuser or scope in ("models", "collections")
+
+
+def _permitted_ids(
+    session: Session, actor: User, scope: Scope, requested: set[int]
+) -> set[int]:
+    if scope == "library":
+        return set()
+    if scope == "sources":
+        key = col(ExternalLibrary.id)
+        query = select(NotNullable(key))
+    elif scope == "models":
+        key = col(Model.id)
+        query = select(NotNullable(key)).where(
+            live(Model), editable_models(session, actor)
+        )
+    else:
+        key = col(Collection.id)
+        query = accessible_collection_ids_stmt(session, actor, CollectionRole.EDIT)
+    return set(session.exec(query.where(key.in_(sorted(requested)))))
+
+
 def _require_access(
     session: Session, actor: User, scope: Scope, normalized: tuple[int, ...]
 ) -> None:
-    if scope == "library":
-        if not actor.is_superuser:
-            raise OperationError("admin_required", kind=ErrorKind.FORBIDDEN)
-    elif scope == "sources":
-        if not actor.is_superuser:
-            raise OperationError("admin_required", kind=ErrorKind.FORBIDDEN)
-        found = session.exec(
-            select(ExternalLibrary.id).where(col(ExternalLibrary.id).in_(normalized))
-        ).all()
-        if len(found) != len(normalized):
-            raise OperationError(
-                "similarity_scope_unavailable", kind=ErrorKind.NOT_FOUND
-            )
-    elif scope == "models":
-        found = session.exec(
-            select(Model.id).where(
-                col(Model.id).in_(normalized),
-                live(Model),
-                editable_models(session, actor),
-            )
-        ).all()
-        if len(found) != len(normalized):
-            raise OperationError(
-                "similarity_scope_unavailable", kind=ErrorKind.NOT_FOUND
-            )
-    else:
-        from app.db.models import CollectionRole
-        from app.modules.identity.rbac import accessible_collection_ids
+    if not _scope_allowed(actor, scope):
+        raise OperationError("admin_required", kind=ErrorKind.FORBIDDEN)
+    requested = set(normalized)
+    if requested != _permitted_ids(session, actor, scope, requested):
+        raise OperationError("similarity_scope_unavailable", kind=ErrorKind.NOT_FOUND)
 
-        allowed = accessible_collection_ids(session, actor, CollectionRole.EDIT)
-        if not set(normalized) <= allowed:
-            raise OperationError(
-                "similarity_scope_unavailable", kind=ErrorKind.NOT_FOUND
+
+type _HistoryScopes = dict[int, tuple[int, ...]]
+
+
+def _history_batches(
+    entries: _HistoryScopes,
+) -> Iterator[tuple[set[int], _HistoryScopes]]:
+    targets: set[int] = set()
+    batch: _HistoryScopes = {}
+    for position, ids in entries.items():
+        if len(targets.union(ids)) > MAX_SCOPE_IDS:
+            yield targets, batch
+            targets, batch = set(), {}
+        targets.update(ids)
+        batch[position] = ids
+    if batch:
+        yield targets, batch
+
+
+def visible_history(
+    session: Session, actor: User, page: Sequence[SimilarityRun]
+) -> list[SimilarityRun]:
+    scopes: dict[Scope, _HistoryScopes] = {}
+    for position, row in enumerate(page):
+        if not actor.is_superuser and row.actor_id != actor.id:
+            continue
+        try:
+            scope, ids = _stored_scope(row)
+        except OperationError:
+            continue
+        if _scope_allowed(actor, scope):
+            scopes.setdefault(scope, {})[position] = ids
+
+    visible: set[int] = set()
+    for scope, entries in scopes.items():
+        for targets, batch in _history_batches(entries):
+            permitted = _permitted_ids(session, actor, scope, targets)
+            visible.update(
+                position for position, ids in batch.items() if permitted.issuperset(ids)
             )
+    return [row for position, row in enumerate(page) if position in visible]
 
 
 def active_scope_key(actor: User, scope: Scope, normalized: tuple[int, ...]) -> str:

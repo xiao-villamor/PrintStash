@@ -129,6 +129,107 @@ class TestQueryModel:
 
 
 class TestListRuns:
+    @pytest.mark.parametrize("distinct", [False, True], ids=["repeated", "distinct"])
+    def test_batches_history_permissions(
+        self,
+        db_session,
+        make_user,
+        make_collection,
+        make_model,
+        grant_role,
+        make_similarity_run,
+        sql_statements,
+        distinct,
+    ):
+        actor = make_user()
+        collection = make_collection()
+        grant_role(actor, collection, CollectionRole.EDIT)
+        first = make_model(collection=collection)
+        ids = []
+        for index in range(100):
+            model = make_model(collection=collection) if distinct and index else first
+            ids.append(
+                make_similarity_run(actor, model_ids=(model.id,), active=False).id
+            )
+        db_session.refresh(actor)
+        costs = []
+        for limit in (1, 100):
+            with sql_statements.recording():
+                page = service.list_runs(db_session, actor, limit=limit)
+            assert [row["id"] for row in page["items"]] == ids[::-1][:limit]
+            assert page["next_cursor"] == (ids[-1] if limit == 1 else None)
+            costs.append((sql_statements.count, sql_statements.max_bound_parameters))
+        assert [count for count, _ in costs] == [2, 2]
+        assert costs[1][1] <= costs[0][1] + (99 if distinct else 0)
+
+    def test_limits_history_to_permitted_scopes(
+        self,
+        db_session,
+        make_user,
+        make_collection,
+        make_model,
+        make_external_library,
+        grant_role,
+        make_similarity_run,
+        tmp_path,
+        sql_statements,
+    ):
+        actor = make_user()
+        admin = make_user(superuser=True)
+        allowed, hidden = make_collection("Editable"), make_collection("View only")
+        grant_role(actor, allowed, CollectionRole.EDIT)
+        grant_role(actor, hidden, CollectionRole.VIEW)
+        visible = make_model(collection=allowed)
+        private = make_model(collection=hidden)
+        source = make_external_library(tmp_path)
+
+        def run(scope, *ids):
+            return make_similarity_run(
+                actor, active=False, scope=scope, scope_ids_json=json.dumps(ids)
+            ).id
+
+        models = run("models", visible.id)
+        mixed = run("models", private.id, visible.id)
+        collections = run("collections", allowed.id)
+        both = run("collections", allowed.id, hidden.id)
+        sources = run("sources", source.id)
+        library = run("library")
+        run("sources", source.id, source.id + 100)
+        run("models", True)
+        run("collections", allowed.id + hidden.id + 100)
+        make_similarity_run(actor, active=False, scope_ids_json="[")
+        db_session.refresh(actor)
+        db_session.refresh(admin)
+        for user, expected, reads in (
+            (actor, [collections, models], 3),
+            (admin, [library, sources, both, collections, mixed, models], 4),
+        ):
+            with sql_statements.recording():
+                page = service.list_runs(db_session, user)
+            assert [row["id"] for row in page["items"]] == expected
+            assert sql_statements.count == reads
+
+    def test_bounds_history_scope_parameters(
+        self,
+        db_session,
+        make_user,
+        make_model,
+        make_similarity_run,
+        sql_statements,
+    ):
+        admin = make_user(superuser=True)
+        model = make_model()
+        visible = make_similarity_run(admin, active=False, model_ids=(model.id,))
+        for start in (10000, 11000):
+            make_similarity_run(
+                admin, active=False, model_ids=tuple(range(start, start + 1000))
+            )
+        db_session.refresh(admin)
+        with sql_statements.recording():
+            page = service.list_runs(db_session, admin)
+        assert [row["id"] for row in page["items"]] == [visible.id]
+        assert sql_statements.max_bound_parameters <= 1000
+
     def test_paginates_history(self, db_session, make_user, make_similarity_run):
         actor = make_user(superuser=True)
         older = make_similarity_run(actor, active=False)

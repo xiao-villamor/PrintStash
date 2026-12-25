@@ -159,6 +159,7 @@
     "app/modules/media/three_mf_preview.py",
     "app/modules/media/three_mf_profile.py",
     "app/modules/media/three_mf_scene.py",
+    "app/modules/media/three_mf_viewer_color.py",
     "app/modules/media/thumbnail_handoff.py",
     "app/modules/media/thumbnail_urls.py",
     "app/modules/media/viewer_mesh.py",

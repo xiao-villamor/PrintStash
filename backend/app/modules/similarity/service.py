@@ -9,7 +9,6 @@ from sqlalchemy import Select, func
 from sqlalchemy.orm import Session as SASession
 from sqlmodel import Session, col, or_, select
 
-from app.core.errors import OperationError
 from app.db.models import (
     File,
     GeometryFingerprint,
@@ -95,15 +94,9 @@ def list_runs(
     rows = session.exec(
         query.order_by(col(SimilarityRun.id).desc()).limit(limit + 1)
     ).all()
-    visible = []
-    for row in rows[:limit]:
-        try:
-            runs.require(session, actor, stored_id(row))
-        except OperationError:
-            continue
-        visible.append(project_run(row))
+    visible = runs.visible_history(session, actor, rows[:limit])
     return {
-        "items": visible,
+        "items": [project_run(row) for row in visible],
         "next_cursor": stored_id(rows[limit - 1]) if len(rows) > limit else None,
     }
 

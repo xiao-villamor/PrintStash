@@ -21,6 +21,8 @@ import subprocess
 import sys
 from collections.abc import Iterable
 from fnmatch import fnmatchcase
+from glob import glob
+from pathlib import Path
 
 WORKFLOW_INPUTS = {
     "APP-MAP.md",
@@ -295,16 +297,24 @@ def workflow_tests_changed(paths: list[str]) -> bool:
 def outputs(selected: frozenset[str], *, workflows: bool = True) -> dict[str, str]:
     """The step outputs: the jobs to run, and the rows of the backend matrix."""
     jobs = [job for job in JOBS if job in selected or job == "backend"]
-    rows = [
-        {"suite": suite, "paths": paths}
-        for suite, paths in BACKEND_SUITES.items()
-        if f"backend:{suite}" in selected
-    ]
+    rows = [{"suite": name} for name in BACKEND_SUITES if f"backend:{name}" in selected]
     return {
         "jobs": json.dumps(jobs),
         "backend": json.dumps(rows),
         "workflows": json.dumps(workflows),
     }
+
+
+def backend_paths(backend: Path, suite: str) -> list[str]:
+    targets = []
+    for pattern in BACKEND_SUITES[suite].split():
+        matched = sorted(glob(pattern, root_dir=backend))
+        if not matched:
+            raise ValueError(f"Empty test pattern in {suite}: {pattern}")
+        targets.extend(matched)
+    if not targets:
+        raise ValueError(f"Empty backend suite: {suite}")
+    return targets
 
 
 def changed_paths(base: str) -> list[str]:
@@ -324,7 +334,17 @@ def main() -> int:
     parser.add_argument("--into", help="the branch a pull request merges into")
     parser.add_argument("--base", help="the commit a pull request starts from")
     parser.add_argument("--explain", nargs="+", metavar="PATH", help="paths to look up")
+    parser.add_argument("--backend-paths", choices=BACKEND_SUITES)
     args = parser.parse_args()
+    if args.backend_paths:
+        try:
+            paths = backend_paths(
+                Path(__file__).resolve().parents[1] / "backend", args.backend_paths
+            )
+        except ValueError as exc:
+            parser.error(str(exc))
+        print(*paths, sep="\n")
+        return 0
     workflows = True
     if args.explain:
         for path in args.explain:

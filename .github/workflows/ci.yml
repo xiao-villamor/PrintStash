@@ -149,7 +149,12 @@ jobs:
             *) echo "Mapped test result does not match the selection" >&2; exit 1 ;;
           esac
       - name: Test backend once without external resources
-        run: ./scripts/test.sh pr ${{ matrix.paths }} -q --durations=20 --critical-suite=${{ matrix.suite }}
+        env:
+          SUITE: ${{ matrix.suite }}
+        run: |
+          targets=$(python3 ../scripts/ci_selection.py --backend-paths "$SUITE")
+          mapfile -t paths <<< "$targets"
+          ./scripts/test.sh pr "${paths[@]}" -q --durations=20 --critical-suite="$SUITE"
 
   printer-core:
     name: Printer core quick
@@ -587,8 +592,10 @@ jobs:
                 "integration-library-media", "integration-administration",
                 "integration-domains-b", "repository"] | sort) as $suites
             | (.select.outputs.jobs | fromjson) as $selected
-            | (.select.outputs.backend | fromjson | map(.suite) | sort) as $rows
+            | (.select.outputs.backend | fromjson) as $matrix
+            | ($matrix | map(.suite) | sort) as $rows
             | .select.result == "success"
+            and ($matrix | type == "array" and all(.[]; keys == ["suite"]))
             and (.select.outputs.workflows == "true"
               or ($event == "pull_request" and .select.outputs.workflows == "false"))
             and keys == ($all + ["select"] | sort)

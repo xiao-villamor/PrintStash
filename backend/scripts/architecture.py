@@ -146,8 +146,53 @@ def imports(
         def visit_annotation(self, node: ast.AST) -> None:
             previous = self.annotation
             self.annotation = True
-            self.visit(node)
+            self.visit_type(node)
             self.annotation = previous
+
+        def visit_type(self, node: ast.AST) -> None:
+            if isinstance(node, ast.Constant) and isinstance(node.value, str):
+                try:
+                    expression = ast.parse(node.value.strip(), filename, mode="eval")
+                except SyntaxError, ValueError, RecursionError:
+                    return
+                quoted = Visitor()
+                quoted.aliases = self.aliases.copy()
+                quoted.depth = self.depth
+                quoted.runtime = False
+                quoted.visit_annotation(expression.body)
+                return
+            if isinstance(node, ast.Subscript):
+                self.visit(node.value)
+                args = (
+                    node.slice.elts
+                    if isinstance(node.slice, ast.Tuple)
+                    else [node.slice]
+                )
+                kind = self.annotation_kind(node.value)
+                for index, item in enumerate(args):
+                    if kind == "Literal" or (kind == "Annotated" and index > 0):
+                        self.visit(item)
+                    else:
+                        self.visit_type(item)
+            elif isinstance(node, ast.List):
+                for item in node.elts:
+                    self.visit_type(item)
+            elif isinstance(node, ast.BinOp) and isinstance(node.op, ast.BitOr):
+                self.visit_type(node.left)
+                self.visit_type(node.right)
+            else:
+                self.visit(node)
+
+        def annotation_kind(self, value: ast.expr) -> str | None:
+            if isinstance(value, ast.Attribute):
+                return value.attr
+            if isinstance(value, ast.Name):
+                for module, _ in self.module_bindings(value):
+                    owner, _, kind = module.rpartition(".")
+                    if owner in ("typing", "typing_extensions"):
+                        return kind
+                return value.id
+            return None
 
         def visit_AnnAssign(self, node: ast.AnnAssign) -> None:
             self.visit_annotation(node.annotation)
@@ -170,9 +215,19 @@ def imports(
         def visit_FunctionDef(
             self, node: ast.FunctionDef | ast.AsyncFunctionDef | ast.Lambda
         ) -> None:
-            for default in [*node.args.defaults, *node.args.kw_defaults]:
+            args = node.args
+            positional = [*args.posonlyargs, *args.args]
+            first_default = len(positional) - len(args.defaults)
+            defaults: Aliases = {}
+            for parameter, default in zip(
+                [*positional[first_default:], *args.kwonlyargs],
+                [*args.defaults, *args.kw_defaults],
+                strict=True,
+            ):
                 if default is not None:
                     self.visit(default)
+                    if bindings := self.module_bindings(default):
+                        defaults[parameter.arg] = bindings
             if not isinstance(node, ast.Lambda):
                 for decorator in node.decorator_list:
                     self.visit(decorator)
@@ -184,7 +239,8 @@ def imports(
                 if isinstance(arg, ast.arg)
             ]
             for parameter in parameters:
-                self.visit_annotation(parameter)
+                if parameter.annotation is not None:
+                    self.visit_annotation(parameter.annotation)
             if not isinstance(node, ast.Lambda):
                 for type_param in node.type_params:
                     self.visit_annotation(type_param)
@@ -198,6 +254,7 @@ def imports(
             self.class_parent = None
             for parameter in parameters:
                 self.aliases.pop(parameter.arg, None)
+            self.aliases.update(defaults)
             if isinstance(node, ast.Lambda):
                 self.visit(node.body)
             else:
@@ -217,6 +274,18 @@ def imports(
                 return self.module_bindings(value.value)
             if isinstance(value, ast.Name):
                 return self.aliases.get(value.id, frozenset())
+            if isinstance(value, ast.Attribute):
+                parts = []
+                while isinstance(value, ast.Attribute):
+                    parts.append(value.attr)
+                    value = value.value
+                suffix = "." + ".".join(reversed(parts))
+                return frozenset(
+                    (root + suffix, runtime and dep.runtime)
+                    for root, runtime in self.module_bindings(value)
+                    for dep in result
+                    if not dep.symbol and dep.target == root + suffix
+                )
             if not isinstance(value, ast.Call):
                 return frozenset()
             match value.func:

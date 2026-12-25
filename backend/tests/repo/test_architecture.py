@@ -275,8 +275,24 @@ class TestImports:
             ("def f():\n    local = store\n    return local._client()", "deferred"),
             ("if TYPE_CHECKING:\n    local = store\n    local._client()", "type"),
             ("def f(store: store._client): return store._shadow()", "deferred"),
+            ("def f(store: 'store._client'): return store._shadow()", "type"),
+            ("def f() -> 'list[store._client]': ...", "type"),
+            ("value: 'store._client'", "type"),
+            ("def f(items: list['store._client']): ...", "type"),
+            ("value: dict[str, 'store._client']", "type"),
+            ("value: Annotated['store._client', 'hint']", "type"),
+            ("value: Callable[['store._client'], int]", "type"),
             ("def f(store=store._client()): return store._shadow()", "runtime"),
             ("def f(*, store=store._client()): return store._shadow()", "runtime"),
+            ("def f(first, local=store): local._client()", "deferred"),
+            ("def f(store=store, /): store._client()", "deferred"),
+            ("async def f(*, local=store, required): local._client()", "deferred"),
+            ("f = lambda local=store: local._client()", "deferred"),
+            (
+                "class C:\n    p = store\n    def f(self, local=p): local._client()",
+                "deferred",
+            ),
+            ("if TYPE_CHECKING:\n    def f(local=store): local._client()", "type"),
         ],
         ids=[
             "unpacked",
@@ -291,8 +307,21 @@ class TestImports:
             "function",
             "type",
             "annotation",
+            "quoted-parameter",
+            "quoted-return",
+            "quoted-variable",
+            "generic-argument",
+            "mapping-value",
+            "annotated-type",
+            "callable-parameter",
             "default",
             "keyword-default",
+            "module-default",
+            "same-name-default",
+            "keyword-module-default",
+            "lambda-default",
+            "class-default",
+            "type-default",
         ],
     )
     def test_tracks_direct_module_alias(self, use, kind):
@@ -304,6 +333,21 @@ class TestImports:
             "app.modules.library.commands -> app.modules.storage.backend._client"
         }
         assert {d.kind for d in dependencies if d.symbol == "_client"} == {kind}
+
+    def test_tracks_qualified_module_default(self):
+        source = (
+            "import app.modules.storage.backend\n"
+            "def f(local=app.modules.storage.backend): return local._client()\n"
+            "def g(local=app.modules.storage.backend.options): return local._other()\n"
+            "def h(app):\n"
+            "    def inner(local=app.modules.storage.backend): return local._shadow()"
+        )
+
+        dependencies = imports(source, "app.modules.library.commands")
+
+        assert [(d.target, d.symbol, d.kind) for d in dependencies if d.symbol] == [
+            ("app.modules.storage.backend", "_client", "deferred")
+        ]
 
     @pytest.mark.parametrize(
         "use",
@@ -317,6 +361,10 @@ class TestImports:
             "(local,) = (store,)\nlocal.public()",
             "(local := store).public()",
             "def f(store): return store._client()",
+            "def f(store, other=store): return store._client()",
+            "def f(store=external): return store._client()",
+            "def outer(store):\n    def f(local=store): local._client()",
+            "def f(local=store): local = other(); local._client()",
             "async def f(store, /): return store._client()",
             "def f(*, store): return store._client()",
             "def f(*store): return store._client()",
@@ -339,6 +387,10 @@ class TestImports:
             "unpacked-public",
             "walrus-public",
             "parameter",
+            "required-before-default",
+            "unrelated-default",
+            "outer-parameter",
+            "reassigned-default",
             "positional",
             "keyword",
             "args",
@@ -457,12 +509,38 @@ class TestImports:
 
         assert violations(imports(source, "app.modules.library.commands")) == set()
 
+    @pytest.mark.parametrize(
+        "use",
+        [
+            pytest.param("message = 'p._Private'", id="string"),
+            pytest.param("value: 'p._Private['", id="invalid"),
+            pytest.param("value: Literal['p._Private']", id="literal"),
+            pytest.param("value: list[Literal['p._Private']]", id="nested-literal"),
+            pytest.param(
+                "from typing import Literal as Lit\nvalue: Lit['p._Private']",
+                id="alias-literal",
+            ),
+            pytest.param(
+                "value: \"typing.Literal['p._Private']\"", id="quoted-literal"
+            ),
+            pytest.param("value: Annotated[int, 'p._Private']", id="metadata"),
+            pytest.param("value: '1 / 0'", id="never-evaluated"),
+        ],
+    )
+    def test_ignores_annotation_data(self, use):
+        source = f"from app.modules.storage import backend as p\n{use}"
+
+        dependencies = imports(source, "app.modules.library.commands")
+
+        assert violations(dependencies) == set()
+
     def test_detects_private_type_after_guard(self):
         source = (
             "if TYPE_CHECKING:\n"
             "    from app.modules.storage import capacity as storage\n"
             "def f(value: storage._Ledger) -> storage._Reader: ...\n"
             "state: storage._Ledger\n"
+            "entry: 'storage._Entry'\n"
             "storage._unbound()"
         )
 
@@ -470,7 +548,7 @@ class TestImports:
 
         assert {
             (d.symbol, d.kind) for d in dependencies if d.symbol.startswith("_")
-        } == {("_Ledger", "type"), ("_Reader", "type")}
+        } == {("_Ledger", "type"), ("_Reader", "type"), ("_Entry", "type")}
 
     @pytest.mark.parametrize(
         "branches, expected",

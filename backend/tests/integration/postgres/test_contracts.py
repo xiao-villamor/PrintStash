@@ -22,7 +22,7 @@ from alembic.runtime.migration import MigrationContext
 from alembic.script import ScriptDirectory
 from printstash_core.imports import CaptureManifestV2
 from printstash_core.mesh.measurements import VolumeLegacyUnassessed
-from sqlalchemy import inspect, text
+from sqlalchemy import event, inspect, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import Session, create_engine, select
@@ -48,6 +48,7 @@ from app.modules.identity.auth import create_refresh_token, rotate_refresh_token
 from app.modules.identity.printer_rbac import effective_printer_role
 from app.modules.identity.rbac import effective_collection_role
 from app.modules.library import provenance, saved_views
+from app.modules.similarity import service as similarity
 from app.schemas.saved_views import SavedViewCreate, SavedViewFilters, SavedViewUpdate
 from tests.containers import postgres_url
 from tests.factories import (
@@ -56,6 +57,7 @@ from tests.factories import (
     build_metadata,
     build_model,
     build_printer,
+    build_similarity_run,
     build_user,
     grant_collection_role,
     printer_config,
@@ -291,6 +293,44 @@ class TestCrud:
             session.add(printer_config("Conflicting default", is_default=True))
             with pytest.raises(IntegrityError):
                 session.commit()
+
+
+class TestSimilarityHistory:
+    def test_refuses_a_scope_split_across_grant_changes(self, postgres_engine):
+        with Session(postgres_engine) as writer, Session(postgres_engine) as reader:
+            actor = build_user(writer)
+            first = build_collection(writer, "First")
+            second = build_collection(writer, "Second")
+            before = grant_collection_role(writer, actor, first, CollectionRole.EDIT)
+            after = grant_collection_role(writer, actor, second, CollectionRole.VIEW)
+            left = build_model(writer, id=1, collection=first)
+            right = build_model(writer, id=1001, collection=second)
+            build_similarity_run(
+                writer, actor, model_ids=tuple(range(1, 1001)), active=False
+            )
+            build_similarity_run(
+                writer,
+                actor,
+                model_ids=(stored_id(left), stored_id(right)),
+                active=False,
+            )
+            viewer = reader.get(User, stored_id(actor))
+            assert viewer is not None
+            changed = False
+
+            @event.listens_for(reader.connection(), "after_cursor_execute")
+            def transfer_grant(_conn, _cursor, statement, *_args):
+                nonlocal changed
+                if not changed and "collection_permissions" in statement:
+                    before.role = CollectionRole.VIEW
+                    after.role = CollectionRole.EDIT
+                    writer.commit()
+                    changed = True
+
+            page = similarity.list_runs(reader, viewer)
+
+            assert changed
+            assert page["items"] == []
 
 
 class TestAsyncEngine:
