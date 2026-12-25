@@ -969,6 +969,24 @@ class TestCandidateSearch:
             "frontend/tests/stock.test.ts:1  reads entry",
         ]
 
+    def test_ignores_example_assertions_when_ranking_matches(self, project):
+        case = project / "backend/tests/e2e/test_stock.py"
+        source = (
+            "def test_stock_entry():\n"
+            '    """Example\n    placeholder\n    """\n'
+            "def test_stock_balance(): pass\n"
+        )
+        case.write_text(source)
+        before = lookup(project, "--find", "stock entry balance reserved")
+        assert before.returncode == 0, before.stderr
+        assert len(before.stdout.splitlines()) == 2
+        case.write_text(source.replace("placeholder", "assert reserved"))
+
+        after = lookup(project, "--find", "stock entry balance reserved")
+
+        assert after.returncode == 0, after.stderr
+        assert after.stdout == before.stdout
+
     def test_keeps_named_locations_ahead_of_assertion_matches(self, project):
         case = project / "backend/tests/e2e/test_stock.py"
         case.write_text(

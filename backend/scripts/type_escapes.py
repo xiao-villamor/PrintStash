@@ -37,9 +37,76 @@ def _last_name(node: ast.expr) -> str | None:
     return None
 
 
-def _type_expressions(
-    tree: ast.AST, modules: set[str], casts: set[str]
-) -> Iterator[ast.expr]:
+class _CastTargets(ast.NodeVisitor):
+    """Resolve cast calls in their own lexical scope, including local imports."""
+
+    def __init__(self) -> None:
+        self.bindings: dict[str, str] = {}
+        self.targets: list[ast.expr] = []
+
+    def visit_Import(self, node: ast.Import) -> None:
+        for item in node.names:
+            name = item.asname or item.name.partition(".")[0]
+            self.bindings[name] = item.name if item.asname else name
+
+    def visit_ImportFrom(self, node: ast.ImportFrom) -> None:
+        for item in node.names:
+            self.bindings[item.asname or item.name] = f"{node.module}.{item.name}"
+
+    def visit_Name(self, node: ast.Name) -> None:
+        if isinstance(node.ctx, (ast.Store, ast.Del)):
+            self.bindings.pop(node.id, None)
+
+    def visit_FunctionDef(
+        self, node: ast.FunctionDef | ast.AsyncFunctionDef | ast.Lambda
+    ) -> None:
+        if not isinstance(node, ast.Lambda):
+            for decorator in node.decorator_list:
+                self.visit(decorator)
+        self.visit(node.args)
+        outer = self.bindings
+        self.bindings = outer.copy()
+        for arg in ast.iter_child_nodes(node.args):
+            if isinstance(arg, ast.arg):
+                self.bindings.pop(arg.arg, None)
+        if isinstance(node, ast.Lambda):
+            self.visit(node.body)
+        else:
+            for statement in node.body:
+                self.visit(statement)
+        self.bindings = outer
+
+    visit_AsyncFunctionDef = visit_FunctionDef
+    visit_Lambda = visit_FunctionDef
+
+    def visit_ClassDef(self, node: ast.ClassDef) -> None:
+        outer = self.bindings
+        self.bindings = outer.copy()
+        self.generic_visit(node)
+        self.bindings = outer
+
+    def visit_Call(self, node: ast.Call) -> None:
+        func = node.func
+        parts = []
+        while isinstance(func, ast.Attribute):
+            parts.append(func.attr)
+            func = func.value
+        if isinstance(func, ast.Name) and func.id in self.bindings:
+            name = ".".join([self.bindings[func.id], *reversed(parts)])
+            module, _, method = name.rpartition(".")
+            if method == "cast" and (
+                module in TYPING or module.partition(".")[0] in OURS
+            ):
+                if node.args:
+                    self.targets.append(node.args[0])
+                else:
+                    self.targets.extend(
+                        k.value for k in node.keywords if k.arg == "typ"
+                    )
+        self.generic_visit(node)
+
+
+def _type_expressions(tree: ast.AST) -> Iterator[ast.expr]:
     """Every expression that a checker reads as a type, where a string is code."""
     for node in ast.walk(tree):
         match node:
@@ -60,18 +127,9 @@ def _type_expressions(
                 yield bound
             case ast.ClassDef(bases=bases):
                 yield from bases
-            case ast.Call(func=func, args=args, keywords=keywords) if (
-                isinstance(func, ast.Name)
-                and func.id in casts
-                or isinstance(func, ast.Attribute)
-                and func.attr == "cast"
-                and isinstance(func.value, ast.Name)
-                and func.value.id in modules
-            ):
-                if args:
-                    yield args[0]
-                else:
-                    yield from (arg.value for arg in keywords if arg.arg == "typ")
+    calls = _CastTargets()
+    calls.visit(tree)
+    yield from calls.targets
 
 
 def _quoted(node: ast.AST) -> Iterator[ast.expr]:
@@ -98,7 +156,6 @@ def _quoted(node: ast.AST) -> Iterator[ast.expr]:
 def _count_any(tree: ast.Module) -> int:
     names: set[str] = set()
     modules: set[str] = set()
-    casts: set[str] = set()
     for node in ast.walk(tree):
         match node:
             case ast.ImportFrom(module=str(module), names=aliases) if (
@@ -106,9 +163,6 @@ def _count_any(tree: ast.Module) -> int:
             ):
                 names |= {
                     item.asname or item.name for item in aliases if item.name == "Any"
-                }
-                casts |= {
-                    item.asname or item.name for item in aliases if item.name == "cast"
                 }
             case ast.Import(names=aliases):
                 modules |= {
@@ -125,9 +179,11 @@ def _count_any(tree: ast.Module) -> int:
                     count += module in modules
         return count
 
+    if not names and not modules:
+        return 0
     return used(tree) + sum(
         used(quoted)
-        for expression in _type_expressions(tree, modules, casts)
+        for expression in _type_expressions(tree)
         for quoted in _quoted(expression)
     )
 

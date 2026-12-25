@@ -178,9 +178,12 @@ def _rank(matches: list[_Match]) -> list[Candidate]:
 
 
 def ranked_tests(
-    root: Path, query: str, web_test_scopes: Callable[[str], dict[str, str]]
+    root: Path,
+    query: str,
+    web_test_scopes: Callable[[str], dict[str, str]],
+    active_label: Callable[[Candidate], str | None],
 ) -> list[Candidate]:
-    """Prefer named cases and retain their original rank if extra evidence is inactive."""
+    """Count each named match once, using only verified assertions to improve its rank."""
     terms = _terms(query)
     if len(terms) < 2:
         return []
@@ -241,19 +244,22 @@ def ranked_tests(
                 line += text.count("\n", offset, match.start())
                 offset = match.start()
                 by_name = bool(matched) and len(matched | scope) >= 2
+                extra = terms - scope - matched
+                if extra:
+                    body = line
+                    if pattern == WEB_DECLARATION:
+                        body += text.count("\n", offset, match.start("open"))
+                    evidence = extra & _terms(" ".join(_assertions(lines, body)))
+                    if evidence:
+                        case = Candidate(
+                            path, line + 1, title, group, frozenset(evidence)
+                        )
+                        if active_label(case) is not None:
+                            target = named if by_name else fallback
+                            target.append((case, matched, scope | evidence))
+                            continue
                 if by_name:
-                    case = Candidate(path, line + 1, title, group)
-                    named.append((case, matched, scope))
-                    if terms == matched | scope:
-                        continue
-                body = line
-                if pattern == WEB_DECLARATION:
-                    body += text.count("\n", offset, match.start("open"))
-                evidence = (terms - scope - matched) & _terms(
-                    " ".join(_assertions(lines, body))
-                )
-                if evidence:
-                    case = Candidate(path, line + 1, title, group, frozenset(evidence))
-                    target = named if by_name else fallback
-                    target.append((case, matched, scope | evidence))
+                    named.append(
+                        (Candidate(path, line + 1, title, group), matched, scope)
+                    )
     return _rank(named) + _rank(fallback)

@@ -7,6 +7,7 @@ import re
 import shlex
 from collections.abc import Iterator
 from dataclasses import dataclass, replace
+from functools import lru_cache
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -580,10 +581,10 @@ def web_test_scopes(path: str) -> dict[str, str]:
 
 
 def candidate_locations(query: str) -> list[str]:
-    from find_tests import CANDIDATE_ERRORS, ranked_tests, web_cases
+    from find_tests import CANDIDATE_ERRORS, Candidate, ranked_tests, web_cases
 
-    locations = []
-    for case in ranked_tests(ROOT, query, web_test_scopes):
+    @lru_cache(maxsize=512)
+    def active_label(case: Candidate) -> str | None:
         try:
             if case.path.endswith(".py"):
                 method = pytest_function(case.path, case.title, case.group)
@@ -592,24 +593,26 @@ def candidate_locations(query: str) -> list[str]:
                     or method[1].lineno != case.line
                     or not case.matches_python(method[1])
                 ):
-                    continue
-                label = method[0]
-            else:
-                active = active_test_source(case.path)
-                declarations = web_cases(active, case.title)
-                if (
-                    len(web_cases(source(case.path), case.title)) != 1
-                    or len(declarations) != 1
-                    or not case.matches_web(active, declarations[0])
-                ):
-                    continue
-                label = case.title
+                    return None
+                return method[0]
+            active = active_test_source(case.path)
+            declarations = web_cases(active, case.title)
+            if (
+                len(web_cases(source(case.path), case.title)) != 1
+                or len(declarations) != 1
+                or not case.matches_web(active, declarations[0])
+            ):
+                return None
+            return case.title
         except CANDIDATE_ERRORS:
+            return None
+
+    locations = []
+    for case in ranked_tests(ROOT, query, web_test_scopes, active_label):
+        label = active_label(case)
+        if label is None:
             continue
-        location = f"{case.path}:{case.line}  {label}"
-        if location in locations:
-            continue
-        locations.append(location)
+        locations.append(f"{case.path}:{case.line}  {label}")
         if len(locations) == 5:
             break
     return locations

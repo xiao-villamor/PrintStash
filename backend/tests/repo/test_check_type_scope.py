@@ -463,6 +463,12 @@ class TestEscapes:
                 id="quoted-qualified-keyword-cast",
             ),
             pytest.param(
+                "from typing import Any\nimport app.shared as shared\n"
+                "first = shared.cast('Any', 1)\n",
+                "Any",
+                id="quoted-reexported-cast",
+            ),
+            pytest.param(
                 "from typing import Any, TypeAlias\nOne: TypeAlias = 'Any'\n",
                 "Any",
                 id="quoted-alias",
@@ -552,6 +558,21 @@ class TestEscapes:
             pytest.param(
                 "from typing import Any\nfrom unrelated import cast\nfirst = cast('Any', 1)\n",
                 id="unrelated-cast",
+            ),
+            pytest.param(
+                "from typing import Any\n"
+                "def first(value):\n    from typing import cast as convert\n    return convert(str, value)\n"
+                "def second(convert):\n    return convert('Any', 1)\n",
+                id="other-functions-cast",
+            ),
+            pytest.param(
+                "from typing import Any\nimport typing as t\n"
+                "def second(t):\n    return t.cast('Any', 1)\n",
+                id="shadowed-module-cast",
+            ),
+            pytest.param(
+                "from typing import Any\nimport unrelated as t\nfirst = t.cast('Any', 1)\n",
+                id="unrelated-module-cast",
             ),
             pytest.param(
                 "from typing import no_type_check as bypass\n"
