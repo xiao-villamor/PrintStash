@@ -70,6 +70,7 @@
 
 ### Fixed
 
+- **Statistics → Rankings** and the **Never printed** panel load in libraries with more than 32,766 Models to list. They used to fail.
 - Building the images from a checkout works again. `docker buildx bake` builds the single container, and [deployment](docs/deployment.md#images-from-a-fork-or-a-local-build) shows how to build every image for your own registry.
 - **Statistics → Time series** keeps days without prints on the axis, so the chart runs to the end of the chosen range.
 - The **Library** panel on Home draws the columns of earlier weeks, which were invisible.
@@ -234,6 +235,7 @@
 
 ### Performance
 
+- **Statistics rankings in large libraries.** **Most printed Models** and **Top collections** read the first rows instead of every Model and collection, and totals and shares still count all of them. Sorting by another column asks the server for that order when the library has more than 50 rows. Scripts can do the same with [`limit`](docs/statistics.md).
 - **Statistics after a restart.** PrintStash keeps the analytics database's write log under 1 MiB and folds a log left by an earlier run into the file the first time it opens. The first Home or Statistics read after a restart no longer waits several seconds while that log is replayed.
 - **ZIP imports.** PrintStash can unpack the next file while saving the current one. It still confirms each file in order and checks that there is space for both. Import workers skip redundant queue checks as they finish batches. Advanced Compose forwards both [batch limits](docs/deployment.md) to the API.
 - **Large libraries.** Saving a file looks up its storage key directly, even with a long history of deleted files. The one-time index update pauses writes on SQLite. On PostgreSQL, reads and writes to the two storage tables can wait for the update to finish.

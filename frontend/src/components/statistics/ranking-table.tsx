@@ -2,13 +2,19 @@ import { useState, type ReactNode } from "react";
 
 import { Reading } from "@/components/statistics/figure";
 import { RankBand } from "@/components/statistics/ranking-list";
+import {
+  LARGEST_FIRST,
+  type RankingColumn,
+  type RankingOrder,
+} from "@/components/statistics/ranking-order";
 import { useRankGlide } from "@/components/statistics/use-rank-motion";
 import { namedFirst } from "@/lib/statistics-readings";
 import { SortableHeader } from "@/components/statistics/sortable-header";
 import { StatsPanel } from "@/components/statistics/stats-panel";
+import type { RankingTotals } from "@/lib/api/analytics";
 import { formatNumber } from "@/lib/format";
 import { uiText } from "@/lib/locale";
-import { nextSort, sortRows, type SortState } from "@/lib/table-sort";
+import { nextSort, sortRows } from "@/lib/table-sort";
 import { cn } from "@/lib/utils";
 import "./ranking-table.css";
 
@@ -33,31 +39,46 @@ export interface RankingRow {
   cells: RankingCell[];
 }
 
-type SortKey = "measure" | "name" | `column-${number}`;
-
 const SHOWN = 8;
 
-/**
- * One ranked list as a compact table: rank, the name on a band measured
- * against the leader, the ranked figure, its share of the whole, then the
- * supporting figures. Groups without a name rank after the named ones.
- */
-export function RankingTable({
-  title,
-  nameLabel,
-  measureLabel,
-  formatMeasure,
-  columns,
-  rows,
-}: {
+export interface RankingTableProps {
   title: string;
   nameLabel: string;
   measureLabel: string;
   formatMeasure: (value: number) => string;
   columns: string[];
   rows: RankingRow[];
+}
+
+/** A ranking that holds every row, sorted here by whichever column is chosen. */
+export function RankingTable(props: RankingTableProps) {
+  const [order, setOrder] = useState(LARGEST_FIRST);
+  return <OrderedRankingTable {...props} order={order} onOrder={setOrder} />;
+}
+
+/**
+ * One ranked list as a compact table: rank, the name on a band measured
+ * against the leader, the ranked figure, its share of the whole, then the
+ * supporting figures. Groups without a name rank after the named ones. Its
+ * owner holds the order; `whole` describes the groups that `rows` leaves out.
+ */
+export function OrderedRankingTable({
+  title,
+  nameLabel,
+  measureLabel,
+  formatMeasure,
+  columns,
+  rows,
+  whole,
+  order: sort,
+  onOrder,
+  notice,
+}: RankingTableProps & {
+  whole?: RankingTotals | null;
+  order: RankingOrder;
+  onOrder: (change: (current: RankingOrder) => RankingOrder) => void;
+  notice?: ReactNode;
 }) {
-  const [sort, setSort] = useState<SortState<SortKey>>({ key: "measure", direction: "desc" });
   const body = useRankGlide<HTMLTableSectionElement>();
   const counted = rows.filter((row) => row.measure > 0);
   const ranked = sortRows(
@@ -70,15 +91,16 @@ export function RankingTable({
     sort.direction,
   );
   const shown = namedFirst(ranked).slice(0, SHOWN);
-  const leader = Math.max(0, ...counted.map((row) => row.measure));
-  const total = counted.reduce((sum, row) => sum + row.measure, 0);
+  const leader = whole?.largest ?? Math.max(0, ...counted.map((row) => row.measure));
+  const total = whole?.total ?? counted.reduce((sum, row) => sum + row.measure, 0);
+  const groups = whole?.groups ?? ranked.length;
   const sortLabel =
     sort.key === "measure"
       ? measureLabel
       : sort.key === "name"
         ? nameLabel
         : (columns[Number(sort.key.slice("column-".length))] ?? measureLabel);
-  const header = (key: SortKey, label: string, align: "start" | "end", className: string) => (
+  const header = (key: RankingColumn, label: string, align: "start" | "end", className: string) => (
     <SortableHeader
       key={key}
       label={label}
@@ -86,18 +108,19 @@ export function RankingTable({
       direction={sort.direction}
       align={align}
       className={className}
-      onSort={() => setSort((current) => nextSort(current, key, key === "name" ? "asc" : "desc"))}
+      onSort={() => onOrder((current) => nextSort(current, key, key === "name" ? "asc" : "desc"))}
     />
   );
   return (
     <StatsPanel
       title={title}
       status={
-        ranked.length > SHOWN
-          ? uiText("stats.rankedTop", { shown: SHOWN, total: ranked.length, measure: sortLabel })
+        groups > SHOWN
+          ? uiText("stats.rankedTop", { shown: SHOWN, total: groups, measure: sortLabel })
           : uiText("stats.rankedBy", { measure: sortLabel })
       }
     >
+      {notice}
       {shown.length === 0 ? (
         <p className="px-4 py-6 text-sm text-muted-foreground">
           {uiText("No data for this period")}
