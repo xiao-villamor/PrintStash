@@ -70,6 +70,8 @@
 
 ### Fixed
 
+- **Sharing a Model.** If the list of links fails to load, you can retry it in the dialog. A link you just created stays available to copy during the retry. Switching accounts clears it.
+- **Natural language filters.** If you withdraw consent or an administrator disables the feature while a search is waiting to start, PrintStash keeps the original query local.
 - **Shared links.** When two people open a link at the same time, both visits now count. Links and Model captures with identical timestamps appear in a consistent order, newest entry first.
 - **Similar Models** now checks the parts of each file pair even when other files on the same two Models are identical. Run detection again to check pairs skipped by earlier versions.
 - **Bambu LAN** keeps recording a print when the printer sends an invalid plate number, layer number or nozzle diameter. A new print no longer inherits the previous print's counters.

@@ -33,8 +33,11 @@ export function createModelShare(
   return sendJson<ShareLinkCreated>(`/api/v1/models/${modelId}/shares`, "POST", payload);
 }
 
-export function listModelShares(modelId: number): Promise<ShareLinkRead[]> {
-  return getJson<ShareLinkRead[]>(`/api/v1/models/${modelId}/shares`, {});
+export function listModelShares(
+  modelId: number,
+  options?: { signal?: AbortSignal },
+): Promise<ShareLinkRead[]> {
+  return getJson<ShareLinkRead[]>(`/api/v1/models/${modelId}/shares`, options);
 }
 
 export function revokeShare(shareId: number): Promise<void> {

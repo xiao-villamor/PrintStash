@@ -772,70 +772,6 @@ class TestListForUser:
         assert [item.job_id for item in listed].count(job.id) == 1
 
 
-class TestFailed:
-    def test_lists_only_failed_jobs_newest_first(
-        self, store: JobStore, make_job
-    ) -> None:
-        now = utcnow()
-        older = make_job(state=JobState.FAILED, updated_at=now - timedelta(minutes=1))
-        newer = make_job(state=JobState.FAILED, updated_at=now)
-        make_job(state=JobState.COMPLETED)
-
-        assert [job.job_id for job in store.failed()] == [newer.id, older.id]
-
-    def test_tied_failures_break_by_job_id_at_the_limit(
-        self, store: JobStore, make_job
-    ) -> None:
-        tied = utcnow()
-        # Ascending ids, so insertion order cannot pass for the tiebreak.
-        failed = [
-            make_job(state=JobState.FAILED, updated_at=tied, id=f"job-failed-{index}")
-            for index in range(4)
-        ]
-
-        listed = store.failed(limit=2)
-
-        assert [job.job_id for job in listed] == [failed[3].id, failed[2].id]
-
-    def test_is_bounded(self, store: JobStore, make_job) -> None:
-        for _ in range(3):
-            make_job(state=JobState.FAILED)
-
-        assert len(store.failed(limit=2)) == 2
-
-    def test_resolves_a_failed_derivative_to_its_artifact(
-        self, store: JobStore, make_job, make_model, make_file
-    ) -> None:
-        model = make_model("Planning jig")
-        artifact = make_file(model, filename="jig.stl")
-        make_job(
-            kind=JobKind.DERIVATIVES_MESH,
-            state=JobState.FAILED,
-            subject=f"file/{artifact.id}",
-        )
-
-        (failure,) = store.failed()
-
-        assert failure.artifact is not None
-        assert failure.artifact.model_id == model.id
-        assert failure.artifact.model_name == "Planning jig"
-        assert failure.artifact.filename == "jig.stl"
-
-    def test_keeps_malformed_derivative_subjects_in_the_failure_list(
-        self, store: JobStore, make_job
-    ) -> None:
-        job = make_job(
-            kind=JobKind.DERIVATIVES_MESH,
-            state=JobState.FAILED,
-            subject="invalid-legacy-subject",
-        )
-
-        (failure,) = store.failed()
-
-        assert failure.job_id == job.id
-        assert failure.artifact is None
-
-
 class TestCounts:
     def test_counts_jobs_per_definition_state(self, store: JobStore, make_job) -> None:
         make_job(kind=JobKind.SOURCES_SCAN)
@@ -843,7 +779,8 @@ class TestCounts:
         make_job(kind=JobKind.SOURCES_SCAN, state=JobState.FAILED)
         make_job(kind=JobKind.BACKUPS_CREATE, state=JobState.RUNNING)
 
-        assert store.counts_by_definition() == {
+        activity = store.activity_by_definition()
+        assert {kind: item.counts for kind, item in activity.items()} == {
             "sources.scan": {"queued": 1, "failed": 2},
             "backups.create": {"running": 1},
         }

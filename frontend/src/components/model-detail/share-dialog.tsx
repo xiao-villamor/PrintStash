@@ -4,13 +4,17 @@ import { currentLocale } from "@/lib/locale";
 import { uiText } from "@/lib/locale";
 import { useUiLocale } from "@/lib/i18n";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Check, Copy, Loader2 } from "lucide-react";
 
-import { createModelShare, listModelShares, revokeShare } from "@/lib/api/share";
+import { onAuthChange } from "@/lib/auth-store";
+import { userMessage } from "@/lib/errors";
+import { useModelShares } from "@/lib/queries/share";
+import { getSessionVersion } from "@/lib/session-transport";
 import { copyText } from "@/lib/clipboard";
 import { toast } from "@/lib/toast";
-import { FileRead, ShareLinkRead } from "@/types";
+import type { FileRead } from "@/types";
+import { ErrorState } from "@/components/ui/error-state";
 import { Modal } from "@/components/ui/modal";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -34,22 +38,35 @@ function copyReached(text: string): Promise<boolean> {
   );
 }
 
-export function ShareDialog({
-  modelId,
-  modelName,
-  files,
-  open,
-  onClose,
-}: {
+type ShareDialogProps = {
   modelId: number;
   modelName?: string;
   files: FileRead[];
   open: boolean;
   onClose: () => void;
-}) {
+};
+
+export function ShareDialog(props: ShareDialogProps) {
+  const session = useSyncExternalStore(onAuthChange, getSessionVersion, getSessionVersion);
+  const [wasOpen, setWasOpen] = useState(props.open);
+  const [visit, setVisit] = useState(0);
+  if (props.open !== wasOpen) {
+    setWasOpen(props.open);
+    if (props.open) setVisit(visit + 1);
+  }
+  return <ShareForm key={`${session}:${props.modelId}:${visit}`} {...props} session={session} />;
+}
+
+function ShareForm({
+  modelId,
+  modelName,
+  files,
+  open,
+  onClose,
+  session,
+}: ShareDialogProps & { session: number }) {
   useUiLocale();
-  const [links, setLinks] = useState<ShareLinkRead[]>([]);
-  const [loading, setLoading] = useState(false);
+  const { list, create, revoke } = useModelShares(modelId, session, open);
   const [creating, setCreating] = useState(false);
   const [expiresInDays, setExpiresInDays] = useState(7);
   const [expiresError, setExpiresError] = useState<string | null>(null);
@@ -65,28 +82,14 @@ export function ShareDialog({
   const [lastToken, setLastToken] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
 
-  // Each open starts from a clean form. Adjusting state during the render that
-  // flips `open` (React's documented alternative to a reset effect) keeps the
-  // dialog from painting the previous session's selection for one frame.
-  const [wasOpen, setWasOpen] = useState(open);
-  if (open !== wasOpen) {
-    setWasOpen(open);
-    if (open) {
-      const recommended =
-        gcodeFiles.find((f) => f.is_recommended) ?? gcodeFiles[gcodeFiles.length - 1];
-      setRevisionScope(recommended ? "selected" : "all");
-      setSelectedRevisionIds(recommended ? [recommended.id] : []);
-      setLoading(true);
-    }
-  }
-
+  const active = useRef(open);
   useEffect(() => {
-    if (!open) return;
-    listModelShares(modelId)
-      .then(setLinks)
-      .catch((e) => toast.error(e))
-      .finally(() => setLoading(false));
-  }, [open, modelId]);
+    active.current = open;
+    return () => {
+      active.current = false;
+    };
+  }, [open]);
+  const current = () => active.current && session === getSessionVersion();
 
   async function doCreate() {
     if (!Number.isInteger(expiresInDays) || expiresInDays < 1 || expiresInDays > 365) {
@@ -97,22 +100,24 @@ export function ShareDialog({
     setExpiresError(null);
     setCreating(true);
     try {
-      const created = await createModelShare(modelId, {
+      const created = await create({
         expires_in_days: expiresInDays,
         allow_download: allowDownload,
         revision_file_ids: revisionScope === "selected" ? selectedRevisionIds : null,
       });
+      if (!current()) return;
       const full = shareUrl(created.url);
       setLastToken(full);
-      if (await copyReached(full)) toast.success(uiText("Share link created and copied."));
+      const reached = await copyReached(full);
+      if (!current()) return;
+      if (reached) toast.success(uiText("Share link created and copied."));
       else
         toast.warning(
           uiText("Share link created."),
           uiText("Copy failed. Select the text and copy it manually."),
         );
-      setLinks(await listModelShares(modelId));
     } catch (e) {
-      toast.error(e);
+      if (current()) toast.error(e);
     } finally {
       setCreating(false);
     }
@@ -120,16 +125,17 @@ export function ShareDialog({
 
   async function doRevoke(id: number) {
     try {
-      await revokeShare(id);
-      setLinks(await listModelShares(modelId));
+      await revoke(id);
     } catch (e) {
-      toast.error(e);
+      if (current()) toast.error(e);
     }
   }
 
   async function copyLast() {
     if (!lastToken) return;
-    if (!(await copyReached(lastToken))) {
+    const reached = await copyReached(lastToken);
+    if (!current()) return;
+    if (!reached) {
       toast.error(uiText("Copy failed. Select the text and copy it manually."));
       return;
     }
@@ -305,13 +311,21 @@ export function ShareDialog({
           {/* Existing */}
           <div>
             <h4 className="mb-2 text-sm font-semibold text-foreground">{uiText("Active links")}</h4>
-            {loading ? (
+            {list.isPending ? (
               <Loader2 className="h-4 w-4 animate-spin text-on-surface-variant" />
-            ) : links.length === 0 ? (
+            ) : list.isError ? (
+              <ErrorState
+                layout="inline"
+                message={userMessage(list.error)}
+                retryLabel={uiText("Retry")}
+                retrying={list.isFetching}
+                onRetry={() => void list.refetch()}
+              />
+            ) : list.data.length === 0 ? (
               <p className="text-field text-muted-foreground">{uiText("No share links yet.")}</p>
             ) : (
               <div className="divide-y divide-border border-y border-border">
-                {links.map((l) => (
+                {list.data.map((l) => (
                   <div key={l.id} className="flex items-center justify-between gap-4 py-4">
                     <div className="min-w-0">
                       <p className="text-sm font-medium text-on-surface">

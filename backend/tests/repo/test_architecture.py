@@ -1069,8 +1069,17 @@ class TestMutualOwnerDependencies:
             ("printing", "library", "costing", "multipart_models"),
             ("notifications", "administration", "notifications", "runtime_config"),
             ("work", "ingestion", "jobs", "staging_leases"),
+            ("work", "derivatives", "contracts", "kinds"),
         ],
-        ids=["media", "analytics", "derivatives", "printing", "notifications", "work"],
+        ids=[
+            "media",
+            "analytics",
+            "derivatives",
+            "printing",
+            "notifications",
+            "work",
+            "work-derivatives",
+        ],
     )
     def test_rejects_reverse_module_imports(
         self, tmp_path, wrapper, kind, provider, consumer, module, reference

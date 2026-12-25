@@ -11,7 +11,7 @@ import json
 import re
 import uuid
 from collections.abc import Callable, Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any, Optional, cast
 
@@ -26,19 +26,16 @@ from app.core.time import ensure_utc, utcnow
 from app.db.affected import affected
 from app.db.models import (
     ACTIVE_JOB_STATES,
-    File,
     IngestionScratchWindow,
     Job,
     JobKind,
     JobState,
-    Model,
     StagingLease,
     WorkPriority,
 )
-from app.db.scopes import live
 from app.db.session import get_session_factory
 from app.db.transactions import begin_write
-from app.schemas.jobs import JobFailedItem, JobStatus, WorkFailure, WorkFailureArtifact
+from app.schemas.jobs import JobFailedItem, JobStatus
 
 from .contracts import JobOutcome
 
@@ -211,7 +208,7 @@ class Settlement:
 # Every Job listing and retention window agrees on one total order, so the
 # rows a page shows, the rows its summaries cover, and the rows retention keeps
 # are the same set even when several Jobs share an update timestamp.
-_NEWEST_FIRST = (col(Job.updated_at).desc(), col(Job.id).desc())
+NEWEST_FIRST = (col(Job.updated_at).desc(), col(Job.id).desc())
 
 
 # Reuse statement shapes, never their answers. A publisher only needs the
@@ -230,8 +227,14 @@ _LOCK_EXECUTION = (
 )
 
 
+@dataclass(slots=True)
+class DefinitionActivity:
+    counts: dict[JobState, int] = field(default_factory=dict)
+    last_finished_at: datetime | None = None
+
+
 class JobStore:
-    """Every read and write of Job rows goes through this one owner."""
+    """Own Job transitions and the status projections shared by callers."""
 
     def __init__(self) -> None:
         self._listeners: list[Any] = []
@@ -800,13 +803,13 @@ class JobStore:
             active = session.exec(
                 select(Job)
                 .where(*scope, col(Job.state).in_(ACTIVE_JOB_STATES))
-                .order_by(*_NEWEST_FIRST)
+                .order_by(*NEWEST_FIRST)
                 .limit(1000)
             ).all()
             terminal = session.exec(
                 select(Job)
                 .where(*scope, col(Job.state).in_(TERMINAL_STATES))
-                .order_by(*_NEWEST_FIRST)
+                .order_by(*NEWEST_FIRST)
                 .limit(terminal_limit)
             ).all()
             tracked = (
@@ -833,7 +836,7 @@ class JobStore:
                     col(Job.id).in_(
                         select(Job.id)
                         .where(*scope, col(Job.state).in_(TERMINAL_STATES))
-                        .order_by(*_NEWEST_FIRST)
+                        .order_by(*NEWEST_FIRST)
                         .limit(terminal_limit)
                     ),
                     col(Job.id).in_(tracked_job_ids),
@@ -842,79 +845,25 @@ class JobStore:
             attach_summaries(session, statuses, selected)
             return statuses
 
-    def failed(
-        self, *, limit: int = 50, excluded_kinds: Sequence[JobKind] = ()
-    ) -> list[WorkFailure]:
-        from app.modules.derivatives.kinds import file_id_of, is_derivative
-
-        from .staging_views import attach_summaries
-
-        with get_session_factory().scoped_session() as session:
-            query = (
-                select(Job)
-                .where(
-                    Job.state == JobState.FAILED, col(Job.kind).not_in(excluded_kinds)
-                )
-                .order_by(*_NEWEST_FIRST)
-                .limit(limit)
-            )
-            rows = session.exec(query).all()
-            statuses = [status_of(row) for row in rows]
-            attach_summaries(
-                session,
-                statuses,
-                select(Job.id).where(col(Job.id).in_([row.id for row in rows])),
-            )
-            targets: dict[str, int] = {}
-            for row in rows:
-                if not is_derivative(row.kind):
-                    continue
-                try:
-                    targets[row.id] = file_id_of(row.subject_key)
-                except ValueError:
-                    # Failed legacy or malformed intents still belong in the list.
-                    continue
-            artifacts = (
-                {
-                    file_id: WorkFailureArtifact(
-                        model_id=model_id, model_name=model_name, filename=filename
-                    )
-                    for file_id, model_id, model_name, filename in session.exec(
-                        select(
-                            File.id, File.model_id, Model.name, File.original_filename
-                        )
-                        .join(Model, col(Model.id) == col(File.model_id))
-                        .where(
-                            live(File),
-                            live(Model),
-                            col(File.id).in_(set(targets.values())),
-                        )
-                    )
-                }
-                if targets
-                else {}
-            )
-            return [
-                WorkFailure(
-                    **status.model_dump(),
-                    artifact=artifacts.get(file_id)
-                    if (file_id := targets.get(status.job_id)) is not None
-                    else None,
-                )
-                for status in statuses
-            ]
-
-    def counts_by_definition(self) -> dict[JobKind, dict[JobState, int]]:
+    def activity_by_definition(self) -> dict[JobKind, DefinitionActivity]:
         with get_session_factory().scoped_session() as session:
             rows = session.exec(
-                select(Job.kind, Job.state, func.count(col(Job.id))).group_by(
-                    Job.kind, Job.state
-                )
+                select(
+                    col(Job.kind),
+                    col(Job.state),
+                    func.count(col(Job.id)),
+                    func.max(col(Job.finished_at)),
+                ).group_by(col(Job.kind), col(Job.state))
             ).all()
-        counts: dict[JobKind, dict[JobState, int]] = {}
-        for kind, state, count in cast(Sequence[tuple[JobKind, JobState, int]], rows):
-            counts.setdefault(kind, {})[state] = int(count)
-        return counts
+        activity: dict[JobKind, DefinitionActivity] = {}
+        for kind, state, count, finished in rows:
+            item = activity.setdefault(kind, DefinitionActivity())
+            item.counts[state] = count
+            if finished is not None and (
+                item.last_finished_at is None or finished > item.last_finished_at
+            ):
+                item.last_finished_at = finished
+        return activity
 
     def snapshot_counts(self) -> dict[str, int]:
         """Count Jobs by state, plus a total and the number that look stuck."""
@@ -987,7 +936,7 @@ class JobStore:
                 keep = (
                     select(Job.id)
                     .where(col(Job.owner_user_id) == owner)
-                    .order_by(*_NEWEST_FIRST)
+                    .order_by(*NEWEST_FIRST)
                     .limit(settings.jobs_retention_per_user)
                 )
                 removed += affected(

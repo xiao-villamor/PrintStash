@@ -1,0 +1,126 @@
+"""Administrative failure history retains Jobs while hiding unavailable Artifact context."""
+
+from datetime import timedelta
+
+import pytest
+
+from app.core.time import utcnow
+from app.db.models import DerivativeKind, DerivativeState, JobKind, JobState
+from app.modules.administration.work_overview import failed_jobs, overview
+from app.modules.work.jobs import jobs
+
+
+class TestFailedJobs:
+    def test_lists_only_failed_jobs_newest_first(self, make_job) -> None:
+        now = utcnow()
+        older = make_job(state=JobState.FAILED, updated_at=now - timedelta(minutes=1))
+        newer = make_job(state=JobState.FAILED, updated_at=now)
+        make_job(state=JobState.COMPLETED)
+
+        assert [job.job_id for job in failed_jobs()] == [newer.id, older.id]
+
+    def test_tied_failures_break_by_job_id_at_the_limit(self, make_job) -> None:
+        tied = utcnow()
+        # Ascending ids, so insertion order cannot pass for the tiebreak.
+        failed = [
+            make_job(state=JobState.FAILED, updated_at=tied, id=f"job-failed-{index}")
+            for index in range(4)
+        ]
+
+        listed = failed_jobs(limit=2)
+
+        assert [job.job_id for job in listed] == [failed[3].id, failed[2].id]
+
+    def test_is_bounded(self, make_job) -> None:
+        make_job(state=JobState.FAILED)
+        make_job(state=JobState.FAILED)
+        make_job(state=JobState.FAILED)
+
+        assert len(failed_jobs(limit=2)) == 2
+
+    def test_resolves_a_failed_derivative_to_its_artifact(
+        self, make_job, make_model, make_file
+    ) -> None:
+        model = make_model("Planning jig")
+        artifact = make_file(model, filename="jig.stl")
+        make_job(
+            kind=JobKind.DERIVATIVES_MESH,
+            state=JobState.FAILED,
+            subject=f"file/{artifact.id}",
+        )
+
+        (failure,) = failed_jobs()
+
+        assert failure.artifact is not None
+        assert failure.artifact.model_id == model.id
+        assert failure.artifact.model_name == "Planning jig"
+        assert failure.artifact.filename == "jig.stl"
+
+    def test_keeps_malformed_derivative_subjects_in_the_failure_list(
+        self, make_job
+    ) -> None:
+        job = make_job(
+            kind=JobKind.DERIVATIVES_MESH,
+            state=JobState.FAILED,
+            subject="invalid-legacy-subject",
+        )
+
+        (failure,) = failed_jobs()
+
+        assert failure.job_id == job.id
+        assert failure.artifact is None
+
+    @pytest.mark.parametrize("trashed", ["file", "model"])
+    def test_hides_trashed_artifact_context(
+        self, make_model, make_file, make_job, trashed
+    ):
+        model = make_model(trashed=trashed == "model")
+        artifact = make_file(model, filename="hidden.stl", trashed=trashed == "file")
+        job = make_job(
+            kind=JobKind.DERIVATIVES_MESH,
+            state=JobState.FAILED,
+            subject=f"file/{artifact.id}",
+        )
+
+        (failure,) = failed_jobs()
+
+        assert failure.job_id == job.id
+        assert failure.artifact is None
+
+    def test_excludes_disabled_kinds_before_limiting(self, make_job):
+        now = utcnow()
+        visible = make_job(state=JobState.FAILED, updated_at=now - timedelta(minutes=1))
+        make_job(kind=JobKind.DERIVATIVES_MESH, state=JobState.FAILED, updated_at=now)
+
+        listed = failed_jobs(limit=1, excluded_kinds=[JobKind.DERIVATIVES_MESH])
+
+        assert [job.job_id for job in listed] == [visible.id]
+
+
+class TestOverview:
+    def test_overview_omits_disabled_actionable_failures(
+        self,
+        db_session,
+        make_system_config,
+        make_model,
+        make_file,
+        make_derivative,
+        make_job,
+    ):
+        make_system_config(derivatives_mesh_enabled=False)
+        artifact = make_file(make_model(), filename="failed.stl")
+        make_derivative(
+            artifact, DerivativeKind.THUMBNAIL, state=DerivativeState.FAILED
+        )
+        history = make_job(
+            kind=JobKind.DERIVATIVES_MESH,
+            state=JobState.FAILED,
+            status_json='{"error":"render_failed","retryable":true}',
+        )
+        result = overview()
+        mesh = next(d for d in result.definitions if d.name == JobKind.DERIVATIVES_MESH)
+        assert not mesh.enabled
+        assert mesh.failed == 0
+        assert result.failed_derivatives == 0
+        assert result.failed_jobs == []
+        assert jobs.get(history.id).error == "render_failed"
