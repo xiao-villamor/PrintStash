@@ -1133,7 +1133,9 @@ class TestCandidateSearch:
 
     def test_reads_the_current_source_on_every_lookup(self, project, monkeypatch):
         case = project / "backend/tests/e2e/test_stock.py"
-        case.write_text("import pytest\n@pytest.mark.unit\ndef test_entry(): pass\n")
+        case.write_text(
+            "from pytest import mark as marks\n@marks.unit\ndef test_entry(): pass\n"
+        )
         monkeypatch.syspath_prepend(str(project / "scripts"))
         search = runpy.run_path(str(project / "scripts/first_test.py"))[
             "candidate_locations"
@@ -1142,17 +1144,17 @@ class TestCandidateSearch:
             "backend/tests/e2e/test_stock.py:3  test_entry"
         ]
 
-        case.write_text("import pytest\n@pytest.mark.skip\ndef test_entry(): pass\n")
+        case.write_text(
+            "from pytest import mark as marks\n@marks.skip\ndef test_entry(): pass\n"
+        )
 
         assert search("stock entry") == []
 
     def test_reads_fallback_matches_when_named_cases_are_disabled(self, project):
         folder = project / "backend/tests/e2e"
         (folder / "test_stock.py").write_text(
-            "import pytest\n"
-            + "".join(
-                f"@pytest.mark.skip\ndef test_entry_{i}(): pass\n" for i in range(5)
-            )
+            "from pytest import mark as marks\n"
+            + "".join(f"@marks.skip\ndef test_entry_{i}(): pass\n" for i in range(5))
         )
         (folder / "test_stock_totals.py").write_text(
             "def test_balance():\n    assert entry == 1\n"

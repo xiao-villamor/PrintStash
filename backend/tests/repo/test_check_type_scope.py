@@ -397,6 +397,8 @@ b = cast("Any", None)
             "import typing_extensions as t\nc = t.cast",
             "import app.shared as shared\nc = shared.cast",
             "from printstash_core.shared import cast\nc = cast",
+            "from typing import Final, cast\nc: Final = cast",
+            "import typing as t\nc: t.Final = t.cast",
         ],
     )
     def test_resolves_cast_alias(self, binding):
@@ -408,6 +410,9 @@ b = cast("Any", None)
         "body",
         [
             "c = cast\nc = str\nc('Any', None)",
+            "c = cast\nc: object = str\nc('Any', None)",
+            "c = cast\ndef c(label, value): return value\nc('Any', 1)",
+            "c = cast\nclass c: pass\nc('Any', 1)",
             "c = cast\ndef f(c): return c('Any', None)",
             "c = str\ndef f(): c = cast\nc('Any', None)",
             "import unrelated\nc = unrelated.cast\nc('Any', None)",

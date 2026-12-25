@@ -64,6 +64,8 @@ class _CastTargets(ast.NodeVisitor):
             for decorator in node.decorator_list:
                 self.visit(decorator)
         self.visit(node.args)
+        if not isinstance(node, ast.Lambda):
+            self.bindings.pop(node.name, None)
         outer = self.bindings
         self.bindings = outer.copy()
         for arg in ast.iter_child_nodes(node.args):
@@ -84,14 +86,24 @@ class _CastTargets(ast.NodeVisitor):
         self.bindings = outer.copy()
         self.generic_visit(node)
         self.bindings = outer
+        self.bindings.pop(node.name, None)
 
-    def visit_Assign(self, node: ast.Assign) -> None:
+    def visit_Assign(self, node: ast.Assign | ast.AnnAssign) -> None:
+        if isinstance(node, ast.AnnAssign):
+            self.visit(node.annotation)
+            if node.value is None:
+                return
+            targets = [node.target]
+        else:
+            targets = node.targets
         self.visit(node.value)
         binding = self._cast_name(node.value)
-        for target in node.targets:
+        for target in targets:
             self.visit(target)
             if binding is not None and isinstance(target, ast.Name):
                 self.bindings[target.id] = binding
+
+    visit_AnnAssign = visit_Assign
 
     def visit_ListComp(
         self, node: ast.ListComp | ast.SetComp | ast.DictComp | ast.GeneratorExp
