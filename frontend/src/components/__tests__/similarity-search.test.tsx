@@ -40,11 +40,13 @@ function renderSearch({
     routes: {
       "GET /api/v1/similarity/status": json(
         similarityStatus({
+          embeddings_enabled: true,
           capabilities: {
             multipart_resolution: true,
             step: true,
             local_embeddings: available,
             ["text_to_shape"]: text,
+            embedding_reason: available ? null : "embedding_not_validated",
           },
         }),
       ),
@@ -98,7 +100,14 @@ describe("SimilaritySearch", () => {
       routes: {
         "GET /api/v1/similarity/status": json(
           similarityStatus({
-            capabilities: { multipart_resolution: true, step: true, local_embeddings: true },
+            embeddings_enabled: true,
+            capabilities: {
+              multipart_resolution: true,
+              step: true,
+              local_embeddings: true,
+              ["text_to_shape"]: false,
+              embedding_reason: null,
+            },
           }),
         ),
         "POST /api/v1/similarity/search": (_url, init) => {

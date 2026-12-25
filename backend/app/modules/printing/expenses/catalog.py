@@ -12,19 +12,21 @@ from sqlmodel import Session, col, select
 
 from app.core.errors import ErrorKind, OperationError
 from app.core.time import ensure_utc, utcnow
-from app.db.models import User
+from app.db.models import AnalyticsFactKind, User
 from app.db.models.expense_catalog import (
     ExpenseCatalogCommand,
     ExpenseCatalogCommandKind,
+    ExpenseCategory,
     ExpenseItem,
     ExpenseMode,
     ExpensePeriod,
     ExpensePeriodLine,
+    ExpenseScope,
     ExpenseVersion,
 )
 from app.db.scopes import live
 from app.db.transactions import begin_write, rollback_on_failure
-from app.modules.analytics.outbox import invalidate_costs
+from app.modules.analytics.outbox import record_cost_changes
 from app.modules.printing.expenses.calculation import (
     CALCULATION_VERSION,
     compose_expenses,
@@ -49,7 +51,7 @@ from app.schemas.expense_catalog import (
     PeriodExpenseRead,
     SelectedExpense,
 )
-from app.schemas.expenses import ExpenseCategory, ExpenseLine, ExpenseScope
+from app.schemas.expenses import ExpenseLine
 
 _LINE = TypeAdapter(ExpenseLine)
 _COPY = TypeAdapter(ExpenseCopy)
@@ -668,7 +670,7 @@ def create_period(
             )
         ]
         session.add_all(lines)
-        invalidate_costs(session)
+        record_cost_changes(session, AnalyticsFactKind.COST_PERIOD, [_id(period)])
         return _read_period(period, lines)
 
     return _command(

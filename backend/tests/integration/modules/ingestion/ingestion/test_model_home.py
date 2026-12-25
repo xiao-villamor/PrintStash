@@ -10,9 +10,11 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
 from sqlalchemy import event
 from sqlmodel import Session
 
+from app.core.time import utcnow
 from app.db.models import FileType, Model
 from app.modules.ingestion import ingestion
 from app.modules.library.model_views.browse import revision
@@ -117,6 +119,29 @@ class TestNewModelHome:
             first.model_id,
             "original",
         )
+
+    @pytest.mark.parametrize(
+        ("target", "home"), [(None, None), ("Elsewhere", "elsewhere")]
+    )
+    def test_a_duplicate_leaves_the_collection_deleted_after_it(
+        self, tmp_path: Path, db_session: Session, target: str | None, home: str | None
+    ) -> None:
+        use_local_storage(tmp_path)
+        first = ingestion.commit_staged_artifact(
+            _staged(tmp_path, "orphan", "Original"), ingestion_key="home-10"
+        )
+        model = db_session.get(Model, first.model_id)
+        assert model is not None and model.collection_rel is not None
+        model.deleted_at = model.collection_rel.deleted_at = utcnow()
+        db_session.commit()
+
+        ingestion.commit_staged_artifact(
+            _staged(tmp_path, "orphan", target), ingestion_key="home-11"
+        )
+
+        db_session.refresh(model)
+        shelf = model.collection_rel
+        assert (model.deleted_at, None if shelf is None else shelf.path) == (None, home)
 
 
 class _Announcements:

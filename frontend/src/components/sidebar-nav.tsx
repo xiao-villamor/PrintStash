@@ -87,8 +87,9 @@ export function SidebarNav({ canBrowsePrinters = false }: { canBrowsePrinters?: 
   const { t } = useI18n();
   const startup = useLibraryStartup();
   const pane = useCollectionsPane();
-  const { requestSavedViews, savedViewsOpen, savedViewsAvailable, attachSavedViews } =
+  const { requestSavedViews, savedViewsMenu, savedViewsAvailable, attachSavedViews } =
     useNavigationShell();
+  const savedViewsOpen = savedViewsMenu !== null;
   const inbox = useInboxCount(pathname !== "/home" && user !== null && startup.canLoad("inbox"));
   const pendingCount = user && pathname !== "/home" ? (inbox.data ?? 0) : 0;
   const homeHref = useWorkshopLibraryReturn();

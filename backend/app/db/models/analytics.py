@@ -23,6 +23,11 @@ from .base import SQLModel
 
 class AnalyticsFactKind(StrEnum):
     COST_LEDGER = "cost_ledger"
+    COST_ATTEMPT = "cost_attempt"
+    COST_LOT = "cost_lot"
+    COST_SHIPMENT = "cost_shipment"
+    COST_PERIOD = "cost_period"
+    COST_METER = "cost_meter"
     PRINT_JOB = "print_job"
     PRINTER = "printer"
     MODEL = "model"

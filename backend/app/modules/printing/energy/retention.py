@@ -12,11 +12,12 @@ from sqlalchemy import func, or_
 from sqlmodel import Session, col, select
 
 from app.core.time import ensure_utc
-from app.db.models import PrintJob
+from app.db.models import AnalyticsFactKind, PrintJob
 from app.db.models.attempt_receipts import (
     AttemptReceipt,
     AttemptSettlement,
     ReceiptState,
+    SettlementIssue,
 )
 from app.db.models.energy import (
     EnergyBinding,
@@ -33,11 +34,12 @@ from app.db.models.energy_rollups import (
 )
 from app.db.models.production_attempts import ProductionAttempt
 from app.db.transactions import begin_write
-from app.modules.analytics.outbox import invalidate_costs
+from app.modules.analytics.outbox import record_cost_changes
 from app.modules.printing.production_attempts import ACTIVE, TERMINAL, lock_printer
 
 from . import attribution as engine
-from .evidence import _binding, _reading
+from .observations import binding_from_row, reading_from_row
+from .units import MAX_VALUE, round_units
 
 _RAW_AGE = timedelta(days=30)
 _HOUR_AGE = timedelta(days=365)
@@ -196,7 +198,7 @@ def _attempts(
         row.attempt_id
         for row in settlements
         if row.due_at is not None
-        or row.error_code is not None
+        or row.error_code not in (None, SettlementIssue.WITHDRAWN)
         or row.proposal is not None
     }
     latest_version = (
@@ -278,36 +280,11 @@ def _segments(
     groups: Sequence[tuple[datetime, list[EnergyReading]]],
     attempts: list[engine.AttemptWindow],
 ) -> dict[datetime, engine.Segment]:
-    channel = _binding(binding)
-    readings = [_reading(row) for _, rows in groups for row in rows]
-    if any(
-        row.observed_at < channel.started_at
-        or (channel.ended_at is not None and row.observed_at > channel.ended_at)
-        for row in readings
-    ):
-        raise ValueError("reading falls outside its binding")
-    if quantity is Quantity.ENERGY:
-        balance = engine.attribute_energy([channel], readings, attempts).balances[
-            channel.id
-        ]
-        return {segment.window.start: segment for segment in balance.segments}
-    if channel.power_entity is None:
-        raise ValueError("power reading has no corresponding binding entity")
-    # Per-attempt attribution excludes power outside a print. Retention needs the same
-    # validated pairs for the entire channel, including outside of attempts.
-    return {
-        first.observed_at: engine.Segment(
-            engine.Interval(first.observed_at, last.observed_at),
-            first,
-            last,
-            0,
-            engine.Source.POWER,
-            engine.Destination.UNASSIGNED,
-            None,
-            True,
-        )
-        for first, last in engine._pairs(channel, engine.Quantity.POWER, readings, [])
-    }
+    channel = binding_from_row(binding)
+    readings = [reading_from_row(row) for _, rows in groups for row in rows]
+    return engine.rollup_segments(
+        channel, engine.Quantity(quantity.value), readings, attempts
+    )
 
 
 _DESTINATION_FIELD = {
@@ -331,14 +308,14 @@ def _contributions(
     for part in _windows(window):
         if segment.method is engine.Source.POWER:
             integral += segment.weight(part) * _POWER_INTEGRAL_SCALE
-            through = engine._round_units(integral)
+            through = round_units(integral)
             fields = {
                 "power_integral_twice_mw_us": through - allocated,
                 "power_covered_us": part.microseconds,
             }
         else:
             elapsed = engine.Interval(window.start, part.end).microseconds
-            through = engine._round_units(
+            through = round_units(
                 Fraction(segment.energy_mwh * elapsed, window.microseconds)
             )
             fields = {
@@ -365,6 +342,7 @@ class _Rollups:
         self.session = session
         self.hour_cutoff = hour_cutoff
         self.cache: dict[tuple[int, _Bucket], EnergyRollup] = {}
+        self.changed_bindings: set[int] = set()
 
     def add(self, binding_id: int, segment: engine.Segment) -> bool:
         contributions = _contributions(segment, self.hour_cutoff)
@@ -388,13 +366,14 @@ class _Rollups:
             totals = {
                 field: getattr(row, field) + value for field, value in fields.items()
             }
-            if any(value > engine.MAX_VALUE for value in totals.values()):
+            if any(value > MAX_VALUE for value in totals.values()):
                 return False
             rows.append((row, totals))
         for row, totals in rows:
             for field, value in totals.items():
                 setattr(row, field, value)
             self.session.add(row)
+        self.changed_bindings.add(binding_id)
         return True
 
 
@@ -516,7 +495,9 @@ def _series(
     return spent
 
 
-def _prune(session: Session, now: datetime, limit: int) -> tuple[int, int, int]:
+def _prune(
+    session: Session, rollups: _Rollups, now: datetime, limit: int
+) -> tuple[int, int, int]:
     hours = session.exec(
         select(EnergyRollup)
         .where(
@@ -556,6 +537,7 @@ def _prune(session: Session, now: datetime, limit: int) -> tuple[int, int, int]:
         .limit(limit)
         .with_for_update(skip_locked=True)
     ).all()
+    rollups.changed_bindings.update(row.binding_id for row in hours)
     for row in (*hours, *probes, *idle):
         session.delete(row)
     return len(hours), len(probes), len(idle)
@@ -619,7 +601,6 @@ def compact(session: Session, *, now: datetime, limit: int = 5000) -> dict[str, 
             counts["hours_deleted"],
             counts["probes_deleted"],
             counts["idle_intervals_deleted"],
-        ) = _prune(session, moment, budget)
-    if counts["readings_deleted"] or counts["hours_deleted"]:
-        invalidate_costs(session)
+        ) = _prune(session, rollups, moment, budget)
+    record_cost_changes(session, AnalyticsFactKind.COST_METER, rollups.changed_bindings)
     return counts

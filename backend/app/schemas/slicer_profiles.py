@@ -1,9 +1,10 @@
 """Read-only print-specific slicer evidence, never a restorable preset claim."""
 
-from datetime import datetime
 from enum import StrEnum
 
 from pydantic import BaseModel
+
+from app.schemas.instants import UtcInstant
 
 
 class ProfileSettingsKind(StrEnum):
@@ -22,7 +23,7 @@ class SlicerProfileRead(BaseModel):
     model_id: int
     model_name: str
     filename: str
-    uploaded_at: datetime
+    uploaded_at: UtcInstant
     printer_model: str | None
     slicer_name: str | None
     slicer_version: str | None

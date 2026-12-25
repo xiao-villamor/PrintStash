@@ -18,6 +18,94 @@ A form retains its original base while dirty; conflict or unknown outcome requir
 explicit review. Validate these behaviors through the real Query/router/transport
 harness and the relevant browser flow before reporting the change complete.
 
+## Effects
+
+Before adding or keeping an effect, identify its trigger, the owner of the
+value, what it updates and what must stop when the input changes or the view
+unmounts. Choose the simplest path that preserves the behavior.
+
+| Trigger | Pattern to replace | Preferred owner and action |
+| --- | --- | --- |
+| Props or state change | `useEffect(() => setTotal(items.length), [items])` | Calculate `const total = items.length` during render. |
+| Submit, retry or confirm | An effect watches a command flag | Call the feature command in the event handler. Verify one submission per confirmation. |
+| Server data changes | Fetch, copy and poll a server snapshot in the view | The [feature's Query options](../../frontend-backend-integration/SKILL.md) own keys, cancellation and refresh. Pass the signal to the transport. Invalidate affected reads after a confirmed write. |
+| Two controls need the same value | Publish local `open` to the shell with `setSavedViewsOpen` after render | Let the [nearest shared owner](views-navigation.md) hold one value. The trigger reads it and the menu reports changes through its event. Test dismissal and focus restoration. |
+| A route changes | Copy search params into state or repair the URL from several children | Read filters from the route. Navigate in the initiating action. The route owner consumes a one-shot intent once it can accept or reject it, preserving unrelated filters. |
+
+### Opening a draft
+
+A preselection belongs to the [opening session](drafts-feedback.md).
+An equivalent list refresh must preserve the operator's subsequent choice.
+These examples illustrate the distinction.
+
+```tsx
+// Before: a fresh array can overwrite a manual choice.
+useEffect(() => {
+  if (open && preselectId != null) setSelected(preselectId);
+}, [open, preselectId, files]);
+
+// After: initialize once in the opening event.
+function openComposer() {
+  setSelected(preselectId ?? defaultId);
+  setOpen(true);
+}
+const chosen = files.find((file) => file.id === selected);
+```
+
+For a parent-controlled dialog, the parent can key its draft by opening
+session. Revalidate the chosen revision, plate and destination before sending.
+If the revision disappears, require a valid choice before sending another
+file. Open on A, choose B, refresh with equivalent records and check both the
+visible choice and the file ID received by the command. Test reopening separately.
+
+### External synchronization
+
+Keep the effect at the boundary that owns the external system. Prove its
+behavior through the consumer, including replacement and unmount.
+
+- **URL normalization.** If the canonical path depends on a resolved collection,
+  let the route owner replace only a differing URL. Check that Back restores the
+  previous destination without a redirect loop or extra history entry.
+- **Subscriptions and timers.** Register and release the same listener,
+  observer or timer. Check that the old source stops updating the view.
+  Use `useSyncExternalStore` for a subscribed snapshot.
+- **Focus and layout.** Prefer the overlay's focus handling. If a target appears
+  asynchronously, verify that focus reaches it without stealing focus the user
+  moved elsewhere. Reserve pre-paint measurements for `useLayoutEffect` and
+  verify the resulting placement.
+- **Viewer resources.** Abort obsolete downloads, stop parsers and ignore late
+  results. The owner that allocates a GPU resource releases it on replacement
+  and unmount. A memoized value alone provides no cleanup. Switch files during
+  loading and check that only the new result appears and old resources are
+  released.
+
+### Checking derived state
+
+From `frontend/`, `pnpm lint` enforces the local
+`anti-slop/no-effect-derived-state` rule. It rejects a single unconditional
+copy such as the total above when only that effect writes the local state,
+the setter stays local and explicit dependencies cover the inputs. Compute
+the value during render. React's own checks can also flag the same effect.
+
+For [Library controls](../../../../APP-MAP.md#first-tests-by-workflow),
+read `savedViewsMenu` from the shell and close it in the control's handler.
+TypeScript guards against restoring the removed `setSavedViewsOpen` setter.
+Library renders `LibraryInspectorToggle` into `inspectorHost` with the same
+state and action as the keyboard shortcut. Lint rejects an effect that
+only broadcasts the retired `printstash:library-inspector-state` event.
+
+Use `pnpm lint:effects` for a non-blocking review of those copies and less
+certain cases such as guarded resets, other writers or incomplete dependencies.
+It also flags direct `printstash:` window events that copy render values into
+`detail`. Check the subscriber. Keep genuine external notifications and
+let React controls read from a shared owner.
+Check who owns the draft before changing a flagged transition. The rule skips
+cleanup, deferred callbacks, function calls in guards or values, updater
+functions and shared setters. Review `useLayoutEffect` separately.
+
+Run `pnpm exec vitest run tests/repo/no-effect-derived-state.test.ts` to
+check both configurations against the installed Oxlint.
+
 ## UI change checklist
 
 - [ ] Compose existing primitives from `src/components/ui/` (button, card,
@@ -26,16 +114,14 @@ harness and the relevant browser flow before reporting the change complete.
 - [ ] Semantic tokens only: `bg-primary` + `text-primary-foreground` pairs,
       `ring-ring`, named radius/type/z scales. No `[var(--…)]`, no
       `text-white` on primary, no `rounded-[6px]`, no `z-[60]`.
-- [ ] Motion: use the named curves in `DESIGN.md` (`ease-out`, `ease-in-out`, `ease-settle`) + `duration-press|fast|slow`.
-      The zero-counts are load-bearing: no `transition-all`, no `ease-in`, no
-      raw durations/cubic-beziers, nothing over 300ms, route navigation never
-      animates. `duration-200` is a finding — it's `duration-fast`.
+- [ ] Motion follows [DESIGN.md](../../../../DESIGN.md) and AGENTS.md hard rule 6.
+      `duration-200` is a finding — it's `duration-fast`.
 - [ ] New value needed? Add it as a token in `globals.css` +
       `tailwind.config.cjs`, never as a one-off.
 - [ ] Check light and dark themes with the semantic tokens in `DESIGN.md`;
       keep action and foreground tokens paired.
 - [ ] Provider/feature gating: disable unsupported actions from the API's
-      capability flags; label beta providers as beta. Don't present roadmap
+      capability flags; label beta storage providers as beta. Don't present roadmap
       features as available.
 
 ## Prototype fidelity
@@ -93,25 +179,16 @@ When implementing a supplied prototype or correcting a visual mismatch:
 
 ## Validate
 
-```bash
-cd frontend
-pnpm lint          # oxlint (+ vendored anti-slop plugin) — report the exact count from the run
-pnpm format:check  # oxfmt — formatting is a CI gate; `pnpm format` writes
-pnpm typecheck     # tsc --noEmit, root + both workspace packages
-pnpm exec vitest run <affected-test-paths>  # logic in the changed component or flow
-```
-
-Choose affected files and browser specs with [running tests](../../run-tests/references/running-tests.md).
-
-Writing or changing tests (vitest or Playwright): [test design](../../create-tests/references/testing.md)
-and its [frontend](../../create-tests/references/tests/frontend.md) / [Playwright](../../create-tests/references/tests/playwright.md) references.
+Run the [frontend lanes](../../run-tests/SKILL.md#run-the-selected-lanes) on the
+affected files. For new or changed tests, use
+[create-tests](../../create-tests/SKILL.md).
 
 The frontend lints with **oxlint**, formats with **oxfmt**, and typechecks with the
 **TypeScript 7 native compiler**. There is no ESLint and no prettier — do not
 reintroduce them, and do not hand-format: run `pnpm format`.
 
-`tools/oxlint/anti-slop/` is a vendored copy of the
-[anti-slop](https://github.com/dmmulroy/anti-slop) plugin. Its rules reject
+`tools/oxlint/anti-slop/` extends the vendored
+[anti-slop](https://github.com/dmmulroy/anti-slop) plugin with the local effect rule. The upstream rules reject
 low-evidence typing: `unknown` in a contract, `as` chains, `Record<string,
 unknown>` dictionaries, `typeof` narrowing instead of boundary parsing, and
 `vi.mock` module mocks. When one fires, **fix the typing** — never add a cast, a
@@ -120,9 +197,3 @@ comment must state the specific checked invariant for that one site.
 
 To see edits live: `:3000` is the prebuilt Docker image (no HMR) — run
 `pnpm dev` on a spare port instead.
-
-## Design history
-
-The motion/token system was built through `docs/plans/001–007` (motion
-foundation → state-transition polish). Consult those only when questioning why
-a rule exists; `DESIGN.md` is the current binding summary.

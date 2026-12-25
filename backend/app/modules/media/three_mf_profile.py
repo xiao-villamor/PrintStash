@@ -24,12 +24,13 @@ from app.modules.media import three_mf_package as package
 
 PROJECT_SETTINGS = package.PROJECT_SETTINGS
 SLICE_INFO = "Metadata/slice_info.config"
+_ATTACHMENTS = "auxiliaries/"
 MAX_BYTES = 2 * 1024 * 1024
 MAX_ITEMS = 64
 MAX_TEXT = 512
 # The model's metadata precedes its resources; the slicers write the
 # application within the first few hundred bytes.
-MAX_MODEL_HEAD_BYTES = 64 * 1024
+MAX_MODEL_HEAD_BYTES = 1024 * 1024
 # Orca 2.4+ writes a Bambu compatibility version separately from its own.
 _ORCA_COMPATIBILITY_VERSIONS = {b"02.06.00.51", b"02.08.01.55"}
 _UNPADDED_ORCA_ALIAS = re.compile(rb"2\.3\.[012](?:[-+][0-9A-Za-z.+-]+)?")
@@ -379,7 +380,12 @@ def _package(
             if len(entries) > package.MAX_ENTRIES:
                 raise ProfileError(ProfileFailure.LIMITS)
             names = {entry.filename: entry for entry in entries}
-            if len({name.casefold() for name in names}) != len(entries):
+            parts = [
+                name
+                for name in (entry.filename.casefold() for entry in entries)
+                if not name.startswith(_ATTACHMENTS)
+            ]
+            if len(set(parts)) != len(parts):
                 raise ProfileError(ProfileFailure.MALFORMED)
             yield archive, names
     except _MALFORMED:

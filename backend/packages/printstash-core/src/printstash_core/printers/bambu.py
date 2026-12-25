@@ -6,7 +6,6 @@ import asyncio
 import errno
 import json
 import logging
-import math
 import socket
 import ssl
 import threading
@@ -28,12 +27,18 @@ from .bambu_feeds import (
 from .catalog import PROVIDER_DEFINITIONS
 from .contracts import PrinterClient, SnapshotCallback
 from .models import (
+    CHAMBER_SENSOR,
     BambuConfig,
     Capability,
     PrinterConfig,
     PrinterSnapshot,
     ProviderError,
     ProviderId,
+    StartRefusal,
+    progress_fraction,
+    telemetry_counter,
+    telemetry_diameter,
+    telemetry_number,
 )
 
 LegacyStatusCallback = Callable[[dict[str, Any]], Awaitable[None]]
@@ -43,8 +48,31 @@ _TEMPERATURE_FIELDS = {
     "extruder": {"temperature": "nozzle_temper", "target": "nozzle_target_temper"},
     "heater_bed": {"temperature": "bed_temper", "target": "bed_target_temper"},
 }
+_PRINT_COUNTERS = {
+    "plate_num": "external_plate_index",
+    "layer_num": "external_current_layer",
+    "total_layer_num": "external_total_layers",
+}
 _PART_FAN_FIELD = "cooling_fan_speed"
 _TEXT_GCODE = (".gcode", ".g", ".gco")
+
+
+def _decode_message(payload: bytes) -> object:
+    """Preserve decimal counter tokens when binary rounding could hide a fraction."""
+    text = payload.decode("utf-8")
+    body = json.loads(text)
+    report = body.get("print") if isinstance(body, dict) else None
+    if isinstance(report, dict):
+        rounded = [
+            key
+            for key in _PRINT_COUNTERS
+            if isinstance(value := report.get(key), float) and value.is_integer()
+        ]
+        if rounded:
+            exact = json.loads(text, parse_float=str)["print"]
+            for key in rounded:
+                report[key] = exact[key]
+    return body
 
 
 def _cache_component(name: str) -> bool:
@@ -55,16 +83,6 @@ def _cache_component(name: str) -> bool:
         and "/" not in name
         and "\\" not in name
     )
-
-
-def _telemetry_number(value: object) -> float | None:
-    if isinstance(value, bool) or not isinstance(value, (str, int, float)):
-        return None
-    try:
-        number = float(value)
-    except ValueError, OverflowError:
-        return None
-    return number if math.isfinite(number) else None
 
 
 # MQTT connects by LAN address while the leaf certificate identifies the
@@ -353,7 +371,7 @@ class BambuClient:
 
         def on_message(_client: Any, _userdata: Any, message: Any) -> None:
             try:
-                body = json.loads(message.payload.decode("utf-8"))
+                body = _decode_message(message.payload)
             except UnicodeDecodeError, ValueError:
                 return
             if (
@@ -443,14 +461,14 @@ class BambuClient:
             }
         }
 
-    @staticmethod
-    def _require_idle(report: dict[str, Any]) -> None:
-        if str(report.get("gcode_state", "")).upper() not in {
-            "IDLE",
-            "FINISH",
-            "FAILED",
-        }:
-            raise ProviderError("printer_not_ready", code="printer_not_ready")
+    @classmethod
+    def _require_idle(cls, report: dict[str, Any]) -> None:
+        state = str(report.get("gcode_state", "")).lower()
+        if state in {"idle", "finish", "failed"}:
+            return
+        occupied = cls._STATE_TO_MOONRAKER.get(state) in {"printing", "paused"}
+        refusal = StartRefusal.BUSY if occupied else StartRefusal.NOT_READY
+        raise ProviderError(refusal.value, code=refusal.value)
 
     async def _send_command(
         self,
@@ -806,7 +824,7 @@ class BambuClient:
         if filename:
             print_stats["filename"] = str(filename)
         if "mc_remaining_time" in print_report:
-            minutes = _telemetry_number(print_report["mc_remaining_time"])
+            minutes = telemetry_number(print_report["mc_remaining_time"])
             print_stats["remaining_minutes"] = (
                 int(minutes)
                 if minutes is not None and minutes >= 0 and minutes.is_integer()
@@ -814,30 +832,26 @@ class BambuClient:
             )
         if isinstance(print_report.get("sdcard"), bool):
             status["bambu_storage"] = {"card_present": print_report["sdcard"]}
-        chamber = _telemetry_number(print_report.get("chamber_temper"))
+        chamber = telemetry_number(print_report.get("chamber_temper"))
         if chamber is not None:
-            status["temperature_sensor chamber"] = {"temperature": chamber}
+            status[CHAMBER_SENSOR] = {"temperature": chamber}
         if "print_error" in print_report:
             print_stats["message"] = print_report.get("print_error") or ""
         if print_stats:
             status["print_stats"] = print_stats
-        if print_report.get("mc_percent") is not None:
-            try:
-                progress = float(print_report["mc_percent"]) / 100.0
-            except TypeError, ValueError:
-                pass
-            else:
-                status["virtual_sdcard"] = {"progress": max(0.0, min(1.0, progress))}
+        percent = print_report.get("mc_percent")
+        if percent is not None or self._is_full_status(report):
+            status["virtual_sdcard"] = {"progress": progress_fraction(percent)}
 
         for heater, fields in _TEMPERATURE_FIELDS.items():
             readings = {
                 field: number
                 for field, source in fields.items()
-                if (number := _telemetry_number(print_report.get(source))) is not None
+                if (number := telemetry_number(print_report.get(source))) is not None
             }
             if readings:
                 status[heater] = readings
-        fan_level = _telemetry_number(print_report.get(_PART_FAN_FIELD))
+        fan_level = telemetry_number(print_report.get(_PART_FAN_FIELD))
         if fan_level is not None and 0 <= fan_level <= 15:
             status["fan"] = {"speed": fan_level / 15}
 
@@ -848,8 +862,6 @@ class BambuClient:
             "project_id": "external_project_id",
             "profile_id": "external_profile_id",
             "gcode_file": "external_gcode_file",
-            "plate_num": "external_plate_index",
-            "nozzle_diameter": "external_nozzle_diameter",
         }
         for source, target in metadata_fields.items():
             value = print_report.get(source)
@@ -858,16 +870,23 @@ class BambuClient:
         # The printer's own start of the current run (epoch seconds). Unlike
         # task_id, which is 0 for plain G-code started on the LAN, it differs
         # between two runs of the same file.
-        started = _telemetry_number(print_report.get("gcode_start_time"))
+        started = telemetry_number(print_report.get("gcode_start_time"))
         if started is not None and started > 0 and started.is_integer():
             print_stats["run_started_at"] = int(started)
-        for source, target in (
-            ("layer_num", "external_current_layer"),
-            ("total_layer_num", "external_total_layers"),
-        ):
-            count = _telemetry_number(print_report.get(source))
-            if count is not None and count >= 0 and count.is_integer():
-                print_stats[target] = int(count)
+        for source, target in _PRINT_COUNTERS.items():
+            count = telemetry_counter(print_report.get(source))
+            if count is not None:
+                print_stats[target] = count
+        nozzle_diameter = telemetry_diameter(print_report.get("nozzle_diameter"))
+        if nozzle_diameter is not None:
+            print_stats["external_nozzle_diameter"] = nozzle_diameter
+            status["material_tools"] = [
+                {
+                    "tool_key": "tool0",
+                    "label": "Tool 0",
+                    "nozzle_diameter_mm": nozzle_diameter,
+                }
+            ]
         if print_stats:
             status["print_stats"] = print_stats
         if isinstance(print_report, dict) and (
@@ -899,19 +918,6 @@ class BambuClient:
                 status["bambu_rfid"] = fresh_rfid
         if self._material_slots:
             status["material_slots"] = list(self._material_slots.values())
-        nozzle = print_report.get("nozzle_diameter")
-        try:
-            nozzle_diameter = float(nozzle) if nozzle is not None else None
-        except TypeError, ValueError:
-            nozzle_diameter = None
-        if nozzle_diameter is not None and nozzle_diameter > 0:
-            status["material_tools"] = [
-                {
-                    "tool_key": "tool0",
-                    "label": "Tool 0",
-                    "nozzle_diameter_mm": nozzle_diameter,
-                }
-            ]
         return status
 
     def _update_external_inputs(self, inputs: object) -> None:
@@ -1301,7 +1307,7 @@ class BambuClient:
 
         def on_message(_client: Any, _userdata: Any, message: Any) -> None:
             try:
-                body = json.loads(message.payload.decode("utf-8"))
+                body = _decode_message(message.payload)
             except UnicodeDecodeError, ValueError:
                 return
             if not isinstance(body, dict) or not isinstance(body.get("print"), dict):

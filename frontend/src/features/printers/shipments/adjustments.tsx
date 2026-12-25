@@ -1,5 +1,5 @@
 import { X } from "lucide-react";
-import { shipmentKey } from "./draft-state";
+import { requestKey } from "@/lib/request-key";
 import { useState, type FormEvent, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -178,7 +178,7 @@ function RangePicker({
               onChange([
                 ...value,
                 applySource(
-                  { id: shipmentKey(), restock: false },
+                  { id: requestKey(), restock: false },
                   source[Number(event.target.value)],
                 ),
               ])
@@ -274,7 +274,7 @@ export function ReturnFields({
 }
 
 function newCredit(): CreditInput {
-  return { id: shipmentKey(), line: 0, amount: "", ranges: [] };
+  return { id: requestKey(), line: 0, amount: "", ranges: [] };
 }
 
 export function CreditFields({

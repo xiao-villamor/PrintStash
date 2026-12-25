@@ -10,7 +10,6 @@ import re
 import uuid
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
-from pathlib import Path
 from typing import Iterable
 
 from sqlalchemy import Integer, any_, false, func, literal, or_, update
@@ -21,6 +20,7 @@ from sqlmodel import Session, col, delete, select
 from app.core.config import settings
 from app.core.logging import get_logger
 from app.core.time import utcnow
+from app.db import revision_choices
 from app.db.models import (
     ArtifactDerivative,
     ArtifactMaterialRequirement,
@@ -29,7 +29,6 @@ from app.db.models import (
     CollectionTagLink,
     Document,
     ExternalLibrary,
-    ExternalLibraryTombstone,
     File,
     FilePlate,
     FileTagLink,
@@ -73,8 +72,18 @@ from app.db.projections import content_changed
 from app.db.scopes import live, trashed
 from app.db.session import get_session_factory
 from app.db.transactions import begin_write
-from app.modules.library import collection_covers, part_options
-from app.modules.printing import production_attempts, spool_consumption
+from app.modules.analytics.outbox import invalidate_costs
+from app.modules.library import (
+    collection_covers,
+    part_options,
+    source_tombstones,
+)
+from app.modules.library.restore_destination import restore_destination
+from app.modules.printing import (
+    dispatch_leases,
+    production_attempts,
+    spool_consumption,
+)
 from app.modules.printing.expenses import jobs as settlement_jobs
 from app.modules.printing.expenses import late_material
 from app.modules.storage.storage_backend.contracts import (
@@ -746,7 +755,7 @@ def soft_delete_model(session: Session, model: Model) -> None:
     """Move a model to the trash."""
     model.deleted_at = utcnow()
     model.updated_at = utcnow()
-    _record_model_tombstones(session, model)
+    source_tombstones.record_model_tombstones(session, [model])
     session.add(model)
     content_changed(session, "model", [model.id])
     session.commit()
@@ -759,82 +768,28 @@ def soft_delete_models(session: Session, models: Iterable[Model]) -> None:
     persisted atomically.
     """
     now = utcnow()
-    changed_ids = []
-    for model in models:
+    trashed_models = list(models)
+    source_tombstones.record_model_tombstones(session, trashed_models)
+    for model in trashed_models:
         model.deleted_at = now
         model.updated_at = now
-        _record_model_tombstones(session, model)
         session.add(model)
-        changed_ids.append(model.id)
-    content_changed(session, "model", changed_ids)
+    content_changed(session, "model", [model.id for model in trashed_models])
 
 
-def record_source_tombstone(session: Session, file_row: File, reason: str) -> None:
-    """Persist user intent so discovery cannot immediately resurrect a source."""
-    if not file_row.is_external or file_row.external_library_id is None:
-        return
-    source_key = file_row.source_key
-    if not source_key:
-        library = session.get(ExternalLibrary, file_row.external_library_id)
-        if library is None:
-            return
-        try:
-            source_key = (
-                Path(file_row.path)
-                .relative_to(Path(library.root_path).expanduser().resolve(strict=False))
-                .as_posix()
-            )
-        except ValueError:
-            return
-        file_row.source_key = source_key
-        session.add(file_row)
-    tombstone = session.exec(
-        select(ExternalLibraryTombstone).where(
-            ExternalLibraryTombstone.library_id == file_row.external_library_id,
-            ExternalLibraryTombstone.source_key == source_key,
-        )
-    ).first()
-    if tombstone is None:
-        tombstone = ExternalLibraryTombstone(
-            library_id=file_row.external_library_id,
-            source_key=source_key,
-        )
-    tombstone.sha256 = file_row.sha256
-    tombstone.reason = reason[:32]
-    tombstone.cleared_at = None
-    session.add(tombstone)
+def _is_owned_by_purge(resource) -> bool:
+    return getattr(resource, "purge_token", None) is not None
 
 
-def _record_model_tombstones(session: Session, model: Model) -> None:
-    if model.id is None:
-        return
-    for file_row in session.exec(select(File).where(File.model_id == model.id)).all():
-        record_source_tombstone(session, file_row, "model_trashed")
-
-
-def _clear_model_tombstones(session: Session, model: Model) -> None:
-    if model.id is None:
-        return
-    now = utcnow()
-    for file_row in session.exec(select(File).where(File.model_id == model.id)).all():
-        _clear_file_tombstone(session, file_row, now=now)
-
-
-def _clear_file_tombstone(
-    session: Session, file_row: File, *, now: datetime | None = None
-) -> None:
-    if file_row.external_library_id is None or not file_row.source_key:
-        return
-    tombstone = session.exec(
-        select(ExternalLibraryTombstone).where(
-            ExternalLibraryTombstone.library_id == file_row.external_library_id,
-            ExternalLibraryTombstone.source_key == file_row.source_key,
-            ExternalLibraryTombstone.cleared_at == None,  # noqa: E711
-        )
-    ).first()
-    if tombstone is not None:
-        tombstone.cleared_at = now or utcnow()
-        session.add(tombstone)
+def _stage_restore(session: Session, resource) -> None:
+    if isinstance(resource, (Model, MultipartModel, Document)):
+        resource.collection_id = restore_destination(session, resource)
+    resource.deleted_at = None
+    if hasattr(resource, "deleted_by"):
+        resource.deleted_by = None
+    if hasattr(resource, "updated_at"):
+        resource.updated_at = utcnow()
+    session.add(resource)
 
 
 def restore_resource(session: Session, resource, *, commit: bool = True) -> None:
@@ -844,20 +799,23 @@ def restore_resource(session: Session, resource, *, commit: bool = True) -> None
     database boundary. Restoring that row would expose an object whose bytes can
     disappear underneath it, so every restore entrypoint shares this guard.
     """
+    if isinstance(resource, File) and resource.file_type == FileType.GCODE:
+        resource = revision_choices.lock_for_restore(session, resource)
+        if resource is None:
+            raise PurgeConflictError("storage_cleanup_blocked")
     if resource.deleted_at is None:
         return
-    if getattr(resource, "purge_token", None) is not None:
+    if _is_owned_by_purge(resource):
         raise PurgeConflictError("storage_cleanup_blocked")
     if isinstance(resource, Model):
-        _clear_model_tombstones(session, resource)
+        source_tombstones.clear_model_tombstones(session, [resource])
     elif isinstance(resource, File):
-        _clear_file_tombstone(session, resource)
-    resource.deleted_at = None
-    if hasattr(resource, "deleted_by"):
-        resource.deleted_by = None
-    if hasattr(resource, "updated_at"):
-        resource.updated_at = utcnow()
-    session.add(resource)
+        if resource.file_type == FileType.GCODE:
+            resource.is_recommended = not revision_choices.has_recommendation(
+                session, resource.model_id
+            )
+        source_tombstones.clear_file_tombstone(session, resource)
+    _stage_restore(session, resource)
     if isinstance(resource, File):
         content_changed(session, "model", [resource.model_id])
     elif isinstance(resource, MultipartModel):
@@ -866,6 +824,23 @@ def restore_resource(session: Session, resource, *, commit: bool = True) -> None
         content_changed(session, type(resource).__name__.lower(), [resource.id])
     if commit:
         session.commit()
+
+
+def restore_models(session: Session, models: Iterable[Model]) -> list[Model]:
+    """Restore several Models without committing; return those a purge owns.
+
+    The same guard as ``restore_resource``, reported instead of raised so that one
+    refusal leaves the others restored. Models that are already live are kept as
+    they are. Caller owns the ``session.commit()``.
+    """
+    trashed_models = [model for model in models if model.deleted_at is not None]
+    refused = [model for model in trashed_models if _is_owned_by_purge(model)]
+    restored = [model for model in trashed_models if not _is_owned_by_purge(model)]
+    source_tombstones.clear_model_tombstones(session, restored)
+    for model in restored:
+        _stage_restore(session, model)
+    content_changed(session, "model", [model.id for model in restored])
+    return refused
 
 
 def soft_delete_multipart(
@@ -959,6 +934,15 @@ def hard_delete_file(
     else:
         deletions = prepared_deletions
     _require_destructive_maintenance_safe(session)
+    choosing = (
+        maintain_revision_invariant
+        and file_row.file_type == FileType.GCODE
+        and file_row.deleted_at is None
+    )
+    if choosing and not revision_choices.lock_model(
+        session, file_row.model_id, skip_locked=True
+    ):
+        raise PurgeConflictError("storage_cleanup_blocked")
     if not purge_claimed_by_parent:
         _claim_purge(session, file_row)
 
@@ -970,29 +954,8 @@ def hard_delete_file(
         model.updated_at = utcnow()
         session.add(model)
 
-    was_live_recommended = (
-        maintain_revision_invariant
-        and file_row.file_type == FileType.GCODE
-        and file_row.deleted_at is None
-        and file_row.is_recommended
-    )
-    if was_live_recommended:
-        file_row.is_recommended = False
-        session.add(file_row)
-        session.flush()
-        replacement = session.exec(
-            select(File)
-            .where(
-                File.model_id == file_row.model_id,
-                File.id != file_id,
-                File.file_type == FileType.GCODE,
-                live(File),
-            )
-            .order_by(File.version.desc())  # type: ignore[attr-defined]
-        ).first()
-        if replacement is not None:
-            replacement.is_recommended = True
-            session.add(replacement)
+    if choosing:
+        revision_choices.promote_after_purge(session, file_row)
 
     file_jobs = col(PrintJob.file_id) == file_id
     checked = (
@@ -1003,6 +966,8 @@ def hard_delete_file(
         if checked is None
         else file_jobs & checked
     )
+    if not dispatch_leases.release_for_purge(session, job_scope):
+        raise PurgeConflictError("storage_cleanup_blocked")
     # Every table with a NOT NULL foreign key to this row, or the delete is refused.
     # `foreign_keys=ON` is a production pragma and these are all `RESTRICT`, so a
     # child left behind is a failed purge rather than a dangling id — and the two
@@ -1064,6 +1029,8 @@ def hard_delete_printer(session: Session, printer: Printer) -> None:
         if checked is None
         else printer_jobs & checked
     )
+    if not dispatch_leases.release_for_purge(session, job_scope):
+        raise PurgeConflictError("storage_cleanup_blocked")
     spool_consumption.discard_starts(session, job_scope)
     session.exec(
         update(PrintJob)
@@ -1088,6 +1055,7 @@ def hard_delete_printer(session: Session, printer: Printer) -> None:
     ):
         session.exec(delete(child).where(col(child.printer_id) == printer.id))
     session.delete(printer)
+    invalidate_costs(session)
 
 
 def _document_has_storage(document: Document) -> bool:
@@ -1216,7 +1184,7 @@ def _release_collection_references(session: Session, collection_id: int) -> None
     for table in (Model, MultipartModel, Document):
         session.execute(
             update(table)
-            .where(table.collection_id == collection_id, trashed(table))
+            .where(col(table.collection_id) == collection_id, trashed(table))
             .values(collection_id=None)
             .execution_options(synchronize_session="fetch")
         )
@@ -1276,9 +1244,13 @@ def restore_collection(session: Session, collection: Collection) -> list[int]:
         for row in trashed_collection_subtree(session, collection)
         if row.deleted_at == collection.deleted_at
     ]
+    if any(_is_owned_by_purge(row) for row in restored):
+        raise PurgeConflictError("storage_cleanup_blocked")
     for row in restored:
-        restore_resource(session, row, commit=False)
-    return sorted(int(row.id) for row in restored if row.id is not None)
+        _stage_restore(session, row)
+    restored_ids = sorted(int(row.id) for row in restored if row.id is not None)
+    content_changed(session, "collection", restored_ids)
+    return restored_ids
 
 
 def _live_sibling_named(session: Session, collection: Collection) -> bool:
@@ -1521,7 +1493,7 @@ def hard_delete_expired_models(
     models = session.exec(
         select(Model).where(
             trashed(Model),
-            Model.deleted_at <= cutoff,  # type: ignore[operator]
+            col(Model.deleted_at) <= cutoff,
         )
     ).all()
     prepared = prepare_purge_deletions(
@@ -1593,19 +1565,19 @@ def gc_soft_deleted(
         expired_models = session.exec(
             select(Model).where(
                 trashed(Model),
-                Model.deleted_at <= cutoff,  # type: ignore[operator]
+                col(Model.deleted_at) <= cutoff,
             )
         ).all()
         expired_documents = session.exec(
             select(Document).where(
                 trashed(Document),
-                Document.deleted_at < cutoff,  # type: ignore[operator]
+                col(Document.deleted_at) < cutoff,
             )
         ).all()
         expired_files = session.exec(
             select(File).where(
                 trashed(File),
-                File.deleted_at < cutoff,  # type: ignore[operator]
+                col(File.deleted_at) < cutoff,
             )
         ).all()
 
@@ -1670,7 +1642,7 @@ def gc_soft_deleted(
         expired_collections = session.exec(
             select(Collection).where(
                 trashed(Collection),
-                Collection.deleted_at < cutoff,  # type: ignore[operator]
+                col(Collection.deleted_at) < cutoff,
             )
         ).all()
         # Children first: a parent purges only once nothing points at it.
@@ -1717,7 +1689,7 @@ def gc_soft_deleted(
             result = session.exec(
                 delete(model).where(
                     trashed(model),
-                    model.deleted_at < cutoff,  # type: ignore[attr-defined]
+                    col(model.deleted_at) < cutoff,
                 )
             )
             purged["rows"] += int(result.rowcount or 0)

@@ -15,20 +15,119 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from dataclasses import replace
+from time import time
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from jsonschema import Draft202012Validator
 from sqlmodel import Session, select
 
+from app.core.security import (
+    ApiKeyOperation,
+    DelegatedMCPIdentity,
+    McpPrinterOperation,
+    delegated_mcp_identity,
+)
 from app.db.models import (
+    FileType,
+    PrinterRole,
     PrintJob,
     PrintJobState,
 )
 from app.modules.printing.printer_jobs import PrinterJobError
 from app.modules.printing.printer_provider import ProviderError
 from tests.factories import build_file, build_model, build_printer
+
+
+@pytest.fixture
+def send_422(app: FastAPI) -> Draft202012Validator:
+    document = app.openapi()
+    operation = document["paths"]["/api/v1/printers/{printer_id}/send"]["post"]
+    schema = operation["responses"]["422"]["content"]["application/json"]["schema"]
+    return Draft202012Validator({**schema, "components": document["components"]})
+
+
+class TestSendRefusalSchema:
+    def test_publishes_out_of_range_printer_refusal(
+        self, client, auth_headers, db_session, send_422
+    ):
+        response = client.post(
+            f"/api/v1/printers/{2**63}/send",
+            json={"file_id": 1},
+            headers=auth_headers,
+        )
+
+        assert response.status_code == 422, response.text
+        assert response.json() == {"detail": "integer_out_of_range"}
+        assert db_session.exec(select(PrintJob)).all() == []
+        send_422.validate(response.json())
+
+    @pytest.mark.parametrize(
+        ("fields", "reason"),
+        [
+            pytest.param({"spool_id": 0}, "spool_id_invalid", id="legacy"),
+            pytest.param(
+                {"spool_plan": [{"spool_id": 1}, {"spool_id": 2, "tool_index": 0}]},
+                "spool_plan_mixes_whole_print_and_tools",
+                id="mixed",
+            ),
+            pytest.param(
+                {"spool_plan": [{"spool_id": 1, "tool_index": 0}] * 2},
+                "spool_plan_duplicate_tool",
+                id="duplicate",
+            ),
+            pytest.param(
+                {"spool_plan": [{"spool_id": 1, "tool_index": 0}]},
+                "spool_plan_unknown_tool",
+                id="unknown",
+            ),
+        ],
+    )
+    def test_publishes_spool_refusals(
+        self,
+        client,
+        auth_headers,
+        make_printer,
+        make_model,
+        make_file,
+        send_422,
+        fields,
+        reason,
+    ):
+        artifact = make_file(make_model(), file_type=FileType.GCODE)
+        printer = make_printer()
+
+        response = client.post(
+            f"/api/v1/printers/{printer.id}/send",
+            json={"file_id": artifact.id, **fields},
+            headers=auth_headers,
+        )
+
+        assert response.status_code == 422, response.text
+        assert response.json() == {"detail": reason}
+        send_422.validate(response.json())
+
+    @pytest.mark.parametrize(
+        "body",
+        [
+            pytest.param({}, id="missing"),
+            pytest.param({"detail": []}, id="fastapi-default"),
+            pytest.param({"detail": "unknown"}, id="unknown-reason"),
+            pytest.param({"detail": "spool_id_invalid", "errors": []}, id="mixed"),
+            pytest.param({"detail": "request_validation_failed"}, id="missing-errors"),
+            pytest.param(
+                {"detail": "request_validation_failed", "errors": []}, id="empty"
+            ),
+            pytest.param(
+                {"detail": "request_validation_failed", "errors": [{}]}, id="malformed"
+            ),
+        ],
+    )
+    def test_rejects_invalid_refusal_shapes(self, send_422, body):
+        assert not send_422.is_valid(body)
 
 
 class TestSendToPrinter:
@@ -125,7 +224,7 @@ class TestSendToPrinter:
             )
 
         assert resp.status_code == 409, resp.json()
-        assert resp.json()["detail"] == "printer_not_ready"
+        assert resp.json()["detail"] == "printer_busy"
         jobs = db_session.exec(
             select(PrintJob).where(PrintJob.printer_id == p.id)
         ).all()
@@ -152,7 +251,7 @@ class TestSendToPrinter:
         assert resp.status_code == 404
 
     def test_send_rejects_path_traversal_remote_filename(
-        self, client: TestClient, auth_headers
+        self, client: TestClient, auth_headers, send_422
     ):
         resp = client.post(
             "/api/v1/printers/1/send",
@@ -161,6 +260,7 @@ class TestSendToPrinter:
         )
         assert resp.status_code == 422
         assert resp.json()["detail"] == "request_validation_failed"
+        send_422.validate(resp.json())
 
     def test_send_provider_crash_returns_stable_error(
         self, client: TestClient, auth_headers, db_session: Session, tmp_path
@@ -215,6 +315,7 @@ class TestSendToPrinter:
         job = db_session.exec(select(PrintJob).where(PrintJob.printer_id == p.id)).one()
         assert job.state == PrintJobState.FAILED
 
+    @pytest.mark.usefixtures("moonraker_that_has_not_printed")
     @pytest.mark.parametrize("start_print", [False, True])
     def test_send_records_printer_file_inventory(
         self,
@@ -459,6 +560,98 @@ class TestSendToPrinter:
         )
         assert resp.status_code == 404
         assert resp.json()["detail"] == "file_not_found"
+
+    @pytest.mark.parametrize("operation", ["send", "start"])
+    def test_checks_printer_access_before_a_trashed_revision(
+        self,
+        client,
+        make_user,
+        headers_for,
+        make_printer,
+        make_model,
+        make_file,
+        operation,
+    ):
+        artifact = make_file(make_model(), file_type=FileType.GCODE, trashed=True)
+
+        response = client.post(
+            f"/api/v1/printers/{make_printer().id}/{operation}",
+            json={"file_id": artifact.id, "remote_filename": "part.gcode"},
+            headers=headers_for(make_user()),
+        )
+
+        assert response.status_code == 403, response.text
+        assert response.json()["detail"] == "printer_permission_denied"
+
+    @pytest.mark.parametrize("operation", ["send", "start"])
+    @pytest.mark.parametrize(
+        ("trashed", "status", "detail"),
+        [
+            pytest.param(False, 403, "collection_permission_denied", id="live"),
+            pytest.param(True, 404, "file_not_found", id="trashed"),
+        ],
+    )
+    def test_refuses_a_revision_outside_the_callers_collections(
+        self,
+        client,
+        db_session,
+        make_user,
+        headers_for,
+        make_printer,
+        grant_printer_role,
+        make_collection,
+        make_model,
+        make_file,
+        operation,
+        trashed,
+        status,
+        detail,
+    ):
+        operator = make_user()
+        printer = make_printer()
+        grant_printer_role(operator, printer, PrinterRole.PRINT)
+        artifact = make_file(
+            make_model(collection=make_collection()),
+            file_type=FileType.GCODE,
+            trashed=trashed,
+        )
+
+        response = client.post(
+            f"/api/v1/printers/{printer.id}/{operation}",
+            json={"file_id": artifact.id, "remote_filename": "part.gcode"},
+            headers=headers_for(operator),
+        )
+
+        assert response.status_code == status, response.text
+        assert response.json()["detail"] == detail
+        assert db_session.exec(select(PrintJob)).all() == []
+
+    def test_denies_direct_send_to_a_delegated_mcp_credential(
+        self, client, make_user, make_printer, make_model, make_file
+    ):
+        """MCP prints through the queue; every grant together still excludes send."""
+        owner = make_user(superuser=True)
+        artifact = make_file(make_model(), file_type=FileType.GCODE)
+        printer = make_printer()
+        token = delegated_mcp_identity.set(
+            DelegatedMCPIdentity(
+                user_id=owner.id,
+                auth_version=owner.auth_version,
+                expires_at=int(time()) + 600,
+                operations=frozenset(ApiKeyOperation),
+                administration=True,
+                printer_operations=frozenset(McpPrinterOperation),
+            )
+        )
+        try:
+            response = client.post(
+                f"/api/v1/printers/{printer.id}/send", json={"file_id": artifact.id}
+            )
+        finally:
+            delegated_mcp_identity.reset(token)
+
+        assert response.status_code == 403, response.text
+        assert response.json()["detail"] == "mcp_permission_denied"
 
     def test_send_provider_error_marks_job_failed(
         self, client: TestClient, auth_headers, db_session: Session

@@ -1,7 +1,7 @@
 """Committed financial facts for the optional, disposable analytics database."""
 
 import json
-from collections.abc import Iterator
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -9,10 +9,11 @@ from decimal import Decimal
 from typing import TYPE_CHECKING, Literal
 
 from pydantic import TypeAdapter
-from sqlalchemy import select
+from sqlalchemy import Select, select
 from sqlmodel import Session, col
 
 from app.core.time import ensure_utc
+from app.db.models.analytics import AnalyticsFactKind
 from app.db.models.attempt_receipts import AttemptReceipt, ReceiptState
 from app.db.models.cost_lots import CostLot, LotState
 from app.db.models.energy import EnergyBinding
@@ -22,14 +23,17 @@ from app.db.models.production_attempts import ProductionAttempt
 from app.db.models.shipments import ShipmentAction, ShipmentClaim, ShipmentRevision
 from app.db.transactions import read_snapshot
 from app.modules.analytics.layout import (
+    ID_LIST,
     ColumnLayout,
     boolean,
+    id_list,
     integer,
     measure,
     physical_columns,
     string,
     timestamp,
 )
+from app.modules.analytics.outbox import COST_OWNERS, CostChanges, CostOwner
 from app.modules.printing.expenses.reporting.delivery import Delivery
 from app.modules.printing.expenses.reporting.facts import Energy, Entry, Position, micro
 from app.modules.printing.expenses.reporting.projection import (
@@ -250,6 +254,39 @@ _TABLES = (
 type _Fact = tuple[_Table, tuple[object, ...]]
 
 
+@dataclass(frozen=True)
+class _OwnedRows:
+    table: _Table
+    owner: str
+    kinds: tuple[str, ...] = ()
+
+    @property
+    def where(self) -> str:
+        owned = f"{self.owner} IN (SELECT unnest({ID_LIST}))"
+        if not self.kinds:
+            return owned
+        kinds = ", ".join(f"'{kind}'" for kind in self.kinds)
+        return f"kind IN ({kinds}) AND {owned}"
+
+    @property
+    def key_can_change_owner(self) -> bool:
+        return self.owner not in self.table.key.split(", ")
+
+
+@dataclass(frozen=True)
+class _Ownership:
+    """Every row derived from one financial record, and from no other."""
+
+    facts: Callable[[Session, Sequence[int] | None], Iterator[_Fact]]
+    rows: tuple[_OwnedRows, ...]
+
+
+def _owned[*Columns](
+    query: Select[*Columns], key: object, owners: Sequence[int] | None
+) -> Select[*Columns]:
+    return query if owners is None else query.where(col(key).in_(owners))
+
+
 @contextmanager
 def committed_cost_snapshot(session: Session) -> Iterator[None]:
     """Pin one read-only view of SQL and refuse sessions with pending writes."""
@@ -301,7 +338,7 @@ def _entry(entry: Entry) -> _Fact:
     )
 
 
-def _attempts(session: Session) -> Iterator[_Fact]:
+def _attempts(session: Session, owners: Sequence[int] | None) -> Iterator[_Fact]:
     attempt, receipt = ProductionAttempt, AttemptReceipt
     latest = (
         select(col(receipt.id))
@@ -333,7 +370,7 @@ def _attempts(session: Session) -> Iterator[_Fact]:
         .where(col(attempt.state).in_(OUTCOMES), col(attempt.finished_at).is_not(None))
         .execution_options(yield_per=32)
     )
-    with session.execute(query) as rows:
+    with session.execute(_owned(query, attempt.id, owners)) as rows:
         for (
             identity,
             job,
@@ -412,7 +449,7 @@ def _attempts(session: Session) -> Iterator[_Fact]:
                     )
 
 
-def _lots(session: Session) -> Iterator[_Fact]:
+def _lots(session: Session, owners: Sequence[int] | None) -> Iterator[_Fact]:
     query = (
         select(
             col(CostLot.version),
@@ -423,7 +460,7 @@ def _lots(session: Session) -> Iterator[_Fact]:
         .where(col(CostLot.state) == LotState.CLOSED)
         .execution_options(yield_per=32)
     )
-    with session.execute(query) as rows:
+    with session.execute(_owned(query, CostLot.id, owners)) as rows:
         for version, build, total, data in rows:
             lot = LotReceipt.model_validate(data)
             yield (
@@ -522,7 +559,7 @@ def _allocation(position: Position) -> _Fact:
     )
 
 
-def _shipments(session: Session) -> Iterator[_Fact]:
+def _shipments(session: Session, owners: Sequence[int] | None) -> Iterator[_Fact]:
     query = (
         select(col(ShipmentRevision.operation), col(ShipmentRevision.receipt))
         .where(
@@ -532,7 +569,7 @@ def _shipments(session: Session) -> Iterator[_Fact]:
         )
         .execution_options(yield_per=32)
     )
-    with session.execute(query) as rows:
+    with session.execute(_owned(query, ShipmentRevision.shipment_id, owners)) as rows:
         for operation, data in rows:
             shipment = ShipmentRead.model_validate(data)
             issue = shipment.receipt
@@ -589,9 +626,20 @@ def _shipments(session: Session) -> Iterator[_Fact]:
                 if entry is not None:
                     yield _entry(entry)
                 yield _allocation(position)
+    claim = ShipmentClaim
+    query = select(
+        col(claim.lot_id),
+        col(claim.start),
+        col(claim.end),
+        col(claim.shipment_id),
+        col(claim.state),
+    ).execution_options(yield_per=_BATCH_SIZE)
+    with session.execute(_owned(query, claim.shipment_id, owners)) as rows:
+        for row in rows:
+            yield _CLAIM, tuple(row)
 
 
-def _periods(session: Session) -> Iterator[_Fact]:
+def _periods(session: Session, owners: Sequence[int] | None) -> Iterator[_Fact]:
     period, line = ExpensePeriod, ExpensePeriodLine
     query = (
         select(
@@ -608,7 +656,7 @@ def _periods(session: Session) -> Iterator[_Fact]:
         .join(period, col(period.id) == col(line.period_id))
         .execution_options(yield_per=32)
     )
-    with session.execute(query) as rows:
+    with session.execute(_owned(query, line.period_id, owners)) as rows:
         for (
             identity,
             position,
@@ -638,22 +686,7 @@ def _periods(session: Session) -> Iterator[_Fact]:
             )
 
 
-def _facts(session: Session) -> Iterator[_Fact]:
-    yield from _attempts(session)
-    yield from _lots(session)
-    yield from _shipments(session)
-    yield from _periods(session)
-    claim = ShipmentClaim
-    query = select(
-        col(claim.lot_id),
-        col(claim.start),
-        col(claim.end),
-        col(claim.shipment_id),
-        col(claim.state),
-    ).execution_options(yield_per=_BATCH_SIZE)
-    with session.execute(query) as rows:
-        for row in rows:
-            yield _CLAIM, tuple(row)
+def _meters(session: Session, owners: Sequence[int] | None) -> Iterator[_Fact]:
     rollup = EnergyRollup
     query = (
         select(
@@ -675,9 +708,44 @@ def _facts(session: Session) -> Iterator[_Fact]:
         .join(EnergyBinding, col(EnergyBinding.id) == col(rollup.binding_id))
         .execution_options(yield_per=_BATCH_SIZE)
     )
-    with session.execute(query) as rows:
+    with session.execute(_owned(query, rollup.binding_id, owners)) as rows:
         for row in rows:
             yield _METER, tuple(row)
+
+
+_OWNERSHIP: dict[CostOwner, _Ownership] = {
+    AnalyticsFactKind.COST_ATTEMPT: _Ownership(
+        _attempts,
+        (
+            _OwnedRows(_ATTEMPT, "attempt_id"),
+            _OwnedRows(_ENTRY, "owner_id", ("attempt",)),
+        ),
+    ),
+    AnalyticsFactKind.COST_LOT: _Ownership(
+        _lots,
+        (
+            _OwnedRows(_LOT, "lot_id"),
+            _OwnedRows(_LOT_ATTEMPT, "lot_id"),
+            _OwnedRows(_LOT_COMPONENT, "lot_id"),
+            _OwnedRows(_ENTRY, "owner_id", ("lot", "piece")),
+        ),
+    ),
+    AnalyticsFactKind.COST_SHIPMENT: _Ownership(
+        _shipments,
+        (
+            _OwnedRows(_SHIPMENT_RANGE, "shipment_id"),
+            _OwnedRows(_ALLOCATION, "shipment_id"),
+            _OwnedRows(_CLAIM, "shipment_id"),
+            _OwnedRows(_ENTRY, "owner_id", ("shipment", "credit")),
+        ),
+    ),
+    AnalyticsFactKind.COST_PERIOD: _Ownership(
+        _periods, (_OwnedRows(_ENTRY, "owner_id", ("period",)),)
+    ),
+    AnalyticsFactKind.COST_METER: _Ownership(
+        _meters, (_OwnedRows(_METER, "binding_id"),)
+    ),
+}
 
 
 def _encode(value: object) -> str:
@@ -709,15 +777,28 @@ def stage_cost_tables(
     session: Session, analytics: DuckDBPyConnection, *, temporary: bool = False
 ) -> None:
     """Stage facts inside a caller-owned DuckDB transaction and pinned SQL snapshot."""
+    facts = (
+        fact for owner in COST_OWNERS for fact in _OWNERSHIP[owner].facts(session, None)
+    )
+    _stage(analytics, _TABLES, facts, temporary=temporary)
+
+
+def _stage(
+    analytics: DuckDBPyConnection,
+    tables: Sequence[_Table],
+    source: Iterable[_Fact],
+    *,
+    temporary: bool,
+) -> None:
     batches: dict[_Table, list[tuple[object, ...]]] = {}
     create = "CREATE TEMP TABLE" if temporary else "CREATE TABLE"
-    for table in _TABLES:
+    for table in tables:
         analytics.execute(
             f"{create} {table.build} ({physical_columns(table.columns)}, PRIMARY KEY ({table.key}))"
         )
         batches[table] = []
     try:
-        for table, facts in _facts(session):
+        for table, facts in source:
             batch = batches[table]
             batch.append(facts)
             if len(batch) == _BATCH_SIZE:
@@ -747,14 +828,54 @@ def has_cost_layout(analytics: DuckDBPyConnection) -> bool:
 
 
 def cost_tables_match(analytics: DuckDBPyConnection) -> bool:
-    for table in _TABLES:
-        difference = analytics.execute(
-            f"SELECT 1 FROM ((TABLE {table.build} EXCEPT ALL TABLE {table.name}) "
-            f"UNION ALL (TABLE {table.name} EXCEPT ALL TABLE {table.build})) LIMIT 1"
-        ).fetchone()
-        if difference is not None:
-            return False
-    return True
+    return all(_matches(analytics, table) for table in _TABLES)
+
+
+def _matches(
+    analytics: DuckDBPyConnection,
+    table: _Table,
+    where: str = "TRUE",
+    owners: Sequence[str] = (),
+) -> bool:
+    current = f"SELECT * FROM {table.name} WHERE {where}"
+    difference = analytics.execute(
+        f"SELECT 1 FROM ((TABLE {table.build} EXCEPT ALL ({current})) "
+        f"UNION ALL (({current}) EXCEPT ALL TABLE {table.build})) LIMIT 1",
+        [*owners, *owners],
+    ).fetchone()
+    return difference is None
+
+
+def replace_cost_owners(
+    session: Session, analytics: DuckDBPyConnection, changes: CostChanges
+) -> bool:
+    """Replace the rows of the named records, returning whether any differed.
+
+    A shipment can release a position another one then claims, and their changes
+    can fall in different batches. The source holds one claim per position, so
+    the staged claim also displaces the previous shipment's projected claim.
+    """
+    changed = False
+    for owner, subjects in changes.items():
+        ownership = _OWNERSHIP[owner]
+        tables = [rows.table for rows in ownership.rows]
+        _stage(analytics, tables, ownership.facts(session, subjects), temporary=True)
+        selected = [id_list(subjects)]
+        for rows in ownership.rows:
+            table = rows.table
+            if not _matches(analytics, table, rows.where, selected):
+                changed = True
+                analytics.execute(
+                    f"DELETE FROM {table.name} WHERE {rows.where}", selected
+                )
+                if rows.key_can_change_owner:
+                    analytics.execute(
+                        f"DELETE FROM {table.name} WHERE ({table.key}) IN "
+                        f"(SELECT ({table.key}) FROM {table.build})"
+                    )
+                analytics.execute(f"INSERT INTO {table.name} TABLE {table.build}")
+            analytics.execute(f"DROP TABLE {table.build}")
+    return changed
 
 
 def publish_cost_tables(analytics: DuckDBPyConnection) -> None:

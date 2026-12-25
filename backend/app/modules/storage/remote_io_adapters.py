@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import importlib
 import mmap
 import os
 import posixpath
 import tempfile
+import time
 import uuid
 from contextlib import ExitStack, closing, contextmanager
 from dataclasses import dataclass
@@ -19,8 +21,13 @@ from types import SimpleNamespace
 from typing import Any, Awaitable, BinaryIO, Callable, Iterator, TypeVar
 from urllib.parse import quote, urlsplit, urlunsplit
 
+from app.core.topology import try_lease
 from app.modules.storage.access_errors import raise_storage_access_error
-from app.modules.storage.remote_deadline import operation_timeout
+from app.modules.storage.remote_deadline import (
+    operation_timeout,
+    paced_sleep,
+    remote_budget,
+)
 from app.modules.storage.remote_io import (
     IdentityDeletion,
     ManagedCreation,
@@ -29,12 +36,14 @@ from app.modules.storage.remote_io import (
     RemoteIO,
 )
 from app.modules.storage.storage_backend.contracts import (
+    ByteSource,
     CreationReceipt,
     StorageCollisionError,
     StorageConfigurationError,
     StorageObjectInfo,
 )
 from app.modules.storage.storage_identity import StorageTargetIdentity
+from app.modules.storage.target_identity import locator_endpoint
 from app.modules.storage.transports import remote_transport
 from app.modules.storage.transports.base import (
     AsyncSSHRuntime,
@@ -46,6 +55,26 @@ from app.modules.storage.transports.base import (
 )
 
 _Result = TypeVar("_Result")
+
+
+@contextmanager
+def _webdav_publication(destination_url: str) -> Iterator[float]:
+    """Share a bounded set of MOVE locks across processes on the vault volume."""
+    location = locator_endpoint(destination_url)
+    slot = hashlib.sha256(location.encode()).hexdigest()[:2]
+    with remote_budget(deadline=time.monotonic() + operation_timeout()):
+        while True:
+            try:
+                lease = try_lease(f"webdav-{slot}")
+            except OSError as exc:
+                raise StorageConfigurationError(
+                    "webdav_publication_lock_unavailable"
+                ) from exc
+            if lease is not None:
+                break
+            paced_sleep(0.01)
+        with lease:
+            yield operation_timeout()
 
 
 class _RemoteAdapter:
@@ -85,6 +114,12 @@ class _RemoteAdapter:
         from app.modules.storage.opendal_async_reads import AsyncReadOperator
 
         return AsyncReadOperator(to_async())
+
+    def _generation(self, metadata: Any) -> str | None:
+        """The object generation, where this transport can read one back by name."""
+        if not self._transport.names_generations:
+            return None
+        return getattr(metadata, "version", None) or None
 
     @property
     def storage_target(self) -> StorageTargetIdentity | None:
@@ -127,35 +162,27 @@ class _RemoteAdapter:
     def _webdav_move_create_only(self, temporary: str, destination: str) -> None:
         """Publish a staged object with WebDAV MOVE ``Overwrite: F``.
 
-        OpenDAL 0.47 exposes common IO ``rename`` but not rename options, and
-        its WebDAV implementation may overwrite a destination.  The protocol
-        itself has the required atomic primitive, so issue that one request
-        after OpenDAL has staged the bytes.  A server's 412 is a collision,
-        never a generic publication failure.
+        Some servers check for an existing destination before a separate
+        filesystem rename. Serialize the final request among vault writers
+        and retain the server precondition for independent clients.
         """
 
         options = self._spec.options
-        response = self._webdav_request(
-            "MOVE",
-            self._webdav_url(temporary),
-            headers={
-                "Destination": self._webdav_url(destination),
-                "Overwrite": "F",
-            },
-            auth=(
-                str(options.get("username") or ""),
-                str(options.get("password") or ""),
-            ),
-            timeout=60.0,
-        )
-        if response.status_code == 412:
-            raise StorageCollisionError(destination)
-        if response.status_code not in {201, 204}:
-            # Nextcloud can answer 500 instead of the WebDAV-required 412 when
-            # two Overwrite:F MOVE requests race. Do not broadly translate
-            # server errors: only classify the failure as a collision after
-            # confirming that the destination now exists.
-            if self._operator.exists(destination):
+        destination_url = self._webdav_url(destination)
+        with _webdav_publication(destination_url) as timeout:
+            response = self._webdav_request(
+                "MOVE",
+                self._webdav_url(temporary),
+                headers={"Destination": destination_url, "Overwrite": "F"},
+                auth=(
+                    str(options.get("username") or ""),
+                    str(options.get("password") or ""),
+                ),
+                timeout=timeout,
+            )
+            if response.status_code in {201, 204}:
+                return
+            if response.status_code == 412 or self._io_operator.exists(destination):
                 raise StorageCollisionError(destination)
             raise StorageConfigurationError(
                 f"webdav_move_failed:{response.status_code}"
@@ -188,7 +215,7 @@ class _RemoteAdapter:
                     str(options.get("username") or ""),
                     str(options.get("password") or ""),
                 ),
-                timeout=60.0,
+                timeout=operation_timeout(),
             )
             if response.status_code in {201, 405}:
                 continue
@@ -212,7 +239,7 @@ class _RemoteAdapter:
             raise_storage_access_error(exc)
             raise
 
-    def publish_replica(self, source: BinaryIO, key: str) -> CreationReceipt:
+    def publish_replica(self, source: ByteSource, key: str) -> CreationReceipt:
         if self._read_only:
             raise StorageConfigurationError("remote_storage_read_only")
         destination = self._relative(key)
@@ -311,7 +338,7 @@ class _RemoteAdapter:
             backend=self.backend_name,
             namespace=self._namespace,
             etag=getattr(metadata, "etag", None),
-            version_id=getattr(metadata, "version", None),
+            version_id=self._generation(metadata),
         )
 
     def stat_size(self, key: str) -> int:
@@ -341,7 +368,7 @@ class _RemoteAdapter:
         return StorageObjectInfo(
             size=int(metadata.content_length),
             etag=getattr(metadata, "etag", None),
-            version_id=getattr(metadata, "version", None),
+            version_id=self._generation(metadata),
             modified_at=getattr(metadata, "last_modified", None),
         )
 
@@ -526,7 +553,7 @@ class _RemoteAdapter:
                         is_dir=bool(getattr(metadata, "is_dir", False)),
                         modified_at=modified_at,
                         etag=getattr(metadata, "etag", None) or None,
-                        version_id=getattr(metadata, "version", None) or None,
+                        version_id=self._generation(metadata),
                     )
             except StorageConfigurationError:
                 raise
@@ -602,7 +629,7 @@ class _ManagedCreation:
     def atomic_visibility(self) -> bool:
         return self.remote.operations.atomic_visibility
 
-    def create_stream(self, source: BinaryIO, key: str) -> CreationReceipt:
+    def create_stream(self, source: ByteSource, key: str) -> CreationReceipt:
         return self.remote.publish_replica(source, key)
 
 
@@ -910,7 +937,7 @@ class _AsyncSSHSFTPOperator:
 
         return bool(self._run(operation))
 
-    def write_stream(self, relative: str, source: BinaryIO) -> None:
+    def write_stream(self, relative: str, source: ByteSource) -> None:
         async def operation(client) -> None:
             # Never recreate an enrolled root after a mount disappears.  Only
             # the explicit first-run ``provision_root`` seam may create it.
@@ -925,7 +952,7 @@ class _AsyncSSHSFTPOperator:
 
         self._run(operation)
 
-    def write_exclusive(self, relative: str, source: BinaryIO) -> None:
+    def write_exclusive(self, relative: str, source: ByteSource) -> None:
         """Write using SFTP's server-side O_EXCL (AsyncSSH ``x`` mode)."""
         import asyncssh
 
@@ -993,7 +1020,7 @@ class _AsyncSSHSFTPOperator:
             except asyncssh.SFTPNoSuchFile:
                 try:
                     await client.mkdir(current)
-                except (asyncssh.SFTPFailure, asyncssh.SFTPFileAlreadyExists):
+                except asyncssh.SFTPFailure, asyncssh.SFTPFileAlreadyExists:
                     # Another publisher can create it between the stat and the
                     # mkdir, which SFTPv3 servers report as a bare failure.
                     if not await client.isdir(current):

@@ -1,5 +1,6 @@
 /** Model evidence and queue history read from the actual projected vault. */
 import type { Page } from "@playwright/test";
+import type { ComparisonInsight, OperationalInsight } from "../../../src/lib/api/insights";
 import { test, expect } from "../helpers";
 import { collapseNavigationSidebar, completedJob, gcodeFor } from "../util";
 
@@ -80,49 +81,101 @@ test.describe("Print insights", () => {
         reference,
         Array.from({ length: 30 }, () => "completed"),
       );
-      await expect(async () => {
+      const segmentTitle = "Material · PLA";
+      const readFindings = async () => {
         const response = await page.request.get(`/api/v1/analytics/insights?printer_id=${target}`);
         expect(response.ok()).toBe(true);
-        expect(await response.json()).toContainEqual(
-          expect.objectContaining({ kind: "model_failure", model_name: name }),
+        const catalog: (ComparisonInsight | OperationalInsight)[] = await response.json();
+        const findings = catalog.filter((finding) => "kind" in finding);
+        const modelFinding = findings.find(
+          (finding) =>
+            finding.kind === "model_failure" &&
+            finding.model_id === model.modelId &&
+            finding.model_name === name,
         );
+        const segmentFinding = findings.find(
+          (finding) => finding.kind === "segment_failure" && finding.label === segmentTitle,
+        );
+        if (!modelFinding || !segmentFinding) throw new Error("Missing model or PLA finding");
+        return { modelFinding, segmentFinding };
+      };
+      await expect(async () => {
+        await readFindings();
       }).toPass({ timeout: 45_000 });
-      await page.goto("/statistics?tab=insights");
-      const card = page
-        .getByRole("heading", { name: "Repeated failures for this model" })
-        .locator("../..")
-        .filter({ hasText: name });
-      await expect(card).toContainText("30/30");
-      await expect(card).toContainText("0/30");
-      const evidence = card.getByRole("button", { name: "Related time series" });
-      const series = card.getByRole("figure", {
-        name: "Share of matching prints by day (UTC)",
+      const { modelFinding, segmentFinding } = await readFindings();
+      expect(modelFinding.id).not.toBe(segmentFinding.id);
+      expect(modelFinding.helpful).toBeNull();
+      expect(segmentFinding.helpful).toBeNull();
+      const panel = page.getByRole("region", { name: `${name}-target`, exact: true });
+      const findingRow = (title: string) =>
+        panel.getByRole("row").filter({ has: page.getByRole("rowheader", { name: title }) });
+      const modelTitle = `Model · ${name}`;
+      const modelRow = findingRow(modelTitle);
+      const segmentRow = findingRow(segmentTitle);
+
+      await test.step("Compare the model and PLA evidence for the target printer", async () => {
+        const dailySeries = async (id: number) => {
+          const response = await page.waitForResponse((response) => {
+            const url = new URL(response.url());
+            return (
+              url.pathname === "/api/v1/analytics/metrics/success_rate/series" &&
+              url.searchParams.get("insight_id") === String(id)
+            );
+          });
+          expect(response.ok()).toBe(true);
+          expect(await response.json()).toMatchObject({
+            insight_id: id,
+            rows: [{ values: { observation: { numerator: 30, denominator: 30 } } }],
+          });
+        };
+        await Promise.all([
+          dailySeries(modelFinding.id),
+          dailySeries(segmentFinding.id),
+          page.goto(`/statistics?tab=insights&insight=printer:${target}`),
+        ]);
+        const header = modelRow.getByRole("rowheader");
+        await expect(header).toContainText("On this printer: 100% failed (30 of 30)");
+        await expect(header).toContainText("On other printers: 0% failed (0 of 30)");
+        const series = { name: "Share of matching prints by day (UTC)", exact: true };
+        await expect(modelRow.getByRole("img", series)).toBeVisible();
+        await expect(segmentRow.getByRole("img", series)).toBeVisible();
+        await page.screenshot({ path: testInfo.outputPath("insight-series.png") });
       });
-      await expect(evidence).toHaveAttribute("aria-expanded", "false");
-      await evidence.press("Enter");
-      await expect(evidence).toHaveAttribute("aria-expanded", "true");
-      await expect(series).toBeVisible();
-      await expect(series.locator("circle")).toHaveCount(1);
-      await page.screenshot({ path: testInfo.outputPath("insight-series-expanded.png") });
-      await evidence.press("Space");
-      await expect(evidence).toHaveAttribute("aria-expanded", "false");
-      await expect(series).toBeHidden();
-      const segment = page
-        .getByRole("heading", { name: "Elevated failure rate in a segment" })
-        .locator("../..")
-        .filter({ hasText: "Material · PLA" });
-      await segment.getByRole("button", { name: "Related time series" }).click();
-      await expect(
-        segment
-          .getByRole("figure", { name: "Share of matching prints by day (UTC)" })
-          .locator("circle"),
-      ).toHaveCount(1);
-      const vote = card.getByRole("button", { name: "Helpful", exact: true });
-      await vote.press("Enter");
-      await expect(vote).toHaveAttribute("aria-pressed", "true");
-      await page.reload();
-      await expect(vote).toHaveAttribute("aria-pressed", "true");
-      await page.screenshot({ path: testInfo.outputPath("insight-saved-vote.png") });
+
+      const actions = { name: `Actions for ${modelTitle}`, exact: true };
+      const trigger = modelRow.getByRole("button", actions);
+      const menu = page.getByRole("menu", actions);
+      const vote = menu.getByRole("menuitemcheckbox", { name: "Helpful", exact: true });
+      await test.step("Rate the model finding with the keyboard", async () => {
+        await expect(trigger).toHaveAttribute("aria-expanded", "false");
+        await trigger.press("Enter");
+        await expect(trigger).toHaveAttribute("aria-expanded", "true");
+        await expect(vote).toHaveAttribute("aria-checked", "false");
+        const saved = page.waitForResponse(
+          (response) =>
+            response.request().method() === "PUT" &&
+            new URL(response.url()).pathname ===
+              `/api/v1/analytics/insights/${modelFinding.id}/feedback`,
+        );
+        await vote.press("Enter");
+        expect((await saved).status()).toBe(204);
+        await expect(menu).toBeHidden();
+        await expect(trigger).toHaveAttribute("aria-expanded", "false");
+        await expect(trigger).toBeFocused();
+        await page.keyboard.press("Space");
+        await expect(vote).toHaveAttribute("aria-checked", "true");
+      });
+
+      await test.step("Read the saved model vote after reload", async () => {
+        await page.reload();
+        await trigger.press("Enter");
+        await expect(vote).toHaveAttribute("aria-checked", "true");
+        expect(await readFindings()).toMatchObject({
+          modelFinding: { id: modelFinding.id, helpful: true },
+          segmentFinding: { id: segmentFinding.id, helpful: null },
+        });
+        await page.screenshot({ path: testInfo.outputPath("insight-saved-vote.png") });
+      });
     } finally {
       await page.request.delete(model.path);
       await page.request.delete(unrelated.path);

@@ -2,6 +2,7 @@
 // needs. The general real suite scans all of tests/e2e-real, so it must ignore
 // each of those folders, or their specs run against the wrong backend and their
 // failed sign-ins spend the shared login limit of the tests around them.
+// @vitest-environment node
 import { readFileSync, readdirSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
@@ -25,6 +26,18 @@ function ownedFolders(): string[] {
 describe("real-backend Playwright suites", () => {
   it("finds the folders that own their configuration", () => {
     expect(ownedFolders()).toContain("mcp-oauth");
+  });
+
+  it.each(["harness", "installations"])("runs every %s test of the pull request", (folder) => {
+    const specs = readdirSync(`${process.cwd()}/tests/e2e-real/${folder}`).filter((name) =>
+      name.endsWith(".spec.ts"),
+    );
+    const omitted = specs.filter((name) =>
+      /\.(?:skip|fixme)\b/.test(read(`tests/e2e-real/${folder}/${name}`)),
+    );
+
+    expect(specs).not.toEqual([]);
+    expect(omitted, "Playwright exits with 0 when a test is omitted").toEqual([]);
   });
 
   it.each(ownedFolders())("keeps %s out of the general real suite", (folder) => {

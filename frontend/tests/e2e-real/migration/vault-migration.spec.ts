@@ -21,9 +21,11 @@ test.describe("Vault migration", () => {
     await uploadGcodeModel(page, baselineName);
     const backup = await createBackupViaApi(page);
     await page.goto("/settings?section=storage");
-    await page.getByRole("button", { name: "Plan migration", exact: true }).click();
-    await expect(page.getByRole("region", { name: "Move Vault storage" })).toBeVisible();
-    const panel = page.getByRole("region", { name: "Move Vault storage" });
+    await page.getByRole("button", { name: "Plan the move", exact: true }).click();
+    await expect(
+      page.getByRole("region", { name: "Move your files to another place" }),
+    ).toBeVisible();
+    const panel = page.getByRole("region", { name: "Move your files to another place" });
     await panel.getByLabel("Your files", { exact: true }).fill(data);
     await panel.getByLabel("Previews", { exact: true }).fill(thumbs);
     const backupOption = panel
@@ -33,13 +35,13 @@ test.describe("Vault migration", () => {
     await panel
       .getByLabel("Recent backup")
       .selectOption((await backupOption.getAttribute("value")) ?? "");
-    await panel.getByRole("button", { name: "Check migration plan" }).click();
-    await expect(panel.getByText("Migration plan checked", { exact: true })).toBeVisible();
+    await panel.getByRole("button", { name: "Check the plan" }).click();
+    await expect(panel.getByText("Plan checked", { exact: true })).toBeVisible();
     const started = page.waitForResponse(
       (response) => response.url().endsWith("/start") && response.request().method() === "POST",
     );
-    await panel.getByRole("button", { name: "Start verified copy" }).click();
-    await page.getByRole("dialog").getByRole("button", { name: "Start verified copy" }).click();
+    await panel.getByRole("button", { name: "Start copying" }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "Start copying" }).click();
     const run = await (await started).json();
     // The durable pause accepts copying or ready, so this remains deterministic
     // even when the tiny baseline finishes before the browser receives its reply.
@@ -75,21 +77,23 @@ test.describe("Vault migration", () => {
     await expect.poll(healthy, { timeout: 30_000, intervals: [50, 100, 250] }).toBe(false);
     await expect.poll(healthy, { timeout: 60_000, intervals: [100, 250, 500] }).toBe(true);
     await page.goto("/settings?section=storage");
-    await page.getByRole("button", { name: "Plan migration", exact: true }).click();
-    await expect(page.getByRole("region", { name: "Move Vault storage" })).toBeVisible();
-    await panel.getByRole("button", { name: "Recover migration" }).click();
-    await panel.getByRole("button", { name: "Resume copy" }).click();
-    await expect(panel.getByRole("button", { name: "Switch Vault storage" })).toBeVisible();
-    await panel.getByRole("button", { name: "Switch Vault storage" }).click();
+    await page.getByRole("button", { name: "Plan the move", exact: true }).click();
+    await expect(
+      page.getByRole("region", { name: "Move your files to another place" }),
+    ).toBeVisible();
+    await panel.getByRole("button", { name: "Continue the interrupted move" }).click();
+    await panel.getByRole("button", { name: "Resume copying" }).click();
+    await expect(panel.getByRole("button", { name: "Switch to the new place" })).toBeVisible();
+    await panel.getByRole("button", { name: "Switch to the new place" }).click();
     const confirmation = page.getByRole("dialog");
     await expect(confirmation).toContainText("writes are paused");
-    await confirmation.getByRole("button", { name: "Switch Vault storage" }).click();
-    await expect(panel.getByText("Destination is active", { exact: true })).toBeVisible();
+    await confirmation.getByRole("button", { name: "Switch to the new place" }).click();
+    await expect(panel.getByText("The new place is in use", { exact: true })).toBeVisible();
     const currentStorage = page.locator(".settings-storage-summary");
     await expect(currentStorage.getByText(data, { exact: true })).toBeVisible();
     await expect(currentStorage.getByText(thumbs, { exact: true })).toBeVisible();
     await expect(panel.getByText(/will not be deleted automatically/)).toBeVisible();
-    await expect(panel.getByRole("button", { name: "Clean up retained source" })).toBeDisabled();
+    await expect(panel.getByRole("button", { name: "Delete the old files" })).toBeDisabled();
 
     // Every baseline/delta Artifact must now download from the active destination.
     for (const model of models) {
@@ -100,7 +104,7 @@ test.describe("Vault migration", () => {
         expect(await read.body()).toEqual(Buffer.from(gcodeFor(model.name)));
       }
     }
-    await panel.getByRole("button", { name: "Run Full audit" }).click();
+    await panel.getByRole("button", { name: "Run full check" }).click();
     await expect
       .poll(
         async () => {
@@ -111,7 +115,7 @@ test.describe("Vault migration", () => {
       )
       .toMatchObject({ state: "completed", critical_count: 0 });
     const reportDownload = page.waitForEvent("download");
-    await panel.getByRole("button", { name: "Download migration report" }).click();
+    await panel.getByRole("button", { name: "Download report" }).click();
     expect((await reportDownload).suggestedFilename()).toBe(`printstash-migration-${run.id}.json`);
     await page.goto("/");
     await expect(modelCard(page, baselineName)).toBeVisible();

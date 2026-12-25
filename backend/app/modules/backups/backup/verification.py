@@ -2,24 +2,19 @@
 
 from __future__ import annotations
 
+import gzip
 import hashlib
 import io
-import json
-import os
 import shutil
 import tarfile
 import tempfile
 from collections.abc import Callable
 from pathlib import Path
 
-import app.modules.backups.backup.archive_format as _archive_format_module
-import app.modules.backups.backup.caches as _caches_module
-import app.modules.backups.backup.catalogue as _catalogue_module
-import app.modules.backups.backup.contracts as _contracts_module
-import app.modules.backups.backup.downloads as _downloads_module
-import app.modules.backups.backup.snapshot as _snapshot_module
-import app.modules.backups.backup.targets as _targets_module
-import app.modules.backups.backup_destination as _backup_destination_module
+from botocore.exceptions import BotoCoreError, ClientError
+from sqlmodel import col, select
+
+from app.core.errors import ErrorKind, OperationError
 from app.core.logging import get_logger
 from app.db.models import (
     OwnedStorageObject,
@@ -27,8 +22,46 @@ from app.db.models import (
 )
 from app.db.session import get_session_factory
 from app.modules.administration import audit
+from app.modules.backups import backup_destination
+from app.modules.backups.backup import (
+    archive_format,
+    caches,
+    catalogue,
+    downloads,
+    snapshot,
+    targets,
+)
+from app.modules.backups.backup.archive_names import backup_id_from_archive_name
+from app.modules.backups.backup.contracts import (
+    BackupDownloadError,
+    BackupMeta,
+    BackupOwnershipError,
+    BackupOwnershipVerification,
+    BackupOwnershipVerificationStatus,
+    BackupVerification,
+)
+from app.modules.backups.backup.targets import BackupConfigUnstableError
+from app.modules.storage.storage_backend.local import LocalStorageBackend
+from app.modules.storage.storage_ownership import provider_ref_for_backend
 
 logger = get_logger(__name__)
+
+_DIGEST_MISMATCH = "backup_digest_mismatch"
+_CHANGED_DOWNLOADS = {
+    "backup_download_digest_mismatch",
+    "backup_download_size_mismatch",
+}
+
+
+_SOURCE_FAILURES = (
+    OSError,
+    BotoCoreError,
+    ClientError,
+    backup_destination.BackupDestinationError,
+    BackupDownloadError,
+    BackupOwnershipError,
+    BackupConfigUnstableError,
+)
 
 
 class _ProgressReader(io.BufferedReader):
@@ -45,64 +78,95 @@ class _ProgressReader(io.BufferedReader):
         return data
 
 
+def _receipt_sha256(archive: Path) -> str | None:
+    """The digest recorded when this installation took ownership of an archive."""
+    with get_session_factory().session() as session:
+        rows = session.exec(
+            select(OwnedStorageObject).where(
+                OwnedStorageObject.backend == "local",
+                OwnedStorageObject.key == str(archive),
+                col(OwnedStorageObject.object_kind).in_(("backup", "backup-legacy")),
+                OwnedStorageObject.state == StorageObjectState.COMMITTED,
+            )
+        ).all()
+        backend = LocalStorageBackend()
+        return next(
+            (
+                row.sha256
+                for row in rows
+                if row.provider_ref
+                == provider_ref_for_backend(backend, namespace=row.namespace)
+            ),
+            None,
+        )
+
+
+def _fetched_archive(backup_id: str, source_ref: str | None) -> Path:
+    """Fetch the named backup, or report that its source cannot be read.
+
+    ``source_ref`` is only passed on when a caller chose between copies, so the
+    lookup stays replaceable by a one-argument callable.
+    """
+    try:
+        return (
+            catalogue.get_backup_archive_path(backup_id)
+            if source_ref is None
+            else catalogue.get_backup_archive_path(backup_id, source_ref=source_ref)
+        )
+    except FileNotFoundError:
+        raise
+    except _SOURCE_FAILURES as exc:
+        logger.warning("backup %s could not be fetched", backup_id, exc_info=exc)
+        raise OperationError(
+            "backup_source_unavailable", kind=ErrorKind.UNAVAILABLE
+        ) from exc
+
+
 def verify_backup(
     backup_id: str,
     *,
     source_ref: str | None = None,
     archive_path: Path | None = None,
+    receipt_sha256: str | None = None,
     record_audit: bool = True,
     progress: Callable[[int], None] | None = None,
     allocate: Callable[[int], None] | None = None,
-) -> _contracts_module.BackupVerification:
-    """Validate archive structure, manifest membership, sizes, and safe paths."""
+) -> BackupVerification:
+    """Decide whether an archive is whole, self-consistent and the one we own.
+
+    ``receipt_sha256`` is the digest of the exact receipt being verified; without
+    it, the receipt this installation holds for the archive's path applies. A
+    source that cannot be read raises ``OSError`` to a caller that named the
+    file, and ``backup_source_unavailable`` to one that named the backup. The
+    gzip layer is opened here because ``tarfile`` reports a failed first read of
+    the disk as "not a gzip file".
+    """
     explicit_archive = archive_path is not None
-    # Keep the narrow helper seam compatible with integrations that replace it
-    # with a one-argument callable; source selection is only needed on the
-    # collision path.
-    archive = archive_path or (
-        _catalogue_module.get_backup_archive_path(backup_id)
-        if source_ref is None
-        else _catalogue_module.get_backup_archive_path(backup_id, source_ref=source_ref)
-    )
+    archive = archive_path or _fetched_archive(backup_id, source_ref)
     findings: list[dict[str, str | int]] = []
     manifest: dict | None = None
     members: list[tarfile.TarInfo] = []
+    receipt_sha256 = receipt_sha256 or _receipt_sha256(archive)
+    digest: str | None = None
     try:
         with (
             (
                 _ProgressReader(archive, progress) if progress else archive.open("rb")
             ) as archive_stream,
-            tarfile.open(fileobj=archive_stream, mode="r:gz") as tar,
+            gzip.GzipFile(fileobj=archive_stream, mode="rb") as container,
+            tarfile.open(fileobj=container, mode="r:") as tar,
         ):
-            members = tar.getmembers()
-            for member in members:
-                if (
-                    _archive_format_module._unsafe_member_name(member.name)
-                    or member.issym()
-                    or member.islnk()
-                ):
-                    findings.append(
-                        {"code": "backup_manifest_invalid", "member": member.name[:255]}
-                    )
-            manifests = [member for member in members if member.name == "manifest.json"]
-            if len(manifests) != 1:
+            contents = archive_format.InspectedArchive(tar)
+            members = contents.members
+            findings.extend(
+                {"code": "backup_manifest_invalid", "member": member.name[:255]}
+                for member in contents.unsafe_members()
+            )
+            manifest = contents.manifest
+            if manifest is None:
                 findings.append(
                     {"code": "backup_manifest_invalid", "member": "manifest.json"}
                 )
-            else:
-                stream = tar.extractfile(manifests[0])
-                try:
-                    parsed = (
-                        json.loads(stream.read().decode("utf-8")) if stream else None
-                    )
-                except ValueError, UnicodeDecodeError:
-                    parsed = None
-                if isinstance(parsed, dict):
-                    manifest = parsed
-                else:
-                    findings.append(
-                        {"code": "backup_manifest_invalid", "member": "manifest.json"}
-                    )
             if sum(member.name == "db.sqlite3" for member in members) != 1:
                 findings.append(
                     {"code": "backup_member_missing", "member": "db.sqlite3"}
@@ -118,17 +182,18 @@ def verify_backup(
                 else:
                     if allocate is not None:
                         allocate(db_member.size)
-                    fd, raw_db = tempfile.mkstemp(prefix=".printstash-verify-db-")
-                    os.close(fd)
-                    db_path = Path(raw_db)
-                    try:
+                    with tempfile.TemporaryDirectory(
+                        prefix=".printstash-verify-db-"
+                    ) as scratch:
+                        db_path = Path(scratch) / "db.sqlite3"
                         stream = tar.extractfile(db_member)
                         if stream is None:
                             raise RuntimeError("backup_member_missing:db.sqlite3")
                         with db_path.open("wb") as destination:
                             shutil.copyfileobj(stream, destination)
+                        findings.extend(_database_findings(db_path, contents.database))
                         try:
-                            _snapshot_module._validate_sqlite_snapshot(db_path)
+                            snapshot.validate_sqlite_snapshot(db_path)
                         except Exception:
                             findings.append(
                                 {
@@ -136,144 +201,37 @@ def verify_backup(
                                     "member": "db.sqlite3",
                                 }
                             )
-                    finally:
-                        db_path.unlink(missing_ok=True)
-            if manifest is not None:
-                if manifest.get("version") == _contracts_module.MANIFEST_VERSION and (
-                    not isinstance(manifest.get("provider_id"), str)
-                    or not isinstance(manifest.get("transport"), str)
-                    or not isinstance(manifest.get("namespace"), (str, type(None)))
-                    or not isinstance(manifest.get("namespaces"), list)
-                    or any(
-                        not isinstance(value, str) for value in manifest["namespaces"]
-                    )
-                ):
-                    findings.append(
-                        {"code": "backup_manifest_invalid", "member": "manifest.json"}
-                    )
+            structure = contents.structure
+            if structure is not None:
+                findings.extend(
+                    {"code": "backup_manifest_invalid", "member": defect.member[:255]}
+                    for defect in structure.defects
+                )
                 try:
-                    _archive_format_module._verify_telemetry_member(tar, manifest)
+                    contents.verify_telemetry()
                 except RuntimeError:
                     findings.append({"code": "backup_telemetry_invalid"})
-                expected_entries = manifest.get("files")
-                if not isinstance(expected_entries, list):
-                    findings.append(
-                        {"code": "backup_manifest_invalid", "member": "files"}
-                    )
-                else:
-                    by_name: dict[str, list[tarfile.TarInfo]] = {}
-                    for member in members:
-                        by_name.setdefault(member.name, []).append(member)
-                    declared_members: set[str] = set()
-                    for entry in expected_entries:
-                        if not isinstance(entry, dict):
-                            findings.append(
-                                {"code": "backup_manifest_invalid", "member": "files"}
-                            )
-                            continue
-                        arc = entry.get("member", entry.get("arc"))
-                        if not isinstance(arc, str):
-                            findings.append(
-                                {"code": "backup_manifest_invalid", "member": "files"}
-                            )
-                            continue
-                        if arc in declared_members:
-                            findings.append(
-                                {"code": "backup_manifest_invalid", "member": arc[:255]}
-                            )
-                            continue
-                        declared_members.add(arc)
-                        matches = by_name.get(arc, [])
-                        if len(matches) != 1 or not matches[0].isfile():
-                            findings.append(
-                                {"code": "backup_member_missing", "member": arc[:255]}
-                            )
-                            continue
-                        expected_size = entry.get("size")
-                        if (
-                            isinstance(expected_size, int)
-                            and matches[0].size != expected_size
-                        ):
-                            findings.append(
-                                {
-                                    "code": "backup_member_size_mismatch",
-                                    "member": arc[:255],
-                                    "expected_size": expected_size,
-                                    "actual_size": matches[0].size,
-                                }
-                            )
-                        expected_sha = entry.get("sha256")
-                        if str(manifest.get("version")) in {
-                            _contracts_module._LEGACY_MANIFEST_V2,
-                            _contracts_module.MANIFEST_VERSION,
-                        } and (
-                            not isinstance(entry.get("key"), str)
-                            or not isinstance(entry.get("namespace"), str)
-                            or not isinstance(expected_size, int)
-                            or not isinstance(expected_sha, str)
-                            or (
-                                str(manifest.get("version"))
-                                == _contracts_module._LEGACY_MANIFEST_V2
-                                and not isinstance(entry.get("provider"), str)
-                            )
-                            or (
-                                str(manifest.get("version"))
-                                == _contracts_module.MANIFEST_VERSION
-                                and (
-                                    not isinstance(entry.get("provider"), str)
-                                    or not isinstance(entry.get("provider_id"), str)
-                                    or not isinstance(entry.get("transport"), str)
-                                )
-                            )
-                        ):
-                            findings.append(
-                                {"code": "backup_manifest_invalid", "member": arc[:255]}
-                            )
-                            continue
-                        if isinstance(expected_sha, str) and len(expected_sha) == 64:
-                            stream = tar.extractfile(matches[0])
-                            digest = hashlib.sha256()
-                            if stream is not None:
-                                while chunk := stream.read(1024 * 1024):
-                                    digest.update(chunk)
-                            if digest.hexdigest() != expected_sha.lower():
-                                findings.append(
-                                    {
-                                        "code": "backup_member_hash_mismatch",
-                                        "member": arc[:255],
-                                    }
-                                )
-                    if str(manifest.get("version")) in {
-                        _contracts_module._LEGACY_MANIFEST_V2,
-                        _contracts_module.MANIFEST_VERSION,
-                    }:
-                        archived_regular_files = {
-                            member.name
-                            for member in members
-                            if member.isfile() and member.name.startswith("files/")
-                        }
-                        if archived_regular_files != declared_members:
-                            findings.append(
-                                {
-                                    "code": "backup_manifest_invalid",
-                                    "member": "files",
-                                }
-                            )
-                        if manifest.get("file_count") != len(expected_entries):
-                            findings.append(
-                                {
-                                    "code": "backup_manifest_invalid",
-                                    "member": "file_count",
-                                }
-                            )
-    except tarfile.TarError, OSError, EOFError:
+                findings.extend(_member_findings(tar, contents, structure))
+            if receipt_sha256 is not None or not explicit_archive:
+                archive_stream.seek(0)
+                digest = archive_format.sha256_stream(archive_stream)
+            if receipt_sha256 is not None and digest != receipt_sha256:
+                findings.append({"code": _DIGEST_MISMATCH, "member": "archive"})
+    except archive_format.ARCHIVE_CORRUPTION:
         findings.append({"code": "backup_manifest_invalid", "member": "archive"})
+    except OSError as exc:
+        if explicit_archive:
+            raise
+        caches.cleanup_backup_cache(archive)
+        if isinstance(exc, FileNotFoundError):
+            raise
+        raise OperationError(
+            "backup_source_unavailable", kind=ErrorKind.UNAVAILABLE
+        ) from exc
 
     manifest_version = str(manifest.get("version")) if manifest else None
-    app_compatible = manifest_version in _contracts_module._SUPPORTED_MANIFEST_VERSIONS
-    if manifest is not None and not app_compatible:
-        findings.append({"code": "backup_manifest_invalid", "member": "version"})
-    result = _contracts_module.BackupVerification(
+    app_compatible = archive_format.supports_manifest_version(manifest_version)
+    result = BackupVerification(
         backup_id=backup_id,
         valid=not findings,
         app_compatible=app_compatible,
@@ -283,15 +241,16 @@ def verify_backup(
     )
     if not explicit_archive:
         if result.valid and result.app_compatible:
+            assert digest is not None
             from app.modules.backups.backup_runs import record_verification
 
             record_verification(
                 backup_id=backup_id,
                 source_ref=source_ref,
                 archive_path=archive,
-                digest=_archive_format_module._sha256_path(archive),
+                digest=digest,
             )
-        _caches_module.cleanup_backup_cache(archive)
+        caches.cleanup_backup_cache(archive)
     if record_audit:
         with get_session_factory().session() as session:
             audit.record(
@@ -307,13 +266,87 @@ def verify_backup(
     return result
 
 
+def _database_findings(
+    path: Path, declared: archive_format.MemberEvidence | None
+) -> list[dict[str, str | int]]:
+    """Compare the extracted database with what its manifest declares."""
+    if declared is None:
+        return []
+    size = path.stat().st_size
+    if size != declared.size:
+        return [
+            {
+                "code": "backup_member_size_mismatch",
+                "member": "db.sqlite3",
+                "expected_size": declared.size,
+                "actual_size": size,
+            }
+        ]
+    if archive_format.sha256_path(path) != declared.sha256:
+        return [{"code": "backup_member_hash_mismatch", "member": "db.sqlite3"}]
+    return []
+
+
+def _member_findings(
+    tar: tarfile.TarFile,
+    contents: archive_format.InspectedArchive,
+    structure: archive_format.ManifestStructure,
+) -> list[dict[str, str | int]]:
+    """Compare the archived bytes with what a manifest declares about them."""
+    findings: list[dict[str, str | int]] = []
+    by_name: dict[str, list[tarfile.TarInfo]] = {}
+    for member in contents.members:
+        by_name.setdefault(member.name, []).append(member)
+    defective = {defect.member for defect in structure.defects}
+    for name, entry in structure.entries.items():
+        matches = by_name.get(name, [])
+        if len(matches) != 1 or not matches[0].isfile():
+            findings.append({"code": "backup_member_missing", "member": name[:255]})
+            continue
+        expected_size = entry.get("size")
+        if isinstance(expected_size, int) and matches[0].size != expected_size:
+            findings.append(
+                {
+                    "code": "backup_member_size_mismatch",
+                    "member": name[:255],
+                    "expected_size": expected_size,
+                    "actual_size": matches[0].size,
+                }
+            )
+        expected_sha = entry.get("sha256")
+        if isinstance(expected_sha, str) and name not in defective:
+            stream = tar.extractfile(matches[0])
+            digest = hashlib.sha256()
+            if stream is not None:
+                while chunk := stream.read(1024 * 1024):
+                    digest.update(chunk)
+            if digest.hexdigest() != expected_sha:
+                findings.append(
+                    {"code": "backup_member_hash_mismatch", "member": name[:255]}
+                )
+    if structure.accounts_for_every_member:
+        archived_files = {
+            member.name
+            for member in contents.members
+            if member.isfile() and member.name.startswith("files/")
+        }
+        if archived_files != set(structure.entries) and "files" not in defective:
+            findings.append({"code": "backup_manifest_invalid", "member": "files"})
+        findings.extend(
+            {"code": "backup_manifest_invalid", "member": name[:255]}
+            for name in contents.undeclared_members()
+            if not name.startswith("files/")
+        )
+    return findings
+
+
 def verify_backup_ownership(
     ownership_id: int,
     *,
     progress: Callable[[int], None] | None = None,
     allocate: Callable[[int], None] | None = None,
     fresh_remote: bool = False,
-) -> _contracts_module.BackupOwnershipVerification:
+) -> BackupOwnershipVerification:
     """Verify one exact committed backup receipt without discovery/listing.
 
     Audits must be able to report a missing or inaccessible replica.  Resolving
@@ -324,7 +357,7 @@ def verify_backup_ownership(
     with get_session_factory().session() as session:
         row = session.get(OwnedStorageObject, ownership_id)
         if row is None or row.object_kind not in {"backup", "backup-legacy"}:
-            return _contracts_module.BackupOwnershipVerification(
+            return BackupOwnershipVerification(
                 ownership_id=ownership_id,
                 status="missing",
                 error="backup_ownership_not_found",
@@ -332,13 +365,13 @@ def verify_backup_ownership(
         row = OwnedStorageObject.model_validate(row.model_dump())
 
     if row.state == StorageObjectState.BLOCKED:
-        return _contracts_module.BackupOwnershipVerification(
+        return BackupOwnershipVerification(
             ownership_id=ownership_id,
             status="identity",
             error=row.last_error or "backup_ownership_blocked",
         )
     if row.state != StorageObjectState.COMMITTED:
-        return _contracts_module.BackupOwnershipVerification(
+        return BackupOwnershipVerification(
             ownership_id=ownership_id,
             status="missing",
             error="backup_ownership_not_committed",
@@ -347,9 +380,9 @@ def verify_backup_ownership(
     if row.backend == "local":
         location = "local"
     elif row.backend.startswith("backup-opendal-"):
-        destination = _backup_destination_module.destination_for_ownership(row)
+        destination = backup_destination.destination_for_ownership(row)
         if destination is None:
-            return _contracts_module.BackupOwnershipVerification(
+            return BackupOwnershipVerification(
                 ownership_id=ownership_id,
                 status="identity",
                 error="backup_storage_ownership_unverified",
@@ -358,16 +391,16 @@ def verify_backup_ownership(
     else:
         location = "s3"
     try:
-        backup_id = _targets_module._backup_id_from_archive_name(Path(row.key).name)
+        backup_id = backup_id_from_archive_name(Path(row.key).name)
     except ValueError:
         backup_id = str(ownership_id)
-    source_ref = _targets_module.source_reference(
+    source_ref = targets.source_reference(
         location=location,
         namespace=row.namespace,
         path=row.key,
         provider_ref=row.provider_ref,
     )
-    meta = _contracts_module.BackupMeta(
+    meta = BackupMeta(
         id=backup_id,
         created_at=row.created_at.isoformat(),
         size_bytes=row.size_bytes or 0,
@@ -391,45 +424,53 @@ def verify_backup_ownership(
                 download_options["progress"] = progress
             if fresh_remote:
                 download_options["fresh_remote"] = True
-            archive = _downloads_module._download_backup_to_local(
-                meta, **download_options
-            )
+            archive = downloads.download_backup_to_local(meta, **download_options)
         if location != "local":
             cache_path = archive
         verify_options = {"archive_path": archive, "record_audit": False}
+        if row.sha256 is not None:
+            verify_options["receipt_sha256"] = row.sha256
         if progress is not None:
             verify_options["progress"] = progress
         if allocate is not None:
             verify_options["allocate"] = allocate
         result = verify_backup(backup_id, **verify_options)
     except FileNotFoundError as exc:
-        return _contracts_module.BackupOwnershipVerification(
+        return BackupOwnershipVerification(
             ownership_id=ownership_id,
             status="missing",
             error=type(exc).__name__,
         )
-    except _contracts_module.BackupOwnershipError as exc:
+    except BackupOwnershipError as exc:
         message = str(exc)
-        status: _contracts_module.BackupOwnershipVerificationStatus = (
+        status: BackupOwnershipVerificationStatus = (
             "digest" if "digest" in message or "hash" in message else "identity"
         )
-        return _contracts_module.BackupOwnershipVerification(
+        return BackupOwnershipVerification(
             ownership_id=ownership_id,
             status=status,
             error=message,
         )
     except OSError as exc:
-        return _contracts_module.BackupOwnershipVerification(
+        return BackupOwnershipVerification(
             ownership_id=ownership_id,
             status="inaccessible",
             error=type(exc).__name__,
         )
+    except RuntimeError as exc:
+        if str(exc) not in _CHANGED_DOWNLOADS:
+            raise
+        return BackupOwnershipVerification(
+            ownership_id=ownership_id, status="digest", error=str(exc)
+        )
     finally:
         if cache_path is not None:
-            _caches_module.cleanup_backup_cache(cache_path)
+            caches.cleanup_backup_cache(cache_path)
 
     status = "valid" if result.valid else "corrupt"
-    return _contracts_module.BackupOwnershipVerification(
+    if any(finding["code"] == _DIGEST_MISMATCH for finding in result.findings):
+        status = "digest"
+    return BackupOwnershipVerification(
         ownership_id=ownership_id,
         status=status,
         verification=result,

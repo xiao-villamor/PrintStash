@@ -93,7 +93,9 @@ const PrinterOutletSettings = lazy(() =>
   })),
 );
 const PrinterConnectionForm = lazy(() =>
-  import("./printer-detail").then((module) => ({ default: module.PrinterSettings })),
+  import("./printer-settings/printer-settings").then((module) => ({
+    default: module.PrinterSettings,
+  })),
 );
 
 // `satisfies` keeps the literal keys (so a status can't be misspelled here) while
@@ -847,7 +849,6 @@ function FleetPrinterCard({
                   </Heading>
                   <p className="mt-1 wrap-anywhere text-xs text-muted-foreground">
                     {providerLabel(printer)}
-                    {printer.capabilities.support_level === "beta" ? ` · ${uiText("Beta")}` : ""}
                     {!grouped && printer.group ? ` · ${printer.group}` : ""}
                   </p>
                 </div>

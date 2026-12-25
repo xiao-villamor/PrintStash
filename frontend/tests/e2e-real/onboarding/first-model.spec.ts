@@ -1,5 +1,7 @@
 /* A fresh installation reaches its first Models using only browser controls. */
 import { mkdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { seedEnvironment } from "../../../scripts/playwright-installation";
 import { test, expect, type Locator, type Page } from "@playwright/test";
 import { brandMarkOutline } from "../../../src/components/brand-geometry";
 import { collapseNavigationSidebar, gcodeFor } from "../util";
@@ -29,7 +31,7 @@ test.describe("Browser onboarding", () => {
     await page.goto("/setup");
     await page.getByLabel("Usuario", { exact: true }).fill("first-owner");
     const mark = page.getByRole("banner").locator(`path[d="${brandMarkOutline}"]`);
-    await expect(mark).toHaveCSS("fill", "rgb(241, 244, 250)");
+    await expect(mark).toHaveCSS("fill", "rgb(250, 250, 250)");
 
     const frame = page.getByRole("region", { name: "Bienvenido a PrintStash" });
     const progress = page.getByRole("list", { name: "Progreso de configuración" });
@@ -71,7 +73,7 @@ test.describe("Browser onboarding", () => {
     await expectCenteredSetupCard(frame);
     await page.getByRole("button", { name: "Cambiar tema" }).click();
     await expect(page.locator("html")).not.toHaveClass(/dark/);
-    await expect(mark).toHaveCSS("fill", "rgb(20, 25, 35)");
+    await expect(mark).toHaveCSS("fill", "rgb(23, 23, 23)");
     await expect(next).toBeInViewport();
     await page.screenshot({ path: testInfo.outputPath("storage-es-light.png") });
   });
@@ -82,8 +84,8 @@ test.describe("Browser onboarding", () => {
       : "reaches its first Model entirely through browser controls",
     async ({ page }, testInfo) => {
       test.setTimeout(240_000);
-      const sourcePath = `/tmp/printstash-onboarding-${process.env.PLAYWRIGHT_ONBOARDING_API_PORT ?? "8431"}/existing-models`;
-      await mkdir(sourcePath, { recursive: true });
+      const sourcePath = join(seedEnvironment(process.env).VAULT_DATA_ROOT, "existing-models");
+      await mkdir(sourcePath);
       await writeFile(
         `${sourcePath}/Connected model.stl`,
         "solid connected\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 1 0 0\nvertex 0 1 0\nendloop\nendfacet\nendsolid connected\n",
@@ -141,11 +143,11 @@ test.describe("Browser onboarding", () => {
         fullPage: true,
       });
       await page.getByRole("button", { name: "Continue", exact: true }).press("Enter");
-      await expect(page.getByRole("heading", { name: "Record printer telemetry" })).toBeFocused();
+      await expect(page.getByRole("heading", { name: "Save printer readings" })).toBeFocused();
       await expect(
         page.getByRole("list", { name: "Setup progress" }).locator('[aria-current="step"]'),
       ).toHaveText(/Telemetry/);
-      const record = page.getByRole("switch", { name: "Record printer telemetry" });
+      const record = page.getByRole("switch", { name: "Save printer readings" });
       await expect(record).toHaveAttribute("aria-checked", "false");
       await record.press("Space");
       await expect(record).toHaveAttribute("aria-checked", "true");
@@ -230,7 +232,7 @@ test.describe("Browser onboarding", () => {
           .getByRole("navigation", { name: "Breadcrumbs" })
           .getByRole("link", { name: "Library" }),
       ).toHaveAttribute("href", "/");
-      await expect(page.getByRole("link", { name: "Record printer telemetry" })).toHaveAttribute(
+      await expect(page.getByRole("link", { name: "Save printer readings" })).toHaveAttribute(
         "href",
         "/setup-telemetry",
       );

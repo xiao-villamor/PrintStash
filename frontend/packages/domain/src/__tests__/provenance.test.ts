@@ -35,8 +35,6 @@ describe("formatInboxCompletion", () => {
   });
 
   it("reports an unfinished import as still in progress", () => {
-    // `null` is "not done yet", not "unknown" — reading it as partial tells the
-    // user an import that is still running has already lost something.
     expect(formatInboxCompletion(null)).toBe("In progress");
   });
 });

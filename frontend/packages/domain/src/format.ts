@@ -1,11 +1,3 @@
-/**
- * Shared display formatters. The single home for value-to-string rules used
- * across model detail, grids, printer pages, and upload flows.
- */
-
-// Intl objects cost tens of microseconds to construct and a microsecond to
-// reuse; cards render many values each. One immutable instance per locale and
-// options shape serves every caller.
 const numberFormats = new Map<string, Intl.NumberFormat>();
 export function numberFormat(
   locale: string,
@@ -87,8 +79,6 @@ export function formatCost(value: number | null | undefined, locale = "en"): str
       }).format(value);
 }
 
-// Locale formatters are expensive to construct for every visible card. Keep
-// only the current locale's immutable formatters; dates and elapsed time stay live.
 function createDateFormatters(locale: string) {
   return {
     locale,
@@ -104,14 +94,12 @@ function dateFormats(locale: string) {
   return dateFormatters;
 }
 
-/** "Nov 11": a card's short date, from the cached calendar formatter. */
 export function formatCalendarDate(dateStr: string, locale = "en"): string {
   return calendarDate(dateStr, locale);
 }
 
 function calendarDate(dateStr: string, locale: string): string {
   const date = new Date(dateStr);
-  // Date#toLocaleDateString has a display value for invalid dates; Intl throws.
   return Number.isNaN(date.getTime())
     ? date.toLocaleDateString(locale)
     : dateFormats(locale).calendar.format(date);
@@ -130,7 +118,6 @@ export function timeAgo(dateStr: string, locale = "en"): string {
   return calendarDate(dateStr, locale);
 }
 
-/** Variant used on cards: collapses today/yesterday into words. */
 export function timeAgoShort(dateStr: string, locale = "en"): string {
   const diff = Date.now() - new Date(dateStr).getTime();
   const mins = Math.floor(diff / 60000);

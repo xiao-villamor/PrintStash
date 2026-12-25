@@ -525,10 +525,12 @@ test.describe("multipart models", () => {
     await page.getByRole("button", { name: "Edit multipart set" }).click();
     await page.getByLabel("Description").fill("Print the base before attaching the handle.");
     await page.getByRole("button", { name: "Save changes" }).click();
-    expect(savedPayload).toMatchObject({
-      collection_id: 1,
-      description: "Print the base before attaching the handle.",
-    });
+    await expect
+      .poll(() => savedPayload)
+      .toMatchObject({
+        collection_id: 1,
+        description: "Print the base before attaching the handle.",
+      });
     await expect(page.getByText("Print the base before attaching the handle.")).toBeVisible();
     const cardDimensions = await page.getByRole("link", { name: /Desk base/ }).evaluate((card) => {
       const bounds = card.getBoundingClientRect();

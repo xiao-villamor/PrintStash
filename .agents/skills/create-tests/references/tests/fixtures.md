@@ -2,8 +2,8 @@
 
 Read this before writing an arrange step, adding a builder, or changing a
 production entity. It applies to `backend/tests/**` and
-`backend/packages/printstash-core/tests/**`; the frontend equivalent is in
-[frontend.md](frontend.md).
+`backend/packages/printstash-core/tests/**`. The
+[frontend equivalent](#the-frontend-equivalent) is below.
 
 **The rule in one line:** a test's arrange step names the *state* it needs and
 nothing else. Everything about how that state is encoded in the database lives in
@@ -36,10 +36,8 @@ that manages its own engine.
 
 ## Never re-encode state a keyword already names
 
-Every builder keyword exists because getting the encoding wrong produces a row
-that **inserts cleanly and is then invisible to the code under test**. That is a
-silent false pass — the test goes green while asserting against a code path its
-setup never reached. Several tests in this repo did exactly that for months.
+A row with the wrong encoding **inserts cleanly and is then invisible to the code
+under test**, so the test passes against a path it never reached.
 
 | Write this | Not this | Because |
 | --- | --- | --- |
@@ -162,14 +160,9 @@ same PR, not a follow-up:
 | Added an enum value a builder defaults to | Check the default is still the state the app is usually in |
 | Deleted a table | Delete its builder, protocol, fixture and rows |
 
-**A stale protocol is worse than none** — it type-checks a signature that no
-longer exists. Keep it in step with its builder in the same commit.
-
 **Never fork a builder.** If an existing one is close but not right, extend it
-with a keyword or pass an override. Two builders for one table is how
-`make_model` came to exist twice with incompatible argument orders, and how
-`_user` came to exist thirteen times disagreeing about whether its default was a
-superuser. When you find a divergent local helper, delete it and use the builder.
+with a keyword or pass an override. When you find a divergent local helper, delete
+it and use the builder.
 
 **Deleting local helpers is part of the work.** A test file should have no
 module-level `_build_*` function that duplicates a factory. Single-use setup that
@@ -193,36 +186,18 @@ can never disagree about what a Bambu printer needs.
 Reach for one of these only when a session would be inventing persistence the
 test does not use. Everywhere else, the saving builder is the right tool.
 
-## The migration ratchet
+## What the hygiene test enforces
 
-`tests/repo/test_test_hygiene.py` enforces the factory rules. One of them is now
-absolute: **no test file builds a factory-owned row by hand.** Every file was
-migrated, and the per-file exemption list is gone — if a file seems to need one,
-the answer is a factory that covers its case (`printer_config` and the
-`detached_*` helpers came from exactly that) or an entry in
-`CONSTRUCTION_ALLOWED` with a reason.
-
-One ratchet remains:
-
-- `PENDING_DUPLICATE_BUILDERS` — builder names still defined in more than one file.
-
-**It may only shrink.** A companion test fails if a listed entry has already been
-cleaned up, so the count is the real remaining debt rather than a number somebody
-forgot to update. A *new* duplicate name fails immediately.
-
-If you touch a listed name for any reason, migrating it is usually the cheapest
-part of the change: delete the local builder, call the factory, and make explicit
-whatever state the local default was hiding. Then remove its line from the list in
-the same commit.
+`tests/repo/test_test_hygiene.py` rejects a factory-owned row built by hand. The
+answer is a factory that covers the case, or an entry in `CONSTRUCTION_ALLOWED`
+with a reason. `PENDING_DUPLICATE_BUILDERS` lists builder names still defined in
+more than one file and may only shrink. If you touch a listed one, delete the local
+builder, call the factory, and remove its line in the same commit.
 
 ## The frontend equivalent
 
-`frontend/src/test-support/factories.ts` does the same job for API-shaped
-objects, and exists for a *different* failure: a response literal written inline
-that is missing a field. TypeScript stops helping the moment the object is spelled
-out in a test, and `PrinterRead` has thirty-odd fields — so two files that each
-write one drift apart, and a wire-type change has to be chased through every
-literal by hand.
+`frontend/src/test-support/factories.ts` builds complete API-shaped objects, so a
+wire-type change is made in one place.
 
 ```ts
 const printer = aPrinter({ status: "printing" });
@@ -231,14 +206,10 @@ const denied = aPrinter({ access: printerAccess({ can_print: false }) });
 
 Rules specific to the frontend:
 
-- **Complete objects, never an `as` cast.** A cast lets the object drift out of
-  shape the moment the wire type gains a field. If TypeScript complains after a
-  schema change, that complaint is the whole point.
+- **Complete objects, never an `as` cast.** A cast hides a field the wire type
+  gained.
 - **Nested blocks are composed, not deep-merged.** `access` and `capabilities`
-  have their own builders. A generic deep merge needs `unknown` parameters and a
-  runtime `typeof` walk, both of which the anti-slop lint rules forbid — and
-  composition reads better anyway, since the block being customised is named
-  rather than inferred from nesting depth.
+  have their own builders.
 - **Absolute ISO timestamps** from the shared `FROZEN_NOW`, never `Date.now()`.
 - **Defaults are the ordinary case** — a reachable, fully-capable printer — so an
   interesting variant is visible at the call site. A test asserting a control is

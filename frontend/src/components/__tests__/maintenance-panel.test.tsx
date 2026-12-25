@@ -52,6 +52,26 @@ function aFinding(over: Partial<VaultAuditFinding> = {}): VaultAuditFinding {
   };
 }
 
+const ARCHIVE = "printstash-backup-20260101-000000-abc123.tar.gz";
+
+function aStoppedDeletion(over: Partial<VaultAuditFinding> = {}): VaultAuditFinding {
+  return aFinding({
+    code: "backup_deletion_blocked",
+    severity: "warning",
+    resource_type: "backup",
+    resource_identifier: ARCHIVE,
+    repair_action: "retry_backup_deletion",
+    details: {
+      deletion_intent_id: 7,
+      destination: "Offsite MinIO",
+      location: "bucket/offsite/printstash-backups",
+      version_id: "version-a",
+      authorized_at: "2026-01-02T12:00:00+00:00",
+    },
+    ...over,
+  });
+}
+
 function anAudit(over: Partial<VaultAuditRun> = {}): VaultAuditRun {
   return {
     id: 1,
@@ -161,7 +181,7 @@ describe("MaintenancePanel", () => {
     expect(signal?.aborted).toBe(true);
     await act(async () => pending.resolve(json(anAudit())));
     expect(view.client.getQueryData(["maintenance", "audits"])).toBeUndefined();
-    expect(screen.queryByText("Owned Artifact is missing")).not.toBeInTheDocument();
+    expect(screen.queryByText("A file is missing")).not.toBeInTheDocument();
   });
   it("reports audit cancellation failure", async () => {
     renderPanel({
@@ -200,7 +220,7 @@ describe("MaintenancePanel", () => {
     const section = screen.getByRole("region", { name: "Check your files now" });
     expect(
       within(section).getByText(
-        "Check whether PrintStash can still find the files it tracks and whether the library records match.",
+        "Make sure every file in your library is still where it should be.",
       ),
     ).toBeVisible();
     expect(await within(section).findByRole("button", { name: "Run quick check" })).toBeVisible();
@@ -290,13 +310,13 @@ describe("MaintenancePanel", () => {
     it("names a finding in words rather than codes", async () => {
       renderPanel();
 
-      expect(await screen.findByText("Owned Artifact is missing")).toBeInTheDocument();
+      expect(await screen.findByText("A file is missing")).toBeInTheDocument();
     });
 
     it.each([
-      ["owned_blob_missing", "Verwaltetes Artefakt fehlt"],
-      ["artifact_cache_corrupt", "Artefaktcache ist beschädigt"],
-      ["backup_digest_mismatch", "Prüfsumme des Backups stimmt nicht überein"],
+      ["owned_blob_missing", "Eine Datei fehlt"],
+      ["artifact_cache_corrupt", "Eine lokale Kopie einer Remote-Datei ist beschädigt"],
+      ["backup_digest_mismatch", "Der Inhalt des Backups hat sich geändert"],
     ])("localizes the Vault Audit finding %s", async (code, label) => {
       renderPanel({ locale: "de", audit: anAudit({ findings: [aFinding({ code })] }) });
 
@@ -342,10 +362,10 @@ describe("MaintenancePanel", () => {
         }),
       });
 
-      expect(await screen.findByText("Retained unlinked files")).toBeInTheDocument();
-      expect(screen.getByText("2 files · 4 KB potentially reclaimable after review")).toBeVisible();
+      expect(await screen.findByText("Files no Model uses")).toBeInTheDocument();
+      expect(screen.getByText("2 files · 4 KB you could free after checking them")).toBeVisible();
       expect(
-        screen.getByText(/PrintStash keeps them because it cannot prove they are safe to delete/),
+        screen.getByText(/PrintStash keeps them because it cannot be sure they are safe to delete/),
       ).toBeVisible();
     });
 
@@ -398,8 +418,8 @@ describe("MaintenancePanel", () => {
         routes: { "GET /api/v1/maintenance/audits/1": json(anAudit()) },
       });
 
-      expect(await screen.findByText("1 finding")).toBeVisible();
-      expect(await screen.findByText("Owned Artifact is missing")).toBeVisible();
+      expect(await screen.findByText("1 problem found")).toBeVisible();
+      expect(await screen.findByText("A file is missing")).toBeVisible();
       expect(screen.queryByText("No problems found in this check.")).not.toBeInTheDocument();
     });
 
@@ -409,7 +429,7 @@ describe("MaintenancePanel", () => {
         routes: { "GET /api/v1/maintenance/audits/1": json({ detail: "unavailable" }, 503) },
       });
 
-      expect(await screen.findByText("Could not load the finding details.")).toBeVisible();
+      expect(await screen.findByText("Could not load the problems found.")).toBeVisible();
       expect(screen.queryByText("No problems found in this check.")).not.toBeInTheDocument();
     });
 
@@ -423,7 +443,7 @@ describe("MaintenancePanel", () => {
         }),
       });
 
-      expect(await screen.findByText("Checking records in the library catalog…")).toBeVisible();
+      expect(await screen.findByText("Checking the library's entries…")).toBeVisible();
     });
 
     it("says so when the audit found nothing", async () => {
@@ -446,11 +466,11 @@ describe("MaintenancePanel", () => {
           ],
         }),
       });
-      await screen.findByText("Owned Artifact is missing");
+      await screen.findByText("A file is missing");
 
-      await user.click(screen.getByRole("button", { name: "warning 1" }));
+      await user.click(screen.getByRole("button", { name: "Warnings 1" }));
 
-      expect(screen.queryByText("Owned Artifact is missing")).toBeNull();
+      expect(screen.queryByText("A file is missing")).toBeNull();
     });
   });
 
@@ -459,7 +479,7 @@ describe("MaintenancePanel", () => {
       // A repair mutates storage; there is nothing behind it.
       const user = userEvent.setup();
       const { requestsWithMethod } = renderPanel();
-      await screen.findByText("Owned Artifact is missing");
+      await screen.findByText("A file is missing");
 
       await user.click(screen.getByRole("button", { name: /Repair/ }));
 
@@ -474,7 +494,7 @@ describe("MaintenancePanel", () => {
           "GET /api/v1/maintenance/audits/1": json(anAudit({ findings: [] })),
         },
       });
-      await screen.findByText("Owned Artifact is missing");
+      await screen.findByText("A file is missing");
       await user.click(screen.getByRole("button", { name: /Repair/ }));
 
       await user.click(
@@ -488,6 +508,114 @@ describe("MaintenancePanel", () => {
       );
     });
 
+    it("tells two stopped deletions of one archive apart", async () => {
+      renderPanel({
+        audit: anAudit({
+          findings: [
+            aStoppedDeletion(),
+            aStoppedDeletion({
+              id: 12,
+              details: {
+                deletion_intent_id: 8,
+                destination: "NAS",
+                location: "nas-bucket/printstash-backups",
+                version_id: "version-b",
+                authorized_at: "2026-02-03T12:00:00+00:00",
+              },
+            }),
+          ],
+        }),
+      });
+
+      expect(await screen.findAllByText(ARCHIVE)).toHaveLength(2);
+      for (const fact of [
+        "Offsite MinIO",
+        "bucket/offsite/printstash-backups",
+        "version-a",
+        /Jan 2, 2026/,
+        "NAS",
+        "nas-bucket/printstash-backups",
+        "version-b",
+        /Feb 3, 2026/,
+      ]) {
+        expect(screen.getByText(fact)).toBeVisible();
+      }
+    });
+
+    it("says when a stopped deletion recorded no version", async () => {
+      renderPanel({
+        audit: anAudit({
+          findings: [
+            aStoppedDeletion({
+              repair_action: null,
+              details: { ...aStoppedDeletion().details, version_id: null },
+            }),
+          ],
+        }),
+      });
+
+      expect(await screen.findByText("Not recorded")).toBeVisible();
+      expect(
+        screen.queryByRole("button", { name: "Delete backup version" }),
+      ).not.toBeInTheDocument();
+    });
+
+    it("confirms which backup version a retried deletion removes", async () => {
+      const user = userEvent.setup();
+      renderPanel({ audit: anAudit({ findings: [aStoppedDeletion()] }) });
+
+      await user.click(await screen.findByRole("button", { name: "Delete backup version" }));
+      const dialog = await screen.findByRole("dialog", { name: "Delete backup version?" });
+
+      expect(dialog).toHaveTextContent("permanently delete this exact backup version");
+      for (const fact of [
+        ARCHIVE,
+        "Offsite MinIO",
+        "bucket/offsite/printstash-backups",
+        "version-a",
+        /Jan 2, 2026/,
+      ]) {
+        expect(within(dialog).getByText(fact)).toBeVisible();
+      }
+      expect(within(dialog).getByRole("button", { name: "Delete backup version" })).toBeEnabled();
+      expect(within(dialog).queryByRole("button", { name: "Repair" })).not.toBeInTheDocument();
+    });
+
+    it("localizes the confirmation of a retried deletion", async () => {
+      const user = userEvent.setup();
+      renderPanel({ locale: "es", audit: anAudit({ findings: [aStoppedDeletion()] }) });
+
+      await user.click(await screen.findByRole("button", { name: "Eliminar versión de la copia" }));
+
+      const dialog = await screen.findByRole("dialog", {
+        name: "¿Eliminar esta versión de la copia?",
+      });
+      expect(within(dialog).getByText("Eliminación solicitada")).toBeVisible();
+    });
+
+    it("explains why a retried deletion kept the copy", async () => {
+      const user = userEvent.setup();
+      renderPanel({
+        audit: anAudit({ findings: [aStoppedDeletion()] }),
+        routes: {
+          "POST /api/v1/maintenance/findings/11/repair": json(
+            { detail: "backup_deletion_target_unavailable" },
+            409,
+          ),
+        },
+      });
+      await user.click(await screen.findByRole("button", { name: "Delete backup version" }));
+      const dialog = await screen.findByRole("dialog");
+
+      await user.click(within(dialog).getByRole("button", { name: "Delete backup version" }));
+
+      expect(
+        await screen.findByText(
+          "The destination that holds this copy is disconnected or has changed, so nothing was deleted. Restore its original settings, then try again.",
+        ),
+      ).toBeVisible();
+    });
+
     it("marks a finding reviewed without asking", async () => {
       // Review only acknowledges it; nothing on disk changes, so a confirmation
       // would train the operator to click through the one that matters.
@@ -498,7 +626,7 @@ describe("MaintenancePanel", () => {
           "GET /api/v1/maintenance/audits/1": json(anAudit({ findings: [] })),
         },
       });
-      await screen.findByText("Owned Artifact is missing");
+      await screen.findByText("A file is missing");
 
       await user.click(screen.getByRole("button", { name: "Mark reviewed" }));
 
@@ -517,7 +645,7 @@ describe("MaintenancePanel", () => {
 
       expect(
         await screen.findByText(
-          "This finding's stored details can't be read, so it can't be repaired automatically. Mark it reviewed and run the audit again.",
+          "PrintStash cannot read the details of this problem, so it cannot repair it. Mark it reviewed and run the check again.",
         ),
       ).toBeVisible();
       expect(screen.queryByRole("button", { name: /Repair/ })).toBeNull();
@@ -534,7 +662,7 @@ describe("MaintenancePanel", () => {
           ),
         },
       });
-      await screen.findByText("Owned Artifact is missing");
+      await screen.findByText("A file is missing");
       await user.click(screen.getByRole("button", { name: /Repair/ }));
 
       await user.click(
@@ -543,7 +671,7 @@ describe("MaintenancePanel", () => {
 
       expect(
         await screen.findByText(
-          "This finding's stored details can't be read, so it can't be repaired automatically. Mark it reviewed and run the audit again.",
+          "PrintStash cannot read the details of this problem, so it cannot repair it. Mark it reviewed and run the check again.",
         ),
       ).toBeVisible();
     });
@@ -553,24 +681,25 @@ describe("MaintenancePanel", () => {
       // reads as the audit being broken.
       renderPanel({ audit: anAudit({ findings: [aFinding({ repair_action: null })] }) });
 
-      await screen.findByText("Owned Artifact is missing");
+      await screen.findByText("A file is missing");
       expect(screen.queryByRole("button", { name: /Repair/ })).toBeNull();
     });
   });
 
   describe("verifying a backup", () => {
-    it("shows the credential-free source details", async () => {
-      renderPanel({ routes: { "GET /api/v1/backups/sources": json([A_BACKUP]) } });
+    it("tells two copies of a backup apart by where they are kept", async () => {
+      renderPanel({
+        routes: {
+          "GET /api/v1/backups/sources": json([
+            { ...A_BACKUP, source_ref: "local-source" },
+            { ...A_BACKUP, source_ref: "s3-source", location: "s3", provider: "s3" },
+          ]),
+        },
+      });
 
-      const user = userEvent.setup();
-      await user.click(await screen.findByText("Storage details"));
-      expect(screen.getByText("Locator: local-source")).toBeInTheDocument();
-      expect(screen.getByText("Provider: local…")).toBeInTheDocument();
-      expect(
-        screen.getByText("Exact key: printstash-backups/2026-01-01T000000Z.tar.gz"),
-      ).toBeInTheDocument();
-      expect(screen.getByText("Prefix: printstash-backups/")).toBeInTheDocument();
-      expect(screen.getByText(/SHA-256 a{16}/)).toBeInTheDocument();
+      expect(await screen.findByText(/This machine/)).toBeVisible();
+      expect(screen.getByText(/· s3$/)).toBeVisible();
+      expect(screen.queryByText(/printstash-backups\//)).not.toBeInTheDocument();
     });
 
     it("says a backup has not been checked this session", async () => {
@@ -578,7 +707,7 @@ describe("MaintenancePanel", () => {
       // and an unverified backup must not read as a verified one.
       renderPanel({ routes: { "GET /api/v1/backups/sources": json([A_BACKUP]) } });
 
-      expect(await screen.findByText("Not verified this session")).toBeInTheDocument();
+      expect(await screen.findByText("Not checked since you opened this page")).toBeInTheDocument();
     });
 
     it("reports what a good archive contained", async () => {
@@ -597,9 +726,9 @@ describe("MaintenancePanel", () => {
         },
       });
 
-      await user.click(await screen.findByRole("button", { name: /Verify/ }));
+      await user.click(await screen.findByRole("button", { name: "Check" }));
 
-      expect(await screen.findByText("42 members verified")).toBeInTheDocument();
+      expect(await screen.findByText("42 files checked, all readable")).toBeInTheDocument();
     });
 
     it("keeps verification state keyed by exact source", async () => {
@@ -621,9 +750,9 @@ describe("MaintenancePanel", () => {
         },
       });
 
-      await screen.findAllByRole("button", { name: /Verify/ });
+      await screen.findAllByRole("button", { name: "Check" });
       expect(requests().some((call) => call.url.endsWith("/api/v1/backups/sources"))).toBe(true);
-      const verifyButtons = await screen.findAllByRole("button", { name: /Verify/ });
+      const verifyButtons = await screen.findAllByRole("button", { name: "Check" });
       await user.click(verifyButtons[0]);
       await waitFor(() =>
         expect(requests().some((call) => call.url.includes("verify?source_ref=local-source"))).toBe(
@@ -656,9 +785,10 @@ describe("MaintenancePanel", () => {
         },
       });
 
-      await user.click(await screen.findByRole("button", { name: /Verify/ }));
+      await user.click(await screen.findByRole("button", { name: "Check" }));
 
-      expect(await screen.findByText("1 verification findings")).toBeInTheDocument();
+      const backups = within(screen.getByRole("group", { name: "Check a backup" }));
+      expect(await backups.findByText("1 problem found")).toBeInTheDocument();
     });
   });
 });

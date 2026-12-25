@@ -1,14 +1,12 @@
-"""Backup policy constants, lifecycle errors and result types."""
+"""What a backup operation reports: progress, results and lifecycle errors."""
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from enum import StrEnum
-from pathlib import Path
 from typing import Literal, Protocol
 
 from app.core.logging import get_logger
-from app.modules.storage.storage_backend.contracts import CreationReceipt
 
 logger = get_logger(__name__)
 
@@ -40,6 +38,10 @@ class BackupOwnershipError(RuntimeError):
     """A backup target lacks current operation-level ownership proof."""
 
 
+class BackupDownloadError(RuntimeError):
+    """A remote archive could not be fetched, or arrived different."""
+
+
 class BackupDeleteUnsupportedError(BackupOwnershipError):
     """The destination has no safe deletion operation for this owned copy."""
 
@@ -47,8 +49,31 @@ class BackupDeleteUnsupportedError(BackupOwnershipError):
         super().__init__("backup_exact_delete_unsupported")
 
 
-class _BackupConfigUnstableError(RuntimeError):
-    """Settings changed during a target snapshot; retry the next operation."""
+class LostCredentialKind(StrEnum):
+    STORAGE = "storage"
+    SIGN_IN_PROVIDER = "sign_in_provider"
+    BACKUP_STORAGE = "backup_storage"
+    SPOOLMAN = "spoolman"
+    PRINTER = "printer"
+    CAMERA = "camera"
+    ENERGY_METER = "energy_meter"
+    STORAGE_CONNECTION = "storage_connection"
+    STORAGE_MIGRATION = "storage_migration"
+    NOTIFICATION_CHANNEL = "notification_channel"
+    MODEL_SITE = "model_site"
+    AI_ENDPOINT = "ai_endpoint"
+    IMPORT = "import"
+
+
+@dataclass(frozen=True)
+class LostCredential:
+    """Something a person typed that a restore could not read, to be entered again.
+
+    ``name`` is what its screen calls it, or ``None`` when there is only one of it.
+    """
+
+    kind: LostCredentialKind
+    name: str | None
 
 
 @dataclass(frozen=True)
@@ -56,23 +81,6 @@ class DatabaseBackupCapability:
     database_backend: str
     create_supported: bool
     restore_supported: bool
-
-
-MANIFEST_VERSION = "3"
-
-_LEGACY_MANIFEST_V2 = "2"
-
-_SUPPORTED_MANIFEST_VERSIONS = {"1", _LEGACY_MANIFEST_V2, MANIFEST_VERSION}
-
-_RESTORE_JOURNAL_VERSION = 2
-
-_BACKUP_S3_PREFIX = "printstash-backups/"
-
-_LEGACY_BACKUP_S3_PREFIX = "nexus3d-backups/"
-
-_BACKUP_NAME_PREFIX = "printstash-backup-"
-
-_LEGACY_BACKUP_NAME_PREFIX = "nexus3d-backup-"
 
 
 @dataclass
@@ -124,32 +132,3 @@ class BackupOwnershipVerification:
     status: BackupOwnershipVerificationStatus
     verification: BackupVerification | None = None
     error: str | None = None
-
-
-@dataclass(frozen=True)
-class _StagedBlob:
-    key: str
-    path: Path
-    size: int
-    sha256: str
-    namespace: str
-
-
-@dataclass(frozen=True)
-class _AppliedBlob:
-    key: str
-    receipt: CreationReceipt
-    sha256: str
-    generation: int
-
-
-@dataclass(frozen=True)
-class _RestoreJournalState:
-    started: dict[str, object]
-    intents: dict[str, dict[str, object]]
-    published: dict[str, dict[str, object]]
-    generations: dict[str, int]
-    database_swap_intent: bool = False
-    database_active: bool = False
-    complete: bool = False
-    cache_paths: set[str] = field(default_factory=set)

@@ -1,5 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import * as api from "@/lib/api/taxonomy";
+import { libraryChanged, libraryWrite } from "@/lib/library-changes";
 import { queryKeys } from "@/lib/query-client";
 import { withSessionRequest } from "@/lib/session-transport";
 
@@ -7,43 +8,17 @@ import { withSessionRequest } from "@/lib/session-transport";
 export function useTaxonomyCommands(overrides?: Pick<typeof api, "createCollection">) {
   const client = useQueryClient();
   async function change<T>(
-    kind: "tags" | "collections",
+    kind: "tags" | "collections" | "collectionMove" | "collectionReadme",
     write: () => Promise<T>,
-    { refreshInPlace = false } = {},
   ): Promise<T> {
     return withSessionRequest(async (request) => {
-      const value = await write();
+      const value = await libraryWrite(client, "published", write);
       request.assertCurrent();
-      const keys = [
-        queryKeys.models,
-        queryKeys.collections,
-        queryKeys.multipartModels,
-        queryKeys.vaultStats,
-        ...(kind === "tags" ? [queryKeys.tags] : []),
-      ];
-      await Promise.all(keys.map((queryKey) => client.cancelQueries({ queryKey })));
-      request.assertCurrent();
-      const projections = keys.map((queryKey) => client.invalidateQueries({ queryKey }));
-      if (refreshInPlace) {
-        await Promise.all([
-          ...projections,
-          client.invalidateQueries({ queryKey: queryKeys.outliner }),
-        ]);
+      const reread = libraryChanged(client, { kind });
+      if (kind === "collectionMove") {
+        await reread;
         request.assertCurrent();
-      } else {
-        void client.resetQueries({ queryKey: queryKeys.outliner });
       }
-      return value;
-    });
-  }
-  /** A description changes no name, count, choice or permission, so only the
-   *  `has_readme` flags that live under `collections` need revalidating. The
-   *  outliner keeps its rows, expansion and scroll, and no browse snapshot moves. */
-  async function changeReadme<T>(write: () => Promise<T>): Promise<T> {
-    return withSessionRequest(async (request) => {
-      const value = await write();
-      request.assertCurrent();
-      void client.invalidateQueries({ queryKey: queryKeys.collections });
       return value;
     });
   }
@@ -64,7 +39,7 @@ export function useTaxonomyCommands(overrides?: Pick<typeof api, "createCollecti
     deleteCollection: (...args: Parameters<typeof api.deleteCollection>) =>
       change("collections", () => api.deleteCollection(...args)),
     moveCollection: (...args: Parameters<typeof api.moveCollection>) =>
-      change("collections", () => api.moveCollection(...args), { refreshInPlace: true }),
+      change("collectionMove", () => api.moveCollection(...args)),
     renameCollection: (...args: Parameters<typeof api.renameCollection>) =>
       change("collections", () => api.renameCollection(...args)),
     setCollectionCover: (...args: Parameters<typeof api.setCollectionCover>) =>
@@ -82,6 +57,6 @@ export function useTaxonomyCommands(overrides?: Pick<typeof api, "createCollecti
     replaceCollectionTags: (...args: Parameters<typeof api.replaceCollectionTags>) =>
       change("collections", () => api.replaceCollectionTags(...args)),
     setCollectionReadme: (...args: Parameters<typeof api.setCollectionReadme>) =>
-      changeReadme(() => api.setCollectionReadme(...args)),
+      change("collectionReadme", () => api.setCollectionReadme(...args)),
   };
 }

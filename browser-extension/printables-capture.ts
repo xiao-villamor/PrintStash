@@ -1,3 +1,4 @@
+import { htmlText } from "./html-text.ts";
 import { downloadProgress, type ByteProgress } from "./transfer-progress.ts";
 import { CAPTURE_MAX_FILES } from "./capture-transport.ts";
 import {
@@ -134,7 +135,7 @@ export interface PrintablesResolvedLink {
 function printablesFileFailure(problem: string): CaptureFailure {
   return new CaptureFailure(
     "capture_download_failed",
-    `${problem} Choose a downloaded Printables file to attach it in Pending Imports.`,
+    `${problem} Download the file from Printables, then attach it here.`,
     "attach_file",
     { provider: "Printables", providerCode: "invalid_file_data" },
   );
@@ -262,35 +263,6 @@ function boundedText(value: unknown, maximum: number): string | undefined {
   return normalized;
 }
 
-function boundedHtmlText(value: unknown, maximum: number): string | undefined {
-  if (typeof value !== "string" || !value) return undefined;
-  const withoutDangerousBlocks = value.replace(
-    /<\s*(script|style)[^>]*>[\s\S]*?(?:<\s*\/\s*\1\s*>|$)/gi,
-    "",
-  );
-  const plain = withoutDangerousBlocks
-    .replace(/<\s*br\s*\/?>/gi, "\n")
-    .replace(/<\s*\/\s*(p|div|li|h[1-6])\s*>/gi, "\n")
-    .replace(/<[^>]*>/g, "")
-    .replace(/&nbsp;/gi, " ")
-    .replace(/&amp;/gi, "&")
-    .replace(/&lt;/gi, "<")
-    .replace(/&gt;/gi, ">")
-    .replace(/&quot;/gi, '"')
-    .replace(/&#39;|&apos;/gi, "'")
-    .normalize("NFC")
-    .replace(/\r\n?/g, "\n")
-    .replace(/[ \t]+/g, " ")
-    .replace(/[ \t]*\n[ \t]*/g, "\n")
-    .trim();
-  return plain &&
-    plain.length <= maximum &&
-    // oxlint-disable-next-line no-control-regex -- reject control bytes from provider HTML, retaining line breaks.
-    !/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/.test(plain)
-    ? plain
-    : undefined;
-}
-
 function boundedTags(value: unknown): string[] | undefined {
   if (!Array.isArray(value) || value.length > 100) return undefined;
   const tags = value
@@ -388,8 +360,8 @@ function sourceFromPrint(printObject: JsonRecord): PrintablesSourceMetadata {
   const person = record(printObject.user);
   const license = record(printObject.license);
   const title = boundedText(printObject.name, SOURCE_FIELD_LIMITS.title);
-  const description = boundedHtmlText(printObject.description, SOURCE_FIELD_LIMITS.description);
-  const summary = boundedHtmlText(printObject.summary, SOURCE_FIELD_LIMITS.description);
+  const description = htmlText(printObject.description, SOURCE_FIELD_LIMITS.description);
+  const summary = htmlText(printObject.summary, SOURCE_FIELD_LIMITS.description);
   const creatorName = boundedText(person?.publicUsername, SOURCE_FIELD_LIMITS.creatorName);
   const creatorId = boundedId(person?.id);
   const creatorUrl = profileUrlFromHandle(person?.handle);
@@ -618,7 +590,7 @@ export function validatePrintablesMetadataDto(
   for (const [key, maximum] of Object.entries(SOURCE_FIELD_LIMITS)) {
     const rawValue = source[key];
     const valueAtKey =
-      key === "description" ? boundedHtmlText(rawValue, maximum) : boundedText(rawValue, maximum);
+      key === "description" ? htmlText(rawValue, maximum) : boundedText(rawValue, maximum);
     if ((key === "creatorUrl" || key === "licenseUrl") && rawValue !== undefined) {
       const safe = boundedUrl(rawValue as JsonValue);
       if (!safe) throw new Error("Printables metadata response changed.");
@@ -1133,15 +1105,15 @@ export function printablesFailureMessage(code: PrintablesFailureCode | undefined
     case "auth_required":
       return "Use Download on the Printables Files tab, then choose the file here. Or sign in to Printables and check again.";
     case "challenge":
-      return "Printables requires a browser check. Choose a downloaded Printables file to attach it in Pending Imports.";
+      return "Printables requires a browser check. Download the file from Printables, then attach it here.";
     case "response_too_large":
     case "response_too_deep":
     case "too_many_files":
       return "This model has too many files to import one by one. Download the ZIP from Printables and attach it here.";
     case "contract_changed":
-      return "Printables changed its file response. Choose a downloaded Printables file to attach it in Pending Imports.";
+      return "Printables changed its file response. Download the file from Printables, then attach it here.";
     default:
-      return "Printables file capture is unavailable. Choose a downloaded Printables file to attach it in Pending Imports.";
+      return "Printables file capture is unavailable. Download the file from Printables, then attach it here.";
   }
 }
 
@@ -1186,7 +1158,7 @@ export async function downloadPrintablesCandidate(
   if (!response.ok) {
     throw new CaptureFailure(
       "capture_download_failed",
-      "Printables could not provide the selected file. Attach it manually in Pending Imports.",
+      "Printables could not provide the selected file. Download it from Printables, then attach it here.",
       "attach_file",
       { provider: "Printables", providerCode: "request_failed" },
     );

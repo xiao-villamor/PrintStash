@@ -115,6 +115,7 @@ MIRRORED_TIERS = ("unit", "integration", "contract")
 GROUPED_MODULE_PACKAGES = {
     Path("modules/backups/backup"),
     Path("modules/library/model_views"),
+    Path("modules/sources/external_library"),
     Path("modules/storage/storage_backend"),
 }
 

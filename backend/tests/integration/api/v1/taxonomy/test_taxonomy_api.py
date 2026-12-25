@@ -143,6 +143,36 @@ class TestListCollections:
         roles = {c["path"]: c["effective_role"] for c in resp.json()}
         assert roles == {"functional": "edit", "functional/brackets": "edit"}, resp.text
 
+    def test_counts_each_visible_collection_by_identity(
+        self,
+        client: TestClient,
+        make_collection: MakeCollection,
+        make_model: MakeModel,
+        make_user: MakeUser,
+        grant_role: GrantRole,
+        headers_for: HeadersFor,
+    ) -> None:
+        viewer = make_user("leaf-viewer")
+        parent = make_collection("Visible")
+        leaf = make_collection("Parts", parent=parent)
+        private = make_collection("Parts", parent=make_collection("Private"))
+        grant_role(viewer, parent, CollectionRole.VIEW)
+        make_model("Root part", collection=parent)
+        make_model("Leaf part", collection=leaf)
+        make_model("Discarded", collection=leaf, trashed=True)
+        make_model("Other part", collection=private)
+
+        response = client.get("/api/v1/collections", headers=headers_for(viewer))
+
+        assert response.status_code == 200
+        assert [
+            (row["id"], row["path"], row["parent_id"], row["model_count"])
+            for row in response.json()
+        ] == [
+            (parent.id, "visible", None, 2),
+            (leaf.id, "visible/parts", parent.id, 1),
+        ]
+
     def test_runs_the_same_statements_however_many_collections_it_lists(
         self,
         client: TestClient,
@@ -729,6 +759,65 @@ class TestCollectionMovesOntoTrashedCollections:
         )
         assert self._rows(db_session) == before
 
+    def test_refuses_to_create_a_collection_inside_a_trashed_one(
+        self, client: TestClient, db_session: Session, auth_headers: dict[str, str]
+    ) -> None:
+        parent = build_collection(db_session, "Gone", trashed=True)
+
+        resp = client.post(
+            "/api/v1/collections",
+            json={"name": "Child", "parent_id": parent.id},
+            headers=auth_headers,
+        )
+
+        assert resp.status_code == 404, resp.text
+
+    def test_a_refused_child_leaves_the_trashed_parent_purgeable(
+        self, client: TestClient, db_session: Session, auth_headers: dict[str, str]
+    ) -> None:
+        parent = build_collection(db_session, "Gone", trashed=True)
+        client.post(
+            "/api/v1/collections",
+            json={"name": "Child", "parent_id": parent.id},
+            headers=auth_headers,
+        )
+
+        purged = client.delete(
+            f"/api/v1/collections/{parent.id}/purge", headers=auth_headers
+        )
+
+        assert purged.status_code in (200, 204), purged.text
+
+    def test_refuses_to_move_a_collection_inside_a_trashed_one(
+        self, client: TestClient, db_session: Session, auth_headers: dict[str, str]
+    ) -> None:
+        parent = build_collection(db_session, "Gone", trashed=True)
+        target = build_collection(db_session, "Child")
+        before = self._rows(db_session)
+
+        resp = client.patch(
+            f"/api/v1/collections/{target.id}",
+            json={"parent_id": parent.id},
+            headers=auth_headers,
+        )
+
+        assert (resp.status_code, resp.json()["detail"]) == (404, "parent_not_found")
+        assert self._rows(db_session) == before
+
+    def test_moves_a_live_collection_out_of_a_trashed_parent(
+        self, client: TestClient, db_session: Session, auth_headers: dict[str, str]
+    ) -> None:
+        parent = build_collection(db_session, "Gone", trashed=True)
+        stranded = build_collection(db_session, "Child", parent=parent)
+
+        resp = client.patch(
+            f"/api/v1/collections/{stranded.id}",
+            json={"parent_id": None},
+            headers=auth_headers,
+        )
+
+        assert (resp.status_code, resp.json()["parent_id"]) == (200, None)
+
     @pytest.mark.parametrize("operation", ["rename", "move"])
     def test_refuses_a_descendant_path_another_collection_holds(
         self,
@@ -1040,6 +1129,33 @@ class TestDeleteCollection:
         resp = client.delete(f"/api/v1/collections/{col.id}", headers=auth_headers)
         assert resp.status_code == 409
         assert resp.json()["detail"] == "collection_has_models"
+
+    @pytest.mark.parametrize("sibling_path", ["Parts old", "Spare/Parts/Old"])
+    def test_a_recursive_delete_spares_a_collection_with_a_similar_path(
+        self,
+        client: TestClient,
+        db_session: Session,
+        auth_headers: dict[str, str],
+        sibling_path: str,
+    ) -> None:
+        doomed = taxonomy.resolve_or_create_collection(db_session, "Parts")
+        sibling = taxonomy.resolve_or_create_collection(db_session, sibling_path)
+        assert doomed is not None and sibling is not None
+        model = build_model(db_session, "kept", collection_id=sibling.id)
+        document = build_document(db_session, "kept", collection_id=sibling.id)
+
+        resp = client.delete(
+            f"/api/v1/collections/{doomed.id}?recursive=true", headers=auth_headers
+        )
+
+        assert resp.status_code == 204
+        db_session.refresh(sibling)
+        db_session.refresh(model)
+        db_session.refresh(document)
+        assert sibling.deleted_at is None
+        assert document.deleted_at is None
+        assert model.deleted_at is None
+        assert model.collection_id == sibling.id
 
     def test_a_recursive_delete_trashes_every_descendant(
         self, client: TestClient, db_session: Session, auth_headers: dict[str, str]

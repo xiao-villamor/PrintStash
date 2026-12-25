@@ -14,6 +14,7 @@ from app.db.models import (
     MultipartBuildConfirmation,
     MultipartBuildPart,
     MultipartModel,
+    MultipartModelChoice,
     MultipartPart,
     PrintJob,
 )
@@ -28,6 +29,21 @@ def build_multipart_part(
     return save(
         session,
         MultipartPart(multipart_model_id=composition.id, name=name, **overrides),
+    )
+
+
+def build_multipart_model_choice(
+    session: Session, part: MultipartPart, model: Model, **overrides: Any
+) -> MultipartModelChoice:
+    """One Model that can fill a part of a composition."""
+    return save(
+        session,
+        MultipartModelChoice(
+            multipart_model_id=part.multipart_model_id,
+            multipart_part_id=part.id,
+            model_id=model.id,
+            **overrides,
+        ),
     )
 
 

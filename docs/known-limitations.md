@@ -6,7 +6,7 @@ manufacturing platform.
 
 This page follows development on `main`. See the [0.17.1 changelog](../CHANGELOG.md#0171)
 for the current release and [GitHub Releases](https://github.com/xiao-villamor/PrintStash/releases)
-for published builds. Anything marked beta here remains beta.
+for published builds.
 
 ## Printer Providers
 
@@ -28,7 +28,7 @@ for published builds. Anything marked beta here remains beta.
   permissions. Moonraker offers no atomic compare-and-swap or existing-file-only
   upload, so a concurrent edit or removal from another client can race a save
   after the revision check. Review the readback when an upload is unconfirmed.
-- Bambu LAN support is beta. It supports local status, upload of plain-text
+- Bambu LAN supports local status, upload of plain-text
   Vault G-code and sliced projects, explicit plate starts, and pause/resume/cancel controls.
 - Bambu LAN browsing outside `/cache`, remote deletion, manual motion and tuning
   controls, and measured filament consumption are not implemented.
@@ -40,14 +40,14 @@ for published builds. Anything marked beta here remains beta.
   deleting a Multipart Model removes only the grouping.
   Members that are trashed or inaccessible remain visible as unavailable in the
   grouping until they are restored or replaced.
-- PrusaLink local FDM support is beta. Digest and legacy API-key authentication,
+- For local FDM printers over PrusaLink, Digest and legacy API-key authentication,
   Raspberry Pi and Buddy/Core One storage discovery, status, streamed plain-text
   G-code and validated `.bgcode` upload/start, file inventory/deletion, and
   pause/resume/cancel are implemented. BGCODE v1 toolpaths can be previewed within the
   [conversion limits](bgcode-preview.md). Prusa Connect cloud, SLA printers, raw G-code controls, and measured filament
   consumption are not.
 - Elegoo Neptune 4, 4 Pro, 4 Plus, and 4 Max use Moonraker. Centauri Carbon and
-  Carbon 2 have beta local status/control support, beta chunked HTTP
+  Carbon 2 have local status/control support, chunked HTTP
   upload, and print history read while the printer is not printing, but no
   file inventory or deletion. Neptune 2/3, OrangeStorm, and SLA models are not
   covered.
@@ -104,6 +104,16 @@ for published builds. Anything marked beta here remains beta.
   and the generic/native S3 path are stable. Cloudflare R2, Backblaze B2, Wasabi,
   self-hosted S3 presets, Nextcloud, generic WebDAV, and SFTP are beta until their
   real-service compatibility matrices and independent deployments are broader.
+- ZIP archives upload in a single request, so a lost connection means sending the
+  archive again. Model and G-code uploads [continue where they were](artifact-uploads.md#interrupted-connections).
+- WebDAV uploads can run in parallel. PrintStash coordinates the final `MOVE`
+  for the same destination URL across processes that share the vault's lock
+  directory. SQLite uses the database directory. PostgreSQL uses the staging
+  directory. Keep that directory writable and use a filesystem that supports
+  file locks. Up to 256 lock files are reused, so unrelated destinations can
+  occasionally wait for one another. Other installations, alternate URLs for
+  the same resource and external clients rely on the server enforcing
+  `Overwrite: F` atomically.
 - Library-source discovery supports mounted folders plus OpenDAL-backed S3,
   WebDAV and Google Drive. SFTP shares the same connection/source layer but uses
   AsyncSSH to preserve pinned-host-key and exclusive-create guarantees.
@@ -213,11 +223,19 @@ for published builds. Anything marked beta here remains beta.
   Bambu LAN sends the archive and selected plate. Other providers receive the extracted toolpath. Supported Bambu configurations offer [explicit AMS feed assignments](provider-support.md#assign-feeds-to-a-sliced-plate). Existing sliced Revisions show unknown per-plate filament requirements until metadata regeneration finishes.
   Multi-plate revision-wide estimates and material requirements are left unknown
   because the plates can use different settings; single-plate metadata is parsed.
+- Unsliced Bambu Studio, OrcaSlicer and Creality Print projects show one plate at a
+  time in 3D only when the build confirms which objects are on each plate.
+  Otherwise Model detail shows the slicer's saved previews as not verified.
 
-- Libraries of up to 25,000 collections and 100,000 Models are supported and
-  tested nightly at that size. Larger libraries work, but the collection
-  sidebar still loads the whole tree at once; beyond this size it slows
-  roughly in proportion.
+- Libraries of up to 25,000 collections and 100,000 Models are supported.
+  The Deep CI scale suite times the library reads at that size on a generated
+  SQLite library; it is started by hand, not on every change, and does not
+  measure imports, source scans, thumbnails or browser rendering. Larger
+  libraries are not tested. The collection sidebar loads one level at a time,
+  in pages. `GET /api/v1/collections` is deprecated and still returns the
+  whole tree; API clients should use `GET /api/v1/collections/children`.
+- **Select all matching items** selects up to 250,000 items at once. A larger
+  view asks you to narrow the search or the filters.
 - Metadata extraction is best for common G-code emitted by OrcaSlicer,
   PrusaSlicer, Bambu Studio, Cura, and Klipper/Orca-style profiles.
 - Slicer metadata comments vary by slicer and profile; missing fields are
@@ -228,7 +246,7 @@ for published builds. Anything marked beta here remains beta.
 - Metadata export is intentionally metadata-only. It does not include raw
   STL/3MF/G-code blobs, secrets, API keys, or printer credentials.
 - Full backup/restore is available separately for moving or recovering an
-  install.
+  install. The new install must use the same storage location as the old one.
 - Full backups include the database and PrintStash-managed primary/thumbnail
   objects. Files referenced through a Library source remain at their external
   paths and must be backed up separately by the operator.
@@ -396,7 +414,7 @@ for published builds. Anything marked beta here remains beta.
   grants, and OIDC group-to-printer mapping are not implemented. API keys use
   their owning user's current grants.
 
-- OIDC is optional and configured under Settings → SSO or with environment
+- OIDC is optional and configured under Settings → Single sign-on or with environment
   variables. Saved client secrets are encrypted at rest. Local login remains
   available; PrintStash does not synchronize IdP passwords or provide an IdP.
 - JIT provisioning maps only configured group names to superuser access. It does

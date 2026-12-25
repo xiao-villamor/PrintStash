@@ -5,6 +5,7 @@ import { getModel } from "@/lib/api/models";
 import { ApiError } from "@/lib/errors";
 import { onAuthChange } from "@/lib/auth-store";
 import { getSessionVersion } from "@/lib/session-transport";
+import { libraryWrite, savedEntry } from "@/lib/library-changes";
 import { queryKeys } from "@/lib/query-client";
 import type { ModelRead } from "@/types";
 import type { EditingBase } from "@/types/editing";
@@ -57,7 +58,9 @@ export function useModelCoverEditing(model: ModelRead, publish: PublishCover, fi
       refetchType: "none",
     });
     try {
-      const saved = await saveModelCover(model.id, command, base);
+      const saved = await libraryWrite(client, savedEntry(client, "model"), () =>
+        saveModelCover(model.id, command, base),
+      );
       if (!current()) return;
       if (!(await publish(saved, base))) throw new Error("Model changed before cover publication");
       if (current()) finish();

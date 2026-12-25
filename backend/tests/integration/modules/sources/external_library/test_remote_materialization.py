@@ -9,7 +9,7 @@ import pytest
 from sqlmodel import Session, select
 
 from app.db.models import File, LibrarySourceKind, Model, OwnedStorageObject
-from app.modules.sources import external_library
+from app.modules.sources.external_library.remote_items import index_remote_file
 from app.modules.sources.library_source import (
     LibrarySourceError,
     RemoteLibrarySource,
@@ -66,7 +66,7 @@ class TestIndexRemoteFile:
         initial_owned_ids = db_session.exec(select(OwnedStorageObject.id)).all()
 
         with pytest.raises(LibrarySourceError, match="library_source_size_mismatch"):
-            external_library._index_remote_file(
+            index_remote_file(
                 db_session,
                 library,
                 source,

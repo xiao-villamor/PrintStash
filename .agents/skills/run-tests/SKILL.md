@@ -6,41 +6,79 @@ description: >
 
 # Run tests
 
-Follow [running tests](references/running-tests.md) to select affected lanes,
-handle failures, and identify the final CI gates. If verification reveals an
-uncovered contract or a test needs an edit, use
-[create-tests](../create-tests/SKILL.md).
+Start with the smallest run that can falsify the claim. A leaf change needs its
+focused tests. A shared schema, storage, transport, or worker change also needs
+the caller tests and the environments that expose the difference, such as
+PostgreSQL or a provider contract. Guidance-only edits need the artifact checks
+and the affected repository guards. If the scope is unclear, use
+[choose the smallest useful scope](references/running-tests.md#choose-the-smallest-useful-test-scope).
 
-Run the smallest useful local checks first. Report the exact commands and
-outcomes, including environment failures and inherited failures. Match hosted
-results to the final commit. `PR gate` is the required handoff gate. Start
-Deep CI only when the user explicitly requests it, and for release
-verification as prescribed by the reference.
+`PR gate` is the required handoff gate, on the final commit. Start Deep CI only
+when the user explicitly requests it, or for release verification.
 
-## Select a lane by the claim
+## Run the selected lanes
 
-Identify the affected contract, target paths, and resources before running
-checks. A leaf change calls for its focused tests. Shared schema, storage,
-transport, or worker changes also reach the caller tests and applicable
-compatibility lanes. Guidance-only edits use artifact checks and affected
-repository guards, while the required PR check still runs on the task head.
+For a mapped workflow, start at the repository root with
+`python3 scripts/first_test.py library collection filter`. Substitute action
+words or a path from the [workflow map](../../../APP-MAP.md#first-tests-by-workflow).
+The command prints the owner and a first check. Use the affected callers to
+choose any additional checks.
 
-Start with the smallest run that can falsify the claim. Verify important
-differences in the environments that expose them, such as PostgreSQL,
-optional storage, an external provider contract, or the real web stack.
-Record exactly what was selected. If selection unexpectedly finds nothing,
-fix the path or marker rather than accepting an empty run.
+```bash
+# from backend/
+uv sync --locked --extra dev  # once in a clean checkout
+./scripts/test.sh fast <affected test paths> -q
+./scripts/test.sh fast 'tests/<path>.py::TestClass::test_name' -q  # one test
+uv run ruff check app/ tests/
+uv run ruff format --check app/core app/db app/schemas packages/printstash-core/src
+uv run python scripts/check_pyright.py
+uv run --locked --extra dev --extra full --extra gpu python scripts/check_ty.py --required
+
+# from backend/packages/printstash-core/
+./scripts/test.sh all <affected test paths> -q
+
+# from frontend/
+pnpm install --frozen-lockfile  # once in a clean checkout
+pnpm exec vitest run <affected test paths>
+pnpm exec vitest run <test file> -t '<test name>'  # one test
+pnpm lint && pnpm format:check && pnpm typecheck
+pnpm exec playwright test tests/e2e/thing.spec.ts
+pnpm exec playwright test tests/e2e-real/thing.spec.ts --config=playwright.real.config.ts
+```
+
+- `./scripts/test.sh --help` lists the other backend lanes.
+- If the scratch check reports insufficient space, follow its
+  [volume guidance](../../../CONTRIBUTING.md#focused-verification).
+  Always give `--basetemp` a new path because pytest clears it.
+- For repeated jsdom scroll warnings in a local run, use
+  `node scripts/vitest-compact.mjs <test file>` from `frontend/` with the same
+  Vitest selectors. Use the regular command for the full diagnostic sequence.
+- CI rejects increases in either total for `backend/app`, counting uses of
+  `Any` and type-ignore comments separately. See the
+  [type checks](../../../CONTRIBUTING.md#required-ty-check). Pyright alone exits 0
+  on a configuration error, so run the script.
+- An unresolved `opendal` import in the type check means the environment lacks an
+  optional extra: `uv sync --locked --extra dev --extra full`.
+- The format check covers the scope CI reads. Format only the other files you
+  changed.
+- After committing, run the
+  [comment ratchet](../../../CONTRIBUTING.md#code-comments). CI refuses a new
+  prose comment in production code or tests. Required test headers, tool
+  directives and safety justifications are allowed.
+- The [real browser suite](../create-tests/references/tests/playwright.md#run-the-real-suite-beside-other-work)
+  needs private ports, and a converter setting when Docker is absent.
+
+If a selection finds no tests, fix the path or marker. An empty run is not a pass.
 
 ## Diagnose a failure
 
-Capture the failing test, lane, commit, resource state, and full assertion
-before changing anything. Re-run the focused path with the same inputs.
-Compare base behavior when deciding whether the failure predates this task.
-If the test only fails in the lane, inspect test order, shared state, worker
-timing, and external resource readiness in that lane. Preserve the assertion
-and environment constraints. Use [create-tests](../create-tests/SKILL.md)
-for required coverage changes.
+Capture the failing test, lane, commit, and full assertion before changing
+anything. Re-run the focused path with the same inputs. Compare the base commit
+when deciding whether the failure predates this task. For a known symptom, a
+failure that appears only in a lane, an API campaign finding, a merge, or a
+coverage floor, read [running tests](references/running-tests.md). Preserve the
+assertion and the environment constraints. If a test needs an edit, use
+[create-tests](../create-tests/SKILL.md).
 
-Pair each required check with the final head and its authoritative result.
-Report the backend Deep CI partitions separately from the overall workflow
-conclusion when other jobs differ.
+Report the exact commands and outcomes, including inherited and environment
+failures. If a lane was not run, say which and why.

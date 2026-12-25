@@ -20,56 +20,27 @@ function hex(value: number): string {
   return `0x${value.toString(16).padStart(4, "0")}`;
 }
 
-/** Body of the Server GPU card; the surrounding card owns the title and refresh. */
-export function GpuServerStatus({ read }: { read: UseQueryResult<ComputeStatus> }) {
+function GpuDetails({
+  status,
+  device,
+}: {
+  status: ComputeStatus;
+  device: NonNullable<ComputeStatus["device"]>;
+}) {
   const { t } = useI18n();
-  if (read.isPending) {
-    return (
-      <div className="space-y-3 p-4 sm:p-5" role="status" aria-label={t("gpu.server.loading")}>
-        <Skeleton className="h-5 w-56" />
-        <Skeleton className="h-16 w-full" />
-      </div>
-    );
-  }
-  if (read.isError) {
-    return (
-      <p role="alert" className="p-4 text-sm text-destructive sm:p-5">
-        {t("gpu.server.failed")}
-      </p>
-    );
-  }
-  const status = read.data;
-  const accessible = gpuAccessible(status);
-  const blocked = status.capabilities.find((capability) => !capability.available);
-  const idle = gpuIdle(status);
   return (
-    <div className="space-y-4 p-4 sm:p-5">
-      <div className="flex flex-wrap items-center gap-2">
-        <Badge variant={accessible ? "success" : "warning"}>
-          {accessible ? t("gpu.server.accessible") : t("gpu.server.inaccessible")}
-        </Badge>
-        {(!accessible || idle) && blocked && (
-          <span className="text-xs text-muted-foreground">
-            {t(`gpu.reason.${blocked.reason}`)} · {t("gpu.server.cpuNote")}
-          </span>
-        )}
-      </div>
-
+    <>
       <dl className="grid gap-x-6 gap-y-3 sm:grid-cols-2 lg:grid-cols-3">
-        {status.device && (
-          <>
-            <Fact label={t("gpu.server.device")}>
-              <span title={status.device.name}>{status.device.name}</span>
-            </Fact>
-            <Fact label={t("gpu.server.backend")}>{status.device.backend}</Fact>
-            <Fact label={t("gpu.server.driver")}>
-              <span title={status.device.driver}>{status.device.driver}</span>
-            </Fact>
-            <Fact label={t("gpu.server.ids")}>
-              {hex(status.device.vendor_id)} / {hex(status.device.device_id)}
-            </Fact>
-          </>
-        )}
+        <Fact label={t("gpu.server.device")}>
+          <span title={device.name}>{device.name}</span>
+        </Fact>
+        <Fact label={t("gpu.server.backend")}>{device.backend}</Fact>
+        <Fact label={t("gpu.server.driver")}>
+          <span title={device.driver}>{device.driver}</span>
+        </Fact>
+        <Fact label={t("gpu.server.ids")}>
+          {hex(device.vendor_id)} / {hex(device.device_id)}
+        </Fact>
         <Fact label={t("gpu.server.mode")}>{status.mode}</Fact>
         <Fact label={t("gpu.server.memory")}>
           {t("gpu.server.memoryValue", {
@@ -103,6 +74,46 @@ export function GpuServerStatus({ read }: { read: UseQueryResult<ComputeStatus> 
           ))}
         </ul>
       </div>
+    </>
+  );
+}
+
+/** Body of the Server GPU card; the surrounding card owns the title and refresh. */
+export function GpuServerStatus({ read }: { read: UseQueryResult<ComputeStatus> }) {
+  const { t } = useI18n();
+  if (read.isPending) {
+    return (
+      <div className="space-y-3 py-3" role="status" aria-label={t("gpu.server.loading")}>
+        <Skeleton className="h-5 w-56" />
+        <Skeleton className="h-16 w-full" />
+      </div>
+    );
+  }
+  if (read.isError) {
+    return (
+      <p role="alert" className="py-3 text-sm text-destructive">
+        {t("gpu.server.failed")}
+      </p>
+    );
+  }
+  const status = read.data;
+  const accessible = gpuAccessible(status);
+  const blocked = status.capabilities.find((capability) => !capability.available);
+  const idle = gpuIdle(status);
+  return (
+    <div className="space-y-4 py-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <Badge variant={accessible ? "success" : "warning"}>
+          {accessible ? t("gpu.server.accessible") : t("gpu.server.inaccessible")}
+        </Badge>
+        {(!accessible || idle) && blocked && (
+          <span className="text-xs text-muted-foreground">
+            {t(`gpu.reason.${blocked.reason}`)} · {t("gpu.server.cpuNote")}
+          </span>
+        )}
+      </div>
+
+      {status.device && <GpuDetails status={status} device={status.device} />}
     </div>
   );
 }

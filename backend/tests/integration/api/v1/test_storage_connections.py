@@ -6,6 +6,7 @@ import sys
 from types import ModuleType, SimpleNamespace
 
 import pytest
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import text
 from sqlmodel import Session
@@ -16,7 +17,11 @@ from app.modules.backups.backup_destination import BackupDestinationError
 from app.modules.identity.auth import create_access_token
 from app.modules.sources.library_source import LibrarySourceError
 from app.modules.storage.storage_providers import PRESETS
-from tests.factories import build_storage_connection, build_user
+from tests.factories import (
+    build_owned_storage_object,
+    build_storage_connection,
+    build_user,
+)
 from tests.integration.modules.sources.external_library._helpers import enable_feature
 
 
@@ -693,6 +698,68 @@ class TestStorageConnections:
         )
         assert deleted.status_code == 204
 
+    def test_deletes_an_unused_backup_connection_without_its_transport(
+        self,
+        app: FastAPI,
+        db_session: Session,
+        auth_headers: dict[str, str],
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        monkeypatch.setitem(sys.modules, "opendal", None)
+        connection = build_storage_connection(db_session)
+
+        response = TestClient(app, raise_server_exceptions=False).delete(
+            f"/api/v1/storage-connections/{connection.id}", headers=auth_headers
+        )
+
+        assert response.status_code == 204, response.text
+
+    @pytest.mark.parametrize("operation", ["delete", "stop-backing-up"])
+    def test_keeps_a_connection_that_may_own_backups_without_its_transport(
+        self,
+        app: FastAPI,
+        db_session: Session,
+        auth_headers: dict[str, str],
+        monkeypatch: pytest.MonkeyPatch,
+        operation: str,
+    ) -> None:
+        monkeypatch.setitem(sys.modules, "opendal", None)
+        connection = build_storage_connection(db_session)
+        build_owned_storage_object(
+            db_session, backend="backup-opendal-s3", object_kind="backup"
+        )
+        api = TestClient(app, raise_server_exceptions=False)
+        url = f"/api/v1/storage-connections/{connection.id}"
+
+        response = (
+            api.delete(url, headers=auth_headers)
+            if operation == "delete"
+            else api.patch(url, headers=auth_headers, json={"purpose": "library"})
+        )
+
+        assert response.status_code == 409, response.text
+        assert response.json()["detail"] == "storage_connection_in_use"
+        assert db_session.get(StorageConnection, connection.id) is not None
+
+    def test_a_receipt_of_another_kind_does_not_keep_the_connection(
+        self,
+        app: FastAPI,
+        db_session: Session,
+        auth_headers: dict[str, str],
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        monkeypatch.setitem(sys.modules, "opendal", None)
+        connection = build_storage_connection(db_session)
+        build_owned_storage_object(
+            db_session, backend="backup-opendal-webdav", object_kind="backup"
+        )
+
+        response = TestClient(app, raise_server_exceptions=False).delete(
+            f"/api/v1/storage-connections/{connection.id}", headers=auth_headers
+        )
+
+        assert response.status_code == 204, response.text
+
     def test_updates_independent_backup_selections(
         self, client: TestClient, db_session: Session
     ) -> None:
@@ -796,6 +863,52 @@ class TestConnectionEditing:
         assert json.loads(
             db_session.get(StorageConnection, identifier).config_json
         ) == json.loads(before)
+
+    @pytest.mark.parametrize(
+        ("changes", "status"),
+        [({}, 200), ({"root": "elsewhere"}, 409)],
+        ids=["same_folder", "another_folder"],
+    )
+    def test_a_password_can_replace_the_key_file_of_a_linked_source(
+        self, client, db_session, auth_headers, changes, status
+    ):
+        import json
+
+        from app.db.models import LibrarySourceKind
+        from tests.factories import build_external_library, build_storage_connection
+
+        connection = build_storage_connection(
+            db_session,
+            kind=LibrarySourceKind.SFTP,
+            config_json=json.dumps(
+                {
+                    "provider": "sftp",
+                    "host": "nas.example.test",
+                    "username": "reader",
+                    "host_key": "nas.example.test ssh-ed25519 AAAATEST",
+                    "private_key_path": "/run/keys/fake_ed25519",
+                    "root": "models",
+                }
+            ),
+            secret_json="{}",
+        )
+        build_external_library(
+            db_session,
+            root="source://connection",
+            source_kind=LibrarySourceKind.SFTP,
+            connection_id=connection.id,
+        )
+
+        response = client.patch(
+            f"/api/v1/storage-connections/{connection.id}",
+            headers=auth_headers,
+            json={
+                "configuration": {"private_key_path": ""} | changes,
+                "secrets": {"password": "new-password"},
+            },
+        )
+
+        assert response.status_code == status, response.text
 
     def test_completed_backup_blocks_target_edits(self, client, db_session, editable):
         from tests.factories import build_backup_destination_result, build_backup_run

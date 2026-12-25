@@ -164,6 +164,9 @@ def build_storage_connection(
     purpose: StorageConnectionPurpose = StorageConnectionPurpose.BACKUP,
     manual_backup_enabled: bool = True,
     automatic_backup_enabled: bool = True,
+    kind: LibrarySourceKind = LibrarySourceKind.S3,
+    config_json: str | None = None,
+    secret_json: str | None = None,
     **overrides: Any,
 ) -> StorageConnection:
     """One enabled remote profile with independently selectable backup uses."""
@@ -171,9 +174,10 @@ def build_storage_connection(
         session,
         StorageConnection(
             name=name or nth("storage-connection"),
-            kind=LibrarySourceKind.S3,
+            kind=kind,
             purpose=purpose,
-            config_json=json.dumps(
+            config_json=config_json
+            or json.dumps(
                 {
                     "provider": "s3",
                     "bucket": "test-backups",
@@ -183,9 +187,8 @@ def build_storage_connection(
                     "addressing_style": "auto",
                 }
             ),
-            secret_json=json.dumps(
-                {"access_key": "test-access", "secret_key": "test-secret"}
-            ),
+            secret_json=secret_json
+            or json.dumps({"access_key": "test-access", "secret_key": "test-secret"}),
             manual_backup_enabled=manual_backup_enabled,
             automatic_backup_enabled=automatic_backup_enabled,
             **overrides,

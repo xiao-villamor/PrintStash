@@ -14,7 +14,7 @@ while it runs, and asks for a delayed pass at its source's next due time.
 from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 import pytest
 from sqlmodel import Session, select
@@ -30,6 +30,7 @@ from app.db.models import (
     WorkPriority,
 )
 from app.modules.work import catalog as catalog_module
+from app.modules.work import executors, fences
 from app.modules.work import reconciler as reconciler_module
 from app.modules.work.catalog import WorkCatalog, default_lanes
 from app.modules.work.contracts import (
@@ -48,7 +49,7 @@ from app.modules.work.reconciler import (
     sweep_foreign_versions,
     sweep_lost_passes,
 )
-from app.modules.work.submission import execution_id, nudge
+from app.modules.work.submission import execution_id, nudge, queue_pass
 from app.runtime.engine.inline import InlineJobEngine
 
 # Probe definitions borrow real kinds and a real lane: the catalog each test
@@ -899,6 +900,100 @@ class TestPass:
 
         assert [job.subject_key for job in _jobs(db_session)] == ["a"]
 
+    def test_a_wait_for_a_full_lane_lets_the_pass_that_frees_it_run(
+        self, engine: InlineJobEngine, make_job
+    ) -> None:
+        """A killed process leaves its Jobs holding the lane.
+
+        Every source that is due there looks again every couple of seconds; were
+        those looks ahead of the startup sweep, its pass over the dead work never ran.
+        """
+        for _ in range(engine.catalog.lanes[PROBE_LANE].headroom):
+            make_job(kind=REQUESTED)
+        run_pass(REQUESTED)
+        engine.launch(listen_lanes=[LaneName.RECONCILE])
+        PROBE.items = _items("a")
+        assert run_pass(SOURCED).outcomes.get("lane_full") == 1
+
+        engine.advance(settings.jobs_paced_discovery_seconds)
+        nudge(REQUESTED, priority=WorkPriority.BACKFILL)
+        for _ in range(5):
+            engine.run_one()
+            engine.advance(settings.jobs_paced_discovery_seconds)
+
+        assert [ex.status for ex in _passes(engine, REQUESTED)] == [
+            EngineStatus.SUCCEEDED
+        ]
+
+    def test_a_wait_for_a_full_lane_is_bounded_under_a_constant_flow(
+        self, engine: InlineJobEngine, make_job, db_session: Session
+    ) -> None:
+        for _ in range(engine.catalog.lanes[PROBE_LANE].headroom):
+            make_job(kind=REQUESTED)
+        run_pass(REQUESTED)
+        engine.launch(listen_lanes=[LaneName.RECONCILE])
+        PROBE.items = _items("a")
+        assert run_pass(SOURCED).outcomes.get("lane_full") == 1
+        for execution in engine.executions.values():
+            if execution.submission.lane == PROBE_LANE:
+                execution.status = EngineStatus.SUCCEEDED
+
+        for _ in range(35):
+            queue_pass(REQUESTED)
+            queue_pass(REQUESTED)
+            engine.run_one()
+            engine.advance(1)
+
+        assert [job.subject_key for job in _jobs(db_session)] == ["a"]
+
+    def test_a_long_wait_goes_ahead_once_per_slot(
+        self, engine: InlineJobEngine, make_job, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A dozen waiting sources must not fill the lane with their own looks."""
+        slot = datetime.fromtimestamp(utcnow().timestamp() // 15 * 15, tz=timezone.utc)
+        for _ in range(engine.catalog.lanes[PROBE_LANE].headroom):
+            make_job(kind=REQUESTED)
+        run_pass(REQUESTED)
+        PROBE.items = _items("a")
+
+        for second in (0, 5, 14, 15):
+            now = slot + timedelta(seconds=second)
+            monkeypatch.setattr(reconciler_module, "utcnow", lambda now=now: now)
+            assert run_pass(SOURCED).outcomes.get("lane_full") == 1
+
+        ahead = [
+            execution.submission.delay_seconds
+            for execution in _passes(engine, SOURCED)
+            if execution.submission.priority is WorkPriority.INTERACTIVE
+        ]
+        assert ahead == [30, 30]
+
+    def test_a_wait_for_a_full_lane_keeps_one_pace_however_long_it_lasts(
+        self, engine: InlineJobEngine, make_job, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        start = utcnow() - timedelta(seconds=engine.clock)
+        monkeypatch.setattr(
+            reconciler_module,
+            "utcnow",
+            lambda: start + timedelta(seconds=engine.clock),
+        )
+        for _ in range(engine.catalog.lanes[PROBE_LANE].headroom):
+            make_job(kind=REQUESTED)
+        run_pass(REQUESTED)
+        engine.launch(listen_lanes=[LaneName.RECONCILE])
+        PROBE.items = _items("a")
+        run_pass(SOURCED)
+
+        looks = []
+        for _ in range(120):
+            engine.advance(1)
+            while (look := engine.run_one()) is not None:
+                looks.append(look.submission.source)
+
+        assert set(looks) == {SOURCED}
+        paced = 120 / settings.jobs_paced_discovery_seconds
+        assert paced / 2 <= len(looks) <= paced + 120 / 15
+
     def test_a_lane_full_of_its_own_work_waits_for_that_work(
         self, engine: InlineJobEngine
     ) -> None:
@@ -1005,6 +1100,132 @@ class TestSweepLostPasses:
 
         assert sweep_lost_passes() == 0
         assert execution.status is EngineStatus.RUNNING
+
+
+def _claimed_by(session: Session, holder: str) -> None:
+    """A pass over ``SOURCED`` that ``holder`` began and did not release."""
+    session.add(
+        ReconcileCursor(
+            source=SOURCED,
+            holder=holder,
+            holder_expires_at=utcnow() + timedelta(minutes=2),
+        )
+    )
+    session.commit()
+
+
+class TestAttemptItsProcessNeverRecorded:
+    """A process killed between the engine's acceptance and the Job's record.
+
+    The engine may already have started the attempt, so submitting it again
+    answers with an execution nobody runs. Every pass here is the only one.
+    """
+
+    @pytest.mark.parametrize(
+        ("state", "recorded"), [(JobState.QUEUED, 0), (JobState.INTERRUPTED, 1)]
+    )
+    def test_one_pass_reruns_it(
+        self,
+        engine: InlineJobEngine,
+        make_job,
+        make_work_executor,
+        db_session: Session,
+        state: JobState,
+        recorded: int,
+    ) -> None:
+        dead = make_work_executor("dead-executor", stale=True)
+        job = make_job(kind=REQUESTED, state=state, attempts=recorded)
+        _stranded_job(engine, job, dead.executor_id, attempt=recorded + 1)
+
+        run_pass(REQUESTED)
+        engine.drain()
+
+        assert _row(db_session, job.id).state is JobState.COMPLETED
+
+    def test_a_live_executors_attempt_is_left_running(
+        self,
+        engine: InlineJobEngine,
+        make_job,
+        make_work_executor,
+        db_session: Session,
+    ) -> None:
+        """The submitting request is still between its two writes."""
+        live = make_work_executor("live-executor")
+        job = make_job(kind=REQUESTED)
+        running = _stranded_job(engine, job, live.executor_id, attempt=1)
+
+        run_pass(REQUESTED)
+
+        assert (running.status, _row(db_session, job.id).resubmits) == (
+            EngineStatus.RUNNING,
+            0,
+        )
+
+
+class TestSweepLostClaims:
+    """A process killed inside a pass leaves its claims behind.
+
+    Only the holder releases a claim, so until it expired every pass of the next
+    process gave way to a dead one, and the interrupted work waited for a later tick.
+    """
+
+    @pytest.mark.parametrize(
+        ("holder", "created"), [("dead-executor", 1), ("live-executor", 0), ("own", 0)]
+    )
+    def test_only_a_dead_process_loses_its_discovery_of_a_lane(
+        self,
+        db_session: Session,
+        engine: InlineJobEngine,
+        make_work_executor,
+        monkeypatch: pytest.MonkeyPatch,
+        holder: str,
+        created: int,
+    ) -> None:
+        make_work_executor("dead-executor", stale=True)
+        make_work_executor("live-executor")
+        TestPriorityDiscovery.source(engine)
+        PROBE.items = _items("a", priority=WorkPriority.INTERACTIVE)
+        with monkeypatch.context() as killed:
+            if holder != "own":
+                killed.setattr(executors, "executor_id", lambda: holder)
+            killed.setattr(fences, "release", lambda *_args, **_kwargs: False)
+            killed.setattr(
+                reconciler_module, "_create_and_submit_all", lambda *_a, **_k: 0
+            )
+            run_pass(SOURCED, holder="earlier-pass")
+
+        reconciler_module.sweep_lost_work()
+        run_pass(SOURCED)
+
+        assert len(_jobs(db_session)) == created
+
+    def test_a_pass_runs_after_its_dead_holder_is_swept(
+        self, db_session: Session, engine: InlineJobEngine, make_job, make_work_executor
+    ) -> None:
+        dead = make_work_executor("dead-executor", stale=True)
+        make_job(kind=SOURCED)
+        _claimed_by(db_session, dead.executor_id)
+
+        reconciler_module.sweep_lost_work()
+
+        assert run_pass(SOURCED).submitted == 1
+
+    @pytest.mark.parametrize("holder", ["live-executor", "own"])
+    def test_a_live_holder_keeps_its_claim(
+        self,
+        db_session: Session,
+        engine: InlineJobEngine,
+        make_job,
+        make_work_executor,
+        holder: str,
+    ) -> None:
+        make_work_executor("live-executor")
+        make_job(kind=SOURCED)
+        _claimed_by(db_session, executors.executor_id() if holder == "own" else holder)
+
+        reconciler_module.sweep_lost_work()
+
+        assert run_pass(SOURCED).submitted == 0
 
 
 def _stranded_job(

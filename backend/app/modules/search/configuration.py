@@ -9,8 +9,8 @@ from app.modules.administration import audit
 from app.modules.derivatives import policy
 from app.modules.inference.configuration import list_endpoints
 from app.modules.inference.environment import configured
+from app.modules.inference.search_settings import settings
 from app.modules.search import settings_edits
-from app.modules.search.settings import settings
 from app.schemas.editing import EditingBase
 from app.schemas.inference import SearchSettings, SearchSettingsRead
 

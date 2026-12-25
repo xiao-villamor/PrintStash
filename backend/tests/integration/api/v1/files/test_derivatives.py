@@ -10,6 +10,7 @@ exists".
 Retry is the per-Artifact repair: it forgets a failed or cancelled attempt and
 nudges the producer, so the reconciler picks the Artifact up again. It needs
 edit rights on the Model's collection, because it spends shared render capacity.
+A failure the bytes alone decide would only repeat, so it offers no retry.
 """
 
 from __future__ import annotations
@@ -29,6 +30,7 @@ from app.db.models import (
     DerivativeRegeneration,
     DerivativeState,
     File,
+    FileType,
     JobKind,
     User,
 )
@@ -106,6 +108,23 @@ def mesh(db_session: Session, shelf) -> File:
     return row
 
 
+@pytest.fixture
+def project(db_session: Session, shelf) -> File:
+    model = build_model(db_session, "Rack", collection=shelf)
+    return build_file(
+        db_session, model, filename="rack.3mf", file_type=FileType.THREE_MF
+    )
+
+
+FINAL_FAILURES = [
+    pytest.param(DerivativeKind.PLATES, "plate_layout_malformed", id="plates"),
+    pytest.param(DerivativeKind.PLATES, "plate_layout_limits", id="plate-limits"),
+    pytest.param(
+        DerivativeKind.PROJECT_PROFILE, "project_profile_malformed", id="settings"
+    ),
+]
+
+
 class TestListFileDerivatives:
     def test_reports_every_applicable_kind_as_pending_before_any_attempt(
         self, client: TestClient, viewer: User, mesh: File
@@ -162,6 +181,7 @@ class TestListFileDerivatives:
             "render_failed",
         )
         assert rows[DerivativeKind.THUMBNAIL]["retryable"] is True
+        assert rows[DerivativeKind.THUMBNAIL]["updated_at"].endswith("Z")
         assert (
             rows[DerivativeKind.METADATA]["state"],
             rows[DerivativeKind.METADATA]["retryable"],
@@ -169,6 +189,45 @@ class TestListFileDerivatives:
             "ready",
             False,
         )
+
+    @pytest.mark.parametrize(("kind", "reason"), FINAL_FAILURES)
+    def test_offers_no_retry_of_a_failure_the_file_decides(
+        self,
+        client: TestClient,
+        db_session: Session,
+        editor: User,
+        project: File,
+        kind: DerivativeKind,
+        reason: str,
+    ) -> None:
+        build_derivative(
+            db_session,
+            project,
+            kind,
+            state=DerivativeState.FAILED,
+            failure_reason=reason,
+            exhausted=True,
+        )
+
+        rows = {row["kind"]: row for row in _states_of(client, editor, project)}
+
+        assert (rows[kind]["state"], rows[kind]["retryable"]) == ("failed", False)
+
+    def test_offers_a_retry_when_the_plates_source_was_unreachable(
+        self, client: TestClient, db_session: Session, editor: User, project: File
+    ) -> None:
+        build_derivative(
+            db_session,
+            project,
+            DerivativeKind.PLATES,
+            state=DerivativeState.FAILED,
+            failure_reason="invalid_source",
+            exhausted=True,
+        )
+
+        rows = {row["kind"]: row for row in _states_of(client, editor, project)}
+
+        assert rows[DerivativeKind.PLATES]["retryable"] is True
 
     def test_an_output_older_than_a_regenerate_all_reads_as_pending(
         self, client: TestClient, db_session: Session, viewer: User, mesh: File
@@ -266,6 +325,28 @@ class TestRetryFileDerivative:
 
         assert response.status_code == 409, response.text
         assert response.json()["detail"] == "derivative_not_retryable"
+
+    def test_refuses_to_retry_a_failure_the_file_decides(
+        self, client: TestClient, db_session: Session, editor: User, project: File
+    ) -> None:
+        build_derivative(
+            db_session,
+            project,
+            DerivativeKind.PLATES,
+            state=DerivativeState.FAILED,
+            failure_reason="plate_layout_malformed",
+            exhausted=True,
+        )
+
+        response = client.post(
+            f"/api/v1/files/{project.id}/derivatives/{DerivativeKind.PLATES}/retry",
+            headers=_headers(editor),
+        )
+
+        assert (response.status_code, response.json()["detail"]) == (
+            409,
+            "derivative_not_retryable",
+        )
 
     def test_a_kind_that_does_not_apply_is_not_found(
         self, client: TestClient, editor: User, mesh: File

@@ -738,7 +738,9 @@ class TestIngestModel:
             emitted.append(frame)
             return reply
 
-        monkeypatch.setattr(producers.mesh_isolation, "generate", replacement_thumbnail)
+        monkeypatch.setattr(
+            producers.mesh.mesh_isolation, "generate", replacement_thumbnail
+        )
 
         response = client.post(
             "/api/v1/admin/work/derivatives/thumbnail/regenerate",

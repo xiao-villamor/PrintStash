@@ -717,22 +717,32 @@ export interface PlateRegion {
   max_y: number;
 }
 
-/** One plate of a slicer project 3MF: the backend's `FilePlateRead`. */
-export interface FilePlate {
+/** What the slicer saved about one plate of a project 3MF. */
+export interface DeclaredFilePlate {
   number: number;
   /** The slicer leaves a plate unnamed until the user names it. */
   name: string | null;
   object_count: number;
   /** Only a plate whose slicer saved a preview has one. */
   image_url: string | null;
+}
+
+/** A plate whose objects the build confirms: the backend's `FilePlateRead`. */
+export interface FilePlate extends DeclaredFilePlate {
   region: PlateRegion;
 }
 
-/** A 3MF's plates; empty until the `plates` derivative is `ready`. */
-export interface FilePlates {
-  state: DerivativeState;
-  plates: FilePlate[];
+/** A plate the build does not confirm, so no part of it can be shown alone. */
+export interface UnplacedFilePlate extends DeclaredFilePlate {
+  region: null;
 }
+
+export type PlatePlacementIssue = "plate_layout_mismatch" | "plate_bed_unknown";
+
+/** A 3MF's plates; empty until the `plates` derivative is `ready`. */
+export type FilePlates =
+  | { state: DerivativeState; placement_issue: null; plates: FilePlate[] }
+  | { state: "ready"; placement_issue: PlatePlacementIssue; plates: UnplacedFilePlate[] };
 
 export interface DerivativeRead {
   kind: DerivativeKind;
@@ -979,10 +989,15 @@ export interface PublicFileRead {
   filament_cost: number | null;
   material_type: string | null;
   material_brand: string | null;
-  /** The compact mesh the public 3D viewer reads, once derived. */
-  viewer_mesh_url?: string;
+  /** The compact mesh the public 3D viewer reads; omitted until derived. */
+  viewer_mesh_url?: string | null;
 }
 
+/**
+ * The anonymous share page's reading of backend `PublicModelRead`. It declares
+ * only what the page uses; `tests/repo/public-share-contract.test.ts` checks it
+ * against the published OpenAPI schema.
+ */
 export interface PublicModelRead {
   name: string;
   description: string | null;
@@ -997,9 +1012,9 @@ export interface ShareLinkRead {
   id: number;
   model_id: number;
   expires_at: string;
-  revoked_at: string | null;
+  revoked_at?: string | null;
   allow_download: boolean;
-  revision_file_ids: number[] | null;
+  revision_file_ids?: number[] | null;
   access_count: number;
   created_at: string;
   is_active: boolean;
@@ -1161,7 +1176,7 @@ export interface TagCreate {
   name: string;
 }
 
-export interface CollectionRead {
+export interface CollectionRead extends EditingBase {
   id: number;
   name: string;
   slug: string;
@@ -1173,6 +1188,11 @@ export interface CollectionRead {
   /** False lets a folder view skip the readme request entirely. */
   has_readme: boolean;
   has_custom_cover?: boolean;
+}
+
+/** A Collection's description, with the version of the Collection it was read at. */
+export interface CollectionReadmeRead extends EditingBase {
+  readme: string | null;
 }
 
 export type CollectionCover =

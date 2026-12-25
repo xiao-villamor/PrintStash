@@ -1,7 +1,7 @@
 """Exercise the shipped container, including real nginx and startup migrations.
 
-Run with unittest so image CI needs only Docker and the runner's Python.
-Every case owns disposable containers and a volume; no developer data is used.
+`scripts/test-unified-image.sh` runs several cases at once. Every case owns disposable
+containers and a volume; no developer data is used.
 """
 
 from __future__ import annotations
@@ -59,7 +59,7 @@ class TestUnifiedImage(unittest.TestCase):
             except RuntimeError as error:
                 self.fail(f"{error}\n{docker('logs', container)}")
             self.url = f"http://127.0.0.1:{port}"
-            deadline = time.monotonic() + 90
+            deadline = time.monotonic() + 180
             while time.monotonic() < deadline:
                 try:
                     with urllib.request.urlopen(

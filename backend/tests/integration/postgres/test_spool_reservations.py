@@ -12,11 +12,12 @@ from time import monotonic
 from typing import Any
 
 import pytest
+from printstash_core.printers import StartRefusal
 from sqlalchemy import Connection, Engine, event, text
 from sqlalchemy.exc import DBAPIError
 from sqlmodel import Session, col, create_engine, select
 
-from app.core.errors import ErrorKind, OperationError
+from app.core.errors import OperationError
 from app.core.time import utcnow
 from app.db.migrate import run_migrations
 from app.db.models import (
@@ -53,6 +54,7 @@ from app.modules.printing import (
     spoolman_editing,
 )
 from app.modules.printing import spool_reservations as stock
+from app.modules.printing.dispatch_readiness import StartRefused
 from app.modules.printing.printer_hub import PrinterHub
 from app.modules.printing.printer_jobs import TransferReceipt
 from app.modules.printing.printer_provider import MoonrakerProvider
@@ -215,7 +217,7 @@ def admission(local_storage, monkeypatch) -> Iterator[Admission]:
     async def capture_observations():
         return {actor: await stock.observe(actor, target) for actor in db.admins}
 
-    async def ready(_provider):
+    async def ready(_provider, *, starting):
         return None
 
     async def transfer(_storage, _provider, artifact, _name, **_kwargs):
@@ -233,7 +235,7 @@ def admission(local_storage, monkeypatch) -> Iterator[Admission]:
             return observations[actor]
 
         monkeypatch.setattr(stock, "observe", observed)
-        monkeypatch.setattr(dispatch, "require_ready_before_send", ready)
+        monkeypatch.setattr(dispatch, "require_ready_to_send", ready)
         monkeypatch.setattr(dispatch, "transfer_artifact", transfer)
         yield db
     finally:
@@ -588,12 +590,12 @@ class TestStockTransitionOrdering:
     ):
         first_ready = Event()
 
-        async def ready(_provider):
+        async def ready(_provider, *, starting):
             if not first_ready.is_set():
                 first_ready.set()
-                raise OperationError("printer_not_ready", kind=ErrorKind.CONFLICT)
+                raise StartRefused(StartRefusal.NOT_READY)
 
-        monkeypatch.setattr(dispatch, "require_ready_before_send", ready)
+        monkeypatch.setattr(dispatch, "require_ready_to_send", ready)
         printer = admission.printers[0]
         gate = Gate(
             lambda sql, _: sql.startswith("DELETE FROM printer_dispatch_leases")
@@ -666,7 +668,11 @@ class TestStockTransitionOrdering:
             version = device.edit_version
             if resolution in {"did_not_print", "rebound"}:
                 assert dispatch_leases.fail(
-                    setup, existing_id, dispatch_leases.OUTCOME_UNKNOWN
+                    setup,
+                    dispatch_leases.DispatchAttempt.of(
+                        setup.get_one(PrintJob, existing_id)
+                    ),
+                    dispatch_leases.OUTCOME_UNKNOWN,
                 )
                 setup.commit()
 
@@ -674,7 +680,7 @@ class TestStockTransitionOrdering:
             if resolution == "feed":
                 override_session_factory(_WriterFactory(session))
                 return printer_jobs._mark_dispatch_failed(
-                    existing_id,
+                    dispatch_leases.DispatchAttempt(existing_id, 1),
                     FeedHoldReason.SLOT_EMPTY.value,
                     claim=dispatch_leases.FleetStockClaim(
                         existing_id,
@@ -711,7 +717,7 @@ class TestStockTransitionOrdering:
                 )
             assert dispatch_leases.fail(
                 session,
-                existing_id,
+                dispatch_leases.DispatchAttempt(existing_id, 0),
                 "provider_command_rejected",
                 definitely_not_started=True,
             )

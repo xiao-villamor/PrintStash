@@ -31,8 +31,9 @@ from typing import Any
 import httpx
 import pytest
 
+from printstash_core.printers import moonraker
 from printstash_core.printers.contracts import PrinterClient
-from printstash_core.printers.history import RunOutcome
+from printstash_core.printers.history import LastRun, RunOutcome
 from printstash_core.printers.models import (
     MachineControlConflict,
     MachineControlError,
@@ -375,6 +376,53 @@ class TestRequest:
         assert seen == [path]
 
     @pytest.mark.asyncio
+    async def test_reports_a_malformed_address_as_a_provider_error(self) -> None:
+        client = MoonrakerClient(MoonrakerConfig("http://printer.local:71z5", None))
+        try:
+            with pytest.raises(MoonrakerError):
+                await client.info()
+        finally:
+            await client.aclose()
+
+    @pytest.mark.asyncio
+    async def test_reports_a_malformed_upload_address_as_a_provider_error(
+        self, tmp_path: Path
+    ) -> None:
+        source = tmp_path / "cube.gcode"
+        source.write_text("G28\n")
+        client = MoonrakerClient(MoonrakerConfig("http://printer.local:71z5", None))
+        try:
+            with pytest.raises(MoonrakerError):
+                await client.upload(source, "cube.gcode")
+        finally:
+            await client.aclose()
+
+    @pytest.mark.asyncio
+    async def test_reports_a_malformed_subscription_address_as_a_provider_error(
+        self,
+    ) -> None:
+        async def on_status(_status: dict[str, Any]) -> None:
+            raise AssertionError("no status can arrive")
+
+        client = MoonrakerClient(MoonrakerConfig("http://printer.local:71z5", None))
+        try:
+            with pytest.raises(MoonrakerError):
+                await client.subscribe(on_status, reconnect=False)
+        finally:
+            await client.aclose()
+
+    @pytest.mark.asyncio
+    async def test_a_start_to_a_malformed_address_was_not_delivered(self) -> None:
+        client = MoonrakerClient(MoonrakerConfig("http://printer.local:71z5", None))
+        try:
+            with pytest.raises(MoonrakerError) as failure:
+                await client.start("cube.gcode")
+        finally:
+            await client.aclose()
+
+        assert getattr(failure.value, "code", None) != "dispatch_outcome_unknown"
+
+    @pytest.mark.asyncio
     async def test_reports_a_transport_failure_as_a_provider_error(self) -> None:
         def handler(_request: httpx.Request) -> httpx.Response:
             raise httpx.ConnectError("no route to host")
@@ -576,6 +624,53 @@ class TestSpoolmanMaterialSlots:
 
 
 class TestListFiles:
+    @pytest.mark.parametrize("status", [202, 206])
+    @pytest.mark.parametrize(
+        "files", [[], [{"path": "private.gcode"}]], ids=["empty", "populated"]
+    )
+    @pytest.mark.asyncio
+    async def test_rejects_an_unconfirmed_inventory(
+        self, status: int, files: list[dict[str, str]]
+    ) -> None:
+        client = _client(
+            lambda _request: httpx.Response(status, json={"result": files})
+        )
+        try:
+            with pytest.raises(MoonrakerError) as error:
+                await client.list_files()
+            assert error.value.invalid_response
+            assert getattr(error.value, "code", None) == "provider_invalid_response"
+            assert "private.gcode" not in str(error.value)
+        finally:
+            await client.aclose()
+
+    @pytest.mark.parametrize("status", [401, 403])
+    @pytest.mark.asyncio
+    async def test_preserves_authentication_failure_status(self, status: int) -> None:
+        client = _client(lambda _request: httpx.Response(status, json={"result": []}))
+        try:
+            with pytest.raises(MoonrakerError) as error:
+                await client.list_files()
+            assert error.value.status_code == status
+            assert not error.value.invalid_response
+        finally:
+            await client.aclose()
+
+    @pytest.mark.asyncio
+    async def test_preserves_transport_failure(self) -> None:
+        def offline(request: httpx.Request) -> httpx.Response:
+            raise httpx.ConnectError("offline", request=request)
+
+        client = _client(offline)
+        try:
+            with pytest.raises(MoonrakerError) as error:
+                await client.list_files()
+            assert error.value.status_code is None
+            assert not error.value.invalid_response
+            assert isinstance(error.value.__cause__, httpx.ConnectError)
+        finally:
+            await client.aclose()
+
     @pytest.mark.asyncio
     async def test_returns_the_reported_files(self) -> None:
         client = _client(
@@ -589,11 +684,33 @@ class TestListFiles:
             await client.aclose()
 
     @pytest.mark.asyncio
-    async def test_returns_nothing_when_the_result_is_not_a_list(self) -> None:
-        client = _client(lambda _request: httpx.Response(200, json={"result": None}))
+    async def test_accepts_a_confirmed_empty_inventory(self) -> None:
+        client = _client(lambda _request: httpx.Response(200, json={"result": []}))
         try:
-            # A caller iterates this; a `None` here would raise three frames up.
             assert await client.list_files() == []
+        finally:
+            await client.aclose()
+
+    @pytest.mark.parametrize(
+        "body",
+        [
+            pytest.param({}, id="missing"),
+            pytest.param({"result": None}, id="null"),
+            pytest.param({"result": {}}, id="object"),
+            pytest.param({"result": [], "error": {}}, id="error"),
+            pytest.param({"result": ["file.gcode"]}, id="string"),
+            pytest.param({"result": [{"path": "ok.gcode"}, {}]}, id="incomplete"),
+            pytest.param({"result": [{"path": 3}]}, id="number"),
+            pytest.param({"result": [{"path": " / "}]}, id="blank"),
+        ],
+    )
+    @pytest.mark.asyncio
+    async def test_rejects_an_incomplete_inventory(self, body: object) -> None:
+        client = _client(lambda _request: httpx.Response(200, json=body))
+        try:
+            with pytest.raises(MoonrakerError) as error:
+                await client.list_files()
+            assert error.value.invalid_response
         finally:
             await client.aclose()
 
@@ -740,6 +857,10 @@ class TestPrintActions:
             pytest.param(
                 httpx.Response(200, text="<html>Proxy reply</html>"), id="html"
             ),
+            pytest.param(httpx.Response(500), id="server-error"),
+            pytest.param(httpx.Response(503), id="unavailable"),
+            pytest.param(httpx.Response(502), id="bad-gateway"),
+            pytest.param(httpx.Response(504), id="gateway-timeout"),
             pytest.param(httpx.Response(204), id="empty"),
             pytest.param(httpx.Response(200, text="ok"), id="plain-ok"),
             pytest.param(httpx.Response(200, json="ok"), id="json-scalar"),
@@ -784,6 +905,66 @@ class TestPrintActions:
             await client.aclose()
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "fault",
+        [
+            httpx.ConnectError,
+            httpx.ConnectTimeout,
+            httpx.PoolTimeout,
+            httpx.ProxyError,
+            httpx.UnsupportedProtocol,
+            httpx.LocalProtocolError,
+        ],
+        ids=lambda fault: fault.__name__,
+    )
+    async def test_preserves_failures_before_start_delivery(
+        self, fault: type[httpx.RequestError]
+    ) -> None:
+        def handler(_request: httpx.Request) -> httpx.Response:
+            raise fault("not sent")
+
+        client = _client(handler)
+        try:
+            with pytest.raises(
+                MoonrakerError, match="transport error: not sent"
+            ) as failure:
+                await client.start("cube.gcode")
+        finally:
+            await client.aclose()
+
+        assert getattr(failure.value, "code", None) != "dispatch_outcome_unknown"
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "fault",
+        [
+            httpx.ReadTimeout,
+            httpx.WriteTimeout,
+            httpx.ReadError,
+            httpx.WriteError,
+            httpx.CloseError,
+            httpx.RemoteProtocolError,
+            httpx.DecodingError,
+        ],
+        ids=lambda fault: fault.__name__,
+    )
+    async def test_lost_start_receipt_is_uncertain(
+        self, fault: type[httpx.RequestError]
+    ) -> None:
+        def handler(_request: httpx.Request) -> httpx.Response:
+            raise fault("private upstream detail")
+
+        client = _client(handler)
+        try:
+            with pytest.raises(MoonrakerError) as failure:
+                await client.start("cube.gcode")
+        finally:
+            await client.aclose()
+
+        assert getattr(failure.value, "code", None) == "dispatch_outcome_unknown"
+        assert str(failure.value) == "dispatch_outcome_unknown"
+
+    @pytest.mark.asyncio
     async def test_preserves_an_explicit_start_refusal(self) -> None:
         client = _client(lambda _request: httpx.Response(409, text="already printing"))
         try:
@@ -796,6 +977,76 @@ class TestPrintActions:
 
         assert failure.value.status_code == 409
         assert getattr(failure.value, "code", None) != "dispatch_outcome_unknown"
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("shown", "code"),
+        [
+            pytest.param(
+                {"state": "printing", "filename": "other.gcode"},
+                "printer_busy",
+                id="another-file",
+            ),
+            pytest.param(
+                {"state": "printing", "filename": "cube.gcode"},
+                "dispatch_outcome_unknown",
+                id="our-file",
+            ),
+            pytest.param(
+                {"state": "printing", "filename": "/Cube.gcode"},
+                "dispatch_outcome_unknown",
+                id="our-file-spelled-otherwise",
+            ),
+            pytest.param(
+                {"state": "standby", "filename": "other.gcode"},
+                "dispatch_outcome_unknown",
+                id="nothing-prints",
+            ),
+            pytest.param(
+                {"state": "printing", "filename": ""},
+                "dispatch_outcome_unknown",
+                id="no-filename",
+            ),
+            pytest.param(
+                None, "dispatch_outcome_unknown", id="the-printer-does-not-say"
+            ),
+        ],
+    )
+    async def test_sd_busy_proves_no_start_only_while_another_file_prints(
+        self, shown: dict[str, str] | None, code: str
+    ) -> None:
+        """A macro can start our file and have its own resume refused."""
+        busy = {"error": {"code": 400, "message": "SD busy", "traceback": ""}}
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            if request.url.path == "/printer/print/start":
+                return httpx.Response(400, json=busy)
+            if shown is None:
+                return httpx.Response(503)
+            return httpx.Response(
+                200, json={"result": {"status": {"print_stats": shown}}}
+            )
+
+        client = _client(handler)
+        try:
+            with pytest.raises(MoonrakerError) as failure:
+                await client.start_print("cube.gcode")
+        finally:
+            await client.aclose()
+
+        assert getattr(failure.value, "code", None) == code
+
+    @pytest.mark.asyncio
+    async def test_leaves_another_refusal_as_klipper_words_it(self) -> None:
+        body = {"error": {"code": 400, "message": "Unable to open file"}}
+        client = _client(lambda _request: httpx.Response(400, json=body))
+        try:
+            with pytest.raises(MoonrakerError, match="Unable to open file") as failure:
+                await client.start_print("cube.gcode")
+        finally:
+            await client.aclose()
+
+        assert getattr(failure.value, "code", None) is None
 
     @pytest.mark.asyncio
     async def test_sends_a_gcode_script_verbatim(self) -> None:
@@ -1223,6 +1474,86 @@ def _history_client(
         return httpx.Response(200, json={"result": {"count": len(jobs), "jobs": jobs}})
 
     return _client(handler)
+
+
+class TestLastRun:
+    """What the printer had printed last, asked just before a start."""
+
+    @staticmethod
+    def _printer(history: httpx.Response, **shown: Any) -> MoonrakerClient:
+        def handler(request: httpx.Request) -> httpx.Response:
+            if request.url.path == "/server/history/list":
+                return history
+            return httpx.Response(
+                200, json={"result": {"status": {"print_stats": shown}}}
+            )
+
+        return _client(handler)
+
+    @pytest.mark.asyncio
+    async def test_the_history_names_a_run_the_status_no_longer_shows(self) -> None:
+        """A Klipper restart empties ``print_stats``."""
+        history = httpx.Response(200, json={"result": {"jobs": [_history_job()]}})
+        client = self._printer(history, state="standby", filename="")
+
+        assert await client.last_run() == LastRun(
+            "standby", None, "000001", 1_700_000_000.0
+        )
+
+    @pytest.mark.asyncio
+    async def test_a_new_printer_says_that_its_history_is_empty(self) -> None:
+        history = httpx.Response(200, json={"result": {"jobs": []}})
+        client = self._printer(history, state="standby", filename="")
+
+        assert await client.last_run() == LastRun("standby", None, history_empty=True)
+
+    @pytest.mark.parametrize(
+        "history",
+        [
+            pytest.param(httpx.Response(404, text="disabled"), id="disabled"),
+            pytest.param(httpx.Response(200, json={"result": None}), id="malformed"),
+        ],
+    )
+    @pytest.mark.asyncio
+    async def test_an_unreadable_history_leaves_what_the_status_shows(
+        self, history: httpx.Response
+    ) -> None:
+        client = self._printer(history, state="Complete", filename="cube.gcode")
+
+        assert await client.last_run() == LastRun("complete", "cube.gcode")
+
+    @pytest.mark.asyncio
+    async def test_a_slow_history_does_not_hide_a_paused_print(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        async def handler(request: httpx.Request) -> httpx.Response:
+            if request.url.path == "/server/history/list":
+                await asyncio.Event().wait()
+            stats = {"state": "paused", "filename": "cube.gcode"}
+            return httpx.Response(
+                200, json={"result": {"status": {"print_stats": stats}}}
+            )
+
+        monkeypatch.setattr(moonraker, "_LAST_RUN_HISTORY_TIMEOUT", 0.01)
+
+        assert await _client(handler).last_run() == LastRun("paused", "cube.gcode")
+
+    @pytest.mark.parametrize("state", ["printing", "paused"])
+    @pytest.mark.asyncio
+    async def test_an_unfinished_print_is_answered_without_its_history(
+        self, state: str
+    ) -> None:
+        asked: list[str] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            asked.append(request.url.path)
+            stats = {"state": state, "filename": "cube.gcode"}
+            return httpx.Response(
+                200, json={"result": {"status": {"print_stats": stats}}}
+            )
+
+        assert await _client(handler).last_run() == LastRun(state, "cube.gcode")
+        assert asked == ["/printer/objects/query"]
 
 
 class TestPrintHistory:

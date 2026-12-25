@@ -23,14 +23,12 @@ describe("formatCurrency", () => {
   });
 
   it("preserves a real zero amount", () => {
-    // Unlike null, an actual 0 cost should render as currency, not an em dash.
     const out = formatCurrency(0, "USD");
     expect(out).not.toBe("—");
     expect(out).toContain("0.00");
   });
 
   it("formats the amount through Intl for any valid code", () => {
-    // Locale-agnostic: assert the amount/grouping survive, not symbol placement.
     expect(formatCurrency(12.5, "USD")).toContain("12.50");
     expect(formatCurrency(12.5, "EUR")).toContain("12.50");
   });
@@ -42,7 +40,6 @@ describe("formatCurrency", () => {
   });
 
   it("falls back to a number + code suffix for an invalid code", () => {
-    // An invalid ISO code makes Intl throw; we degrade gracefully.
     expect(formatCurrency(5, "NOTACODE")).toBe("5.00 NOTACODE");
   });
 

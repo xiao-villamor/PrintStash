@@ -10,14 +10,23 @@ sidebar, and this file is what goes red.
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
 
+from app.modules.library import saved_views
 from tests.integration.conftest import UserHeaders
 
 MAX_NAME = 128
+BLANK_NAME = " \t\n\u2003"
+INVALID_NAMES = [
+    pytest.param("", id="empty"),
+    pytest.param(BLANK_NAME, id="whitespace"),
+    pytest.param("x" * (MAX_NAME + 1), id="over-max"),
+    pytest.param("x" * MAX_NAME + " ", id="over-max-before-trimming"),
+]
 FILTERS: dict[str, Any] = {
     "collection": "functional/brackets",
     "direct": True,
@@ -36,6 +45,24 @@ def _create(client: TestClient, headers: dict[str, str], name: str, **filters: A
 
 
 class TestCreateSavedView:
+    def test_preserves_saved_view_instants(self, client, user_headers, monkeypatch):
+        headers = user_headers("view-clock")
+        created = _create(client, headers, "Before").json()
+        path = f"/api/v1/saved-views/{created['id']}"
+        instant = datetime(2031, 4, 8, 11, 0, 0, 123456, UTC)
+        monkeypatch.setattr(saved_views, "utcnow", lambda: instant)
+
+        updated = client.patch(path, headers=headers, json={"name": "After"})
+        assert updated.status_code == 200
+        read = client.get(path, headers=headers).json()
+        [listed] = client.get("/api/v1/saved-views", headers=headers).json()
+
+        assert datetime.fromisoformat(created["created_at"]).tzinfo == UTC
+        assert datetime.fromisoformat(created["updated_at"]).tzinfo == UTC
+        assert updated.json() == listed == read
+        assert read["created_at"] == created["created_at"]
+        assert datetime.fromisoformat(read["updated_at"]) == instant
+
     def test_rejects_retired_group_filters(
         self, client: TestClient, user_headers: UserHeaders
     ) -> None:
@@ -50,7 +77,7 @@ class TestCreateSavedView:
     ) -> None:
         headers = user_headers("creator")
 
-        response = _create(client, headers, "Workshop favorites")
+        response = _create(client, headers, "  Workshop favorites  ")
 
         assert response.status_code == 201, response.text
         body = response.json()
@@ -75,7 +102,7 @@ class TestCreateSavedView:
         headers = user_headers("duplicator")
         _create(client, headers, "Favorites")
 
-        duplicate = _create(client, headers, "Favorites")
+        duplicate = _create(client, headers, " Favorites ")
 
         assert duplicate.status_code == 409, duplicate.text
         assert duplicate.json()["detail"] == "saved_view_name_exists"
@@ -105,19 +132,24 @@ class TestCreateSavedView:
 
         assert response.status_code == 422, response.text
 
-    @pytest.mark.parametrize(
-        "name",
-        [
-            pytest.param("", id="empty"),
-            pytest.param("x" * (MAX_NAME + 1), id="over-max"),
-        ],
-    )
-    def test_rejects_a_name_outside_the_length_bounds(
+    @pytest.mark.parametrize("name", INVALID_NAMES)
+    def test_rejects_an_invalid_name(
         self, client: TestClient, user_headers: UserHeaders, name: str
     ) -> None:
-        headers = user_headers(f"bounds-{len(name)}")
+        headers = user_headers("invalid-name")
 
-        assert _create(client, headers, name).status_code == 422
+        response = _create(client, headers, name)
+
+        assert response.status_code == 422, response.text
+
+    def test_does_not_store_a_blank_name(
+        self, client: TestClient, user_headers: UserHeaders
+    ) -> None:
+        headers = user_headers("blank-name")
+
+        _create(client, headers, BLANK_NAME)
+
+        assert client.get("/api/v1/saved-views", headers=headers).json() == []
 
     def test_accepts_a_name_at_the_length_limit(
         self, client: TestClient, user_headers: UserHeaders
@@ -218,11 +250,37 @@ class TestUpdateSavedView:
         response = client.patch(
             f"/api/v1/saved-views/{created['id']}",
             headers=headers,
-            json={"name": "After"},
+            json={"name": " After "},
         )
 
         assert response.status_code == 200, response.text
         assert response.json()["name"] == "After"
+
+    @pytest.mark.parametrize("name", INVALID_NAMES)
+    def test_rejects_an_invalid_rename(
+        self, client: TestClient, user_headers: UserHeaders, name: str
+    ) -> None:
+        headers = user_headers("invalid-rename")
+        created = _create(client, headers, "Original").json()
+
+        response = client.patch(
+            f"/api/v1/saved-views/{created['id']}", headers=headers, json={"name": name}
+        )
+
+        assert response.status_code == 422, response.text
+
+    def test_blank_rename_leaves_the_view_unchanged(
+        self, client: TestClient, user_headers: UserHeaders
+    ) -> None:
+        headers = user_headers("blank-rename")
+        created = _create(client, headers, "Original").json()
+        path = f"/api/v1/saved-views/{created['id']}"
+
+        client.patch(
+            path, headers=headers, json={"name": BLANK_NAME, "filters": {"q": "new"}}
+        )
+
+        assert client.get(path, headers=headers).json() == created
 
     def test_replaces_the_whole_filter_set(
         self, client: TestClient, user_headers: UserHeaders
@@ -241,8 +299,12 @@ class TestUpdateSavedView:
             "a PATCH of filters replaces the set, it does not merge into it"
         )
 
-    def test_leaves_the_name_alone_when_only_filters_are_sent(
-        self, client: TestClient, user_headers: UserHeaders
+    @pytest.mark.parametrize(
+        "fields",
+        [pytest.param({}, id="omitted"), pytest.param({"name": None}, id="null")],
+    )
+    def test_preserves_the_name_when_updating_filters(
+        self, client: TestClient, user_headers: UserHeaders, fields: dict[str, None]
     ) -> None:
         headers = user_headers("filter-only")
         created = _create(client, headers, "Keep me").json()
@@ -250,7 +312,7 @@ class TestUpdateSavedView:
         response = client.patch(
             f"/api/v1/saved-views/{created['id']}",
             headers=headers,
-            json={"filters": {"favorites": True}},
+            json={**fields, "filters": {"favorites": True}},
         )
 
         assert response.json()["name"] == "Keep me"
@@ -265,11 +327,13 @@ class TestUpdateSavedView:
         response = client.patch(
             f"/api/v1/saved-views/{created['id']}",
             headers=headers,
-            json={"name": "Taken"},
+            json={"name": " Taken ", "filters": {"favorites": True}},
         )
 
         assert response.status_code == 409, response.text
         assert response.json()["detail"] == "saved_view_name_exists"
+        original = client.get(f"/api/v1/saved-views/{created['id']}", headers=headers)
+        assert original.json() == created
 
     def test_hides_another_users_view(
         self, client: TestClient, user_headers: UserHeaders
@@ -305,6 +369,8 @@ class TestUpdateSavedView:
 
         assert response.status_code == 401, response.text
         assert response.json()["detail"] == "insufficient_scope"
+        original = client.get(f"/api/v1/saved-views/{created['id']}", headers=writer)
+        assert original.json() == created
 
 
 class TestDeleteSavedView:
@@ -355,3 +421,5 @@ class TestDeleteSavedView:
 
         assert response.status_code == 401, response.text
         assert response.json()["detail"] == "insufficient_scope"
+        original = client.get(f"/api/v1/saved-views/{created['id']}", headers=writer)
+        assert original.json() == created

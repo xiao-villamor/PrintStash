@@ -24,6 +24,7 @@ class FakeSocket implements EventSocket {
 
 const READY: FilePlates = {
   state: "ready",
+  placement_issue: null,
   plates: [aFilePlate(), aFilePlate({ number: 2, name: "Wall mount" })],
 };
 
@@ -61,7 +62,9 @@ describe("useFilePlates", () => {
 
   it("reads again when the plates are derived", async () => {
     const view = renderApp(<Probe fileId={7} />, {
-      routes: { "GET /api/v1/files/7/plates": json({ state: "pending", plates: [] }) },
+      routes: {
+        "GET /api/v1/files/7/plates": json({ state: "pending", placement_issue: null, plates: [] }),
+      },
     });
     await screen.findByText("pending:");
     await waitFor(() => expect(socket.onmessage).not.toBeNull());
@@ -83,7 +86,9 @@ describe("useFilePlates", () => {
   it("reads again when its subscription is acknowledged", async () => {
     // Plates derived before the subscription took effect were announced to nobody.
     const view = renderApp(<Probe fileId={7} />, {
-      routes: { "GET /api/v1/files/7/plates": json({ state: "pending", plates: [] }) },
+      routes: {
+        "GET /api/v1/files/7/plates": json({ state: "pending", placement_issue: null, plates: [] }),
+      },
     });
     await screen.findByText("pending:");
     await waitFor(() => expect(socket.onmessage).not.toBeNull());
@@ -108,7 +113,9 @@ describe("useFilePlates", () => {
 
   it("ignores a notice about another derivative", async () => {
     const view = renderApp(<Probe fileId={7} />, {
-      routes: { "GET /api/v1/files/7/plates": json({ state: "pending", plates: [] }) },
+      routes: {
+        "GET /api/v1/files/7/plates": json({ state: "pending", placement_issue: null, plates: [] }),
+      },
     });
     await screen.findByText("pending:");
     await waitFor(() => expect(socket.onmessage).not.toBeNull());

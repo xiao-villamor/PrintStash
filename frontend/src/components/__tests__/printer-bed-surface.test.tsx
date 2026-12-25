@@ -233,7 +233,8 @@ describe("printer bed surface", () => {
     const dialog = screen.getByRole("dialog", { name: "Measure bed" });
     await userEvent.click(within(dialog).getByRole("button", { name: "Measure bed" }));
 
-    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(within(dialog).getByRole("button", { name: "Measure bed" })).toBeDisabled();
+    expect(within(dialog).getByText("Waiting for live printer status.")).toBeVisible();
     expect(app.requestsWithMethod("POST")).toHaveLength(0);
   });
 

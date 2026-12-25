@@ -131,7 +131,7 @@ export function TelemetryRetentionSettingsCard() {
                 })}
               </span>
             </label>
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2 justify-self-end">
               <select
                 id={modeId}
                 className={cn(SETTINGS_FIELD, "w-auto max-w-full")}
@@ -143,7 +143,7 @@ export function TelemetryRetentionSettingsCard() {
                     setModeDraft(value);
                 }}
               >
-                <option value="inherit">{uiText("Use deployment default")}</option>
+                <option value="inherit">{uiText("Use the server's default")}</option>
                 <option value="days">{uiText("telemetryRetention.fixedDays")}</option>
                 <option value="forever">{uiText("telemetryRetention.forever")}</option>
               </select>

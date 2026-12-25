@@ -30,16 +30,11 @@ test.describe("Member Settings presentation", () => {
           exact: true,
         });
         await expect(
-          system.getByText(definition.messages["Storage backend"], { exact: true }),
+          system.getByText(definition.messages["Storage"], { exact: true }),
         ).toBeVisible();
-        await expect(
-          system.getByText(definition.messages["Vault version"], { exact: true }),
-        ).toHaveCount(0);
+        await expect(system.getByText("PrintStash", { exact: true })).toHaveCount(0);
         await expect(
           system.getByText(definition.messages["Database"], { exact: true }),
-        ).toHaveCount(0);
-        await expect(
-          system.getByText(definition.messages["Loading..."], { exact: true }),
         ).toHaveCount(0);
       });
 
@@ -65,7 +60,7 @@ test.describe("Member Settings presentation", () => {
         expect(box!.x + box!.width).toBeLessThanOrEqual(390);
       });
 
-      test("explains unavailable backup controls to a member", async ({ page }) => {
+      test("tells a member who manages backups instead of showing controls", async ({ page }) => {
         await page.setViewportSize({ width: 1440, height: 1000 });
         await page.goto("/settings?section=backup");
 
@@ -74,15 +69,10 @@ test.describe("Member Settings presentation", () => {
             exact: true,
           }),
         ).toBeVisible();
-        const upload = page.getByLabel(definition.messages["settings.backupUploadTitle"], {
-          exact: true,
-        });
-        await expect(upload).toBeDisabled();
-        const label = upload.locator("..");
-        await label.scrollIntoViewIfNeeded();
-        expect(
-          await label.evaluate((element) => Number(getComputedStyle(element).opacity)),
-        ).toBeLessThan(1);
+        for (const action of ["Upload backup", "Back up now"] as const)
+          await expect(
+            page.getByRole("button", { name: definition.messages[action], exact: true }),
+          ).toHaveCount(0);
       });
 
       test("omits an unreported member version", async ({ page }) => {

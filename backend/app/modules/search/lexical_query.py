@@ -16,7 +16,7 @@ from sqlalchemy import (
     text,
 )
 from sqlalchemy.sql.visitors import cloned_traverse
-from sqlmodel import Session, select
+from sqlmodel import Session, col, select
 
 from app.db.models import (
     SearchLexicalPosting,
@@ -26,6 +26,7 @@ from app.db.models import (
 )
 from app.modules.search.access import passage_in_scope
 from app.modules.search.lexical_index import canonical_passage, capability
+from app.modules.search.vocabulary import nearby_terms
 
 
 def escaped_like(value: str) -> str:
@@ -37,17 +38,19 @@ def ranked_like(query: str, allowed_ids):
     pattern = "%" + escaped_like(query) + "%"
     score = case(
         (func.lower(SearchPassage.title) == query.lower(), 100.0),
-        (SearchPassage.title.ilike(escaped_like(query) + "%", escape="\\"), 80.0),
-        (SearchPassage.tags_text.ilike(pattern, escape="\\"), 60.0),
-        (SearchPassage.title.ilike(pattern, escape="\\"), 40.0),
+        (col(SearchPassage.title).ilike(escaped_like(query) + "%", escape="\\"), 80.0),
+        (col(SearchPassage.tags_text).ilike(pattern, escape="\\"), 60.0),
+        (col(SearchPassage.title).ilike(pattern, escape="\\"), 40.0),
         else_=10.0,
     )
-    return select(SearchPassage.id.label("passage_id"), score.label("score")).where(
+    return select(
+        col(SearchPassage.id).label("passage_id"), score.label("score")
+    ).where(
         passage_in_scope(allowed_ids),
         or_(
-            SearchPassage.title.ilike(pattern, escape="\\"),
-            SearchPassage.tags_text.ilike(pattern, escape="\\"),
-            SearchPassage.text.ilike(pattern, escape="\\"),
+            col(SearchPassage.title).ilike(pattern, escape="\\"),
+            col(SearchPassage.tags_text).ilike(pattern, escape="\\"),
+            col(SearchPassage.text).ilike(pattern, escape="\\"),
         ),
     )
 
@@ -55,9 +58,6 @@ def ranked_like(query: str, allowed_ids):
 def _original_statement(
     session: Session, query: str, allowed_ids, *, force_like: bool = False
 ):
-    allowed_ids = select(SearchPassage.id).where(
-        passage_in_scope(allowed_ids), canonical_passage()
-    )
     terms = query_terms(query)
     backend = "ranked_like" if force_like else capability(session)
     if not query.strip():
@@ -68,7 +68,7 @@ def _original_statement(
         fts = table("search_passages_fts", column("rowid"))
         score = -func.bm25(literal_column("search_passages_fts"), 5.0, 3.0, 1.0)
         return (
-            select(SearchPassage.id.label("passage_id"), score.label("score"))
+            select(col(SearchPassage.id).label("passage_id"), score.label("score"))
             .join(fts, fts.c.rowid == SearchPassage.id)
             .where(
                 passage_in_scope(allowed_ids),
@@ -93,15 +93,21 @@ def _original_statement(
     score = func.sum(idf * frequency * 2.2 / denominator)
     tsquery = " | ".join("'" + term.replace("'", "''") + "'" for term in terms)
     return (
-        select(SearchPassage.id.label("passage_id"), score.label("score"))
-        .join(SearchLexicalPosting, SearchLexicalPosting.passage_id == SearchPassage.id)
-        .join(SearchLexicalTerm, SearchLexicalTerm.term == SearchLexicalPosting.term)
+        select(col(SearchPassage.id).label("passage_id"), score.label("score"))
+        .join(
+            SearchLexicalPosting,
+            col(SearchLexicalPosting.passage_id) == col(SearchPassage.id),
+        )
+        .join(
+            SearchLexicalTerm,
+            col(SearchLexicalTerm.term) == col(SearchLexicalPosting.term),
+        )
         .where(
             passage_in_scope(allowed_ids),
-            SearchLexicalPosting.term.in_(terms),
-            SearchPassage.lexemes.op("@@")(func.to_tsquery("simple", tsquery)),
+            col(SearchLexicalPosting.term).in_(terms),
+            col(SearchPassage.lexemes).op("@@")(func.to_tsquery("simple", tsquery)),
         )
-        .group_by(SearchPassage.id)
+        .group_by(col(SearchPassage.id))
     )
 
 
@@ -132,16 +138,16 @@ def ordered_passages(
     if not 1 <= limit <= 2048:
         raise ValueError("search_candidate_limit")
     statement = ranked_statement(session, query, allowed_ids, force_like=force_like)
-    return statement.order_by(literal_column("score").desc(), SearchPassage.id).limit(
-        limit
-    )
+    return statement.order_by(
+        literal_column("score").desc(), col(SearchPassage.id)
+    ).limit(limit)
 
 
 class LibrarySearch:
     def model_matches(self, session: Session, query: str, allowed_model_ids):
         allowed = select(SearchPassage.id).where(
             SearchPassage.subject_type == "model",
-            SearchPassage.subject_id.in_(allowed_model_ids),
+            col(SearchPassage.subject_id).in_(allowed_model_ids),
             SearchPassage.access_dependencies_json == "[]",
         )
         # Hoist the ranks above the enclosing browse query so SQLite does not
@@ -153,84 +159,58 @@ class LibrarySearch:
             ranks = cloned_traverse(ranks, {}, {}).prefix_with("MATERIALIZED")
         return (
             select(
-                SearchPassage.subject_id.label("model_id"),
+                col(SearchPassage.subject_id).label("model_id"),
                 func.max(ranks.c.score).label("score"),
             )
             .join(ranks, ranks.c.passage_id == SearchPassage.id)
-            .group_by(SearchPassage.subject_id)
+            .group_by(col(SearchPassage.subject_id))
             .subquery()
         )
 
 
 def name_candidates(session: Session, query: str, allowed_ids, *, limit: int = 2048):
-    """Probe the vocabulary index, then verify authorized canonical title tokens.
+    """Recover passages whose title holds the token or a single edit of it.
 
-    Only single-token name queries need spelling recovery. The dictionary and
-    passage caps bound work independently of library size. Descriptions and tags
-    cannot turn a spelling correction into a name match.
+    Only single-token name queries need spelling recovery. Access applies to the
+    passages, so words from passages outside the scope never use up the limit.
+    Descriptions and tags cannot turn a spelling correction into a name match.
     """
     from printstash_core.search.lexical import terms
-    from printstash_core.search.names import candidate_prefixes, one_edit_apart
+    from printstash_core.search.names import MIN_CORRECTED_CHARS, one_edit_apart
 
     if not 1 <= limit <= 2048:
         raise ValueError("search_candidate_limit")
     tokens = query_terms(query)
-    if len(tokens) != 1 or len(tokens[0]) < 5:
+    if len(tokens) != 1 or len(tokens[0]) < MIN_CORRECTED_CHARS:
         return {}
     token = tokens[0]
-    prefixes = candidate_prefixes(token)
-    vocabulary = session.exec(
-        select(SearchLexicalTerm.term)
-        .where(
-            SearchLexicalTerm.term.in_(
-                select(SearchLexicalPosting.term).where(
-                    SearchLexicalPosting.passage_id.in_(allowed_ids)
-                )
-            )
-        )
-        .where(
-            or_(
-                *(
-                    (SearchLexicalTerm.term >= prefix)
-                    & (SearchLexicalTerm.term < prefix[:-1] + chr(ord(prefix[-1]) + 1))
-                    for prefix in prefixes
-                )
-            )
-        )
-        .order_by(
-            case((SearchLexicalTerm.term == token, 0), else_=1), SearchLexicalTerm.term
-        )
-        .limit(limit)
-    ).all()
-    matching = [
-        value for value in vocabulary if value == token or one_edit_apart(token, value)
-    ]
-    if not matching:
+    nearby = nearby_terms(session, token)
+    if not nearby:
         return {}
     rows = session.exec(
-        select(SearchPassage)
+        select(SearchPassage.id, SearchPassage.title)
         .where(
             passage_in_scope(allowed_ids),
             canonical_passage(),
-            SearchPassage.id.in_(
+            col(SearchPassage.id).in_(
                 select(SearchLexicalPosting.passage_id).where(
-                    SearchLexicalPosting.term.in_(matching)
+                    col(SearchLexicalPosting.term).in_(nearby)
                 )
             ),
         )
         .order_by(
             case((func.lower(SearchPassage.title) == token, 0), else_=1),
-            SearchPassage.id,
+            col(SearchPassage.id),
         )
         .limit(limit)
     ).all()
     matches = {}
-    for row in rows:
-        title = terms(row.title)
-        if token in title:
-            matches[row.id] = 3 if title == (token,) else 2
-        elif any(one_edit_apart(token, word) for word in title):
-            matches[row.id] = 1
+    for id, title in rows:
+        words = terms(title)
+        if token in words:
+            matches[id] = 3 if words == (token,) else 2
+        elif any(one_edit_apart(token, word) for word in words):
+            matches[id] = 1
     return matches
 
 
@@ -247,16 +227,16 @@ def concept_candidates(session: Session, query: str, allowed_ids, *, limit: int 
     for phrase in phrases:
         postings = (
             select(SearchLexicalPosting.passage_id)
-            .where(SearchLexicalPosting.term.in_(phrase))
-            .group_by(SearchLexicalPosting.passage_id)
-            .having(func.count(SearchLexicalPosting.term) == len(phrase))
+            .where(col(SearchLexicalPosting.term).in_(phrase))
+            .group_by(col(SearchLexicalPosting.passage_id))
+            .having(func.count(col(SearchLexicalPosting.term)) == len(phrase))
         )
-        branches.append(SearchPassage.id.in_(postings))
+        branches.append(col(SearchPassage.id).in_(postings))
     return tuple(
         session.exec(
             select(SearchPassage.id)
             .where(passage_in_scope(allowed_ids), canonical_passage(), or_(*branches))
-            .order_by(SearchPassage.id)
+            .order_by(col(SearchPassage.id))
             .limit(limit)
         ).all()
     )

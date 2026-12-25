@@ -23,7 +23,9 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from jsonschema import Draft202012Validator
 from printstash_core.mesh.preview_profile import PreviewLook
 from sqlmodel import Session
 
@@ -43,6 +45,51 @@ from tests.factories import (
     build_model,
     grant_collection_role,
 )
+
+# The public view's exact wire fields, written from the share contract rather
+# than read from the schema, so widening the projection is a deliberate edit.
+PUBLIC_MODEL_FIELDS = {
+    "name",
+    "description",
+    "previews",
+    "has_thumbnail",
+    "allow_download",
+    "files",
+    "preview_look",
+}
+PUBLIC_FILE_FIELDS = {
+    "id",
+    "original_filename",
+    "file_type",
+    "size_bytes",
+    "version",
+    "gcode_revision_number",
+    "revision_label",
+    "revision_status",
+    "revision_notes",
+    "is_recommended",
+    "bbox_x_mm",
+    "bbox_y_mm",
+    "bbox_z_mm",
+    "triangle_count",
+    "slicer_name",
+    "slicer_version",
+    "printer_model",
+    "nozzle_diameter_mm",
+    "layer_height_mm",
+    "first_layer_height_mm",
+    "infill_percent",
+    "wall_loops",
+    "support_material",
+    "nozzle_temperature_c",
+    "bed_temperature_c",
+    "estimated_time_s",
+    "filament_weight_g",
+    "filament_length_mm",
+    "filament_cost",
+    "material_type",
+    "material_brand",
+}
 
 
 def _make_model(
@@ -84,6 +131,14 @@ def _create_share(
     )
     assert response.status_code == 200, response.text
     return response.json()
+
+
+def _published_response_schema(app: FastAPI) -> dict[str, Any]:
+    """The 200 schema OpenAPI publishes for the public view, refs resolvable."""
+    document = app.openapi()
+    operation = document["paths"]["/api/v1/share/{token}"]["get"]
+    schema = operation["responses"]["200"]["content"]["application/json"]["schema"]
+    return {**schema, "components": document["components"]}
 
 
 @pytest.fixture
@@ -152,6 +207,40 @@ class TestPublicModelView:
 
         assert client.get(f"/api/v1/share/{created['token']}").status_code == 404
 
+    def test_refuses_a_share_with_a_damaged_selection(
+        self, client: TestClient, db_session: Session, auth_headers: dict[str, str]
+    ) -> None:
+        model = _make_model(db_session, slug="unreadable", hash_="a" * 64)
+        excluded = _make_file(
+            db_session, model, filename="private.gcode", ftype="gcode"
+        )
+        chosen = _make_file(
+            db_session, model, filename="public.gcode", ftype="gcode", version=2
+        )
+        created = _create_share(
+            client, auth_headers, model.id, revision_file_ids=[chosen.id]
+        )
+        link = db_session.get(ShareLink, created["id"])
+        assert link is not None
+        link.selected_file_ids_json = "["
+        db_session.add(link)
+        db_session.commit()
+        path = f"/api/v1/share/{created['token']}"
+
+        for endpoint in (path, f"{path}/files/{excluded.id}/gcode"):
+            refused = client.get(endpoint)
+            assert refused.status_code == 404
+            assert refused.json() == {"detail": "not_found"}
+        db_session.refresh(link)
+        assert link.access_count == 0
+        listed = client.get(f"/api/v1/models/{model.id}/shares", headers=auth_headers)
+        assert listed.status_code == 200
+        assert listed.json()[0]["is_active"] is False
+        assert listed.json()[0]["revision_file_ids"] == []
+        revoked = client.delete(f"/api/v1/shares/{created['id']}", headers=auth_headers)
+        assert revoked.status_code == 200
+        assert revoked.json()["revoked_at"] is not None
+
     def test_rejects_an_expired_token(
         self, client: TestClient, db_session: Session, auth_headers: dict[str, str]
     ) -> None:
@@ -163,6 +252,91 @@ class TestPublicModelView:
         db_session.commit()
 
         assert client.get(f"/api/v1/share/{created['token']}").status_code == 404
+
+    def test_answers_with_the_published_public_projection(
+        self,
+        app: FastAPI,
+        client: TestClient,
+        db_session: Session,
+        auth_headers: dict[str, str],
+    ) -> None:
+        model = _make_model(db_session, slug="published", hash_="p" * 64)
+        build_file(
+            db_session,
+            model,
+            filename="plate.gcode",
+            status=FileRevisionStatus.KNOWN_GOOD,
+            recommended=True,
+            metadata={"material_type": "PLA", "estimated_time_s": 3600},
+        )
+        build_file(db_session, model, filename="part.stl")
+        created = _create_share(client, auth_headers, model.id, allow_download=True)
+
+        body = client.get(f"/api/v1/share/{created['token']}").json()
+
+        Draft202012Validator(_published_response_schema(app)).validate(body)
+
+    def test_sends_an_empty_public_field_as_null(
+        self, client: TestClient, db_session: Session, auth_headers: dict[str, str]
+    ) -> None:
+        # The contract marks these required: a reader may rely on the key.
+        model = _make_model(db_session, slug="sparse", hash_="n" * 64)
+        _make_file(db_session, model, filename="part.stl")
+        created = _create_share(client, auth_headers, model.id)
+
+        body = client.get(f"/api/v1/share/{created['token']}").json()
+
+        (row,) = body["files"]
+        assert (body["description"], row["revision_label"], row["bbox_x_mm"]) == (
+            None,
+            None,
+            None,
+        )
+
+    def test_leaks_no_private_model_data(
+        self, client: TestClient, db_session: Session, auth_headers: dict[str, str]
+    ) -> None:
+        collection = build_collection(db_session, "Private shelf")
+        model = _make_model(
+            db_session,
+            slug="private-slug",
+            hash_="z" * 64,
+            collection_id=collection.id,
+            source_url="https://example.invalid/private-source",
+        )
+        _make_file(db_session, model, filename="part.stl", path="private-dir/part.stl")
+        created = _create_share(client, auth_headers, model.id)
+
+        response = client.get(f"/api/v1/share/{created['token']}")
+
+        body = response.json()
+        (row,) = body["files"]
+        assert set(body) == PUBLIC_MODEL_FIELDS
+        assert set(row) == PUBLIC_FILE_FIELDS
+        for private in (
+            "private-slug",
+            "Private shelf",
+            "private-dir",
+            "private-source",
+            "z" * 64,
+        ):
+            assert private not in response.text
+
+    def test_answers_every_dead_token_alike(
+        self, client: TestClient, db_session: Session, auth_headers: dict[str, str]
+    ) -> None:
+        model = _make_model(db_session, slug="dead", hash_="d" * 64)
+        created = _create_share(client, auth_headers, model.id)
+        client.delete(f"/api/v1/shares/{created['id']}", headers=auth_headers)
+
+        revoked = client.get(f"/api/v1/share/{created['token']}")
+        unknown = client.get("/api/v1/share/not-a-real-token")
+
+        # No hint which tokens ever existed, and no model data on refusal.
+        assert (revoked.status_code, revoked.json()) == (
+            unknown.status_code,
+            unknown.json(),
+        )
 
     def test_counts_the_access(
         self, client: TestClient, db_session: Session, auth_headers: dict[str, str]
@@ -564,6 +738,105 @@ class TestCreateShare:
 
 
 class TestListShares:
+    @pytest.mark.parametrize(
+        ("params", "size"),
+        [
+            pytest.param({}, 100, id="default"),
+            pytest.param({"limit": 200}, 200, id="maximum"),
+        ],
+    )
+    def test_bounds_the_first_page(
+        self, client, auth_headers, make_model, make_share_link, params, size
+    ) -> None:
+        model = make_model()
+        ids = [make_share_link(model, token=f"link-{i}").id for i in range(size + 1)]
+
+        response = client.get(
+            f"/api/v1/models/{model.id}/shares", headers=auth_headers, params=params
+        )
+
+        assert response.status_code == 200, response.text
+        assert [row["id"] for row in response.json()] == ids[:0:-1]
+
+    def test_viewer_can_page_to_an_expired_link(
+        self,
+        client,
+        db_session,
+        make_user,
+        headers_for,
+        make_collection,
+        make_model,
+        make_share_link,
+    ) -> None:
+        collection = make_collection()
+        viewer = make_user("share-viewer")
+        grant_collection_role(db_session, viewer, collection, CollectionRole.VIEW)
+        model = make_model(collection=collection)
+        make_share_link(model, token="oldest")
+        expired = make_share_link(model, token="expired", expired=True)
+        pivot = make_share_link(model, token="pivot")
+
+        response = client.get(
+            f"/api/v1/models/{model.id}/shares",
+            headers=headers_for(viewer),
+            params={"before_id": pivot.id, "limit": 1},
+        )
+
+        assert response.status_code == 200, response.text
+        (row,) = response.json()
+        assert row["id"] == expired.id
+        assert row["is_active"] is False
+        assert {"token", "token_hash", "url"}.isdisjoint(row)
+
+    def test_foreign_pivot_looks_unknown(
+        self, client, auth_headers, make_model, make_share_link
+    ) -> None:
+        model = make_model()
+        make_share_link(model, token="local")
+        foreign = make_share_link(make_model(), token="foreign")
+        url = f"/api/v1/models/{model.id}/shares"
+
+        other = client.get(url, headers=auth_headers, params={"before_id": foreign.id})
+        missing = client.get(url, headers=auth_headers, params={"before_id": 2**63 - 1})
+
+        assert other.status_code == missing.status_code == 200
+        assert other.json() == missing.json() == []
+
+    def test_requires_view_before_resolving_the_pivot(
+        self, client, make_model, make_collection, make_user, headers_for
+    ) -> None:
+        model = make_model(collection=make_collection())
+
+        response = client.get(
+            f"/api/v1/models/{model.id}/shares",
+            headers=headers_for(make_user("outsider")),
+            params={"before_id": 1},
+        )
+
+        assert response.status_code == 403, response.text
+
+    @pytest.mark.parametrize(
+        "params",
+        [
+            pytest.param({"limit": 0}, id="zero-limit"),
+            pytest.param({"limit": 201}, id="oversized-limit"),
+            pytest.param({"limit": "abc"}, id="malformed-limit"),
+            pytest.param({"before_id": 0}, id="zero-pivot"),
+            pytest.param({"before_id": 2**63}, id="oversized-pivot"),
+            pytest.param({"before_id": "abc"}, id="malformed-pivot"),
+        ],
+    )
+    def test_rejects_invalid_page_parameters(
+        self, client, auth_headers, make_model, params
+    ) -> None:
+        model = make_model()
+
+        response = client.get(
+            f"/api/v1/models/{model.id}/shares", headers=auth_headers, params=params
+        )
+
+        assert response.status_code == 422, response.text
+
     def test_lists_a_models_links(
         self, client: TestClient, db_session: Session, auth_headers: dict[str, str]
     ) -> None:

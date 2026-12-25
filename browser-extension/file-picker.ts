@@ -33,7 +33,7 @@ function fileRow(row: FileOption, changed: () => void) {
   copy.className = "candidate-copy";
   const filename = document.createElement("span");
   filename.className = "candidate-filename";
-  filename.textContent = candidate.filename;
+  filename.textContent = candidate.profile?.name ?? candidate.filename;
   filename.title = candidate.filename;
   copy.append(filename);
   const size = document.createElement("span");
@@ -41,13 +41,6 @@ function fileRow(row: FileOption, changed: () => void) {
   const bytes = candidate.sizeBytes ?? candidate.listedBytes;
   size.textContent = bytes ? sizeLabel(bytes) : "";
   if (summary) {
-    const name = candidate.profile?.name;
-    if (name && name !== candidate.filename && name !== candidate.filename.replace(/\.3mf$/i, "")) {
-      const profile = document.createElement("span");
-      profile.textContent = name;
-      profile.className = "candidate-profile";
-      copy.append(profile);
-    }
     const facts = document.createElement("small");
     facts.className = "candidate-facts";
     facts.textContent = summary;

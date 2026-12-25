@@ -22,8 +22,8 @@ from app.db.models import (
     JobKind,
     Metadata,
 )
+from app.db.volume_metadata import read_volume
 from app.modules.derivatives import producers
-from app.modules.library.volume_metadata import read_volume
 from tests.factories import content
 
 
@@ -200,13 +200,13 @@ class TestVolumeRecipeRefresh:
         self, db_session, stored, make_metadata, make_derivative
     ):
         from app.core.time import utcnow
+        from app.db.volume_metadata import read_volume
         from app.modules.derivatives.kinds import (
             GCODE_METADATA_RECIPE,
             group,
             subject_key,
         )
         from app.modules.derivatives.source import DerivativeSource
-        from app.modules.library.volume_metadata import read_volume
 
         data = (
             content.gcode()

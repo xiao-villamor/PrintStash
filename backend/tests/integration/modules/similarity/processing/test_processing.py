@@ -3,10 +3,12 @@
 import hashlib
 import io
 import json
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 from printstash_core.mesh.similarity import GeometryError
+from printstash_core.mesh.similarity.verification import verify_meshes
 from sqlmodel import select
 
 from app.core.config import _overlay
@@ -14,6 +16,7 @@ from app.db.models import (
     FileType,
     GeometryFingerprint,
     SimilarityCandidate,
+    SimilarityCandidateObservation,
     SimilarityEmptyVerification,
     SimilarityPairOutcome,
     SimilarityRun,
@@ -24,7 +27,7 @@ from app.modules.media import mesh_isolation, verification_isolation
 from app.modules.media.mesh_contracts import ThumbnailFailureReason
 from app.modules.media.mesh_facts import FingerprintFailureCode
 from app.modules.media.mesh_isolation import MeshWorkerError
-from app.modules.similarity import configuration, runs
+from app.modules.similarity import candidates, configuration, runs
 from app.modules.similarity import pairs as run_pairs
 from app.modules.similarity.processing import SimilarityProcessor
 from app.modules.storage.storage_backend.runtime import get_backend
@@ -468,6 +471,83 @@ class TestPairFanOut:
         db_session.refresh(run)
         counters = json.loads(run.counters_json)
         assert (counters["implied_by_whole"], counters.get("verified", 0)) == (1, 0)
+
+    @pytest.mark.parametrize(
+        ("component", "expected"),
+        [
+            (0, SimilarityPairOutcome.VERIFICATION_CACHED),
+            (1, SimilarityPairOutcome.IMPLIED_BY_WHOLE),
+        ],
+        ids=["same-files", "components"],
+    )
+    def test_reuses_sufficient_whole_proof_after_a_smaller_run(
+        self, db_session, local_pair, component, expected
+    ):
+        actor, _ = local_pair
+        configuration.update_settings(db_session, actor, {"sample_points": 512})
+        worker = SimilarityProcessor(get_session_factory(), get_backend())
+        run, rows = fingerprinted(db_session, actor, worker)
+        whole = [row for row in rows if row.component_index == 0]
+        pair = [row.id for row in rows if row.component_index == component]
+        mesh = tetrahedron()
+        for samples in (512, 256):
+            proof = verify_meshes(
+                mesh.vertices,
+                mesh.faces,
+                mesh.vertices,
+                mesh.faces,
+                sample_points=samples,
+            )
+            assert candidates.publish(db_session, *whole, proof) is not None
+        queue(db_session, run, [pair])
+
+        assert worker.verify_one(run.id)
+
+        with get_session_factory().scoped_session() as reader:
+            assert outcomes(reader, run) == [expected]
+
+    def test_only_the_proven_pair_inherits_exact_equivalence(
+        self, db_session, local_pair, make_file, make_geometry_fingerprint
+    ):
+        actor, files = local_pair
+        worker = SimilarityProcessor(get_session_factory(), get_backend())
+        run, rows = fingerprinted(db_session, actor, worker)
+        whole = [row for row in rows if row.component_index == 0]
+        components = [row.id for row in rows if row.component_index == 1]
+        mesh = tetrahedron()
+        exact = verify_meshes(
+            mesh.vertices, mesh.faces, mesh.vertices, mesh.faces, sample_points=256
+        )
+        approximate = replace(
+            exact,
+            exact_equivalence=False,
+            evidence_class="similar_shape",
+            confidence=0.95,
+        )
+        candidate = candidates.publish(db_session, *whole, approximate)
+        others = [
+            make_geometry_fingerprint(make_file(file.model), state="ready")
+            for file in files
+        ]
+        other = candidates.publish(db_session, *others, exact)
+        assert candidate is not None and other is not None
+        assert candidate.id == other.id
+        assert other.exact_equivalence
+        queue(db_session, run, [components])
+
+        assert worker.verify_one(run.id)
+
+        with get_session_factory().scoped_session() as reader:
+            assert outcomes(reader, run) == [SimilarityPairOutcome.OBSERVED]
+            observation = reader.exec(
+                select(SimilarityCandidateObservation).where(
+                    SimilarityCandidateObservation.kind == "component_match"
+                )
+            ).one()
+            assert [
+                observation.fingerprint_a_id,
+                observation.fingerprint_b_id,
+            ] == components
 
     def test_verifies_component_pairs_without_exact_whole_evidence(
         self, db_session, local_pair

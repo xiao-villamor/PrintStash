@@ -14,6 +14,7 @@
  * catches the other direction: a supported provider with no setup option is a
  * printer nobody can add, with nothing anywhere saying so.
  */
+// @vitest-environment node
 
 import { describe, expect, it } from "vitest";
 
@@ -50,23 +51,23 @@ const EXPECTED_SETUP_CATALOG: readonly SetupCatalogRow[] = [
     "elegoo_neptune4",
     "Elegoo Neptune 4 / Moonraker",
   ],
-  ["prusalink", "PrusaLink (beta)", "prusalink", null, "PrusaLink"],
-  ["octoprint", "OctoPrint (beta)", "octoprint", null, "OctoPrint"],
+  ["prusalink", "PrusaLink", "prusalink", null, "PrusaLink"],
+  ["octoprint", "OctoPrint", "octoprint", null, "OctoPrint"],
   [
     "elegoo_centauri_carbon",
-    "Elegoo Centauri Carbon (beta)",
+    "Elegoo Centauri Carbon",
     "elegoo_centauri",
     "elegoo_centauri_carbon",
     "Elegoo Centauri Carbon",
   ],
   [
     "elegoo_centauri_carbon_2",
-    "Elegoo Centauri Carbon 2 (beta)",
+    "Elegoo Centauri Carbon 2",
     "elegoo_centauri",
     "elegoo_centauri_carbon_2",
     "Elegoo Centauri Carbon 2",
   ],
-  ["bambu_lan", "Bambu LAN (beta)", "bambu_lan", null, "Bambu LAN"],
+  ["bambu_lan", "Bambu LAN", "bambu_lan", null, "Bambu LAN"],
 ];
 
 describe("setupProviderFields", () => {

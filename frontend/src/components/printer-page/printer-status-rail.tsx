@@ -1,0 +1,66 @@
+import { PrinterBedSurface } from "@/components/printer-bed-surface";
+import { PrinterConsole } from "@/components/printer-console";
+import { MachineIdentity, MachineMaterials } from "@/components/printer-machine";
+import { PartCoolingFan } from "@/components/printer-telemetry";
+import type { PrinterRead } from "@/types";
+import type { PrinterCommands } from "./use-printer-commands";
+import type { PrinterMachine } from "./use-printer-machine";
+import { connectionLabel, type PrinterTelemetry } from "./use-printer-telemetry";
+import type { PrinterTabs } from "./use-printer-tabs";
+
+/** The machine itself: what it is, what is loaded in it and how its bed lies. */
+export function PrinterStatusRail({
+  printer,
+  telemetry: { snapshot, live, state },
+  machine: { setup, reportsMaterials },
+  commands,
+  tabs,
+}: {
+  printer: PrinterRead;
+  telemetry: PrinterTelemetry;
+  machine: PrinterMachine;
+  commands: PrinterCommands;
+  tabs: PrinterTabs;
+}) {
+  const { access, capabilities, provider } = printer;
+  const moonraker = provider === "moonraker";
+  const takesGcode = moonraker && capabilities.can_send_gcode;
+  return (
+    <aside className="printer-workbench-column">
+      <MachineIdentity
+        printer={printer}
+        status={connectionLabel(printer, state)}
+        nozzle={setup.nozzle}
+        summary={{
+          chamber: snapshot["temperature_sensor chamber"]?.temperature,
+          cardPresent: snapshot.bambu_storage?.card_present,
+          live,
+          openSettings: access.can_admin ? () => tabs.open("settings") : undefined,
+        }}
+      />
+      {moonraker && (
+        <PrinterBedSurface
+          printerId={printer.id}
+          control={{ printer, snapshot, live, busy: commands.busy, run: commands.run }}
+        />
+      )}
+      {takesGcode && access.can_admin && (
+        <PrinterConsole key={printer.id} printerId={printer.id} live={live} busy={commands.busy} />
+      )}
+      {!moonraker && (reportsMaterials || access.can_print) && (
+        <MachineMaterials
+          setup={setup}
+          reportsMaterials={reportsMaterials}
+          openMaterials={
+            access.can_print || access.can_admin ? () => tabs.open("materials") : undefined
+          }
+        />
+      )}
+      {!takesGcode && provider !== "bambu_lan" && (
+        <div className="printer-desk-section">
+          <PartCoolingFan speed={snapshot.fan?.speed} />
+        </div>
+      )}
+    </aside>
+  );
+}

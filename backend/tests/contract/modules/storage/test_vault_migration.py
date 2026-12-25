@@ -15,6 +15,7 @@ from app.db.session import (
 )
 from app.modules.administration.runtime_config import update_storage_provider
 from app.modules.backups.backup.creation import create_backup
+from app.modules.backups.backup.migration_proof import verify_migration_backup
 from app.modules.storage import vault_migration
 from app.modules.storage.storage_backend.factory import build_configured_backend
 from app.modules.storage.storage_backend.runtime import bind_backend, get_backend
@@ -122,13 +123,15 @@ class TestVaultProviderMigration:
             destination,
             actor_id=actor.id,
             backup_id=backup.id,
+            verify_backup=verify_migration_backup,
             backup_source_ref=backup.source_ref,
         )
         owner.start(plan["id"], plan["plan_digest"])
         assert owner.advance(plan["id"])["state"] == "ready"
         assert get_backend() is source
         assert source.read_bytes(original_key) == payload
-        assert owner.cutover(plan["id"])["state"] == "active"
+        activated = owner.cutover(plan["id"], verify_backup=verify_migration_backup)
+        assert activated["state"] == "active"
         session.expire_all()
         key = session.get(File, artifact_id).path
         active = get_backend()

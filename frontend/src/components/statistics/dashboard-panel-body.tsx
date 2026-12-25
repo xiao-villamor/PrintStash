@@ -1,37 +1,5 @@
-import { useId } from "react";
-
-import {
-  Bar,
-  BarChart,
-  CartesianGrid,
-  Cell,
-  LabelList,
-  ReferenceLine,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
-} from "recharts";
-
-import {
-  bucketFormatter,
-  bucketHoldsNow,
-  type BucketStep,
-  type BucketStyle,
-} from "@/components/statistics/chart-format";
-import { ChartHatch, ChartLegend, ChartTooltipCard, ChartTooltipRow } from "@/components/ui/chart";
-import {
-  CHART_BAR_CURSOR,
-  CHART_CAPPED_MARGIN,
-  CHART_COLUMN_GAP,
-  CHART_COLUMN_MAX,
-  CHART_COLUMN_RADIUS,
-  CHART_GRID,
-  CHART_REFERENCE,
-  CHART_TICK,
-  chartId,
-  valueAxis,
-} from "@/lib/chart-style";
+import { BarsChart } from "@/components/statistics/bars-chart";
+import { bucketFormatter } from "@/components/statistics/chart-format";
 import { useReport, useSeries } from "@/components/statistics/catalog-queries";
 import {
   OverviewSummary,
@@ -45,8 +13,14 @@ import { RankingList } from "@/components/statistics/ranking-list";
 import { namedFirst } from "@/lib/statistics-readings";
 import { TrendChart } from "@/components/statistics/trend-chart";
 import type { TrendPoint } from "@/components/statistics/chart-format";
-import { type BusinessMetricRow, type MetricReportRow } from "@/lib/api/analytics";
+import {
+  RANKED_METRICS,
+  type BusinessMetricRow,
+  type MetricReportRow,
+  type RankingCut,
+} from "@/lib/api/analytics";
 import type {
+  AnalyticsPanel,
   ListOrder,
   CatalogPanel,
   DashboardMeasure,
@@ -89,6 +63,8 @@ import {
 } from "@/lib/statistics-overview";
 
 type Step = TrendPanel["step"];
+
+const LIST_ROWS = 8;
 
 /** Where a measure going up is good news, bad news, or neither. */
 const UP_IS = {
@@ -139,199 +115,14 @@ function previousDay(window: Window, index: number) {
   return `${y}-${m}-${d}`;
 }
 
-const SERIES = "var(--chart-1)";
-
-function BarTooltip({
-  active,
-  payload,
-  label,
-  name,
-  running,
-  formatValue,
-  formatBucket,
-}: {
-  active?: boolean;
-  payload?: { payload: TrendPoint }[];
-  label?: string;
-  name: string;
-  /** The bucket still running, whose total is only what has happened so far. */
-  running: string | null;
-  formatValue: (value: number) => string;
-  formatBucket: (bucket: string, style: BucketStyle) => string;
-}) {
-  const point = payload?.[0]?.payload;
-  if (!active || !point || !label) return null;
-  const title = formatBucket(label, "long");
-  return (
-    <ChartTooltipCard title={running === label ? uiText("stats.soFar", { bucket: title }) : title}>
-      <ChartTooltipRow
-        bar
-        color={SERIES}
-        label={name}
-        value={point.current === null ? "—" : formatValue(point.current)}
-      />
-    </ChartTooltipCard>
-  );
-}
-
-/**
- * Columns per bucket. The peak and the latest bucket carry their reading on
- * the cap, a dashed rule marks the average of the finished buckets, and a
- * bucket still running is striped, as a total so far.
- */
-function BarsChart({
-  data,
-  label,
-  height,
-  step,
-  formatValue,
-  formatBucket,
-  legend = true,
-}: {
-  data: TrendPoint[];
-  label: string;
-  height: number;
-  step: BucketStep;
-  formatValue: (value: number) => string;
-  formatBucket: (bucket: string, style: BucketStyle) => string;
-  /** A preview inside "Add panels" draws the plot alone. */
-  legend?: boolean;
-}) {
-  const hatch = chartId("running", useId());
-  const last = data.at(-1)?.day ?? null;
-  const running = last && bucketHoldsNow(last, step, new Date()) ? last : null;
-  const settled = data.flatMap((point) =>
-    point.day !== running && point.current !== null ? [point.current] : [],
-  );
-  // An average of one or two buckets says nothing the columns don't.
-  const average =
-    settled.length >= 3 ? settled.reduce((sum, value) => sum + value, 0) / settled.length : null;
-  const peak = data.reduce<TrendPoint | null>(
-    (best, point) =>
-      point.current !== null && (best?.current ?? -Infinity) < point.current ? point : best,
-    null,
-  );
-  const labelled = new Set([peak?.day, last]);
-  return (
-    <figure aria-label={label} className="m-0 flex flex-col gap-2">
-      {legend && (average !== null || running) && (
-        <ChartLegend
-          entries={[
-            ...(average === null
-              ? []
-              : [
-                  {
-                    color: "var(--muted-foreground)",
-                    dashed: true,
-                    muted: true,
-                    label: uiText("stats.average", { value: formatValue(average) }),
-                  },
-                ]),
-            ...(running
-              ? [
-                  {
-                    color: SERIES,
-                    hatched: true,
-                    muted: true,
-                    label: uiText("stats.soFar", { bucket: formatBucket(running, "short") }),
-                  },
-                ]
-              : []),
-          ]}
-        />
-      )}
-      <ResponsiveContainer width="100%" height={height}>
-        <BarChart data={data} margin={CHART_CAPPED_MARGIN} barCategoryGap={CHART_COLUMN_GAP}>
-          <ChartHatch id={hatch} color={SERIES} />
-          <CartesianGrid {...CHART_GRID} />
-          <XAxis
-            dataKey="day"
-            tickFormatter={(day: string) => formatBucket(day, "short")}
-            tickLine={false}
-            axisLine={false}
-            minTickGap={24}
-            tick={CHART_TICK}
-          />
-          <YAxis
-            {...valueAxis(
-              data.map((point) => point.current),
-              formatValue,
-            )}
-            tickLine={false}
-            axisLine={false}
-            tick={CHART_TICK}
-          />
-          <Tooltip
-            isAnimationActive={false}
-            cursor={CHART_BAR_CURSOR}
-            content={
-              <BarTooltip
-                name={label}
-                running={running}
-                formatValue={formatValue}
-                formatBucket={formatBucket}
-              />
-            }
-          />
-          {average !== null && (
-            <ReferenceLine y={average} ifOverflow="extendDomain" {...CHART_REFERENCE} />
-          )}
-          <Bar
-            dataKey="current"
-            fill={SERIES}
-            radius={CHART_COLUMN_RADIUS}
-            maxBarSize={CHART_COLUMN_MAX}
-            isAnimationActive={false}
-          >
-            {data.map((point) => (
-              <Cell key={point.day} fill={point.day === running ? `url(#${hatch})` : SERIES} />
-            ))}
-            <LabelList
-              dataKey="current"
-              content={(props) => (
-                <CapLabel
-                  {...props}
-                  show={labelled.has(data[Number(props.index)]?.day)}
-                  format={formatValue}
-                />
-              )}
-            />
-          </Bar>
-        </BarChart>
-      </ResponsiveContainer>
-    </figure>
-  );
-}
-
-/** A column's reading, centred just above its cap. */
-function CapLabel({
-  x,
-  y,
-  width,
-  value,
-  show,
-  format,
-}: {
-  x?: number | string;
-  y?: number | string;
-  width?: number | string;
-  value?: unknown;
-  show: boolean;
-  format: (value: number) => string;
-}) {
-  if (!show || !Number.isFinite(value) || x === undefined || y === undefined) return null;
-  return (
-    <text
-      x={Number(x) + Number(width ?? 0) / 2}
-      y={Number(y) - 8}
-      textAnchor="middle"
-      {...CHART_TICK}
-      fontWeight={600}
-      fill="var(--foreground)"
-    >
-      {format(Number(value))}
-    </text>
-  );
+function panelIdentity(panel: AnalyticsPanel) {
+  return JSON.stringify([
+    panel.kind,
+    panelScope(panel),
+    "measure" in panel ? panel.measure : null,
+    "metric" in panel ? panel.metric : null,
+    "chart" in panel ? panel.chart : null,
+  ]);
 }
 
 function TrendBody({
@@ -358,7 +149,12 @@ function TrendBody({
   const formatBucket = bucketFormatter(step);
   const label = panelTitle(panel);
   return (
-    <PanelStatus query={current} height={height}>
+    <PanelStatus
+      query={current}
+      alongside={[previous]}
+      identity={panelIdentity(panel)}
+      height={height}
+    >
       {({ rows }) => {
         if (!rows.length) return <PanelEmpty />;
         const prior =
@@ -368,7 +164,8 @@ function TrendBody({
           <BarsChart
             data={data}
             label={label}
-            height={height}
+            height={preview ? height : "fill"}
+            minHeight={height}
             step={step}
             formatValue={format}
             formatBucket={formatBucket}
@@ -388,7 +185,8 @@ function TrendBody({
               panel.measure !== "completed_prints" && panel.measure !== "failed_prints"
             }
             legend={!preview}
-            height={height}
+            height={preview ? height : "fill"}
+            minHeight={height}
           />
         );
       }}
@@ -418,7 +216,7 @@ function FigureBody({
   const current = useSeries(metric, windows?.current, step, scope);
   const previous = useSeries(metric, windows?.previous, step, scope, windows !== null);
   return (
-    <PanelStatus query={current} height={56}>
+    <PanelStatus query={current} alongside={[previous]} identity={panelIdentity(panel)} height={56}>
       {({ rows }) => {
         const value = measureValue(rows, panel.measure);
         const prior =
@@ -460,7 +258,7 @@ function FigureBody({
                 />
               )
             }
-            className="h-full"
+            className="min-h-0 flex-1"
           />
         );
       }}
@@ -522,7 +320,7 @@ function PrinterBody({
 }) {
   const query = useSeries("monthly_printer_totals", windows?.current, "month", panelScope(panel));
   return (
-    <PanelStatus query={query} height={96}>
+    <PanelStatus query={query} identity={panelIdentity(panel)} height={96}>
       {({ rows }) => (
         <BarList
           order={panel}
@@ -564,7 +362,7 @@ function MaterialsBody({
 }) {
   const query = useReport("material_consumption", windows?.current, panelScope(panel));
   return (
-    <PanelStatus query={query} height={96}>
+    <PanelStatus query={query} identity={panelIdentity(panel)} height={96}>
       {({ rows }) => (
         <BarList
           order={panel}
@@ -583,6 +381,16 @@ function MaterialsBody({
       )}
     </PanelStatus>
   );
+}
+
+function panelCut(panel: CatalogPanel): RankingCut | undefined {
+  if (!RANKED_METRICS.some((metric) => metric === panel.metric)) return undefined;
+  const byName = panel.sort_by === "name" || CATALOG_SPECS[panel.metric].reading === "names";
+  return {
+    limit: LIST_ROWS,
+    sortBy: byName ? "name" : undefined,
+    direction: panel.direction,
+  };
 }
 
 function CatalogBody({
@@ -607,8 +415,8 @@ function CatalogBody({
   const comparing = spec.reading === "figure" && windows !== null;
   // A library's growth is read over all of its months, not the selected period.
   const window = spec.reading === "months" ? undefined : windows?.current;
-  const current = useReport(panel.metric, window, scope);
-  const previous = useReport(panel.metric, windows?.previous, scope, comparing);
+  const current = useReport(panel.metric, window, scope, { cut: panelCut(panel) });
+  const previous = useReport(panel.metric, windows?.previous, scope, { enabled: comparing });
   // A figure with a calendar series draws its days under the reading.
   const dailyMetric = spec.reading === "figure" ? catalogDailyMetric(panel.metric) : null;
   const daily = useSeries(
@@ -620,8 +428,13 @@ function CatalogBody({
   );
   const label = panelTitle(panel);
   return (
-    <PanelStatus query={current} height={spec.reading === "figure" ? 56 : 96}>
-      {({ rows, labels }) => {
+    <PanelStatus
+      query={current}
+      alongside={[previous, daily]}
+      identity={panelIdentity(panel)}
+      height={spec.reading === "figure" ? 56 : 96}
+    >
+      {({ rows, labels, ranking }) => {
         const ctx = { labels, currency };
         switch (spec.reading) {
           case "figure": {
@@ -679,7 +492,7 @@ function CatalogBody({
                   figure.detail ?? (comparing && !change ? uiText("dashboards.noComparison") : null)
                 }
                 trend={trend}
-                className="h-full"
+                className="min-h-0 flex-1"
               />
             );
           }
@@ -696,6 +509,7 @@ function CatalogBody({
             );
           case "names": {
             const names = sortRows(catalogNames(rows, ctx), (name) => name.label, panel.direction);
+            const left = (ranking?.groups ?? names.length) - limit;
             if (!names.length)
               return (
                 <p className="py-6 text-sm text-muted-foreground">
@@ -715,9 +529,9 @@ function CatalogBody({
                     )}
                   </li>
                 ))}
-                {names.length > limit && (
+                {left > 0 && (
                   <li className="text-muted-foreground">
-                    {uiText("dashboards.moreNames", { count: names.length - limit })}
+                    {uiText("dashboards.moreNames", { count: left })}
                   </li>
                 )}
               </ul>
@@ -759,7 +573,7 @@ export function DashboardPanelBody({
   preview?: boolean;
 }) {
   const height = preview ? 88 : 200;
-  const limit = preview ? 3 : 8;
+  const limit = preview ? 3 : LIST_ROWS;
   switch (panel.kind) {
     case "cost_report":
       return preview ? null : <CostDashboardPanel panel={panel} />;

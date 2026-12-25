@@ -25,10 +25,12 @@ from app.db.models import (
     CollectionPermission,
     CollectionRole,
     Printer,
+    PrinterCameraPermission,
     PrinterPermission,
     PrinterRole,
     User,
 )
+from app.db.models.cameras import CameraRole
 from app.modules.identity.auth import create_access_token, hash_password
 from tests.factories._support import nth, reject_aliases, save
 
@@ -151,6 +153,19 @@ def grant_collection_role(
             role=role,
             include_descendants=include_descendants,
         ),
+    )
+
+
+def grant_camera_role(
+    session: Session,
+    user: User,
+    printer: Printer,
+    role: CameraRole = CameraRole.VIEW,
+) -> PrinterCameraPermission:
+    """Let a user see a printer's cameras. Held apart from the printer role."""
+    return save(
+        session,
+        PrinterCameraPermission(user_id=user.id, printer_id=printer.id, role=role),
     )
 
 

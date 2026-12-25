@@ -554,10 +554,10 @@ export function LibraryItems<T>({
       }
     };
     window.addEventListener(PANE_SETTLED_EVENT, measure);
-    window.addEventListener(INSPECTOR_WILL_MOVE_EVENT, movingInspector);
+    scroll.addEventListener(INSPECTOR_WILL_MOVE_EVENT, movingInspector);
     return () => {
       window.removeEventListener(PANE_SETTLED_EVENT, measure);
-      window.removeEventListener(INSPECTOR_WILL_MOVE_EVENT, movingInspector);
+      scroll.removeEventListener(INSPECTOR_WILL_MOVE_EVENT, movingInspector);
       observer.disconnect();
       if (frame !== null) cancelAnimationFrame(frame);
     };
@@ -603,8 +603,8 @@ export function LibraryItems<T>({
   useLayoutEffect(() => {
     virtualizer.measure();
     for (const row of root.current?.querySelectorAll<HTMLElement>("[data-index]") ?? [])
-      virtualizer.measureElement(row);
-  }, [columns, track, compact, layout, virtual, virtualizer, rowEstimate]);
+      virtualizer.resizeItem(Number(row.dataset.index), measureRowHeight(row, undefined));
+  }, [columns, track, compact, layout, virtual, virtualizer, rowEstimate, measureRowHeight]);
 
   useLayoutEffect(() => {
     paintedGrid.current = { columns, track, width: geometry.width, keys };

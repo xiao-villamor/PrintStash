@@ -430,7 +430,7 @@ class TestVaultAuditPolicyControls:
             renderer_calls.append(request)
             raise ValueError("private-path-token-must-not-leak")
 
-        monkeypatch.setattr(producers.mesh_isolation, "generate", broken_renderer)
+        monkeypatch.setattr(producers.mesh.mesh_isolation, "generate", broken_renderer)
         repair_safe_findings(db_session, run)
         assert len(renderer_calls) == 1
         assert path.read_bytes() == content

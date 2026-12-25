@@ -2,11 +2,8 @@
 
 import { PrintInsights } from "@/components/print-insights";
 import { useQueryClient } from "@tanstack/react-query";
-import { refreshLibraryMetadata } from "@/features/library/metadata";
-import { useTaxonomyCommands } from "@/features/library/taxonomy";
-
-import { captureEditingBase, isNextEditingVersion, isSameEditingBase } from "@/lib/api/editing";
-
+import { libraryWrite } from "@/lib/library-changes";
+import { useModelEdit } from "./use-model-edit";
 import { useQuery } from "@tanstack/react-query";
 import {
   useModelDetail,
@@ -15,9 +12,9 @@ import {
   type PublishModel,
 } from "@/features/library/model-detail";
 import { useLibraryStar } from "@/features/library/mutations";
-import { ApiError } from "@/lib/errors";
+import { ApiError, writeFailure } from "@/lib/errors";
 import { ReadFailure } from "@/components/read-failure";
-import { getSessionVersion, requireSessionVersion } from "@/lib/session-transport";
+import { getSessionVersion } from "@/lib/session-transport";
 import { Modal } from "@/components/ui/modal";
 import { InlineTitleEditor } from "@/components/inline-title-editor";
 import { GeometryFacts } from "./geometry-facts";
@@ -71,7 +68,7 @@ import type {
 } from "@/components/stl-viewer";
 import { useToolpathSources } from "@/lib/toolpath-preview";
 import type { ViewerMode } from "@/components/model-detail/viewer-toolbar";
-import { deleteModel, getAssetUrl, getModel, updateModel } from "@/lib/api";
+import { deleteModel, getAssetUrl } from "@/lib/api";
 import { usePrinters, useTags } from "@/lib/queries";
 import { readMetadataPreferences } from "@/lib/metadata-preferences";
 import { toast } from "@/lib/toast";
@@ -84,8 +81,7 @@ import {
   keyboardOverlayOpen,
   modalOverlayOpen,
 } from "@/lib/keyboard-commands";
-import { ModelPrinterFileRead, ModelRead, TagRead } from "@/types";
-import type { EditingBase } from "@/types/editing";
+import { ModelPrinterFileRead, ModelRead } from "@/types";
 
 import { ConfirmModal } from "@/components/ui/confirm-modal";
 import { Button } from "@/components/ui/button";
@@ -96,7 +92,7 @@ import { AddGcodeRevisionModal } from "./add-revision-modal";
 import { SimilarityQueue } from "@/components/similarity-queue";
 import { DocumentBrowser } from "@/components/document-browser";
 import { FilesTab } from "./files-tab";
-import { ModelMetadataFields, type ModelMetaEditor } from "./model-metadata-fields";
+import { ModelMetadataFields } from "./model-metadata-fields";
 import {
   getModelDescription,
   DETAIL_SECTIONS,
@@ -115,14 +111,14 @@ import { useRevisionUpdater } from "./use-revision-updater";
 import { SendToButtons } from "./send-to-buttons";
 import { ShareDialog } from "./share-dialog";
 import { SettingsTab } from "./settings-tab";
-import { safeHttpUrl } from "./source-url";
 import { SourceTab } from "./source-tab";
 import { useContentReveal } from "@/lib/use-content-reveal";
 import { DetailTabLoading } from "./tab-loading";
 import { useDerivativeRefresh } from "./use-derivative-refresh";
 import { ViewerDimensions, ViewerToolbar } from "./viewer-toolbar";
 import { ModelCoverEditor } from "./cover-editor";
-import { PlatePicker } from "./plate-picker";
+import { PlatePicker, UnplacedPlates } from "./plate-picker";
+import { useFileReading } from "@/lib/queries/file-reading";
 import { useFilePlates, useGcodePlates } from "@/lib/queries/file-plates";
 import { matchSlicedPlate } from "./plate-mapping";
 import { preloadMeshPreview, STLViewer } from "@/components/stl-viewer-preload";
@@ -136,8 +132,6 @@ const compareBackLabel = {
   files: "Back to files",
   settings: "Back to print settings",
 } as const;
-
-type EditMode = "details" | "name" | "source" | "description";
 
 const ViewerFallback = <Loader2 className="h-8 w-8 animate-spin text-on-surface-variant" />;
 
@@ -231,34 +225,42 @@ function ModelDetailPresentation({
   const auth = useRequireAuth();
   const { user } = useAuth();
   const [deleting, setDeleting] = useState(false);
+  const { data: tags = [] } = useTags();
+  const editor = useModelEdit(model, setModel, tags, auth, !!user?.is_superuser);
+  const {
+    canEditModel,
+    saving,
+    editProblem,
+    enterEdit,
+    cancelEdit,
+    // A property action can be retried against a newer version. Only send the
+    // field the user saw, so an unrelated change survives the retry.
+    saveEdit,
+    editName,
+    setEditName,
+    editReason,
+    invalidEdit,
+    sourceUrlInvalid,
+    modelMetadataEditor,
+    review,
+    // The drawer's Cover button saves immediately, outside Save changes. A cover
+    // written against the drawer's own base, whose receipt is that one write, is
+    // this draft's change, so the draft moves past it. A cover written over a
+    // foreign edit, or a receipt read after another write committed, leaves the
+    // base stale so Save changes still reports that edit instead of overwriting it.
+    cover,
+    tagDeletion,
+  } = editor;
+  const reviewedModel = review.latest;
   // The dialog stays mounted during its exit. Keep the closing form in place
   // so a property editor never flashes the full drawer as it disappears.
-  const [editor, setEditor] = useState<{ mode: EditMode; open: boolean }>({
-    mode: "details",
-    open: false,
-  });
   const addingSource = editor.mode === "source";
   const addingDescription = editor.mode === "description";
   const editing = editor.open && editor.mode !== "name";
   const renaming = editor.open && editor.mode === "name";
-  const editLifetime = useRef(0);
-  useEffect(
-    () => () => {
-      editLifetime.current += 1;
-    },
-    [],
-  );
-  const [editBase, setEditBase] = useState(() => captureEditingBase(model));
-  const [editProblem, setEditProblem] = useState<"conflict" | "unconfirmed" | null>(null);
-  const reviewPublication = useRef<typeof setModel | null>(null);
-  const [reviewedModel, setReviewedModel] = useState<ModelRead | null>(null);
-  const [reviewing, setReviewing] = useState(false);
-  const [coverOpen, setCoverOpen] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
-  const [saving, setSaving] = useState(false);
   const star = useLibraryStar();
   const starBusy = star.isPending;
-  const [editName, setEditName] = useState(model.name);
   const nameInput = useRef<HTMLInputElement>(null);
   useEffect(() => {
     if (editing) {
@@ -266,15 +268,6 @@ function ModelDetailPresentation({
       nameInput.current?.select();
     }
   }, [editing]);
-  const [editDescription, setEditDescription] = useState(model.description || "");
-  const [editSourceUrl, setEditSourceUrl] = useState(model.source_url || "");
-  const sourceUrlInvalid = editSourceUrl.trim() !== "" && !safeHttpUrl(editSourceUrl.trim());
-  const [editCollection, setEditCollection] = useState(model.collection || "");
-  const [editCollectionLabel, setEditCollectionLabel] = useState(model.collection_label);
-  const [editTags, setEditTags] = useState<string[]>([...model.tags]);
-  const [catOpen, setCatOpen] = useState(false);
-  const [tagInput, setTagInput] = useState("");
-  const { data: tags = [] } = useTags();
   // Read once at mount; the panel that edits these lives on another route, so
   // there is nothing to re-sync while this view is open.
   const [metadataPreferences] = useState(readMetadataPreferences);
@@ -403,10 +396,7 @@ function ModelDetailPresentation({
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const [actionsOpen, setActionsOpen] = useState(false);
   const actionsOpener = useRef<HTMLElement | null>(null);
-  const { createTag, deleteTag } = useTaxonomyCommands();
-  const metadataClient = useQueryClient();
-  const [deleteTagTarget, setDeleteTagTarget] = useState<TagRead | null>(null);
-  const [deleteTagBusy, setDeleteTagBusy] = useState(false);
+  const client = useQueryClient();
   const [requestedViewerMode, setViewerMode] = useState<ViewerMode>("model");
   const [cameraPreset, setCameraPreset] = useState<ViewerCameraPreset | null>("isometric");
   const clearCameraPreset = useCallback(() => setCameraPreset(null), [setCameraPreset]);
@@ -425,17 +415,6 @@ function ModelDetailPresentation({
     toolpathControls.current = controls;
     setToolpathReady(controls !== null);
   }, []);
-  const canEditModel = model.effective_role === "edit" || model.effective_role === "admin";
-  useEffect(() => {
-    if (!canEditModel) editLifetime.current += 1;
-  }, [canEditModel]);
-  if (!canEditModel && editor.open) {
-    setEditor({ ...editor, open: false });
-    setEditProblem(null);
-    setReviewedModel(null);
-    setSaving(false);
-    setReviewing(false);
-  }
   const canViewPrinters = !!user?.is_superuser;
   const printers = usePrinters({ enabled: canViewPrinters });
   const printerless = printers.isSuccess && printers.data.length === 0;
@@ -487,7 +466,7 @@ function ModelDetailPresentation({
     try {
       await star.mutateAsync({ kind: "model", id: model.id, starred: !model.starred });
     } catch (error) {
-      if (session === getSessionVersion()) toast.error(error);
+      if (session === getSessionVersion()) toast.error(writeFailure(error));
     }
   }
 
@@ -537,36 +516,17 @@ function ModelDetailPresentation({
   async function doDelete() {
     setDeleting(true);
     try {
-      const deletionSession = getSessionVersion();
-      await deleteModel(model.id);
-      refreshLibraryMetadata(metadataClient, deletionSession);
+      await libraryWrite(client, { kind: "membership", gone: model.id }, () =>
+        deleteModel(model.id),
+      );
       toast.success(uiText("Model deleted"));
       // Return to the folder the model lived in, not the root — deleting one
       // model shouldn't kick the user out of the collection they were browsing.
       router.push(model.collection ? `/?c=${encodeURIComponent(model.collection)}` : "/");
     } catch (e) {
-      toast.error(e);
+      toast.error(writeFailure(e));
       setDeleting(false);
     }
-  }
-
-  function enterEdit(mode: EditMode = "details") {
-    if (saving || (editor.open && mode === editor.mode)) return;
-    editLifetime.current += 1;
-    setEditBase(captureEditingBase(model));
-    setEditProblem(null);
-    setReviewedModel(null);
-    setReviewing(false);
-    setSaving(false);
-    setEditName(model.name);
-    setEditDescription(model.description || "");
-    setEditSourceUrl(model.source_url || "");
-    setEditCollection(model.collection || "");
-    setEditCollectionLabel(model.collection_label);
-    setEditTags([...model.tags]);
-    setTagInput("");
-    setCatOpen(false);
-    setEditor({ mode, open: true });
   }
 
   useEffect(() => {
@@ -595,205 +555,6 @@ function ModelDetailPresentation({
     window.addEventListener("keydown", rename, true);
     return () => window.removeEventListener("keydown", rename, true);
   });
-
-  const editReason = !editName.trim()
-    ? uiText("Enter a name for this Model.")
-    : addingSource && !safeHttpUrl(editSourceUrl.trim())
-      ? uiText("Enter a source URL starting with http:// or https://.")
-      : null;
-  const invalidEdit = editReason !== null || (addingDescription && !editDescription.trim());
-
-  function cancelEdit() {
-    editLifetime.current += 1;
-    setSaving(false);
-    setReviewing(false);
-    setEditProblem(null);
-    setReviewedModel(null);
-    setEditor({ ...editor, open: false });
-  }
-
-  // A property action can be retried against a newer version. Only send the
-  // field the user saw, so an unrelated change survives the retry.
-  function editPatch(mode: EditMode) {
-    switch (mode) {
-      case "name":
-        return { name: editName.trim() };
-      case "source":
-        return { source_url: editSourceUrl.trim() };
-      case "description":
-        return { description: editDescription.trim() };
-      case "details":
-        return {
-          name: editName.trim(),
-          description: editDescription.trim() || null,
-          source_url: editSourceUrl.trim() || null,
-          collection: editCollection,
-          tags: editTags,
-        };
-    }
-  }
-
-  async function saveEdit(version = editBase) {
-    if (
-      !editor.open ||
-      invalidEdit ||
-      saving ||
-      !canEditModel ||
-      reviewedModel?.effective_role === "view"
-    )
-      return;
-    const session = getSessionVersion();
-    const lifetime = editLifetime.current;
-    const isCurrent = () => session === getSessionVersion() && lifetime === editLifetime.current;
-    setSaving(true);
-    try {
-      const updated = await updateModel(model.id, editPatch(editor.mode), version);
-      requireSessionVersion(session);
-      if (!isCurrent() || !(await setModel(updated)) || !isCurrent()) return;
-      setEditProblem(null);
-      setReviewedModel(null);
-      setEditor({ ...editor, open: false });
-      toast.success(uiText("Model updated"));
-    } catch (e) {
-      if (!isCurrent()) return;
-      if (e instanceof ApiError && e.status === 412) {
-        setEditProblem("conflict");
-        setReviewedModel(null);
-      } else if (
-        !(e instanceof ApiError) ||
-        e.status === 0 ||
-        e.status === 408 ||
-        e.status >= 500
-      ) {
-        setEditProblem("unconfirmed");
-        setReviewedModel(null);
-      } else toast.error(e);
-    } finally {
-      if (isCurrent()) setSaving(false);
-    }
-  }
-
-  async function reviewLatest() {
-    const session = getSessionVersion();
-    const lifetime = editLifetime.current;
-    const isCurrent = () => session === getSessionVersion() && lifetime === editLifetime.current;
-    setReviewing(true);
-    try {
-      reviewPublication.current = setModel;
-      const latest = await getModel(model.id);
-      requireSessionVersion(session);
-      if (isCurrent()) setReviewedModel(latest);
-    } catch (error) {
-      if (isCurrent()) toast.error(error);
-    } finally {
-      if (isCurrent()) setReviewing(false);
-    }
-  }
-
-  // The drawer's Cover button saves immediately, outside Save changes. A cover
-  // written against the drawer's own base, whose receipt is that one write, is
-  // this draft's change, so the draft moves past it. A cover written over a
-  // foreign edit, or a receipt read after another write committed, leaves the
-  // base stale so Save changes still reports that edit instead of overwriting it.
-  async function publishCover(saved: ModelRead, base: EditingBase) {
-    const lifetime = editLifetime.current;
-    if (!(await setModel(saved))) return false;
-    if (lifetime === editLifetime.current && isNextEditingVersion(saved, base))
-      setEditBase((current) =>
-        isSameEditingBase(current, base) ? captureEditingBase(saved) : current,
-      );
-    return true;
-  }
-
-  async function useReviewedVersion() {
-    const lifetime = editLifetime.current;
-    if (
-      !reviewedModel ||
-      !reviewPublication.current ||
-      !(await reviewPublication.current(reviewedModel)) ||
-      lifetime !== editLifetime.current
-    )
-      return;
-    setEditBase(captureEditingBase(reviewedModel));
-    setEditName(reviewedModel.name);
-    setEditDescription(reviewedModel.description ?? "");
-    setEditSourceUrl(reviewedModel.source_url ?? "");
-    setEditCollection(reviewedModel.collection ?? "");
-    setEditCollectionLabel(reviewedModel.collection_label);
-    setEditTags([...reviewedModel.tags]);
-    setEditProblem(null);
-    setReviewedModel(null);
-  }
-
-  function editToggleTag(name: string) {
-    const lower = name.toLowerCase();
-    setEditTags((p) =>
-      p.map((n) => n.toLowerCase()).includes(lower)
-        ? p.filter((s) => s.toLowerCase() !== lower)
-        : [...p, name],
-    );
-  }
-
-  async function editCreateTag(name: string) {
-    const trimmed = name.trim();
-    if (!trimmed) return;
-    const existing = tags.find((t) => t.name.toLowerCase() === trimmed.toLowerCase());
-    if (existing) {
-      if (!editTags.map((n) => n.toLowerCase()).includes(existing.name.toLowerCase())) {
-        editToggleTag(existing.name);
-      }
-      return;
-    }
-    try {
-      const t = await createTag({ name: trimmed });
-      // createTag invalidates the query cache, so useTags() refetches the new
-      // tag automatically; we just select it here.
-      setEditTags((p) => [...p, t.name]);
-    } catch {
-      /* ignored */
-    }
-  }
-
-  // Delete a tag globally (not just unassign it from this model). Lives here
-  // now that the Catalog page is gone; deleteTag invalidates the query cache,
-  // so useTags() refetches the list automatically.
-  async function editDeleteTag(tag: TagRead) {
-    if (!auth.isAuthenticated) {
-      auth.showAuthRequiredToast();
-      return;
-    }
-    setDeleteTagTarget(tag);
-  }
-
-  async function confirmDeleteTag() {
-    if (!deleteTagTarget) return;
-    const tag = deleteTagTarget;
-    setDeleteTagBusy(true);
-    try {
-      await deleteTag(tag.id);
-      setEditTags((p) => p.filter((n) => n.toLowerCase() !== tag.name.toLowerCase()));
-      toast.success(uiText('Tag "{value1}" deleted', { value1: String(tag.name) }));
-    } catch (e) {
-      toast.error(e);
-    } finally {
-      setDeleteTagBusy(false);
-      setDeleteTagTarget(null);
-    }
-  }
-
-  const editFilteredTags = useMemo(() => {
-    const q = tagInput.toLowerCase().trim();
-    const selectedNames = editTags.map((n) => n.toLowerCase());
-    return tags.filter(
-      (t) =>
-        !selectedNames.includes(t.name.toLowerCase()) &&
-        (q === "" || t.name.toLowerCase().includes(q)),
-    );
-  }, [tags, tagInput, editTags]);
-
-  const editCanCreate =
-    tagInput.trim().length > 0 &&
-    !tags.find((t) => t.name.toLowerCase() === tagInput.trim().toLowerCase());
 
   const sortedFiles = useMemo(
     () => normalizeRecommendedGcodeFiles([...model.files].sort((a, b) => a.version - b.version)),
@@ -901,7 +662,8 @@ function ModelDetailPresentation({
     .join(" · ");
   const filePlates = useFilePlates(model.id, meshFile?.file_type === "3mf" ? meshFile.id : null);
   // A single plate is the whole build; only a multi-plate project offers a choice.
-  const plates = filePlates !== null && filePlates.plates.length > 1 ? filePlates.plates : [];
+  const projectPlates = filePlates !== null && filePlates.plates.length > 1 ? filePlates : null;
+  const plates = projectPlates?.placement_issue === null ? projectPlates.plates : [];
   // Keep the same row in place until the sliced picker is ready to take over.
   const pickerShown = plates.length > 1 && (viewerMode === "model" || !slicedPlatePickerReady);
   // The viewer's corner controls sit above the plate strip when it is shown.
@@ -915,6 +677,10 @@ function ModelDetailPresentation({
       : inspectedGcode;
   const printSettingsFile =
     slicedMetadataFile ?? sortedFiles.findLast((file) => file.file_type === "resin");
+  const readingSettings = useFileReading(
+    model.id,
+    activeTab === "settings" ? (printSettingsFile?.id ?? null) : null,
+  );
   const slicedEstimates = useGcodePlates(
     model.id,
     slicedMetadataFile?.original_filename.toLowerCase().endsWith(".3mf")
@@ -986,31 +752,6 @@ function ModelDetailPresentation({
         }
       : undefined;
 
-  const modelMetadataEditor: ModelMetaEditor = {
-    collection: editCollection,
-    collectionLabel: editCollectionLabel,
-    setCollection: (path, label) => {
-      setEditCollection(path);
-      setEditCollectionLabel(label);
-    },
-    catOpen,
-    setCatOpen,
-    allowRoot: !!user?.is_superuser,
-    description: editDescription,
-    setDescription: setEditDescription,
-    sourceUrl: editSourceUrl,
-    setSourceUrl: setEditSourceUrl,
-    tagInput,
-    setTagInput,
-    tags: editTags,
-    setTags: setEditTags,
-    toggleTag: editToggleTag,
-    createTag: editCreateTag,
-    deleteTag: editDeleteTag,
-    filteredTags: editFilteredTags,
-    canCreate: editCanCreate,
-  };
-
   return (
     <Localized>
       <div className="model-detail-page flex flex-col h-full">
@@ -1026,17 +767,17 @@ function ModelDetailPresentation({
           confirmLabel={uiText("Delete")}
         />
         <ConfirmModal
-          open={!!deleteTagTarget}
-          onClose={() => setDeleteTagTarget(null)}
-          onConfirm={confirmDeleteTag}
-          busy={deleteTagBusy}
+          open={!!tagDeletion.target}
+          onClose={tagDeletion.close}
+          onConfirm={tagDeletion.confirm}
+          busy={tagDeletion.busy}
           title={uiText("Delete tag?")}
           description={
-            deleteTagTarget
+            tagDeletion.target
               ? uiText("tags.removeFromModels", {
-                  value1: String(deleteTagTarget.name),
-                  value2: String(deleteTagTarget.model_count),
-                  count: Number(deleteTagTarget.model_count),
+                  value1: String(tagDeletion.target.name),
+                  value2: String(tagDeletion.target.model_count),
+                  count: Number(tagDeletion.target.model_count),
                 })
               : uiText("This tag will be removed from the model.")
           }
@@ -1057,10 +798,10 @@ function ModelDetailPresentation({
             }}
           />
         )}
-        {coverOpen && canEditModel && auth.isAuthenticated && (
+        {cover.open && canEditModel && auth.isAuthenticated && (
           <ModelCoverEditor
             model={model}
-            publish={publishCover}
+            publish={cover.publish}
             capture={
               viewerReady && viewerMode === "model" && meshFile
                 ? async () => {
@@ -1070,7 +811,7 @@ function ModelDetailPresentation({
                   }
                 : null
             }
-            onClose={() => setCoverOpen(false)}
+            onClose={cover.close}
           />
         )}
         <ShareDialog
@@ -1082,7 +823,8 @@ function ModelDetailPresentation({
         />
         <Modal
           open={editing && reviewedModel !== null}
-          onClose={() => setReviewedModel(null)}
+          onClose={review.keepDraft}
+          dismissible={!saving}
           title={uiText("library.latestVersion")}
         >
           {reviewedModel && (
@@ -1100,19 +842,16 @@ function ModelDetailPresentation({
                 <dd>{reviewedModel.source_url ?? "—"}</dd>
               </dl>
               <div className="flex flex-wrap gap-2">
-                <Button variant="outline" onClick={() => setReviewedModel(null)}>
+                <Button variant="outline" disabled={saving} onClick={review.keepDraft}>
                   {uiText("library.keepDraft")}
                 </Button>
-                <Button variant="outline" onClick={useReviewedVersion}>
+                <Button variant="outline" disabled={saving} onClick={review.adopt}>
                   {uiText("library.useLatest")}
                 </Button>
                 <Button
                   loading={saving}
-                  disabled={
-                    reviewedModel.effective_role !== "edit" &&
-                    reviewedModel.effective_role !== "admin"
-                  }
-                  onClick={() => void saveEdit(reviewedModel)}
+                  disabled={!review.canRetry}
+                  onClick={() => void saveEdit()}
                 >
                   {uiText("library.retryDraft")}
                 </Button>
@@ -1173,8 +912,8 @@ function ModelDetailPresentation({
                 <Button
                   variant="outline"
                   size="sm"
-                  onClick={() => void reviewLatest()}
-                  loading={reviewing}
+                  onClick={() => void review.load()}
+                  loading={review.pending}
                 >
                   {uiText("library.reviewLatest")}
                 </Button>
@@ -1184,8 +923,8 @@ function ModelDetailPresentation({
             {addingDescription ? (
               <ModelDescriptionEditor
                 standalone
-                description={editDescription}
-                onChange={setEditDescription}
+                description={modelMetadataEditor.description}
+                onChange={modelMetadataEditor.setDescription}
               />
             ) : addingSource ? (
               <div className="space-y-1.5">
@@ -1193,9 +932,9 @@ function ModelDetailPresentation({
                   {uiText("Source link")}
                   <Input
                     type="url"
-                    value={editSourceUrl}
+                    value={modelMetadataEditor.sourceUrl}
                     placeholder="https://www.printables.com/model/..."
-                    onChange={(event) => setEditSourceUrl(event.target.value)}
+                    onChange={(event) => modelMetadataEditor.setSourceUrl(event.target.value)}
                     disabled={saving}
                     aria-invalid={sourceUrlInvalid ? true : undefined}
                     aria-describedby={sourceUrlInvalid ? "source-link-error" : undefined}
@@ -1239,7 +978,7 @@ function ModelDetailPresentation({
                     size="sm"
                     disabled={saving}
                     aria-describedby="model-cover-saves-separately"
-                    onClick={() => setCoverOpen(true)}
+                    onClick={cover.show}
                   >
                     {uiText("modelCover.edit")}
                   </Button>
@@ -1313,7 +1052,7 @@ function ModelDetailPresentation({
                               type="button"
                               variant="outline"
                               size="sm"
-                              onClick={useReviewedVersion}
+                              onClick={review.adopt}
                               disabled={saving}
                             >
                               {uiText("library.useLatest")}
@@ -1322,7 +1061,7 @@ function ModelDetailPresentation({
                               type="button"
                               variant="outline"
                               size="sm"
-                              onClick={() => setReviewedModel(null)}
+                              onClick={review.keepDraft}
                               disabled={saving}
                             >
                               {uiText("library.keepDraft")}
@@ -1332,11 +1071,8 @@ function ModelDetailPresentation({
                               size="sm"
                               className="h-auto min-h-9 whitespace-normal"
                               loading={saving}
-                              disabled={
-                                reviewedModel.effective_role !== "edit" &&
-                                reviewedModel.effective_role !== "admin"
-                              }
-                              onClick={() => void saveEdit(reviewedModel)}
+                              disabled={!review.canRetry}
+                              onClick={() => void saveEdit()}
                             >
                               {uiText("library.retryDraft")}
                             </Button>
@@ -1347,8 +1083,8 @@ function ModelDetailPresentation({
                           type="button"
                           variant="outline"
                           size="sm"
-                          onClick={() => void reviewLatest()}
-                          loading={reviewing}
+                          onClick={() => void review.load()}
+                          loading={review.pending}
                         >
                           {uiText("library.reviewLatest")}
                         </Button>
@@ -1643,6 +1379,14 @@ function ModelDetailPresentation({
                   }}
                 />
               )}
+              {projectPlates &&
+                projectPlates.placement_issue !== null &&
+                viewerMode === "model" && (
+                  <UnplacedPlates
+                    plates={projectPlates.plates}
+                    issue={projectPlates.placement_issue}
+                  />
+                )}
             </div>
           </div>
 
@@ -1869,6 +1613,7 @@ function ModelDetailPresentation({
                       ) : undefined
                     }
                     fileName={inspectedGcode?.original_filename}
+                    reading={readingSettings}
                     plateEstimates={slicedEstimates}
                     selectedSlicedPlate={selectedEstimatePlate}
                     headerActions={
@@ -1975,8 +1720,8 @@ function ModelDetailPresentation({
                         ) : null
                       }
                       sourcePlateCount={
-                        meshFile && plates.length > 1
-                          ? { fileId: meshFile.id, count: plates.length }
+                        meshFile && projectPlates
+                          ? { fileId: meshFile.id, count: projectPlates.plates.length }
                           : null
                       }
                       sourceFiles={sourceFiles}

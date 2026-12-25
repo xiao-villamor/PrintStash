@@ -2,6 +2,7 @@
 
 import httpx
 import pytest
+from jsonschema import Draft202012Validator
 
 from app.db.models import PrinterRole
 from app.modules.printing import moonraker
@@ -86,6 +87,19 @@ class TestPrinterConfigFiles:
             if expected == 404
             else "printer_config_unavailable"
         )
+
+    @pytest.mark.parametrize("port", ["71z5", "71255"])
+    def test_a_malformed_printer_address_is_unavailable(
+        self, client, auth_headers, db_session, port
+    ):
+        printer = build_printer(
+            db_session, moonraker_url=f"http://moonraker.example:{port}"
+        )
+
+        response = client.get(_url(printer, "files"), headers=auth_headers)
+
+        assert response.status_code == 502, response.text
+        assert response.json()["detail"] == "printer_config_unavailable"
 
     def test_rejects_multiple_entries_for_the_same_config_path(
         self, client, auth_headers, remote, monkeypatch
@@ -278,7 +292,7 @@ class TestPrinterConfigFiles:
         assert response.status_code == 413
 
     def test_validation_never_echoes_config_contents(
-        self, client, auth_headers, remote
+        self, client, auth_headers, remote, app
     ):
         printer, _ = remote
         response = _save(
@@ -286,6 +300,18 @@ class TestPrinterConfigFiles:
         )
         assert response.status_code == 422
         assert "# sample secret" not in response.text
+        assert response.json() == {"detail": "request_validation_failed"}
+        document = app.openapi()
+        route = document["paths"]["/api/v1/printers/{printer_id}/config/file"]
+        for method in ("put", "get"):
+            schema = route[method]["responses"]["422"]["content"]["application/json"][
+                "schema"
+            ]
+            validator = Draft202012Validator(
+                {**schema, "components": document["components"]}
+            )
+            assert validator.is_valid(response.json()) == (method == "put")
+            assert not validator.is_valid({**response.json(), "content": "private"})
 
     def test_file_stream_limit_applies_even_when_listing_size_is_stale(
         self, client, auth_headers, remote, monkeypatch

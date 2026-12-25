@@ -1,10 +1,9 @@
 """Applying one action to many models at once: move, tag, label, delete.
 
-Every batch here is **all-or-nothing**, and that is the property the whole file exists to
-defend. A user selects forty models in the grid and hits move; if the request half-applies
-because one of them sits in a collection they cannot edit, they are left with a library in
-a state they never asked for and no way to tell which half moved. So a batch preflights
-every id, refuses the *whole* request on the first failure, and writes nothing.
+A missing model, a permission failure or an invalid destination rejects the whole
+request before it writes anything. Conditional moves and tag edits handle stale
+versions per model. The receipt identifies successful edits and reports an
+edit_conflict for each stale selection, as exercised by TestConditionalBatchEdit.
 
 "Writes nothing" is stronger than "moves nothing". A move names a destination and a tag
 batch names tags, and both are created on demand — so a batch that fails must not leave an
@@ -186,6 +185,11 @@ class TestBatchMove:
         assert response.status_code == 200, response.text
         assert response.json()["failed_count"] == 0
 
+    @pytest.mark.parametrize(
+        "fields",
+        [{}, {"collection": ""}, {"collection": "   "}],
+        ids=["omitted", "empty", "spaces"],
+    )
     def test_moves_to_the_root_for_a_superuser(
         self,
         client: TestClient,
@@ -193,6 +197,7 @@ class TestBatchMove:
         auth_headers,
         collection_named,
         model_in,
+        fields: dict[str, str],
     ) -> None:
         source = collection_named("Boxed")
         model = model_in("Boxed model", source.id)
@@ -200,12 +205,63 @@ class TestBatchMove:
         response = client.post(
             "/api/v1/models/batch/move",
             headers=auth_headers,
-            json={"model_ids": [model.id], "collection": ""},
+            json={"model_ids": [model.id], **fields},
         )
 
         assert response.status_code == 200, response.text
         db_session.expire_all()
         assert db_session.get(Model, model.id).collection_id is None
+
+    @pytest.mark.parametrize(
+        "destination", ["/", " / / "], ids=["slash", "blank-segments"]
+    )
+    @pytest.mark.parametrize("stale", [False, True], ids=["current", "all-stale"])
+    def test_rejects_a_segmentless_destination_atomically(
+        self,
+        client: TestClient,
+        db_session: Session,
+        auth_headers,
+        make_collection,
+        make_model,
+        destination: str,
+        stale: bool,
+    ) -> None:
+        source = make_collection("Source")
+        first = make_model("First", collection_id=source.id)
+        second = make_model("Second", collection_id=source.id)
+        versions = {
+            str(model.id): {
+                "edit_version": model.edit_version,
+                "edit_epoch": model.edit_epoch,
+            }
+            for model in (first, second)
+        }
+
+        response = client.post(
+            "/api/v1/models/batch/move",
+            headers=auth_headers,
+            json={
+                "model_ids": [first.id, second.id],
+                "collection": destination,
+                "expected_versions": {
+                    key: {**v, "edit_version": v["edit_version"] + int(stale)}
+                    for key, v in versions.items()
+                },
+            },
+        )
+
+        assert response.status_code == 400, response.text
+        assert response.json()["detail"] == "invalid_collection_name"
+        db_session.refresh(first)
+        db_session.refresh(second)
+        assert (first.collection_id, first.edit_version) == (
+            source.id,
+            versions[str(first.id)]["edit_version"],
+        )
+        assert (second.collection_id, second.edit_version) == (
+            source.id,
+            versions[str(second.id)]["edit_version"],
+        )
 
     def test_refuses_the_whole_request_when_one_model_is_not_editable(
         self,
@@ -311,8 +367,16 @@ class TestBatchMove:
         assert response.status_code == 403, response.text
         assert response.json()["detail"] == "root_collection_admin_required"
 
+    @pytest.mark.parametrize(
+        "destination", ["does/not/exist", " / / "], ids=["missing", "blank-segments"]
+    )
     def test_refuses_a_destination_that_does_not_exist_for_a_collection_editor(
-        self, client: TestClient, make_user, headers_for, make_model
+        self,
+        client: TestClient,
+        make_user,
+        headers_for,
+        make_model,
+        destination: str,
     ) -> None:
         user = make_user("dest-creator")
         model = make_model("Bracket")
@@ -320,7 +384,7 @@ class TestBatchMove:
         response = client.post(
             "/api/v1/models/batch/move",
             headers=headers_for(user),
-            json={"model_ids": [model.id], "collection": "does/not/exist"},
+            json={"model_ids": [model.id], "collection": destination},
         )
 
         assert response.status_code == 403, response.text
@@ -513,6 +577,26 @@ class TestBatchTags:
         )
 
         assert response.status_code == 401, response.text
+
+    def test_removing_a_tag_leaves_other_models_tagged(
+        self, client: TestClient, db_session: Session, auth_headers, model_in
+    ) -> None:
+        chosen = model_in("Chosen", None)
+        bystander = model_in("Bystander", None)
+        (tag,) = taxonomy.resolve_or_create_tags(db_session, ["alpha"])
+        for model in (chosen, bystander):
+            db_session.add(ModelTagLink(model_id=model.id, tag_id=tag.id))
+        db_session.commit()
+
+        client.post(
+            "/api/v1/models/batch/tags",
+            headers=auth_headers,
+            json={"model_ids": [chosen.id], "remove": ["alpha"]},
+        )
+
+        db_session.expire_all()
+        assert _tag_slugs(db_session, chosen.id) == set()
+        assert _tag_slugs(db_session, bystander.id) == {"alpha"}
 
 
 class TestBatchRevisionLabels:

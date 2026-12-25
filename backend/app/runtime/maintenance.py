@@ -185,7 +185,11 @@ def _others_drained(acquired_at) -> bool:
 
 
 def begin_restore_maintenance() -> None:
-    """Block new mutations everywhere and wait for admitted ones to drain."""
+    """Block new mutations everywhere and wait for admitted ones to drain.
+
+    A drain that times out reopens only what this call closed: maintenance
+    already held for unresolved recovery evidence stays held.
+    """
     from app.core.time import utcnow
     from app.modules.work import fences
 
@@ -197,6 +201,7 @@ def begin_restore_maintenance() -> None:
             raise RestoreConflictError("restore_in_progress") from exc
         acquired_at = fence.acquired_at
     with _mutation_condition:
+        already_held = _restore_gate.is_set()
         _restore_gate.set()
     deadline = time.monotonic() + _RESTORE_DRAIN_TIMEOUT_S
     try:
@@ -213,7 +218,8 @@ def begin_restore_maintenance() -> None:
             with _mutation_condition:
                 _mutation_condition.wait(timeout=_DRAIN_POLL_S)
     except BaseException:
-        end_restore_maintenance()
+        if not already_held:
+            end_restore_maintenance()
         raise
 
 
@@ -233,7 +239,7 @@ def end_restore_maintenance() -> None:
 
 def inspect_migration_recovery() -> bool:
     """Hold startup writes when the vault journal requires recovery."""
-    from app.modules.storage.migration_journal import retains_source
+    from app.runtime.migration_journal import retains_source
 
     if not retains_source():
         return False
@@ -352,8 +358,8 @@ def _fence_stack() -> list[str | None]:
 def begin_destructive_operation(*, _backend: object | None = None) -> bool:
     """Admit a delete, move or replacement when no capture is pinned anywhere."""
     global _active_destructive
-    from app.modules.storage.migration_journal import retains_source
     from app.modules.work import fences
+    from app.runtime.migration_journal import retains_source
 
     isolated = _backend is not None and _retained_destination.get() is _backend
     with _retention_condition:

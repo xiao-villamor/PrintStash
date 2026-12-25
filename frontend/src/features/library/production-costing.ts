@@ -5,6 +5,7 @@ import {
   listPricingTemplates,
   readProductionCost,
   saveProductionCost,
+  updatePricingTemplate,
 } from "@/lib/api/production-costing";
 import { queryKeys } from "@/lib/query-client";
 import { requireSessionVersion } from "@/lib/session-transport";
@@ -77,6 +78,21 @@ export function usePricingTemplateCommands() {
         return createPricingTemplate(template);
       },
       onSuccess: (_, { session }) => refreshTemplates(session),
+    }),
+    updateTemplate: useMutation({
+      mutationFn: ({
+        saved,
+        template,
+        session,
+      }: {
+        saved: PricingTemplate;
+        template: Omit<PricingTemplate, "id">;
+        session: number;
+      }) => {
+        requireSessionVersion(session);
+        return updatePricingTemplate(saved, template);
+      },
+      onSettled: (_receipt, _error, { session }) => refreshTemplates(session),
     }),
     deleteTemplate: useMutation({
       mutationFn: ({ id, session }: { id: string; session: number }) => {

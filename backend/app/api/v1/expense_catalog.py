@@ -9,6 +9,7 @@ from sqlmodel import Session
 from app.core.security import require_auth, require_superuser
 from app.core.time import utcnow
 from app.db.models import User
+from app.db.models.expense_catalog import ExpenseCategory
 from app.db.session import get_session
 from app.modules.printing.expenses import catalog
 from app.modules.printing.expenses.money import INT64_MAX
@@ -21,7 +22,6 @@ from app.schemas.expense_catalog import (
     ExpenseVersionRead,
     Page,
 )
-from app.schemas.expenses import ExpenseCategory
 
 router = APIRouter(tags=["expenses"])
 

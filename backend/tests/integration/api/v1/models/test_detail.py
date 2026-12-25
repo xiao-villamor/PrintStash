@@ -122,9 +122,10 @@ class TestUpdateModel:
         assert response.json()["name"] == "Renamed"
 
     def test_records_a_description(
-        self, client: TestClient, auth_headers, make_model
+        self, client: TestClient, auth_headers, make_model, make_collection
     ) -> None:
-        model = make_model("Bracket")
+        source = make_collection("Source")
+        model = make_model("Bracket", collection_id=source.id)
 
         response = client.patch(
             f"/api/v1/models/{model.id}",
@@ -133,6 +134,25 @@ class TestUpdateModel:
         )
 
         assert response.json()["description"] == "Holds the shelf up"
+        assert response.json()["collection_id"] == source.id
+
+    def test_replacing_tags_leaves_other_models_tagged(
+        self, client: TestClient, auth_headers, make_model
+    ) -> None:
+        edited = make_model("Edited")
+        bystander = make_model("Bystander")
+        for model, tags in ((edited, ["keep"]), (bystander, ["keep", "new"])):
+            client.patch(
+                f"/api/v1/models/{model.id}", headers=auth_headers, json={"tags": tags}
+            )
+
+        edit = client.patch(
+            f"/api/v1/models/{edited.id}", headers=auth_headers, json={"tags": ["new"]}
+        )
+
+        response = client.get(f"/api/v1/models/{bystander.id}", headers=auth_headers)
+        assert edit.json()["tags"] == ["new"]
+        assert sorted(response.json()["tags"]) == ["keep", "new"]
 
     def test_replaces_the_tags_it_is_given(
         self, client: TestClient, auth_headers, make_model
@@ -315,12 +335,13 @@ class TestUpdateModel:
         response = client.patch(
             f"/api/v1/models/{model.id}",
             headers=auth_headers,
-            json={"collection": "brand/new/path"},
+            json={"collection": " /brand// new /path/ "},
         )
 
         assert response.status_code == 200, response.text
         assert response.json()["collection"] == "brand/new/path"
 
+    @pytest.mark.parametrize("destination", ["", "   "], ids=["empty", "spaces"])
     def test_moves_the_model_to_the_root_for_a_superuser(
         self,
         client: TestClient,
@@ -328,16 +349,46 @@ class TestUpdateModel:
         auth_headers,
         make_model,
         make_collection,
+        destination: str,
     ) -> None:
         collection = make_collection("Brackets")
         model = make_model("Bracket", collection_id=collection.id)
 
         response = client.patch(
-            f"/api/v1/models/{model.id}", headers=auth_headers, json={"collection": ""}
+            f"/api/v1/models/{model.id}",
+            headers=auth_headers,
+            json={"collection": destination},
         )
 
         assert response.status_code == 200, response.text
         assert response.json()["collection"] is None
+
+    @pytest.mark.parametrize(
+        "destination", ["/", " / / "], ids=["slash", "blank-segments"]
+    )
+    def test_rejects_a_segmentless_destination_atomically(
+        self,
+        client: TestClient,
+        db_session: Session,
+        auth_headers,
+        make_collection,
+        make_model,
+        destination: str,
+    ) -> None:
+        source = make_collection("Source")
+        model = make_model("Bracket", collection_id=source.id)
+        before = (model.collection_id, model.description, model.edit_version)
+
+        response = client.patch(
+            f"/api/v1/models/{model.id}",
+            headers=auth_headers,
+            json={"description": "Uncommitted", "collection": destination},
+        )
+
+        assert response.status_code == 400, response.text
+        assert response.json()["detail"] == "invalid_collection_name"
+        db_session.refresh(model)
+        assert (model.collection_id, model.description, model.edit_version) == before
 
     def test_refuses_a_move_to_the_root_from_a_collection_editor(
         self,
@@ -362,6 +413,9 @@ class TestUpdateModel:
         assert response.status_code == 403, response.text
         assert response.json()["detail"] == "root_collection_admin_required"
 
+    @pytest.mark.parametrize(
+        "destination", ["does/not/exist", " / / "], ids=["missing", "blank-segments"]
+    )
     def test_refuses_to_create_a_collection_for_a_collection_editor(
         self,
         client: TestClient,
@@ -370,6 +424,7 @@ class TestUpdateModel:
         make_user,
         headers_for,
         grant_role,
+        destination: str,
     ) -> None:
         collection = make_collection("Brackets")
         model = make_model("Bracket", collection_id=collection.id)
@@ -379,7 +434,7 @@ class TestUpdateModel:
         response = client.patch(
             f"/api/v1/models/{model.id}",
             headers=headers_for(editor),
-            json={"collection": "does/not/exist"},
+            json={"collection": destination},
         )
 
         # A different message from the root refusal, because the user's next

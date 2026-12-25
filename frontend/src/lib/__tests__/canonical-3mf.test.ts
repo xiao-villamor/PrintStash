@@ -1,4 +1,5 @@
 /** A compact 3MF download waits for preparation and reports refusals by cause. */
+// @vitest-environment node
 import { describe, expect, it, vi } from "vitest";
 import type { getDerivedBlob, saveBlob } from "@/lib/api/request";
 import { ApiError } from "@/lib/errors";

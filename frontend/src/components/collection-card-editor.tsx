@@ -11,6 +11,7 @@ import {
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { Box, Check, Folder, ImagePlus, X, RefreshCw } from "lucide-react";
 import { CollectionCoverArtwork } from "@/components/collection-cover-artwork";
+import { CollectionEditReview } from "@/components/collection-edit-review";
 import { ProtectedThumbnail } from "@/components/protected-thumbnail";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -18,7 +19,8 @@ import { Modal } from "@/components/ui/modal";
 import { TabBar } from "@/components/ui/tabs";
 import { useTaxonomyCommands } from "@/features/library/taxonomy";
 import { getLibraryThumbnails, listLibraryPage } from "@/lib/api/library-browse";
-import { getCollectionCover } from "@/lib/api/taxonomy";
+import { getCollectionCover, lookupCollectionById } from "@/lib/api/taxonomy";
+import { parseApiError } from "@/lib/errors";
 import { formatBytes } from "@/lib/format";
 import { useUiLocale } from "@/lib/i18n";
 import { uiText } from "@/lib/locale";
@@ -26,6 +28,7 @@ import { queryKeys } from "@/lib/query-client";
 import { getSessionVersion } from "@/lib/session-transport";
 import { toast } from "@/lib/toast";
 import type { CollectionCover, CollectionRead } from "@/types";
+import type { EditingBase } from "@/types/editing";
 
 export type CollectionCardAction = "rename" | "cover";
 
@@ -217,75 +220,98 @@ export function CollectionCardRename({
   onEnd: (saved: boolean) => void;
 }) {
   const { renameCollection } = useTaxonomyCommands();
+  const [base] = useState(collection);
   const [name, setName] = useState(collection.name);
   const [busy, setBusy] = useState(false);
-  const changed = name.trim().length > 0 && name.trim() !== collection.name;
+  const [conflict, setConflict] = useState(false);
+  const changed = name.trim().length > 0 && name.trim() !== base.name;
   const focusName = useCallback((input: HTMLInputElement | null) => {
     input?.focus();
     input?.select();
   }, []);
 
-  async function submit(event: FormEvent) {
-    event.preventDefault();
-    if (!changed || busy) return;
+  async function save(from: EditingBase) {
     setBusy(true);
     try {
-      await renameCollection(collection.id, name.trim());
+      await renameCollection(collection.id, name.trim(), from);
       toast.success(uiText("collection.renameSuccess", { count: 1 }));
       onEnd(true);
     } catch (error) {
-      toast.error(error);
+      if (parseApiError(error).status === 412) setConflict(true);
+      else toast.error(error);
     } finally {
       setBusy(false);
     }
   }
 
   return (
-    <form
-      noValidate
-      className="relative z-20 flex min-w-0 flex-1 items-center gap-1"
-      onSubmit={submit}
-      onKeyDown={(event) => {
-        if (event.key === "Escape" && !busy) {
-          event.stopPropagation();
-          onEnd(false);
-        }
-      }}
-    >
-      <Input
-        ref={focusName}
-        aria-label={uiText("inbox.collectionName")}
-        className="h-7 min-w-0 px-1.5 text-sm"
-        value={name}
-        onChange={(event) => setName(event.target.value)}
-        maxLength={100}
-        required
-        readOnly={busy}
-        aria-busy={busy}
-      />
-      <Button
-        type="submit"
-        variant="ghost"
-        size="icon-sm"
-        className="size-7 shrink-0"
-        loading={busy}
-        disabled={!changed}
-        aria-label={uiText("Save")}
+    <>
+      <form
+        noValidate
+        className="relative z-20 flex min-w-0 flex-1 items-center gap-1"
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (changed && !busy) void save(base);
+        }}
+        onKeyDown={(event) => {
+          if (event.key === "Escape" && !busy) {
+            event.stopPropagation();
+            onEnd(false);
+          }
+        }}
       >
-        <Check className="size-4" aria-hidden />
-      </Button>
-      <Button
-        type="button"
-        variant="ghost"
-        size="icon-sm"
-        className="size-7 shrink-0"
-        disabled={busy}
-        onClick={() => onEnd(false)}
-        aria-label={uiText("Cancel")}
+        <Input
+          ref={focusName}
+          aria-label={uiText("inbox.collectionName")}
+          className="h-7 min-w-0 px-1.5 text-sm"
+          value={name}
+          onChange={(event) => setName(event.target.value)}
+          maxLength={100}
+          required
+          readOnly={busy}
+          aria-busy={busy}
+        />
+        <Button
+          type="submit"
+          variant="ghost"
+          size="icon-sm"
+          className="size-7 shrink-0"
+          loading={busy}
+          disabled={!changed}
+          aria-label={uiText("Save")}
+        >
+          <Check className="size-4" aria-hidden />
+        </Button>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          className="size-7 shrink-0"
+          disabled={busy}
+          onClick={() => onEnd(false)}
+          aria-label={uiText("Cancel")}
+        >
+          <X className="size-4" aria-hidden />
+        </Button>
+      </form>
+      <Modal
+        open={conflict}
+        onClose={() => !busy && setConflict(false)}
+        title={uiText("Rename {value1}", { value1: base.name })}
+        description={<span className="wrap-anywhere">{name}</span>}
+        className="max-w-md"
       >
-        <X className="size-4" aria-hidden />
-      </Button>
-    </form>
+        <CollectionEditReview
+          busy={busy}
+          read={async (signal) =>
+            (await lookupCollectionById(collection.id, { signal })).collection
+          }
+          show={(latest) => <p className="wrap-anywhere">{latest.name}</p>}
+          onUseLatest={() => onEnd(true)}
+          onSaveDraft={save}
+        />
+      </Modal>
+    </>
   );
 }
 

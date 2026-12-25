@@ -1,5 +1,7 @@
 import { defineRule } from "@oxlint/plugins";
-import type { ESTree } from "@oxlint/plugins";
+import type { ESTree, SourceCode } from "@oxlint/plugins";
+
+import { constBinding } from "../shared/const-binding.ts";
 
 function unwrapParentheses(node: ESTree.Expression): ESTree.Expression {
   let current = node;
@@ -13,12 +15,31 @@ function isEmptyObjectExpression(node: ESTree.Expression): boolean {
   return node.type === "ObjectExpression" && node.properties.length === 0;
 }
 
-function isConditionalEmptyObjectSpread(node: ESTree.Expression): boolean {
+function isEmptyBranch(sourceCode: SourceCode, branch: ESTree.Expression): boolean {
+  const expression = unwrapParentheses(branch);
+  if (expression.type !== "Identifier") return isEmptyObjectExpression(expression);
+  const binding = constBinding(sourceCode, expression);
+  if (!binding || !isEmptyObjectExpression(binding.init)) return false;
+  const uses = binding.references.filter((reference) => !reference.init);
+  return (
+    uses.length === 1 &&
+    uses[0].identifier === expression &&
+    binding.declaration.parent.type !== "ExportNamedDeclaration" &&
+    !sourceCode.getScope(binding.declaration).through.some(
+      ({ identifier }) =>
+        identifier.name === "eval" &&
+        identifier.parent.type === "CallExpression" &&
+        identifier.parent.callee === identifier,
+    )
+  );
+}
+
+function isConditionalEmptyObjectSpread(sourceCode: SourceCode, node: ESTree.Expression): boolean {
   const conditional = unwrapParentheses(node);
   return (
     conditional.type === "ConditionalExpression" &&
-    (isEmptyObjectExpression(conditional.consequent) ||
-      isEmptyObjectExpression(conditional.alternate))
+    (isEmptyBranch(sourceCode, conditional.consequent) ||
+      isEmptyBranch(sourceCode, conditional.alternate))
   );
 }
 
@@ -40,7 +61,7 @@ export const noConditionalEmptyObjectSpreadRule = defineRule({
       SpreadElement(node) {
         if (node.parent.type !== "ObjectExpression") return;
 
-        if (isConditionalEmptyObjectSpread(node.argument)) {
+        if (isConditionalEmptyObjectSpread(context.sourceCode, node.argument)) {
           context.report({ node, messageId: "avoid" });
         }
       },

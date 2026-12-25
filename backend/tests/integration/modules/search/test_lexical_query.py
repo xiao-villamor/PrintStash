@@ -3,6 +3,7 @@
 import pytest
 from sqlalchemy import text
 
+from app.db.models import SearchPassage
 from app.db.projections import bind_content_projection, content_changed
 from app.modules.library.commands import update_model
 from app.modules.library.trash import soft_delete_model
@@ -18,6 +19,49 @@ def projection():
     previous = bind_content_projection(LibraryProjection())
     yield
     bind_content_projection(previous)
+
+
+class TestOrderedPassages:
+    def test_orders_like_matches_by_field_priority(
+        self, db_session, make_model, make_search_passage
+    ):
+        from printstash_core.search.passages import SearchSubject, SubjectType
+        from sqlmodel import select
+
+        from app.db.models import SearchPassage
+        from app.modules.search.lexical_query import ordered_passages
+
+        def passage(title, tags="", body=""):
+            model = make_model(title)
+            return make_search_passage(
+                SearchSubject(SubjectType.MODEL, model.id),
+                title=title,
+                tags_text=tags,
+                text=body,
+            )
+
+        body = passage("Mount", body="bracket")
+        substring = passage("Shelf bracket")
+        tagged = passage("Support", tags="bracket")
+        prefix = passage("Bracket kit")
+        exact = passage("Bracket")
+        allowed = select(SearchPassage.id)
+
+        rows = db_session.exec(
+            ordered_passages(db_session, "bracket", allowed, force_like=True)
+        ).all()
+
+        assert rows == [
+            (exact.id, 100.0),
+            (prefix.id, 80.0),
+            (tagged.id, 60.0),
+            (substring.id, 40.0),
+            (body.id, 10.0),
+        ]
+
+
+def _model_ids(session, passage_ids):
+    return [session.get(SearchPassage, id).subject_id for id in passage_ids]
 
 
 class TestLexicalQuery:
@@ -171,8 +215,9 @@ class TestLexicalQuery:
                 db_session, "holder", select(SearchPassage.id), limit=limit
             )
 
+    @pytest.mark.parametrize("private", ["Apples", "Spectra", "Spectrr"])
     def test_private_vocabulary_cannot_crowd_out_visible_names(
-        self, db_session, make_user, make_collection, make_model
+        self, db_session, make_user, make_collection, make_model, private
     ):
         from app.db.models import CollectionRole
         from app.modules.search.access import visible_passage_ids
@@ -182,16 +227,99 @@ class TestLexicalQuery:
         viewer = make_user()
         shared = make_collection("Visible collection")
         grant_collection_role(db_session, viewer, shared, CollectionRole.VIEW)
+        hidden = make_model(private, collection=make_collection("Private"))
         expected = make_model("Spectre", collection=shared)
-        hidden = make_model("Apples", collection=make_collection("Private"))
-        content_changed(db_session, "model", [expected.id, hidden.id])
+        content_changed(db_session, "model", [hidden.id, expected.id])
         drain_search(db_session)
         lexical_index.rebuild_partition(db_session)
         db_session.commit()
         matches = name_candidates(
-            db_session, "specter", visible_passage_ids(db_session, viewer), limit=1
+            db_session, "spectrr", visible_passage_ids(db_session, viewer), limit=1
         )
-        assert len(matches) == 1
+        assert _model_ids(db_session, matches) == [expected.id]
+
+    def test_other_visible_words_cannot_crowd_out_a_near_name(
+        self, db_session, make_user, make_model
+    ):
+        from app.modules.search.access import visible_passage_ids
+        from app.modules.search.lexical_query import name_candidates
+
+        actor = make_user(superuser=True)
+        other = make_model("Apples")
+        expected = make_model("Spectre")
+        content_changed(db_session, "model", [other.id, expected.id])
+        drain_search(db_session)
+        matches = name_candidates(
+            db_session, "specter", visible_passage_ids(db_session, actor), limit=1
+        )
+        assert _model_ids(db_session, matches) == [expected.id]
+
+    @pytest.mark.parametrize("query", ["secretword", "secretwrod"])
+    def test_a_private_word_answers_like_an_unknown_one(
+        self, db_session, make_user, make_collection, make_model, query
+    ):
+        from app.db.models import CollectionRole
+        from tests.factories import grant_collection_role
+
+        viewer = make_user()
+        shared = make_collection("Shared")
+        grant_collection_role(db_session, viewer, shared, CollectionRole.VIEW)
+        visible = make_model("Bracket", collection=shared)
+        hidden = make_model("Secretword", collection=make_collection("Private"))
+        content_changed(db_session, "model", [visible.id, hidden.id])
+        drain_search(db_session)
+        lexical_index.rebuild_partition(db_session)
+        db_session.commit()
+
+        private = search(db_session, viewer, query, mode="lexical")
+        unknown = search(db_session, viewer, "zzzzqqzzzz", mode="lexical")
+
+        assert private.items == []
+        assert private == unknown
+
+    @pytest.mark.parametrize(
+        ("query", "expected"),
+        [
+            pytest.param(
+                "bracket", ["Bracket", "Wall bracket", "Brackets"], id="exact"
+            ),
+            pytest.param(
+                "brackett", ["Brackets", "Wall bracket", "Bracket"], id="typo"
+            ),
+            pytest.param("brack", [], id="prefix"),
+            pytest.param("gear", ["Gear"], id="short"),
+            pytest.param("12345", ["Part 12345", "Part 12346"], id="digits"),
+            pytest.param("soporté", ["Soporté", "Soporte"], id="accent"),
+            pytest.param("кронштейн", ["Кронштейн", "Кронштейны"], id="cyrillic"),
+            pytest.param("zzzzqq", [], id="unknown"),
+        ],
+    )
+    def test_orders_names_by_spelling_distance(
+        self, db_session, make_user, make_model, query, expected
+    ):
+        actor = make_user(superuser=True)
+        names = [
+            "Brackets",
+            "Wall bracket",
+            "Bracket",
+            "Gear",
+            "Gears",
+            "Part 12346",
+            "Part 12345",
+            "Soporte",
+            "Soporté",
+            "Кронштейны",
+            "Кронштейн",
+        ]
+        models = [make_model(name) for name in names]
+        content_changed(db_session, "model", [model.id for model in models])
+        drain_search(db_session)
+        lexical_index.rebuild_partition(db_session)
+        db_session.commit()
+
+        result = search(db_session, actor, query, mode="lexical")
+
+        assert [item.name for item in result.items] == expected
 
     def test_maintains_statistics_through_the_content_lifecycle(
         self, db_session, make_user, make_model
@@ -544,3 +672,46 @@ class TestBoundedCandidates:
         assert [row[0] for row in before] == [row[0] for row in after]
         assert len(after) == 1
         assert large.instructions <= max(1000, small.instructions * 2)
+
+    @pytest.mark.usefixtures("no_planner_statistics")
+    @pytest.mark.parametrize("analyzed", [False, True], ids=["fresh", "analyzed"])
+    @pytest.mark.parametrize(
+        ("query", "matches"),
+        [("needleword", 1), ("needlewrod", 1), ("zzzzqq", 0)],
+        ids=["exact", "typo", "unknown"],
+    )
+    def test_ignores_authorized_passages_without_the_word(
+        self, db_session, make_user, make_model, query, matches, analyzed
+    ):
+        from printstash_core.search.passages import SearchSubject, SubjectType
+
+        from app.modules.search.access import visible_passage_ids
+        from app.modules.search.lexical_query import name_candidates
+        from app.modules.search.passages import sync_subject
+        from tests.factories.search_scale import replicate_models
+        from tests.fakes.sqlite_work import sqlite_work
+
+        actor = make_user(superuser=True)
+        target = make_model("Needleword")
+        filler = make_model(
+            "Phone cradle", description="Holds one small phone on a desk"
+        )
+        for model in (target, filler):
+            sync_subject(db_session, SearchSubject(SubjectType.MODEL, model.id))
+
+        def measure():
+            db_session.commit()
+            if analyzed:
+                db_session.execute(text("ANALYZE"))
+            allowed = visible_passage_ids(db_session, actor)
+            with sqlite_work(db_session) as work:
+                found = name_candidates(db_session, query, allowed)
+            return found, work.instructions
+
+        replicate_models(db_session, [filler], None, count=50)
+        before, small = measure()
+        replicate_models(db_session, [filler], None, count=2000)
+        after, large = measure()
+        assert before == after
+        assert len(after) == matches
+        assert large <= small * 2

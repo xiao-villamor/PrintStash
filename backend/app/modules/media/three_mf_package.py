@@ -190,6 +190,34 @@ def directory_digest(archive: zipfile.ZipFile) -> str:
     return digest.hexdigest()
 
 
+def object_id(value: bytes | None) -> int:
+    if value is None or not value.isdigit() or not 1 <= int(value) <= 2**31 - 1:
+        raise Ambiguous("object id")
+    return int(value)
+
+
+def referenced_part(
+    part: str, attrs: Attributes, production_prefixes: frozenset[bytes]
+) -> str:
+    """The part an item or component of *part* takes its object from.
+
+    The reader follows only the production namespace's path; any other
+    ``path`` attribute leaves the reference inside its own part.
+    """
+    paths = [
+        value
+        for (prefix, name), value in attrs.items()
+        if name == b"path" and prefix in production_prefixes
+    ]
+    if not paths:
+        return part
+    (path,) = paths
+    target = path.decode("utf-8", "strict").lstrip("/")
+    if "\\" in target or ".." in PurePosixPath(target).parts:
+        raise Ambiguous("unsafe path")
+    return target
+
+
 def is_opc(names: dict[str, zipfile.ZipInfo]) -> bool:
     """Whether the archive declares content types and package relationships.
 
@@ -352,6 +380,13 @@ def markup_windows(
             break
 
 
+def text_windows(archive: zipfile.ZipFile, info: zipfile.ZipInfo) -> Iterator[bytes]:
+    """The whole part as text, vertices included, cut only between tags."""
+    for window in windows(archive, info, native=False):
+        if isinstance(window, bytes):
+            yield window
+
+
 def windows(
     archive: zipfile.ZipFile,
     info: zipfile.ZipInfo,
@@ -359,17 +394,19 @@ def windows(
     checkpoint: Callable[[], None] | None = None,
     chunk_bytes: int | None = None,
     markup_only: bool = False,
+    native: bool = True,
 ) -> Iterator[bytes | int]:
     """Yield one result per physical window.
 
     Admission counts triangle words, including malformed text. Scene and
     plate readers only need markup and can discard mesh runs before copying
     the remaining tags into Python. Either mode may return a full raw window.
+    ``native=False`` always does, for a caller that needs the coordinates.
 
     ``checkpoint`` runs before each window. A caller may stop early; one that
     reads to the end has had the whole part, or :class:`Ambiguous` is raised.
     """
-    module = _MESH_WINDOW.module()
+    module = _MESH_WINDOW.module() if native else None
     carry = b""
     total = 0
     size = _CHUNK_BYTES if chunk_bytes is None else chunk_bytes
@@ -383,7 +420,7 @@ def windows(
                 yield from _deflated_windows(reader, span, info, size, checkpoint)
                 return
 
-        native = (
+        mesh_reader = (
             module.MeshWindows(markup_only=markup_only) if module is not None else None
         )
         # Admission streams the entire part, so short reads need no buffer to
@@ -399,8 +436,8 @@ def windows(
             total += len(chunk)
             if checkpoint is not None:
                 checkpoint()
-            if native is not None:
-                item, pending = native.push(chunk)
+            if mesh_reader is not None:
+                item, pending = mesh_reader.push(chunk)
                 yield item
             else:
                 window = carry + chunk
@@ -414,6 +451,6 @@ def windows(
                 raise Ambiguous("unterminated tag")
     if checkpoint is not None:
         checkpoint()
-    yield native.finish() if native is not None else carry
+    yield mesh_reader.finish() if mesh_reader is not None else carry
     if total != info.file_size:
         raise Ambiguous("incomplete part")

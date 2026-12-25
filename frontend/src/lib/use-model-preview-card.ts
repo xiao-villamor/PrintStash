@@ -13,12 +13,12 @@ export function useModelPreviewCard(
   previews: ModelPreviews,
   size: "thumbnail" | "full" = "thumbnail",
 ) {
-  // Admission matters only once a generated view is to load; the cover has its
+  // Admission matters only once a selected view is to load; the cover has its
   // own. A card that only shows its cover never renders again for admission.
   const [watching, setWatching] = useState(false);
   const { ref, admitted } = useViewportAdmission(watching);
   const views = publishedViews(previews).map((view) =>
-    size === "thumbnail" && view.role !== "archive" && view.thumbnail_url
+    size === "thumbnail" && "thumbnail_url" in view && view.thumbnail_url
       ? { ...view, url: view.thumbnail_url }
       : view,
   );

@@ -212,6 +212,40 @@ class TestResolveRequestedStorageProvider:
         assert parsed.provider == "webdav"
 
 
+class TestStorageNamespaceChange:
+    NAS = {
+        "provider": "sftp",
+        "host": "nas.example.test",
+        "username": "fake-user",
+        "host_key": "nas.example.test ssh-ed25519 AAAATEST",
+        "root": "models",
+    }
+
+    @pytest.mark.parametrize(
+        ("changes", "moves"),
+        [({}, False), ({"root": "elsewhere"}, True)],
+        ids=["same_folder", "another_folder"],
+    )
+    def test_a_password_can_replace_a_mounted_key_file(
+        self, db_session: Session, changes: dict[str, str], moves: bool
+    ) -> None:
+        config = runtime_config.get_or_create(db_session)
+        config.storage_provider = "sftp"
+        config.storage_provider_config_json = json.dumps(
+            self.NAS | {"private_key_path": "/run/keys/fake_ed25519"}
+        )
+        db_session.add(config)
+        db_session.commit()
+
+        changed, _ = runtime_config.storage_namespace_change_requires_migration(
+            db_session,
+            storage_provider="sftp",
+            storage_provider_config=self.NAS | {"password": "new-password"} | changes,
+        )
+
+        assert changed is moves
+
+
 class TestSanitizedStorageProvider:
     def test_unreadable_stored_provider_is_a_clear_error(
         self, db_session: Session
@@ -387,6 +421,23 @@ class TestUpdateConfig:
 
         assert config.oidc_enabled is True
         assert "oidc_enabled" not in _overlay
+
+    @pytest.mark.parametrize(
+        ("value", "expected"), [("", 0), ("17", 17)], ids=["empty", "numeric"]
+    )
+    def test_clearing_retention_reads_the_environment(
+        self,
+        db_session: Session,
+        monkeypatch: pytest.MonkeyPatch,
+        value: str,
+        expected: int,
+    ) -> None:
+        monkeypatch.setenv("VAULT_BACKUP_RETENTION_DAYS", value)
+        runtime_config.update_config(db_session, backup_retention_days=45)
+
+        runtime_config.update_config(db_session, backup_retention_days=-1)
+
+        assert _overlay["backup_retention_days"] == expected
 
     def test_update_config_uses_safe_integer_fallback_for_invalid_environment_value(
         self, db_session: Session, monkeypatch: pytest.MonkeyPatch

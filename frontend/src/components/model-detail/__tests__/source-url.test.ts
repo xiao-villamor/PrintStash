@@ -14,6 +14,7 @@
  * different reason: they render as a plausible hostname while pointing somewhere
  * else, which is a phishing link the user cannot see through.
  */
+// @vitest-environment node
 
 import { describe, expect, it } from "vitest";
 

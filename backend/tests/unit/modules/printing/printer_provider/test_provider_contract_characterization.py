@@ -340,9 +340,9 @@ class TestCaptureArtifact:
 
 class TestCapability:
     @pytest.mark.parametrize(
-        ("provider", "supported", "support_level", "requires_ready_before_send"),
+        ("provider", "supported", "requires_ready_before_send"),
         [
-            (PrinterProvider.MOONRAKER, frozenset(Capability), "stable", False),
+            (PrinterProvider.MOONRAKER, frozenset(Capability), False),
             (
                 PrinterProvider.BAMBU_LAN,
                 frozenset(
@@ -357,7 +357,6 @@ class TestCapability:
                         Capability.MATERIAL_STATE,
                     }
                 ),
-                "beta",
                 True,
             ),
             (
@@ -375,7 +374,6 @@ class TestCapability:
                         Capability.SERVER_INFO,
                     }
                 ),
-                "beta",
                 False,
             ),
             (
@@ -394,7 +392,6 @@ class TestCapability:
                         Capability.PRINT_HISTORY,
                     }
                 ),
-                "beta",
                 False,
             ),
             (
@@ -411,7 +408,6 @@ class TestCapability:
                         Capability.PRINT_HISTORY,
                     }
                 ),
-                "beta",
                 False,
             ),
         ],
@@ -420,14 +416,22 @@ class TestCapability:
         self,
         provider: PrinterProvider,
         supported: frozenset[Capability],
-        support_level: str,
         requires_ready_before_send: bool,
     ) -> None:
         capabilities = capabilities_for_provider(provider)
 
         assert capabilities.supported == supported
-        assert capabilities.support_level == support_level
         assert capabilities.requires_ready_before_send is requires_ready_before_send
+
+    def test_providers_that_refuse_a_start_over_a_print_by_themselves(self) -> None:
+        """Klipper replaces a paused print, and Elegoo documents no refusal."""
+        refusing = {
+            provider
+            for provider in PrinterProvider
+            if capabilities_for_provider(provider).refuses_start_over_print
+        }
+
+        assert refusing == {PrinterProvider.OCTOPRINT, PrinterProvider.PRUSALINK}
 
 
 class TestDownloadArtifact:

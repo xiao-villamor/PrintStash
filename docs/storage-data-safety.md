@@ -51,7 +51,11 @@ in Trash or a live folder beside it has the same name.
 Deleting a collection never leaves a live document inside it. A plain delete is
 refused while a live document is filed in the collection or under it. Deleting
 a folder with its contents moves its Models and documents to Trash, detached
-from the folder, so each one restores separately to the library root.
+from the folder, so each one restores separately to the library root. A Model or
+document already in Trash when its folder was deleted also restores to the root,
+unless the folder was restored first. An earlier version could restore one into
+the deleted folder. If that folder cannot be purged, a superuser can move the
+item to Trash and restore it again.
 
 A purge removes the collection and its deleted subfolders, deepest first. It
 clears the destination of finished or dismissed Pending Imports and moves

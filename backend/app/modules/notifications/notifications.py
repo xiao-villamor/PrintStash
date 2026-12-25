@@ -55,11 +55,11 @@ from app.db.models import (
     NotificationTarget,
     Printer,
     PrintJob,
+    SystemConfig,
     User,
 )
 from app.db.scopes import live
 from app.db.session import get_session_factory
-from app.modules.administration.runtime_config import notifications_enabled
 from app.modules.notifications import notification_renderers as renderers
 
 logger = get_logger(__name__)
@@ -206,6 +206,12 @@ def subscribed_insight_channels(session: Session, kind: InsightKind) -> set[int]
     )
 
 
+def notifications_enabled(session: Session) -> bool:
+    """Master opt-in switch for outbound notifications. Off by default."""
+    config = session.get(SystemConfig, 1)
+    return False if config is None else bool(config.notifications_enabled)
+
+
 def enqueue_for_event(
     session: Session,
     event_type: NotificationEventType,
@@ -254,6 +260,7 @@ def enqueue_for_event(
     context_json = json.dumps(context)
     now = utcnow()
     for channel in matching:
+        assert channel.id is not None
         session.add(
             NotificationDelivery(
                 channel_id=channel.id,
@@ -598,10 +605,16 @@ class DeliverySource:
             select(NotificationDelivery.id, NotificationDelivery.channel_id)
             .where(
                 or_(
-                    (NotificationDelivery.status == NotificationDeliveryStatus.PENDING)
-                    & (NotificationDelivery.next_retry_at <= now),
-                    (NotificationDelivery.status == NotificationDeliveryStatus.SENDING)
-                    & (NotificationDelivery.updated_at < stuck_cutoff),
+                    (
+                        col(NotificationDelivery.status)
+                        == NotificationDeliveryStatus.PENDING
+                    )
+                    & (col(NotificationDelivery.next_retry_at) <= now),
+                    (
+                        col(NotificationDelivery.status)
+                        == NotificationDeliveryStatus.SENDING
+                    )
+                    & (col(NotificationDelivery.updated_at) < stuck_cutoff),
                 )
             )
             .order_by(
@@ -1127,14 +1140,16 @@ def enqueue_storage_event(
         if _channel_subscribes(row, event_type, None)
         and (not channel_ids or row.id in channel_ids)
     ]
-    deliveries = [
-        NotificationDelivery(
-            channel_id=channel.id,
-            event_type=event_type,
-            context_json=json.dumps(context),
+    deliveries: list[NotificationDelivery] = []
+    for channel in matching:
+        assert channel.id is not None
+        deliveries.append(
+            NotificationDelivery(
+                channel_id=channel.id,
+                event_type=event_type,
+                context_json=json.dumps(context),
+            )
         )
-        for channel in matching
-    ]
     session.add_all(deliveries)
     if deliveries:
         from app.modules.work.submission import nudge_after_commit

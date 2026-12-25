@@ -215,7 +215,6 @@ class TestSetupPreviewAppearance:
         assert db_session.exec(select(User)).first() is None
 
 
-
 class TestSetupTelemetrySampling:
     def test_reports_the_effective_sampling_before_anyone_chooses(
         self, client: TestClient
@@ -290,6 +289,7 @@ class TestSetupTelemetrySampling:
     ) -> None:
         assert _complete(client, telemetry_sampling=sampling).status_code == 422
         assert db_session.exec(select(User)).first() is None
+
 
 @pytest.fixture
 def provisioned_owner(
@@ -856,6 +856,21 @@ class TestCompleteSetup:
         user = db_session.exec(select(User)).one()
         assert user.username == USERNAME
         assert user.is_superuser is True
+
+    def test_token_identifies_the_persisted_setup_owner(
+        self, client: TestClient, db_session: Session
+    ) -> None:
+        setup = _complete(client).json()
+        client.cookies.clear()
+
+        profile = client.get(
+            "/api/v1/auth/me",
+            headers={"Authorization": f"Bearer {setup['access_token']}"},
+        )
+
+        assert profile.status_code == 200, profile.text
+        owner = db_session.exec(select(User).where(User.username == USERNAME)).one()
+        assert profile.json()["id"] == setup["user_id"] == owner.id
 
     def test_returns_a_usable_admin_token(self, client: TestClient) -> None:
         token = _complete(client).json()["access_token"]

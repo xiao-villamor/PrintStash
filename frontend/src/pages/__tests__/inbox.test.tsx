@@ -58,6 +58,8 @@ const pendingImport: InboxItem = {
   data_unreadable: false,
   job_id: null,
   resulting_model_id: null,
+  resulting_multipart_model_id: null,
+  grouping: "separate",
   results: [],
   error_code: null,
   retryable: false,
@@ -412,6 +414,40 @@ describe("InboxPage", () => {
 
     expect(dismissPendingImport).toHaveBeenCalledWith(1);
     expect(await screen.findByText("No imports in the queue")).toBeInTheDocument();
+  });
+
+  it("opens the multipart model a completed import made", async () => {
+    localStorage.setItem("printstash.locale", "en");
+    vi.mocked(listPendingImports).mockResolvedValue([
+      {
+        ...pendingImport,
+        id: 3,
+        state: "completed",
+        resulting_model_id: 12,
+        resulting_multipart_model_id: 5,
+        completed_at: "2026-08-25T00:00:00Z",
+        completion: "complete",
+      },
+    ]);
+    const user = userEvent.setup();
+    render(
+      <QueryClientProvider
+        client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+      >
+        <I18nProvider>
+          <TestRouter>
+            <InboxPage deps={deps} />
+          </TestRouter>
+        </I18nProvider>
+      </QueryClientProvider>,
+    );
+
+    await user.click(await screen.findByRole("tab", { name: /Completed/ }));
+
+    expect(screen.getByRole("link", { name: "Open multipart model" })).toHaveAttribute(
+      "href",
+      "/multipart-models/5",
+    );
   });
 
   it("clears completed jobs without deleting imported models", async () => {

@@ -6,6 +6,7 @@ from datetime import datetime, timedelta
 
 from sqlalchemy import and_, or_
 from sqlmodel import Session, col, select
+from sqlmodel.sql.expression import Select
 
 from app.core.time import ensure_utc, utcnow
 from app.db.models import (
@@ -35,7 +36,7 @@ from app.modules.analytics.operational_insights import (
     OperationalEvaluation,
     OperationalEvidence,
 )
-from app.modules.library.model_views.access import accessible_live_model_ids_stmt
+from app.modules.identity.rbac import accessible_live_model_ids_stmt
 
 _OPERATION_KINDS = tuple(
     kind
@@ -180,7 +181,7 @@ def active_catalog_findings(
     model_id: int | None,
 ) -> list[CatalogInsight | OperationalInsight]:
     query = (
-        select(
+        Select[InsightFinding, str | None, str | None, bool | None, int | None](
             InsightFinding,
             col(Printer.name),
             col(Model.name),
@@ -192,16 +193,16 @@ def active_catalog_findings(
         .outerjoin(
             InsightFeedback,
             and_(
-                InsightFeedback.finding_id == InsightFinding.id,
-                InsightFeedback.opened_at == InsightFinding.opened_at,
-                InsightFeedback.user_id == user.id,
+                col(InsightFeedback.finding_id) == col(InsightFinding.id),
+                col(InsightFeedback.opened_at) == col(InsightFinding.opened_at),
+                col(InsightFeedback.user_id) == user.id,
             ),
         )
         .outerjoin(
             InsightMaintenance,
             and_(
-                InsightMaintenance.finding_id == InsightFinding.id,
-                InsightMaintenance.opened_at == InsightFinding.opened_at,
+                col(InsightMaintenance.finding_id) == col(InsightFinding.id),
+                col(InsightMaintenance.opened_at) == col(InsightFinding.opened_at),
             ),
         )
         .where(

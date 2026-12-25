@@ -35,7 +35,8 @@ for the store's privacy-policy URL; the site also provides a Spanish version.
 
 ## Install
 
-1. In PrintStash, create a browser pairing code in **Settings → Imports**.
+1. In PrintStash, create a browser pairing code in
+   **Settings → Browser extension**.
 2. Build it with `pnpm install && pnpm build`. In Chrome, open
    `chrome://extensions`, enable **Developer mode**, choose **Load unpacked**,
    and select `browser-extension/.output/chrome-mv3`. For Firefox, run
@@ -150,6 +151,14 @@ upload, reselect the same cover. Verified model uploads are retained. The
 extension remembers your last collection and tags for this server and account.
 Cover bytes stay out of extension storage.
 
+When you select several files or a ZIP, **Group into one multipart model** makes each
+file a part of one multipart model and print profiles options of a single part. It
+starts checked. Clear it to import separate models. The extension remembers this choice
+for this server and account, and hides the option on servers that do not support it. If
+you need every selected profile, such as a base and its lid, check **These profiles are
+different pieces** to make each one a part. That answer applies to this design only. See
+[Several files from one page](../docs/vault-maintenance-and-capture.md#several-files-from-one-page).
+
 Choose **Review files and images** to load the marketplace selection before
 sending anything. All detected photos start selected. Open **Images** and toggle
 individual thumbnails or use **Select none** to import files only. Use **Set cover** to choose
@@ -207,8 +216,8 @@ build loaded: use **Load unpacked** to select
 `browser-extension/.output/chrome-mv3` again, click **Reload**, and reopen the
 popup before testing capture behavior.
 
-For faster setup, open **Settings → Imports** in PrintStash and choose **Create
-pairing code** in the Paired browsers card. Then enter that code in the
+For faster setup, open **Settings → Browser extension** in PrintStash and choose
+**Use a pairing code**. Then enter that code in the
 extension. The one-time code expires after five minutes and locks after five
 failed exchange attempts. Chrome still asks for explicit approval before
 granting a new vault host permission.

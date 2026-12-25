@@ -21,6 +21,7 @@ from app.db.models import (
     PrinterProvider,
     PrintJob,
     PrintJobFeedAssignment,
+    RestoreHoldReason,
     RoutingStrategy,
 )
 from app.db.session import get_session_factory
@@ -74,11 +75,12 @@ def selection_reason(
 def validate(
     session: Session,
     printer: Printer | None,
-    file_id: int,
+    file_id: int | None,
     plate_index: int | None,
     selections: Sequence[FeedSelection],
     strategy: RoutingStrategy = RoutingStrategy.MANUAL,
 ) -> None:
+    """Refuse feeds that do not fit; a file only the printer has takes none."""
     if selections and (
         strategy != RoutingStrategy.MANUAL
         or printer is None
@@ -91,6 +93,7 @@ def validate(
         printer is None
         or printer.id is None
         or printer.provider != PrinterProvider.BAMBU_LAN
+        or file_id is None
         or plate_index is None
     ):
         return
@@ -134,12 +137,22 @@ def validate(
             raise _conflict(reason)
 
 
+def set_hold(job: PrintJob, reason: FeedHoldReason | None) -> None:
+    """Record a filament hold without lifting a restore hold that is on top."""
+    if job.hold_reason is RestoreHoldReason.RESTORED:
+        job.hold_reason_before_restore = reason
+    else:
+        job.hold_reason = reason
+
+
 def replace(
     session: Session, job: PrintJob, selections: Sequence[FeedSelection], actor_id: int
 ) -> None:
     assert job.id is not None
     session.execute(
-        delete(PrintJobFeedAssignment).where(PrintJobFeedAssignment.job_id == job.id)
+        delete(PrintJobFeedAssignment).where(
+            col(PrintJobFeedAssignment.job_id) == job.id
+        )
     )
     for selection in selections:
         session.add(
@@ -153,7 +166,7 @@ def replace(
                 assigned_by=actor_id,
             )
         )
-    job.hold_reason = None
+    set_hold(job, None)
 
 
 def project_feeds(session: Session, job: PrintJob) -> ProjectFeeds:

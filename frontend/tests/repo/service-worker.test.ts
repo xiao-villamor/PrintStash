@@ -34,7 +34,7 @@ function worker({
     },
     caches: {
       open,
-      keys: async () => ["printstash-shell-v10", "printstash-shell-v11", "unrelated"],
+      keys: async () => ["printstash-shell-v11", "printstash-shell-v12", "unrelated"],
       delete: async (key: string) => {
         deletions.push(key);
       },
@@ -79,21 +79,23 @@ const cache = () => ({
 });
 
 describe("bootstrap service worker", () => {
-  it.each(["/private-export", "/api/v1/auth/me", "/api/v1/files/1/thumbnail"])(
-    "leaves non-shell reads to the browser: %s",
-    async (path) => {
-      const stored = cache();
-      const { response, done } = worker({
-        open: async () => stored,
-        network: async () => new Response("private bytes"),
-      }).invoke("fetch", path);
+  it.each([
+    "/private-export",
+    "/api/v1/auth/me",
+    "/api/v1/files/1/thumbnail",
+    "/images/printers/generic-fdm.png",
+  ])("leaves non-shell reads to the browser: %s", async (path) => {
+    const stored = cache();
+    const { response, done } = worker({
+      open: async () => stored,
+      network: async () => new Response("private bytes"),
+    }).invoke("fetch", path);
 
-      await done();
+    await done();
 
-      expect(response).toBeUndefined();
-      expect(stored.put).not.toHaveBeenCalled();
-    },
-  );
+    expect(response).toBeUndefined();
+    expect(stored.put).not.toHaveBeenCalled();
+  });
   it("leaves authenticated static requests to the browser", async () => {
     const stored = cache();
     const { response, done } = worker({
@@ -183,7 +185,7 @@ describe("bootstrap service worker", () => {
       },
     }).invoke("fetch");
     expect(await (await response!).text()).toBe("offline bootstrap");
-    expect(open).toHaveBeenCalledWith("printstash-shell-v11");
+    expect(open).toHaveBeenCalledWith("printstash-shell-v12");
     await done();
   });
   it("reuses HTTP-cached immutable assets during reload", async () => {
@@ -238,7 +240,7 @@ describe("bootstrap service worker", () => {
   it("updates the shell without deleting unrelated caches", async () => {
     const runtime = worker({ open: async () => cache(), network: async () => new Response() });
     await runtime.invoke("activate").done();
-    expect(runtime.deletions).toEqual(["printstash-shell-v10"]);
+    expect(runtime.deletions).toEqual(["printstash-shell-v11"]);
   });
   it("precaches the active brand icons on installation", async () => {
     const stored = cache();

@@ -16,6 +16,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   beginSetup,
+  checkOidcProvider,
   checkSetupStorage,
   prepareSetupStorage,
   completeSetup,
@@ -25,6 +26,7 @@ import {
   getSetupStatus,
   getStorageProviders,
   getVaultConfig,
+  oidcCallbackUrl,
   updateVaultConfig,
 } from "@/lib/api/config";
 import { aVaultConfig } from "@/test-support/factories";
@@ -124,6 +126,30 @@ describe("updateVaultConfig", () => {
 
     expectRequest("/api/v1/config", "PUT");
     expect(lastBody()).toEqual({ storage_backend: "s3" });
+  });
+});
+
+describe("checkOidcProvider", () => {
+  it("POSTs the address without saving it", async () => {
+    respondWith({ outcome: "ready" });
+
+    const result = await checkOidcProvider({
+      issuer_url: "https://auth.example.test",
+      allow_insecure_http: false,
+    });
+
+    expectRequest("/api/v1/config/oidc/check", "POST");
+    expect(lastBody()).toEqual({
+      issuer_url: "https://auth.example.test",
+      allow_insecure_http: false,
+    });
+    expect(result.outcome).toBe("ready");
+  });
+});
+
+describe("oidcCallbackUrl", () => {
+  it("is absolute, as a provider needs it", () => {
+    expect(oidcCallbackUrl()).toBe(`${window.location.origin}/api/v1/auth/oidc/callback`);
   });
 });
 

@@ -5,7 +5,7 @@ import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactElement } from "react";
 import { Outlet, useLocation } from "@tanstack/react-router";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { multipartDetailOptions } from "@/features/library/multipart";
 import { clearLogin } from "@/lib/auth-store";
@@ -30,6 +30,25 @@ function renderApp(ui: ReactElement, options: RenderAppOptions = {}) {
       ...options.routes,
     },
   });
+}
+
+afterEach(() => vi.restoreAllMocks());
+
+function aGuide() {
+  return {
+    id: 44,
+    edit_epoch: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    edit_version: 1,
+    name: "Assembly",
+    kind: "pdf" as const,
+    collection: null,
+    collection_id: null,
+    multipart_model_id: 7,
+    model_id: null,
+    filename: "assembly.pdf",
+    effective_role: "admin" as const,
+    updated_at: "2026-01-02T00:00:00Z",
+  };
 }
 
 function aMultipart(over: Partial<MultipartModelRead> = {}): MultipartModelRead {
@@ -94,6 +113,8 @@ const collection: CollectionRead = {
   effective_role: "admin",
   tags: [],
   has_readme: false,
+  edit_epoch: "a".repeat(32),
+  edit_version: 1,
 };
 
 /** Empty sets enter the editor through the prototype's first-part picker. */
@@ -462,6 +483,7 @@ describe("MultipartModelDetailPage", () => {
       routePath: "/multipart-models/:id",
       seed: [[queryKeys.multipartModel(7), aMultipart()]],
       routes: {
+        "GET /api/v1/multipart-models/7": json(aMultipart()),
         "PUT /api/v1/multipart-models/7": () => {
           throw new TypeError("Connection lost after commit");
         },
@@ -484,7 +506,10 @@ describe("MultipartModelDetailPage", () => {
       at: "/multipart-models/7",
       routePath: "/multipart-models/:id",
       seed: [[queryKeys.multipartModel(7), aMultipart()]],
-      routes: { "PUT /api/v1/multipart-models/7": json({ id: 7, name: "Incomplete receipt" }) },
+      routes: {
+        "GET /api/v1/multipart-models/7": json(aMultipart()),
+        "PUT /api/v1/multipart-models/7": json({ id: 7, name: "Incomplete receipt" }),
+      },
     });
     await openMultipartEditor(user);
     await user.click(screen.getByRole("button", { name: "Save changes" }));
@@ -845,20 +870,7 @@ describe("MultipartModelDetailPage", () => {
 
   it("removes a guide from the set", async () => {
     const user = userEvent.setup();
-    const guide = {
-      id: 44,
-      edit_epoch: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-      edit_version: 1,
-      name: "Assembly",
-      kind: "pdf" as const,
-      collection: null,
-      collection_id: null,
-      multipart_model_id: 7,
-      model_id: null,
-      filename: "assembly.pdf",
-      effective_role: "admin" as const,
-      updated_at: "2026-01-02T00:00:00Z",
-    };
+    const guide = aGuide();
     const { requestsWithMethod } = renderApp(<MultipartModelDetailPage />, {
       at: "/multipart-models/7",
       routePath: "/multipart-models/:id",
@@ -873,6 +885,27 @@ describe("MultipartModelDetailPage", () => {
 
     await waitFor(() => expect(requestsWithMethod("DELETE")).toHaveLength(1));
     expect(screen.queryByRole("link", { name: "Assembly" })).not.toBeInTheDocument();
+  });
+
+  it("tells the library when a guide leaves the set", async () => {
+    const user = userEvent.setup();
+    const posted = vi.spyOn(BroadcastChannel.prototype, "postMessage");
+    const guide = aGuide();
+    renderApp(<MultipartModelDetailPage />, {
+      at: "/multipart-models/7",
+      routePath: "/multipart-models/:id",
+      routes: {
+        "GET /api/v1/multipart-models/7": json(aMultipart({ guide_count: 1, guides: [guide] })),
+        "DELETE /api/v1/documents/44": new Response(null, { status: 204 }),
+      },
+    });
+    await openMultipartEditor(user);
+
+    await user.click(screen.getByRole("button", { name: "Remove guide: Assembly" }));
+
+    await waitFor(() =>
+      expect(posted).toHaveBeenCalledWith({ kind: "documents", reach: { extent: "all" } }),
+    );
   });
 
   it("shows an empty editor with a first-part action", async () => {

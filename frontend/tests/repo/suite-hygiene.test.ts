@@ -25,6 +25,7 @@
  * of a name that legitimately needs "and" produces duplicated setup in two tests
  * that assert halves of one behaviour. The cap may only fall.
  */
+// @vitest-environment node
 import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
@@ -46,7 +47,7 @@ const SUITE_ROOTS = ["src", "tests", "packages"];
  * The cap held at 133 when the sweep widened from `src` + `tests` to include
  * `packages/`, so the same number now covers strictly more files.
  */
-const MAX_CONJUNCTION_NAMES = 111;
+const MAX_CONJUNCTION_NAMES = 107;
 
 /**
  * Files that defend the repository rather than a module, so no mirror exists to
@@ -100,17 +101,19 @@ function mirrorOf(file: string): string | null {
   return candidates.find((candidate) => fs.existsSync(candidate)) ?? null;
 }
 
+const SUITE = suiteFiles();
+
 describe("suiteHygiene", () => {
   it("opens every test file with a contract header", () => {
-    const offenders = suiteFiles()
-      .filter(({ source }) => !/^\s*(\/\*|\/\/)/.test(source.split("\n")[0] ?? ""))
-      .map(({ relative }) => relative);
+    const offenders = SUITE.filter(
+      ({ source }) => !/^\s*(\/\*|\/\/)/.test(source.split("\n")[0] ?? ""),
+    ).map(({ relative }) => relative);
 
     expect(offenders, "start each file with a block comment saying what it defends").toEqual([]);
   });
 
   it("defines every test inside a describe", () => {
-    const offenders = suiteFiles().flatMap(({ relative, source }) => {
+    const offenders = SUITE.flatMap(({ relative, source }) => {
       const top = source
         .split("\n")
         .filter((line) =>
@@ -123,8 +126,7 @@ describe("suiteHygiene", () => {
   });
 
   it("names every unit test after the module it defends", () => {
-    const offenders = suiteFiles()
-      .filter(({ relative }) => !relative.startsWith(REPO_INVARIANT_DIR))
+    const offenders = SUITE.filter(({ relative }) => !relative.startsWith(REPO_INVARIANT_DIR))
       .filter(({ relative }) => !FLOW_SPEC_DIRS.some((dir) => relative.startsWith(dir)))
       .filter(({ file }) => mirrorOf(file) === null)
       .map(({ relative }) => relative);
@@ -136,7 +138,7 @@ describe("suiteHygiene", () => {
   });
 
   it("keeps the count of test names joining two behaviours falling", () => {
-    const offenders = suiteFiles().flatMap(({ relative, source }) =>
+    const offenders = SUITE.flatMap(({ relative, source }) =>
       [...source.matchAll(/\b(?:it|test)\(\s*["'`]([^"'`]*\sand\s[^"'`]*)["'`]/g)].map(
         (match) => `${relative}::${match[1]}`,
       ),

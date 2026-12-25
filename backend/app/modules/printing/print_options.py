@@ -20,10 +20,15 @@ from app.db.models import (
 )
 from app.db.scopes import live
 from app.modules.administration import runtime_config
-from app.modules.media.sliced_gcode import is_container, plate_metadata
+from app.modules.derivatives.sliced_reads import plate_metadata
+from app.modules.media.sliced_gcode import is_container
 from app.modules.printing import materials
 from app.modules.printing.costing import cost_profiles, filament_rate_for_job
-from app.modules.printing.printer_provider import capabilities_for_provider
+from app.modules.printing.printer_provider import (
+    CapabilityLookup,
+    capabilities_for_provider,
+    routing_capabilities,
+)
 from app.modules.printing.production_costing import printer_hourly_cost
 from app.schemas.feed_assignments import PlateFilamentRead
 from app.schemas.plates import GcodePlateMetadata
@@ -60,6 +65,7 @@ def print_options(
     cost_basis: PrintCostBasis,
     limit: int,
     plate_index: int | None = None,
+    capabilities: CapabilityLookup = capabilities_for_provider,
 ) -> PrintOptionsRead:
     assert printer.id is not None
     known_good = (
@@ -78,13 +84,13 @@ def print_options(
         select(ArtifactMaterialRequirement)
         .join(File, col(File.id) == col(ArtifactMaterialRequirement.file_id))
         .where(*known_good)
-        .order_by(ArtifactMaterialRequirement.tool_index)
+        .order_by(col(ArtifactMaterialRequirement.tool_index))
     ):
         requirements[requirement.file_id].append(requirement)
     state = materials.read_material_state(session, printer.id)
     rates = cost_profiles(session)
     hourly = printer_hourly_cost(session, printer)
-    capabilities = capabilities_for_provider(printer.provider)
+    provider = routing_capabilities(capabilities, printer.provider)
     excluded: Counter[PrintOptionExclusion] = Counter()
     options: list[tuple[Decimal, PrintOption]] = []
 
@@ -92,9 +98,10 @@ def print_options(
         assert artifact.id is not None
         artifact_format = declared_print_artifact_format(artifact.original_filename)
         if not (
-            capabilities.can_upload
-            and capabilities.can_start
-            and capabilities.accepts_format(artifact_format)
+            provider is not None
+            and provider.can_upload
+            and provider.can_start
+            and provider.accepts_format(artifact_format)
         ):
             excluded["format_unsupported"] += 1
             continue

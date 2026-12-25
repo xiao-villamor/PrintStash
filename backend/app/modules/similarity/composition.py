@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 
 from printstash_core.mesh.similarity.multiset import component_containment
-from sqlmodel import Session, select
+from sqlmodel import Session, col, select
 
 from app.db.models import File, GeometryFingerprint, SimilarityCandidateObservation
 
@@ -24,7 +24,7 @@ def summarize(
                     GeometryFingerprint.algorithm_version == algorithm,
                     GeometryFingerprint.state == "ready",
                 )
-                .order_by(GeometryFingerprint.component_index)
+                .order_by(col(GeometryFingerprint.component_index))
                 .limit(258)
             ).all()
         )
@@ -39,7 +39,7 @@ def summarize(
             SimilarityCandidateObservation.input_hash_a == first.sha256,
             SimilarityCandidateObservation.input_hash_b == second.sha256,
         )
-        .order_by(SimilarityCandidateObservation.id)
+        .order_by(col(SimilarityCandidateObservation.id))
         .limit(5121)
     ).all()
     if len(observations) > 5120:

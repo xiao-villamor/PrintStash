@@ -45,7 +45,8 @@ def list_models(session: Session = Depends(get_session)):
     )
     for identity in sorted(set(installed) | set(curated)):
         model, entry = installed.get(identity), curated.get(identity)
-        manifest = model.manifest if model else entry.manifest
+        source = model if model is not None else curated[identity]
+        manifest = source.manifest
         capabilities = (
             None
             if isinstance(manifest, SparseModelManifest)
@@ -81,7 +82,7 @@ def list_models(session: Session = Depends(get_session)):
                 if isinstance(manifest, SparseModelManifest)
                 else manifest.space().modality,
                 native_dimension=manifest.native_dimension,
-                size_bytes=model.size if model else entry.size,
+                size_bytes=source.size,
                 installed=model is not None,
                 curated=entry is not None,
                 recommended=entry is not None and entry.recommended,

@@ -23,7 +23,7 @@ from typing import TextIO
 
 import pytest
 
-from tests.e2e._processes import vault_environment
+from tests.e2e._processes import configure_recovery_queues, vault_environment
 from tests.factories.content import gcode, oversized_gcode, zip_bytes
 from tests.paths import BACKEND_DIR
 
@@ -192,6 +192,7 @@ class TestBatchInterruption:
     def test_recovers_a_batch_after_process_death(
         self, batch_process, slots, role
     ) -> None:
+        configure_recovery_queues(batch_process.environment)
         if slots == 2:
             batch_process.allow_two_members()
         if role == "start-partial":
@@ -287,6 +288,7 @@ class TestBatchInterruption:
 
     @pytest.mark.critical
     def test_recovers_a_sealed_member_after_process_death(self, batch_process) -> None:
+        configure_recovery_queues(batch_process.environment)
         digests = [
             hashlib.sha256(payload).hexdigest() for payload in batch_process.payloads
         ]

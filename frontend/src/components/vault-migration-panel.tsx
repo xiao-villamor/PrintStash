@@ -21,6 +21,7 @@ import {
 } from "@/lib/queries/settings-vault-migration";
 import type { BackupMeta } from "@/lib/api/backup";
 import type { VaultMigrationRun, VaultMigrationState } from "@/lib/api/vault-migration";
+import { instant } from "@/components/settings/settings-format";
 import { useI18n, type MessageKey } from "@/lib/i18n";
 import { parseApiError } from "@/lib/errors";
 import { providerFormError } from "@/lib/storage-provider-form";
@@ -172,7 +173,7 @@ export function VaultMigrationPanel() {
     selectedProvider.uses?.vault?.available !== false;
   const running = busy || denied || history.isError || detail.isError;
   const fullAuditState = run?.full_audit?.state;
-  const date = (value: string) => new Date(value).toLocaleString(locale);
+  const date = (value: string) => instant(value).toLocaleString(locale);
   useEffect(() => {
     mounted.current = true;
     const release = onAuthChange(() => {
@@ -283,10 +284,10 @@ export function VaultMigrationPanel() {
   const cleanupAllowed =
     run?.state === "active" &&
     run.cleanup_after !== null &&
-    new Date(run.cleanup_after).getTime() <= now &&
+    instant(run.cleanup_after).getTime() <= now &&
     run.full_audit?.state === "completed" &&
     run.full_audit.critical_count === 0;
-  const planExpired = run?.state === "planned" && new Date(run.expires_at).getTime() <= now;
+  const planExpired = run?.state === "planned" && instant(run.expires_at).getTime() <= now;
   const backupPicker = (
     <div className="space-y-2">
       <label htmlFor="migration-backup" className="text-sm font-medium">

@@ -1,5 +1,6 @@
 """Verified migration isolation and generation contracts."""
 
+from functools import partial
 from pathlib import Path
 
 import pytest
@@ -46,25 +47,26 @@ def migration_owner(db_session, tmp_path, monkeypatch):
     bind_backend(LocalStorageBackend())
     from app.db.session import get_session_factory
     from app.modules.storage import vault_migration
-    from app.runtime.maintenance import end_restore_maintenance
-
-    monkeypatch.setattr(
-        vault_migration,
-        "_backup",
-        lambda *_args, **_kwargs: {"archive_sha256": "verified"},
-    )
     from app.modules.storage.storage_backend import generations
+    from app.runtime.maintenance import end_restore_maintenance
     from tests.factories import build_user
 
     monkeypatch.setattr(generations, "_epoch", "0")
     actor = build_user(db_session, superuser=True)
     owner = vault_migration.VaultMigrations(get_session_factory())
-    original_preflight = owner.preflight
+
+    def verified(*_args, **_kwargs):
+        return {"archive_sha256": "verified"}
+
     monkeypatch.setattr(
         owner,
         "preflight",
-        lambda *args, **kwargs: original_preflight(*args, actor_id=actor.id, **kwargs),
+        partial(owner.preflight, actor_id=actor.id, verify_backup=verified),
     )
+    for operation in ("cutover", "cleanup"):
+        monkeypatch.setattr(
+            owner, operation, partial(getattr(owner, operation), verify_backup=verified)
+        )
     yield owner
     end_restore_maintenance()
 
@@ -613,8 +615,8 @@ class TestVaultMigrations:
     def test_copy_receipt_journal_recovers_before_database_receipt(
         self, db_session, tmp_path, migration_owner, monkeypatch
     ):
-        from app.modules.storage import migration_journal
         from app.modules.storage.storage_backend.runtime import get_backend
+        from app.runtime import migration_journal
         from tests.factories import build_model, build_stored_file
 
         class Crash(BaseException):
@@ -664,8 +666,49 @@ class TestVaultMigrations:
         assert restore_in_progress()
         assert migration_owner.get(plan["id"])["state"] == "planned"
 
+    @pytest.mark.parametrize("held", [False, True])
+    def test_recovery_of_a_missing_run_leaves_maintenance_as_found(
+        self, migration_owner, held
+    ):
+        from app.runtime.maintenance import (
+            hold_restore_maintenance,
+            restore_in_progress,
+        )
+
+        if held:
+            hold_restore_maintenance()
+
+        with pytest.raises(ValueError, match="migration_not_found"):
+            migration_owner.recover("missing")
+
+        assert restore_in_progress() is held
+
+    @pytest.mark.parametrize("held", [False, True])
+    def test_recovery_with_busy_readers_leaves_maintenance_as_found(
+        self, tmp_path, migration_owner, monkeypatch, held
+    ):
+        from app.modules.storage.storage_backend import generations
+        from app.runtime.maintenance import (
+            hold_restore_maintenance,
+            restore_in_progress,
+        )
+
+        plan = migration_owner.preflight(
+            migration_candidate(tmp_path), backup_id="verified"
+        )
+        if held:
+            hold_restore_maintenance()
+        monkeypatch.setattr(
+            generations, "activation", partial(generations.activation, timeout=0)
+        )
+
+        with generations.use(generations.pin()), pytest.raises(TimeoutError):
+            migration_owner.recover(plan["id"])
+
+        assert restore_in_progress() is held
+
     def test_recovery_nonce_mismatch_holds_maintenance(self, tmp_path, migration_owner):
-        from app.modules.storage import migration_journal
+        from app.runtime import migration_journal
         from app.runtime.maintenance import restore_in_progress
 
         plan = migration_owner.preflight(
@@ -1027,8 +1070,8 @@ class TestVaultMigrations:
         self, db_session, tmp_path, migration_owner, monkeypatch
     ):
         from app.db.models import File
-        from app.modules.storage import migration_journal
         from app.modules.storage.storage_backend.runtime import get_backend
+        from app.runtime import migration_journal
         from tests.factories import build_model, build_stored_file
 
         class SimulatedCrash(BaseException):
@@ -1288,10 +1331,8 @@ class TestVaultMigrations:
         from app.core.secrets import encrypt_secret
         from app.db.models import ArtifactUploadSession, ArtifactUploadState
         from app.modules.ingestion.artifact_uploads import SqlArtifactUploadManager
-        from app.modules.ingestion.artifact_uploads.native_parts import (
-            NativeMultipartUploadAdapter,
-        )
         from app.modules.storage.migration_identity import namespace_ref
+        from app.modules.storage.native_upload_receipts import completion_receipt
         from app.modules.storage.storage_backend.runtime import get_backend
         from tests.factories import build_artifact_upload, build_user
 
@@ -1330,7 +1371,8 @@ class TestVaultMigrations:
         db_session.expire_all()
         relocated = db_session.get(ArtifactUploadSession, upload_id)
         assert relocated.destination_ref == namespace_ref(get_backend())
-        moved = NativeMultipartUploadAdapter.completion_receipt(relocated)
+        moved = completion_receipt(relocated)
+        assert moved is not None
         assert moved.key != receipt.key
         assert get_backend().creation_matches(moved)
         assert source.creation_matches(receipt)

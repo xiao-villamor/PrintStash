@@ -26,6 +26,9 @@ transport would defeat their whole purpose.
 
 from __future__ import annotations
 
+import pytest
+from fastapi.testclient import TestClient
+
 from printstash_core_testkit import (
     COMPLETE,
     PAUSED,
@@ -36,7 +39,7 @@ from printstash_core_testkit import (
     start_server,
 )
 from printstash_core_testkit.mock_octoprint import create_app as create_octoprint_app
-from printstash_core_testkit.mock_printer import MockState
+from printstash_core_testkit.mock_printer import MockState, create_app
 
 
 def _sim(now: list[float]) -> PrintSim:
@@ -134,6 +137,32 @@ class TestPrintSim:
         assert sim.state == PRINTING
 
 
+class TestMoonrakerFiles:
+    def test_download_returns_uploaded_bytes(self) -> None:
+        app, _ = create_app()
+        content = b"; revision B\r\nG28\n"
+        with TestClient(app) as client:
+            client.post(
+                "/server/files/upload", files={"file": ("part.gcode", content)}
+            ).raise_for_status()
+
+            response = client.get("/server/files/gcodes/part.gcode")
+
+            assert response.status_code == 200
+            assert response.content == content
+
+    def test_deleted_upload_is_unavailable(self) -> None:
+        app, _ = create_app()
+        path = "/server/files/gcodes/part.gcode"
+        with TestClient(app) as client:
+            client.post(
+                "/server/files/upload", files={"file": ("part.gcode", b"G28")}
+            ).raise_for_status()
+            client.delete(path).raise_for_status()
+
+            assert client.get(path).status_code == 404
+
+
 class TestMoonrakerHistory:
     def test_reports_when_a_completed_run_started(self) -> None:
         now = [10.0]
@@ -148,6 +177,39 @@ class TestMoonrakerHistory:
         assert run["filename"] == "part.gcode"
         assert run["status"] == "completed"
         assert run["start_time"] <= run["end_time"]
+
+
+class TestOctoPrintStart:
+    """OctoPrint selects no file while it has a print, whatever its state."""
+
+    @pytest.mark.parametrize("state", ["printing", "paused", "cancelling"])
+    def test_refuses_a_start_over_a_print(self, state: str) -> None:
+        app, sim = create_octoprint_app(print_seconds=600)
+        sim.start("on-the-bed.gcode")
+        if state != "printing":
+            sim.pause()
+        if state == "cancelling":
+            sim.cancel()
+
+        reply = TestClient(app).post(
+            "/api/files/local/existing.gcode", json={"command": "select", "print": True}
+        )
+
+        assert reply.status_code == 409
+        assert sim.filename == "on-the-bed.gcode"
+
+    def test_a_cancel_counts_as_printing_until_it_ends(self) -> None:
+        app, sim = create_octoprint_app(print_seconds=600, cancel_seconds=0.0)
+        client = TestClient(app)
+        sim.start("on-the-bed.gcode")
+        sim.cancel()
+
+        def flags() -> tuple[bool, bool, bool]:
+            shown = client.get("/api/printer").json()["state"]["flags"]
+            return shown["printing"], shown["cancelling"], shown["ready"]
+
+        assert flags() == (True, True, False)
+        assert flags() == (False, False, True)
 
 
 class TestRecorder:

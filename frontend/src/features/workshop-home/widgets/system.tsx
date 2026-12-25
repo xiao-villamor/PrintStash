@@ -2,6 +2,7 @@
  * The workshop's surroundings: the time and date where the browser is, and,
  * for administrators, how busy the machine running PrintStash is.
  */
+import { useChartEntrance } from "@/lib/use-chart-entrance";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useId, useState } from "react";
 import {
@@ -225,6 +226,7 @@ function LoadGauge({
   detail: string | null;
 }) {
   const { t } = useI18n();
+  const ring = useChartEntrance("chart-sweep");
   const radius = 26;
   const length = 2 * Math.PI * radius;
   const drawn = share === null ? 0 : Math.min(1, Math.max(0, share));
@@ -244,7 +246,8 @@ function LoadGauge({
               strokeWidth={6}
               strokeLinecap="round"
               strokeDasharray={`${drawn * length} ${length}`}
-              className="transition-[stroke-dasharray] duration-slow ease-out motion-reduce:transition-none"
+              className={`transition-[stroke-dasharray] duration-slow ease-out motion-reduce:transition-none ${ring.className}`}
+              onAnimationEnd={ring.onAnimationEnd}
             />
           )}
         </svg>
@@ -270,6 +273,7 @@ function LoadGauge({
  * span the plot from the first, so the trend fills the cell from its second reading.
  */
 function LoadTrend({ samples }: { samples: LoadSample[] }) {
+  const trace = useChartEntrance("chart-draw");
   const { t, locale } = useI18n();
   const id = useId();
   const points = samples.map((one) => ({
@@ -293,6 +297,7 @@ function LoadTrend({ samples }: { samples: LoadSample[] }) {
           memory: formatPercent(Math.round(points.at(-1)?.memory ?? 0)),
         })}
         className="min-h-0 flex-1"
+        onAnimationEnd={trace.onAnimationEnd}
       >
         <ResponsiveContainer width="100%" height="100%">
           <AreaChart data={points} margin={CHART_MARGIN}>
@@ -332,6 +337,7 @@ function LoadTrend({ samples }: { samples: LoadSample[] }) {
               }}
             />
             <Area
+              className={trace.className}
               dataKey="memory"
               type="monotone"
               stroke={MEMORY_COLOR}
@@ -341,6 +347,7 @@ function LoadTrend({ samples }: { samples: LoadSample[] }) {
               isAnimationActive={false}
             />
             <Area
+              className={trace.className}
               dataKey="cpu"
               type="monotone"
               stroke={CPU_COLOR}

@@ -788,7 +788,7 @@ class TestRunMigrations:
 
         assert _current(url) is None
 
-    def test_sqlite_pragma_enforces_foreign_keys(self, tmp_path: Path) -> None:
+    def test_sqlite_pragma_enforces_foreign_keys(self, sqlite_at_head: str) -> None:
         """The pragma is what makes the repair worth doing: without it SQLite happily
         writes a child row pointing at a parent that was never there."""
         import pytest
@@ -797,10 +797,7 @@ class TestRunMigrations:
 
         from app.db.session import _set_sqlite_pragmas
 
-        db_path = tmp_path / "vault.sqlite"
-        _upgrade_to(db_path, "head")
-
-        engine = create_engine(f"sqlite:///{db_path}")
+        engine = create_engine(sqlite_at_head)
         event.listen(engine, "connect", _set_sqlite_pragmas)
         try:
             with pytest.raises(IntegrityError):
@@ -1182,10 +1179,13 @@ class TestUpgrade:
         model_indexes = {
             index["name"]: index for index in inspector.get_indexes("models")
         }
-        assert model_indexes["ix_models_deleted_updated_id"]["column_names"] == [
+        assert model_indexes["ix_models_deleted_updated_id_collection"][
+            "column_names"
+        ] == [
             "deleted_at",
             "updated_at",
             "id",
+            "collection_id",
         ]
         job_indexes = {index["name"]: index for index in inspector.get_indexes("jobs")}
         assert job_indexes["ix_jobs_owner_state_updated"]["column_names"] == [

@@ -28,6 +28,7 @@ from app.api.v1 import (
     ingest,
     jobs,
     maintenance,
+    mcp_access,
     mesh_workers,
     models,
     multipart_builds,
@@ -112,6 +113,7 @@ api_router.include_router(printer_inspection.router)
 api_router.include_router(backup.router)
 api_router.include_router(config.router)
 api_router.include_router(artifact_cache.router)
+api_router.include_router(mcp_access.router)
 api_router.include_router(mesh_workers.router)
 api_router.include_router(artifact_uploads.router)
 api_router.include_router(external_libraries.router)

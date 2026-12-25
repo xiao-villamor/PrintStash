@@ -9,12 +9,8 @@ import uuid
 from dataclasses import replace
 from pathlib import Path
 
-from sqlmodel import select
+from sqlmodel import col, select
 
-import app.modules.backups.backup.caches as _caches_module
-import app.modules.backups.backup.snapshot as _snapshot_module
-import app.modules.backups.backup.targets as _targets_module
-import app.modules.backups.backup_destination as _backup_destination_module
 from app.core.config import settings
 from app.core.logging import get_logger
 from app.db.models import (
@@ -22,6 +18,8 @@ from app.db.models import (
     StorageObjectState,
 )
 from app.db.session import get_session_factory
+from app.modules.backups import backup_destination
+from app.modules.backups.backup import archive_format, caches, targets
 from app.modules.storage.storage_backend.contracts import CreationReceipt
 from app.modules.storage.storage_backend.local import LocalStorageBackend
 from app.modules.storage.storage_ownership import (
@@ -48,7 +46,7 @@ def reconcile_backup_publications(
     # Cache projections have a separate lifecycle from remote backup
     # publications.  Reconcile them before touching backup rows so an absent
     # cloud target can never make a cache row look like a root backup.
-    _caches_module.reconcile_backup_caches(limit=limit)
+    caches.reconcile_backup_caches(limit=limit)
     reconciled = 0
     with get_session_factory().session() as session:
         statement = select(OwnedStorageObject).where(
@@ -58,9 +56,9 @@ def reconcile_backup_publications(
         if ownership_id is not None:
             statement = statement.where(OwnedStorageObject.id == ownership_id)
         pending = session.exec(
-            statement.order_by(OwnedStorageObject.id.asc()).limit(limit)
+            statement.order_by(col(OwnedStorageObject.id).asc()).limit(limit)
         ).all()
-        target = _targets_module._get_backup_s3_target()
+        target = targets.configured_s3_target()
         s3 = target.client if target else None
         bucket = target.bucket if target else ""
         for row in pending:
@@ -81,7 +79,6 @@ def reconcile_backup_publications(
                 )
                 session.commit()
 
-            receipt: CreationReceipt | None = None
             try:
                 if row.backend == "local":
                     if row.size_bytes is None or row.sha256 is None:
@@ -91,7 +88,12 @@ def reconcile_backup_publications(
                         expected_size=row.size_bytes,
                         expected_sha256=row.sha256,
                     )
-                elif row.backend == "backup-s3" and s3 is not None:
+                    provider_ref = provider_ref_for_backend(
+                        LocalStorageBackend(), namespace=row.namespace
+                    )
+                elif (
+                    row.backend == "backup-s3" and target is not None and s3 is not None
+                ):
                     # A config flip must not probe a new bucket using an old
                     # pending row's key. Leave the old target retryable until
                     # the administrator restores that exact configuration.
@@ -157,7 +159,7 @@ def reconcile_backup_publications(
                             body.close()
                         if digest.hexdigest() != row.sha256:
                             raise RuntimeError("backup_publication_digest_mismatch")
-                        _snapshot_module._validate_created_archive_payload(candidate)
+                        archive_format.validate_archive_payload(candidate)
                     finally:
                         candidate.unlink(missing_ok=True)
                     confirm_kwargs: dict[str, str] = {
@@ -188,10 +190,9 @@ def reconcile_backup_publications(
                             else None
                         ),
                     )
+                    provider_ref = row.provider_ref or target.provider_ref
                 elif row.backend.startswith("backup-opendal-"):
-                    destination = _backup_destination_module.destination_for_ownership(
-                        row
-                    )
+                    destination = backup_destination.destination_for_ownership(row)
                     if destination is None:
                         settle(
                             StorageObjectState.PENDING,
@@ -229,7 +230,7 @@ def reconcile_backup_publications(
                         committed.etag = info.etag
                         committed.version_id = info.version_id
                         destination.download_owned(committed, candidate)
-                        _snapshot_module._validate_created_archive_payload(candidate)
+                        archive_format.validate_archive_payload(candidate)
                     finally:
                         candidate.unlink(missing_ok=True)
                     receipt = CreationReceipt(
@@ -242,6 +243,7 @@ def reconcile_backup_publications(
                         version_id=info.version_id,
                         provider_ref=row.provider_ref,
                     )
+                    provider_ref = row.provider_ref
                 else:
                     if row.backend == "backup-s3" or row.backend.startswith(
                         "backup-opendal-"
@@ -256,20 +258,13 @@ def reconcile_backup_publications(
                         )
                         continue
                     raise RuntimeError("backup_publication_backend_unavailable")
-                assert receipt is not None
                 complete_publication(
                     session,
                     publication_reservation,
                     receipt,
                     object_kind="backup",
                     sha256=row.sha256,
-                    provider_ref=(row.provider_ref or target.provider_ref)
-                    if row.backend == "backup-s3"
-                    else row.provider_ref
-                    if row.backend.startswith("backup-opendal-")
-                    else provider_ref_for_backend(
-                        LocalStorageBackend(), namespace=row.namespace
-                    ),
+                    provider_ref=provider_ref,
                 )
                 reconciled += 1
             except RuntimeError as exc:

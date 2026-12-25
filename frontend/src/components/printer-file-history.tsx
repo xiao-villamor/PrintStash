@@ -304,6 +304,8 @@ interface PrinterFilesProps {
   files: readonly PrinterFileRead[];
   activeFilename?: string | null;
   authBlockReason?: string | null;
+  startBlockReason?: string | null;
+  deletionBlockReason?: string | null;
   startingId: number | null;
   deletingId: number | null;
   syncing: boolean;
@@ -314,11 +316,106 @@ interface PrinterFilesProps {
   onOpenJobs: () => void;
 }
 
+function offersStart(printer: PrinterRead, file: PrinterFileRead) {
+  return (
+    printer.provider !== "bambu_lan" ||
+    (file.plate_index != null &&
+      file.file_id != null &&
+      file.original_filename?.toLowerCase().endsWith(".gcode.3mf") &&
+      file.remote_filename.toLowerCase().endsWith(".3mf") &&
+      ["upload_history", "vault_marker"].includes(file.matched_by)) ||
+    /\.(?:gcode|gco|g)$/i.test(file.remote_filename)
+  );
+}
+
+function SelectedFileActions({
+  printer,
+  file,
+  active,
+  authBlockReason,
+  startBlockReason,
+  deletionBlockReason,
+  startingId,
+  deletingId,
+  onStart,
+  onDelete,
+}: Pick<
+  PrinterFilesProps,
+  | "printer"
+  | "authBlockReason"
+  | "startBlockReason"
+  | "deletionBlockReason"
+  | "startingId"
+  | "deletingId"
+  | "onStart"
+  | "onDelete"
+> & { file: PrinterFileRead; active: boolean }) {
+  const startBlockReasonId = useId();
+  const selectionBusy = startingId !== null || deletingId !== null;
+  return (
+    <>
+      <div className="printer-explorer-actions">
+        {offersStart(printer, file) && (
+          <Button
+            size="sm"
+            onClick={() => onStart(file)}
+            loading={startingId === file.id}
+            disabled={
+              !printer.access.can_print ||
+              !printer.capabilities.can_start ||
+              startBlockReason != null ||
+              selectionBusy
+            }
+            aria-describedby={startBlockReason ? startBlockReasonId : undefined}
+            title={authBlockReason ?? startBlockReason ?? uiText("Start this printer file")}
+          >
+            {uiText("Start")}
+          </Button>
+        )}
+        {file.model_id && (
+          <Button asChild size="sm" variant="outline">
+            <Link href={`/models/${file.model_id}`}>{uiText("Open Model")}</Link>
+          </Button>
+        )}
+        {printer.provider !== "bambu_lan" && (
+          <Button
+            size="sm"
+            variant="danger"
+            onClick={() => onDelete(file)}
+            loading={deletingId === file.id}
+            disabled={
+              !printer.access.can_admin ||
+              printer.provider !== "moonraker" ||
+              selectionBusy ||
+              active ||
+              deletionBlockReason != null
+            }
+            title={
+              active
+                ? uiText("Cannot delete active print file")
+                : (authBlockReason ?? deletionBlockReason ?? uiText("Delete this printer file"))
+            }
+          >
+            {uiText("Delete")}
+          </Button>
+        )}
+      </div>
+      {startBlockReason && (
+        <p id={startBlockReasonId} className="mt-2 text-xs text-muted-foreground">
+          {startBlockReason}
+        </p>
+      )}
+    </>
+  );
+}
+
 export function PrinterFiles({
   printer,
   files,
   activeFilename,
   authBlockReason,
+  startBlockReason,
+  deletionBlockReason,
   startingId,
   deletingId,
   syncing,
@@ -369,7 +466,6 @@ export function PrinterFiles({
     setSelectedId(null);
   }
 
-  const selectionBusy = startingId !== null || deletingId !== null;
   const activeSelection = selected !== undefined && selected.remote_filename === activeFilename;
   const librarySource =
     selected?.model_id &&
@@ -587,55 +683,18 @@ export function PrinterFiles({
                       [uiText("Last seen"), dateValue(selected.last_seen_at)],
                     ]}
                   />
-                  <div className="printer-explorer-actions">
-                    {(printer.provider !== "bambu_lan" ||
-                      (selected.plate_index != null &&
-                        selected.file_id != null &&
-                        selected.original_filename?.toLowerCase().endsWith(".gcode.3mf") &&
-                        selected.remote_filename.toLowerCase().endsWith(".3mf") &&
-                        ["upload_history", "vault_marker"].includes(selected.matched_by)) ||
-                      /\.(?:gcode|gco|g)$/i.test(selected.remote_filename)) && (
-                      <Button
-                        size="sm"
-                        onClick={() => onStart(selected)}
-                        loading={startingId === selected.id}
-                        disabled={
-                          !printer.access.can_print ||
-                          !printer.capabilities.can_start ||
-                          selectionBusy
-                        }
-                        title={authBlockReason ?? uiText("Start this printer file")}
-                      >
-                        {uiText("Start")}
-                      </Button>
-                    )}
-                    {selected.model_id && (
-                      <Button asChild size="sm" variant="outline">
-                        <Link href={`/models/${selected.model_id}`}>{uiText("Open Model")}</Link>
-                      </Button>
-                    )}
-                    {printer.provider !== "bambu_lan" && (
-                      <Button
-                        size="sm"
-                        variant="danger"
-                        onClick={() => onDelete(selected)}
-                        loading={deletingId === selected.id}
-                        disabled={
-                          !printer.access.can_admin ||
-                          printer.provider !== "moonraker" ||
-                          selectionBusy ||
-                          activeSelection
-                        }
-                        title={
-                          activeSelection
-                            ? uiText("Cannot delete active print file")
-                            : (authBlockReason ?? uiText("Delete this printer file"))
-                        }
-                      >
-                        {uiText("Delete")}
-                      </Button>
-                    )}
-                  </div>
+                  <SelectedFileActions
+                    printer={printer}
+                    file={selected}
+                    active={activeSelection}
+                    authBlockReason={authBlockReason}
+                    startBlockReason={startBlockReason}
+                    deletionBlockReason={deletionBlockReason}
+                    startingId={startingId}
+                    deletingId={deletingId}
+                    onStart={onStart}
+                    onDelete={onDelete}
+                  />
                 </>
               ) : (
                 <p className="mt-2 text-sm text-muted-foreground">

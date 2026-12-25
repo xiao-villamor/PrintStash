@@ -15,7 +15,26 @@ from sqlmodel import Field
 
 from app.db.enum_columns import EnumText, enum_check
 from app.db.models.base import SQLModel
-from app.schemas.expenses import ExpenseCategory, ExpenseScope
+
+
+class ExpenseCategory(StrEnum):
+    CONSUMABLE = "consumable"
+    HARDWARE = "hardware"
+    LABOR = "labor"
+    LICENSING = "licensing"
+    PACKAGING = "packaging"
+    SHIPPING = "shipping"
+    OVERHEAD = "overhead"
+    COMMISSION = "commission"
+    CUSTOM = "custom"
+
+
+class ExpenseScope(StrEnum):
+    ATTEMPT = "attempt"
+    PIECE = "piece"
+    LOT = "lot"
+    SHIPMENT = "shipment"
+    PERIOD = "period"
 
 
 class ExpenseMode(StrEnum):

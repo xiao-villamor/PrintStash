@@ -24,7 +24,7 @@ description: >-
 
   - Index an existing folder in place instead of copying it.
 
-  - Send prints and follow jobs on Klipper/Moonraker, with beta support for
+  - Send prints and follow jobs on Klipper/Moonraker,
   OctoPrint, PrusaLink, Bambu Lab (LAN) and Elegoo printers.
 releaseNotes: >-
   Version 0.17.1 adds German and Simplified Chinese to the interface, and in

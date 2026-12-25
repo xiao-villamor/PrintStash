@@ -134,11 +134,17 @@ test.describe("production costing", () => {
     );
 
     await page.goto("/profiles?tab=pricing");
-    await page.getByLabel("Profit margin (%)").fill("20");
-    await page.getByLabel("Tax (%)").fill("10");
-    await page.getByLabel("New template name").fill(name);
-    await page.getByRole("button", { name: "Save pricing template" }).click();
-    await expect(page.getByRole("main").getByText(name, { exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "New template", exact: true }).click();
+    const template = page.getByRole("dialog", { name: "New pricing template", exact: true });
+    await template.getByLabel("Name", { exact: true }).fill(name);
+    await template.getByLabel("Profit margin (%)").fill("20");
+    await template.getByLabel("Tax (%)").fill("10");
+    await template.getByRole("button", { name: "Save template", exact: true }).click();
+    await expect(template).toHaveCount(0);
+    const templateRow = page
+      .getByRole("table", { name: "Pricing templates", exact: true })
+      .getByRole("row", { name, exact: true });
+    await expect(templateRow).toBeVisible();
 
     const configUrl = `${api}/config`;
     const originalConfig = await page.request.get(configUrl, { headers });
@@ -164,23 +170,15 @@ test.describe("production costing", () => {
     }
 
     try {
-      await page.goto("/settings");
-      await page
-        .getByRole("navigation", { name: "Settings sections" })
-        .getByRole("button", { name: "Pricing", exact: true })
-        .click();
-      const defaults = page.getByRole("form", { name: "Default pricing" });
-      await defaults.getByLabel("Pricing template", { exact: true }).selectOption({ label: name });
-      await expect(defaults.getByLabel("Default profit margin (%)")).toHaveValue("20");
-      await expect(defaults.getByLabel("Default sales tax (%)")).toHaveValue("10");
       const defaultsWrite = page.waitForResponse(
         (response) => response.url().endsWith("/config") && response.request().method() === "PUT",
       );
-      await defaults.getByRole("button", { name: "Save default pricing" }).click();
+      await templateRow
+        .getByRole("button", { name: `Make ${name} the default`, exact: true })
+        .click();
       expect((await defaultsWrite).ok()).toBe(true);
       await page.reload();
-      await expect(defaults.getByLabel("Default profit margin (%)")).toHaveValue("20");
-      await expect(defaults.getByLabel("Default sales tax (%)")).toHaveValue("10");
+      await expect(templateRow.getByText("Default", { exact: true })).toBeVisible();
 
       await page.goto(`${modelPath}?tab=costing`);
       const form = page.getByRole("form", { name: "Production estimate" });
@@ -260,13 +258,16 @@ test.describe("production costing", () => {
       await page.setViewportSize(DESKTOP_CHROMIUM.viewport);
       await expect(form.getByLabel("Filament per copy")).toHaveValue("100");
       await form.getByRole("link", { name: "Manage profiles" }).click();
-      await page.getByRole("tab", { name: "Pricing templates" }).click();
-      await page.getByRole("button", { name: `Delete ${name}`, exact: true }).click();
+      await page.getByRole("tab", { name: "Pricing", exact: true }).click();
+      await templateRow
+        .getByRole("button", { name: `More actions for ${name}`, exact: true })
+        .click();
+      await page.getByRole("menuitem", { name: "Delete", exact: true }).click();
       await page
         .getByRole("dialog", { name: "Delete pricing template?" })
         .getByRole("button", { name: "Delete template" })
         .click();
-      await expect(page.getByRole("main").getByText(name, { exact: true })).toHaveCount(0);
+      await expect(templateRow).toHaveCount(0);
       await restorePricing();
       await page.goto(`${modelPath}?tab=costing`);
       await expect(finalPrice).toBeVisible();

@@ -1,4 +1,4 @@
-import { currentLocale, isMessageKey, type MessageKey } from "@/lib/locale";
+import { isMessageKey, type MessageKey } from "@/lib/locale";
 import { uiText } from "@/lib/locale";
 import { useUiLocale } from "@/lib/i18n";
 import { useMemo, useState } from "react";
@@ -6,6 +6,8 @@ import { AlertTriangle, CheckCircle2, HardDrive } from "lucide-react";
 
 import { AuditSchedulePanel } from "@/components/audit-schedule-panel";
 
+import { backupPlace } from "@/components/settings/backup-format";
+import { formatDateTime } from "@/components/settings/settings-format";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { SettingsCard, SettingsEmptyRow } from "@/components/settings-card";
@@ -36,23 +38,38 @@ const AUDIT_PHASE_LABELS = new Map<string, MessageKey>([
   ["auto_repair", "maintenance.phaseRepair"],
 ]);
 
-function shortOpaque(value: string | null | undefined): string {
-  return value ? `${value.slice(0, 16)}…` : uiText("unavailable");
-}
-
-function formatAuditDate(value: string): string {
-  return new Intl.DateTimeFormat(currentLocale(), {
-    dateStyle: "medium",
-    timeStyle: "short",
-  }).format(new Date(value));
-}
-
 function storageFileType(identifier: string): string {
   const name = identifier.split(/[\\/]/).at(-1) ?? identifier;
   const separator = name.lastIndexOf(".");
   return separator > -1 && separator < name.length - 1
     ? name.slice(separator + 1).toUpperCase()
     : "stored";
+}
+
+function BackupVersionFacts({
+  finding,
+  className,
+}: {
+  finding: VaultAuditFinding;
+  className: string;
+}) {
+  const { t } = useI18n();
+  const { destination, location, version_id, authorized_at } = finding.details;
+  const unrecorded = t("maintenance.backupVersionUnrecorded");
+  return (
+    <dl className={`grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 ${className}`}>
+      <dt className="text-muted-foreground">{t("maintenance.backupVersionArchive")}</dt>
+      <dd className="break-all">{finding.resource_identifier}</dd>
+      <dt className="text-muted-foreground">{t("maintenance.backupVersionDestination")}</dt>
+      <dd className="break-words">{destination ?? unrecorded}</dd>
+      <dt className="text-muted-foreground">{t("maintenance.backupVersionLocation")}</dt>
+      <dd className="break-all">{location ?? unrecorded}</dd>
+      <dt className="text-muted-foreground">{t("maintenance.backupVersionId")}</dt>
+      <dd className={version_id ? "break-all font-mono" : undefined}>{version_id || unrecorded}</dd>
+      <dt className="text-muted-foreground">{t("maintenance.backupVersionRequested")}</dt>
+      <dd>{authorized_at ? formatDateTime(authorized_at) : unrecorded}</dd>
+    </dl>
+  );
 }
 
 export function MaintenancePanel() {
@@ -79,6 +96,8 @@ export function MaintenancePanel() {
   const [verifying, setVerifying] = useState<string | null>(null);
   const [repairTarget, setRepairTarget] = useState<VaultAuditFinding | null>(null);
   const [repairing, setRepairing] = useState(false);
+
+  const deletesBackupCopy = repairTarget?.repair_action === "retry_backup_deletion";
 
   const phase = run && isActive(run) ? run.current_phase : null;
   const phaseLabel = phase ? AUDIT_PHASE_LABELS.get(phase) : undefined;
@@ -298,21 +317,21 @@ export function MaintenancePanel() {
               ) : null}
               {showFindings && (
                 <div className="flex flex-wrap gap-2">
-                  {(["all", "critical", "warning", "info"] as const).map((value) => (
+                  {(
+                    [
+                      ["all", "maintenance.severityAll", findingCount],
+                      ["critical", "maintenance.severityCritical", run.critical_count],
+                      ["warning", "maintenance.severityWarning", run.warning_count],
+                      ["info", "maintenance.severityInfo", run.info_count],
+                    ] as const
+                  ).map(([value, label, count]) => (
                     <Button
                       key={value}
                       size="sm"
                       variant={severity === value ? "secondary" : "ghost"}
                       onClick={() => setSeverity(value)}
                     >
-                      {value}
-                      {value === "all"
-                        ? ` ${findingCount}`
-                        : value === "critical"
-                          ? ` ${run.critical_count}`
-                          : value === "warning"
-                            ? ` ${run.warning_count}`
-                            : ` ${run.info_count}`}
+                      {t(label, { count })}
                     </Button>
                   ))}
                 </div>
@@ -366,11 +385,13 @@ export function MaintenancePanel() {
                         ? t("maintenance.checkIncomplete")
                         : findingCount === 0
                           ? t("maintenance.noProblems")
-                          : uiText(" No findings in this category.")}
+                          : uiText(" No problems of this kind.")}
                     </div>
                   ) : (
                     findings.map((finding) => {
                       const isUnlinked = finding.code === "unowned_blob_detected";
+                      const isStoppedDeletion =
+                        finding.code === "backup_deletion_blocked" && !finding.details_unreadable;
                       const findingLabel = `maintenance.finding.${finding.code}`;
                       const fileType = t("settings.auditFileType", {
                         type: storageFileType(finding.resource_identifier),
@@ -382,7 +403,7 @@ export function MaintenancePanel() {
                           ? t("settings.auditFileMetadata", {
                               type: fileType,
                               size: formatBytes(size),
-                              modified: formatAuditDate(modifiedAt),
+                              modified: formatDateTime(modifiedAt),
                             })
                           : size != null
                             ? t("settings.auditFileMetadataSize", {
@@ -392,7 +413,7 @@ export function MaintenancePanel() {
                             : modifiedAt
                               ? t("settings.auditFileMetadataModified", {
                                   type: fileType,
-                                  modified: formatAuditDate(modifiedAt),
+                                  modified: formatDateTime(modifiedAt),
                                 })
                               : t("settings.auditFileMetadataUnavailable", { type: fileType });
                       return (
@@ -411,9 +432,13 @@ export function MaintenancePanel() {
                                   ? t(findingLabel)
                                   : finding.code}
                             </p>
-                            <p className="truncate text-xs text-muted-foreground">
-                              {finding.resource_identifier}
-                            </p>
+                            {isStoppedDeletion ? (
+                              <BackupVersionFacts finding={finding} className="mt-1 text-xs" />
+                            ) : (
+                              <p className="truncate text-xs text-muted-foreground">
+                                {finding.resource_identifier}
+                              </p>
+                            )}
                             {isUnlinked && (
                               <p className="text-xs text-muted-foreground">{metadata}</p>
                             )}
@@ -431,7 +456,9 @@ export function MaintenancePanel() {
                                   disabled={busy || history.isError}
                                   onClick={() => setRepairTarget(finding)}
                                 >
-                                  {uiText(" Repair")}
+                                  {finding.repair_action === "retry_backup_deletion"
+                                    ? t("maintenance.deleteBackupVersion")
+                                    : uiText(" Repair")}
                                 </Button>
                               )}
                               <Button
@@ -482,50 +509,23 @@ export function MaintenancePanel() {
                 <div key={sourceRef} className="settings-list-row">
                   <div className="min-w-0">
                     <div className="min-w-0">
-                      <p className="settings-list-title">{formatAuditDate(item.created_at)}</p>
+                      <p className="settings-list-title">{formatDateTime(item.created_at)}</p>
                       <p className="text-xs text-muted-foreground">
                         {formatBytes(item.size_bytes)} ·{" "}
-                        {t("maintenance.backupFiles", { count: item.file_count })}
+                        {t("maintenance.backupFiles", { count: item.file_count })} ·{" "}
+                        {backupPlace(item)}
                       </p>
                       <p className="text-xs text-muted-foreground">
                         {result
                           ? result.valid
-                            ? uiText("{value1} members verified", {
-                                value1: String(result.checked_members),
+                            ? t("{count} files checked, all readable", {
+                                count: result.checked_members,
                               })
-                            : uiText("{value1} verification findings", {
-                                value1: String(result.findings.length),
+                            : t("{count} problems found", {
+                                count: result.findings.length,
                               })
-                          : uiText("Not verified this session")}
+                          : uiText("Not checked since you opened this page")}
                       </p>
-                      <section className="mt-2 text-xs text-muted-foreground">
-                        <h4 className="text-sm font-medium text-foreground">
-                          {t("maintenance.backupDetails")}
-                        </h4>
-                        <div className="mt-2 space-y-1 break-all font-mono text-2xs">
-                          <p>
-                            {t("settings.backupSourceLocator", {
-                              source: item.source_ref ?? t("settings.backupSourceUnavailable"),
-                            })}
-                          </p>
-                          <p>
-                            {t("settings.backupProviderRef", {
-                              provider: shortOpaque(item.provider_ref),
-                            })}
-                          </p>
-                          {item.key && <p>{t("settings.backupExactKey", { key: item.key })}</p>}
-                          {item.prefix && (
-                            <p>{t("settings.backupPrefix", { prefix: item.prefix })}</p>
-                          )}
-                          {item.archive_sha256 && (
-                            <p>
-                              {t("settings.backupSha256", {
-                                digest: shortOpaque(item.archive_sha256),
-                              })}
-                            </p>
-                          )}
-                        </div>
-                      </section>
                     </div>
                   </div>
                   <div>
@@ -545,7 +545,7 @@ export function MaintenancePanel() {
                       title={!item.source_ref ? t("settings.backupSourceUnavailable") : undefined}
                       onClick={() => void checkBackup(item)}
                     >
-                      {uiText(" Verify")}
+                      {uiText(" Check")}
                     </Button>
                   </div>
                 </div>
@@ -558,14 +558,24 @@ export function MaintenancePanel() {
         open={repairTarget !== null}
         onClose={() => setRepairTarget(null)}
         onConfirm={() => void confirmRepair()}
-        title={uiText("Repair this finding?")}
-        variant="default"
-        description={uiText(
-          "PrintStash will apply the targeted repair and record the action in the audit log. Original Artifact bytes are never replaced by thumbnail or metadata repairs.",
-        )}
-        confirmLabel={uiText("Repair")}
+        title={
+          deletesBackupCopy
+            ? t("maintenance.deleteBackupVersionTitle")
+            : uiText("Repair this problem?")
+        }
+        variant={deletesBackupCopy ? "destructive" : "default"}
+        description={
+          deletesBackupCopy
+            ? t("maintenance.retryBackupDeletionDescription")
+            : uiText(
+                "PrintStash repairs only this problem and records it in the audit log. It never changes your original files.",
+              )
+        }
+        confirmLabel={deletesBackupCopy ? t("maintenance.deleteBackupVersion") : uiText("Repair")}
         busy={repairing}
-      />
+      >
+        {deletesBackupCopy && <BackupVersionFacts finding={repairTarget} className="text-sm" />}
+      </ConfirmModal>
     </div>
   );
 }

@@ -5,7 +5,9 @@ from typing import Optional
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator
 
-from app.db.models.types import ApiKeyAccess
+from app.db.models.cameras import CameraRole
+from app.db.models.types import ApiKeyAccess, PrinterRole
+from app.schemas.instants import UtcInstant
 
 
 class LoginRequest(BaseModel):
@@ -50,8 +52,31 @@ class UserRead(BaseModel):
     is_superuser: bool
     is_active: bool
     oidc_managed: bool = False
-    created_at: datetime
-    updated_at: datetime
+    created_at: UtcInstant
+    updated_at: UtcInstant
+
+
+class UserAccessCounts(BaseModel):
+    """How much one person was given; an administrator opens everything besides."""
+
+    user_id: int
+    collections: int
+    printers: int
+
+
+class UserAccessOverview(BaseModel):
+    printer_count: int
+    users: list[UserAccessCounts]
+
+
+class UserPrinterAccess(BaseModel):
+    """One printer as one person sees it; ``None`` is no grant at all."""
+
+    printer_id: int
+    name: str
+    group: Optional[str]
+    role: Optional[PrinterRole]
+    camera_role: Optional[CameraRole]
 
 
 class UserCreate(BaseModel):
@@ -82,8 +107,8 @@ class ApiKeyRead(BaseModel):
     id: int
     name: str
     prefix: str
-    created_at: datetime
-    last_used_at: Optional[datetime] = None
+    created_at: UtcInstant
+    last_used_at: Optional[UtcInstant] = None
     access: ApiKeyAccess
     expires_at: Optional[AwareDatetime]
 

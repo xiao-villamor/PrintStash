@@ -17,7 +17,14 @@
 
 import { describe, expect, it } from "vitest";
 
-import { ApiError, getErrorMessage, parseApiError, userMessage } from "@/lib/errors";
+import {
+  ApiError,
+  getErrorMessage,
+  isConnectionFailure,
+  parseApiError,
+  userMessage,
+} from "@/lib/errors";
+import { uiText } from "@/lib/locale";
 
 describe("ApiError", () => {
   it("flags 401 as an auth error", () => {
@@ -33,6 +40,24 @@ describe("ApiError", () => {
 });
 
 describe("getErrorMessage", () => {
+  it("explains how to recover from a withdrawn print revision", () => {
+    const conflict = new ApiError(409, "revision_unavailable", "");
+    expect(userMessage(conflict)).toBe(
+      "This revision is no longer available. Choose another revision.",
+    );
+  });
+
+  it.each([
+    ["backup_member_missing", /not a valid PrintStash backup/i],
+    ["backup_member_size_mismatch", /not a valid PrintStash backup/i],
+    ["backup_member_hash_mismatch", /not a valid PrintStash backup/i],
+    ["backup_telemetry_invalid", /not a valid PrintStash backup/i],
+    ["backup_restore_key_outside_storage", /same storage location/i],
+    ["backup_storage_namespace_mismatch", /same storage location/i],
+  ] as const)("explains why a backup was refused with %s", (code, reason) => {
+    expect(userMessage(new ApiError(409, code, ""))).toMatch(reason);
+  });
+
   it.each([
     ["url_target_not_public", /download the file and attach it/i],
     ["staging_expired", /capture the source again/i],
@@ -72,6 +97,18 @@ describe("getErrorMessage", () => {
     expect(getErrorMessage(code)).toBe(expected);
   });
   it.each([
+    {
+      code: "storage_write_unverified",
+      says: "Not saved: storage could not be verified. An administrator can fix this in Settings → Storage.",
+    },
+    {
+      code: "storage_root_unavailable",
+      says: "A storage folder is unavailable. An administrator can check it in Settings → Storage.",
+    },
+  ])("names the storage as the cause of a refused upload for $code", ({ code, says }) => {
+    expect(getErrorMessage(code)).toBe(says);
+  });
+  it.each([
     ["en", "Enter a valid http(s) URL for a model page or file."],
     ["es", "Introduce una URL http(s) válida de una página de modelo o un archivo."],
   ])("explains rejected input without blaming connectivity in %s", (locale, expected) => {
@@ -99,6 +136,33 @@ describe("getErrorMessage", () => {
     } finally {
       localStorage.removeItem("printstash.locale");
     }
+  });
+
+  it.each([
+    ["en", "Resolve print outcome"],
+    ["es", "Confirmar el resultado de la impresión"],
+    ["de", "Druckergebnis klären"],
+    ["fr", "Confirmer le résultat de l’impression"],
+    ["ja", "プリント結果を確定"],
+    ["zh-CN", "确认打印结果"],
+  ])("points an unanswered start to the action that closes it in %s", (locale, action) => {
+    localStorage.setItem("printstash.locale", locale);
+    try {
+      const message = userMessage(new ApiError(409, "start_unanswered", ""));
+      expect(uiText("Resolve print outcome")).toBe(action);
+      expect(message).toContain(action);
+      expect(message).toContain(uiText("Recent"));
+      expect(message).not.toContain("start_unanswered");
+    } finally {
+      localStorage.removeItem("printstash.locale");
+    }
+  });
+
+  it.each([
+    ["queue_job_not_resolvable", /refresh the queue/i],
+    ["printer_still_active", /wait for it to finish or cancel it/i],
+  ])("explains why a job cannot be closed for %s", (code, action) => {
+    expect(userMessage(new ApiError(409, code, ""))).toMatch(action);
   });
 
   it("names an unknown code so a report can quote it", () => {
@@ -149,6 +213,7 @@ describe("getErrorMessage", () => {
     ["collection_has_active_imports", /Pending Import still targets this collection/],
     ["collection_used_by_external_library", /External Library still files into this collection/],
     ["collection_parent_in_trash", /parent folder is in the Trash/],
+    ["root_collection_admin_required", /restore the folder first/],
   ])("explains the Trash refusal %s", (code, sentence) => {
     const message = userMessage(new ApiError(409, code, ""));
     expect(message).toMatch(sentence);
@@ -265,6 +330,13 @@ describe("provider connection errors", () => {
     );
   });
 
+  it("explains a rejected printer inventory", () => {
+    const message = userMessage(new ApiError(502, "provider_invalid_response", "", "abc123"));
+    expect(message).toBe(
+      "The provider sent an invalid response. Try again later. Reference: abc123",
+    );
+  });
+
   it("explains an invalid provider response", () => {
     expect(userMessage(new Error('HTTP 502: {"detail":"provider_response_invalid"}'))).toMatch(
       /provider.*response/i,
@@ -359,5 +431,29 @@ describe("localized error recovery", () => {
     } finally {
       localStorage.removeItem("printstash.locale");
     }
+  });
+});
+
+describe("isConnectionFailure", () => {
+  it.each([
+    ["Chromium", new TypeError("Failed to fetch")],
+    ["Chromium mid-answer", new TypeError("network error")],
+    ["Firefox", new TypeError("NetworkError when attempting to fetch resource.")],
+    ["Safari", new TypeError("The network connection was lost.")],
+    ["a proxy's own page", new ApiError(502, "502", "<html>Bad Gateway</html>")],
+    ["a proxy timeout", new ApiError(504, "504", "")],
+  ])("recognizes %s", (_label, cause) => {
+    expect(isConnectionFailure(cause)).toBe(true);
+  });
+
+  it.each([
+    ["a page fault", new TypeError("undefined is not a function")],
+    ["a cancellation", new DOMException("Upload paused", "AbortError")],
+    ["a server refusal", new ApiError(503, "restore_in_progress", "")],
+    ["a server fault", new ApiError(500, "internal_server_error", "")],
+    ["an unexplained server fault", new ApiError(500, "500", "")],
+    ["a missing resource", new ApiError(404, "404", "")],
+  ])("keeps %s final", (_label, cause) => {
+    expect(isConnectionFailure(cause)).toBe(false);
   });
 });

@@ -12,10 +12,21 @@ status. A human's failed verdict remains authoritative.
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from typing import Any
+
+import pytest
 from sqlmodel import Session
 
-from app.db.models import FilamentProfile, File, FileType, Metadata
+from app.db.models import (
+    FilamentProfile,
+    File,
+    FileRevisionStatus,
+    FileType,
+    Metadata,
+)
 from app.modules.printing import print_results
+from app.modules.work import events
 from tests.factories import (
     build_file,
     build_model,
@@ -243,3 +254,42 @@ class TestResolveCompletionCostWithoutMetadata:
         # No number is a better answer than a wrong one when planning spend.
         assert grams is None
         assert cost is None
+
+
+class TestKnownGoodNotice:
+    """An open Model page rereads the Model when a print marks its revision."""
+
+    @pytest.fixture
+    def notices(self) -> Iterator[list[tuple[str, dict[str, Any]]]]:
+        sent: list[tuple[str, dict[str, Any]]] = []
+
+        class Recorder:
+            def publish_threadsafe(self, channel: str, payload: dict[str, Any]) -> None:
+                sent.append((channel, payload))
+
+        events.bind(Recorder())
+        yield sent
+        events.bind(None)
+
+    def test_tells_the_viewers_of_the_model(
+        self, db_session: Session, notices: list
+    ) -> None:
+        row = _seed_file(db_session, sha="e")
+
+        print_results.mark_known_good_if_eligible(db_session, row.id)
+
+        assert notices == [
+            (f"model:{row.model_id}", {"type": "model", "model_id": row.model_id})
+        ]
+
+    def test_says_nothing_when_the_verdict_stays(
+        self, db_session: Session, notices: list
+    ) -> None:
+        row = _seed_file(db_session, sha="f")
+        row.revision_status = FileRevisionStatus.FAILED
+        db_session.add(row)
+        db_session.commit()
+
+        print_results.mark_known_good_if_eligible(db_session, row.id)
+
+        assert notices == []

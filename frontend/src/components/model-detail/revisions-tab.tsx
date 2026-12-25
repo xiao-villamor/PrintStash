@@ -6,6 +6,7 @@ import { uiText } from "@/lib/locale";
 import { useUiLocale } from "@/lib/i18n";
 
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { onAuthChange } from "@/lib/auth-store";
 import { getSessionVersion } from "@/lib/session-transport";
 import { ChevronRight, MoreVertical, Trash2, Wifi } from "lucide-react";
@@ -17,12 +18,15 @@ import {
   getModel,
   replaceFileTags,
 } from "@/lib/api";
+import { libraryWrite, savedEntry } from "@/lib/library-changes";
 import { useTags } from "@/lib/queries";
 import { formatBytes, timeAgo } from "@/lib/format";
 import { useGcodePlates } from "@/lib/queries/file-plates";
+import { useFileReading } from "@/lib/queries/file-reading";
 import { toast } from "@/lib/toast";
 import {
   FileRead,
+  FileRevisionUpdate,
   ArtifactOutcomeRead,
   FileRevisionStatus,
   ModelPrinterFileRead,
@@ -45,6 +49,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { EntityTagsDialog } from "@/components/entity-tags-dialog";
 import { formatPlateEstimate } from "./format-plate-estimate";
+import { MissingFact } from "./missing-fact";
 import { InspectorSection, PropertyList, PropertyRow, SoftCard } from "./inspector-section";
 import { summarizePrintEstimate } from "./print-estimate";
 import { isTypingTarget, keyboardOverlayOpen } from "@/lib/keyboard-commands";
@@ -169,8 +174,29 @@ function RevisionListRow({
   );
 }
 
+function SlicedFacts({ modelId, file }: { modelId: number; file: FileRead }) {
+  const material = file.metadata?.material_type;
+  const reading = useFileReading(modelId, material == null ? file.id : null);
+  return (
+    <>
+      <EstimateRow modelId={modelId} file={file} reading={reading} />
+      <PropertyRow label={uiText("Material")}>
+        {material ?? <MissingFact reading={reading} />}
+      </PropertyRow>
+    </>
+  );
+}
+
 /** The inspected revision's estimate, with the origin the costing view repeats. */
-function EstimateRow({ modelId, file }: { modelId: number; file: FileRead }) {
+function EstimateRow({
+  modelId,
+  file,
+  reading,
+}: {
+  modelId: number;
+  file: FileRead;
+  reading: boolean;
+}) {
   const estimates = useGcodePlates(modelId, isArchive3mf(file) ? file.id : null);
   const summary = summarizePrintEstimate(file, estimates);
   const time = summary.kind === "single" || summary.kind === "plates" ? summary.time : null;
@@ -192,11 +218,7 @@ function EstimateRow({ modelId, file }: { modelId: number; file: FileRead }) {
   return (
     <PropertyRow label={uiText("modelDetail.estimate")}>
       <div className="min-w-0">
-        {text ? (
-          <span className="tabular-nums">{text}</span>
-        ) : (
-          <span className="text-muted-foreground">{uiText("Not in the file")}</span>
-        )}
+        {text ? <span className="tabular-nums">{text}</span> : <MissingFact reading={reading} />}
         {origin && <span className="block text-muted-foreground">{origin}</span>}
       </div>
     </PropertyRow>
@@ -269,6 +291,7 @@ export function RevisionsTab({
   jobs?: ModelPrintJobRead[] | null;
 }) {
   useUiLocale();
+  const client = useQueryClient();
   const { auth, saving, update, remove } = useRevisionUpdater(modelId, onModel);
   const { data: availableTags = [] } = useTags();
   const [localInspectedId, setLocalInspectedId] = useState(gcodeFiles[0]?.id ?? null);
@@ -305,7 +328,7 @@ export function RevisionsTab({
   const [revisionLabel, setRevisionLabel] = useState("");
   const [revisionStatus, setRevisionStatus] = useState<FileRevisionStatus | "">("");
   const [revisionNotes, setRevisionNotes] = useState("");
-  const [revisionRecommended, setRevisionRecommended] = useState(false);
+  const [recommendOnSave, setRecommendOnSave] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<FileRead | null>(null);
   const [deleteBusy, setDeleteBusy] = useState(false);
   const [selecting, setSelecting] = useState(false);
@@ -380,16 +403,17 @@ export function RevisionsTab({
     setRevisionLabel(file.revision_label ?? "");
     setRevisionStatus(file.revision_status ?? "");
     setRevisionNotes(file.revision_notes ?? "");
-    setRevisionRecommended(file.is_recommended);
+    setRecommendOnSave(false);
   }
 
   async function saveRevision(file: FileRead) {
-    const ok = await update(file, {
+    const patch: FileRevisionUpdate = {
       revision_label: revisionLabel,
       revision_status: revisionStatus || null,
       revision_notes: revisionNotes,
-      is_recommended: revisionRecommended,
-    });
+    };
+    if (recommendOnSave) patch.is_recommended = true;
+    const ok = await update(file, patch);
     if (ok) setEditingRevisionId(null);
   }
 
@@ -420,8 +444,12 @@ export function RevisionsTab({
     if (selectedRevisionIds.size === 0) return;
     setBatchBusy(true);
     try {
-      await batchSetRevisionLabels(Array.from(selectedRevisionIds), batchLabel);
-      onModel(await getModel(modelId));
+      onModel(
+        await libraryWrite(client, savedEntry(client, "model"), async () => {
+          await batchSetRevisionLabels(Array.from(selectedRevisionIds), batchLabel);
+          return getModel(modelId);
+        }),
+      );
       toast.success(
         uiText("Updated {value1} revision labels", { value1: String(selectedRevisionIds.size) }),
       );
@@ -437,7 +465,11 @@ export function RevisionsTab({
 
   async function saveArtifactTags(file: FileRead, tags: string[]) {
     try {
-      onModel(await replaceFileTags(modelId, file.id, tags));
+      onModel(
+        await libraryWrite(client, savedEntry(client, "model"), () =>
+          replaceFileTags(modelId, file.id, tags),
+        ),
+      );
       toast.success(
         uiText("Tags updated for {value1}", { value1: String(file.original_filename) }),
       );
@@ -784,14 +816,7 @@ export function RevisionsTab({
                           </DropdownMenu>
                         </div>
                         <PropertyList label={uiText("Revision facts")}>
-                          <EstimateRow modelId={modelId} file={f} />
-                          <PropertyRow label={uiText("Material")}>
-                            {f.metadata?.material_type ?? (
-                              <span className="text-muted-foreground">
-                                {uiText("Not in the file")}
-                              </span>
-                            )}
-                          </PropertyRow>
+                          <SlicedFacts modelId={modelId} file={f} />
                           <PropertyRow label={uiText("Printed")}>
                             <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
                               <RevisionResults fileId={f.id} jobs={jobs} />
@@ -923,7 +948,7 @@ export function RevisionsTab({
                             </label>
                             <ChoiceField
                               label={uiText("Recommended Revision")}
-                              value={revisionRecommended ? "recommend" : "keep"}
+                              value={recommendOnSave ? "recommend" : "keep"}
                               options={[
                                 { value: "keep", label: uiText("Keep current recommendation") },
                                 {
@@ -931,7 +956,7 @@ export function RevisionsTab({
                                   label: uiText("Make this Revision recommended"),
                                 },
                               ]}
-                              onChange={(value) => setRevisionRecommended(value === "recommend")}
+                              onChange={(value) => setRecommendOnSave(value === "recommend")}
                               inline
                             />
                             <p className="border-t border-border pt-4 text-xs text-muted-foreground">

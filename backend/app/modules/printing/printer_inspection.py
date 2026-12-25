@@ -4,7 +4,7 @@ from collections.abc import Mapping
 from math import isfinite
 from typing import Any
 
-from pydantic import TypeAdapter, ValidationError
+from pydantic import JsonValue, TypeAdapter, ValidationError
 
 from app.schemas.printer_inspection import (
     ActiveBedMesh,
@@ -15,6 +15,7 @@ from app.schemas.printer_inspection import (
     RecordedHeaterSample,
     UnconfiguredBedMesh,
 )
+from app.schemas.printers import MoonrakerConfigRead
 
 # The status chart covers five minutes; an inclusive one-second grid needs 301 slots.
 _HISTORY_SLOTS = 301
@@ -29,6 +30,35 @@ def _object(value: object) -> Mapping[str, Any]:
     if not isinstance(value, Mapping):
         raise InvalidInspectionResponse
     return value
+
+
+def _configuration_result(reply: dict[str, JsonValue]) -> dict[str, JsonValue]:
+    match reply:
+        case {"result": dict() as result} if "error" not in reply:
+            return result
+        case _:
+            raise InvalidInspectionResponse
+
+
+def read_configuration(
+    printer_id: int,
+    *,
+    server_info: dict[str, JsonValue],
+    printer_info: dict[str, JsonValue],
+    server_config: dict[str, JsonValue],
+    printer_config: dict[str, JsonValue],
+) -> MoonrakerConfigRead:
+    """Only publish a complete set of successful Moonraker replies."""
+    status = _configuration_result(printer_config).get("status")
+    if not isinstance(status, dict):
+        raise InvalidInspectionResponse
+    return MoonrakerConfigRead(
+        printer_id=printer_id,
+        server_info=_configuration_result(server_info),
+        printer_info=_configuration_result(printer_info),
+        moonraker_config=_configuration_result(server_config),
+        klipper_config=status,
+    )
 
 
 def _finite_number(value: object) -> float | None:

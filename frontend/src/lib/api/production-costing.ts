@@ -42,6 +42,17 @@ export function createPricingTemplate(template: Omit<PricingTemplate, "id">) {
   return sendJson<PricingTemplate>(templatesPath, "POST", template);
 }
 
+/** Replaces a template only while it still holds the values the editor started from. */
+export function updatePricingTemplate(
+  { id, ...expected }: PricingTemplate,
+  template: Omit<PricingTemplate, "id">,
+) {
+  return sendJson<PricingTemplate>(`${templatesPath}/${encodeURIComponent(id)}`, "PUT", {
+    ...template,
+    expected,
+  });
+}
+
 export function deletePricingTemplate(id: string) {
   return sendAction(`${templatesPath}/${encodeURIComponent(id)}`, "DELETE");
 }

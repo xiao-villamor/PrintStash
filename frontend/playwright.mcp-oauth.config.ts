@@ -1,6 +1,6 @@
+import { backendShutdown, realInstallation } from "./scripts/playwright-installation";
 import { defineConfig } from "@playwright/test";
-import { resolve } from "node:path";
-import { MCP_ADMIN } from "./tests/e2e-real/mcp-oauth/harness";
+import { MCP_ADMIN, MCP_CALLBACK_PORT } from "./tests/e2e-real/mcp-oauth/harness";
 import { DESKTOP_CHROMIUM } from "./tests/playwright-desktop";
 
 // MCP OAuth sign-in against a production replica: the real backend with remote
@@ -11,6 +11,8 @@ const port = Number(process.env.PLAYWRIGHT_MCP_PORT ?? 3450);
 const innerPort = Number(process.env.PLAYWRIGHT_MCP_INNER_PORT ?? 3451);
 const apiPort = Number(process.env.PLAYWRIGHT_MCP_API_PORT ?? 8450);
 const origin = `https://127.0.0.1:${port}`;
+
+const installation = realInstallation(apiPort, port, [innerPort, MCP_CALLBACK_PORT]);
 
 export default defineConfig({
   testDir: "./tests/e2e-real/mcp-oauth",
@@ -35,14 +37,13 @@ export default defineConfig({
   },
   webServer: [
     {
-      command: "bash tests/e2e-real/scripts/start-backend.sh",
+      command: "exec bash tests/e2e-real/scripts/start-backend.sh",
+      gracefulShutdown: backendShutdown,
       url: `http://127.0.0.1:${apiPort}/api/v1/health`,
-      reuseExistingServer: !process.env.CI,
+      reuseExistingServer: false,
       timeout: 240_000,
       env: {
-        PLAYWRIGHT_REAL_API_PORT: String(apiPort),
-        // Absolute: the backend script changes into backend/ before the API reads it.
-        PLAYWRIGHT_REAL_DATA_DIR: resolve("tests/e2e-real/.mcp-oauth-data"),
+        ...installation,
         VAULT_MCP_PUBLIC_URL: `${origin}/mcp`,
         VAULT_SETUP_MODE: "environment",
         VAULT_SETUP_ADMIN_USERNAME: MCP_ADMIN.username,
@@ -55,9 +56,10 @@ export default defineConfig({
       gracefulShutdown: { signal: "SIGTERM", timeout: 10_000 },
       url: origin,
       ignoreHTTPSErrors: true,
-      reuseExistingServer: !process.env.CI,
+      reuseExistingServer: false,
       timeout: 240_000,
       env: {
+        PLAYWRIGHT_MCP_STATE_DIR: `${installation.PLAYWRIGHT_REAL_DATA_DIR}/mcp-oauth`,
         PLAYWRIGHT_MCP_PORT: String(port),
         PLAYWRIGHT_MCP_INNER_PORT: String(innerPort),
         PLAYWRIGHT_MCP_API_PORT: String(apiPort),

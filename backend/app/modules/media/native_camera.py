@@ -5,13 +5,17 @@ from __future__ import annotations
 from collections.abc import Callable
 from functools import cache
 from types import ModuleType
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from printstash_core.mesh import rasterizer as core
 from printstash_core.mesh.render_geometry import PreparedRender
 
 from . import native_render
 from .native_render import StudioCheck
+
+if TYPE_CHECKING:
+    import numpy as np
+    from numpy.typing import NDArray
 
 
 def _check_studio(module: ModuleType) -> StudioCheck:
@@ -76,7 +80,9 @@ def _ordered_rotation(module: ModuleType) -> bool:
     return True
 
 
-def rotate_points(points: Any, center: Any, rotation: Any) -> Any:
+def rotate_points(
+    points: core.FloatArray, center: core.FloatArray, rotation: core.FloatArray
+) -> core.FloatArray:
     """Rotate a camera frame or a bounded sample with the checked order."""
     import numpy as np
 
@@ -95,7 +101,9 @@ def rotate_points(points: Any, center: Any, rotation: Any) -> Any:
     return np.frombuffer(result, dtype=np.float64).reshape(points.shape)
 
 
-def streaming_depth(width: int, height: int, center: Any, rotation: Any) -> Any:
+def streaming_depth(
+    width: int, height: int, center: core.FloatArray, rotation: core.FloatArray
+) -> Any:
     """One bounded depth buffer and camera across all chunks of a streamed STL."""
     if not (
         1 <= width <= native_render.MAX_WIDTH
@@ -155,7 +163,7 @@ def _matches_pillow(module: ModuleType) -> bool:
     )
 
 
-def _finish_2x(frame: Any, brightness: Any) -> bytes | None:
+def _finish_2x(frame: core.UInt8Array, brightness: NDArray[np.float32]) -> bytes | None:
     # Pillow can filter tall frames vertically first. Rounding between
     # passes makes the two orders observably different at alpha edges.
     height, width = brightness.shape
@@ -194,14 +202,14 @@ class StudioRasteriser:
     def draw_studio(
         self,
         geometry: PreparedRender,
-        rotation: Any,
+        rotation: core.FloatArray,
         handedness: float,
         width: int,
         height: int,
         margin: float,
         chunk: int,
-        shade: Any,
-        base_color: Any,
+        shade: core.Shade,
+        base_color: core.FloatArray,
     ) -> core.CameraFrame | None:
         import numpy as np
 

@@ -1,11 +1,13 @@
-"""A migrated verified direct send retains stock until dispatch is resolved."""
+"""Dispatch checks the revision before each command and retains unresolved claims."""
 
 from decimal import Decimal
 from pathlib import Path
 from unittest.mock import AsyncMock
 
 import pytest
-from sqlmodel import Session, create_engine, select
+from printstash_core.printers.models import ProviderError
+from sqlalchemy.exc import OperationalError
+from sqlmodel import Session, create_engine, delete, select
 
 from alembic import command
 from app.core.time import utcnow
@@ -47,6 +49,105 @@ from tests.factories import (
 from tests.factories.stock_reservations import build_plain_demand
 
 
+class TestAuthorizeUpload:
+    def test_rejects_a_revision_from_another_model(self, make_model, make_file):
+        artifact = make_file(make_model(), filename="part.gcode")
+        other = make_model()
+
+        with pytest.raises(ProviderError) as raised:
+            dispatch_leases.authorize_upload(artifact.id, other.id, managed=False)
+
+        assert raised.value.code == "revision_unavailable"
+
+
+class TestLockRevision:
+    @pytest.mark.postgres
+    def test_a_purge_waits_for_the_job_that_locked_the_revision(self):
+        url = fresh_postgres_database("lock_revision")
+        run_migrations(url)
+        engine = create_engine(
+            normalize_database_url(url),
+            connect_args={"options": "-c lock_timeout=500"},
+        )
+        try:
+            with Session(engine) as sender, Session(engine) as purge:
+                artifact = a_gcode_artifact(sender, "Contended plate")
+                file_id, model_id = artifact.id, artifact.model_id
+                sender.commit()
+
+                assert dispatch_leases.lock_revision(sender, file_id, model_id)
+
+                with pytest.raises(OperationalError, match="lock timeout"):
+                    purge.exec(delete(File).where(File.id == file_id))
+                purge.rollback()
+                build_print_job(sender, sender.get_one(File, file_id))
+                sender.commit()
+                assert sender.exec(select(PrintJob.file_id)).all() == [file_id]
+        finally:
+            engine.dispose()
+
+
+class TestDispatchAttempt:
+    @pytest.mark.parametrize("write", ["start", "fail", "withdraw", "complete"])
+    def test_a_replaced_attempt_leaves_the_retry_alone(
+        self, db_session, make_model, make_file, make_printer, make_print_job, write
+    ):
+        artifact = make_file(make_model(), filename="part.gcode")
+        printer = make_printer()
+        retry = make_print_job(
+            artifact,
+            printer=printer,
+            source="vault",
+            state=PrintJobState.UPLOADING,
+            dispatch_attempts=1,
+        )
+        assert dispatch_leases.acquire(db_session, printer.id, retry.id)
+        db_session.commit()
+        replaced = dispatch_leases.DispatchAttempt(retry.id, 0)
+
+        if write == "start":
+            with pytest.raises(ProviderError, match="dispatch_outcome_unknown"):
+                dispatch_leases.begin_start(replaced)
+        elif write == "fail":
+            assert not dispatch_leases.fail(db_session, replaced, "printer_offline")
+        elif write == "withdraw":
+            assert not dispatch_leases.withdraw(db_session, replaced, printer.id)
+        else:
+            assert not dispatch_leases.complete_upload(db_session, replaced)
+        db_session.commit()
+
+        db_session.refresh(retry)
+        assert retry.state is PrintJobState.UPLOADING
+        assert retry.start_requested_at is None
+        lease = db_session.get_one(PrinterDispatchLease, printer.id)
+        assert lease.job_id == retry.id
+
+
+class TestBeginStart:
+    def test_preserves_the_first_request_on_replay(
+        self, db_session, make_model, make_file, make_printer, make_print_job
+    ):
+        artifact = make_file(make_model(), filename="part.gcode")
+        printer = make_printer()
+        job = make_print_job(
+            artifact, printer=printer, source="vault", state=PrintJobState.UPLOADING
+        )
+        job_id, printer_id = job.id, printer.id
+        assert dispatch_leases.acquire(db_session, printer_id, job_id)
+        db_session.commit()
+        attempt = dispatch_leases.DispatchAttempt.of(job)
+        requested_at = dispatch_leases.begin_start(attempt)
+
+        with pytest.raises(ProviderError) as raised:
+            dispatch_leases.begin_start(attempt)
+
+        assert raised.value.code == "dispatch_outcome_unknown"
+        db_session.refresh(job)
+        assert job.start_requested_at == requested_at
+        assert job.start_confirmed_at is None
+        assert db_session.get_one(PrinterDispatchLease, printer_id).job_id == job_id
+
+
 class TestSettleUnknown:
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
@@ -62,11 +163,7 @@ class TestSettleUnknown:
         )
         config = _alembic_config(url)
         previous_factory = get_session_factory()
-        if dialect == "postgres":
-            run_migrations(url)
-            command.downgrade(config, "d894076ee590")
-        else:
-            command.upgrade(config, "d894076ee590")
+        run_migrations(url)
         engine = create_engine(normalize_database_url(url))
         monkeypatch.setattr(
             spoolman.SpoolmanClient,
@@ -118,6 +215,7 @@ class TestSettleUnknown:
                 assert dispatch_leases.acquire(session, printer_id, job_id)
                 session.commit()
 
+            command.downgrade(config, "d894076ee590")
             command.upgrade(config, "head")
             override_session_factory(SQLiteSessionFactory(engine))
             candidate = spool_reservations.StockCandidate(file_id, None, plan, target)

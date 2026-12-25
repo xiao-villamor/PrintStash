@@ -36,10 +36,10 @@ test.describe("background work", () => {
     await admin.goto("/settings?section=work");
     const thumbnails = admin
       .getByRole("listitem")
-      .filter({ has: admin.getByText("thumbnail", { exact: true }) });
-    await thumbnails.getByRole("button", { name: "Regenerate all" }).click();
-    await admin.getByRole("dialog").getByRole("button", { name: "Regenerate" }).click();
-    await expect(admin.getByText("Re-deriving every thumbnail")).toBeVisible();
+      .filter({ has: admin.getByText("Model images", { exact: true }) });
+    await thumbnails.getByRole("button", { name: "Create all again" }).click();
+    await admin.getByRole("dialog").getByRole("button", { name: "Create all again" }).click();
+    await expect(admin.getByText("Creating again: Model images")).toBeVisible();
 
     await expect
       .poll(
@@ -75,7 +75,7 @@ test.describe("derivative processing policy", () => {
     expect(enabled.ok()).toBe(true);
     await page.goto("/settings?section=work");
     const mesh = page.getByRole("switch", {
-      name: "Mesh metadata and preview images",
+      name: "3D files",
       exact: true,
     });
     await expect(mesh).toBeChecked();
@@ -94,7 +94,7 @@ test.describe("derivative processing policy", () => {
       try {
         await settings.goto("/settings?section=work");
         const policy = settings.getByRole("switch", {
-          name: "Mesh metadata and preview images",
+          name: "3D files",
           exact: true,
         });
         await expect(policy).not.toBeChecked();

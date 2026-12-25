@@ -6,8 +6,9 @@ saving. Mark the preferred view **Primary camera**. Open **Cameras** on the
 printer page to select an enabled view. The camera button on a fleet card opens
 that printer's viewer.
 
-Camera access is granted per user and per printer in **Settings → Access →
-Printer access**. Select a user and printer, then set **Camera access**.
+Camera access is granted per user and per printer in **Settings → Users**. Open
+the person, open the access menu of the printer and choose a level under
+**Cameras**.
 View allows snapshot and available live playback. Manage also allows testing
 saved cameras and changing their names, enabled and primary settings, or
 removing them. Superusers administer grants and configure source URLs and

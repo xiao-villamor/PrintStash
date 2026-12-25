@@ -3,13 +3,21 @@
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
-from printstash_core.search.passages import SubjectType
-from sqlmodel import select
+from printstash_core.search.passages import SearchSubject, SubjectType
+from sqlmodel import select, update
 
-from app.core.errors import OperationError
-from app.db.models import Document, PassageVector, SearchGenerationLease
+from app.core.errors import ErrorKind, OperationError
+from app.db.models import (
+    Document,
+    Model,
+    PassageVector,
+    SearchGenerationLease,
+    SearchPassage,
+    User,
+)
+from app.db.session import get_session_factory
 from app.modules.inference.query import close_queries
-from app.modules.search import configuration, generations, semantic
+from app.modules.search import configuration, generations, lexical_index, semantic
 from app.modules.search.retrieval import search
 from app.schemas.inference import SearchSettings
 from app.schemas.search_generations import GenerationProposal
@@ -46,6 +54,87 @@ def hybrid_library(
 
 
 class TestSearch:
+    def test_pages_hybrid_evidence_by_subject(self, db_session, hybrid_library):
+        actor, _, _, document, model = hybrid_library
+
+        first = search(db_session, actor, "Benchy", limit=1)
+        assert first.next_cursor
+        last = search(db_session, actor, "Benchy", limit=1, cursor=first.next_cursor)
+
+        (hit,) = first.items
+        assert hit.model.id == model.id
+        assert [(e.leg, e.field, e.text, e.ranges) for e in hit.evidence] == [
+            ("lexical", "title", "Benchy boat", [(0, 6)]),
+            ("semantic_text", "title", "Benchy boat", [(0, 6)]),
+        ]
+        (other,) = last.items
+        assert (other.subject_type, other.subject_id, other.model) == (
+            SubjectType.DOCUMENT,
+            document.id,
+            None,
+        )
+        assert [e.leg for e in other.evidence] == ["semantic_text"]
+        assert last.next_cursor is None
+
+    def test_rejects_stale_user_before_source_lookup(self, db_session, hybrid_library):
+        actor, *_ = hybrid_library
+        stale = actor.model_copy(update={"auth_version": actor.auth_version + 1})
+
+        with pytest.raises(OperationError, match="search_user_required"):
+            search(db_session, stale, "", source_model_id=999999)
+
+    def test_rejects_revoked_user_after_inference(
+        self, db_session, hybrid_library, healthy_embeddings
+    ):
+        actor, *_ = hybrid_library
+
+        actor_id, version = actor.id, actor.auth_version
+
+        def revoke():
+            with get_session_factory().scoped_session() as writer:
+                current = writer.get(User, actor_id)
+                assert current is not None and current is not actor
+                current.auth_version += 1
+                writer.commit()
+
+        healthy_embeddings.before_reply = revoke
+
+        with pytest.raises(OperationError, match="search_user_required"):
+            search(db_session, actor, "Benchy")
+
+        assert len(healthy_embeddings.requests) == 1
+        assert (
+            db_session.get(User, actor_id, populate_existing=True).auth_version
+            == version + 1
+        )
+        assert db_session.exec(select(SearchGenerationLease)).all() == []
+
+    def test_rejects_source_vector_withdrawn_during_search(
+        self, db_session, hybrid_library, monkeypatch
+    ):
+        from sqlmodel import delete
+
+        actor, _, _, _, model = hybrid_library
+        query = semantic.vector_store.query
+
+        def withdraw(session, **kwargs):
+            result = query(session, **kwargs)
+            session.exec(
+                delete(PassageVector).where(
+                    PassageVector.subject_type == "model",
+                    PassageVector.subject_id == model.id,
+                )
+            )
+            session.commit()
+            return result
+
+        monkeypatch.setattr(semantic.vector_store, "query", withdraw)
+
+        with pytest.raises(OperationError, match="search_model_index_pending") as error:
+            search(db_session, actor, "", source_model_id=model.id)
+
+        assert error.value.kind is ErrorKind.CONFLICT
+
     @pytest.mark.parametrize(
         "revoke,available", [(False, True), (True, False)], ids=["withdrawn", "revoked"]
     )
@@ -244,8 +333,6 @@ class TestSearch:
         self, db_session, hybrid_library, advance_generation
     ):
         from sqlalchemy import event
-
-        from app.db.session import get_session_factory
 
         actor, endpoint, _, _, _ = hybrid_library
         replacement = generations.prepare(
@@ -610,8 +697,162 @@ class TestSearch:
 
         assert parse_qs(urlsplit(result.items[0].href).query)["c"] == [collection.path]
 
+    def test_links_each_subject_type_to_its_page(
+        self,
+        db_session,
+        make_user,
+        make_model,
+        make_collection,
+        make_document,
+        make_multipart_model,
+    ):
+        from app.db.projections import content_changed
+
+        actor = make_user(superuser=True)
+        rows = {
+            "model": make_model("Bracket model"),
+            "collection": make_collection("Bracket collection"),
+            "document": make_document("Bracket document"),
+            "multipart_model": make_multipart_model(name="Bracket set"),
+        }
+        for kind, row in rows.items():
+            content_changed(db_session, kind, [row.id])
+        db_session.commit()
+        drain_search(db_session)
+
+        result = search(db_session, actor, "bracket", mode="lexical")
+
+        assert {
+            item.subject_type.value: (item.name, item.href) for item in result.items
+        } == {
+            "model": ("Bracket model", f"/models/{rows['model'].id}"),
+            "collection": ("Bracket collection", "/?c=bracket-collection"),
+            "document": ("Bracket document", f"/documents/{rows['document'].id}"),
+            "multipart_model": (
+                "Bracket set",
+                f"/multipart-models/{rows['multipart_model'].id}",
+            ),
+        }
+
+    def test_reads_a_full_page_in_as_many_statements_as_a_short_one(
+        self, db_session, make_user, make_model, make_collection
+    ):
+        from app.db.projections import content_changed
+        from tests._statements import StatementLog
+
+        actor_id = make_user(superuser=True).id
+        ids = [
+            make_model("Bracket", collection=make_collection(f"Folder {i}")).id
+            for i in range(30)
+        ]
+        content_changed(db_session, "model", ids)
+        db_session.commit()
+        drain_search(db_session)
+        log = StatementLog()
+        counts = {}
+        for limit in (3, 30):
+            db_session.expunge_all()
+            actor = db_session.get(User, actor_id)
+            with log.recording():
+                page = search(db_session, actor, "bracket", mode="lexical", limit=limit)
+            assert len(page.items) == limit
+            counts[limit] = log.count
+        assert counts[30] == counts[3]
+
+    @pytest.mark.parametrize("filtered", [False, True], ids=["all", "folder"])
+    def test_ignores_passages_without_the_word(
+        self, db_session, make_user, make_model, make_collection, filtered
+    ):
+        from app.modules.search.passages import sync_subject
+        from app.schemas.models import ModelFilters
+        from tests.factories.search_scale import replicate_models
+        from tests.fakes.sqlite_work import sqlite_work
+
+        actor = make_user(superuser=True)
+        shared = make_collection("Shared")
+        target, filler = make_model("Bracket"), make_model("Gear")
+        for model in (target, filler):
+            sync_subject(db_session, SearchSubject(SubjectType.MODEL, model.id))
+        replicate_models(db_session, [target], None, count=200)
+        db_session.execute(update(Model).values(collection_id=shared.id))
+        passage = db_session.exec(
+            select(SearchPassage).where(SearchPassage.subject_id == filler.id)
+        ).one()
+        stored = passage.model_dump(exclude={"id", "lexemes", "recipe_version"})
+        filters = ModelFilters(collection=shared.path) if filtered else None
+
+        def measure():
+            while lexical_index.rebuild_partition(db_session):
+                pass
+            db_session.commit()
+            with sqlite_work(db_session) as work:
+                page = search(
+                    db_session, actor, "bracket", mode="lexical", filters=filters
+                )
+            assert page.lexical_backend == "fts5"
+            return [item.subject_id for item in page.items], work.instructions
+
+        before, small = measure()
+        db_session.add_all(
+            SearchPassage(recipe_version=1000 + version, **stored)
+            for version in range(5000)
+        )
+        after, large = measure()
+        assert len(before) == 30
+        assert before == after
+        assert large <= small * 1.2
+
 
 class TestStructuredRetrieval:
+    def test_scopes_both_rankers_before_the_candidate_budget(
+        self,
+        db_session,
+        generation_setup,
+        healthy_embeddings,
+        advance_generation,
+        make_collection,
+        make_model,
+    ):
+        from dataclasses import replace
+
+        from app.db.models import SearchPassage
+        from app.modules.search import structured
+        from app.modules.search.access import visible_passage_ids
+        from app.modules.search.lexical_query import ordered_passages
+        from app.schemas.models import ModelFilters
+
+        actor, endpoint = generation_setup
+        make_model("Bracket")
+        collection = make_collection("Parts")
+        target = make_model("Wall bracket", collection=collection)
+        generation = generations.prepare(
+            db_session,
+            actor,
+            GenerationProposal(endpoint_id=endpoint.id, index_backend="numpy"),
+        )
+        advance_generation(generation.id)
+        filters = ModelFilters(collection=collection.path)
+        allowed = structured.passages(
+            visible_passage_ids(db_session, actor), db_session, actor, filters
+        )
+        lexical = db_session.exec(
+            ordered_passages(db_session, "bracket", allowed, limit=1)
+        ).one()
+        leg = semantic.registry(db_session, configuration.settings(db_session))[0]
+        dense = semantic.retrieve(
+            db_session,
+            actor.id,
+            actor.auth_version,
+            "bracket",
+            replace(leg, scan_limit=1),
+            types=(SubjectType.MODEL, SubjectType.DOCUMENT),
+            filters=filters,
+        )
+
+        assert db_session.get(SearchPassage, lexical.passage_id).subject_id == target.id
+        assert dense.passages == (lexical.passage_id,)
+        assert not dense.truncated
+
     def test_filters_semantic_candidates_before_scoring(
         self, db_session, hybrid_library, healthy_embeddings
     ):

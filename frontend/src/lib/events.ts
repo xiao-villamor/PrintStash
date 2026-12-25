@@ -38,6 +38,7 @@ export type EventNotice =
       progress: number | null;
       task_visible: boolean;
     }
+  | { type: "model"; model_id: number }
   | {
       type: "derivative";
       model_id: number;
@@ -146,6 +147,7 @@ function parse(data: string): EventNotice | null {
       notice.type === "analytics_insights_changed" ||
       notice.type === "subscribed" ||
       notice.type === "job" ||
+      notice.type === "model" ||
       notice.type === "derivative"
       ? notice
       : null;
@@ -291,12 +293,13 @@ export function subscribeEvents(listener: EventListener): () => void {
 }
 
 /**
- * Hear about one Model's derivatives (a placeholder becoming a thumbnail),
- * every `resync`, and the server's `subscribed` acknowledgement of this
- * Model's channel: a derivative that settled before the subscription took
- * effect was announced to nobody, so a follower refetches on that
- * acknowledgement unless it already holds the revision the acknowledgement
- * names. The server checks the viewer may see the Model.
+ * Hear about one Model's derivatives (a placeholder becoming a thumbnail), a
+ * change to the Model that no reader made (a print marking its revision), every
+ * `resync`, and the server's `subscribed` acknowledgement of this Model's
+ * channel: a derivative that settled before the subscription took effect was
+ * announced to nobody, so a follower refetches on that acknowledgement unless
+ * it already holds the revision the acknowledgement names. The server checks
+ * the viewer may see the Model.
  */
 export function followModel(modelId: number, listener: EventListener): () => void {
   const channel = `model:${modelId}`;
@@ -305,7 +308,7 @@ export function followModel(modelId: number, listener: EventListener): () => voi
       notice.type === "resync" ||
       notice.type === "derivative_policy" ||
       (notice.type === "subscribed" && notice.channel === channel) ||
-      (notice.type === "derivative" && notice.model_id === modelId)
+      ((notice.type === "derivative" || notice.type === "model") && notice.model_id === modelId)
     )
       listener(notice);
   };

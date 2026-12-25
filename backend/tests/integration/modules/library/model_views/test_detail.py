@@ -1,12 +1,19 @@
 """Editable provenance receipts preserve identity without a per-source read loop."""
 
+from datetime import datetime, timezone
+
 import pytest
 from sqlmodel import Session
 
 from app.core.errors import OperationError
 from app.db.models import LibrarySourceKind
 from app.modules.administration.runtime_config import set_external_libraries_enabled
-from app.modules.library.model_views.detail import detail, provenance_detail
+from app.modules.library import provenance
+from app.modules.library.model_views.detail import (
+    artifact_outcomes,
+    detail,
+    provenance_detail,
+)
 from tests._statements import StatementLog
 from tests.factories import build_external_library, build_file, build_model
 from tests.factories.provenance import build_cover, build_provenance_source
@@ -17,20 +24,68 @@ class TestProvenanceDetail:
         with pytest.raises(OperationError, match="model_not_found"):
             provenance_detail(db_session, 999999)
 
-    def test_scopes_cover_metadata_to_model(self, db_session: Session):
-        model = build_model(db_session)
-        source = build_provenance_source(db_session, model)
-        cover = build_cover(db_session, source)
-        other = build_model(db_session)
-        other_source = build_provenance_source(db_session, other)
-        other_cover = build_cover(db_session, other_source)
+    @pytest.mark.usefixtures("no_planner_statistics")
+    def test_scopes_cover_metadata_to_model(
+        self, db_session, make_model, make_provenance_source, make_cover, make_capture
+    ):
+        model = make_model()
+        source = make_provenance_source(model)
+        cover = make_cover(source)
+        other_source = make_provenance_source(make_model())
+        other_cover = make_cover(other_source)
+        make_capture(other_source)
+        second = make_provenance_source(model, source_item_id="789")
+        latest = datetime(2026, 1, 2, tzinfo=timezone.utc)
+        first = make_capture(source, captured_at=latest)
+        second_at_latest = make_capture(source, captured_at=latest)
+        early = make_capture(
+            source, captured_at=datetime(2026, 1, 1, tzinfo=timezone.utc)
+        )
+        db_session.connection().exec_driver_sql("ANALYZE provenance_captures")
 
         result = provenance_detail(db_session, model.id)
 
-        assert [entry.id for entry in result.sources] == [source.id]
+        assert (result.edit_version, result.edit_epoch) == (
+            model.edit_version,
+            model.edit_epoch,
+        )
+        assert [
+            (entry.id, [capture.id for capture in entry.captures])
+            for entry in result.sources
+        ] == [
+            (source.id, [second_at_latest.id, first.id, early.id]),
+            (second.id, []),
+        ]
+        assert result.sources[1].cover is None
         assert result.sources[0].cover is not None
         assert result.sources[0].cover.id == cover.id
         assert result.sources[0].cover.id != other_cover.id
+
+    def test_preserves_override_origins(
+        self, db_session, make_model, make_provenance_source
+    ):
+        model = make_model()
+        source = make_provenance_source(model)
+        for name, value in [("title", "Gear"), ("creator_name", "Sam")]:
+            provenance.set_user_override(
+                db_session, provenance_source_id=source.id, field_name=name, value=value
+            )
+        db_session.flush()
+
+        result = provenance_detail(db_session, model.id)
+
+        assert [
+            (
+                field.field_name,
+                field.captured_origin,
+                field.effective_origin,
+                field.effective_value,
+            )
+            for field in result.sources[0].fields
+        ] == [
+            ("creator_name", "inferred", "user", "Sam"),
+            ("title", "inferred", "user", "Gear"),
+        ]
 
     def test_keeps_query_count_fixed(
         self, db_session: Session, sql_statements: StatementLog
@@ -51,6 +106,20 @@ class TestProvenanceDetail:
         assert len(expanded.sources) == 10
         assert all(source.cover is not None for source in expanded.sources)
         assert sql_statements.count == initial_count
+
+
+class TestArtifactOutcomes:
+    def test_rejects_mixed_model_outcomes(self, db_session, make_model, make_file):
+        model = make_model()
+        first = make_file(model)
+        second = make_file(model)
+        foreign = make_file(make_model())
+
+        ids = [second.id, first.id, second.id]
+        rows = artifact_outcomes(db_session, model.id, ids)
+
+        assert [row["file_id"] for row in rows] == [second.id, first.id]
+        assert artifact_outcomes(db_session, model.id, [*ids, foreign.id]) == []
 
 
 class TestFileHashes:

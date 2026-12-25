@@ -11,8 +11,7 @@ Use one test per behavior, parameterized when several inputs prove the same
 invariant. Every new feature needs one e2e test for its headline capability.
 
 Read the [test-design policy](references/testing.md) before changing a test.
-It owns the matrix format, full behavior sweep, tier rules, and coverage
-floors. Load each applicable runtime reference from it. Use
+It owns the matrix format, full behavior sweep and tier rules. Load each applicable runtime reference from it. Use
 [run-tests](../run-tests/SKILL.md) for local and CI execution.
 
 ## Plan from intent and walk the implementation
@@ -67,7 +66,7 @@ quietly correct it inside a behavior-preserving refactor.
   recovery before retry, then check replay, cancellation, and late results
   where they can change outcomes. Drive the stale version and wrong scope
   explicitly. For security and data-integrity fixes, run the failing
-  regression first using the [TDD loop](../tdd/SKILL.md).
+  regression first using the `tdd` skill.
 - **Exercise compatibility.** For schema changes, upgrade representative old
   data. For wire changes, review the OpenAPI or generated contract diff and
   prove the affected producer/consumer combinations under supported versions.
@@ -84,6 +83,7 @@ quietly correct it inside a behavior-preserving refactor.
 | --- | --- |
 | Pure value, transition policy, parser, or calculation | Unit. Keep the DB and network outside the test. |
 | SQL, HTTP authorization and validation, composition, or persisted effects | Integration with real app seams and SQLite. Use PostgreSQL or another real resource when its semantics are the contract. |
+| A finding of the generated API campaign, or a new published operation | The campaign covers it from the schema. Write its regression as [the campaign guide](../run-tests/references/running-tests.md#when-the-api-campaign-fails) says. |
 | Provider, storage, or engine protocol | Contract with the normal client and contract-enforcing transport or real service. Use its defined failure controls. |
 | Headline product behavior or recovery spanning several components | Backend e2e or real-backend Playwright according to the user entry point. |
 | React state, rendering, or controls | Vitest with the existing React, Query, router, or HTTP harness. Use Playwright when browser behavior, persistence, or the full journey is the promise. |

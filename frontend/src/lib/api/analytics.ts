@@ -256,9 +256,30 @@ export interface MetricLabels {
   models: Record<string, string>;
   collections: Record<string, string>;
 }
+/** The whole ranking that a cut report's rows lead, in the measure the metric ranks by. */
+export interface RankingTotals {
+  groups: number;
+  total: number | null;
+  largest: number | null;
+}
 export interface MetricReport {
   rows: MetricReportRow[];
   labels: MetricLabels;
+  ranking?: RankingTotals | null;
+}
+/** The metrics with one group per Model or collection: as many as the library holds. */
+export const RANKED_METRICS = [
+  "top_models",
+  "printed_revisions",
+  "unprinted_models",
+  "collection_totals",
+] as const satisfies readonly ReportMetric[];
+export type RankingSort = "name" | "completed" | "print_hours" | "total_cost";
+/** The first `limit` groups in one order; the server sorts before it cuts. */
+export interface RankingCut {
+  limit: number;
+  sortBy?: RankingSort;
+  direction: "asc" | "desc";
 }
 export interface MetricReportFilter {
   from?: string;
@@ -273,6 +294,7 @@ export function getMetricReport(
   metric: ReportMetric,
   filters: MetricReportFilter,
   signal: AbortSignal,
+  cut?: RankingCut,
 ) {
   const params = new URLSearchParams();
   if (filters.from) params.set("from", filters.from);
@@ -280,6 +302,11 @@ export function getMetricReport(
   if (filters.printer) params.set("printer_id", filters.printer);
   if (filters.collection) params.set("collection_id", filters.collection);
   if (filters.material) params.set("material_type", filters.material);
+  if (cut) {
+    params.set("limit", String(cut.limit));
+    if (cut.sortBy) params.set("sort_by", cut.sortBy);
+    params.set("direction", cut.direction);
+  }
   return getJson<MetricReport | TelemetryUnavailable>(
     `/api/v1/analytics/metrics/${metric}?${params}`,
     { signal },

@@ -102,6 +102,26 @@ class TestSqlArtifactUploadManager:
 
         assert resumed.id == "upload-tie-f"
 
+    def test_starts_a_new_session_once_the_matching_one_expired(
+        self, db_session: Session, make_user, make_artifact_upload, tmp_path
+    ) -> None:
+        owner = make_user("expired-resume-owner")
+        request = replace(_upload_request(), options={"_idempotency_key": "resume"})
+        expired = make_artifact_upload(
+            owner,
+            declared_size=request.size_bytes,
+            request_json=json.dumps(
+                request.options, sort_keys=True, separators=(",", ":")
+            ),
+            expires_at=utcnow() - timedelta(seconds=1),
+        )
+        manager = SqlArtifactUploadManager(db_session, staging_root=tmp_path)
+
+        started = manager.create(request, owner)
+
+        assert started.id != expired.id
+        assert manager.plan(started.id, owner).mode == "simple"
+
     def test_offers_only_api_uploads_before_storage_is_bound(
         self, db_session: Session, tmp_path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -146,6 +166,138 @@ class TestSqlArtifactUploadManager:
             manager.plan(completed.id, owner)
         with pytest.raises(ArtifactUploadError, match="state_conflict"):
             manager.abort(completed.id, owner)
+
+    @pytest.mark.parametrize("stale", [False, True])
+    def test_abort_preserves_staging_during_ingestion(
+        self,
+        db_session: Session,
+        make_user,
+        make_artifact_upload,
+        make_artifact_upload_part,
+        tmp_path,
+        stale: bool,
+    ) -> None:
+        owner = make_user("ingesting-owner")
+        initial = (
+            ArtifactUploadState.VERIFYING if stale else ArtifactUploadState.INGESTING
+        )
+        upload = make_artifact_upload(owner, state=initial)
+        receipt = make_artifact_upload_part(upload)
+        manager = SqlArtifactUploadManager(db_session, staging_root=tmp_path)
+        directory = manager.api_adapter.session_directory(upload.id)
+        directory.mkdir(parents=True)
+        assembled = directory / "assembled.upload"
+        assembled.write_bytes(b"part")
+        version = upload.version
+        if stale:
+            version += 1
+            db_session.execute(
+                update(ArtifactUploadSession)
+                .where(ArtifactUploadSession.id == upload.id)
+                .values(state=ArtifactUploadState.INGESTING.value, version=version)
+                .execution_options(synchronize_session=False)
+            )
+            assert upload.state == ArtifactUploadState.VERIFYING
+
+        with pytest.raises(ArtifactUploadError) as refusal:
+            manager.abort(upload.id, owner)
+
+        assert assembled.read_bytes() == b"part"
+        assert str(refusal.value) == "artifact_upload_state_conflict"
+        db_session.refresh(upload)
+        assert (upload.state, upload.version) == (
+            ArtifactUploadState.INGESTING,
+            version,
+        )
+        assert manager.parts(upload) == [receipt]
+
+    def test_abort_respects_an_active_operation(
+        self,
+        db_session: Session,
+        make_user,
+        make_artifact_upload,
+        make_artifact_upload_part,
+        tmp_path,
+    ) -> None:
+        owner = make_user("uploading-owner")
+        upload = make_artifact_upload(owner, state=ArtifactUploadState.UPLOADING)
+        receipt = make_artifact_upload_part(upload)
+        manager = SqlArtifactUploadManager(db_session, staging_root=tmp_path)
+        with manager.operation(upload.id) as acquired:
+            assert acquired
+            chunk = manager.api_adapter.session_directory(upload.id) / "00000000.chunk"
+            chunk.write_bytes(b"part")
+            with pytest.raises(
+                ArtifactUploadError, match="artifact_upload_state_conflict"
+            ):
+                manager.abort(upload.id, owner)
+            assert chunk.read_bytes() == b"part"
+            assert manager.parts(upload) == [receipt]
+
+        assert manager.abort(upload.id, owner).state == ArtifactUploadState.ABORTED
+        assert not chunk.exists()
+        assert not manager.parts(upload)
+
+    def test_failed_abort_claim_preserves_bytes(
+        self,
+        db_session: Session,
+        make_user,
+        make_artifact_upload,
+        make_artifact_upload_part,
+        tmp_path,
+        monkeypatch,
+    ) -> None:
+        owner = make_user("failed-claim")
+        upload = make_artifact_upload(owner, state=ArtifactUploadState.UPLOADING)
+        part = make_artifact_upload_part(upload)
+        manager = SqlArtifactUploadManager(db_session, staging_root=tmp_path)
+        chunk = (
+            manager.api_adapter.session_directory(upload.id, create=True)
+            / "00000000.chunk"
+        )
+        chunk.write_bytes(b"part")
+
+        def unavailable():
+            raise RuntimeError("interrupted commit")
+
+        with monkeypatch.context() as patch:
+            patch.setattr(db_session, "commit", unavailable)
+            with pytest.raises(RuntimeError, match="interrupted commit"):
+                manager.abort(upload.id, owner)
+        db_session.rollback()
+
+        assert upload.state == ArtifactUploadState.UPLOADING
+        assert manager.parts(upload) == [part]
+        assert chunk.read_bytes() == b"part"
+
+    def test_can_finish_an_interrupted_abort(
+        self,
+        db_session: Session,
+        make_user,
+        make_artifact_upload,
+        make_artifact_upload_part,
+        tmp_path,
+    ) -> None:
+        owner = make_user("interrupted-abort")
+        upload = make_artifact_upload(owner, state=ArtifactUploadState.UPLOADING)
+        make_artifact_upload_part(upload)
+        manager = SqlArtifactUploadManager(db_session, staging_root=tmp_path)
+        directory = manager.api_adapter.session_directory(upload.id, create=True)
+        (directory / "00000000.chunk").write_bytes(b"part")
+        unknown = directory / "foreign"
+        unknown.write_bytes(b"keep")
+
+        with pytest.raises(OSError):
+            manager.abort(upload.id, owner)
+
+        db_session.rollback()
+        with pytest.raises(ArtifactUploadError, match="state_conflict"):
+            manager.plan(upload.id, owner)
+        assert unknown.read_bytes() == b"keep"
+        unknown.unlink()
+        assert manager.abort(upload.id, owner).state == ArtifactUploadState.ABORTED
+        assert not manager.parts(upload)
+        assert not directory.exists()
 
     def test_rejects_transfer_mode_plus_state_conflicts(
         self, db_session: Session, make_user, make_artifact_upload, tmp_path

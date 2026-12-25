@@ -29,8 +29,9 @@ from app.core.logging import get_logger
 from app.core.topology import shared_runtime, try_lease
 from app.db.models import ExternalLibrary, JobKind, LibrarySourceKind
 from app.db.session import get_session_factory
-from app.modules.administration.runtime_config import external_libraries_enabled
+from app.db.setup_state import external_libraries_enabled
 from app.modules.sources import external_library
+from app.modules.storage.filesystem import detect_fs_kind
 
 logger = get_logger(__name__)
 
@@ -152,7 +153,7 @@ class LibraryWatcher:
                 binding_state, _ = source_root_binding.root_binding_state(lib)
                 if binding_state != "bound":
                     continue
-                fs_kind = external_library.detect_fs_kind(lib.root_path)
+                fs_kind = detect_fs_kind(lib.root_path)
                 if lib.fs_kind != fs_kind:
                     lib.fs_kind = fs_kind
                     session.add(lib)
@@ -267,7 +268,7 @@ class LibraryWatcher:
                 return
             library = session.get(ExternalLibrary, library_id)
             if library is None or not external_library.should_watch(
-                library, external_library.detect_fs_kind(library.root_path)
+                library, detect_fs_kind(library.root_path)
             ):
                 return
             external_library.request_scan(session, library_id)

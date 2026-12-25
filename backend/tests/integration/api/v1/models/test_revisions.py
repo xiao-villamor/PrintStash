@@ -22,11 +22,12 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlmodel import Session
+from sqlmodel import Session, select
 
 from app.core.time import utcnow
-from app.db.models import FileType, LibrarySourceKind, Model
+from app.db.models import ApiKeyAccess, File, FileType, LibrarySourceKind, Model
 from app.db.session import get_session_factory, override_session_factory
+from app.modules.identity.auth import create_api_key
 from app.modules.storage import storage
 from tests.factories import build_external_library, build_file
 from tests.fakes.thread_sessions import ThreadBoundSessionFactory
@@ -49,6 +50,16 @@ def _large_gcode(min_bytes: int = 1_200_000) -> bytes:
 @pytest.fixture
 def model(make_model) -> Model:
     return make_model("Bracket")
+
+
+@pytest.fixture
+def key_headers(db_session, make_user):
+    def build(access: ApiKeyAccess) -> dict[str, str]:
+        owner = make_user(superuser=True)
+        _, raw_key = create_api_key(db_session, owner.id, "Script", access=access)
+        return {"Authorization": f"Bearer {raw_key}"}
+
+    return build
 
 
 @pytest.fixture
@@ -129,6 +140,75 @@ class TestAddGcodeRevision:
             assert factory.active_count == 0
         finally:
             override_session_factory(previous)
+
+    @pytest.mark.parametrize(
+        "access", [ApiKeyAccess.LIBRARY_UPLOAD, ApiKeyAccess.LIBRARY_WRITE]
+    )
+    def test_library_key_adds_a_revision_that_needs_a_test(
+        self, client, key_headers, model, local_storage, access
+    ):
+        response = client.post(
+            f"/api/v1/models/{model.id}/gcode-revisions",
+            headers=key_headers(access),
+            files={"file": ("tuned.gcode", GCODE, "text/plain")},
+        )
+
+        assert response.status_code == 200, response.text
+        (revision,) = _gcode_files(response.json())
+        assert revision["revision_status"] == "needs_test"
+
+    @pytest.mark.parametrize(
+        "outcome",
+        [
+            pytest.param({"revision_status": "known_good"}, id="known-good"),
+            pytest.param({"revision_status": "failed"}, id="failed"),
+            pytest.param({"is_recommended": "true"}, id="recommended"),
+        ],
+    )
+    def test_library_key_cannot_record_an_outcome(
+        self, client, key_headers, model, local_storage, db_session, outcome
+    ):
+        response = client.post(
+            f"/api/v1/models/{model.id}/gcode-revisions",
+            headers=key_headers(ApiKeyAccess.LIBRARY_WRITE),
+            files={"file": ("tuned.gcode", GCODE, "text/plain")},
+            data=outcome,
+        )
+
+        assert response.status_code == 403
+        assert response.json()["detail"] == "revision_outcome_denied"
+        assert (
+            db_session.exec(select(File).where(File.model_id == model.id)).all() == []
+        )
+
+    @pytest.mark.parametrize(
+        "access", [ApiKeyAccess.LIBRARY_READ, ApiKeyAccess.LIBRARY_EDIT]
+    )
+    def test_refuses_a_library_key_without_upload_access(
+        self, client, key_headers, model, access
+    ):
+        response = client.post(
+            f"/api/v1/models/{model.id}/gcode-revisions",
+            headers=key_headers(access),
+            files={"file": ("tuned.gcode", GCODE, "text/plain")},
+        )
+
+        assert response.status_code == 403
+        assert response.json()["detail"] == "api_key_permission_denied"
+
+    def test_signed_in_user_records_an_outcome(
+        self, client, auth_headers, model, local_storage
+    ):
+        response = client.post(
+            f"/api/v1/models/{model.id}/gcode-revisions",
+            headers=auth_headers,
+            files={"file": ("tuned.gcode", GCODE, "text/plain")},
+            data={"revision_status": "known_good", "is_recommended": "true"},
+        )
+
+        assert response.status_code == 200, response.text
+        (revision,) = _gcode_files(response.json())
+        assert revision["revision_status"] == "known_good"
 
     def test_adds_the_revision_to_the_model(
         self, client: TestClient, auth_headers, model: Model, local_storage
@@ -453,6 +533,88 @@ class TestAddGcodeRevision:
 
 
 class TestUpdateRevision:
+    @pytest.mark.parametrize(
+        "selection",
+        [
+            pytest.param({}, id="omitted"),
+            pytest.param({"is_recommended": False}, id="false"),
+            pytest.param({"is_recommended": None}, id="null"),
+        ],
+    )
+    @pytest.mark.parametrize("another", [False, True], ids=["only", "with-newer"])
+    def test_keeps_the_recommendation_when_recording_a_failure(
+        self,
+        client: TestClient,
+        auth_headers,
+        model: Model,
+        make_file,
+        selection,
+        another,
+    ) -> None:
+        chosen = make_file(model, recommended=True)
+        if another:
+            make_file(model)
+        path = f"/api/v1/models/{model.id}"
+
+        updated = client.patch(
+            f"{path}/files/{chosen.id}/revision",
+            headers=auth_headers,
+            json={
+                "revision_status": "failed",
+                "revision_notes": "Layer shift",
+                **selection,
+            },
+        )
+
+        assert updated.status_code == 200, updated.text
+        fresh = client.get(path, headers=auth_headers)
+        assert fresh.status_code == 200, fresh.text
+        for result in (updated, fresh):
+            files = _gcode_files(result.json())
+            assert [f["id"] for f in files if f["is_recommended"]] == [chosen.id]
+            row = next(f for f in files if f["id"] == chosen.id)
+            assert row["revision_status"] == "failed"
+            assert row["revision_notes"] == "Layer shift"
+
+    def test_preserves_another_editors_recommendation(
+        self,
+        client: TestClient,
+        auth_headers,
+        model: Model,
+        make_file,
+        make_user,
+        headers_for,
+    ) -> None:
+        opened = make_file(model, recommended=True)
+        next_revision = make_file(model)
+        second_editor = headers_for(make_user("second-editor", superuser=True))
+        path = f"/api/v1/models/{model.id}"
+        initial = client.get(path, headers=auth_headers)
+        assert [
+            f["id"] for f in _gcode_files(initial.json()) if f["is_recommended"]
+        ] == [opened.id]
+        promoted = client.patch(
+            f"{path}/files/{next_revision.id}/revision",
+            headers=second_editor,
+            json={"is_recommended": True},
+        )
+        assert promoted.status_code == 200, promoted.text
+
+        updated = client.patch(
+            f"{path}/files/{opened.id}/revision",
+            headers=auth_headers,
+            json={"revision_status": "failed", "revision_notes": "Layer shift"},
+        )
+
+        assert updated.status_code == 200, updated.text
+        fresh = client.get(path, headers=second_editor)
+        assert fresh.status_code == 200, fresh.text
+        files = _gcode_files(fresh.json())
+        assert [f["id"] for f in files if f["is_recommended"]] == [next_revision.id]
+        saved = next(f for f in files if f["id"] == opened.id)
+        assert saved["revision_status"] == "failed"
+        assert saved["revision_notes"] == "Layer shift"
+
     def test_records_a_status_change_with_its_justification(
         self, client: TestClient, auth_headers, model: Model, make_file
     ) -> None:

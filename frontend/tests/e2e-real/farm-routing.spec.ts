@@ -99,7 +99,9 @@ test.describe("farm routing canvas", () => {
         params: { filename: "demo.gcode" },
       });
       expect(started.ok()).toBeTruthy();
-      await expect(route).toHaveCSS("animation-name", "routing-flow");
+      // The live route is told apart from the queued one by a still dash.
+      await expect(route).toHaveCSS("stroke-dasharray", "9px, 7px");
+      await expect(route).toHaveCSS("animation-name", "none");
       await expect(jobNode).toBeVisible();
       await expect(route).toHaveCount(0);
     } finally {

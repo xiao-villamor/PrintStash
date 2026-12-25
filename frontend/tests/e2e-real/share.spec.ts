@@ -158,6 +158,130 @@ test.describe("share links", () => {
     }
   });
 
+  test(
+    "removes the copy control when the new link is revoked",
+    { tag: "@pr-smoke" },
+    async ({ page, browser }) => {
+      const name = `e2e-revoke-new-${Date.now()}`;
+      await ingestModelFixture(page, name, "gcode");
+      await openShareDialog(page, name);
+      const dialog = page.getByRole("dialog");
+      const url = await createLinkAndGetUrl(page);
+      const copy = dialog.getByRole("button", { name: "Copy link" });
+      await expect(copy).toBeVisible();
+      const visitor = await browser.newPage({ viewport: page.viewportSize() });
+      try {
+        await visitor.goto(url);
+        await expect(visitor.getByRole("heading", { name, exact: true })).toBeVisible();
+      } finally {
+        await visitor.close();
+      }
+      const receipt = page.waitForResponse(
+        (response) =>
+          response.request().method() === "DELETE" &&
+          /^\/api\/v1\/shares\/\d+$/.test(new URL(response.url()).pathname),
+      );
+      await dialog.getByRole("button", { name: "Revoke" }).click();
+      const response = await receipt;
+      expect(response.status()).toBe(200);
+      expect(await response.json()).toMatchObject({
+        is_active: false,
+        revoked_at: expect.any(String),
+      });
+      await expect(dialog.getByText("No share links yet.")).toBeVisible();
+      await expect(dialog.getByRole("textbox", { name: "New link (copy it now)" })).toHaveCount(0);
+      await expect(copy).toHaveCount(0);
+      await page.goto(url);
+      await expect(
+        page.getByText("This share link is invalid, expired, or revoked."),
+      ).toBeVisible();
+    },
+  );
+
+  test("revokes an older link from the next page", { tag: "@pr-smoke" }, async ({ page }) => {
+    const name = `e2e-older-link-${Date.now()}`;
+    await ingestModelFixture(page, name, "gcode");
+    const listing = page.waitForResponse(
+      (response) =>
+        response.request().method() === "GET" &&
+        /^\/api\/v1\/models\/\d+\/shares$/.test(new URL(response.url()).pathname),
+    );
+    await openShareDialog(page, name);
+    const path = new URL((await listing).url()).pathname;
+    const dialog = page.getByRole("dialog");
+    await expect(dialog.getByText("No share links yet.")).toBeVisible();
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await expect(dialog).toHaveCount(0);
+
+    const oldest = await page.request.post(path, { data: { allow_download: true } });
+    expect(oldest.ok()).toBe(true);
+    const { id } = await oldest.json();
+    for (let i = 0; i < 20; i++) {
+      const newer = await page.request.post(path, { data: { allow_download: false } });
+      expect(newer.ok()).toBe(true);
+    }
+
+    await clickModelAction(page, "Share");
+    const more = dialog.getByRole("button", { name: "Load more" });
+    const revoke = dialog.getByRole("button", { name: "Revoke" });
+    await expect(revoke).toHaveCount(20);
+    await expect(dialog.getByText("Active · downloadable")).toHaveCount(0);
+    await more.click();
+    await expect(dialog.getByText("Active · downloadable")).toBeVisible();
+    await expect(revoke).toHaveCount(21);
+    await expect(more).toHaveCount(0);
+    const deletion = page.waitForResponse(
+      (response) =>
+        response.request().method() === "DELETE" &&
+        new URL(response.url()).pathname === `/api/v1/shares/${id}`,
+    );
+    await revoke.last().click();
+    expect((await deletion).status()).toBe(200);
+    await expect(revoke).toHaveCount(20);
+    await expect(more).toHaveCount(0);
+    await page.reload();
+    await clickModelAction(page, "Share");
+    await expect(revoke).toHaveCount(20);
+    await expect(dialog.getByText("Active · downloadable")).toHaveCount(0);
+    await expect(more).toHaveCount(0);
+  });
+
+  test(
+    "recovers the management list after a connection loss",
+    { tag: "@pr-smoke" },
+    async ({ page }) => {
+      const name = `e2e-list-recovery-${Date.now()}`;
+      await ingestModelFixture(page, name, "gcode");
+      await openShareDialog(page, name);
+      const dialog = page.getByRole("dialog");
+      const url = await createLinkAndGetUrl(page);
+      await expect(dialog.getByRole("button", { name: "Revoke" })).toBeVisible();
+      await dialog.getByRole("button", { name: "Cancel" }).click();
+      await expect(dialog).toHaveCount(0);
+
+      await page.context().setOffline(true);
+      try {
+        await clickModelAction(page, "Share");
+        await expect(dialog.getByRole("alert")).toBeVisible();
+        await expect(dialog.getByRole("button", { name: "Retry" })).toBeVisible();
+        await expect(dialog.getByText("No share links yet.")).toHaveCount(0);
+        await expect(dialog.getByRole("textbox", { name: "New link (copy it now)" })).toHaveCount(
+          0,
+        );
+      } finally {
+        await page.context().setOffline(false);
+      }
+
+      await dialog.getByRole("button", { name: "Retry" }).click();
+      await dialog.getByRole("button", { name: "Revoke" }).click();
+      await expect(dialog.getByText("No share links yet.")).toBeVisible();
+      await page.goto(url);
+      await expect(
+        page.getByText("This share link is invalid, expired, or revoked."),
+      ).toBeVisible();
+    },
+  );
+
   test("revoking a share link breaks the public page", async ({ page }) => {
     const name = `e2e-rvk-${Date.now()}`;
     await uploadGcodeModel(page, name);

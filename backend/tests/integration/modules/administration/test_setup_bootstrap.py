@@ -23,8 +23,9 @@ from sqlmodel import Session, SQLModel, create_engine, select
 
 from app.core.errors import ErrorKind, OperationError
 from app.db.models import SystemConfig, User
+from app.db.setup_state import is_configured
 from app.db.url import normalize_database_url
-from app.modules.administration import config_repository, setup_bootstrap, setup_storage
+from app.modules.administration import setup_bootstrap, setup_storage
 from tests.containers import postgres_url
 from tests.factories import build_system_config
 from tests.fakes.setup_process import race_setup_workers
@@ -156,7 +157,7 @@ class TestProvisionFromEnvironment:
 
         setup_bootstrap.provision_from_environment(db_session)
 
-        assert config_repository.is_configured(db_session) is True
+        assert is_configured(db_session) is True
 
     def test_leaves_storage_for_the_owner_to_choose(
         self, db_session: Session, environment_admin

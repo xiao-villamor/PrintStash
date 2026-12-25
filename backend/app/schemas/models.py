@@ -9,14 +9,17 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from app.core.time import ensure_utc
 from app.db.models import (
+    Collection,
     CollectionRole,
     FailureCategory,
     FileRevisionStatus,
     FileType,
     PrintJobState,
 )
+from app.db.text_bounds import column_length
 from app.modules.media.sliced_archive import SlicedGeometry
 from app.schemas.editing import EditingBase
+from app.schemas.instants import InputInstant, UtcInstant
 from app.schemas.mesh_measurements import VolumeMeasurementRead
 from app.schemas.orca import OrcaNativeContext
 from app.schemas.previews import ModelPreviewRead
@@ -99,7 +102,7 @@ class FileRead(BaseModel):
     revision_notes: Optional[str] = None
     is_recommended: bool = False
     is_external: bool = False
-    uploaded_at: datetime
+    uploaded_at: UtcInstant
     tags: List[str] = []
     metadata: Optional[MetadataRead] = None
     # The compact mesh the 3D viewer downloads, once derived. Without it the
@@ -200,8 +203,8 @@ class ModelRead(EditingBase):
     effective_role: Optional[CollectionRole] = None
     tags: List[str] = []
     thumbnail_url: Optional[str] = None
-    created_at: datetime
-    updated_at: datetime
+    created_at: UtcInstant
+    updated_at: UtcInstant
     files: List[FileRead] = []
     trashed_source_files: List[TrashedSourceFileRead] = []
     # Set on the detail read while Library sources are on and the Model has an
@@ -219,8 +222,8 @@ class ModelPrinterFileRead(BaseModel):
     printer_name: str
     remote_filename: str
     matched_by: str
-    last_seen_at: datetime
-    missing_since: Optional[datetime] = None
+    last_seen_at: UtcInstant
+    missing_since: Optional[UtcInstant] = None
 
 
 class ModelPrinterPresenceRead(BaseModel):
@@ -271,9 +274,9 @@ class ModelPrintJobRead(BaseModel):
     reported_spools: list[ReportedSpoolRead]
     plate_index: int | None
     batch_id: int | None
-    started_at: Optional[datetime] = None
-    finished_at: Optional[datetime] = None
-    created_at: datetime
+    started_at: Optional[UtcInstant] = None
+    finished_at: Optional[UtcInstant] = None
+    created_at: UtcInstant
 
 
 class ArtifactOutcomeRead(BaseModel):
@@ -297,7 +300,7 @@ class PrintSummaryRead(BaseModel):
     material_type: Optional[str] = None
     slicer_name: Optional[str] = None
     success_rate: Optional[float] = None
-    last_printed_at: Optional[datetime] = None
+    last_printed_at: Optional[UtcInstant] = None
     average_duration_s: Optional[float] = None
     total_cost: Optional[float] = None
 
@@ -333,7 +336,7 @@ class ModelListItem(EditingBase):
     # Live G-code revisions; a card reads the Model detail only when it has one.
     gcode_file_count: int = 0
     printer_presence: List[ModelPrinterPresenceRead] = []
-    updated_at: datetime
+    updated_at: UtcInstant
     print_summary: Optional[PrintSummaryRead] = None
     recommended_revision_status: Optional[FileRevisionStatus] = None
     recommended_revision_label: Optional[str] = None
@@ -395,7 +398,9 @@ class ModelFilters(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    collection: Optional[str] = Field(default=None, max_length=512)
+    collection: Optional[str] = Field(
+        default=None, max_length=column_length(Collection.path)
+    )
     direct: bool = False
     tag: list[str] = Field(default_factory=list, max_length=64)
     q: Optional[str] = Field(default=None, max_length=512)
@@ -484,8 +489,8 @@ class TrashedModelRead(BaseModel):
     thumbnail_url: Optional[str] = None
     file_count: int
     size_bytes: int
-    deleted_at: datetime
-    expires_at: Optional[datetime] = None
+    deleted_at: UtcInstant
+    expires_at: Optional[UtcInstant] = None
 
 
 class TrashPurgeRead(BaseModel):
@@ -510,8 +515,8 @@ class TrashedCollectionRead(BaseModel):
     parent_path: Optional[str] = None
     # Trashed collections below it, purged with it.
     descendant_count: int
-    deleted_at: datetime
-    expires_at: Optional[datetime] = None
+    deleted_at: UtcInstant
+    expires_at: Optional[UtcInstant] = None
 
 
 class CollectionTrashPurgeRead(TrashPurgeRead):
@@ -571,6 +576,12 @@ class RevisionBatchResult(BaseModel):
 
 
 class ModelBatchDelete(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    model_ids: List[int] = Field(min_length=1, max_length=500)
+
+
+class ModelBatchRestore(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     model_ids: List[int] = Field(min_length=1, max_length=500)
@@ -762,8 +773,8 @@ class ManualPrintJobCreate(SpoolPlanRequest):
     printer_name: Optional[str] = Field(default=None, max_length=128)
     file_id: int
     state: PrintJobState = PrintJobState.COMPLETED
-    started_at: Optional[datetime] = None
-    finished_at: Optional[datetime] = None
+    started_at: Optional[InputInstant] = None
+    finished_at: Optional[InputInstant] = None
     error: Optional[str] = Field(default=None, max_length=1024)
     failure_category: FailureCategory | None = None
 
@@ -798,7 +809,7 @@ class ImportedPrintJobRead(BaseModel):
     imported: bool = False
 
 
-class CollectionRead(BaseModel):
+class CollectionRead(EditingBase):
     id: int
     name: str
     slug: str
@@ -849,7 +860,7 @@ class CollectionCreate(BaseModel):
     parent_id: Optional[int] = None
 
 
-class CollectionReadmeRead(BaseModel):
+class CollectionReadmeRead(EditingBase):
     readme: Optional[str] = None
 
 
@@ -878,6 +889,28 @@ class CollectionPermissionBulkGrant(BaseModel):
 
 class CollectionPermissionUpdate(CollectionPermissionBulkGrant):
     include_descendants: bool = True
+
+
+class CollectionGrantRead(BaseModel):
+    """A collection shared directly with one person, and how much it opens."""
+
+    collection_id: int
+    name: str
+    display_path: str
+    role: CollectionRole
+    include_descendants: bool
+    model_count: int
+
+
+class CollectionGrantPage(BaseModel):
+    """A page of one person's collections; ``next_cursor`` is ``None`` at the end."""
+
+    items: List[CollectionGrantRead]
+    next_cursor: Optional[str]
+
+
+class CollectionGrantCreate(CollectionPermissionUpdate):
+    collection_ids: List[int] = Field(min_length=1, max_length=500)
 
 
 class CollectionPermissionRead(BaseModel):
@@ -939,8 +972,8 @@ class FilamentProfileRead(FilamentProfileBase, EditingBase):
     spoolman_filament_id: Optional[int] = None
     density_g_cm3: Optional[float] = None
     diameter_mm: Optional[float] = None
-    created_at: datetime
-    updated_at: datetime
+    created_at: UtcInstant
+    updated_at: UtcInstant
 
 
 class PrinterProfileBase(BaseModel):
@@ -970,5 +1003,5 @@ class PrinterProfileUpdate(BaseModel):
 class PrinterProfileRead(PrinterProfileBase, EditingBase):
     id: int
     usage_count: int = 0
-    created_at: datetime
-    updated_at: datetime
+    created_at: UtcInstant
+    updated_at: UtcInstant

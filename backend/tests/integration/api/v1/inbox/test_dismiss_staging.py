@@ -46,8 +46,9 @@ from app.db.models import (
     StagingLease,
     User,
 )
-from app.modules.ingestion import inbox
+from app.modules.ingestion.inbox import capture_sessions, capture_slots, intake
 from app.modules.ingestion.staging_leases import capture_slot_staging_path
+from app.modules.storage.storage_backend.runtime import get_backend
 from app.modules.storage.storage_deletion import process_storage_delete_intents
 from tests.factories import build_file, build_model
 from tests.integration.api.v1.inbox.conftest import CANONICAL_URL, slot_payload
@@ -62,7 +63,7 @@ def staging(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 def _browser_capture(session: Session, owner: User) -> InboxItem:
     """A staged browser upload: real bytes on disk, with a lease over them."""
-    return inbox.create_browser_upload(
+    return intake.create_browser_upload(
         session,
         owner,
         source_url=CANONICAL_URL,
@@ -90,10 +91,10 @@ class TestUploadSlotCapture:
         self, client: TestClient, db_session: Session, make_user, headers_for
     ) -> None:
         owner = make_user("dismiss-uploaded-capture")
-        row, slots = inbox.create_capture_upload_slots(
+        row, slots = capture_sessions.create_capture_upload_slots(
             db_session, owner, slot_payload()
         )
-        inbox.upload_capture_slot(
+        capture_slots.upload_capture_slot(
             db_session,
             slots[0],
             stream=BytesIO(b"slot-owned"),
@@ -115,10 +116,10 @@ class TestUploadSlotCapture:
         # The slot is the reservation the extension uploaded against; leaving it
         # behind is a row pointing at a capture nobody can reach any more.
         owner = make_user("dismiss-uploaded-slot")
-        row, slots = inbox.create_capture_upload_slots(
+        row, slots = capture_sessions.create_capture_upload_slots(
             db_session, owner, slot_payload()
         )
-        slot = inbox.upload_capture_slot(
+        slot = capture_slots.upload_capture_slot(
             db_session,
             slots[0],
             stream=BytesIO(b"slot-owned"),
@@ -143,10 +144,10 @@ class TestUploadSlotCapture:
         nothing will ever collect — it is only visible as storage that grows.
         """
         owner = make_user("dismiss-uploaded-blob")
-        row, slots = inbox.create_capture_upload_slots(
+        row, slots = capture_sessions.create_capture_upload_slots(
             db_session, owner, slot_payload()
         )
-        slot = inbox.upload_capture_slot(
+        slot = capture_slots.upload_capture_slot(
             db_session,
             slots[0],
             stream=BytesIO(b"slot-owned"),
@@ -161,17 +162,17 @@ class TestUploadSlotCapture:
         client.delete(f"/api/v1/inbox/{row.id}", headers=headers_for(owner))
 
         assert process_storage_delete_intents().completed == 1
-        assert not inbox.get_backend().exists(storage_key)
+        assert not get_backend().exists(storage_key)
 
     def test_keeps_the_model_the_capture_already_imported(
         self, client: TestClient, db_session: Session, make_user, headers_for
     ) -> None:
         # The queue is a to-do list; dismissing an entry is not a delete.
         owner = make_user("dismiss-uploaded-keeps-model")
-        row, slots = inbox.create_capture_upload_slots(
+        row, slots = capture_sessions.create_capture_upload_slots(
             db_session, owner, slot_payload()
         )
-        inbox.upload_capture_slot(
+        capture_slots.upload_capture_slot(
             db_session,
             slots[0],
             stream=BytesIO(b"slot-owned"),

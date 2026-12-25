@@ -12,7 +12,13 @@ from typing import Any
 
 import pytest
 
-from printstash_core.printers import HistoryPage, ProviderRun, RunOutcome, RunSpools
+from printstash_core.printers import (
+    HistoryPage,
+    LastRun,
+    ProviderRun,
+    RunOutcome,
+    RunSpools,
+)
 from printstash_core.printers.history import MAX_RUN_SPOOLS
 
 START = datetime(2026, 1, 1, 12, tzinfo=UTC)
@@ -112,3 +118,13 @@ class TestHistoryPage:
     def test_rejects_a_negative_total(self) -> None:
         with pytest.raises(ValueError, match="negative"):
             HistoryPage(runs=(), complete=True, total_runs=-1)
+
+
+class TestLastRun:
+    def test_an_empty_history_names_no_run(self) -> None:
+        with pytest.raises(ValueError, match="names no run"):
+            LastRun("standby", None, run_id="00000A", history_empty=True)
+
+    def test_a_start_must_be_a_real_instant(self) -> None:
+        with pytest.raises(ValueError, match="start must be"):
+            LastRun("complete", "cube.gcode", started_at=float("nan"))

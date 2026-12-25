@@ -35,7 +35,7 @@ test.describe("Pixel 9", () => {
     await expect(last).toBeInViewport({ ratio: 1 });
     await page.setViewportSize(PIXEL_9.viewport);
     await expect(last).toBeInViewport({ ratio: 1 });
-    await page.getByRole("tab", { name: "Usuarios y acceso" }).tap();
+    await page.getByRole("tab", { name: "Usuarios" }).tap();
     await expect(page.getByRole("button", { name: "Crear usuario", exact: true })).toBeInViewport();
   });
 
@@ -56,10 +56,10 @@ test.describe("Pixel 9", () => {
 
   test("reveals the migration form from the storage action", async ({ page }) => {
     await page.goto("/settings?section=storage");
-    const plan = page.getByRole("button", { name: "Plan migration", exact: true });
+    const plan = page.getByRole("button", { name: "Plan the move", exact: true });
     await plan.evaluate((el) => el.scrollIntoView({ block: "end" }));
     await plan.tap();
-    await expect(page.getByRole("button", { name: "Refresh migration status" })).toBeInViewport({
+    await expect(page.getByRole("button", { name: "Refresh status" })).toBeInViewport({
       ratio: 1,
     });
   });
@@ -86,7 +86,7 @@ test.describe("Compact settings", () => {
   test("labels both local backup choices on a Spanish phone", async ({ page }) => {
     await page.addInitScript(() => localStorage.setItem("printstash.locale", "es"));
     await page.goto("/settings?section=backup");
-    const local = page.getByText("Almacenamiento local", { exact: true }).first();
+    const local = page.getByText("Este equipo", { exact: true });
     await local.scrollIntoViewIfNeeded();
     expect(await local.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
     for (const kind of ["manuales", "automáticas"]) {

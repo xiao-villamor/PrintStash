@@ -65,7 +65,7 @@ describe("SetupTelemetryPage", () => {
       "PUT /api/v1/analytics/telemetry/sampling": () =>
         json({ ...SAMPLING, enabled: false, source: "settings" }),
     });
-    await user.click(await screen.findByRole("switch", { name: "Record printer telemetry" }));
+    await user.click(await screen.findByRole("switch", { name: "Save printer readings" }));
 
     expect(screen.getByRole("radio", { name: /^30 seconds/ })).toBeDisabled();
     await user.click(screen.getByRole("button", { name: "Save telemetry" }));
@@ -90,7 +90,7 @@ describe("SetupTelemetryPage", () => {
       "GET /api/v1/analytics/telemetry/sampling": () => json({ ...SAMPLING, available: false }),
     });
 
-    expect(await screen.findByText(/no analytics store/)).toBeVisible();
+    expect(await screen.findByText(/nowhere to save readings/)).toBeVisible();
   });
 
   it("keeps the choice on the step after the write fails", async () => {
@@ -115,9 +115,7 @@ describe("SetupTelemetryPage", () => {
       "GET /api/v1/analytics/telemetry/sampling": () =>
         json({ detail: "temporarily_unavailable" }, 503),
     });
-    expect(await screen.findByRole("alert")).toHaveTextContent(
-      "Could not load the telemetry setting.",
-    );
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not load this setting.");
     expect(screen.getByRole("button", { name: "Save telemetry" })).toBeDisabled();
 
     step.route({ "GET /api/v1/analytics/telemetry/sampling": () => json(SAMPLING) });

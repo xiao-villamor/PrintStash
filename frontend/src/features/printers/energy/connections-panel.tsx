@@ -58,17 +58,17 @@ function Connections({ scope }: { scope: string }) {
       }
     >
       {query.isPending && (
-        <p role="status" className="p-4 text-sm text-muted-foreground">
+        <p role="status" className="py-2 text-sm text-muted-foreground">
           {t("energy.loading")}
         </p>
       )}
       {query.isError && (
-        <div className="p-4">
+        <div className="py-1">
           <EnergyError error={query.error} retry={() => void query.refetch()} />
         </div>
       )}
       {query.isSuccess && items.length === 0 && (
-        <p className="p-4 text-sm text-muted-foreground">{t("energy.noConnections")}</p>
+        <p className="py-2 text-sm text-muted-foreground">{t("energy.noConnections")}</p>
       )}
       {query.isSuccess &&
         items.map((item) => {
@@ -76,7 +76,7 @@ function Connections({ scope }: { scope: string }) {
           return (
             <div
               key={item.id}
-              className="flex flex-wrap items-start justify-between gap-3 border-b border-border p-4 last:border-b-0"
+              className="flex flex-wrap items-start justify-between gap-3 border-b border-border py-4 last:border-b-0"
             >
               <div className="min-w-0 space-y-1">
                 <div className="flex flex-wrap items-center gap-2">

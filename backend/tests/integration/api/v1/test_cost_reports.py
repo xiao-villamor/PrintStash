@@ -21,6 +21,7 @@ from app.db.models.energy import (
     EnergyReading,
     Quantity,
 )
+from app.db.models.expense_catalog import ExpenseCategory
 from app.db.models.production_attempts import MaterialExtractionState, ProductionAttempt
 from app.db.models.shipments import ShipmentAction
 from app.db.models.types import PrintJobState
@@ -35,12 +36,7 @@ from app.modules.printing.expenses.reporting import export as exporting
 from app.modules.printing.expenses.reporting import read as reading
 from app.schemas.cost_lots import LotClose, LotDraft, LotOutputConfirm
 from app.schemas.expense_catalog import ExpensePeriodCreate
-from app.schemas.expenses import (
-    ExpenseCategory,
-    FixedExpense,
-    ShipmentDraft,
-    ShipmentItem,
-)
+from app.schemas.expenses import FixedExpense, ShipmentDraft, ShipmentItem
 from app.schemas.shipments import (
     CreditShipment,
     MonetaryCorrection,

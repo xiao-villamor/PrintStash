@@ -284,12 +284,17 @@ export function PrinterBedSurface({
         open={confirming}
         onClose={() => setConfirmation(null)}
         onConfirm={confirmMeasurement}
+        confirmDisabled={!canMeasure}
         title={uiText("Measure bed")}
         description={uiText(
           "Clear the bed and keep hands away from the toolhead while it probes. This activates the measured mesh.",
         )}
         confirmLabel={uiText("Measure bed")}
-      />
+      >
+        {control?.live === false && (
+          <p className="text-sm text-warning">{uiText("Waiting for live printer status.")}</p>
+        )}
+      </ConfirmModal>
     </section>
   );
 }

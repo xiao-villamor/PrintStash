@@ -17,6 +17,11 @@ from app.db.scopes import live
 from app.modules.administration import runtime_config
 from app.modules.ingestion.ingestion import resolve_write_target
 from app.modules.sources import external_library
+from app.modules.sources.external_library import mounted_scan
+from app.modules.sources.external_library.pinned_tree import (
+    open_pinned_file,
+    walk_pinned,
+)
 from app.modules.storage import root_markers
 from tests.factories import build_external_library, build_file, build_model
 from tests.integration.modules.sources.external_library._helpers import drop_gcode
@@ -55,13 +60,13 @@ class TestExternalRootBinding:
         root.mkdir()
         source = root / "model.stl"
         source.write_bytes(b"original-mesh")
-        snapshot = external_library._walk_pinned(root)
+        snapshot = walk_pinned(root)
         pinned = snapshot.files[str(source)]
         source.write_bytes(b"replacement-mesh-is-different")
 
         try:
             with pytest.raises(source_root_binding.ExternalRootBindingError) as caught:
-                with external_library._open_pinned_file(snapshot, pinned):
+                with open_pinned_file(snapshot, pinned):
                     raise AssertionError("changed source reached thumbnail processing")
         finally:
             snapshot.close()
@@ -233,7 +238,7 @@ class TestExternalRootBinding:
         root = tmp_path / "nas"
         root.mkdir()
         library = _writeback_library(db_session, root, name="unreadable-root")
-        monkeypatch.setattr(external_library.os, "access", lambda *_args: False)
+        monkeypatch.setattr(source_root_binding.os, "access", lambda *_args: False)
 
         assert source_root_binding.root_binding_state(library) == (
             "unreadable",
@@ -451,7 +456,7 @@ class TestExternalRootBinding:
         root = tmp_path / "nas"
         drop_gcode(root, "new.gcode")
         library = _writeback_library(db_session, root, name="nas")
-        original_walk = external_library._walk_pinned
+        original_walk = walk_pinned
 
         def walk_then_swap(*args, **kwargs):  # type: ignore[no-untyped-def]
             snapshot = original_walk(*args, **kwargs)
@@ -461,7 +466,7 @@ class TestExternalRootBinding:
             marker.write_text(json.dumps(payload), encoding="utf-8")
             return snapshot
 
-        monkeypatch.setattr(external_library, "_walk_pinned", walk_then_swap)
+        monkeypatch.setattr(mounted_scan, "walk_pinned", walk_then_swap)
 
         result = external_library.scan_library(library.id)
 

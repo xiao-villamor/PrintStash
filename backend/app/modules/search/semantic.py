@@ -11,7 +11,7 @@ from printstash_core.search.lexical import query_terms
 from printstash_core.search.passages import SubjectType
 from sqlalchemy import or_
 from sqlalchemy.exc import DBAPIError
-from sqlmodel import Session, select
+from sqlmodel import Session, col, select
 
 from app.db.models import (
     EmbeddingSpace,
@@ -19,6 +19,7 @@ from app.db.models import (
     PassageVector,
     User,
 )
+from app.db.stored_ids import stored_id
 from app.modules.inference.configuration import embedding_provider
 from app.modules.inference.query import runner
 from app.modules.search import (
@@ -96,18 +97,20 @@ def registry(session: Session, settings: SearchSettings) -> tuple[SemanticLeg, .
         return ()
     rows = session.exec(
         select(IndexGeneration, EmbeddingSpace)
-        .join(EmbeddingSpace, EmbeddingSpace.id == IndexGeneration.space_id)
+        .join(EmbeddingSpace, col(EmbeddingSpace.id) == col(IndexGeneration.space_id))
         .where(
             IndexGeneration.state == "active",
-            EmbeddingSpace.profile.in_(("semantic_text", *visual_sources.PROFILES)),
+            col(EmbeddingSpace.profile).in_(
+                ("semantic_text", *visual_sources.PROFILES)
+            ),
         )
-        .order_by(IndexGeneration.id)
+        .order_by(col(IndexGeneration.id))
         .limit(4)
     ).all()
     return tuple(
         SemanticLeg(
             space.profile,
-            generation.id,
+            stored_id(generation),
             Space(**json.loads(space.config_json)),
             score_floor(Space(**json.loads(space.config_json)), settings),
             settings.semantic_weight,
@@ -199,8 +202,8 @@ def retrieve(
                     raise EmbeddingError("search_model_index_pending")
                 allowed = allowed.where(
                     or_(
-                        PassageVector.subject_type != "model",
-                        PassageVector.subject_id != query.model_id,
+                        col(PassageVector.subject_type) != "model",
+                        col(PassageVector.subject_id) != query.model_id,
                     )
                 )
             result = vector_store.query(
@@ -218,11 +221,11 @@ def retrieve(
                 dict(
                     session.exec(
                         select(PassageVector.id, PassageVector.passage_id).where(
-                            PassageVector.id.in_(ids),
-                            PassageVector.id.in_(
+                            col(PassageVector.id).in_(ids),
+                            col(PassageVector.id).in_(
                                 allowed_vectors(
                                     session, user, leg, types, filters
-                                ).where(PassageVector.id.in_(ids))
+                                ).where(col(PassageVector.id).in_(ids))
                             ),
                         )
                     ).all()

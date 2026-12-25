@@ -8,7 +8,7 @@ import trimesh
 from app.core.config import _overlay
 from app.modules.media import native_execution, preview_worker
 from app.modules.media.mesh_contracts import ThumbnailFailureReason
-from app.modules.media.mesh_isolation import MeshWorkerError
+from app.modules.media.mesh_isolation import MeshWorkerError, prepared_worker_result
 from app.modules.media.native_budget import (
     MeshSource,
     RasterCodec,
@@ -75,3 +75,30 @@ class TestProduce:
         with pytest.raises(MeshWorkerError) as refused:
             _produce_within_claim(dense_package, tmp_path)
         assert refused.value.reason is ThumbnailFailureReason.RESOURCE_LIMIT
+
+
+class TestMain:
+    def test_writes_progress_before_the_manifest(self, tmp_path):
+        source = tmp_path / "part.3mf"
+        source.write_bytes(three_mf())
+        spec = {
+            "path": str(source),
+            "file_type": "3mf",
+            "expected_sha256": hashlib.sha256(source.read_bytes()).hexdigest(),
+            "width": WIDTH,
+            "recipe": 1,
+            "include_poles": False,
+            "overrides": {"compute_mode": "cpu"},
+        }
+
+        with prepared_worker_result(
+            "app.modules.media.preview_worker",
+            spec,
+            workspace=tmp_path,
+            sources=(MeshSource(source, "3mf"),),
+            work=RasterWork(WIDTH, height_for(WIDTH), 1, RasterCodec.WEBP),
+        ) as (reply, _):
+            *progress, payload = reply.payload.split(b"\n")
+
+        assert progress == [b"P:1:4", b"P:2:4", b"P:3:4", b"P:4:4"]
+        assert len(PreviewManifest.model_validate_json(payload).views) == 4

@@ -2,19 +2,43 @@
 
 from __future__ import annotations
 
+import io
 import os
+import stat as stat_module
 import tempfile
 from pathlib import Path
-from typing import BinaryIO
+from typing import IO, BinaryIO, TypeGuard
 
 from printstash_core.files import publish_staged_file
 
 from app.core.cancellation import checkpoint
 from app.core.logging import get_logger
 
-from .contracts import StorageCollisionError
+from .contracts import ByteSource, StorageCollisionError
 
 logger = get_logger(__name__)
+
+
+def is_file_object(src: ByteSource) -> TypeGuard[IO[bytes]]:
+    """Whether *src* is a file object rather than a bare source of bytes."""
+    return hasattr(src, "tell") and hasattr(src, "fileno")
+
+
+def file_backed_size(src: IO[bytes]) -> int | None:
+    """Bytes left in *src* when it reads a regular file, which needs no spool.
+
+    A file is already seekable and its size is known, which is everything the
+    spool exists to provide. Copying a staged file into a spool first would
+    write it to disk a second time before uploading it.
+    """
+    try:
+        position = src.tell()
+        info = os.fstat(src.fileno())
+    except AttributeError, OSError, io.UnsupportedOperation:
+        return None
+    if not stat_module.S_ISREG(info.st_mode):
+        return None
+    return max(0, info.st_size - position)
 
 
 def fsync_directory(path: Path) -> None:

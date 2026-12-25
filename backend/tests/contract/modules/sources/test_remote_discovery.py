@@ -12,6 +12,7 @@ from app.db.models import LibrarySourceKind, StorageConnectionPurpose
 from app.db.session import SQLiteSessionFactory, _set_sqlite_pragmas
 from app.modules.sources import remote_discovery
 from app.modules.sources.library_source import source_from_connection
+from app.modules.storage import remote_deadline
 from tests.factories import build_storage_connection
 from tests.fakes.discovery_http import directory_server
 
@@ -167,6 +168,27 @@ class TestTransportDeadline:
             assert metrics["requests"] == 1
 
 
+class _SliceEndingAfterConnection:
+    """A clock that leaves half a second of the slice once the server is reached.
+
+    The slice also pays for the local inventory and the handshake. A busy machine
+    can spend a short slice on those alone, and then no directory ever stalls.
+    """
+
+    def __init__(self, metrics) -> None:
+        self._metrics = metrics
+        self.deadline = time.monotonic() + 30
+        self.connected_at: float | None = None
+
+    def monotonic(self) -> float:
+        now = time.monotonic()
+        if self.connected_at is None:
+            if not self._metrics["connections"]:
+                return now
+            self.connected_at = now
+        return self.deadline - 0.5 + now - self.connected_at
+
+
 class TestSFTPDirectoryInventory:
     @pytest.mark.parametrize("count", [1000, 10_000, 100_000])
     def test_sftp_inventory_pages_without_reopening_the_directory(
@@ -235,10 +257,9 @@ class TestSFTPDirectoryInventory:
             )
 
     def test_stalled_sftp_directory_respects_the_remaining_slice(
-        self, db_session, discovery_disk
+        self, db_session, discovery_disk, monkeypatch
     ):
         from app.modules.sources.library_source import LibrarySourceError
-        from app.modules.storage.remote_deadline import remote_budget
         from tests.fakes.discovery_sftp import sftp_directory_server
 
         with sftp_directory_server(1, response_delay=5) as (port, known_host, metrics):
@@ -258,12 +279,14 @@ class TestSFTPDirectoryInventory:
             )
             profile.secret_json = json.dumps({"password": "contract"})
             source = source_from_connection(profile)
-            started = time.monotonic()
-            with remote_budget(deadline=started + 0.5):
+            clock = _SliceEndingAfterConnection(metrics)
+            monkeypatch.setattr(remote_deadline, "time", clock)
+            with remote_deadline.remote_budget(deadline=clock.deadline):
                 with pytest.raises(
                     LibrarySourceError, match="remote_scan_slice_deadline"
                 ) as failure:
                     source.list_page("models", cursor=None, limit=1000)
-            assert time.monotonic() - started < 2
+            assert clock.connected_at is not None
+            assert time.monotonic() - clock.connected_at < 2
             assert failure.value.discovery_cursor is not None
             assert metrics["connections"] == 1

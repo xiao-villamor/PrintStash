@@ -237,6 +237,35 @@ describe("SettingsTab recorded values", () => {
 
     expect(setting("Walls").getByText("Not in the file")).toBeVisible();
   });
+  it("says an unread file is being read instead of lacking its settings", () => {
+    render(
+      <SettingsTab
+        meta={null}
+        printSettingRows={[]}
+        preferences={DEFAULT_METADATA_PREFERENCES}
+        hasSlicedRevision
+        reading
+      />,
+    );
+
+    expect(screen.getByText("Reading file…")).toBeVisible();
+    expect(
+      screen.queryByText("No print settings are available for this sliced revision."),
+    ).not.toBeInTheDocument();
+  });
+  it("says a value is being read while only part of the file is known", () => {
+    render(
+      <SettingsTab
+        meta={aMetadata({ printer_model: "Workshop printer" })}
+        printSettingRows={[]}
+        preferences={DEFAULT_METADATA_PREFERENCES}
+        hasSlicedRevision
+        reading
+      />,
+    );
+
+    expect(setting("Walls").getByText("Reading file…")).toBeVisible();
+  });
   it("retains a recorded false support setting", () => {
     renderSettings(aMetadata({ support_material: false }));
 

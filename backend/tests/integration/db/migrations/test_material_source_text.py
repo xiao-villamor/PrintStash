@@ -1,7 +1,6 @@
 """Recorded feeds keep their source when it moves from a native enum to TEXT."""
 
 from collections.abc import Iterator
-from pathlib import Path
 
 import pytest
 from sqlalchemy import Engine, text
@@ -25,21 +24,18 @@ REVISION = "19ce525a74b8"
     ]
 )
 def legacy_feeds(
-    request: pytest.FixtureRequest, tmp_path: Path
+    request: pytest.FixtureRequest, sqlite_at_revision
 ) -> Iterator[tuple[Engine, str]]:
     url = (
         fresh_postgres_database("material_source_text")
         if request.param == "postgresql"
-        else f"sqlite:///{tmp_path / 'material-source.sqlite'}"
+        else sqlite_at_revision(PREVIOUS)
     )
-    config = _alembic_config(url)
     if request.param == "postgresql":
         # The historical baseline cannot create the files/models FK cycle on
         # PostgreSQL. Install the current schema and step back instead.
         run_migrations(url)
-        command.downgrade(config, PREVIOUS)
-    else:
-        command.upgrade(config, PREVIOUS)
+        command.downgrade(_alembic_config(url), PREVIOUS)
     engine = create_engine(normalize_database_url(url))
     with engine.begin() as connection:
         seed_schema_row(

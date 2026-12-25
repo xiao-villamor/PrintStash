@@ -20,6 +20,7 @@ import {
   aTrashedMultipartModel,
   aGcPlan,
 } from "@/test-support/factories";
+import { queryKeys } from "@/lib/query-client";
 import { json, renderApp, memberSession } from "@/test-support/render";
 
 const row = { ...aTrashedModel(), kind: "model" as const };
@@ -139,6 +140,42 @@ describe("Trash command ownership", () => {
     await act(async () => replacement.resolve(json([current])));
     await expect(reading).resolves.toEqual([current]);
     expect(app.client.getQueryData(settingsTrashKeys.rows)).toEqual([current]);
+  });
+  it("refreshes the tree for a restore whose view has closed", async () => {
+    const held = Promise.withResolvers<Response>();
+    const app = renderApp(<Editor />, {
+      seed: [[queryKeys.outliner, []]],
+      routes: { ...reads, "POST /api/v1/models/7/restore": () => held.promise },
+    });
+    await screen.findByText("Old bracket");
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(app.requestsWithMethod("POST")).toHaveLength(1));
+
+    app.unmount();
+    await act(async () => held.resolve(json({ id: 7 })));
+
+    await waitFor(() =>
+      expect(app.client.getQueryState(queryKeys.outliner)?.isInvalidated).toBe(true),
+    );
+  });
+  it("lists the trash again after a restore whose answer is lost", async () => {
+    let listed = [row];
+    renderApp(<Editor />, {
+      routes: {
+        ...reads,
+        "GET /api/v1/models/trash": () => json(listed),
+        "POST /api/v1/models/7/restore": () => {
+          listed = [];
+          throw new TypeError("Failed to fetch");
+        },
+      },
+    });
+    await screen.findByText("Old bracket");
+
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    await screen.findByText("Failed");
+    await waitFor(() => expect(screen.queryByText("Old bracket")).toBeNull());
   });
   it("refuses a stale gesture after permissions retire its scope", async () => {
     const app = renderApp(<Editor kind="abort" />, { routes: reads });

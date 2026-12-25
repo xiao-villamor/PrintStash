@@ -1,11 +1,11 @@
 """Public, provider-neutral schemas for resumable Artifact uploads."""
 
-from datetime import datetime
 from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator
 
 from app.db.models import FileRevisionStatus
+from app.schemas.instants import UtcInstant
 
 UploadPurpose = Literal[
     "model",
@@ -68,9 +68,9 @@ class ArtifactUploadRead(BaseModel):
     job_id: str | None
     retryable: bool
     error_code: str | None
-    created_at: datetime
-    updated_at: datetime
-    expires_at: datetime
+    created_at: UtcInstant
+    updated_at: UtcInstant
+    expires_at: UtcInstant
     parts: list[ArtifactUploadPartRead] = Field(default_factory=list)
 
 
@@ -81,7 +81,7 @@ class ArtifactUploadPlanRead(BaseModel):
     max_parallel: int
     upload_path: str
     uploaded_parts: list[ArtifactUploadPartRead]
-    expires_at: datetime
+    expires_at: UtcInstant
 
 
 class ArtifactUploadNativePartSign(BaseModel):
@@ -92,7 +92,7 @@ class ArtifactUploadNativePartInstruction(BaseModel):
     url: str
     method: Literal["PUT"] = "PUT"
     headers: dict[str, str]
-    expires_at: datetime
+    expires_at: UtcInstant
 
 
 class ArtifactUploadNativePartReceipt(BaseModel):

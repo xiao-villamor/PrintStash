@@ -54,7 +54,7 @@ class TestOpenDALWheel:
     def test_builds_the_core_release_that_publishes_that_python_release(self) -> None:
         # OpenDAL tags core releases; each publishes one Python distribution.
         # Bump the pair together (bindings/python/Cargo.toml at the tag).
-        published = {"0.59.5": "0.47.12"}
+        published = {"0.60.0": "0.48.0"}
 
         assert (
             published[_dockerfile_arg("OPENDAL_SOURCE_VERSION")]
@@ -94,15 +94,9 @@ class TestStorageImage:
             for step in steps
             if step.get("name") == "Smoke every final image before exporting digests"
         )
-        assert "'api printstash-api full'" in smoke["run"]
-        assert "'api-lite printstash-api-lite lite'" in smoke["run"]
-        assert smoke["run"].index('docker pull "$reference"') < smoke["run"].index(
-            "./scripts/test.sh image"
-        )
-        assert '--image "$reference" --variant "$variant"' in smoke["run"]
+        assert "scripts/container_images.py verify" in smoke["run"]
         assert steps.index(smoke) < next(
             index
             for index, step in enumerate(steps)
             if step.get("uses", "").startswith("actions/upload-artifact@")
         )
-        assert any("test-unified-image.sh" in step.get("run", "") for step in steps)

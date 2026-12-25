@@ -1,11 +1,34 @@
+import { useChartEntrance } from "@/lib/use-chart-entrance";
 import { useRef, useState } from "react";
 import { DropdownMenu } from "@/components/ui/dropdown-menu";
 import { IntervalDetails } from "./interval-details";
 import { dayLabel } from "./chart-format";
 import { dayCounts, daysPerMark } from "@/components/statistics/day-marks";
+import { useGrowth } from "@/components/statistics/use-rank-motion";
 import { OUTCOME_STYLE } from "@/lib/chart-style";
 import { currentLocale, uiText } from "@/lib/locale";
 import { cn } from "@/lib/utils";
+
+function DeviationBar({ fraction, better }: { fraction: number; better: boolean }) {
+  const bar = useRef<HTMLSpanElement>(null);
+  const entrance = useChartEntrance("chart-grow");
+  const length = Math.max(fraction * 50, 1);
+  useGrowth(bar, length);
+  return (
+    <span
+      ref={bar}
+      className={cn(
+        "absolute inset-y-0",
+        better
+          ? "start-1/2 origin-left rounded-e-full bg-chart-1 rtl:origin-right"
+          : "end-1/2 origin-right rounded-s-full bg-chart-5 rtl:origin-left",
+        entrance.className,
+      )}
+      onAnimationEnd={entrance.onAnimationEnd}
+      style={{ width: `${length}%` }}
+    />
+  );
+}
 
 /**
  * How far one rate sits from the fleet's, drawn out from a centre rule that is
@@ -18,13 +41,7 @@ export function FleetDeviation({ delta, span }: { delta: number | null; span: nu
   return (
     <span aria-hidden className="relative block h-2 rounded-full bg-muted">
       {delta !== null && fraction > 0 && (
-        <span
-          className={cn(
-            "absolute inset-y-0",
-            delta > 0 ? "start-1/2 rounded-e-full bg-chart-1" : "end-1/2 rounded-s-full bg-chart-5",
-          )}
-          style={{ width: `${Math.max(fraction * 50, 1)}%` }}
-        />
+        <DeviationBar key={String(delta > 0)} fraction={fraction} better={delta > 0} />
       )}
       <span className="absolute -inset-y-1 start-1/2 w-px bg-foreground/60" />
     </span>

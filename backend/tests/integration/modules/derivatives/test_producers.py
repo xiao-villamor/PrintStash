@@ -10,6 +10,7 @@ without a reload.
 
 from __future__ import annotations
 
+import hashlib
 import io
 import json
 import logging
@@ -32,6 +33,7 @@ from printstash_core.mesh.measurements import (
     VolumeUnavailable,
     VolumeUnavailableCause,
 )
+from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, col, select
 
 from app.core.config import _overlay, settings
@@ -40,6 +42,7 @@ from app.core.execution_scope import ExecutionIdentity, execution_scope
 from app.core.time import utcnow
 from app.db.models import (
     ArtifactDerivative,
+    ArtifactMaterialRequirement,
     DerivativeKind,
     DerivativeState,
     File,
@@ -53,9 +56,9 @@ from app.db.models import (
     ModelCover,
 )
 from app.db.session import get_session_factory
+from app.db.volume_metadata import apply_volume, read_volume
 from app.modules.derivatives import kinds, policy, producers, records
 from app.modules.ingestion import extensions
-from app.modules.library.volume_metadata import apply_volume, read_volume
 from app.modules.media import mesh_isolation, toolpath
 from app.modules.media.mesh_contracts import (
     GeometryNotLoaded,
@@ -170,7 +173,7 @@ def viewer_conversion():
     """Stand in for conversion while retaining the real staged stream custody."""
     import hashlib
 
-    prepare = producers.stl_isolation.prepare_stl
+    prepare = producers.native_files.stl_isolation.prepare_stl
 
     @contextmanager
     def converted(data: bytes, workspace: Path):
@@ -233,6 +236,31 @@ def _rows(session: Session, file_id: int) -> dict[str, ArtifactDerivative]:
             select(ArtifactDerivative).where(ArtifactDerivative.file_id == file_id)
         ).all()
     }
+
+
+def _requirement_rows(session: Session, file_id: int) -> list[dict[str, object]]:
+    session.expire_all()
+    return [
+        row.model_dump()
+        for row in session.exec(
+            select(ArtifactMaterialRequirement)
+            .where(col(ArtifactMaterialRequirement.file_id) == file_id)
+            .order_by(col(ArtifactMaterialRequirement.tool_index))
+        ).all()
+    ]
+
+
+def _materials(
+    session: Session, file_id: int
+) -> list[tuple[int, str | None, str | None]]:
+    return [
+        (row.tool_index, row.material_type, row.color_hex)
+        for row in session.exec(
+            select(ArtifactMaterialRequirement)
+            .where(col(ArtifactMaterialRequirement.file_id) == file_id)
+            .order_by(col(ArtifactMaterialRequirement.tool_index))
+        ).all()
+    ]
 
 
 class TestDeriveMesh:
@@ -1122,7 +1150,7 @@ class TestDeriveMesh:
         def crash(*_args, **_kwargs):
             raise mesh_isolation.MeshWorkerError(ThumbnailFailureReason.RESOURCE_LIMIT)
 
-        monkeypatch.setattr(producers.mesh_isolation, "generate", crash)
+        monkeypatch.setattr(producers.mesh.mesh_isolation, "generate", crash)
 
         result = producers.derive_mesh(artifact.id)
 
@@ -1361,7 +1389,7 @@ class TestDeriveMesh:
         def collision(*_args, **_kwargs):
             raise ThumbnailPublicationError("thumbnail_key_collision")
 
-        monkeypatch.setattr(producers, "prepare_thumbnail", collision)
+        monkeypatch.setattr(producers.covers, "prepare_thumbnail", collision)
 
         with pytest.raises(
             ThumbnailPublicationError, match="^thumbnail_key_collision$"
@@ -1380,6 +1408,177 @@ class TestDeriveMesh:
             "storage",
             True,
         )
+
+
+class TestReplaceMaterialRequirements:
+    """Deriving one revision's G-code replaces that revision's materials only."""
+
+    @pytest.fixture
+    def revisions(self, db_session: Session, stored, make_file) -> tuple[File, File]:
+        older = stored("part-v1.gcode", content.gcode(marker="older"))
+        data = content.gcode(marker="newer")
+        newer = make_file(
+            db_session.get_one(Model, older.model_id),
+            filename="part-v2.gcode",
+            size_bytes=len(data),
+            sha256=hashlib.sha256(data).hexdigest(),
+        )
+        get_backend().write_bytes(data, newer.path)
+        return older, newer
+
+    @pytest.fixture
+    def derive(
+        self, db_session: Session, monkeypatch
+    ) -> Callable[[File, object], None]:
+        """Derive one revision as if its slicer facts were ``requirements``."""
+        from app.modules.media import gcode_parser
+
+        def run(artifact: File, requirements: object) -> None:
+            records.invalidate(db_session, artifact, [DerivativeKind.METADATA])
+            db_session.commit()
+            monkeypatch.setattr(
+                gcode_parser,
+                "parse",
+                lambda _path: {"material_requirements": requirements},
+            )
+            outcome = producers.derive_gcode(artifact.id)
+            assert outcome.kinds[DerivativeKind.METADATA] == DerivativeState.READY
+
+        return run
+
+    @pytest.fixture
+    def described(
+        self, revisions: tuple[File, File], derive: Callable[[File, object], None]
+    ) -> tuple[File, File]:
+        """Both revisions need tools 0 and 1, each with its own materials."""
+        older, newer = revisions
+        derive(
+            older,
+            [
+                {"tool_index": 0, "material_type": "PLA", "color_hex": "#111111"},
+                {"tool_index": 1, "material_type": "PETG", "color_hex": "#222222"},
+            ],
+        )
+        derive(
+            newer,
+            [
+                {"tool_index": 0, "material_type": "ABS", "color_hex": "#333333"},
+                {"tool_index": 1, "material_type": "TPU", "color_hex": "#444444"},
+            ],
+        )
+        return older, newer
+
+    @pytest.mark.parametrize("replaced", [0, 1], ids=["older", "newer"])
+    def test_preserves_the_other_revision(
+        self, db_session, described, derive, replaced
+    ) -> None:
+        target, sibling = described[replaced], described[1 - replaced]
+        untouched = _requirement_rows(db_session, sibling.id)
+        assert len(untouched) == 2
+
+        derive(target, [{"tool_index": 0, "material_type": "ASA"}])
+
+        assert _materials(db_session, target.id) == [(0, "ASA", None)]
+        assert _requirement_rows(db_session, sibling.id) == untouched
+
+    def test_repeating_a_replacement_changes_nothing_else(
+        self, db_session, described, derive
+    ) -> None:
+        target, sibling = described
+        untouched = _requirement_rows(db_session, sibling.id)
+        replacement = [
+            {"tool_index": 0, "material_type": "ASA", "color_hex": "#555555"},
+            {"tool_index": 2, "material_type": "PC", "color_hex": None},
+        ]
+
+        for _ in range(2):
+            derive(target, replacement)
+
+            assert _materials(db_session, target.id) == [
+                (0, "ASA", "#555555"),
+                (2, "PC", None),
+            ]
+            assert _requirement_rows(db_session, sibling.id) == untouched
+
+    @pytest.mark.parametrize(
+        ("requirements", "expected"),
+        [
+            pytest.param([], [], id="empty"),
+            pytest.param(None, [], id="absent"),
+            pytest.param("PLA", [], id="not-a-list"),
+            pytest.param(
+                [
+                    "PLA",
+                    {"tool_index": 0},
+                    {"tool_index": 0, "material_type": None},
+                    {"tool_index": 1, "material_type": "  "},
+                ],
+                [],
+                id="all-discarded",
+            ),
+            pytest.param(
+                [
+                    {"tool_index": 1, "material_type": ""},
+                    {"material_type": " ASA ", "color_hex": "#555555"},
+                ],
+                [(0, "ASA", "#555555")],
+                id="some-discarded",
+            ),
+        ],
+    )
+    def test_clears_requirements_the_new_facts_do_not_name(
+        self, db_session, described, derive, requirements, expected
+    ) -> None:
+        target, sibling = described
+        untouched = _requirement_rows(db_session, sibling.id)
+
+        derive(target, requirements)
+
+        assert _materials(db_session, target.id) == expected
+        assert _requirement_rows(db_session, sibling.id) == untouched
+
+    def test_restores_the_previous_requirements_when_publication_aborts(
+        self, db_session, described, derive, monkeypatch
+    ) -> None:
+        from app.modules.printing.expenses import late_material
+
+        target, sibling = described
+        before = [_requirement_rows(db_session, file.id) for file in described]
+        replaced: list[list[tuple[int, str | None, str | None]]] = []
+
+        def abort(session, file, *_args, **_kwargs):
+            replaced.append(_materials(session, file.id))
+            raise RuntimeError("abort_publication")
+
+        monkeypatch.setattr(late_material, "publish", abort)
+        with pytest.raises(RuntimeError, match="abort_publication"):
+            derive(target, [{"tool_index": 0, "material_type": "ASA"}])
+
+        assert replaced == [[(0, "ASA", None)]]
+        assert [_requirement_rows(db_session, file.id) for file in described] == before
+        assert (
+            _rows(db_session, target.id)[DerivativeKind.METADATA].state
+            is DerivativeState.RUNNING
+        )
+
+    def test_restores_the_previous_requirements_when_a_tool_repeats(
+        self, db_session, described, derive
+    ) -> None:
+        target, _sibling = described
+        before = [_requirement_rows(db_session, file.id) for file in described]
+
+        with pytest.raises(
+            IntegrityError, match="artifact_material_requirements.tool_index"
+        ):
+            derive(
+                target,
+                [
+                    {"tool_index": 0, "material_type": "ASA"},
+                    {"tool_index": 0, "material_type": "PC"},
+                ],
+            )
+
+        assert [_requirement_rows(db_session, file.id) for file in described] == before
 
 
 class TestDeriveGcode:
@@ -1930,12 +2129,32 @@ class TestDerivePlates:
 
         assert [plate.number for plate in _plates(db_session, artifact.id)] == [1, 2]
 
-    def test_a_layout_that_cannot_be_placed_is_terminal(
+    def test_stores_plates_it_cannot_place_without_a_region(
         self, db_session: Session, stored
     ) -> None:
         artifact = stored(
             "rack.3mf",
-            build_multi_plate_project(printable_area=None),
+            build_multi_plate_project(placements=((128.0, 128.0), (128.0, 128.0))),
+            file_type=FileType.THREE_MF,
+        )
+
+        outcome = producers.derive_plates(artifact.id)
+
+        assert outcome.kinds == {DerivativeKind.PLATES: "ready"}
+        assert [
+            (plate.number, plate.image_member, plate.min_x, plate.max_y)
+            for plate in _plates(db_session, artifact.id)
+        ] == [
+            (1, "Metadata/plate_1.png", None, None),
+            (2, "Metadata/plate_2.png", None, None),
+        ]
+
+    def test_an_unreadable_layout_is_terminal(
+        self, db_session: Session, stored
+    ) -> None:
+        artifact = stored(
+            "rack.3mf",
+            build_multi_plate_project(model_settings="<config><plate>"),
             file_type=FileType.THREE_MF,
         )
 
@@ -1943,7 +2162,10 @@ class TestDerivePlates:
 
         assert outcome.kinds == {DerivativeKind.PLATES: "failed"}
         row = _rows(db_session, artifact.id)[DerivativeKind.PLATES]
-        assert (row.failure_reason, row.next_attempt_at) == ("plate_bed_unknown", None)
+        assert (row.failure_reason, row.next_attempt_at) == (
+            "plate_layout_malformed",
+            None,
+        )
 
     def test_a_vanished_source_is_transient(
         self, db_session: Session, stored, remove_blob_key
@@ -2393,7 +2615,7 @@ class TestBegin:
 
         artifact = stored("mesh.stl", content.binary_stl())
         with StatementLog().recording() as sql:
-            _, attempts = producers._begin(artifact.id, JobKind.DERIVATIVES_MESH)
+            _, attempts = producers.runs.begin(artifact.id, JobKind.DERIVATIVES_MESH)
 
         assert set(attempts) == {DerivativeKind.METADATA, DerivativeKind.THUMBNAIL}
         assert len({attempt.token for attempt in attempts.values()}) == len(attempts)
@@ -2410,7 +2632,7 @@ class TestBegin:
         )
         db_session.commit()
 
-        _, attempts = producers._begin(artifact.id, JobKind.DERIVATIVES_MESH)
+        _, attempts = producers.runs.begin(artifact.id, JobKind.DERIVATIVES_MESH)
 
         assert set(attempts) == {DerivativeKind.THUMBNAIL}
         db_session.refresh(row)
@@ -2423,7 +2645,7 @@ class TestBegin:
             file.revision_notes = "claimed"
             session.add(file)
 
-        producers._begin(artifact.id, JobKind.DERIVATIVES_GCODE, claimed=rename)
+        producers.runs.begin(artifact.id, JobKind.DERIVATIVES_GCODE, claimed=rename)
 
         db_session.refresh(artifact)
         assert artifact.revision_notes == "claimed"
@@ -2437,7 +2659,7 @@ class TestBegin:
             raise RuntimeError("continuation unavailable")
 
         with pytest.raises(RuntimeError, match="continuation unavailable"):
-            producers._begin(artifact.id, JobKind.DERIVATIVES_GCODE, claimed=refuse)
+            producers.runs.begin(artifact.id, JobKind.DERIVATIVES_GCODE, claimed=refuse)
 
         assert db_session.exec(select(ArtifactDerivative)).all() == []
 
@@ -2450,7 +2672,9 @@ class TestBegin:
 
         transactions.clear()
 
-        begun = producers._begin(artifact.id, JobKind.DERIVATIVES_GCODE, claimed=rename)
+        begun = producers.runs.begin(
+            artifact.id, JobKind.DERIVATIVES_GCODE, claimed=rename
+        )
 
         assert begun is not None
         file, _attempts = begun
@@ -2463,7 +2687,7 @@ class TestBegin:
     def test_an_artifact_that_is_gone_claims_nothing(self, db_session):
         called: list[int | None] = []
 
-        begun = producers._begin(
+        begun = producers.runs.begin(
             404,
             JobKind.DERIVATIVES_GCODE,
             claimed=lambda _session, file, _attempts, _config: called.append(file.id),
@@ -2482,7 +2706,7 @@ class TestAttemptPublication:
         from app.modules.derivatives.kinds import group
 
         artifact = stored("cancel.gcode", content.gcode())
-        file, attempts = producers._begin(artifact.id, JobKind.DERIVATIVES_GCODE)
+        file, attempts = producers.runs.begin(artifact.id, JobKind.DERIVATIVES_GCODE)
         records.cancel(
             db_session,
             artifact,
@@ -2492,7 +2716,7 @@ class TestAttemptPublication:
         db_session.commit()
 
         with pytest.raises(records.AttemptSuperseded):
-            producers._publish_thumbnail(
+            producers.covers.publish_thumbnail(
                 file,
                 content.png(),
                 attempt=attempts[DerivativeKind.THUMBNAIL],
@@ -3075,7 +3299,9 @@ class TestDeriveViewerStl:
             with viewer_conversion(content.binary_stl(), workspace) as output:
                 yield output
 
-        monkeypatch.setattr(producers.stl_isolation, "prepare_stl", converted)
+        monkeypatch.setattr(
+            producers.native_files.stl_isolation, "prepare_stl", converted
+        )
 
         assert producers.derive_viewer_stl(artifact.id).kinds == {}
 
@@ -3123,7 +3349,7 @@ class TestDeriveViewerStl:
             db_session.commit()
             with monkeypatch.context() as patch:
                 patch.setattr(
-                    producers.stl_isolation,
+                    producers.native_files.stl_isolation,
                     "prepare_stl",
                     lambda *_args, **kwargs: viewer_conversion(
                         fresh_bytes, kwargs["workspace"]
@@ -3148,7 +3374,9 @@ class TestDeriveViewerStl:
             with viewer_conversion(content.binary_stl(), workspace) as output:
                 yield output
 
-        monkeypatch.setattr(producers.stl_isolation, "prepare_stl", converted)
+        monkeypatch.setattr(
+            producers.native_files.stl_isolation, "prepare_stl", converted
+        )
 
         assert producers.derive_viewer_stl(artifact.id).kinds == {}
 
@@ -3195,7 +3423,7 @@ class TestDeriveViewerStl:
             db_session.commit()
             with monkeypatch.context() as patch:
                 patch.setattr(
-                    producers.stl_isolation,
+                    producers.native_files.stl_isolation,
                     "prepare_stl",
                     lambda *_args, **kwargs: viewer_conversion(
                         fresh_bytes, kwargs["workspace"]
@@ -3216,7 +3444,7 @@ class TestDeriveViewerStl:
             db_session.rollback()
             raise mesh_isolation.MeshWorkerError(ThumbnailFailureReason.RESOURCE_LIMIT)
 
-        monkeypatch.setattr(producers.stl_isolation, "prepare_stl", failed)
+        monkeypatch.setattr(producers.native_files.stl_isolation, "prepare_stl", failed)
 
         assert producers.derive_viewer_stl(artifact.id).kinds == {}
 
@@ -3246,7 +3474,9 @@ class TestSourcePreparationAdmission:
             pytest.fail("oversized source reached native processing")
 
         monkeypatch.setattr(mesh_isolation, "generate", unexpected)
-        monkeypatch.setattr(producers.stl_isolation, "prepare_stl", unexpected)
+        monkeypatch.setattr(
+            producers.native_files.stl_isolation, "prepare_stl", unexpected
+        )
         if viewer:
             result = producers.derive_viewer_stl(artifact.id)
             kinds = {DerivativeKind.VIEWER_STL}
@@ -3629,7 +3859,7 @@ class TestStagedMeshPublication:
             reached_final.append(True)
             raise AssertionError("worker continued after publication failure")
 
-        monkeypatch.setattr(producers, "prepare_thumbnail", publication)
+        monkeypatch.setattr(producers.covers, "prepare_thumbnail", publication)
         monkeypatch.setattr(mesh_isolation, "generate", worker)
         with pytest.raises(RuntimeError) as error:
             producers.derive_mesh(artifact.id)

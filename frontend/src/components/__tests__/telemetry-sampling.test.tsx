@@ -27,14 +27,14 @@ describe("TelemetrySamplingSettingsCard", () => {
         json({ ...SAMPLING, interval: "30s", source: "settings" }),
     });
     expect(await screen.findByRole("radio", { name: /^5 seconds/ })).toBeChecked();
-    expect(screen.getByText("Current setting from: Deployment environment")).toBeVisible();
+    expect(screen.getByText("Set in: Server configuration")).toBeVisible();
     const save = screen.getByRole("button", { name: "Save" });
     expect(save).toBeDisabled();
 
     await user.click(screen.getByRole("radio", { name: /^30 seconds/ }));
     await user.click(save);
 
-    expect(await screen.findByText("Current setting from: Settings")).toBeVisible();
+    expect(await screen.findByText("Set in: Settings")).toBeVisible();
     expect(screen.getByRole("radio", { name: /^30 seconds/ })).toBeChecked();
     expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
     expect(card.requestsWithMethod("PUT")[0]?.body).toBe(
@@ -48,11 +48,11 @@ describe("TelemetrySamplingSettingsCard", () => {
       "PUT /api/v1/analytics/telemetry/sampling": () =>
         json({ detail: "temporarily_unavailable" }, 503),
     });
-    await user.click(await screen.findByRole("switch", { name: "Record printer telemetry" }));
+    await user.click(await screen.findByRole("switch", { name: "Save printer readings" }));
     await user.click(screen.getByRole("button", { name: "Save" }));
 
     const alert = await screen.findByRole("alert");
-    expect(within(alert).getByText("Could not save the telemetry setting.")).toBeVisible();
-    expect(screen.getByRole("switch", { name: "Record printer telemetry" })).not.toBeChecked();
+    expect(within(alert).getByText("Could not save this setting.")).toBeVisible();
+    expect(screen.getByRole("switch", { name: "Save printer readings" })).not.toBeChecked();
   });
 });

@@ -3,6 +3,7 @@ import { tanstackRouter } from "@tanstack/router-plugin/vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import { localizationAssets } from "./scripts/localization-assets.ts";
+import { oauthConsentAssets } from "./scripts/oauth-consent-assets.ts";
 import { startupPreload } from "./scripts/startup-preload.ts";
 
 const API_TARGET = process.env.VITE_API_URL || "http://localhost:8000";
@@ -13,6 +14,7 @@ export default defineConfig(({ mode }) => ({
   plugins: [
     tanstackRouter({ target: "react", autoCodeSplitting: true }),
     localizationAssets(),
+    oauthConsentAssets(),
     startupPreload(),
     tailwindcss(),
     // Only measured tree components opt in with "use memo". Broad compilation
@@ -122,7 +124,7 @@ export default defineConfig(({ mode }) => ({
     // would swallow the Playwright specs.
     globals: true,
     environment: "jsdom",
-    setupFiles: ["./vitest.setup.ts", "./vitest.locale.ts"],
+    setupFiles: ["./vitest.environment.ts", "./vitest.locale.ts"],
     include: ["src/**/*.{test,spec}.{ts,tsx}", "tests/repo/**/*.{test,spec}.{ts,tsx}"],
     exclude: ["tests/e2e/**", "tests/e2e-real/**", "tests/performance/**", "node_modules/**"],
     coverage: {

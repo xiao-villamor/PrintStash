@@ -8,13 +8,17 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 FRONTEND_DIR="$(cd "$SCRIPT_DIR/../../.." && pwd)"
 REPO_DIR="$(cd "$FRONTEND_DIR/.." && pwd)"
-STATE_DIR="${PLAYWRIGHT_MCP_STATE_DIR:-$FRONTEND_DIR/tests/e2e-real/.mcp-oauth}"
+STATE_DIR="${PLAYWRIGHT_MCP_STATE_DIR:?Missing proxy state directory}"
 TLS_PORT="${PLAYWRIGHT_MCP_PORT:-3450}"
 INNER_PORT="${PLAYWRIGHT_MCP_INNER_PORT:-3451}"
 API_PORT="${PLAYWRIGHT_MCP_API_PORT:-8450}"
 
-rm -rf "$STATE_DIR"
-mkdir -p "$STATE_DIR/nginx" "$STATE_DIR/tls"
+if [[ "$STATE_DIR" != /* || "$(cd -- "$(dirname -- "$STATE_DIR")" && pwd -P)/$(basename -- "$STATE_DIR")" != "$STATE_DIR" ]]; then
+  echo "Expected an absolute proxy path under a real directory" >&2
+  exit 1
+fi
+mkdir -m 700 -- "$STATE_DIR"
+mkdir "$STATE_DIR/nginx" "$STATE_DIR/tls"
 cd "$FRONTEND_DIR"
 ./node_modules/.bin/vite build --outDir "$STATE_DIR/dist" --emptyOutDir --logLevel warn
 openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj "/CN=127.0.0.1" \
@@ -60,17 +64,10 @@ server {{
 )
 CONFIG
 
-CONTAINER="printstash-mcp-oauth-${TLS_PORT}"
-docker rm -f "$CONTAINER" >/dev/null 2>&1 || true
-cleanup() { docker rm -f "$CONTAINER" >/dev/null 2>&1 || true; }
-trap cleanup EXIT
-trap 'exit 143' TERM
-trap 'exit 130' INT
-docker run --rm --network host --name "$CONTAINER" \
+exec docker run --rm --network host \
   --mount "type=bind,source=$STATE_DIR/dist,target=/usr/share/nginx/html,readonly" \
   --mount "type=bind,source=$STATE_DIR/nginx,target=/printstash,readonly" \
   --mount "type=bind,source=$STATE_DIR/tls,target=/tls,readonly" \
   --mount "type=bind,source=$FRONTEND_DIR/security-headers.conf,target=/etc/nginx/security-headers.conf,readonly" \
   "${NGINX_TEST_IMAGE:-nginxinc/nginx-unprivileged:alpine}" \
-  nginx -c /printstash/nginx.conf -g 'daemon off;' &
-wait $!
+  nginx -c /printstash/nginx.conf -g 'daemon off;'

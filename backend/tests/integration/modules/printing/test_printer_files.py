@@ -140,7 +140,7 @@ class TestRemoteFieldParsers:
     def test_remote_name_prefers_the_path_with_no_leading_slash(self) -> None:
         assert pf._remote_name({"path": "/sub/a.gcode"}) == "sub/a.gcode"
         assert pf._remote_name({"filename": "b.gcode"}) == "b.gcode"
-        assert pf._remote_name({"name": "  c.gcode  "}) == "c.gcode"
+        assert pf._remote_name({"name": "  c.gcode  "}) == "  c.gcode  "
         assert pf._remote_name({}) is None
 
     def test_remote_size_coerces_whatever_the_printer_reported(self) -> None:
@@ -186,6 +186,55 @@ def _make_gcode(
 
 
 class TestSyncPrinterFiles:
+    @pytest.mark.parametrize(
+        "invalid",
+        [
+            pytest.param({"filename": "/valid-0.gcode", "size": 0}, id="conflict"),
+            pytest.param({"name": " "}, id="blank"),
+            pytest.param({"filename": 4}, id="wrong-type"),
+            pytest.param({"path": "bad", "size": -1}, id="negative"),
+            pytest.param({"path": "bad", "size": 0.5}, id="fraction"),
+            pytest.param({"path": "bad", "size": True}, id="boolean"),
+            pytest.param({"path": "bad", "size": "unknown"}, id="bad-size"),
+            pytest.param({"path": "bad", "hash": "x" * 65}, id="long-digest"),
+        ],
+    )
+    def test_refuses_partial_inventory_before_writing(
+        self, db_session, make_printer, sql_statements, invalid
+    ):
+        from printstash_core.printers import ProviderError
+
+        printer_id = make_printer().id
+        files = [{"path": f"valid-{i}.gcode"} for i in range(513)]
+        with sql_statements.recording(), pytest.raises(ProviderError) as failure:
+            sync_printer_files(
+                db_session, printer_id=printer_id, remote_files=[*files, invalid]
+            )
+
+        assert failure.value.code == "provider_invalid_response"
+        assert sql_statements.count == 0
+
+    def test_sync_keeps_one_file_per_normalized_path(self, db_session, make_printer):
+        rows = sync_printer_files(
+            db_session,
+            printer_id=make_printer().id,
+            remote_files=[
+                {"path": "a/part.gcode", "size": 10, "sha256": "abc", "modified": 100},
+                {
+                    "filename": "/a/part.gcode",
+                    "size_bytes": "10",
+                    "hash": "abc",
+                    "modified_at": "100",
+                },
+                {"name": "b/part.gcode", "size": 20},
+            ],
+        )
+
+        assert [(row.remote_filename, row.size_bytes, row.sha256) for row in rows] == [
+            ("a/part.gcode", 10, "abc"),
+            ("b/part.gcode", 20, None),
+        ]
+
     def test_inventory_audit_trail_scales_by_refresh(
         self, db_session, make_printer, make_user, sql_statements
     ):
@@ -479,6 +528,22 @@ class TestSyncPrinterFiles:
         assert rows[0].file_id == marked.id
         assert rows[0].matched_by == "vault_marker"
 
+    def test_refuses_a_marker_outside_the_database_range(
+        self, db_session, make_printer
+    ):
+        printer = make_printer()
+        _, known = _make_gcode(db_session)
+        name = f"part__vault-f{2**75}-{known.sha256[:12]}.gcode"
+        rows = sync_printer_files(
+            db_session,
+            printer_id=printer.id,
+            remote_files=[{"path": name, "size": known.size_bytes}],
+        )
+
+        assert rows[0].file_id is None
+        assert rows[0].matched_by == "vault_marker_mismatch"
+        assert pf.confirmed_revision_id(db_session, rows[0]) is None
+
     def test_sync_reports_marker_mismatch_without_guessing(self, db_session: Session):
         _, f = _make_gcode(db_session)
         printer = build_printer(
@@ -540,6 +605,21 @@ class TestSyncPrinterFiles:
 
         rows = sync_printer_files(db_session, printer_id=printer.id, remote_files=[])
         assert rows[0].missing_since is not None
+        assert pf.list_printer_files(db_session, printer_id=printer.id) == []
+
+    def test_reads_report_mappings_in_filename_order(self, db_session, make_printer):
+        from types import MappingProxyType
+
+        printer = make_printer()
+        names = ["last.gcode", "first.gcode"]
+        rows = sync_printer_files(
+            db_session,
+            printer_id=printer.id,
+            remote_files=tuple(MappingProxyType({"path": name}) for name in names),
+        )
+
+        assert [row.remote_filename for row in rows] == sorted(names)
+        assert pf.list_printer_files(db_session, printer_id=printer.id) == rows
 
     def test_sync_keeps_unmatched_external_file(self, db_session: Session):
         printer = build_printer(

@@ -11,7 +11,7 @@ Two routers with very different trust levels:
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from sqlmodel import Session
 
 from app.api.admission import RequestLimit
@@ -28,7 +28,12 @@ from app.modules.identity import rbac, share
 from app.modules.library import model_covers
 from app.modules.media.preview_contracts import PreviewSize, ViewId
 from app.modules.storage.artifact_delivery import DeliveryPurpose
-from app.schemas.share import ShareLinkCreate, ShareLinkCreated, ShareLinkRead
+from app.schemas.share import (
+    PublicModelRead,
+    ShareLinkCreate,
+    ShareLinkCreated,
+    ShareLinkRead,
+)
 
 _MESH_TYPES = {
     FileType.STL,
@@ -55,8 +60,14 @@ router = APIRouter(
 )
 
 
-@router.get("/{token}", summary="Public read-only view of a shared model")
-def get_shared_model(token: str, session: Session = Depends(get_session)):
+@router.get(
+    "/{token}",
+    response_model=PublicModelRead,
+    summary="Public read-only view of a shared model",
+)
+def get_shared_model(
+    token: str, session: Session = Depends(get_session)
+) -> PublicModelRead:
     link = share.resolve_share(session, token)
     share.record_access(session, link)
     from app.modules.library.model_views import previews
@@ -239,11 +250,14 @@ def create_model_share(
 )
 def list_model_shares(
     model_id: int,
+    limit: int = Query(share.DEFAULT_SHARE_LIMIT, ge=1, le=200),
+    before_id: int | None = Query(None, ge=1, le=2**63 - 1),
     current_user: User = Depends(require_user),
     session: Session = Depends(get_session),
 ) -> list[ShareLinkRead]:
     _require_model(session, current_user, model_id, CollectionRole.VIEW)
-    return [share.to_read(link) for link in share.list_shares(session, model_id)]
+    links = share.list_shares(session, model_id, limit=limit, before_id=before_id)
+    return [share.to_read(link) for link in links]
 
 
 @admin_router.delete(

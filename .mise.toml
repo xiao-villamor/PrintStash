@@ -20,13 +20,13 @@ run = "corepack enable"
 description = "Install runtimes + all project dependencies"
 depends = ["corepack:enable"]
 run = """
-  cd frontend && pnpm install
-  cd backend && uv sync --all-extras
-  cd frontend && pnpm exec playwright install chromium
+  (cd frontend && pnpm install) &&
+  (cd backend && uv sync --all-extras) &&
+  (cd frontend && pnpm exec playwright install chromium)
   """
 
 [tasks.dev]
-description = "Start full dev stack (uvicorn + next dev)"
+description = "Start the backend and Vite development servers"
 depends = ["install"]
 run = "bash dev_start.sh"
 
@@ -73,15 +73,15 @@ run = "docker compose down"
 [tasks.lint]
 description = "Run all linters"
 run = """
-  cd backend && uv run ruff check . && uv run ruff format --check .
-  cd frontend && pnpm lint && pnpm format:check
+  (cd backend && uv run ruff check . && uv run ruff format --check .)
+  (cd frontend && pnpm lint && pnpm format:check)
   """
 
 [tasks."lint:fix"]
 description = "Auto-fix linter issues"
 run = """
-  cd backend && uv run ruff check --fix . && uv run ruff format .
-  cd frontend && pnpm lint:fix && pnpm format
+  (cd backend && uv run ruff check --fix . && uv run ruff format .)
+  (cd frontend && pnpm lint:fix && pnpm format)
   """
 
 [tasks.format]
@@ -91,9 +91,21 @@ run = "cd frontend && pnpm format"
 [tasks.test]
 description = "Run all tests"
 run = """
-  cd backend && uv run pytest
-  cd frontend && pnpm test:e2e
+  (cd backend && uv run pytest)
+  (cd frontend && pnpm test:e2e)
   """
+
+[tasks."test:first"]
+description = "Print the first scoped test command for an APP-MAP action or path"
+run = "python3 scripts/first_test.py"
+
+[tasks."test:map"]
+description = "Run the first tests in APP-MAP and require a passing result per workflow"
+run = "python3 scripts/check_workflow_tests.py"
+
+[tasks."repo:scope"]
+description = "Compare backend type selections and import boundaries at Git commits"
+run = "python3 backend/scripts/repository_scope.py"
 
 [tasks."test:backend"]
 description = "Run backend tests only"

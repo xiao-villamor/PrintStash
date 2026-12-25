@@ -1,6 +1,6 @@
 /** A nested destination appears through the lazy sidebar before a real move persists. */
 import { test, expect } from "./helpers";
-import { modelCard, uploadModel } from "./util";
+import { clickModelAction, ingestModelFixture, modelCard, uploadModel } from "./util";
 
 test.describe("collection tree", () => {
   test("reports a pending folder drop at the library root until the move is confirmed", async ({
@@ -161,6 +161,71 @@ test.describe("collection tree", () => {
       if (parentId !== null) {
         expect((await page.request.delete(`/api/v1/collections/${parentId}`)).status()).toBe(204);
       }
+    }
+  });
+
+  test("follows a rename then a deletion made on the Model page, in every open tab", async ({
+    page,
+  }) => {
+    const stamp = Date.now();
+    const folder = `e2e-tree-live-${stamp}`;
+    const original = `e2e-tree-before-${stamp}`;
+    const renamed = `e2e-tree-after-${stamp}`;
+    const created = await page.request.post("/api/v1/collections", { data: { name: folder } });
+    expect(created.status()).toBe(201);
+    const folderId: number = (await created.json()).id;
+    let modelId: number | null = null;
+    try {
+      const job = await ingestModelFixture(page, original, "gcode", { collection: folder });
+      const completed = await page.request.get(`/api/v1/jobs/${job.job_id}`);
+      const { model_id: uploaded }: { model_id: number | null } = await completed.json();
+      if (!uploaded) throw new Error("The fixture upload produced no Model");
+      modelId = uploaded;
+
+      const second = await page.context().newPage();
+      for (const tab of [page, second]) {
+        await tab.goto(`/models/${uploaded}`);
+        const folderRow = tab
+          .locator("#collections-pane")
+          .getByRole("treeitem", { name: folder, exact: true });
+        await expect(folderRow).toBeVisible();
+        await folderRow.focus();
+        await folderRow.press("ArrowRight");
+        await expect(
+          tab.locator("#collections-pane").getByRole("treeitem", { name: original, exact: true }),
+        ).toBeVisible();
+      }
+      await page.bringToFront();
+
+      await test.step("rename", async () => {
+        await page.getByRole("heading", { name: original, exact: true }).dblclick();
+        const name = page.getByRole("textbox", { name: "Model name", exact: true });
+        await name.fill(renamed);
+        await name.press("Enter");
+        await expect(page.getByRole("heading", { name: renamed, exact: true })).toBeVisible();
+        for (const tab of [page, second]) {
+          const tree = tab.locator("#collections-pane");
+          await expect(tree.getByRole("treeitem", { name: renamed, exact: true })).toBeVisible();
+          await expect(tree.getByRole("treeitem", { name: original, exact: true })).toHaveCount(0);
+        }
+      });
+
+      await test.step("delete", async () => {
+        await clickModelAction(page, "Delete model");
+        await page.getByRole("dialog").getByRole("button", { name: "Delete" }).click();
+        for (const tab of [page, second]) {
+          const tree = tab.locator("#collections-pane");
+          await expect(tree.getByRole("treeitem", { name: folder, exact: true })).toBeVisible();
+          await expect(tree.getByRole("treeitem", { name: renamed, exact: true })).toHaveCount(0);
+        }
+      });
+      await second.close();
+    } finally {
+      if (modelId !== null) {
+        await page.request.delete(`/api/v1/models/${modelId}`);
+        expect((await page.request.delete(`/api/v1/models/${modelId}/purge`)).status()).toBe(200);
+      }
+      expect((await page.request.delete(`/api/v1/collections/${folderId}`)).status()).toBe(204);
     }
   });
 });

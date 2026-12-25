@@ -5,6 +5,7 @@ from __future__ import annotations
 import stat
 from datetime import datetime, timedelta
 from pathlib import Path
+from typing import TYPE_CHECKING, TypedDict
 
 from sqlalchemy import or_
 from sqlmodel import Session, col, select
@@ -23,12 +24,16 @@ from app.db.models import (
 from app.modules.storage.storage_backend.contracts import (
     StorageBackend,
 )
-
-from .staging_leases import (
-    _entry_present,
-    _quarantine_entry_path,
-    _quarantine_owned_file,
+from app.modules.work.staging_receipts import (
+    entry_present,
+    quarantine_entry_path,
+    releasable,
 )
+
+from .staging_leases import quarantine_owned_file
+
+if TYPE_CHECKING:
+    from app.modules.storage.storage_inventory import StorageInventory
 
 
 def release_lease(session: Session, lease: StagingLease) -> bool:
@@ -37,7 +42,7 @@ def release_lease(session: Session, lease: StagingLease) -> bool:
         return False
     path = Path(lease.path)
     if lease.device is not None and lease.inode is not None:
-        if _quarantine_owned_file(
+        if quarantine_owned_file(
             path,
             receipt_id=lease.id,
             device=lease.device,
@@ -47,8 +52,8 @@ def release_lease(session: Session, lease: StagingLease) -> bool:
         ):
             session.delete(lease)
             return True
-    if not _entry_present(path) and not _entry_present(
-        _quarantine_entry_path(path, lease.id)
+    if not entry_present(path) and not entry_present(
+        quarantine_entry_path(path, lease.id)
     ):
         session.delete(lease)
         return True
@@ -122,8 +127,6 @@ def discard(job_id: str, *, actor: User) -> None:
     from app.modules.work.jobs import status_of
     from app.modules.work.service import visible_to
 
-    from .staging_views import _releasable
-
     with get_session_factory().scoped_session() as session:
         begin_write(session, immediate=True)
         row = session.exec(
@@ -137,7 +140,7 @@ def discard(job_id: str, *, actor: User) -> None:
         leases = list(
             session.exec(select(StagingLease).where(StagingLease.job_id == job_id))
         )
-        if not all(_releasable(lease) for lease in leases):
+        if not all(releasable(lease) for lease in leases):
             raise OperationError("staging_ownership_uncertain", kind=ErrorKind.CONFLICT)
         uncertain = False
         for lease in leases:
@@ -184,9 +187,9 @@ def prune_expired(
             cover_leases.append(lease)
             continue
         path = Path(lease.path)
-        quarantine = _quarantine_entry_path(path, lease.id)
+        quarantine = quarantine_entry_path(path, lease.id)
         if lease.device is not None and lease.inode is not None:
-            if _quarantine_owned_file(
+            if quarantine_owned_file(
                 path,
                 receipt_id=lease.id,
                 device=lease.device,
@@ -198,7 +201,7 @@ def prune_expired(
                 session.delete(lease)
                 removed += 1
                 continue
-            if _entry_present(quarantine) or _entry_present(path):
+            if entry_present(quarantine) or entry_present(path):
                 continue
         try:
             path.lstat()
@@ -220,6 +223,38 @@ def prune_expired(
         )
     session.flush()
     return removed, unlinked
+
+
+class StagingCleanupResult(TypedDict):
+    leases_removed: int
+    files_removed: int
+    inventory: StorageInventory
+
+
+def cleanup_expired_staging(session: Session, actor: User) -> StagingCleanupResult:
+    """Explicit cleanup delegates receipt validation to the existing owner."""
+    from app.modules.administration import audit
+    from app.modules.storage.capacity_observability import record_cleanup
+    from app.modules.storage.storage_backend.runtime import get_backend
+    from app.modules.storage.storage_inventory import inventory, record_sample
+
+    try:
+        removed, unlinked = prune_expired(session, backend=get_backend())
+    except Exception:
+        record_cleanup("staging", "error")
+        raise
+    session.commit()
+    audit.record(
+        session,
+        action="storage.cleanup_expired_staging",
+        resource_type="storage",
+        actor_id=actor.id,
+        diff={"leases_removed": removed, "files_removed": unlinked},
+    )
+    current = inventory(session)
+    record_sample(session, current)
+    record_cleanup("staging", "success")
+    return {"leases_removed": removed, "files_removed": unlinked, "inventory": current}
 
 
 # An upload streams into ``_incoming`` before its lease commits, so a process

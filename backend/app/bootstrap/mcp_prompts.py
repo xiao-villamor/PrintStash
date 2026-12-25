@@ -83,7 +83,7 @@ def register_library_prompts(server: MCPServer[Any]) -> None:
             f"Find the PrintStash model matching {json.dumps(model, ensure_ascii=False)}{where}. "
             "Identify its original source files with get_model, then request a short-lived URL with get_download_link. "
             "If I provide a revised export, use upload_model for a small file or prepare_model_upload for a larger one. "
-            "Wait for the upload to finish before adding a description or tags. "
+            "Wait for the upload to finish before adding a description, tags or the source_url of the original page. "
             "Use link_variants to group the new model with the original if I request that link."
         )
 

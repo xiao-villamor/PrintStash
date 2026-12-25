@@ -5,6 +5,8 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field
 
+from app.db.models import Collection, FileRevisionStatus, PrintJobState
+from app.db.text_bounds import column_length
 from app.schemas.models import (
     ModelBoundingBoxRead,
     ModelFilters,
@@ -68,6 +70,46 @@ class BrowsePage(BaseModel):
     effective_direct: bool
 
 
+class BrowseSelectionQuery(BrowseQuery):
+    limit: int = Field(default=10_000, ge=1, le=10_000)
+
+
+class BrowseSelectionModel(BaseModel):
+    id: int
+    name: str
+    edit_version: int
+    collection_id: int | None
+    tag_ids: list[int]
+
+
+class BrowseSelectionMultipart(BaseModel):
+    id: int
+    name: str
+
+
+class BrowseSelectionCollection(BaseModel):
+    id: int
+    path: str
+
+
+class BrowseSelectionTag(BaseModel):
+    id: int
+    name: str
+
+
+class BrowseSelectionPage(BaseModel):
+    """What a batch action needs of each listed item; labels are sent once."""
+
+    edit_epoch: str = Field(description="Editing history every edit_version is in.")
+    models: list[BrowseSelectionModel]
+    multipart: list[BrowseSelectionMultipart]
+    collections: list[BrowseSelectionCollection]
+    tags: list[BrowseSelectionTag]
+    next_cursor: str | None
+    total: int = Field(ge=0, description="Items the whole view lists.")
+    authorization_revision: str
+
+
 class BrowseRevisionRead(BaseModel):
     browse_revision: str
     authorization_revision: str
@@ -93,8 +135,37 @@ class BrowseThumbnailsRead(BaseModel):
     authorization_revision: str
 
 
+class BrowseCardRevisionQuery(BaseModel):
+    model_id: list[Annotated[int, Field(gt=0)]] = Field(min_length=1, max_length=100)
+
+
+class CardPrintOutcome(BaseModel):
+    state: PrintJobState
+    printer_name: str
+    count: int = Field(gt=0)
+
+
+class BrowseCardRevision(BaseModel):
+    model_id: int
+    file_id: int
+    original_filename: str
+    revision_number: int = Field(gt=0)
+    revision_label: str | None
+    revision_status: FileRevisionStatus | None
+    is_recommended: bool
+    outcomes: list[CardPrintOutcome] | None = Field(
+        description="Every live print of this revision, latest group first; null for readers without access to print history."
+    )
+
+
+class BrowseCardRevisionsRead(BaseModel):
+    items: list[BrowseCardRevision] = Field(
+        description="One entry per requested Model with a readable G-code revision; any other Model is left out."
+    )
+
+
 class CollectionPreviewQuery(BaseModel):
-    collection: str = Field(min_length=1, max_length=2048)
+    collection: str = Field(min_length=1, max_length=column_length(Collection.path))
 
 
 class LibraryPreviewItem(BaseModel):

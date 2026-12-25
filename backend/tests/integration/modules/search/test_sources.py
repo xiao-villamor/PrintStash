@@ -190,6 +190,22 @@ class TestProjectSubject:
         assert content.collection == collection.path
         assert content.description == "# Printing tips"
 
+    def test_keeps_multipart_tag_ids_in_name_order(
+        self, db_session, make_multipart_model, make_tag, tag_multipart_model
+    ):
+        multipart = make_multipart_model("Box")
+        red = make_tag("red")
+        blue = make_tag("blue")
+        tag_multipart_model(multipart, red)
+        tag_multipart_model(multipart, blue)
+
+        projection = project_subject(
+            db_session, SearchSubject(SubjectType.MULTIPART_MODEL, multipart.id)
+        )
+
+        assert projection.segments[0].content.tags == ("blue", "red")
+        assert projection.tag_ids == (blue.id, red.id)
+
     def test_projects_multipart_parts(
         self, db_session, make_multipart_model, make_multipart_part
     ):

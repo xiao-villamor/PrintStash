@@ -234,7 +234,7 @@ describe("adoptRemoteBackup", () => {
 
 describe("restoreBackup", () => {
   it("restores one by id", async () => {
-    respondWith({ backup_id: "b1", restored_files: 3 });
+    respondWith({ backup_id: "b1", restored_files: 3, lost_credentials: [] });
 
     await restoreBackup("2026-01-01T00:00:00Z");
 
@@ -243,7 +243,7 @@ describe("restoreBackup", () => {
   });
 
   it("forwards the exact source reference", async () => {
-    respondWith({ backup_id: "b1", restored_files: 3 });
+    respondWith({ backup_id: "b1", restored_files: 3, lost_credentials: [] });
 
     await restoreBackup("same-id", "s3/source");
 

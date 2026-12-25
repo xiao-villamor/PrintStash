@@ -3,6 +3,10 @@ import { currentLocale } from "./locale";
 
 /** SQLite can omit the UTC offset when serializing API timestamps. */
 export function parseApiInstant(value: string | null | undefined): Date | null {
+  return instantParts(value)?.date ?? null;
+}
+
+function instantParts(value: string | null | undefined) {
   if (!value) return null;
   const iso = value.replace(" ", "T");
   const match = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d+))?(Z|[+-]\d{2}:\d{2})?$/.exec(iso);
@@ -10,7 +14,17 @@ export function parseApiInstant(value: string | null | undefined): Date | null {
   const [, time, fraction = "", offset = "Z"] = match;
   const milliseconds = fraction.slice(0, 3).padEnd(3, "0");
   const date = new Date(`${time}.${milliseconds}${offset}`);
-  return Number.isFinite(date.getTime()) ? date : null;
+  if (!Number.isFinite(date.getTime())) return null;
+  return { date, submillis: fraction.slice(3, 6).padEnd(3, "0") };
+}
+
+export function isEarlierApiInstant(candidate: string, reference: string): boolean {
+  const left = instantParts(candidate);
+  const right = instantParts(reference);
+  if (!left || !right) return false;
+  return left.date.getTime() === right.date.getTime()
+    ? left.submillis < right.submillis
+    : left.date < right.date;
 }
 
 export const formatBytes = (value: number | null | undefined) =>

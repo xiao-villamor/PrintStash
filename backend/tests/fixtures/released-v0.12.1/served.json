@@ -1,0 +1,521 @@
+{
+  "archive_sha256": "7e76f5db887ecf2032b6d1d3659a9d17c10b1aa6f4443d476ee604993a665052",
+  "owner": {
+    "models": [
+      {
+        "tags": [],
+        "name": "Ball",
+        "slug": "ball",
+        "description": null,
+        "source_url": null,
+        "collection": null,
+        "starred": false
+      },
+      {
+        "tags": [],
+        "name": "Benchy",
+        "slug": "benchy",
+        "description": null,
+        "source_url": null,
+        "collection": null,
+        "starred": false
+      },
+      {
+        "tags": [
+          "functional",
+          "pla"
+        ],
+        "name": "Bracket",
+        "slug": "bracket",
+        "description": "Holds a shelf.\n\nLínea dos, **bold**.",
+        "source_url": "https://example.com/bracket",
+        "collection": "workshop",
+        "starred": false
+      },
+      {
+        "tags": [
+          "functional"
+        ],
+        "name": "Größe ring №1",
+        "slug": "groe-ring-no1",
+        "description": null,
+        "source_url": null,
+        "collection": "workshop/jigs-e-n",
+        "starred": false
+      },
+      {
+        "tags": [],
+        "name": "Knob",
+        "slug": "knob",
+        "description": null,
+        "source_url": null,
+        "collection": "private",
+        "starred": false
+      },
+      {
+        "tags": [
+          "kitchen"
+        ],
+        "name": "Spatula",
+        "slug": "spatula",
+        "description": null,
+        "source_url": null,
+        "collection": "workshop",
+        "starred": true
+      }
+    ],
+    "revisions": {
+      "Ball": [
+        {
+          "original_filename": "ball.3mf",
+          "file_type": "3mf",
+          "version": 1,
+          "size_bytes": 14022,
+          "sha256": "c784cae8513423ea0ad997ac845b0497594ae8aa30e986696694a16d651451b5",
+          "gcode_revision_number": null,
+          "revision_label": null,
+          "revision_notes": null,
+          "revision_status": null,
+          "is_recommended": false,
+          "uploaded_at": "2026-12-22T12:14:54.180826",
+          "metadata": {
+            "bbox_x_mm": 24.0,
+            "bbox_y_mm": 24.0,
+            "bbox_z_mm": 24.0,
+            "triangle_count": 1280,
+            "estimated_time_s": null,
+            "filament_length_mm": null,
+            "filament_weight_g": null,
+            "layer_height_mm": null,
+            "material_type": null,
+            "nozzle_temperature_c": null,
+            "bed_temperature_c": null,
+            "printer_model": null,
+            "slicer_name": null,
+            "slicer_version": null
+          }
+        }
+      ],
+      "Benchy": [
+        {
+          "original_filename": "benchy.gcode",
+          "file_type": "gcode",
+          "version": 1,
+          "size_bytes": 25635,
+          "sha256": "b8da791958bce82701adf603ed0534be76fb6e5141719849dbb98de4066b8836",
+          "gcode_revision_number": 1,
+          "revision_label": null,
+          "revision_notes": null,
+          "revision_status": null,
+          "is_recommended": true,
+          "uploaded_at": "2026-12-22T12:14:56.222086",
+          "metadata": {
+            "bbox_x_mm": null,
+            "bbox_y_mm": null,
+            "bbox_z_mm": null,
+            "triangle_count": null,
+            "estimated_time_s": 4296,
+            "filament_length_mm": 4201.91,
+            "filament_weight_g": 12.53,
+            "layer_height_mm": 0.2,
+            "material_type": "PLA",
+            "nozzle_temperature_c": 210.0,
+            "bed_temperature_c": 60.0,
+            "printer_model": "Creality Ender-3 V3 SE",
+            "slicer_name": "OrcaSlicer",
+            "slicer_version": "OrcaSlicer 2.3.2"
+          }
+        }
+      ],
+      "Bracket": [
+        {
+          "original_filename": "bracket.stl",
+          "file_type": "stl",
+          "version": 1,
+          "size_bytes": 684,
+          "sha256": "55c1482bea17b989bc9e74a689bedc49690b39f43baf9a53f66277ca3e8f7fe9",
+          "gcode_revision_number": null,
+          "revision_label": null,
+          "revision_notes": null,
+          "revision_status": null,
+          "is_recommended": false,
+          "uploaded_at": "2026-12-22T12:14:51.266339",
+          "metadata": {
+            "bbox_x_mm": 40.0,
+            "bbox_y_mm": 20.0,
+            "bbox_z_mm": 10.0,
+            "triangle_count": 12,
+            "estimated_time_s": null,
+            "filament_length_mm": null,
+            "filament_weight_g": null,
+            "layer_height_mm": null,
+            "material_type": null,
+            "nozzle_temperature_c": null,
+            "bed_temperature_c": null,
+            "printer_model": null,
+            "slicer_name": null,
+            "slicer_version": null
+          }
+        },
+        {
+          "original_filename": "bracket-draft.gcode",
+          "file_type": "gcode",
+          "version": 2,
+          "size_bytes": 1094,
+          "sha256": "3c73db62363428131eff6c63943b82fc40013f822e0176d1899e95f1e80737c4",
+          "gcode_revision_number": 1,
+          "revision_label": "Draft 0.3",
+          "revision_notes": "First try",
+          "revision_status": "needs_test",
+          "is_recommended": false,
+          "uploaded_at": "2026-12-22T12:14:57.659258",
+          "metadata": {
+            "bbox_x_mm": null,
+            "bbox_y_mm": null,
+            "bbox_z_mm": null,
+            "triangle_count": null,
+            "estimated_time_s": 5025,
+            "filament_length_mm": 4200.0,
+            "filament_weight_g": 12.5,
+            "layer_height_mm": 0.2,
+            "material_type": "PLA",
+            "nozzle_temperature_c": 215.0,
+            "bed_temperature_c": 60.0,
+            "printer_model": "Ender-3 V3 SE",
+            "slicer_name": "OrcaSlicer",
+            "slicer_version": "OrcaSlicer 1.9.0"
+          }
+        },
+        {
+          "original_filename": "bracket-strong.gcode",
+          "file_type": "gcode",
+          "version": 3,
+          "size_bytes": 197,
+          "sha256": "000cf7cbb0fb38966ab76f6939fdfda1848ec6e273f198f571a1eaa7bac9d974",
+          "gcode_revision_number": 2,
+          "revision_label": "Strong walls",
+          "revision_notes": null,
+          "revision_status": "known_good",
+          "is_recommended": true,
+          "uploaded_at": "2026-12-22T12:14:57.758700",
+          "metadata": {
+            "bbox_x_mm": null,
+            "bbox_y_mm": null,
+            "bbox_z_mm": null,
+            "triangle_count": null,
+            "estimated_time_s": 3661,
+            "filament_length_mm": 1234.0,
+            "filament_weight_g": null,
+            "layer_height_mm": 0.28,
+            "material_type": "TPU",
+            "nozzle_temperature_c": null,
+            "bed_temperature_c": null,
+            "printer_model": "Voron Switchwire",
+            "slicer_name": "Cura",
+            "slicer_version": "Cura_SteamEngine 5.6.0"
+          }
+        }
+      ],
+      "Größe ring №1": [
+        {
+          "original_filename": "Größe ring №1.stl",
+          "file_type": "stl",
+          "version": 1,
+          "size_bytes": 12884,
+          "sha256": "72af8d8fd73fff7235dc5c4fc3e38196d8c54afc42cf010c031b716b64052212",
+          "gcode_revision_number": null,
+          "revision_label": null,
+          "revision_notes": null,
+          "revision_status": null,
+          "is_recommended": false,
+          "uploaded_at": "2026-12-22T12:14:52.559581",
+          "metadata": {
+            "bbox_x_mm": 28.0,
+            "bbox_y_mm": 28.0,
+            "bbox_z_mm": 6.0,
+            "triangle_count": 256,
+            "estimated_time_s": null,
+            "filament_length_mm": null,
+            "filament_weight_g": null,
+            "layer_height_mm": null,
+            "material_type": null,
+            "nozzle_temperature_c": null,
+            "bed_temperature_c": null,
+            "printer_model": null,
+            "slicer_name": null,
+            "slicer_version": null
+          }
+        }
+      ],
+      "Knob": [
+        {
+          "original_filename": "knob.obj",
+          "file_type": "obj",
+          "version": 1,
+          "size_bytes": 3751,
+          "sha256": "30cd6a71795f50bbbed47f1aa44915e4e8961c8228b2616ac888ec5e11772b71",
+          "gcode_revision_number": null,
+          "revision_label": null,
+          "revision_notes": null,
+          "revision_status": null,
+          "is_recommended": false,
+          "uploaded_at": "2026-12-22T12:14:55.642316",
+          "metadata": {
+            "bbox_x_mm": 18.0,
+            "bbox_y_mm": 18.0,
+            "bbox_z_mm": 12.0,
+            "triangle_count": 128,
+            "estimated_time_s": null,
+            "filament_length_mm": null,
+            "filament_weight_g": null,
+            "layer_height_mm": null,
+            "material_type": null,
+            "nozzle_temperature_c": null,
+            "bed_temperature_c": null,
+            "printer_model": null,
+            "slicer_name": null,
+            "slicer_version": null
+          }
+        }
+      ],
+      "Spatula": [
+        {
+          "original_filename": "spatula.gcode",
+          "file_type": "gcode",
+          "version": 1,
+          "size_bytes": 32198,
+          "sha256": "d4f49f0e52afe9f909f5cf624cc03508719a7eb62e418d380d65ace7c20fe19d",
+          "gcode_revision_number": 1,
+          "revision_label": null,
+          "revision_notes": null,
+          "revision_status": null,
+          "is_recommended": true,
+          "uploaded_at": "2026-12-22T12:14:56.034813",
+          "metadata": {
+            "bbox_x_mm": null,
+            "bbox_y_mm": null,
+            "bbox_z_mm": null,
+            "triangle_count": null,
+            "estimated_time_s": 1598,
+            "filament_length_mm": 3535.89,
+            "filament_weight_g": 10.55,
+            "layer_height_mm": 0.15,
+            "material_type": "PLA",
+            "nozzle_temperature_c": 225.0,
+            "bed_temperature_c": 60.0,
+            "printer_model": "MK4IS",
+            "slicer_name": "PrusaSlicer",
+            "slicer_version": "PrusaSlicer 2.6.1+win64"
+          }
+        },
+        {
+          "original_filename": "spatula-second.gcode",
+          "file_type": "gcode",
+          "version": 2,
+          "size_bytes": 32213,
+          "sha256": "7a9f0aa0f3f1aba46709209e55e6b9f68b9a7650b05d48420c6c9ea5156cc6f6",
+          "gcode_revision_number": 2,
+          "revision_label": "Second slice",
+          "revision_notes": "Warped at the corner",
+          "revision_status": "failed",
+          "is_recommended": false,
+          "uploaded_at": "2026-12-22T12:14:57.844515",
+          "metadata": {
+            "bbox_x_mm": null,
+            "bbox_y_mm": null,
+            "bbox_z_mm": null,
+            "triangle_count": null,
+            "estimated_time_s": 1598,
+            "filament_length_mm": 3535.89,
+            "filament_weight_g": 10.55,
+            "layer_height_mm": 0.15,
+            "material_type": "PLA",
+            "nozzle_temperature_c": 225.0,
+            "bed_temperature_c": 60.0,
+            "printer_model": "MK4IS",
+            "slicer_name": "PrusaSlicer",
+            "slicer_version": "PrusaSlicer 2.6.1+win64"
+          }
+        }
+      ]
+    },
+    "artifact_sha256": {
+      "Ball/ball.3mf": "c784cae8513423ea0ad997ac845b0497594ae8aa30e986696694a16d651451b5",
+      "Benchy/benchy.gcode": "b8da791958bce82701adf603ed0534be76fb6e5141719849dbb98de4066b8836",
+      "Bracket/bracket.stl": "55c1482bea17b989bc9e74a689bedc49690b39f43baf9a53f66277ca3e8f7fe9",
+      "Bracket/bracket-draft.gcode": "3c73db62363428131eff6c63943b82fc40013f822e0176d1899e95f1e80737c4",
+      "Bracket/bracket-strong.gcode": "000cf7cbb0fb38966ab76f6939fdfda1848ec6e273f198f571a1eaa7bac9d974",
+      "Größe ring №1/Größe ring №1.stl": "72af8d8fd73fff7235dc5c4fc3e38196d8c54afc42cf010c031b716b64052212",
+      "Knob/knob.obj": "30cd6a71795f50bbbed47f1aa44915e4e8961c8228b2616ac888ec5e11772b71",
+      "Spatula/spatula.gcode": "d4f49f0e52afe9f909f5cf624cc03508719a7eb62e418d380d65ace7c20fe19d",
+      "Spatula/spatula-second.gcode": "7a9f0aa0f3f1aba46709209e55e6b9f68b9a7650b05d48420c6c9ea5156cc6f6"
+    },
+    "previews": [
+      "Ball/ball.3mf",
+      "Bracket/bracket.stl",
+      "Bracket/bracket-draft.gcode",
+      "Größe ring №1/Größe ring №1.stl",
+      "Knob/knob.obj",
+      "Spatula/spatula.gcode",
+      "Spatula/spatula-second.gcode"
+    ],
+    "print_jobs": {
+      "Ball": [],
+      "Benchy": [],
+      "Bracket": [
+        {
+          "artifact": "bracket-draft.gcode",
+          "state": "failed",
+          "error": "Spaghetti",
+          "printer_name": "Old Voron",
+          "revision_label": "Draft 0.3",
+          "spool_id": null,
+          "spool_name": null,
+          "started_at": "2026-05-01T10:00:00",
+          "finished_at": "2026-05-01T10:30:00"
+        },
+        {
+          "artifact": "bracket-strong.gcode",
+          "state": "completed",
+          "error": null,
+          "printer_name": "Borrowed Prusa",
+          "revision_label": "Strong walls",
+          "spool_id": 7,
+          "spool_name": "PLA Orange",
+          "started_at": "2026-05-02T10:00:00",
+          "finished_at": "2026-05-02T12:00:00"
+        }
+      ],
+      "Größe ring №1": [],
+      "Knob": [],
+      "Spatula": []
+    },
+    "trash": [
+      "Discarded"
+    ],
+    "collections": [
+      {
+        "path": "private",
+        "name": "Private",
+        "model_count": 1,
+        "readme": null,
+        "image_sha256": [],
+        "permissions": {}
+      },
+      {
+        "path": "workshop",
+        "name": "Workshop",
+        "model_count": 3,
+        "readme": "# Workshop\n\nNotas ñ.\n\n![cover](/api/v1/collections/1/images/8059e9a41084c5ea25b6a6ac278fb4deb6e5c18b709f0a2edf2ed25730373f9c.png)\n",
+        "image_sha256": [
+          "8059e9a41084c5ea25b6a6ac278fb4deb6e5c18b709f0a2edf2ed25730373f9c"
+        ],
+        "permissions": {
+          "old-member": "view"
+        }
+      },
+      {
+        "path": "workshop/jigs-e-n",
+        "name": "Jigs é ñ",
+        "model_count": 1,
+        "readme": null,
+        "image_sha256": [],
+        "permissions": {
+          "old-editor": "edit"
+        }
+      }
+    ],
+    "tags": [
+      {
+        "name": "functional",
+        "slug": "functional",
+        "model_count": 2
+      },
+      {
+        "name": "kitchen",
+        "slug": "kitchen",
+        "model_count": 1
+      },
+      {
+        "name": "pla",
+        "slug": "pla",
+        "model_count": 1
+      }
+    ],
+    "documents": [
+      {
+        "name": "Assembly",
+        "kind": "markdown",
+        "collection": "workshop",
+        "body": "# Assembly\n\n1. Screw it.",
+        "filename": null,
+        "file_sha256": null
+      },
+      {
+        "name": "manual",
+        "kind": "pdf",
+        "collection": "workshop",
+        "body": null,
+        "filename": "manual.pdf",
+        "file_sha256": "7c2acb7f31a7faf10fdd4cad64150ba8250dc22cf80440df7e6e8ec1cf3cb719"
+      }
+    ],
+    "printers": [
+      {
+        "name": "Old Voron",
+        "provider": "moonraker",
+        "moonraker_url": "http://127.0.0.1:9",
+        "has_api_key": true
+      }
+    ],
+    "users": [
+      {
+        "username": "old-editor",
+        "is_superuser": false,
+        "is_active": true
+      },
+      {
+        "username": "old-member",
+        "is_superuser": false,
+        "is_active": true
+      },
+      {
+        "username": "old-owner",
+        "is_superuser": true,
+        "is_active": true
+      }
+    ]
+  },
+  "members": {
+    "old-member": {
+      "collections": [
+        "workshop (view)",
+        "workshop/jigs-e-n (view)"
+      ],
+      "models": [
+        "Bracket",
+        "Größe ring №1",
+        "Spatula"
+      ],
+      "artifacts": [
+        "Bracket/bracket.stl",
+        "Bracket/bracket-draft.gcode",
+        "Bracket/bracket-strong.gcode",
+        "Größe ring №1/Größe ring №1.stl",
+        "Spatula/spatula.gcode",
+        "Spatula/spatula-second.gcode"
+      ]
+    },
+    "old-editor": {
+      "collections": [
+        "workshop/jigs-e-n (edit)"
+      ],
+      "models": [
+        "Größe ring №1"
+      ],
+      "artifacts": [
+        "Größe ring №1/Größe ring №1.stl"
+      ]
+    }
+  }
+}

@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
 
-from sqlmodel import Session, select
+from sqlmodel import Session, col, select
 
 from app.db.models import Printer
 from app.db.scopes import live
@@ -70,7 +70,7 @@ def read_fleet_history(
         for id_, name in session.exec(
             select(Printer.id, Printer.name)
             .where(live(Printer))
-            .order_by(Printer.name, Printer.id)
+            .order_by(col(Printer.name), col(Printer.id))
         )
         if id_ is not None
     ]

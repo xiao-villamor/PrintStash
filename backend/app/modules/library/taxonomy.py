@@ -86,6 +86,10 @@ def _segments(raw_path: str | None) -> list[str]:
     return [s.strip() for s in (raw_path or "").split("/") if s.strip()]
 
 
+def has_collection_name(raw_path: str) -> bool:
+    return bool(_segments(raw_path))
+
+
 def _child_for_segment(
     session: Session, parent: Optional[Collection], segment: str
 ) -> Optional[Collection]:
@@ -407,7 +411,8 @@ def list_collections(session: Session) -> List[Collection]:
 def collection_descendant_paths(session: Session, root_path: str) -> List[str]:
     """Return root_path plus all descendant paths (for prefix filtering)."""
     stmt = select(Collection.path).where(
-        (Collection.path == root_path) | (Collection.path.startswith(root_path + "/"))  # type: ignore[attr-defined]
+        (col(Collection.path) == root_path)
+        | col(Collection.path).startswith(root_path + "/")
     )
     return list(session.exec(stmt).all())
 

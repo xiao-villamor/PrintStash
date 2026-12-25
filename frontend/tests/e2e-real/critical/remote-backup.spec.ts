@@ -3,11 +3,13 @@ import { expect, test } from "../helpers";
 
 import {
   openModelPage,
+  signInAfterRestore,
   backupFromAccepted,
   clickModelAction,
   completedJob,
   gcodeFor,
   uploadGcodeModel,
+  backupRow,
 } from "../util";
 
 const webdavPort = Number(process.env.PLAYWRIGHT_CRITICAL_BACKUP_WEBDAV_PORT ?? 8776);
@@ -52,7 +54,7 @@ test.describe("partial backup recovery", () => {
       });
       expect(selected.ok()).toBeTruthy();
       await page.goto("/settings?section=backup");
-      const backupNow = page.getByRole("button", { name: "Backup now" });
+      const backupNow = page.getByRole("button", { name: "Back up now" });
       await expect(backupNow).toBeEnabled();
       const created = page.waitForResponse(
         (response) =>
@@ -64,6 +66,16 @@ test.describe("partial backup recovery", () => {
       const failed = (meta.destination_results ?? []).find((result) => result.name === root);
       if (!failed) throw new Error(`no destination result for ${root}`);
       expect(failed.outcome).toBe("failed");
+      await expect(
+        page.getByRole("region", { name: /^Messages/ }).getByText("some copies failed"),
+      ).toBeVisible();
+      const opened = page.waitForResponse(
+        (response) =>
+          response.request().method() === "GET" &&
+          new URL(response.url()).pathname === "/api/v1/backups/runs",
+      );
+      await page.getByRole("tab", { name: "Run history", exact: true }).click();
+      await opened;
       const article = page.getByRole("article", { name: `${meta.backup_id}: Partially completed` });
       await expect(article.getByText(`${root} · Failed`)).toBeVisible();
       await expect(article.getByText("Local backup · Published")).toBeVisible();
@@ -128,8 +140,10 @@ test.describe("shared provider connection forms", () => {
     await mkdir(accountRoot, { recursive: true });
     try {
       await page.goto("/settings?section=storage");
-      await page.getByRole("button", { name: "Plan migration" }).click();
-      await expect(page.getByRole("region", { name: "Move Vault storage" })).toBeVisible();
+      await page.getByRole("button", { name: "Plan the move" }).click();
+      await expect(
+        page.getByRole("region", { name: "Move your files to another place" }),
+      ).toBeVisible();
       await page.getByRole("button", { name: "Nextcloud and WebDAV", exact: true }).click();
       await page.getByRole("button", { name: /^Nextcloud Remote storage/ }).click();
       await page.getByLabel("Server URL").fill(endpoint);
@@ -240,7 +254,7 @@ test.describe("remote-only backup recovery", () => {
 
     await page.goto("/settings?section=backup");
     await page.getByLabel("Use local storage for manual backups").uncheck();
-    await page.getByRole("button", { name: "Save backup settings" }).click();
+    await page.getByRole("button", { name: "Save changes", exact: true }).click();
 
     const modelName = `remote-browser-recovery-${Date.now()}`;
     const expectedBytes = Buffer.from(gcodeFor(modelName));
@@ -254,7 +268,7 @@ test.describe("remote-only backup recovery", () => {
       (response) =>
         response.url().endsWith("/api/v1/backups") && response.request().method() === "POST",
     );
-    await page.getByRole("button", { name: "Backup now" }).click();
+    await page.getByRole("button", { name: "Back up now" }).click();
     const metadata = await backupFromAccepted(page, await created);
     expect(metadata.location).toBe("opendal:webdav");
     await expect
@@ -286,16 +300,13 @@ test.describe("remote-only backup recovery", () => {
         response.url().includes(`/api/v1/backups/${metadata.backup_id}/restore`) &&
         response.request().method() === "POST",
     );
-    const backupRow = page
-      .locator("div.grid")
-      .filter({ has: page.getByText(metadata.backup_id, { exact: true }) })
-      .last();
-    await backupRow.getByRole("button", { name: "Restore", exact: true }).click();
+    await backupRow(page, metadata).getByRole("button", { name: "Restore", exact: true }).click();
     await page
       .getByRole("dialog", { name: "Restore backup?" })
       .getByRole("button", { name: "Restore", exact: true })
       .click();
     expect((await restored).status()).toBe(200);
+    await signInAfterRestore(page);
 
     const detail = await (await page.request.get(`/api/v1/models/${model.id}`)).json();
     const download = await page.request.get(`/api/v1/files/${detail.files[0].id}/download`);

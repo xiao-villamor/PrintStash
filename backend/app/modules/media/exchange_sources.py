@@ -53,8 +53,7 @@ def load_3dm_mesh(path: Path) -> Trimesh | None:
     import rhino3dm
     import trimesh
 
-    # The published rhino3dm stubs omit most table and geometry members.
-    model: Any = rhino3dm.File3dm.Read(str(path))
+    model = rhino3dm.File3dm.Read(str(path))
     if model is None:
         return None
     unit = model.Settings.ModelUnitSystem.name
@@ -71,7 +70,7 @@ def load_3dm_mesh(path: Path) -> Trimesh | None:
         placements += 1
         if depth > _RHINO_MAX_DEPTH or placements > _RHINO_MAX_PLACEMENTS:
             raise ValueError("rhino_block_limit")
-        if isinstance(geometry, rhino3dm.InstanceReference):
+        if isinstance(geometry, rhino3dm.InstanceReferenceGeometry):
             reference: Any = geometry
             definition = model.InstanceDefinitions.FindId(reference.ParentIdefId)
             if definition is None:
@@ -126,7 +125,7 @@ def _rhino_arrays(np: Any, mesh: Any) -> tuple[np.ndarray, np.ndarray]:
         dtype=np.float64,
     ).reshape(-1, 3)
     quads = np.asarray(
-        [tuple(mesh.Faces[index]) for index in range(len(mesh.Faces))],
+        [(face.A, face.B, face.C, face.D) for face in mesh.Faces],
         dtype=np.int64,
     ).reshape(-1, 4)
     # Rhino stores a triangle as a quad whose last two corners repeat.

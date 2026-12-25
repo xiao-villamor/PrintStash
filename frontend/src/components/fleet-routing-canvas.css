@@ -220,16 +220,12 @@
 .routing-link-selected .react-flow__edge-path {
   stroke-width: 4;
 }
+/* A print lasts hours, so its route and station are marked without motion. The
+   dash alone separates this route from an assigned one: keep it in every mode. */
 .routing-link-printing .react-flow__edge-path {
   stroke: var(--primary);
   stroke-width: 2.4;
   stroke-dasharray: 9 7;
-  animation: routing-flow 0.9s linear infinite;
-}
-@keyframes routing-flow {
-  to {
-    stroke-dashoffset: -16;
-  }
 }
 .routing-station[data-printing="true"]::after {
   content: "";
@@ -238,16 +234,6 @@
   border: 1.5px solid var(--primary);
   border-radius: inherit;
   pointer-events: none;
-  animation: routing-print-pulse 2.4s ease-in-out infinite;
-}
-@keyframes routing-print-pulse {
-  0%,
-  100% {
-    opacity: 0;
-  }
-  50% {
-    opacity: 0.85;
-  }
 }
 .routing-camera,
 .routing-pager {
@@ -368,14 +354,6 @@
 @media (prefers-reduced-motion: reduce) {
   .routing-station {
     transition: none;
-  }
-  .routing-link-printing .react-flow__edge-path {
-    animation: none;
-    stroke-dasharray: none;
-  }
-  .routing-station[data-printing="true"]::after {
-    animation: none;
-    opacity: 0.6;
   }
 }
 

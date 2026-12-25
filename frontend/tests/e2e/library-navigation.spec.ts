@@ -1,8 +1,9 @@
 /** Library detail return belongs to the exact displayed history entry. */
-import { expect, test, type WebSocketRoute } from "@playwright/test";
+import { expect, test, type Page, type WebSocketRoute } from "@playwright/test";
 import { useMockApi } from "./_setup";
 import { scrollToEnd, scrollToLibraryEntry } from "./_scroll";
 import { settleLibraryRead, settledTop } from "./_library";
+import { collapseNavigationSidebar } from "../e2e-real/util";
 import { aModel, aModelListItem, aMultipartModel } from "../../src/test-support/factories";
 
 useMockApi();
@@ -16,7 +17,104 @@ test.beforeEach(async ({ page }) => {
   });
 });
 
+async function leaveNestedGallery(page: Page, viewport: "desktop" | "mobile") {
+  if (viewport === "mobile") await page.setViewportSize({ width: 390, height: 844 });
+  const models = Array.from({ length: 40 }, (_, index) =>
+    aModelListItem({ id: index + 100, name: `Reading position ${index}` }),
+  );
+  models[20] = aModelListItem({ id: 1, name: "skadis_kitchen-roll_screw" });
+  await page.route("**/api/v1/models/browse?**", (route) =>
+    route.fulfill({
+      json: {
+        items: models.map((model) => ({ kind: "model", model })),
+        total: models.length,
+        next_cursor: null,
+        browse_revision: "r1",
+        authorization_revision: "a1",
+        geometry_revision: null,
+      },
+    }),
+  );
+  await page.goto("/?c=maraio&type=all&sort=name-asc");
+  if (viewport === "desktop") await collapseNavigationSidebar(page);
+  const link = page
+    .getByRole("main")
+    .getByRole("link", { name: /skadis_kitchen-roll_screw/ })
+    .first();
+  await scrollToLibraryEntry(page, link);
+  let before = await link.evaluate((element) => ({
+    top: element.getBoundingClientRect().top,
+    offsets: Array.from(document.querySelectorAll("main, main .overflow-y-auto")).map(
+      (node) => node.scrollTop,
+    ),
+  }));
+  expect(Math.max(...before.offsets)).toBeGreaterThan(100);
+  const box = await link.boundingBox();
+  if (!box) throw new Error("Reading anchor has no visible box");
+  // Navigate through the card body; its upper-left corner selects it.
+  await link.click({ position: { x: box.width / 2, y: box.height / 2 } });
+  const openPage = page
+    .locator("#model-drawer")
+    .getByRole("link", { name: "Open page", exact: true });
+  await expect(openPage).toBeVisible();
+  // The dock can change desktop columns. Record the actual departure layout.
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+      ),
+  );
+  before = await link.evaluate((element) => ({
+    top: element.getBoundingClientRect().top,
+    offsets: Array.from(document.querySelectorAll("main, main .overflow-y-auto")).map(
+      (node) => node.scrollTop,
+    ),
+  }));
+  await openPage.click();
+  await expect(
+    page.getByRole("heading", { name: "skadis_kitchen-roll_screw", exact: true }),
+  ).toBeVisible();
+  return async function expectReadingPosition() {
+    await expect(link).toBeVisible();
+    await expect
+      .poll(async () => link.evaluate((element) => element.getBoundingClientRect().top))
+      .toBeCloseTo(before.top, 0);
+    const offsets = await page
+      .locator("main, main .overflow-y-auto")
+      .evaluateAll((nodes) => nodes.map((node) => node.scrollTop));
+    // Measured offscreen rows can change the absolute range; the same Model
+    // must retain its exact viewport position rather than an obsolete pixel offset.
+    expect(Math.max(...offsets)).toBeGreaterThan(100);
+  };
+}
+
 test.describe("Library navigation", () => {
+  test("consumes a filtered New collection link once across browser history", async ({ page }) => {
+    await page.goto("/?type=all&sort=date-desc");
+    await collapseNavigationSidebar(page);
+    const origin = page.url();
+
+    await page.goto("/?c=maraio&file_type=gcode&newCollection=1&sort=name-asc");
+    const dialog = page.getByRole("dialog", { name: "New collection" });
+    await expect(dialog.getByRole("textbox", { name: "Name" })).toBeFocused();
+    await expect(page).toHaveURL(
+      (url) => url.searchParams.has("cid") && !url.searchParams.has("newCollection"),
+    );
+    await page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+    await collapseNavigationSidebar(page);
+    const filtered = page.url();
+    expect(new URL(filtered).searchParams.get("file_type")).toBe("gcode");
+    await page.goBack();
+    await expect(page).toHaveURL(origin);
+    await page.goForward();
+    await expect(page).toHaveURL(filtered);
+    await page.reload();
+    await expect(page.getByText("File type: G-code", { exact: true })).toBeVisible();
+    await expect(page).toHaveURL(filtered);
+    await expect(dialog).toHaveCount(0);
+  });
+
   test("recovers when an import invalidates an automatic library refresh", async ({ page }) => {
     let importing = false;
     let rejected = 0;
@@ -170,86 +268,20 @@ test.describe("Library navigation", () => {
 
   for (const viewport of ["desktop", "mobile"] as const) {
     test(`restores the nested gallery reading position on ${viewport}`, async ({ page }) => {
-      if (viewport === "mobile") await page.setViewportSize({ width: 390, height: 844 });
-      const models = Array.from({ length: 40 }, (_, index) =>
-        aModelListItem({ id: index + 100, name: `Reading position ${index}` }),
-      );
-      models[20] = aModelListItem({ id: 1, name: "skadis_kitchen-roll_screw" });
-      await page.route("**/api/v1/models/browse?**", (route) =>
-        route.fulfill({
-          json: {
-            items: models.map((model) => ({ kind: "model", model })),
-            total: models.length,
-            next_cursor: null,
-            browse_revision: "r1",
-            authorization_revision: "a1",
-            geometry_revision: null,
-          },
-        }),
-      );
-      await page.goto("/?c=maraio&type=all&sort=name-asc");
-      const link = page
-        .getByRole("main")
-        .getByRole("link", { name: /skadis_kitchen-roll_screw/ })
-        .first();
-      await scrollToLibraryEntry(page, link);
-      let before = await link.evaluate((element) => ({
-        top: element.getBoundingClientRect().top,
-        offsets: Array.from(document.querySelectorAll("main, main .overflow-y-auto")).map(
-          (node) => node.scrollTop,
-        ),
-      }));
-      expect(Math.max(...before.offsets)).toBeGreaterThan(100);
-      const box = await link.boundingBox();
-      if (!box) throw new Error("Reading anchor has no visible box");
-      // Navigate through the card body; its upper-left corner selects it.
-      await link.click({ position: { x: box.width / 2, y: box.height / 2 } });
-      const openPage = page
-        .locator("#model-drawer")
-        .getByRole("link", { name: "Open page", exact: true });
-      await expect(openPage).toBeVisible();
-      // The dock can change desktop columns. Record the actual departure layout.
-      await page.evaluate(
-        () =>
-          new Promise<void>((resolve) =>
-            requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
-          ),
-      );
-      before = await link.evaluate((element) => ({
-        top: element.getBoundingClientRect().top,
-        offsets: Array.from(document.querySelectorAll("main, main .overflow-y-auto")).map(
-          (node) => node.scrollTop,
-        ),
-      }));
-      await openPage.click();
-      await expect(
-        page.getByRole("heading", { name: "skadis_kitchen-roll_screw", exact: true }),
-      ).toBeVisible();
+      const expectReadingPosition = await leaveNestedGallery(page, viewport);
       await page
         .getByRole("link", {
           name: viewport === "mobile" ? "Back to Library" : "Back",
           exact: true,
         })
         .click();
-      await expect(link).toBeVisible();
-      await expect
-        .poll(async () => link.evaluate((element) => element.getBoundingClientRect().top))
-        .toBeCloseTo(before.top, 0);
-      const offsets = await page
-        .locator("main, main .overflow-y-auto")
-        .evaluateAll((nodes) => nodes.map((node) => node.scrollTop));
-      // Measured offscreen rows can change the absolute range; the same Model
-      // must retain its exact viewport position rather than an obsolete pixel offset.
-      expect(Math.max(...offsets)).toBeGreaterThan(100);
-      await page.goForward();
-      await expect(
-        page.getByRole("heading", { name: "skadis_kitchen-roll_screw", exact: true }),
-      ).toBeVisible();
+      await expectReadingPosition();
+    });
+
+    test(`restores the nested gallery on browser back on ${viewport}`, async ({ page }) => {
+      const expectReadingPosition = await leaveNestedGallery(page, viewport);
       await page.goBack();
-      await expect(link).toBeVisible();
-      await expect
-        .poll(async () => link.evaluate((element) => element.getBoundingClientRect().top))
-        .toBeCloseTo(before.top, 0);
+      await expectReadingPosition();
     });
   }
 

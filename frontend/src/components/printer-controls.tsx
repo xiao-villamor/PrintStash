@@ -31,9 +31,7 @@ const MOVE = [
   { axis: "z", direction: -1, column: 4, row: 3 },
 ] as const;
 
-export type CommandReceipts = Partial<
-  Record<PrinterCommandPanel | "emergency", PrinterCommandReceipt>
->;
+export type CommandReceipts = Partial<Record<PrinterCommandPanel, PrinterCommandReceipt>>;
 
 export function CommandReceipt({
   receipt,

@@ -1,5 +1,7 @@
 "use client";
 
+import { useQueryClient } from "@tanstack/react-query";
+import { libraryWrite } from "@/lib/library-changes";
 import { captureEditingBase, requireEditingReceipt } from "@/lib/api/editing";
 import type { EditingBase } from "@/types/editing";
 
@@ -16,7 +18,7 @@ import { Modal } from "@/components/ui/modal";
 import { getSessionVersion } from "@/lib/session-transport";
 import { batchTagModels, getModel } from "@/lib/api/models";
 import { onAuthChange } from "@/lib/auth-store";
-import { ApiError } from "@/lib/errors";
+import { ApiError, isUnknownOutcome } from "@/lib/errors";
 import { ReadFailure } from "@/components/read-failure";
 import { toast } from "@/lib/toast";
 import { useComboboxNav } from "@/lib/use-combobox-nav";
@@ -46,6 +48,7 @@ export function ModelTagsDialog({
   onSaved: (tags: string[], base: EditingBase) => void;
 }) {
   useUiLocale();
+  const client = useQueryClient();
   const [base, setBase] = useState(model);
   const [selected, setSelected] = useState<string[]>(() => [...model.tags]);
   const [query, setQuery] = useState("");
@@ -146,9 +149,11 @@ export function ModelTagsDialog({
     pending.current = true;
     setBusy(true);
     try {
-      const result = await batchTagModels([capturedBase.id], add, remove, {
-        [capturedBase.id]: captureEditingBase(capturedBase),
-      });
+      const result = await libraryWrite(client, { kind: "selection" }, () =>
+        batchTagModels([capturedBase.id], add, remove, {
+          [capturedBase.id]: captureEditingBase(capturedBase),
+        }),
+      );
       if (!isCurrent(generation)) return;
       if (
         result.failed.some(
@@ -175,12 +180,7 @@ export function ModelTagsDialog({
       if (error instanceof ApiError && error.status === 412) {
         setProblem("conflict");
         setReviewed(null);
-      } else if (
-        !(error instanceof ApiError) ||
-        error.status === 0 ||
-        error.status === 408 ||
-        error.status >= 500
-      ) {
+      } else if (isUnknownOutcome(error)) {
         setProblem("unconfirmed");
         setReviewed(null);
       } else toast.error(error);

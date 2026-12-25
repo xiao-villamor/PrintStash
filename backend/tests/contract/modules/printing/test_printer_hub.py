@@ -9,11 +9,16 @@ from __future__ import annotations
 
 import asyncio
 import time
+from collections.abc import Mapping
+from typing import Any
 
 import httpx
 import pytest
+from fastapi.testclient import TestClient
+from printstash_core_testkit.print_sim import PrintSim
+from printstash_core_testkit.printer_faults import ReportFault
 from sqlalchemy.exc import OperationalError
-from sqlmodel import Session, select
+from sqlmodel import Session, col, select
 
 from app.db.models import FileType, Printer, PrintJob, PrintJobState, User
 from app.db.session import get_session_factory
@@ -144,7 +149,6 @@ def _seed(
     printer = build_printer(db_session, name="Mock", moonraker_url=base_url)
     requester = build_user(db_session, superuser=True) if selected_plan else None
     if selected_plan:
-        # Keep the forecast distinct from the emulator's measured consumption.
         build_plain_demand(db_session, f, ESTIMATE_G)
 
     job = build_print_job(
@@ -157,7 +161,6 @@ def _seed(
         requested_by=requester.id if requester else None,
     )
 
-    # Enable Spoolman + write-back, pointed at the mock's mounted Spoolman.
     runtime_config.set_spoolman_enabled(db_session, True)
     runtime_config.set_spoolman_write_enabled(db_session, True)
     runtime_config.set_spoolman_config(db_session, base_url=f"{base_url}/spoolman")
@@ -199,9 +202,10 @@ async def _start_selected_print(client: httpx.AsyncClient, job_id: int) -> None:
             printer_version=printer.edit_version,
             artifact_sha256=admission.file_hash,
         )
+        attempt = dispatch_leases.DispatchAttempt.of(job)
     observation = await spool_reservations.observe(start.actor, start.selection_target)
     requested_at = await asyncio.to_thread(
-        dispatch_leases.begin_start, job_id, stock=start, observation=observation
+        dispatch_leases.begin_start, attempt, stock=start, observation=observation
     )
     response = await client.post("/printer/print/start", params={"filename": REMOTE})
     response.raise_for_status()
@@ -322,10 +326,8 @@ class TestPause:
                     await http.post("/printer/print/start", params={"filename": REMOTE})
 
                     async def body() -> None:
-                        # Pause immediately; the hub's WS stream should report PAUSED.
                         await http.post("/printer/print/pause")
                         await _wait_job_state(job_id, PrintJobState.PAUSED)
-                        # Resume and let the simulated print finish.
                         await http.post("/printer/print/resume")
                         await _wait_job_state(job_id, PrintJobState.COMPLETED)
 
@@ -373,16 +375,23 @@ class TestExternalInterruption:
 
 
 class TestCancel:
-    def test_a_cancelled_print_leaves_the_spool_untouched(
-        self, db_session: Session
-    ) -> None:
-        """A cancelled print finishes as CANCELLED and writes no usage to Spoolman."""
-        app, state = create_app(
+    @pytest.fixture
+    def cancellable_print(self):
+        app, state = create_app(announce_history_start=True)
+        clock = [0.0]
+        state.sim = PrintSim(
             total_mm=1000.0,
             total_seconds=10.0,
             print_seconds=5.0,
-            announce_history_start=True,
+            monotonic=lambda: clock[0],
         )
+        return app, state, clock
+
+    def test_a_cancelled_print_leaves_the_spool_untouched(
+        self, cancellable_print, db_session: Session
+    ) -> None:
+        """A cancelled print finishes as CANCELLED and writes no usage to Spoolman."""
+        app, state, clock = cancellable_print
         running = start_server(app)
         try:
             printer_id, job_id = _seed(db_session, running.base_url, selected_plan=True)
@@ -393,7 +402,7 @@ class TestCancel:
 
                     async def body() -> None:
                         await _start_selected_print(http, job_id)
-                        # Let it actually start printing, then cancel mid-run.
+                        clock[0] = 1.25
                         await _wait_job_state(job_id, PrintJobState.PRINTING)
                         await http.post("/printer/print/cancel")
                         await _wait_job_state(job_id, PrintJobState.CANCELLED)
@@ -407,11 +416,120 @@ class TestCancel:
                 assert job.state == PrintJobState.CANCELLED
                 assert job.finished_at is not None
 
-            # Spoolman write-back only fires on COMPLETED — a cancel must not decrement.
             assert state.spoolman_use_count == 0
             assert state.spools[1]["remaining_weight"] == start_weight
         finally:
             running.stop()
+
+    def test_a_print_cancelled_in_printstash_keeps_what_it_used(
+        self,
+        cancellable_print,
+        db_session: Session,
+        client: TestClient,
+        auth_headers: dict[str, str],
+    ) -> None:
+        app, state, clock = cancellable_print
+        running = start_server(app)
+        try:
+            printer_id, job_id = _seed(db_session, running.base_url, selected_plan=True)
+            start_weight = state.spools[1]["remaining_weight"]
+
+            async def _measured() -> None:
+                async with asyncio.timeout(20):
+                    while True:
+                        with get_session_factory().session() as session:
+                            job = session.get_one(PrintJob, job_id)
+                            if job.filament_used_mm == state.sim.filament_used():
+                                return
+                        await asyncio.sleep(0.1)
+
+            async def _drive() -> None:
+                async with httpx.AsyncClient(base_url=running.base_url) as http:
+
+                    async def body() -> None:
+                        await _start_selected_print(http, job_id)
+                        clock[0] = 1.25
+                        await _wait_job_state(job_id, PrintJobState.PRINTING)
+                        response = await asyncio.to_thread(
+                            client.post,
+                            f"/api/v1/printers/{printer_id}/cancel",
+                            headers=auth_headers,
+                        )
+                        assert response.status_code == 200, response.text
+                        await _measured()
+
+                    await _run_hub(printer_id, body, wait_for_live_idle=True)
+
+            asyncio.run(_drive())
+
+            with get_session_factory().session() as session:
+                [job] = session.exec(select(PrintJob)).all()
+                assert job.state is PrintJobState.CANCELLED
+                assert job.filament_used_mm == 250.0
+                assert job.filament_used_g is not None and job.filament_used_g > 0
+            assert state.spoolman_use_count == 0
+            assert state.spools[1]["remaining_weight"] == start_weight
+        finally:
+            running.stop()
+
+
+class TestReprintAtThePrinter:
+    def test_each_print_keeps_its_own_end_when_reports_are_late(
+        self, db_session: Session, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """History names the second print while the status still shows the first."""
+        app, state = create_app(
+            total_mm=1000.0,
+            total_seconds=10.0,
+            print_seconds=600.0,
+            announce_history_start=True,
+            report_faults=[ReportFault.LATE],
+        )
+        running = start_server(app)
+        try:
+            printer_id, first_id = _seed(db_session, running.base_url)
+
+            pushed: list[str] = []
+            report = state.status
+
+            def push(
+                objects: Mapping[str, list[str] | None] | None = None,
+            ) -> dict[str, Any]:
+                status = report(objects)
+                if objects is not None:
+                    pushed.append(status["print_stats"]["state"])
+                return status
+
+            monkeypatch.setattr(state, "status", push)
+
+            async def body() -> None:
+                await _wait_job_state(first_id, PrintJobState.PRINTING)
+                state.sim.speed = float("inf")
+                async with asyncio.timeout(20):
+                    while "complete" not in pushed:
+                        await asyncio.sleep(0.01)
+                state.sim.speed = 1.0
+                state.start(REMOTE)
+                await _wait_job_state(first_id, PrintJobState.COMPLETED)
+                expected = [
+                    ("000001", PrintJobState.COMPLETED),
+                    ("000002", PrintJobState.PRINTING),
+                ]
+                deadline = time.time() + 20
+                while (runs := _recorded_runs()) != expected:
+                    assert time.time() < deadline, runs
+                    await asyncio.sleep(0.1)
+
+            state.start(REMOTE)
+            asyncio.run(_run_hub(printer_id, body))
+        finally:
+            running.stop()
+
+
+def _recorded_runs() -> list[tuple[str | None, PrintJobState]]:
+    with get_session_factory().session() as session:
+        jobs = session.exec(select(PrintJob).order_by(col(PrintJob.id))).all()
+        return [(job.provider_job_id, job.state) for job in jobs]
 
 
 class TestStatusSubscription:

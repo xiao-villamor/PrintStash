@@ -62,10 +62,7 @@ from app.schemas.artifact_uploads import (
     UploadPurpose,
 )
 
-from .ingest import (
-    _require_ingest_collection,
-    _validate_target_library,
-)
+from .ingest_target import require_ingest_target
 
 router = APIRouter(prefix="/artifact-uploads", tags=["artifact-uploads"])
 
@@ -219,8 +216,12 @@ def create_artifact_upload(
         _validate_purpose_file(request)
         _require_revision_target(session, current_user, request)
         if request.purpose != "revision":
-            _require_ingest_collection(session, current_user, request.collection)
-            _validate_target_library(session, request.target_library_id)
+            require_ingest_target(
+                session,
+                current_user,
+                request.collection,
+                target_library_id=request.target_library_id,
+            )
         manager = _manager(session)
         try:
             upload = manager.create(
@@ -501,10 +502,12 @@ def finalize_artifact_upload(
                     pending_request,
                 )
                 if pending.purpose != "revision":
-                    _require_ingest_collection(
-                        session, current_user, options.get("collection")
+                    require_ingest_target(
+                        session,
+                        current_user,
+                        pending_request.collection,
+                        target_library_id=pending_request.target_library_id,
                     )
-                    _validate_target_library(session, options.get("target_library_id"))
                 upload, verified = manager.finalize(session_id, current_user)
             except (ArtifactUploadError, ApiChunkError, NativeMultipartError) as exc:
                 raise _translate_error(exc) from exc

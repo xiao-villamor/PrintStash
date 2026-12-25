@@ -29,7 +29,8 @@ from app.db.models import (
     StorageObjectState,
 )
 from app.db.session import SQLiteSessionFactory, _set_sqlite_pragmas
-from app.modules.ingestion import inbox, staging_cleanup, staging_leases
+from app.modules.ingestion import staging_cleanup
+from app.modules.ingestion.inbox import capture_slots, completion
 from app.modules.library import source_covers, trash
 from app.modules.media.source_cover_processing import process_source_cover_upload
 from app.modules.storage.storage_backend.contracts import (
@@ -39,10 +40,24 @@ from app.modules.storage.storage_backend.contracts import (
 )
 from app.modules.storage.storage_backend.runtime import get_backend
 from app.modules.storage.storage_ownership import (
+    abandon_publication,
+    adopt_publication,
     provider_ref_for_backend,
     record_creation,
 )
-from tests.factories import build_job, build_model, build_user
+from app.modules.storage.storage_receipts import (
+    UnsafeStorageDeleteError,
+    owned_receipt,
+)
+from app.modules.work.jobs import jobs as registry
+from tests.factories import (
+    build_cover_lease,
+    build_job,
+    build_model,
+    build_user,
+    leave_unadopted_cover,
+    publish_source_cover,
+)
 
 
 def _png(color: str = "navy") -> bytes:
@@ -103,7 +118,7 @@ def _put_cover(session, backend, source, colour: str):
     Three of these in a row is what "successive replacements" means, so it lives
     here rather than being written out per test.
     """
-    return source_covers.put(
+    return publish_source_cover(
         session,
         backend,
         provenance_source_id=source.id,
@@ -113,26 +128,15 @@ def _put_cover(session, backend, source, colour: str):
     )
 
 
-class TestPut:
-    def test_persists_the_publication_provider_ref_after_an_active_switch(
+class TestPublishedCover:
+    def test_keeps_the_provider_it_was_published_to_after_an_active_switch(
         self, db_session: Session, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         source = _source(db_session)
+        db_session.commit()
         backend = _backend()
-        receipt = _receipt(f"opaque/covers/{source.id}.webp")
-        backend.create_bytes.return_value = receipt
-        switched = _backend()
-        switched.backend_name = "s3"
-        switched.provider_id = "s3"
-        switched.transport = "s3"
-        switched_ref = provider_ref_for_backend(switched, namespace="test")
-        monkeypatch.setattr(
-            staging_leases,
-            "provider_ref_for_backend",
-            lambda *_args, **_kwargs: switched_ref,
-        )
-
-        source_covers.put(
+        backend.create_bytes.side_effect = lambda _data, key: _receipt(key)
+        candidate = source_covers.prepare_candidate(
             db_session,
             backend,
             provenance_source_id=source.id,
@@ -140,158 +144,101 @@ class TestPut:
             data=_png(),
             content_type="image/png",
         )
+        published_ref = provider_ref_for_backend(backend, namespace="test")
+        backend.backend_name = backend.provider_id = backend.transport = "s3"
+        assert provider_ref_for_backend(backend, namespace="test") != published_ref
+
+        source_covers.attach_candidate(db_session, candidate)
+        source_covers.adopt_candidate(db_session, candidate)
+        db_session.commit()
 
         proof = db_session.exec(select(OwnedStorageObject)).one()
-        assert proof.provider_ref == receipt.provider_ref
+        assert proof.state is StorageObjectState.COMMITTED
+        assert proof.provider_ref == published_ref
 
-    def test_create_rolls_back_published_bytes_when_recording_the_receipt_fails(
+    def test_leaves_the_old_cover_untouched_when_the_replacement_is_not_written(
         self, db_session: Session, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         source = _source(db_session)
-        backend = _backend()
-        receipt = _receipt(f"opaque/covers/{source.id}.webp")
-        backend.create_bytes.return_value = receipt
-        monkeypatch.setattr(
-            staging_leases,
-            "record_cover_receipt",
-            lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("proof failed")),
-        )
+        db_session.commit()
+        backend = get_backend()
+        old_key = _put_cover(db_session, backend, source, "navy").storage_key
+        db_session.commit()
+        old_bytes = backend.read_bytes(old_key)
 
-        with pytest.raises(RuntimeError, match="proof failed"):
-            source_covers.put(
-                db_session,
-                backend,
-                provenance_source_id=source.id,
-                actor_id=None,
-                data=_png(),
-                content_type="image/png",
+        def disk_full(_data: bytes, _key: str) -> None:
+            raise OSError("disk full")
+
+        monkeypatch.setattr(backend, "create_bytes", disk_full)
+        with pytest.raises(OSError, match="disk full"):
+            _put_cover(db_session, backend, source, "maroon")
+        db_session.rollback()
+
+        visible = source_covers.get(db_session, source.id)
+        assert visible is not None
+        assert visible.storage_key == old_key
+        assert visible.size_bytes == len(old_bytes)
+        assert backend.read_bytes(old_key) == old_bytes
+        owned = db_session.exec(
+            select(OwnedStorageObject.key).where(
+                OwnedStorageObject.state == StorageObjectState.COMMITTED
             )
-
-        backend.rollback_create.assert_called_once_with(receipt)
-        assert db_session.exec(select(ModelSourceCover)).all() == []
-        assert db_session.exec(select(StagingLease)).all() == []
-        history = db_session.exec(select(OwnedStorageObject)).all()
-        assert len(history) == 1
-        assert history[0].state is StorageObjectState.RETIRING
-        assert db_session.exec(select(StorageDeleteIntent)).one().token == receipt.token
-
-    def test_leaves_the_old_cover_untouched_when_the_replace_fails(
-        self, db_session: Session
-    ) -> None:
-        source = _source(db_session)
-        cover = ModelSourceCover(
-            provenance_source_id=source.id,
-            storage_key="opaque/covers/1.webp",
-            size_bytes=3,
-        )
-        db_session.add(cover)
-        old = _receipt(token="old")
-        record_creation(db_session, old, object_kind="model_source_cover")
-        db_session.flush()
-        backend = _backend()
-        backend.read_bytes.return_value = b"old"
-        backend.creation_matches.return_value = True
-        backend.replace_bytes.side_effect = RuntimeError("replace failed")
-
-        with pytest.raises(RuntimeError, match="replace failed"):
-            source_covers.put(
-                db_session,
-                backend,
-                provenance_source_id=source.id,
-                actor_id=None,
-                data=_png(),
-                content_type="image/png",
-            )
-
-        assert cover.size_bytes == 3
-        proof = db_session.exec(select(OwnedStorageObject)).one()
-        assert proof.token == "old"
+        ).all()
+        assert owned == [old_key]
+        assert db_session.exec(select(StorageDeleteIntent)).all() == []
 
     def test_publishes_the_newest_bytes_after_repeated_replacements(
         self, db_session: Session
     ) -> None:
         source = _source(db_session)
+        db_session.commit()
         backend = get_backend()
-        first = _put_cover(db_session, backend, source, "navy")
-        db_session.commit()
-        _put_cover(db_session, backend, source, "maroon")
-        db_session.commit()
+        cover_ids, keys = [], []
+        for colour in ("navy", "maroon", "gold"):
+            cover = _put_cover(db_session, backend, source, colour)
+            db_session.commit()
+            cover_ids.append(cover.id)
+            keys.append(cover.storage_key)
 
-        latest = _put_cover(db_session, backend, source, "gold")
-        db_session.commit()
-
-        assert latest.cover.id == first.cover.id
+        assert len(set(cover_ids)) == 1
         expected = process_source_cover_upload(_png("gold"), "image/png").data
-        assert backend.read_bytes(latest.cover.storage_key) == expected
+        assert backend.read_bytes(keys[-1]) == expected
         proof = db_session.exec(
             select(OwnedStorageObject).where(
                 OwnedStorageObject.state == StorageObjectState.COMMITTED
             )
         ).one()
-        history = db_session.exec(
-            select(OwnedStorageObject).where(
-                OwnedStorageObject.state == StorageObjectState.RETIRING
-            )
-        ).all()
-        assert first.creation_receipt.token in {row.token for row in history}
+        assert proof.key == keys[-1]
         assert proof.provider_ref == provider_ref_for_backend(
             backend, namespace=proof.namespace
         )
-
-    def test_leaves_no_staging_lease_behind_after_a_replacement(
-        self, db_session: Session
-    ) -> None:
-        source = _source(db_session)
-        backend = get_backend()
-        _put_cover(db_session, backend, source, "navy")
-        db_session.commit()
-
-        _put_cover(db_session, backend, source, "maroon")
-
-        assert db_session.exec(select(StagingLease)).all() == []
+        retired = db_session.exec(
+            select(OwnedStorageObject.key).where(
+                OwnedStorageObject.state == StorageObjectState.RETIRING
+            )
+        ).all()
+        assert sorted(retired) == sorted(keys[:-1])
 
     def test_new_replacement_supersedes_a_crashed_prior_generation(
         self,
         db_session: Session,
     ) -> None:
+        """A process that dies before its commit abandons none of its private bytes."""
         source = _source(db_session)
+        db_session.commit()
         backend = get_backend()
-        first = source_covers.put(
-            db_session,
-            backend,
-            provenance_source_id=source.id,
-            actor_id=None,
-            data=_png("navy"),
-            content_type="image/png",
-        )
+        first_id = _put_cover(db_session, backend, source, "navy").id
         db_session.commit()
 
-        source_covers.put(
-            db_session,
-            backend,
-            provenance_source_id=source.id,
-            actor_id=None,
-            data=_png("maroon"),
-            content_type="image/png",
-        )
-        # Simulate a process crash after publication but before the caller's
-        # transaction commits its replacement metadata and lease release.
+        _put_cover(db_session, backend, source, "maroon")
         db_session.rollback()
-        assert db_session.exec(select(StagingLease)).one()
 
-        latest = source_covers.put(
-            db_session,
-            backend,
-            provenance_source_id=source.id,
-            actor_id=None,
-            data=_png("gold"),
-            content_type="image/png",
-        )
+        latest = _put_cover(db_session, backend, source, "gold")
         db_session.commit()
 
         expected = process_source_cover_upload(_png("gold"), "image/png").data
-        assert latest.cover.id == first.cover.id
-        assert backend.read_bytes(latest.cover.storage_key) == expected
+        assert latest.id == first_id
+        assert backend.read_bytes(latest.storage_key) == expected
         assert db_session.exec(select(StagingLease)).all() == []
 
     def test_create_publish_failure_leaves_only_a_recovery_proof(
@@ -299,11 +246,12 @@ class TestPut:
         db_session: Session,
     ) -> None:
         source = _source(db_session)
+        db_session.commit()
         backend = _backend()
         backend.create_bytes.side_effect = RuntimeError("publish failed")
 
         with pytest.raises(RuntimeError, match="publish failed"):
-            source_covers.put(
+            publish_source_cover(
                 db_session,
                 backend,
                 provenance_source_id=source.id,
@@ -328,14 +276,7 @@ class TestPut:
         db_session.add(cover)
         db_session.flush()
         assert cover.id is not None
-        lease = staging_leases.create_cover_lease(
-            db_session,
-            model_source_cover_id=cover.id,
-            owner_user_id=None,
-            destination_key=cover.storage_key,
-            size_bytes=3,
-            sha256="a" * 64,
-        )
+        lease = build_cover_lease(db_session, cover)
         lease_id = lease.id
         db_session.commit()
 
@@ -374,118 +315,26 @@ class TestPut:
             db_session.commit()
         db_session.rollback()
 
-    def test_commit_failure_rolls_back_new_publish_with_exact_receipt(
-        self,
-        db_session: Session,
-    ) -> None:
-        source = _source(db_session)
-        backend = _backend()
-        receipt = _receipt(f"opaque/covers/{source.id}.webp")
-        backend.create_bytes.return_value = receipt
-        result = source_covers.put(
-            db_session,
-            backend,
-            provenance_source_id=source.id,
-            actor_id=None,
-            data=_png(),
-            content_type="image/png",
-        )
-        db_session.rollback()
-
-        source_covers.rollback_after_commit_failure(db_session, backend, result)
-
-        backend.rollback_create.assert_called_once_with(receipt)
-        assert db_session.exec(select(ModelSourceCover)).all() == []
-        assert db_session.exec(select(StagingLease)).all() == []
-
-    def test_restores_the_previous_cover_when_the_commit_fails(
-        self,
-        db_session: Session,
-    ) -> None:
-        source = _source(db_session)
-        backend = get_backend()
-        first = source_covers.put(
-            db_session,
-            backend,
-            provenance_source_id=source.id,
-            actor_id=None,
-            data=_png("navy"),
-            content_type="image/png",
-        )
-        db_session.commit()
-        old_bytes = backend.read_bytes(first.cover.storage_key)
-
-        replacement = source_covers.put(
-            db_session,
-            backend,
-            provenance_source_id=source.id,
-            actor_id=None,
-            data=_png("maroon"),
-            content_type="image/png",
-        )
-        db_session.rollback()
-        source_covers.rollback_after_commit_failure(db_session, backend, replacement)
-
-        assert backend.read_bytes(first.cover.storage_key) == old_bytes
-        proof = db_session.exec(
-            select(OwnedStorageObject).where(
-                OwnedStorageObject.state == StorageObjectState.COMMITTED
-            )
-        ).one()
-        history = db_session.exec(
-            select(OwnedStorageObject).where(
-                OwnedStorageObject.state == StorageObjectState.RETIRING
-            )
-        ).all()
-        assert first.creation_receipt.token in {row.token for row in history}
-        assert backend.creation_matches(
-            CreationReceipt(
-                key=proof.key,
-                size=proof.size_bytes,
-                token=proof.token,
-                backend=proof.backend,
-                namespace=proof.namespace,
-                etag=proof.etag,
-                version_id=proof.version_id,
-                device=proof.device,
-                inode=proof.inode,
-                ctime_ns=proof.ctime_ns,
-            )
-        )
-
     def test_restart_reconciles_cover_published_before_receipt_commit(
         self,
         db_session: Session,
     ) -> None:
-        """A crash after create-only publication leaves a recoverable cover intent."""
+        """An earlier release that crashed after publication left a recoverable intent."""
         source = _source(db_session)
+        db_session.commit()
         backend = get_backend()
-        data = _png("navy")
-        result = source_covers.put(
-            db_session,
-            backend,
-            provenance_source_id=source.id,
-            actor_id=None,
-            data=data,
-            content_type="image/png",
-        )
-        assert result.cover.id is not None
-        # The caller's transaction is the receipt/proof commit boundary. A
-        # process crash here rolls back that transaction, while the precommitted
-        # cover + lease and published bytes survive.
-        db_session.rollback()
+        key = leave_unadopted_cover(
+            db_session, backend, source, data=_png("navy")
+        ).receipt.key
 
-        assert backend.exists(result.cover.storage_key)
+        assert backend.exists(key)
         assert db_session.exec(select(StagingLease)).all()
         assert source_covers.reconcile_pending(db_session, backend) == 1
         db_session.commit()
 
         assert db_session.exec(select(StagingLease)).all() == []
-        assert (
-            db_session.exec(select(OwnedStorageObject)).one().key
-            == result.cover.storage_key
-        )
-        assert backend.read_bytes(result.cover.storage_key)
+        assert db_session.exec(select(OwnedStorageObject)).one().key == key
+        assert backend.read_bytes(key)
 
     def test_cover_intent_does_not_commit_callers_unrelated_transaction(
         self, db_session: Session, monkeypatch: pytest.MonkeyPatch
@@ -500,7 +349,7 @@ class TestPut:
             lambda: commits.append(object()),
         )
         backend = get_backend()
-        result = source_covers.put(
+        result = publish_source_cover(
             db_session,
             backend,
             provenance_source_id=source.id,
@@ -509,7 +358,7 @@ class TestPut:
             content_type="image/png",
         )
 
-        assert result.cover.id is not None
+        assert result.id is not None
         assert commits == []
         monkeypatch.setattr(db_session, "commit", caller_commit)
         db_session.rollback()
@@ -624,14 +473,16 @@ class TestPut:
             (),
             {"state": "completed", "model_id": model_id, "result": None, "failed": 0},
         )()
-        monkeypatch.setattr(inbox.registry, "get", lambda _job_id: job)
-        monkeypatch.setattr(inbox, "get_backend", lambda: backend)
-        monkeypatch.setattr(inbox, "_record_v2_results", lambda *_args: (True, 1, 0))
+        monkeypatch.setattr(registry, "get", lambda _job_id: job)
+        monkeypatch.setattr(completion, "get_backend", lambda: backend)
         monkeypatch.setattr(
-            inbox, "_cleanup_capture_slots", lambda *_args, **_kwargs: True
+            completion, "record_v2_results", lambda *_args: (True, 1, 0)
+        )
+        monkeypatch.setattr(
+            capture_slots, "cleanup_capture_slots", lambda *_args, **_kwargs: True
         )
 
-        inbox._finish_import(row_id, execution, factory)
+        completion.finish_import(row_id, execution, factory)
 
         # Reservation, prepared receipt, then atomic cover/Inbox adoption.
         assert len(commits) == 3
@@ -650,10 +501,11 @@ class TestPut:
         self, db_session: Session
     ) -> None:
         source = _source(db_session)
+        db_session.commit()
         model = db_session.get(Model, source.model_id)
         assert model is not None
         backend = get_backend()
-        result = source_covers.put(
+        result = publish_source_cover(
             db_session,
             backend,
             provenance_source_id=source.id,
@@ -664,24 +516,25 @@ class TestPut:
         db_session.commit()
 
         trash.soft_delete_model(db_session, model)
-        assert db_session.get(ModelSourceCover, result.cover.id) is not None
+        assert db_session.get(ModelSourceCover, result.id) is not None
         assert (
-            db_session.exec(select(OwnedStorageObject)).one().key
-            == result.cover.storage_key
+            db_session.exec(select(OwnedStorageObject)).one().key == result.storage_key
         )
         trash.restore_model(db_session, model)
-        assert db_session.get(ModelSourceCover, result.cover.id) is not None
-        assert backend.read_bytes(result.cover.storage_key)
+        assert db_session.get(ModelSourceCover, result.id) is not None
+        assert backend.read_bytes(result.storage_key)
 
     def test_hard_delete_enqueues_one_required_proof_intent_for_cover(
         self,
         db_session: Session,
     ) -> None:
+        """The cover row goes with its source, so only the intent still names it."""
         source = _source(db_session)
+        db_session.commit()
         model = db_session.get(Model, source.model_id)
         assert model is not None
         backend = get_backend()
-        result = source_covers.put(
+        result = publish_source_cover(
             db_session,
             backend,
             provenance_source_id=source.id,
@@ -690,12 +543,8 @@ class TestPut:
             content_type="image/png",
         )
         db_session.commit()
-        # Read these before the delete. The cover row cascades away with its
-        # provenance source, so reaching for `result.cover` afterwards raises
-        # ObjectDeletedError rather than returning the values to compare against —
-        # which is the point of the intent: it is the only thing that outlives the row.
-        cover_key = result.cover.storage_key
-        cover_id = result.cover.id
+        cover_key = result.storage_key
+        cover_id = result.id
 
         trash.soft_delete_model(db_session, model)
         trash.hard_delete_model(db_session, model)
@@ -725,14 +574,7 @@ class TestReconcilePending:
         )
         db_session.add(cover)
         db_session.flush()
-        lease = staging_leases.create_cover_lease(
-            db_session,
-            model_source_cover_id=cover.id or 0,
-            owner_user_id=None,
-            destination_key=cover.storage_key,
-            size_bytes=4,
-            sha256="a" * 64,
-        )
+        lease = build_cover_lease(db_session, cover)
         namespace = backend.namespace_for(cover.storage_key)
         current_ref = provider_ref_for_backend(backend, namespace=namespace)
         for index, ref in enumerate((current_ref, "foreign-provider")):
@@ -750,12 +592,7 @@ class TestReconcilePending:
             )
         db_session.commit()
 
-        assert (
-            source_covers._discard_cover_if_absent(  # noqa: SLF001
-                db_session, backend, cover=cover, lease=lease
-            )
-            is True
-        )
+        assert source_covers.expire_pending(db_session, backend, lease=lease) is True
         db_session.commit()
         remaining = db_session.exec(
             select(OwnedStorageObject).where(
@@ -772,35 +609,28 @@ class TestReconcilePending:
     def test_restart_reconciles_replacement_without_restoring_old_bytes(
         self,
         db_session: Session,
+        make_cover_lease,
     ) -> None:
+        """An earlier release replaced the bytes in place, after committing the lease."""
         source = _source(db_session)
-        backend = get_backend()
-        first = source_covers.put(
-            db_session,
-            backend,
-            provenance_source_id=source.id,
-            actor_id=None,
-            data=_png("navy"),
-            content_type="image/png",
-        )
         db_session.commit()
-        replacement_data = _png("maroon")
-        source_covers.put(
-            db_session,
-            backend,
-            provenance_source_id=source.id,
-            actor_id=None,
-            data=replacement_data,
-            content_type="image/png",
+        backend = get_backend()
+        first = _put_cover(db_session, backend, source, "navy")
+        db_session.commit()
+        first_receipt = owned_receipt(db_session.exec(select(OwnedStorageObject)).one())
+        normalized = process_source_cover_upload(_png("maroon"), "image/png").data
+        make_cover_lease(
+            first,
+            size_bytes=len(normalized),
+            sha256=hashlib.sha256(normalized).hexdigest(),
         )
-        db_session.rollback()
+        backend.replace_bytes(normalized, first_receipt)
 
-        normalized = process_source_cover_upload(replacement_data, "image/png").data
-        assert backend.read_bytes(first.cover.storage_key) == normalized
+        assert backend.read_bytes(first.storage_key) == normalized
         assert source_covers.reconcile_pending(db_session, backend) == 1
         db_session.commit()
 
-        cover = db_session.get(ModelSourceCover, first.cover.id)
+        cover = db_session.get(ModelSourceCover, first.id)
         assert cover is not None
         assert cover.size_bytes == len(normalized)
         proof = db_session.exec(
@@ -813,21 +643,8 @@ class TestReconcilePending:
                 OwnedStorageObject.state == StorageObjectState.RETIRING
             )
         ).all()
-        assert first.creation_receipt.token in {row.token for row in history}
-        assert backend.creation_matches(
-            CreationReceipt(
-                key=proof.key,
-                size=proof.size_bytes,
-                token=proof.token,
-                backend=proof.backend,
-                namespace=proof.namespace,
-                etag=proof.etag,
-                version_id=proof.version_id,
-                device=proof.device,
-                inode=proof.inode,
-                ctime_ns=proof.ctime_ns,
-            )
-        )
+        assert first_receipt.token in {row.token for row in history}
+        assert backend.creation_matches(owned_receipt(proof))
 
     def test_restart_reconcile_discards_unpublished_cover_intent(
         self,
@@ -842,14 +659,7 @@ class TestReconcilePending:
         )
         db_session.add(cover)
         db_session.flush()
-        lease = staging_leases.create_cover_lease(
-            db_session,
-            model_source_cover_id=cover.id or 0,
-            owner_user_id=None,
-            destination_key=cover.storage_key,
-            size_bytes=4,
-            sha256="d" * 64,
-        )
+        lease = build_cover_lease(db_session, cover, sha256="d" * 64)
         db_session.commit()
         backend = _backend()
         backend.adopt_existing.side_effect = NotImplementedError
@@ -859,6 +669,27 @@ class TestReconcilePending:
         db_session.commit()
         assert db_session.get(ModelSourceCover, cover.id) is None
         assert db_session.get(StagingLease, lease.id) is None
+
+
+def _unproven_cover(session: Session, *, leased: bool) -> ModelSourceCover:
+    """A cover over bytes that no publication proves are ours.
+
+    With a lease it is what a publication leaves when its write failed partway.
+    """
+    source = _source(session)
+    backend = get_backend()
+    cover = ModelSourceCover(
+        provenance_source_id=source.id,
+        storage_key=backend.source_cover_key(uuid.uuid4().hex),
+        size_bytes=4,
+    )
+    session.add(cover)
+    session.flush()
+    backend.create_bytes(b"part", cover.storage_key)
+    if leased:
+        build_cover_lease(session, cover)
+    session.commit()
+    return cover
 
 
 def _expired_cover_lease(session: Session):
@@ -876,14 +707,7 @@ def _expired_cover_lease(session: Session):
     )
     session.add(cover)
     session.flush()
-    lease = staging_leases.create_cover_lease(
-        session,
-        model_source_cover_id=cover.id or 0,
-        owner_user_id=None,
-        destination_key=cover.storage_key,
-        size_bytes=4,
-        sha256="a" * 64,
-    )
+    lease = build_cover_lease(session, cover)
     lease.expires_at = lease.created_at
     session.commit()
     return cover, lease
@@ -1082,14 +906,7 @@ class TestPruneExpired:
         )
         db_session.add(cover)
         db_session.flush()
-        lease = staging_leases.create_cover_lease(
-            db_session,
-            model_source_cover_id=cover.id or 0,
-            owner_user_id=None,
-            destination_key=cover.storage_key,
-            size_bytes=4,
-            sha256="a" * 64,
-        )
+        lease = build_cover_lease(db_session, cover)
         lease.expires_at = lease.created_at
         db_session.commit()
         backend = _backend()
@@ -1119,14 +936,7 @@ class TestPruneExpired:
         )
         db_session.add(cover)
         db_session.flush()
-        lease = staging_leases.create_cover_lease(
-            db_session,
-            model_source_cover_id=cover.id or 0,
-            owner_user_id=None,
-            destination_key=cover.storage_key,
-            size_bytes=4,
-            sha256="b" * 64,
-        )
+        lease = build_cover_lease(db_session, cover, sha256="b" * 64)
         lease.expires_at = lease.created_at
         db_session.commit()
         backend = _backend()
@@ -1155,14 +965,7 @@ class TestPruneExpired:
         )
         db_session.add(cover)
         db_session.flush()
-        lease = staging_leases.create_cover_lease(
-            db_session,
-            model_source_cover_id=cover.id or 0,
-            owner_user_id=None,
-            destination_key=cover.storage_key,
-            size_bytes=4,
-            sha256="c" * 64,
-        )
+        lease = build_cover_lease(db_session, cover, sha256="c" * 64)
         lease.expires_at = lease.created_at
         db_session.commit()
         backend = _backend()
@@ -1195,14 +998,7 @@ class TestPruneExpired:
         db_session.flush()
         old = _receipt(key=cover.storage_key, token="old")
         record_creation(db_session, old, object_kind="model_source_cover")
-        lease = staging_leases.create_cover_lease(
-            db_session,
-            model_source_cover_id=cover.id or 0,
-            owner_user_id=None,
-            destination_key=cover.storage_key,
-            size_bytes=5,
-            sha256="c" * 64,
-        )
+        lease = build_cover_lease(db_session, cover, size_bytes=5, sha256="c" * 64)
         lease.expires_at = lease.created_at
         db_session.commit()
         backend = _backend()
@@ -1227,7 +1023,7 @@ class TestCandidatePublication:
         if replacement:
             previous = _put_cover(db_session, backend, source, "red")
             db_session.commit()
-            old_key = previous.cover.storage_key
+            old_key = previous.storage_key
             old_bytes = backend.read_bytes(old_key)
         candidate = source_covers.prepare_candidate(
             db_session,
@@ -1260,15 +1056,79 @@ class TestCandidatePublication:
         else:
             assert intents == []
 
-    def test_rolled_back_publication_preserves_previous_cover(self, db_session):
-        from app.modules.storage.storage_ownership import abandon_publication
+    def test_replaces_an_unfinished_cover_without_touching_its_bytes(self, db_session):
+        backend = get_backend()
+        cover = _unproven_cover(db_session, leased=True)
+        unproven_key = cover.storage_key
 
+        candidate = source_covers.prepare_candidate(
+            db_session,
+            backend,
+            provenance_source_id=cover.provenance_source_id,
+            actor_id=None,
+            data=_png("navy"),
+            content_type="image/png",
+        )
+        source_covers.attach_candidate(db_session, candidate)
+        source_covers.adopt_candidate(db_session, candidate)
+        db_session.commit()
+
+        db_session.refresh(cover)
+        assert cover.storage_key == candidate.publication.receipt.key != unproven_key
+        assert db_session.exec(select(StagingLease)).all() == []
+        assert db_session.exec(select(StorageDeleteIntent)).all() == []
+        assert backend.read_bytes(unproven_key) == b"part"
+
+    def test_refuses_to_replace_a_finished_cover_it_cannot_prove_it_owns(
+        self, db_session
+    ):
+        backend = get_backend()
+        cover = _unproven_cover(db_session, leased=False)
+        unproven_key = cover.storage_key
+
+        with pytest.raises(
+            UnsafeStorageDeleteError, match="storage_ownership_unverified"
+        ):
+            source_covers.prepare_candidate(
+                db_session,
+                backend,
+                provenance_source_id=cover.provenance_source_id,
+                actor_id=None,
+                data=_png("navy"),
+                content_type="image/png",
+            )
+
+        db_session.rollback()
+        db_session.refresh(cover)
+        assert cover.storage_key == unproven_key
+        assert backend.read_bytes(unproven_key) == b"part"
+
+    def test_refuses_an_unfinished_cover_that_changed_after_it_was_prepared(
+        self, db_session
+    ):
+        cover = _unproven_cover(db_session, leased=True)
+        candidate = source_covers.prepare_candidate(
+            db_session,
+            get_backend(),
+            provenance_source_id=cover.provenance_source_id,
+            actor_id=None,
+            data=_png("navy"),
+            content_type="image/png",
+        )
+        cover.storage_key = "opaque/covers/another-writer.webp"
+        db_session.add(cover)
+        db_session.commit()
+
+        with pytest.raises(source_covers.SourceCoverChangedError):
+            source_covers.attach_candidate(db_session, candidate)
+
+    def test_rolled_back_publication_preserves_previous_cover(self, db_session):
         backend = get_backend()
         source = _source(db_session)
         db_session.commit()
         previous = _put_cover(db_session, backend, source, "red")
         db_session.commit()
-        old_key = previous.cover.storage_key
+        old_key = previous.storage_key
         old_bytes = backend.read_bytes(old_key)
         candidate = source_covers.prepare_candidate(
             db_session,
@@ -1285,6 +1145,12 @@ class TestCandidatePublication:
         db_session.expire_all()
         assert source_covers.get(db_session, source.id).storage_key == old_key
         assert backend.read_bytes(old_key) == old_bytes
+        owned = db_session.exec(
+            select(OwnedStorageObject.key).where(
+                OwnedStorageObject.state == StorageObjectState.COMMITTED
+            )
+        ).all()
+        assert owned == [old_key]
         intents = db_session.exec(select(StorageDeleteIntent)).all()
         assert [intent.key for intent in intents] == [candidate.publication.receipt.key]
         assert (
@@ -1384,82 +1250,40 @@ class TestCoversOnStorageWithoutFileIdentity:
 
 
 class TestCommittedCoverCleanup:
-    def test_replacement_rollback_does_not_restore_a_concurrently_deleted_cover(
-        self, tmp_path, monkeypatch
-    ):
-        from app.modules.storage.storage_deletion import (
-            enqueue_prepared_owned_deletion,
-            prepare_owned_key_deletion,
-        )
-
-        engine = create_engine(f"sqlite:///{tmp_path / 'cover-retirement.sqlite'}")
-        event.listen(engine, "connect", _set_sqlite_pragmas)
-        SQLModel.metadata.create_all(engine)
+    def test_a_prepared_replacement_does_not_restore_a_deleted_cover(self, db_session):
         backend = get_backend()
-        with Session(engine) as publisher:
-            source = _source(publisher)
-            publisher.commit()
-            first = _put_cover(publisher, backend, source, "red")
-            publisher.commit()
-            cover_id = first.cover.id
-            key = first.cover.storage_key
-            with Session(engine) as deleter:
-                retirement = prepare_owned_key_deletion(
-                    deleter, backend, key, required_proof=True
-                )
-                deleter.rollback()
-            replacement = source_covers.prepare_put(
-                publisher,
-                backend,
-                provenance_source_id=source.id,
-                actor_id=None,
-                data=_png("navy"),
-                content_type="image/png",
-            )
-            publisher.rollback()
-            replace_bytes = backend.replace_bytes
+        source = _source(db_session)
+        db_session.commit()
+        previous_key = _put_cover(db_session, backend, source, "red").storage_key
+        db_session.commit()
+        candidate = source_covers.prepare_candidate(
+            db_session,
+            backend,
+            provenance_source_id=source.id,
+            actor_id=None,
+            data=_png("navy"),
+            content_type="image/png",
+        )
+        with Session(db_session.get_bind()) as deleter:
+            assert source_covers.delete(deleter, backend, source.id)
+            deleter.commit()
 
-            def deletion_wins(data, receipt):
-                with Session(engine) as deleter:
-                    assert enqueue_prepared_owned_deletion(
-                        deleter, retirement, required_proof=True
-                    )
-                    deleter.delete(deleter.get(ModelSourceCover, cover_id))
-                    deleter.commit()
-                return replace_bytes(data, receipt)
+        with pytest.raises(
+            source_covers.SourceCoverChangedError, match="source_cover_changed"
+        ):
+            source_covers.attach_candidate(db_session, candidate)
+        db_session.rollback()
+        assert abandon_publication(db_session, candidate.publication)
 
-            monkeypatch.setattr(backend, "replace_bytes", deletion_wins)
-
-            source_covers.rollback_after_commit_failure(publisher, backend, replacement)
-
-            publisher.expire_all()
-            assert publisher.get(ModelSourceCover, cover_id) is None
-            assert (
-                publisher.exec(
-                    select(OwnedStorageObject).where(
-                        OwnedStorageObject.key == key,
-                        OwnedStorageObject.state == StorageObjectState.COMMITTED,
-                    )
-                ).all()
-                == []
-            )
-            intent = publisher.exec(
-                select(StorageDeleteIntent).order_by(StorageDeleteIntent.id.desc())
-            ).first()
-            assert intent.status == "pending"
-            assert backend.creation_matches(
-                CreationReceipt(
-                    key=intent.key,
-                    size=intent.size_bytes,
-                    token=intent.token,
-                    backend=intent.backend,
-                    namespace=intent.namespace,
-                    device=intent.device,
-                    inode=intent.inode,
-                    ctime_ns=intent.ctime_ns,
-                    provider_ref=intent.provider_ref,
-                )
-            )
+        db_session.expire_all()
+        assert source_covers.get(db_session, source.id) is None
+        proofs = db_session.exec(select(OwnedStorageObject)).all()
+        assert {proof.state for proof in proofs} == {StorageObjectState.RETIRING}
+        intents = db_session.exec(select(StorageDeleteIntent)).all()
+        assert {(intent.key, intent.status) for intent in intents} == {
+            (previous_key, "pending"),
+            (candidate.publication.receipt.key, "pending"),
+        }
 
     def test_delete_preserves_a_pointer_changed_after_storage_preflight(
         self, db_session, monkeypatch
@@ -1470,7 +1294,7 @@ class TestCommittedCoverCleanup:
         previous = _put_cover(db_session, backend, source, "red")
         db_session.commit()
         source_id = source.id
-        previous_key = previous.cover.storage_key
+        previous_key = previous.storage_key
         matches = backend.creation_matches
 
         def pointer_wins(receipt):
@@ -1504,21 +1328,30 @@ class TestCommittedCoverCleanup:
             == process_source_cover_upload(_png("navy"), "image/png").data
         )
 
-    @pytest.mark.parametrize("replacement", [False, True], ids=["create", "replace"])
-    def test_commit_failure_cleanup_cannot_undo_an_adopted_cover(
-        self, db_session, replacement
+    def test_commit_failure_cleanup_cannot_undo_an_adopted_replacement(
+        self, db_session
     ):
         backend = get_backend()
         source = _source(db_session)
         db_session.commit()
-        if replacement:
-            _put_cover(db_session, backend, source, "red")
-            db_session.commit()
-        current = _put_cover(db_session, backend, source, "navy")
+        old_key = _put_cover(db_session, backend, source, "red").storage_key
         db_session.commit()
-        key = current.cover.storage_key
+        candidate = source_covers.prepare_candidate(
+            db_session,
+            backend,
+            provenance_source_id=source.id,
+            actor_id=None,
+            data=_png("navy"),
+            content_type="image/png",
+        )
+        source_covers.attach_candidate(db_session, candidate)
+        source_covers.adopt_candidate(db_session, candidate)
+        db_session.commit()
+        key = candidate.publication.receipt.key
         published_bytes = backend.read_bytes(key)
-        source_covers.rollback_after_commit_failure(db_session, backend, current)
+
+        assert not abandon_publication(db_session, candidate.publication)
+
         db_session.expire_all()
         assert source_covers.get(db_session, source.id).storage_key == key
         assert backend.read_bytes(key) == published_bytes
@@ -1528,54 +1361,40 @@ class TestCommittedCoverCleanup:
             )
         ).one()
         assert active.key == key
-        assert db_session.exec(select(StorageDeleteIntent)).all() == []
+        intents = db_session.exec(select(StorageDeleteIntent)).all()
+        assert [intent.key for intent in intents] == [old_key]
 
 
 class TestAbsentCoverRecovery:
     def test_absence_observed_before_adoption_cannot_remove_a_committed_cover(
         self, db_session, monkeypatch
     ):
-        from app.modules.storage.storage_ownership import adopt_publication
-
         backend = get_backend()
         source = _source(db_session)
         db_session.commit()
-        prepared = source_covers.prepare_put(
-            db_session,
-            backend,
-            provenance_source_id=source.id,
-            actor_id=None,
-            data=_png(),
-            content_type="image/png",
-        )
-        db_session.rollback()
-        cover = source_covers.get(db_session, source.id)
-        lease = db_session.exec(
-            select(StagingLease).where(StagingLease.model_source_cover_id == cover.id)
-        ).one()
-        original_bytes = backend.read_bytes(cover.storage_key)
+        publication = leave_unadopted_cover(db_session, backend, source, data=_png())
+        key = publication.receipt.key
+        lease = db_session.exec(select(StagingLease)).one()
+        original_bytes = backend.read_bytes(key)
+
+        def not_there_yet(*_args, **_kwargs):
+            raise FileNotFoundError(key)
 
         def adoption_wins(_key):
             with Session(db_session.get_bind()) as adopter:
-                adopt_publication(adopter, prepared.publication)
+                adopt_publication(adopter, publication)
                 adopter.commit()
             return None
 
+        monkeypatch.setattr(backend, "adopt_existing", not_there_yet)
         monkeypatch.setattr(backend, "object_info", adoption_wins)
-        assert not source_covers._discard_cover_if_absent(
-            db_session, backend, cover=cover, lease=lease
-        )
+        assert not source_covers.expire_pending(db_session, backend, lease=lease)
         db_session.commit()
         db_session.expire_all()
+        assert source_covers.get(db_session, source.id).storage_key == key
+        assert backend.read_bytes(key) == original_bytes
         assert (
-            source_covers.get(db_session, source.id).storage_key
-            == prepared.publication.receipt.key
-        )
-        assert backend.read_bytes(cover.storage_key) == original_bytes
-        assert (
-            db_session.get(
-                OwnedStorageObject, prepared.publication.reservation.id
-            ).state
+            db_session.get(OwnedStorageObject, publication.reservation.id).state
             is StorageObjectState.COMMITTED
         )
 
@@ -1623,7 +1442,7 @@ class TestGalleryPublishing:
         for position, color in enumerate(("red", "green", "blue")):
             image = io.BytesIO()
             Image.new("RGB", (16, 16), color).save(image, "PNG")
-            result = source_covers.put(
+            result = publish_source_cover(
                 db_session,
                 backend,
                 provenance_source_id=source.id,
@@ -1633,7 +1452,7 @@ class TestGalleryPublishing:
                 position=position,
             )
             db_session.commit()
-            keys.append(result.cover.storage_key)
+            keys.append(result.storage_key)
             with Image.open(io.BytesIO(backend.read_bytes(keys[-1]))) as stored:
                 assert stored.format == "WEBP"
         assert len(set(keys)) == 3
@@ -1669,7 +1488,7 @@ class TestStaleGalleryImages:
         db_session.commit()
         self._gallery(db_session, backend, source, ["red", "navy"])
 
-        assert inbox._prepare_stale_gallery(db_session, []) == []
+        assert completion._prepare_stale_gallery(db_session, []) == []
 
     def test_only_positions_past_the_new_capture_are_prepared(
         self, db_session: Session

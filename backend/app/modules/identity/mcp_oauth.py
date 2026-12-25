@@ -8,6 +8,9 @@ import json
 import re
 import secrets
 import time
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from typing import Any
 from urllib.parse import urlsplit
 
 import httpx
@@ -16,6 +19,7 @@ from mcp.server.auth.provider import (
     AuthorizationCode,
     AuthorizationParams,
     AuthorizeError,
+    OAuthAuthorizationServerProvider,
     RefreshToken,
     RegistrationError,
     TokenError,
@@ -23,15 +27,20 @@ from mcp.server.auth.provider import (
 )
 from mcp.shared.auth import OAuthClientInformationFull, OAuthToken
 from pydantic import AnyUrl, BaseModel, ValidationError
-from sqlalchemy import delete
-from sqlmodel import Session
+from sqlalchemy import NotNullable, Text, delete, insert, type_coerce
+from sqlalchemy import select as sa_select
+from sqlmodel import Session, col, select
 from starlette.concurrency import run_in_threadpool
 
+from app.core.logging import get_logger
+from app.core.secrets import decrypt_secret
 from app.core.url_safety import UnsafeUrlError, pinned_transport, resolve_public_target
 from app.db.models import McpOAuthKind as Kind
 from app.db.models import McpOAuthRecord, User
 from app.db.session import get_session_factory
 from app.modules.identity.auth import verify_access_token
+
+logger = get_logger(__name__)
 
 READ_SCOPE = "printstash:read"
 UPLOAD_SCOPE = "printstash:upload"
@@ -51,6 +60,7 @@ SCOPES = (
 )
 CONSENT_PATH = "/mcp/consent"
 CONSENT_ID = re.compile(r"[A-Za-z0-9_-]{43}")
+CONSENT_TTL = 600
 ACCESS_TTL = 900
 REFRESH_TTL = 30 * 24 * 60 * 60
 
@@ -108,10 +118,10 @@ def _take(session: Session, kind: Kind, token: str) -> bool:
     removed = session.execute(
         delete(McpOAuthRecord)
         .where(
-            McpOAuthRecord.key == _key(kind, token),
-            McpOAuthRecord.expires_at > int(time.time()),
+            col(McpOAuthRecord.key) == _key(kind, token),
+            col(McpOAuthRecord.expires_at) > int(time.time()),
         )
-        .returning(McpOAuthRecord.key)
+        .returning(col(McpOAuthRecord.key))
     ).scalar_one_or_none()
     return removed is not None
 
@@ -128,6 +138,123 @@ def _active_user(session: Session, sub: str | None, version: int) -> User | None
     ):
         return user
     return None
+
+
+@dataclass(frozen=True)
+class GrantToken:
+    """One stored token of a grant, with its payload decrypted."""
+
+    key: str
+    kind: Kind
+    payload: dict[str, Any]
+    expires_at: int | None
+
+
+LiveGrants = Mapping[str, Sequence[GrantToken]]
+
+
+@dataclass(frozen=True)
+class Survivors:
+    kept: int
+    revoked: int
+
+
+def _grant_generation(kind: Kind, payload: dict[str, Any]) -> int:
+    holder = payload["claims"] if kind is Kind.ACCESS else payload
+    return holder["auth_version"]
+
+
+def live_grants(session: Session) -> LiveGrants:
+    """The tokens of every grant that can still be used, by grant."""
+    grants: dict[str, list[GrantToken]] = {}
+    for key, kind, grant_id, expires_at, stored in session.execute(
+        sa_select(
+            col(McpOAuthRecord.key),
+            col(McpOAuthRecord.kind),
+            NotNullable(col(McpOAuthRecord.grant_id)),
+            col(McpOAuthRecord.expires_at),
+            type_coerce(col(McpOAuthRecord.payload), Text),
+        ).where(
+            col(McpOAuthRecord.kind).in_((Kind.ACCESS, Kind.REFRESH)),
+            col(McpOAuthRecord.expires_at) > int(time.time()),
+            col(McpOAuthRecord.grant_id).is_not(None),
+        )
+    ):
+        payload = _readable(stored)
+        if payload is None:
+            continue
+        generation = _grant_generation(kind, payload)
+        if _active_user(session, payload["subject"], generation) is not None:
+            grants.setdefault(grant_id, []).append(
+                GrantToken(key, kind, payload, expires_at)
+            )
+    return grants
+
+
+def _readable(stored: str) -> dict[str, Any] | None:
+    """The payload, or nothing when the key that encrypted it is gone.
+
+    Nobody can use such a token, and a lost key is a reason to restore.
+    """
+    try:
+        payload = decrypt_secret(stored)
+    except ValueError:
+        logger.warning("an MCP token cannot be decrypted and will not be kept")
+        return None
+    assert payload is not None
+    return json.loads(payload)
+
+
+def drop_pending_authorizations(session: Session) -> int:
+    """Forget consents and codes that no client has exchanged yet."""
+    return session.exec(
+        delete(McpOAuthRecord).where(
+            col(McpOAuthRecord.kind).in_((Kind.CONSENT, Kind.CODE))
+        )
+    ).rowcount
+
+
+def carry_over_grants(
+    session: Session, replaced: LiveGrants, generation: int
+) -> Survivors:
+    """Swap restored tokens for the current ones of each grant still in use.
+
+    Tokens rotate, so a restored one has usually been spent and the client holds
+    a newer one. The grant identity is what both databases share. The current
+    tokens move to ``generation``, the one its accounts now have.
+    """
+    known = {
+        grant_id
+        for grant_id in session.exec(select(McpOAuthRecord.grant_id).distinct())
+        if grant_id is not None
+    }
+    session.exec(
+        delete(McpOAuthRecord).where(
+            col(McpOAuthRecord.kind).in_((Kind.ACCESS, Kind.REFRESH))
+        )
+    )
+    kept = known & replaced.keys()
+    rows = [
+        {
+            "key": token.key,
+            "kind": token.kind,
+            "payload": json.dumps(_moved_to(token, generation)),
+            "expires_at": token.expires_at,
+            "grant_id": grant_id,
+        }
+        for grant_id in sorted(kept)
+        for token in replaced[grant_id]
+    ]
+    if rows:
+        session.execute(insert(McpOAuthRecord), rows)
+    return Survivors(kept=len(kept), revoked=len(known) - len(kept))
+
+
+def _moved_to(token: GrantToken, generation: int) -> dict[str, Any]:
+    if token.kind is Kind.ACCESS:
+        claims = {**token.payload["claims"], "auth_version": generation}
+        return {**token.payload, "claims": claims}
+    return {**token.payload, "auth_version": generation}
 
 
 def _redirect_is_valid(uri: str) -> bool:
@@ -167,7 +294,9 @@ class MetadataClient(OAuthClientInformationFull):
         return super().validate_redirect_uri(redirect_uri)
 
 
-class PrintStashOAuth:
+class PrintStashOAuth(
+    OAuthAuthorizationServerProvider[UserCode, UserRefresh, AccessToken]
+):
     def __init__(self, resource: str) -> None:
         self.resource = resource
         self.issuer = resource.removesuffix("/mcp")
@@ -220,16 +349,18 @@ class PrintStashOAuth:
             else client
         )
 
-    async def register_client(self, client: OAuthClientInformationFull) -> None:
+    async def register_client(self, client_info: OAuthClientInformationFull) -> None:
         if (
-            not client.client_id
-            or not client.redirect_uris
-            or any(not _redirect_is_valid(str(uri)) for uri in client.redirect_uris)
+            not client_info.client_id
+            or not client_info.redirect_uris
+            or any(
+                not _redirect_is_valid(str(uri)) for uri in client_info.redirect_uris
+            )
         ):
             raise RegistrationError(
                 "invalid_redirect_uri", "Use an HTTPS or loopback redirect URI."
             )
-        await run_in_threadpool(self._register, client)
+        await run_in_threadpool(self._register, client_info)
 
     @staticmethod
     def _register(client: OAuthClientInformationFull) -> None:
@@ -261,10 +392,12 @@ class PrintStashOAuth:
         with get_session_factory().scoped_session() as session:
             session.execute(
                 delete(McpOAuthRecord).where(
-                    McpOAuthRecord.expires_at <= int(time.time())
+                    col(McpOAuthRecord.expires_at) <= int(time.time())
                 )
             )
-            _store(session, Kind.CONSENT, nonce, pending, int(time.time()) + 600)
+            _store(
+                session, Kind.CONSENT, nonce, pending, int(time.time()) + CONSENT_TTL
+            )
             session.commit()
 
     async def load_authorization_code(
@@ -333,7 +466,7 @@ class PrintStashOAuth:
                 if user is not None:
                     session.execute(
                         delete(McpOAuthRecord).where(
-                            McpOAuthRecord.grant_id == refresh.grant_id
+                            col(McpOAuthRecord.grant_id) == refresh.grant_id
                         )
                     )
                     return self._issue(
@@ -365,12 +498,7 @@ class PrintStashOAuth:
         access = secrets.token_urlsafe(32)
         refresh = secrets.token_urlsafe(32)
         access_expires = int(time.time()) + ACCESS_TTL
-        common = dict(
-            client_id=client_id,
-            subject=str(user.id),
-            scopes=scopes,
-            resource=self.resource,
-        )
+        subject = str(user.id)
         _store(
             session,
             Kind.ACCESS,
@@ -379,7 +507,10 @@ class PrintStashOAuth:
                 token=access,
                 expires_at=access_expires,
                 claims={"iss": self.issuer, "auth_version": user.auth_version},
-                **common,
+                client_id=client_id,
+                subject=subject,
+                scopes=scopes,
+                resource=self.resource,
             ),
             access_expires,
             grant,
@@ -394,7 +525,10 @@ class PrintStashOAuth:
                 auth_version=user.auth_version,
                 grant_id=grant,
                 refresh_until=refresh_until,
-                **common,
+                client_id=client_id,
+                subject=subject,
+                scopes=scopes,
+                resource=self.resource,
             ),
             refresh_until,
             grant,
@@ -438,7 +572,7 @@ class PrintStashOAuth:
             if record and record.grant_id:
                 session.execute(
                     delete(McpOAuthRecord).where(
-                        McpOAuthRecord.grant_id == record.grant_id
+                        col(McpOAuthRecord.grant_id) == record.grant_id
                     )
                 )
                 session.commit()

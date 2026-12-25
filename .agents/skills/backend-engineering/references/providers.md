@@ -1,7 +1,7 @@
 # Printer providers
 
 Moonraker/Klipper-first; every other provider must make unsupported actions
-explicit. Support levels and per-provider behavior/safety rules:
+explicit. Per-provider behavior/safety rules:
 `docs/provider-support.md` (canonical — keep it updated with the code).
 
 ## Architecture
@@ -13,8 +13,9 @@ explicit. Support levels and per-provider behavior/safety rules:
   `bambu_adapter.py` own `config_from_model` (ORM row to typed config) and
   `from_config` (typed config to client). Register the adapter in `PROVIDERS`.
   The composition root builds an instance-owned registry from those registrations.
-- `printer_hub.py` consumes normalized snapshots, broadcasts updates and reconciles
-  PrintJob history. A terminal snapshot without a filename may close only the
+- `printer_hub.py` consumes normalized snapshots and broadcasts updates.
+  `run_matching.py` decides which PrintJob a report is about and
+  `run_reconciliation.py` applies that decision to history. A terminal snapshot without a filename may close only the
   same live row observed running on the current connection.
 - Variants: printers sharing a protocol use a setup preset + variant, not a
   second implementation (Elegoo Neptune 4 → Moonraker provider,
@@ -24,7 +25,7 @@ explicit. Support levels and per-provider behavior/safety rules:
 
 For a new wire protocol:
 
-- [ ] Declare the enum member in `db/models.py` `PrinterProvider` + credential
+- [ ] Declare the enum member in `db/models/` `PrinterProvider` + credential
       columns → new Alembic migration (see
       [backend.md](backend.md); pattern: `e2b6c9a4f7d3_octoprint_provider.py`).
 - [ ] Subclass `BaseProvider`: declare `provider`, honest
@@ -42,8 +43,7 @@ For a new wire protocol:
 - [ ] Diagnostics work without leaking secrets:
       `GET /api/v1/printers/{id}/diagnostics`.
 - [ ] Frontend: add-printer flow preset asking only the credentials this
-      provider needs; UI disables unsupported actions from capability flags;
-      label as **beta** until hardware-validated.
+      provider needs; UI disables unsupported actions from capability flags.
 - [ ] Docs: section in `docs/provider-support.md` (behavior, safety rules,
       not-supported list, smoke test) + `docs/known-limitations.md` note;
       changelog entry.
@@ -52,8 +52,11 @@ For a new wire protocol:
 
 - Upload never auto-starts a print; start is an explicit user action
   (Bambu additionally requires the printer to be idle).
-- New providers ship as **beta** until someone runs the smoke test on real
-  hardware and logs it in the Hardware Validation Log
+- A start never replaces a print that is running or paused. Every start asks
+  `require_ready_to_start` in `app/modules/printing/dispatch_readiness.py`.
+- Printer providers carry no maturity label. State concrete limits and which
+  models are hardware-validated. Validation means someone ran the smoke test
+  on real hardware and logged it in the Hardware Validation Log
   (`docs/provider-support.md`) — mocked-transport tests don't count as
   hardware validation, and the log is never pre-filled.
 - Don't send vendor firmware updates or maintenance macros.

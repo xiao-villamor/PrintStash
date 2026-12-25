@@ -3,9 +3,9 @@ import { waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { ArtifactUploadStatus } from "@/lib/api/artifact-uploads";
-import { pauseArtifactUpload } from "@/lib/artifact-upload";
+import { isTaskUploadRunning, pauseArtifactUpload } from "@/lib/upload-activity";
 import { setLocale, translate, type MessageKey } from "@/lib/locale";
-import { runModelUpload } from "@/lib/model-upload-workflow";
+import { cancelModelUpload, runBulkModelUpload, runModelUpload } from "@/lib/model-upload-workflow";
 import {
   createTask,
   listTasks,
@@ -15,8 +15,11 @@ import {
   taskDetail,
   type TaskItem,
 } from "@/lib/task-center";
+import { clearLogin, storeLogin } from "@/lib/auth-store";
+import { queryClient, queryKeys } from "@/lib/query-client";
 import { aJob, aModel } from "@/test-support/factories";
 import { json, renderApp, type RouteAnswer } from "@/test-support/render";
+import { UploadServer } from "@/test-support/upload-server";
 
 const path = "/api/v1/artifact-uploads";
 const now = "2026-01-01T00:00:00Z";
@@ -198,5 +201,238 @@ describe("model upload task details", () => {
 
     expect(taskDetail(listTasks()[0])).toBe(translate("zh-CN", "Paused"));
     expect(listTasks()[0].uploadPaused).toBe(true);
+  });
+});
+
+describe("model upload and the library", () => {
+  it("refreshes the Library tree by itself when ingestion finishes", async () => {
+    queryClient.setQueryData(queryKeys.outliner, []);
+
+    await startUpload(json(plan));
+
+    expect(queryClient.getQueryData(queryKeys.outliner)).toBeUndefined();
+  });
+});
+
+describe("model upload without a connection", () => {
+  const target = { collection: "", tagsForUpload: [], libraryId: "" } as const;
+  const stl = (name: string) => new File([`solid ${name}`], `${name}.stl`);
+  const reconnect = () => window.dispatchEvent(new Event("online"));
+  const waitingTask = () => listTasks().find((task) => task.uploadWaiting);
+
+  function connect(server: UploadServer) {
+    storeLogin("", { id: 1, username: "maker", email: null, is_superuser: true });
+    const files: typeof fetch = async (input, init) =>
+      String(input).includes("/api/v1/models/")
+        ? Response.json(aModel({ id: 1 }))
+        : server.fetch(input, init);
+    vi.stubGlobal("fetch", files);
+    setJobSource(async () =>
+      [...server.sessions.values()].flatMap((upload) =>
+        upload.job_id === null
+          ? []
+          : [
+              aJob({
+                job_id: upload.job_id,
+                kind: "ingestion.artifact_upload",
+                state: "completed",
+              }),
+            ],
+      ),
+    );
+  }
+
+  const upload = (name = "bracket") => {
+    const taskId = createTask({ title: `Upload ${name}` });
+    const done = runModelUpload(
+      { taskId, mesh: stl(name), gcode: null, name, ...target, tagsForUpload: [] },
+      async () => {},
+    );
+    return { taskId, done };
+  };
+
+  const bulk = (names: string[]) =>
+    runBulkModelUpload(
+      {
+        files: names.map((name) => ({ file: stl(name), relPath: "" })),
+        ...target,
+        tagsForUpload: [],
+      },
+      async () => {},
+    );
+
+  it("pauses a bulk queue for the connection instead of failing its files", async () => {
+    const server = new UploadServer(64).lose("chunk", "request", { at: 2, refusals: 1_000 });
+    connect(server);
+    const names = Array.from({ length: 12 }, (_, index) => `part-${index}`);
+    const queue = bulk(names);
+    await waitFor(() => expect(waitingTask()?.title).toBe("Upload part-1.stl"));
+
+    const rest = listTasks().filter((task) => /part-([2-9]|1[01])\.stl/.test(task.title));
+    expect(rest.map((task) => [task.status, task.detail])).toEqual(
+      rest.map(() => ["pending", "Queued"]),
+    );
+    expect(rest).toHaveLength(10);
+    expect(server.sessions.size).toBe(2);
+    server.restore();
+    reconnect();
+    await queue;
+
+    expect(server.models).toEqual(names.map((name) => `${name}.stl`));
+    expect(listTasks().map((task) => task.status)).toEqual(names.map(() => "completed"));
+    expect(waitingTask()).toBeUndefined();
+  });
+
+  it("explains the wait on the task until the transfer continues", async () => {
+    const server = new UploadServer(64).lose("create", "answer", { refusals: 1_000 });
+    connect(server);
+    const { done } = upload();
+    await waitFor(() => expect(waitingTask()).toBeDefined());
+
+    setLocale("es");
+    expect(taskDetail(listTasks()[0])).toBe(translate("es", "uploads.waitingForConnection"));
+    server.restore();
+    reconnect();
+    await done;
+
+    expect(listTasks()[0]).toMatchObject({ status: "completed", uploadWaiting: false });
+    expect(server.models).toEqual(["bracket.stl"]);
+  });
+
+  it("cancels a waiting upload before the server can be told", async () => {
+    const server = new UploadServer(64).lose("chunk", "request", { refusals: 1_000 });
+    connect(server);
+    const { taskId, done } = upload();
+    await waitFor(() => expect(waitingTask()?.uploadSessionId).toBe("upload-1"));
+
+    const cancelled = cancelModelUpload(listTasks()[0]);
+    await done;
+    await waitFor(() =>
+      expect(listTasks()[0]).toMatchObject({
+        status: "failed",
+        detail: "Upload cancelled",
+        retryable: false,
+        uploadSessionId: undefined,
+      }),
+    );
+    expect(isTaskUploadRunning(taskId)).toBe(false);
+    server.restore();
+    reconnect();
+    await cancelled;
+
+    expect(server.sessions.get("upload-1")?.state).toBe("aborted");
+    expect(server.models).toEqual([]);
+    expect(listTasks()[0].detail).toBe("Upload cancelled");
+  });
+
+  it("cancels an upload that never reached the server", async () => {
+    const server = new UploadServer(64).lose("create", "request", { refusals: 1_000 });
+    connect(server);
+    const { done } = upload();
+    await waitFor(() => expect(waitingTask()).toBeDefined());
+
+    await cancelModelUpload(listTasks()[0]);
+    await done;
+
+    expect(listTasks()[0]).toMatchObject({ status: "failed", detail: "Upload cancelled" });
+    expect(server.count("abort")).toBe(0);
+  });
+
+  it("follows the import when the cancelled upload had already been accepted", async () => {
+    const server = new UploadServer(64).lose("finalize", "answer", { refusals: 1_000 });
+    connect(server);
+    const { done } = upload();
+    await waitFor(() => expect(waitingTask()).toBeDefined());
+
+    const cancelled = cancelModelUpload(listTasks()[0]);
+    await waitFor(() => expect(listTasks()[0].detail).toBe("Upload cancelled"));
+    server.restore();
+    reconnect();
+    await Promise.all([cancelled, done]);
+
+    expect(listTasks()[0]).toMatchObject({ status: "running", jobIds: ["job-upload-1"] });
+  });
+
+  it("skips a queued file cancelled while the queue waits", async () => {
+    const server = new UploadServer(64).lose("create", "request", { refusals: 1_000 });
+    connect(server);
+    const queue = bulk(["first", "second", "third"]);
+    await waitFor(() => expect(waitingTask()).toBeDefined());
+    const second = listTasks().find((task) => task.title === "Upload second.stl");
+    if (!second) throw new Error("Missing queued upload");
+
+    await cancelModelUpload(second);
+    server.restore();
+    reconnect();
+    await queue;
+
+    expect(server.models).toEqual(["first.stl", "third.stl"]);
+    expect(listTasks().find((task) => task.id === second.id)?.detail).toBe("Upload cancelled");
+  });
+
+  it("stops the whole queue when the user signs out during the wait", async () => {
+    const server = new UploadServer(64).lose("create", "request", { refusals: 1_000 });
+    connect(server);
+    const queue = bulk(["first", "second"]);
+    await waitFor(() => expect(waitingTask()).toBeDefined());
+    const sent = server.steps.length;
+
+    clearLogin();
+    server.restore();
+    reconnect();
+    await queue;
+
+    expect(server.steps).toHaveLength(sent);
+    expect(server.models).toEqual([]);
+  });
+
+  it("offers a new upload once the interrupted one expired", async () => {
+    const server = new UploadServer(64).answerOnce(
+      "plan",
+      410,
+      JSON.stringify({ detail: "artifact_upload_expired" }),
+    );
+    connect(server);
+
+    await upload().done;
+
+    expect(taskDetail(listTasks()[0])).toBe("This upload expired. Start it again.");
+    expect(listTasks()[0]).toMatchObject({
+      status: "failed",
+      retryable: false,
+      uploadSessionId: undefined,
+    });
+  });
+
+  it("keeps the G-code of an upload whose connection drops after the mesh", async () => {
+    const server = new UploadServer(64);
+    connect(server);
+    const online = globalThis.fetch;
+    let lostReads = 0;
+    vi.stubGlobal("fetch", (async (input, init) => {
+      if (String(input).includes("/api/v1/models/") && lostReads === 0) {
+        lostReads += 1;
+        throw new TypeError("Failed to fetch");
+      }
+      return online(input, init);
+    }) satisfies typeof fetch);
+    const done = runModelUpload(
+      {
+        taskId: createTask({ title: "Upload pair", expectedJobCount: 2 }),
+        mesh: stl("pair"),
+        gcode: new File(["G28"], "pair.gcode"),
+        name: "pair",
+        ...target,
+        tagsForUpload: [],
+      },
+      async () => {},
+    );
+    await waitFor(() => expect(waitingTask()).toBeDefined());
+
+    reconnect();
+    await done;
+
+    expect(server.models).toEqual(["pair.stl", "pair.gcode"]);
+    expect(listTasks()[0].status).toBe("completed");
   });
 });

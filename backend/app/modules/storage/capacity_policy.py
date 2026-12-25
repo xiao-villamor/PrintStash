@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from fractions import Fraction
 from math import ceil, isfinite
 from typing import Literal
 
@@ -33,10 +34,10 @@ class CapacityPolicy:
             raise ValueError("invalid capacity headroom")
 
     def headroom(self, total_bytes: int | None) -> int:
-        return max(
-            self.minimum_free_bytes,
-            ceil((total_bytes or 0) * self.minimum_free_percent / 100),
-        )
+        if not total_bytes or not self.minimum_free_percent:
+            return self.minimum_free_bytes
+        percent = Fraction(str(self.minimum_free_percent))
+        return max(self.minimum_free_bytes, ceil(total_bytes * percent / 100))
 
     def evaluate(
         self,

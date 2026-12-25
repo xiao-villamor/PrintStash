@@ -1,3 +1,4 @@
+import { addDays, dayKey, parseDay } from "@/lib/calendar-days";
 import { currentLocale, uiText } from "@/lib/locale";
 
 export type BucketStyle = "short" | "long";
@@ -72,4 +73,37 @@ export function drawn(points: readonly TrendPoint[], step: BucketStep, now: Date
     running: running && index >= last - 1 ? point.current : null,
     partial: running && index === last,
   }));
+}
+
+/**
+ * Every bucket of a range in date order, recorded or not, so an empty day
+ * keeps its place on the axis. All history runs between its recorded ends.
+ * `weekStart` counts from Monday, as the catalog's weeks do.
+ */
+export function calendarBuckets(
+  range: { start: Date; through: Date } | null,
+  step: BucketStep,
+  weekStart: number,
+  recorded: readonly string[],
+): string[] {
+  const known = [...new Set(recorded)].sort((a, b) => a.localeCompare(b));
+  const start = range?.start ?? (known[0] ? parseDay(known[0]) : null);
+  const last = known.at(-1);
+  const through = range?.through ?? (last ? parseDay(last) : null);
+  if (!start || !through) return [];
+  const buckets = new Set(known);
+  let at =
+    step === "month"
+      ? new Date(start.getFullYear(), start.getMonth(), 1)
+      : step === "week"
+        ? addDays(start, -((((start.getDay() + 6) % 7) - weekStart + 7) % 7))
+        : start;
+  while (at <= through) {
+    buckets.add(dayKey(at));
+    at =
+      step === "month"
+        ? new Date(at.getFullYear(), at.getMonth() + 1, 1)
+        : addDays(at, step === "week" ? 7 : 1);
+  }
+  return [...buckets].sort((a, b) => a.localeCompare(b));
 }

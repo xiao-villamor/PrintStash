@@ -1,10 +1,12 @@
 /** The topbar exposes route context and launches workbench actions. */
 
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { CollectionsPaneHost, CollectionsPaneProvider } from "@/components/collections-pane";
+import { LibraryInspectorToggle } from "@/components/library-inspector-toggle";
+import { NavigationShellProvider } from "@/lib/navigation-shell-provider";
 import { TopBar } from "@/components/top-bar";
 import { type AuthState } from "@/lib/auth-context";
 import { useCollectionSearch } from "@/lib/queries";
@@ -78,36 +80,45 @@ afterEach(() => {
 });
 
 describe("TopBar", () => {
-  it("reflects the Library inspector owner state", async () => {
+  it("has no Details control without a mounted Library owner", () => {
     renderTopBar();
-    fireEvent(
-      window,
-      new CustomEvent("printstash:library-inspector-state", {
-        detail: { available: true, open: true },
-      }),
-    );
-    expect(screen.getByRole("button", { name: "Show or hide details" })).toHaveAttribute(
-      "aria-pressed",
-      "true",
-    );
-    fireEvent(
-      window,
-      new CustomEvent("printstash:library-inspector-state", {
-        detail: { available: false, open: false },
-      }),
-    );
     expect(screen.queryByRole("button", { name: "Show or hide details" })).not.toBeInTheDocument();
   });
-  it("ignores malformed inspector events", () => {
-    renderTopBar();
-    fireEvent(
-      window,
-      new CustomEvent("printstash:library-inspector-state", {
-        detail: { available: "yes", open: true },
-      }),
+
+  it("lets the Library owner decide when the toggle changes", async () => {
+    const user = userEvent.setup();
+    const onToggle = vi.fn<(opener: HTMLButtonElement) => void>();
+    const shell = (open: boolean) => (
+      <NavigationShellProvider>
+        <TopBar />
+        <LibraryInspectorToggle open={open} coversGrid={false} onToggle={onToggle} />
+      </NavigationShellProvider>
     );
-    expect(screen.queryByRole("button", { name: "Show or hide details" })).not.toBeInTheDocument();
+    const { rerender } = renderApp(shell(false));
+    const trigger = await screen.findByRole("button", { name: "Show or hide details" });
+    expect(screen.getByRole("banner")).toContainElement(trigger);
+    await user.click(trigger);
+    expect(onToggle).toHaveBeenCalledExactlyOnceWith(trigger);
+    expect(trigger).toHaveAttribute("aria-pressed", "false");
+    rerender(shell(true));
+    expect(trigger).toHaveAttribute("aria-pressed", "true");
   });
+
+  it("releases the header when a covering inspector unmounts", async () => {
+    const shell = (mounted: boolean) => (
+      <NavigationShellProvider>
+        <TopBar />
+        {mounted && <LibraryInspectorToggle open coversGrid onToggle={() => {}} />}
+      </NavigationShellProvider>
+    );
+    const { rerender } = renderApp(shell(true));
+    const header = await screen.findByRole("banner", { hidden: true });
+    expect(header).toHaveAttribute("inert");
+    rerender(shell(false));
+    expect(header).not.toHaveAttribute("inert");
+    expect(screen.queryByRole("button", { name: "Show or hide details" })).toBeNull();
+  });
+
   it("labels an unknown page in the breadcrumb", () => {
     renderTopBar({ at: "/page-that-does-not-exist" });
 

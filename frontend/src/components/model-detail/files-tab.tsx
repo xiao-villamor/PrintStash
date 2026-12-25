@@ -4,6 +4,7 @@ import { uiText } from "@/lib/locale";
 import { useUiLocale } from "@/lib/i18n";
 
 import { useState, type ReactNode } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import {
   ArrowLeftRight,
   FileArchive,
@@ -36,6 +37,7 @@ import { ConversionReviewDialog } from "@/components/conversion-review-dialog";
 import { useProjectProfile } from "@/lib/queries/project-profile";
 import { formatBytes } from "@/lib/format";
 import { useTags } from "@/lib/queries";
+import { libraryWrite, savedEntry } from "@/lib/library-changes";
 import { copyText } from "@/lib/clipboard";
 import { toast } from "@/lib/toast";
 import { FileRead, ModelRead, TrashedSourceFileRead } from "@/types";
@@ -81,6 +83,7 @@ export function FilesTab({
   sourcePlateCount?: { fileId: number; count: number } | null;
 }) {
   const locale = useUiLocale();
+  const client = useQueryClient();
   const { data: availableTags = [] } = useTags();
   const [menuFileId, setMenuFileId] = useState<number | null>(null);
   // Downloads being prepared, by `<kind>:<file id>`.
@@ -168,11 +171,14 @@ export function FilesTab({
   const [deleteTarget, setDeleteTarget] = useState<FileRead | null>(null);
   const [busyFileId, setBusyFileId] = useState<number | null>(null);
 
+  const saveFiles = (write: () => Promise<ModelRead>) =>
+    libraryWrite(client, savedEntry(client, "model"), write);
+
   async function confirmTrash() {
     if (!deleteTarget) return;
     setBusyFileId(deleteTarget.id);
     try {
-      onModel(await trashSourceFile(modelId, deleteTarget.id));
+      onModel(await saveFiles(() => trashSourceFile(modelId, deleteTarget.id)));
       toast.success(uiText("Source file moved to trash"));
       setDeleteTarget(null);
     } catch (error) {
@@ -185,7 +191,7 @@ export function FilesTab({
   async function restore(file: TrashedSourceFileRead) {
     setBusyFileId(file.id);
     try {
-      onModel(await restoreSourceFile(modelId, file.id));
+      onModel(await saveFiles(() => restoreSourceFile(modelId, file.id)));
       toast.success(uiText("Source file restored"));
     } catch (error) {
       toast.error(error);
@@ -196,7 +202,7 @@ export function FilesTab({
 
   async function saveTags(file: FileRead, tags: string[]) {
     try {
-      onModel(await replaceFileTags(modelId, file.id, tags));
+      onModel(await saveFiles(() => replaceFileTags(modelId, file.id, tags)));
       toast.success(
         uiText("Tags updated for {value1}", { value1: String(file.original_filename) }),
       );

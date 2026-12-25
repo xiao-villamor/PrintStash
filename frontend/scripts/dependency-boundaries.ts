@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join, posix } from "node:path";
-import { parseSync, Visitor, type Expression } from "oxc-parser";
+import { defineRule, type ESTree } from "@oxlint/plugins";
+import { parseSync, Visitor, type Argument, type Expression } from "oxc-parser";
 
 /** Paths are frontend-relative, including resolved workspace exports. */
 export interface WorkspacePackage {
@@ -87,11 +88,13 @@ export const FEATURE_PUBLIC_MODULES = new Set([
     "batch-edits",
     "browse",
     "card-detail",
+    "card-revisions",
     "builds",
     "collection-navigation",
     "collection-overview",
     "filter-sections",
     "filters",
+    "matching-items",
     "model-detail",
     "model-previews",
     "moves",
@@ -106,11 +109,55 @@ export const FEATURE_PUBLIC_MODULES = new Set([
     "source-archives",
     "thumbnails",
     "taxonomy",
-    "metadata",
     "url",
   ].map((name) => `src/features/library/${name}.ts`),
   "src/features/library/navigation.tsx",
 ]);
+/**
+ * Domain code must stay independent of these UI libraries even if an app
+ * removes or reinstalls one. The restriction applies
+ * at runtime or for types. Matched by package name, so a subpath belongs to its
+ * package and a lookalike name sharing a prefix does not.
+ */
+const UI_FRAMEWORK_PACKAGES: ReadonlySet<string> = new Set([
+  "react",
+  "react-dom",
+  "react-router-dom",
+  "@tanstack/react-query",
+  "@tanstack/react-query-devtools",
+  "@tanstack/react-router",
+  "@tanstack/react-virtual",
+  "three",
+  "three-stdlib",
+  "@react-three/fiber",
+  "@react-three/drei",
+  "@xyflow/react",
+  "@dnd-kit/core",
+  "@radix-ui/react-slot",
+  "lucide-react",
+  "react-markdown",
+  "react-pdf",
+  "recharts",
+  "sonner",
+]);
+
+const WORKER_INCOMPATIBLE_PACKAGES: ReadonlySet<string> = new Set(
+  [...UI_FRAMEWORK_PACKAGES].filter((name) => name !== "three" && name !== "three-stdlib"),
+);
+const MAIN_THREAD_MODULES: ReadonlySet<string> = new Set(["src/lib/theme-tokens.ts"]);
+function mainThreadOnly(target: string): boolean {
+  return (
+    MAIN_THREAD_MODULES.has(target) ||
+    target.endsWith(".tsx") ||
+    WORKER_INCOMPATIBLE_PACKAGES.has(packageName(target))
+  );
+}
+
+function packageName(specifier: string): string {
+  const parts = specifier.split("/");
+  return (specifier.startsWith("@") ? parts.slice(0, 2) : parts.slice(0, 1)).join("/");
+}
+
 const ROOTS = ["src", "packages/ui/src", "packages/domain/src"];
 const EXCLUDED = new Set([
   "__tests__",
@@ -273,8 +320,7 @@ function boundary(edge: DependencyEdge, packages: readonly WorkspacePackage[]): 
     return "Workspace packages cannot import app source";
   if (
     from.startsWith("packages/domain/") &&
-    (target.startsWith("packages/ui/") ||
-      /^(react(?:-dom|-router-dom)?|@tanstack\/react-query)(\/|$)/.test(target))
+    (target.startsWith("packages/ui/") || UI_FRAMEWORK_PACKAGES.has(packageName(target)))
   )
     return "Domain cannot depend on UI frameworks";
   if (from.startsWith("src/lib/api/")) {
@@ -316,6 +362,134 @@ function boundary(edge: DependencyEdge, packages: readonly WorkspacePackage[]): 
     return "Shared contracts cannot depend on application implementation";
   return null;
 }
+
+function browserBranch(
+  test: ESTree.Node,
+  globals: ReadonlySet<ESTree.Node>,
+  truthy: boolean,
+): boolean {
+  if (test.type !== "BinaryExpression") return false;
+  const { operator } = test;
+  const [probe, value] =
+    test.left.type === "Literal" ? [test.right, test.left] : [test.left, test.right];
+  if (
+    probe.type !== "UnaryExpression" ||
+    probe.operator !== "typeof" ||
+    !globals.has(probe.argument) ||
+    value.type !== "Literal"
+  )
+    return false;
+  if (operator === "===" || operator === "==")
+    return truthy ? value.value === "object" : value.value === "undefined";
+  if (operator === "!==" || operator === "!=")
+    return truthy ? value.value === "undefined" : value.value === "object";
+  return false;
+}
+
+function portableRead(node: ESTree.Node, globals: ReadonlySet<ESTree.Node>): boolean {
+  if (node.parent?.type === "UnaryExpression" && node.parent.operator === "typeof") return true;
+  for (let child = node; child.parent; child = child.parent) {
+    const parent = child.parent;
+    if (parent.type === "TSTypeQuery" || parent.type === "TSTypeReference") return true;
+    if (
+      (parent.type === "IfStatement" || parent.type === "ConditionalExpression") &&
+      child !== parent.test &&
+      browserBranch(parent.test, globals, child === parent.consequent)
+    )
+      return true;
+    if (
+      parent.type === "LogicalExpression" &&
+      child === parent.right &&
+      parent.operator !== "??" &&
+      browserBranch(parent.left, globals, parent.operator === "&&")
+    )
+      return true;
+    if (parent.type === "BlockStatement" && child.type !== "FunctionDeclaration") {
+      for (const statement of parent.body) {
+        if (statement === child) break;
+        if (statement.type !== "IfStatement" || !browserBranch(statement.test, globals, false))
+          continue;
+        const branch = statement.consequent;
+        const exit = branch.type === "BlockStatement" ? branch.body.at(-1) : branch;
+        if (exit?.type === "ReturnStatement" || exit?.type === "ThrowStatement") return true;
+      }
+    }
+  }
+  return false;
+}
+
+export const workerGlobals = defineRule({
+  create(context) {
+    return {
+      Program() {
+        const reads = new Map<ESTree.Node, string>();
+        for (const reference of context.sourceCode.scopeManager.globalScope!.through) {
+          const node = reference.identifier;
+          if (node.type !== "Identifier" || !reference.isRead()) continue;
+          if (node.name === "window" || node.name === "document") reads.set(node, node.name);
+          const member = node.parent;
+          if (
+            node.name !== "globalThis" ||
+            member?.type !== "MemberExpression" ||
+            member.object !== node
+          )
+            continue;
+          const key = member.property;
+          const name = member.computed
+            ? key.type === "Literal" && key.value
+            : key.type === "Identifier" && key.name;
+          if (name === "window" || name === "document") reads.set(member, name);
+        }
+        const globals = new Set(reads.keys());
+        for (const [node, name] of reads)
+          if (!portableRead(node, globals))
+            context.report({ node, message: `Workers cannot read ${name}` });
+      },
+    };
+  },
+});
+
+/**
+ * Walk each worker's runtime imports from its entry and report the first
+ * main-thread module on every path. Type-only edges are erased, and a nested
+ * worker is its own entry.
+ */
+function inspectWorkerRealm(edges: readonly DependencyEdge[], files: ReadonlyMap<string, string>) {
+  const workerFiles = new Set<string>();
+  const runtime = new Map<string, DependencyEdge[]>();
+  for (const edge of edges)
+    if (!edge.typeOnly && edge.kind !== "worker")
+      runtime.set(edge.from, [...(runtime.get(edge.from) ?? []), edge]);
+  const entries = [
+    ...new Set(edges.filter((edge) => edge.kind === "worker").map((edge) => edge.target)),
+  ].sort();
+  const reported = new Set<DependencyEdge>();
+  const diagnostics: DependencyDiagnostic[] = [];
+  for (const entry of entries) {
+    const paths = new Map<string, string[]>([[entry, [entry]]]);
+    const queue = [entry];
+    for (const file of queue) {
+      if (files.has(file)) workerFiles.add(file);
+      for (const edge of runtime.get(file) ?? []) {
+        const path = [...paths.get(file)!, edge.target];
+        if (mainThreadOnly(edge.target)) {
+          if (reported.has(edge)) continue;
+          reported.add(edge);
+          diagnostics.push({
+            code: "boundary",
+            from: edge.from,
+            line: edge.line,
+            message: `Workers cannot load React or DOM modules: ${path.join(" -> ")}`,
+          });
+        } else if (!paths.has(edge.target)) {
+          paths.set(edge.target, path);
+          queue.push(edge.target);
+        }
+      }
+    }
+  }
+  return { workerFiles, diagnostics };
+}
 export interface DependencyCycle {
   members: string[];
   edges: DependencyEdge[];
@@ -350,13 +524,55 @@ function cycles(files: readonly string[], edges: readonly DependencyEdge[]): Dep
       active.delete(member);
       members.push(member);
     } while (member !== file);
+    // Match the sorted file traversal without rescanning every edge for each component.
+    members.sort();
     const group = new Set(members);
-    const inside = edges.filter((edge) => group.has(edge.from) && group.has(edge.target));
-    if (members.length > 1 || inside.some((edge) => edge.from === edge.target))
-      result.push({ members: members.sort(), edges: inside });
+    const inside = members.flatMap((member) =>
+      adjacency.get(member)!.filter((edge) => group.has(edge.target)),
+    );
+    // A singleton has an internal edge only when it imports itself.
+    if (inside.length) result.push({ members, edges: inside });
   }
   for (const file of files) if (!ids.has(file)) visit(file);
   return result;
+}
+
+function literalString(expression: Expression) {
+  if (
+    expression.type === "Literal" &&
+    (expression.raw?.startsWith('"') || expression.raw?.startsWith("'"))
+  )
+    return String(expression.value);
+  if (expression.type === "TemplateLiteral" && expression.expressions.length === 0)
+    return expression.quasis[0].value.cooked;
+  return null;
+}
+
+function importMetaMember(expression: Argument | undefined, name: "url" | "glob"): boolean {
+  return (
+    expression?.type === "MemberExpression" &&
+    !expression.computed &&
+    expression.property.type === "Identifier" &&
+    expression.property.name === name &&
+    expression.object.type === "MetaProperty" &&
+    expression.object.meta.name === "import" &&
+    expression.object.property.name === "meta"
+  );
+}
+
+function resourceGlob(argument: Argument | undefined): boolean {
+  const patterns = argument?.type === "ArrayExpression" ? argument.elements : [argument];
+  return (
+    patterns.length > 0 &&
+    patterns.every((pattern) => {
+      if (!pattern || pattern.type === "SpreadElement") return false;
+      const value = literalString(pattern);
+      return (
+        value != null &&
+        /^[\w./@*!-]+\.(?:json|css|svg|png|jpe?g|gif|webp|avif|woff2?|txt|md)$/i.test(value)
+      );
+    })
+  );
 }
 
 /** Fail closed on imports that cannot participate in the boundary proof. */
@@ -386,13 +602,7 @@ export function inspectDependencies(
       symbols: string[],
     ) => {
       const line = lineAt(start);
-      const specifier =
-        expression.type === "Literal" &&
-        (expression.raw?.startsWith('"') || expression.raw?.startsWith("'"))
-          ? String(expression.value)
-          : expression.type === "TemplateLiteral" && expression.expressions.length === 0
-            ? expression.quasis[0].value.cooked
-            : null;
+      const specifier = literalString(expression);
       if (specifier === null || specifier === undefined) {
         diagnostics.push({
           code: "computed",
@@ -465,8 +675,15 @@ export function inspectDependencies(
           ]);
       },
       CallExpression(node) {
-        if (node.callee.type !== "Identifier" || node.callee.name !== "require") return;
         const argument = node.arguments[0];
+        if (importMetaMember(node.callee, "glob") && !resourceGlob(argument))
+          diagnostics.push({
+            code: "computed",
+            from,
+            line: lineAt(node.start),
+            message: "Cannot verify import.meta.glob dependencies. Import modules explicitly.",
+          });
+        if (node.callee.type !== "Identifier" || node.callee.name !== "require") return;
         if (argument && argument.type !== "SpreadElement")
           add(argument, node.start, "static", false, ["*"]);
       },
@@ -484,15 +701,7 @@ export function inspectDependencies(
         ) {
           const module = url.arguments[0],
             base = url.arguments[1];
-          const moduleRelative =
-            base?.type === "MemberExpression" &&
-            !base.computed &&
-            base.property.type === "Identifier" &&
-            base.property.name === "url" &&
-            base.object.type === "MetaProperty" &&
-            base.object.meta.name === "import" &&
-            base.object.property.name === "meta";
-          if (module && module.type !== "SpreadElement" && moduleRelative) {
+          if (module && module.type !== "SpreadElement" && importMetaMember(base, "url")) {
             add(module, node.start, "worker", false, ["*"]);
             return;
           }
@@ -527,6 +736,8 @@ export function inspectDependencies(
         message: `${violation}: ${edge.target}`,
       });
   }
+  const workers = inspectWorkerRealm(edges, project.files);
+  diagnostics.push(...workers.diagnostics);
   for (const exception of exceptions)
     if (!used.has(exception))
       diagnostics.push({
@@ -554,5 +765,5 @@ export function inspectDependencies(
       line: 1,
       message: group.members.join(" -> "),
     });
-  return { files, edges, diagnostics, runtimeCycles, allCycles };
+  return { files, edges, diagnostics, runtimeCycles, allCycles, workerFiles: workers.workerFiles };
 }

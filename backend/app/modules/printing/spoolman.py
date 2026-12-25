@@ -19,6 +19,7 @@ from enum import StrEnum
 from typing import Annotated, Any, Dict, List, Optional
 
 import httpx
+from printstash_core.networking.http_address import require_http_address
 from pydantic import (
     AfterValidator,
     BaseModel,
@@ -39,6 +40,7 @@ __all__ = [
     "SpoolmanError",
     "SpoolmanFailure",
     "get_spoolman_client",
+    "require_spoolman_address",
 ]
 
 # Default per-request timeout. Kept short so a slow/dead Spoolman never stalls a
@@ -85,7 +87,7 @@ class SpoolmanError(RuntimeError):
         }
 
 
-def _transport_failure(exc: httpx.HTTPError) -> SpoolmanError:
+def _transport_failure(exc: httpx.HTTPError | httpx.InvalidURL) -> SpoolmanError:
     if isinstance(exc, httpx.TimeoutException):
         code = SpoolmanFailure.TIMEOUT
     elif isinstance(exc, httpx.ConnectError):
@@ -95,6 +97,14 @@ def _transport_failure(exc: httpx.HTTPError) -> SpoolmanError:
     # httpx connect errors often stringify to "", so name the type for the log.
     detail = str(exc).strip() or exc.__class__.__name__
     return SpoolmanError(f"transport error: {detail}", code=code)
+
+
+def require_spoolman_address(base_url: str) -> None:
+    """Raise :class:`SpoolmanError` for an address no request can be sent to."""
+    try:
+        require_http_address(base_url)
+    except httpx.InvalidURL as exc:
+        raise _transport_failure(exc) from exc
 
 
 def _http_failure(resp: httpx.Response) -> SpoolmanError:
@@ -173,6 +183,7 @@ class SpoolmanClient:
 
     async def _request(self, method: str, path: str, **kwargs: Any) -> Any:
         url = f"{self.base_url}/api/v1{path}"
+        require_spoolman_address(self.base_url)
         client = get_http_client()
         try:
             resp = await client.request(

@@ -33,8 +33,11 @@ class TestPrintFailureCategoriesMigration:
             else fresh_postgres_database("print_failures")
         )
         config = _alembic_config(url)
-        run_migrations(url)
-        command.downgrade(config, _PREVIOUS)
+        if dialect == "postgresql":
+            run_migrations(url)
+            command.downgrade(config, _PREVIOUS)
+        else:
+            command.upgrade(config, _PREVIOUS)
         engine = create_engine(url)
         try:
             with orm_writable(engine), Session(engine) as session:

@@ -220,6 +220,7 @@ function MeterChart({
             }}
           />
           <Area
+            className="chart-draw"
             type="monotone"
             dataKey="value"
             stroke={stroke}

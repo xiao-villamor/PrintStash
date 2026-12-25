@@ -6,6 +6,7 @@ import asyncio
 import json
 import logging
 import math
+import re
 from collections.abc import Awaitable, Callable, Mapping
 from datetime import UTC, datetime
 from pathlib import Path
@@ -17,8 +18,9 @@ import httpx
 import websockets
 from websockets.exceptions import WebSocketException
 
+from ..networking.http_address import require_http_address
 from .contracts import PrinterClient, SnapshotCallback
-from .history import HistoryPage, ProviderRun
+from .history import HistoryPage, LastRun, ProviderRun
 from .models import (
     Capability,
     MachineControlConflict,
@@ -31,9 +33,15 @@ from .models import (
     ProviderCapabilities,
     ProviderError,
     ProviderId,
+    StartRefusal,
     TuningControl,
 )
-from .moonraker_runs import HistoryEntryError, RunTracker, run_from_history_job
+from .moonraker_runs import (
+    HistoryEntryError,
+    RunTracker,
+    history_start,
+    run_from_history_job,
+)
 from .moonraker_spoolman import (
     InvalidSpoolmanResponse,
     SpoolmanComponentAbsent,
@@ -63,11 +71,38 @@ class MoonrakerError(RuntimeError):
         self.invalid_response = invalid_response
 
 
+class _InvalidResponse(MoonrakerError):
+    code = "provider_invalid_response"
+
+    def __init__(self, message: str) -> None:
+        super().__init__(message, invalid_response=True)
+
+
 class _StartOutcomeUnknown(MoonrakerError):
     code = "dispatch_outcome_unknown"
 
     def __init__(self) -> None:
         super().__init__(self.code)
+
+
+class _AlreadyPrinting(MoonrakerError):
+    """Klipper refused the start because a file from its SD card is printing."""
+
+    code = StartRefusal.BUSY.value
+
+
+_GCODE_FILES_PATH = "/server/files/list?root=gcodes"
+_SD_BUSY = re.compile(r'"message":\s*"SD busy"')
+
+_PRE_SEND_ERRORS = (
+    httpx.PoolTimeout,
+    httpx.ConnectTimeout,
+    httpx.ConnectError,
+    httpx.ProxyError,
+    httpx.UnsupportedProtocol,
+    httpx.LocalProtocolError,
+    httpx.InvalidURL,
+)
 
 
 SUBSCRIPTIONS: dict[str, list[str] | None] = {
@@ -108,8 +143,11 @@ _MEASURE_BED_COMMAND = "BED_MESH_CALIBRATE"
 _BED_MEASUREMENT_TIMEOUT = 105.0  # Probe grids commonly outlast an ordinary request.
 _BED_MEASUREMENT_READ_TIMEOUT = 5.0
 _SPOOLMAN_READ_TIMEOUT = 5.0
+_LAST_RUN_TIMEOUT = 4.5
+_LAST_RUN_HISTORY_TIMEOUT = 2.0
 _IDLE_PRINT_STATES = frozenset({"standby", "complete", "cancelled"})
-_LIVE_PRINT_STATES = _IDLE_PRINT_STATES | {"printing", "paused"}
+_UNFINISHED_PRINT_STATES = frozenset({"printing", "paused"})
+_LIVE_PRINT_STATES = _IDLE_PRINT_STATES | _UNFINISHED_PRINT_STATES
 
 # API, dispatch and provider clients are separate objects. Serialize commands
 # for the same Moonraker controller within this process, without retaining
@@ -133,7 +171,6 @@ def _gcode_decimal(value: float) -> str:
 MOONRAKER_CAPABILITIES = ProviderCapabilities(
     supported=frozenset(Capability),
     accepted_print_formats=frozenset({PrintArtifactFormat.GCODE_TEXT}),
-    support_level="stable",
 )
 
 
@@ -191,11 +228,13 @@ class MoonrakerClient:
         path: str,
         *,
         timeout: float | None = None,
+        expected_status: int | None = None,
         require_gcode_receipt: bool = False,
         **kwargs: Any,
     ) -> dict[str, Any]:
         url = f"{self.base_url}{path}"
         try:
+            require_http_address(url)
             response = await self._http_client.request(
                 method,
                 url,
@@ -203,13 +242,15 @@ class MoonrakerClient:
                 timeout=self.timeout if timeout is None else timeout,
                 **kwargs,
             )
-        except httpx.HTTPError as exc:
+        except (httpx.HTTPError, httpx.InvalidURL) as exc:
             raise MoonrakerError(f"transport error: {exc}") from exc
         if not 200 <= response.status_code < 300:
             raise MoonrakerError(
                 f"moonraker {response.status_code}: {response.text[:200]}",
                 status_code=response.status_code,
             )
+        if expected_status is not None and response.status_code != expected_status:
+            raise _InvalidResponse("unexpected Moonraker response status")
         try:
             payload: object = response.json()
         except ValueError:
@@ -217,10 +258,7 @@ class MoonrakerClient:
                 raise MoonrakerError("no G-code receipt") from None
             return {"raw": response.text}
         if not isinstance(payload, dict):
-            raise MoonrakerError(
-                "invalid Moonraker response: expected a JSON object",
-                invalid_response=True,
-            )
+            raise _InvalidResponse("invalid Moonraker response: expected a JSON object")
         if require_gcode_receipt and (
             payload.get("result") != "ok" or "error" in payload
         ):
@@ -243,8 +281,6 @@ class MoonrakerClient:
                 return await self._inspect_spoolman()
         except TimeoutError:
             reason = SpoolmanUnavailableReason.TIMEOUT
-        except httpx.InvalidURL:
-            reason = SpoolmanUnavailableReason.TRANSPORT_ERROR
         except (InvalidSpoolmanResponse, MoonrakerError) as error:
             if isinstance(error, InvalidSpoolmanResponse) or error.invalid_response:
                 reason = SpoolmanUnavailableReason.INVALID_RESPONSE
@@ -343,6 +379,74 @@ class MoonrakerClient:
                 print_stats.update(run)
         return status
 
+    async def _shown_print(self) -> tuple[str | None, str | None]:
+        """The state and file Klipper shows now, each None when it is missing."""
+        status = await self._query_objects({"print_stats": ["state", "filename"]})
+        result = status.get("result")
+        objects = result.get("status") if isinstance(result, Mapping) else None
+        stats = objects.get("print_stats") if isinstance(objects, Mapping) else None
+        shown = stats if isinstance(stats, Mapping) else {}
+        state, filename = shown.get("state"), shown.get("filename")
+        return (
+            state.lower() if isinstance(state, str) and state else None,
+            filename if isinstance(filename, str) and filename else None,
+        )
+
+    async def _prints_another_file(self, remote_filename: str) -> bool:
+        """Whether Klipper is certainly busy with a file that is not this one.
+
+        "SD busy" alone proves nothing: a user's macro around
+        ``SDCARD_PRINT_FILE`` can start this file and have its own ``M24``
+        refused. Klipper finds files whatever their case and leading slash.
+        """
+        try:
+            state, filename = await self._shown_print()
+        except MoonrakerError:
+            return False
+        if state not in _UNFINISHED_PRINT_STATES or filename is None:
+            return False
+        ours, shown = (
+            name.lstrip("/").casefold() for name in (remote_filename, filename)
+        )
+        return ours != shown
+
+    async def last_run(self) -> LastRun:
+        """The newest history job, whatever Klipper's own status still shows.
+
+        Restarting Klipper empties ``print_stats``, so the status alone can
+        lose the previous run while the history keeps it. The state also
+        decides whether a start is allowed, so a slow history never costs it:
+        a print that refuses the start is answered without its history, and
+        otherwise the history gets only what is left of the whole answer.
+        """
+        answer_by = asyncio.get_running_loop().time() + _LAST_RUN_TIMEOUT
+        state, filename = await self._shown_print()
+        if state in _UNFINISHED_PRINT_STATES:
+            return LastRun(state=state, filename=filename)
+        now = asyncio.get_running_loop().time()
+        try:
+            async with asyncio.timeout_at(
+                min(now + _LAST_RUN_HISTORY_TIMEOUT, answer_by)
+            ):
+                data = await self._request(
+                    "GET",
+                    "/server/history/list",
+                    params={"limit": 1, "order": "desc"},
+                )
+        except MoonrakerError, TimeoutError:
+            data = {}
+        listing = data.get("result")
+        jobs = listing.get("jobs") if isinstance(listing, Mapping) else None
+        job = jobs[0] if isinstance(jobs, list) and jobs else None
+        job_id = job.get("job_id") if isinstance(job, Mapping) else None
+        return LastRun(
+            state=state,
+            filename=filename,
+            run_id=str(job_id) if job_id not in (None, "") else None,
+            started_at=history_start(job) if isinstance(job, Mapping) else None,
+            history_empty=isinstance(jobs, list) and not jobs,
+        )
+
     async def _latest_history_job(self) -> Mapping[str, Any] | None:
         """The newest history job, or None when history is unavailable.
 
@@ -397,12 +501,18 @@ class MoonrakerClient:
         return await self.query_configfile()
 
     async def list_gcode_files(self) -> dict[str, Any]:
-        return await self._request("GET", "/server/files/list?root=gcodes")
+        return await self._request("GET", _GCODE_FILES_PATH)
 
     async def list_files(self) -> list[Mapping[str, Any]]:
-        body = await self.list_gcode_files()
-        result = body.get("result", [])
-        return cast(list[Mapping[str, Any]], result) if isinstance(result, list) else []
+        body = await self._request("GET", _GCODE_FILES_PATH, expected_status=200)
+        result = body.get("result")
+        if "error" in body or not isinstance(result, list):
+            raise _InvalidResponse("invalid Moonraker file listing")
+        for entry in result:
+            path = entry.get("path") if isinstance(entry, dict) else None
+            if not isinstance(path, str) or not path.strip().lstrip("/").strip():
+                raise _InvalidResponse("invalid Moonraker file entry")
+        return result
 
     async def delete_gcode_file(self, remote_filename: str) -> dict[str, Any]:
         encoded = "/".join(quote(part, safe="") for part in remote_filename.split("/"))
@@ -426,6 +536,7 @@ class MoonrakerClient:
         with local_path.open("rb") as handle:
             files = {"file": (remote_filename, handle, "application/octet-stream")}
             try:
+                require_http_address(url)
                 response = await self._http_client.post(
                     url,
                     headers=self._headers(),
@@ -433,7 +544,7 @@ class MoonrakerClient:
                     files=files,
                     timeout=None,
                 )
-            except httpx.HTTPError as exc:
+            except (httpx.HTTPError, httpx.InvalidURL) as exc:
                 raise MoonrakerError(f"upload transport error: {exc}") from exc
         if not 200 <= response.status_code < 300:
             raise MoonrakerError(
@@ -451,7 +562,13 @@ class MoonrakerClient:
                     "POST", "/printer/print/start", params={"filename": remote_filename}
                 )
             except MoonrakerError as error:
-                if not error.invalid_response:
+                if isinstance(error.__cause__, _PRE_SEND_ERRORS):
+                    raise
+                if error.status_code == 400 and _SD_BUSY.search(str(error)):
+                    if await self._prints_another_file(remote_filename):
+                        raise _AlreadyPrinting(str(error), status_code=400) from error
+                    raise _StartOutcomeUnknown() from error
+                if error.status_code is not None and error.status_code < 500:
                     raise
                 raise _StartOutcomeUnknown() from error
             # An ambiguous reply can arrive after Klipper accepted the start.
@@ -707,6 +824,10 @@ class MoonrakerClient:
     ) -> None:
         """Subscribe to flat status updates, preserving the legacy callback shape."""
 
+        try:
+            require_http_address(self.base_url)
+        except httpx.InvalidURL as exc:
+            raise MoonrakerError(f"transport error: {exc}") from exc
         url = self._ws_url()
         backoff = 1.0
         request_id = 0

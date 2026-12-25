@@ -550,8 +550,12 @@ export function sendFormWithProgress<T>(
   }, signal);
 }
 
-export function sendAction(path: string, method: "POST" | "DELETE"): Promise<void> {
-  return requestApi(path, { method }, async (response, session) => {
+export function sendAction(
+  path: string,
+  method: "POST" | "DELETE",
+  signal?: AbortSignal,
+): Promise<void> {
+  return requestApi(path, { method, signal }, async (response, session) => {
     await expectOk(response, session);
     session.assertCurrent();
   });

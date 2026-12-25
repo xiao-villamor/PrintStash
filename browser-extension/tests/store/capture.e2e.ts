@@ -277,7 +277,7 @@ describe("Chrome Web Store ZIP against a published PrintStash server", () => {
   async function persistedReview() {
     try {
       await browser.waitUntil(
-        async () => (await browser.$("#status-title-text").getText()) === "Sent to Pending Imports",
+        async () => (await browser.$("#receipt-outcome").getText()) === "Sent to Pending Imports",
         { timeout: 10_000 },
       );
     } catch (error) {
@@ -480,7 +480,7 @@ describe("Chrome Web Store ZIP against a published PrintStash server", () => {
       await reviewPackages(["selected.3mf"]);
       await browser.$("#capture").click();
       await browser.waitUntil(async () =>
-        /MakerWorld did not authorize the automatic download/.test(
+        /MakerWorld is asking you to confirm you are human/.test(
           await browser.$("#status").getText(),
         ),
       );

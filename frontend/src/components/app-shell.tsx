@@ -1,5 +1,6 @@
 "use client";
 
+import { useQueryClient } from "@tanstack/react-query";
 import { useLocation } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { useRouter } from "@/lib/navigation";
@@ -29,7 +30,7 @@ import { subscribeArchiveReviewRequests } from "@/lib/archive-review-events";
 import { subscribeImportJobCompletions } from "@/lib/task-center";
 import { toast } from "@/lib/toast";
 import { uiText } from "@/lib/locale";
-import { refreshVaultAfterIngest } from "@/lib/query-client";
+import { followLibraryChanges, refreshAfterBackgroundImport } from "@/lib/library-changes";
 import { useSystemTheme } from "@/lib/theme";
 import { KeyboardShortcuts } from "@/components/keyboard-shortcuts";
 import {
@@ -45,10 +46,19 @@ const ArchiveReviewDialog = lazyImport(() =>
   import("@/components/archive-review").then((module) => ({ default: module.ArchiveReviewDialog })),
 );
 
+const IMPORTS_WITHOUT_A_WAITER: ReadonlySet<string> = new Set([
+  "ingestion.archive_selection",
+  "ingestion.collection",
+  "ingestion.inbox_import",
+  "ingestion.library_import",
+  "ingestion.samples",
+]);
+
 const CHROMELESS_PREFIXES = ["/setup", "/login"];
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   useSystemTheme();
+  const client = useQueryClient();
   const location = useLocation();
   const { pathname } = location;
   const router = useRouter();
@@ -95,6 +105,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   const [archiveJobId, setArchiveJobId] = useState<string | null>(null);
   useEffect(() => subscribeArchiveReviewRequests(setArchiveJobId), []);
+  useEffect(() => followLibraryChanges(client), [client]);
   useEffect(() => {
     if (archiveJobId) toast.dismiss(`archive-review:${archiveJobId}`);
   }, [archiveJobId]);
@@ -102,8 +113,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   useEffect(
     () =>
       subscribeImportJobCompletions((job) => {
-        if (job.kind === "ingestion.archive_selection" && job.state === "completed") {
-          void refreshVaultAfterIngest();
+        if (IMPORTS_WITHOUT_A_WAITER.has(job.kind) && job.state === "completed") {
+          void refreshAfterBackgroundImport();
         }
         if (job.kind === "ingestion.archive_inspect" && job.state === "failed") {
           toast.error(job.error ?? uiText("ZIP preparation failed."));
@@ -213,7 +224,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         ) : (
           <LibraryStartupProvider key={user?.id ?? "signed-out"} active={isVault}>
             <CollectionsPaneProvider>
-              <NavigationShellProvider>
+              <NavigationShellProvider pathname={pathname}>
                 <MobileFilterProvider>
                   <KeyboardShortcuts />
                   <div className="flex h-dvh overflow-hidden">

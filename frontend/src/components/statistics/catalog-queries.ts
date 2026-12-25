@@ -8,6 +8,7 @@ import {
   getBusinessSeries,
   getMetricReport,
   type BusinessMetric,
+  type RankingCut,
   type ReportMetric,
 } from "@/lib/api/analytics";
 import { scopeFilters, type PanelScope } from "@/lib/dashboard-scope";
@@ -43,7 +44,7 @@ export function useReport(
   metric: ReportMetric,
   window: Window | undefined,
   scope: PanelScope,
-  enabled = true,
+  { enabled = true, cut }: { enabled?: boolean; cut?: RankingCut } = {},
 ) {
   const filters = {
     from: window?.from.toISOString(),
@@ -51,8 +52,8 @@ export function useReport(
     ...scopeFilters(scope),
   };
   return useQuery({
-    queryKey: ["dashboard-report", metric, filters],
-    queryFn: ({ signal }) => getMetricReport(metric, filters, signal),
+    queryKey: ["dashboard-report", metric, filters, cut],
+    queryFn: ({ signal }) => getMetricReport(metric, filters, signal, cut),
     enabled,
     staleTime: 30_000,
   });

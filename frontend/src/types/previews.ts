@@ -67,16 +67,16 @@ export interface SourceImage {
   provider: string;
   url: string;
 }
-export type GalleryImage = PreviewImage | SourceImage;
 export interface ArchivePreviewImage {
   image_kind: "photo" | "slicer_render";
   file_id: number;
   url: string;
   plate: number | null;
 }
-export type PreviewImageId = PreviewViewId | `archive-${number}`;
+export type PreviewImageId = CarouselImage["id"];
 export type CarouselImage =
   | PreviewImage
+  | (SourceImage & { image_kind: "photo" })
   | (ArchivePreviewImage & { id: `archive-${number}`; role: "archive" });
 
 interface ModelPreviewMedia {
@@ -95,7 +95,7 @@ export interface PublishedPreviews {
   cover_view?: PreviewViewId;
   views: PreviewImage[];
 }
-/** The Model has no live mesh Artifact; only its cover can be shown. */
+/** The Model has no live mesh Artifact but may still have saved images. */
 export interface NoPreviewSubject extends ModelPreviewMedia {
   kind: "none";
   cover_camera: "unknown";
@@ -129,10 +129,11 @@ export function coverImageKind(
   );
 }
 
-/** Published images, or none when no valid generation exists yet. */
+/** Captured photos keep their saved order even while generation is pending. */
 export function publishedViews(previews: ModelPreviews): CarouselImage[] {
   const generated = previews.kind === "artifact" ? (previews.published?.views ?? []) : [];
   return [
+    ...(previews.source_images ?? []).map((image) => ({ ...image, image_kind: "photo" as const })),
     ...generated,
     ...(previews.archive_images ?? []).map((image, index) => ({
       ...image,

@@ -22,13 +22,13 @@ from app.api.errors import (
     operation_error_response,
     storage_access_response,
 )
-from app.api.session_cookie import extract_access_token
 from app.api.v1 import api_router
+from app.api.validation import PrintStashAPI, redacts_validation
 from app.api.vault_generation import VaultGenerationMiddleware
 from app.bootstrap.lifecycle import (
     lifespan,
 )
-from app.bootstrap.mcp import MCPSettings, build_remote_mcp
+from app.bootstrap.mcp_route import RemoteMcpRoute
 from app.core.body_limit import RequestBodyLimitMiddleware
 from app.core.config import settings
 from app.core.errors import OperationError
@@ -46,6 +46,7 @@ from app.core.metrics import (
 )
 from app.core.metrics import registry as _metrics_registry
 from app.core.request_timing import capture_sql_timing
+from app.core.session_cookie import extract_access_token
 from app.db.session import get_session_factory
 from app.modules.administration.audit import (
     clear_audit_context,
@@ -65,15 +66,11 @@ def _metric_enum_value(value: object) -> str:
 
 @asynccontextmanager
 async def app_lifespan(application: FastAPI):
-    async with lifespan(application):
-        if remote_mcp is None:
-            yield
-        else:
-            async with remote_mcp.router.lifespan_context(remote_mcp):
-                yield
+    async with lifespan(application), remote_mcp.run():
+        yield
 
 
-app = FastAPI(
+app = PrintStashAPI(
     title=settings.app_name,
     version=settings.app_version,
     description=(
@@ -121,10 +118,7 @@ async def validation_exception_handler(
     _request: Request, exc: RequestValidationError
 ) -> JSONResponse:
     errors = exc.errors()
-    path = _request.url.path
-    if path.startswith(("/api/v1/config/ai-search", "/api/v1/energy/")) or (
-        path.startswith("/api/v1/printers/") and path.split("/")[5:6] == ["cameras"]
-    ):
+    if redacts_validation(_request.url.path):
         # Pydantic includes the entire submitted object for a model validator.
         # This boundary accepts credentials, so even invalid inputs stay secret.
         errors = [{"type": error["type"], "loc": error["loc"]} for error in errors]
@@ -317,7 +311,7 @@ def _refresh_fleet_gauges() -> None:
             ).all()
             blocked = session.exec(
                 select(func.count(col(PrintJob.id))).where(
-                    PrintJob.blocked_reason.is_not(None)  # type: ignore[union-attr]
+                    col(PrintJob.blocked_reason).is_not(None)
                 )
             ).one()
     except Exception:
@@ -390,9 +384,5 @@ def metrics_endpoint(request: Request) -> Response:
     )
 
 
-# Mount last so the SDK's discovery routes share the public site origin without
-# shadowing PrintStash API routes.
-mcp_config = MCPSettings.load()
-remote_mcp = build_remote_mcp(app, mcp_config) if mcp_config is not None else None
-if remote_mcp is not None:
-    app.mount("/", remote_mcp)
+remote_mcp = RemoteMcpRoute(app)
+app.router.routes.append(remote_mcp)

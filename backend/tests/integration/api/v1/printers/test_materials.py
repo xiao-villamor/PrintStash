@@ -7,7 +7,7 @@ A stale edit returns 409. Invalid write intent leaves the saved state intact.
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from fastapi.testclient import TestClient
@@ -22,8 +22,14 @@ from app.db.models import (
     PrinterRole,
     PrinterStatus,
 )
+from app.db.session import get_session_factory
 from app.modules.administration import runtime_config
-from app.modules.printing import materials, printer_hub, spoolman_editing
+from app.modules.printing import (
+    material_reports,
+    materials,
+    printer_hub,
+    spoolman_editing,
+)
 from tests.factories import build_printer, build_printer_tool
 from tests.integration.api.v1.printers._helpers import grant_printer, user_headers
 
@@ -143,6 +149,79 @@ class TestGetPrinterMaterialState:
 
 
 class TestReplaceManualMaterialState:
+    @pytest.mark.parametrize(
+        ("shift", "suffix"),
+        [(timedelta(), ""), (timedelta(), "Z"), (timedelta(hours=2), "+02:00")],
+        ids=["naive-utc", "utc", "offset"],
+    )
+    def test_accepts_returned_version_in_equivalent_timezones(
+        self,
+        client: TestClient,
+        auth_headers,
+        printer: Printer,
+        shift: timedelta,
+        suffix: str,
+    ) -> None:
+        initial = _state(client, printer, auth_headers)
+        version = datetime.fromisoformat(initial["updated_at"]).replace(tzinfo=None)
+        expected = (version + shift).isoformat() + suffix
+
+        response = client.put(
+            f"/api/v1/printers/{printer.id}/material-state/manual",
+            headers=auth_headers,
+            json={"mode": "merge", "tools": [TOOL], "expected_updated_at": expected},
+        )
+
+        assert response.status_code == 200, response.text
+        assert response.json()["tools"][0]["label"] == TOOL["label"]
+
+    @pytest.mark.parametrize(
+        ("shift", "suffix"),
+        [(timedelta(), "+02:00"), (timedelta(microseconds=1), "Z")],
+        ids=["same-wall-time", "one-microsecond"],
+    )
+    def test_rejects_different_instant_without_writing(
+        self,
+        client: TestClient,
+        auth_headers,
+        printer: Printer,
+        shift: timedelta,
+        suffix: str,
+    ) -> None:
+        initial = _state(client, printer, auth_headers)
+        version = datetime.fromisoformat(initial["updated_at"]).replace(tzinfo=None)
+        expected = (version + shift).isoformat() + suffix
+
+        response = client.put(
+            f"/api/v1/printers/{printer.id}/material-state/manual",
+            headers=auth_headers,
+            json={"mode": "merge", "tools": [TOOL], "expected_updated_at": expected},
+        )
+
+        assert response.status_code == 409, response.text
+        assert response.json()["detail"] == "material_state_changed"
+        assert _state(client, printer, auth_headers) == initial
+
+    @pytest.mark.parametrize(
+        "expected", ["0001-01-01T00:00:00+01:00", "9999-12-31T23:59:59-01:00"]
+    )
+    def test_rejects_an_unrepresentable_version_without_writing(
+        self,
+        client: TestClient,
+        auth_headers,
+        printer: Printer,
+        expected: str,
+    ) -> None:
+        initial = _state(client, printer, auth_headers)
+        response = client.put(
+            f"/api/v1/printers/{printer.id}/material-state/manual",
+            headers=auth_headers,
+            json={"mode": "merge", "tools": [TOOL], "expected_updated_at": expected},
+        )
+
+        assert response.status_code == 422, response.text
+        assert _state(client, printer, auth_headers) == initial
+
     @pytest.mark.usefixtures("threaded_hub_db")
     @pytest.mark.parametrize("mode", ["merge", "replace"])
     def test_refuses_a_grant_revoked_after_route_preflight(
@@ -336,8 +415,9 @@ class TestReplaceManualMaterialState:
             .json()
         )
         received = datetime.fromisoformat(initial["updated_at"]) + timedelta(seconds=30)
-        monkeypatch.setattr(printer_hub, "utcnow", lambda: received)
-        client.app.state.printer_hub._sync_material_state_db(
+        monkeypatch.setattr(material_reports, "utcnow", lambda: received)
+        material_reports.record_material_report(
+            get_session_factory(),
             printer.id,
             [{"slot_key": "tracked", "state": "loaded", "material_type": "PETG"}],
         )
@@ -370,7 +450,8 @@ class TestReplaceManualMaterialState:
         inventory_target,
         monkeypatch,
     ) -> None:
-        before, after = datetime(2026, 1, 1), datetime(2026, 1, 2)
+        before = datetime(2026, 1, 1, tzinfo=UTC)
+        after = datetime(2026, 1, 2, tzinfo=UTC)
         url = f"/api/v1/printers/{printer.id}/material-state/manual"
         selected = {**LOADED_SLOT, "spool_id": 7, "spool_name": "Current spool"}
         history = {

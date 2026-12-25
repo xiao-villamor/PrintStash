@@ -16,12 +16,14 @@ export interface ConfirmModalProps extends Omit<
   "closeLabel" | "cancelLabel" | "confirmLabel"
 > {
   confirmLabel?: string;
+  cancelLabel?: string;
 }
 
 export function ConfirmModal({
   title,
   description,
   confirmLabel = "Delete",
+  cancelLabel = "Cancel",
   ...props
 }: ConfirmModalProps) {
   useUiLocale();
@@ -33,7 +35,7 @@ export function ConfirmModal({
       title={translateUiText(locale, title)}
       description={translateUiText(locale, description)}
       closeLabel={i18n?.t("nav.close") ?? uiText("Close")}
-      cancelLabel={translateUiText(locale, "Cancel")}
+      cancelLabel={translateUiText(locale, cancelLabel)}
       confirmLabel={translateUiText(locale, confirmLabel)}
     />
   );

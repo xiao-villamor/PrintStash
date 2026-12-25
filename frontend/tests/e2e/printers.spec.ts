@@ -9,8 +9,8 @@
  * An id that arrives as `NaN` produces a page that loads, looks right, and shows
  * live status for nothing.
  */
-import { expect, test, type Page, type WebSocketRoute } from "@playwright/test";
-import type { FleetSummary, PrinterSnapshot } from "@/types";
+import { expect, test, type Locator, type Page, type WebSocketRoute } from "@playwright/test";
+import type { FleetSummary, PrinterSnapshot, PrinterStatus } from "@/types";
 import { aPrinter } from "../../src/test-support/factories";
 
 import { collectPageProblems, useMockApi } from "./_setup";
@@ -24,6 +24,63 @@ async function openRevisionFromLibrary(page: Page) {
   });
   await card.hover();
   await card.getByRole("button", { name: "Print Rev 1", exact: true }).click();
+}
+
+interface RoutedFarm {
+  status: PrinterStatus;
+}
+
+/** One printer fed by two queued jobs: one assigned to it, one still unassigned. */
+async function serveRoutedFarm(page: Page) {
+  const farm: RoutedFarm = { status: "ready" };
+  await page.addInitScript(() => localStorage.setItem("printstash.theme", "dark"));
+  await page.route("**/api/v1/fleet/summary", async (route) => {
+    const response = await route.fetch();
+    const summary = await response.json();
+    const active = farm.status !== "ready";
+    await route.fulfill({
+      response,
+      json: {
+        ...summary,
+        printers: [
+          {
+            printer_id: 3,
+            name: "ender",
+            status: farm.status,
+            current_job_name: active ? "live-print.gcode" : null,
+            progress: active ? 0.35 : null,
+          },
+        ],
+      },
+    });
+  });
+  await page.route("**/api/v1/fleet/queue?**", async (route) => {
+    const response = await route.fetch();
+    const [job] = await response.json();
+    await route.fulfill({
+      response,
+      json: [
+        { ...job, state: "queued", remote_filename: "waiting.gcode" },
+        {
+          ...job,
+          id: 157,
+          state: "queued",
+          printer_id: null,
+          routing_strategy: "least_busy",
+          remote_filename: "unassigned.gcode",
+        },
+      ],
+    });
+  });
+  return farm;
+}
+
+/** The border the map draws around a machine that is printing. */
+function printingMark(station: Locator) {
+  return station.evaluate((element) => {
+    const mark = getComputedStyle(element, "::after");
+    return { drawn: mark.content !== "none", opacity: mark.opacity };
+  });
 }
 
 test.describe("printer routes", () => {
@@ -607,59 +664,128 @@ test.describe("printer routes", () => {
     expect(await measureHeights()).toEqual(idle);
   });
 
-  test("animates the live farm route beside waiting jobs", async ({ page }, testInfo) => {
-    let printing = false;
-    await page.addInitScript(() => localStorage.setItem("printstash.theme", "dark"));
-    await page.route("**/api/v1/fleet/summary", async (route) => {
-      const response = await route.fetch();
-      const summary = await response.json();
-      await route.fulfill({
-        response,
-        json: {
-          ...summary,
-          printers: [
-            {
-              printer_id: 3,
-              name: "ender",
-              status: printing ? "printing" : "ready",
-              current_job_name: printing ? "live-print.gcode" : null,
-              progress: printing ? 0.35 : null,
-            },
-          ],
-        },
+  for (const reducedMotion of ["no-preference", "reduce"] as const)
+    test(`marks the live farm route with still indicators when motion is ${reducedMotion}`, async ({
+      page,
+    }, testInfo) => {
+      await page.emulateMedia({ reducedMotion });
+      const farm = await serveRoutedFarm(page);
+      await page.goto("/printers?tab=queue");
+      await collapseNavigationSidebar(page);
+      const waiting = page.locator('.react-flow__node[data-id="job-156"]');
+      const lastLane = page.locator('.react-flow__node[data-id="job-157"]');
+      const machine = page.locator('.react-flow__node[data-id="printer-3"] .routing-station');
+      const liveRoute = page.locator(
+        '.routing-link-printing[data-id="dispatcher:printer-3"] .react-flow__edge-path',
+      );
+      await expect(waiting).toBeVisible();
+      await expect(page.getByRole("button", { name: /Ready ender/ })).toBeVisible();
+      await expect(liveRoute).toHaveCount(0);
+      expect((await printingMark(machine)).drawn).toBe(false);
+
+      farm.status = "printing";
+      await expect(page.getByRole("button", { name: /Printing ender/ })).toBeVisible();
+      await expect(waiting).toBeVisible();
+      await expect(machine.getByRole("progressbar", { name: "Progress" })).toHaveJSProperty(
+        "value",
+        0.35,
+      );
+
+      // The route keeps its own line next to an assigned and a registered one.
+      const lines = await Promise.all(
+        [
+          liveRoute,
+          page.locator('.routing-link-assigned[data-id="job-156:rule-156"] .react-flow__edge-path'),
+          page.locator(
+            '.routing-link-available[data-id="rule-157:printer-3"] .react-flow__edge-path',
+          ),
+        ].map((path) => path.evaluate((element) => getComputedStyle(element).strokeDasharray)),
+      );
+      expect(new Set(lines).size).toBe(3);
+      expect(await printingMark(machine)).toEqual({ drawn: true, opacity: "1" });
+
+      // State changes may ease in once; nothing may keep running after them.
+      const stage = page.locator(".routing-stage");
+      await expect
+        .poll(() => stage.evaluate((map) => map.getAnimations({ subtree: true }).length))
+        .toBe(0);
+      const frames = await stage.evaluate(async (map) => {
+        const route = map.querySelector(".routing-link-printing .react-flow__edge-path");
+        const station = map.querySelector('[data-printing="true"]');
+        if (!route || !station) throw new Error("The printing route left the map while sampled");
+        const seen = new Set<string>();
+        for (let frame = 0; frame < 60; frame++) {
+          await new Promise(requestAnimationFrame);
+          seen.add(
+            [
+              getComputedStyle(route).strokeDashoffset,
+              getComputedStyle(station, "::after").opacity,
+            ].join(),
+          );
+        }
+        return [...seen];
       });
+      expect(frames).toHaveLength(1);
+
+      await expect
+        .poll(() =>
+          lastLane.evaluate((node) => {
+            const map = node.closest(".react-flow");
+            return (
+              !!map && node.getBoundingClientRect().bottom <= map.getBoundingClientRect().bottom
+            );
+          }),
+        )
+        .toBe(true);
+      await page.screenshot({ path: testInfo.outputPath("live-farm-routing.png") });
+      farm.status = "ready";
+      await expect(liveRoute).toHaveCount(0);
+      expect((await printingMark(machine)).drawn).toBe(false);
     });
-    await page.route("**/api/v1/fleet/queue?**", async (route) => {
-      const response = await route.fetch();
-      const [job] = await response.json();
-      await route.fulfill({
-        response,
-        json: [{ ...job, state: "queued", remote_filename: "waiting.gcode" }],
-      });
-    });
+
+  test("drops the printing indicators when the machine pauses", async ({ page }) => {
+    const farm = await serveRoutedFarm(page);
+    farm.status = "printing";
     await page.goto("/printers?tab=queue");
     await collapseNavigationSidebar(page);
-    const waiting = page.locator('.react-flow__node[data-id="job-156"]');
-    const activeRoute = page.locator(".routing-link-printing .react-flow__edge-path").last();
-    await expect(waiting).toBeVisible();
-    await expect(page.getByRole("button", { name: /Ready ender/ })).toBeVisible();
-    await expect(activeRoute).toHaveCount(0);
+    const machine = page.locator('.react-flow__node[data-id="printer-3"] .routing-station');
+    await expect(page.locator(".routing-link-printing")).toHaveCount(2);
 
-    printing = true;
-    await expect(page.getByRole("button", { name: /Printing ender/ })).toBeVisible();
-    await expect(waiting).toBeVisible();
-    await expect(activeRoute).toHaveCSS("animation-name", "routing-flow");
-    await expect
-      .poll(() =>
-        waiting.evaluate((node) => {
-          const map = node.closest(".react-flow");
-          return !!map && node.getBoundingClientRect().bottom <= map.getBoundingClientRect().bottom;
-        }),
-      )
-      .toBe(true);
-    await page.screenshot({ path: testInfo.outputPath("live-farm-routing.png") });
-    printing = false;
-    await expect(activeRoute).toHaveCount(0);
+    farm.status = "paused";
+    await expect(page.getByRole("button", { name: /paused ender/i })).toBeVisible();
+    await expect(page.locator(".routing-link-printing")).toHaveCount(0);
+    await expect(page.locator('[data-id="dispatcher:printer-3"]')).toHaveClass(
+      /routing-link-assigned/,
+    );
+    expect((await printingMark(machine)).drawn).toBe(false);
+    await expect(machine.getByRole("progressbar", { name: "Progress" })).toHaveJSProperty(
+      "value",
+      0.35,
+    );
+  });
+
+  test("opens a printing station from the keyboard with a visible focus outline", async ({
+    page,
+  }) => {
+    const farm = await serveRoutedFarm(page);
+    farm.status = "printing";
+    await page.goto("/printers?tab=queue");
+    await collapseNavigationSidebar(page);
+    const machine = page.getByRole("button", { name: /Printing ender/ });
+    await expect(machine).toBeVisible();
+    await machine.focus();
+    await page.keyboard.press("Shift+Tab");
+    await expect(machine).not.toBeFocused();
+    await page.keyboard.press("Tab");
+
+    await expect(machine).toBeFocused();
+    await expect(machine).toHaveCSS("outline-style", "solid");
+    await expect(machine).toHaveCSS("outline-width", "2px");
+    await page.keyboard.press("Enter");
+    await expect(machine).toHaveAttribute("aria-pressed", "true");
+    await expect(page.getByRole("complementary", { name: "Route inspector" })).toContainText(
+      "live-print.gcode",
+    );
   });
 
   test("colors the fleet counts that need an operator’s attention", async ({ page }) => {

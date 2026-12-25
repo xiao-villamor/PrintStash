@@ -5,9 +5,10 @@ from typing import Annotated, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
+from app.db.models.expense_catalog import ExpenseScope
 from app.schemas.editing import EditingBase
 from app.schemas.expense_catalog import ExpenseCopy, SelectedExpenses
-from app.schemas.expenses import DecimalText, ExpenseScope, Rate
+from app.schemas.expenses import DecimalText, Rate
 
 Amount = Annotated[float, Field(ge=0, le=1_000_000)]
 Label = Annotated[
@@ -36,6 +37,12 @@ class PricingRates(BaseModel):
 
 class PricingTemplateCreate(PricingRates):
     name: Label
+
+
+class PricingTemplateUpdate(PricingTemplateCreate):
+    """New values, and the values the editor started from."""
+
+    expected: PricingTemplateCreate
 
 
 class PricingTemplateRead(PricingTemplateCreate):

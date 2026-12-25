@@ -116,8 +116,20 @@ test.describe("model library", () => {
       await expect(page.getByRole("heading", { name: renamed })).toBeVisible();
 
       // ── Soft-delete to trash ────────────────────────────────────────────────────
-      await clickModelAction(page, "Delete model");
-      await page.getByRole("dialog").getByRole("button", { name: "Delete" }).click(); // confirm
+      const moveToTrash = async () => {
+        await clickModelAction(page, "Delete model");
+        const [deleted] = await Promise.all([
+          page.waitForResponse(
+            (response) =>
+              response.request().method() === "DELETE" &&
+              new URL(response.url()).pathname === `/api/v1${new URL(modelUrl).pathname}`,
+          ),
+          page.getByRole("dialog").getByRole("button", { name: "Delete" }).click(),
+        ]);
+        expect(deleted.status()).toBe(204);
+        await expect(page).toHaveURL((url) => url.pathname === "/");
+      };
+      await moveToTrash();
       await expect(modelCard(page, renamed)).toHaveCount(0);
 
       // ── Restore from Trash ─────────────────────────────────────────────────────
@@ -137,8 +149,7 @@ test.describe("model library", () => {
 
       // ── Delete + purge forever (cleanup) ────────────────────────────────────────
       await openModelPage(page, renamed);
-      await clickModelAction(page, "Delete model");
-      await page.getByRole("dialog").getByRole("button", { name: "Delete" }).click();
+      await moveToTrash();
       await page.goto("/settings?section=trash");
       await expect(trashedModel).toBeVisible();
       await trashRow.getByRole("button", { name: "Delete", exact: true }).click();

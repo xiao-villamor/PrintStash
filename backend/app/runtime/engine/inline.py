@@ -17,7 +17,6 @@ from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any
 
 from app.core.config import settings
 from app.db.models import LaneName, WorkPriority
@@ -103,7 +102,7 @@ class _Runner:
         self.execution = execution
         self.sleeps = 0
 
-    def run(self, name: str, fn: Callable[[], Any], retry: RetryPolicy) -> Any:
+    def run[R](self, name: str, fn: Callable[[], R], retry: RetryPolicy) -> R:
         if self.execution.status is EngineStatus.CANCELLED:
             raise InlineCancelled(self.execution.submission.execution_id)
         attempt = 1

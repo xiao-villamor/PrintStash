@@ -8,7 +8,7 @@ from typing import Any, TypeVar
 
 from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
-from sqlmodel import Session, select
+from sqlmodel import Session, col, select
 
 from app.core.time import utcnow
 from app.db.models import FilamentProfile, PrinterProfile
@@ -63,7 +63,7 @@ def _create_or_adopt(
 
 
 def _to_float(value: object) -> float | None:
-    if value is None:
+    if not isinstance(value, (str, int, float)):
         return None
     try:
         parsed = float(value)
@@ -104,7 +104,7 @@ def _find_filament_profile(
             func.lower(FilamentProfile.material_brand) == material_brand.lower()
         )
     else:
-        stmt = stmt.where(FilamentProfile.material_brand.is_(None))
+        stmt = stmt.where(col(FilamentProfile.material_brand).is_(None))
     return session.exec(stmt).first()
 
 

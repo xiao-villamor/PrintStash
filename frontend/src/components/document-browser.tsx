@@ -24,7 +24,7 @@ import { Button } from "@/components/ui/button";
 import { userMessage } from "@/lib/errors";
 import { useRouter } from "@/lib/navigation";
 import { Link } from "@/lib/link";
-import { timeAgoShort } from "@/lib/format";
+import { parseApiInstant, timeAgoShort } from "@/lib/format";
 import { getSessionVersion } from "@/lib/session-transport";
 import { toast } from "@/lib/toast";
 import type { DocumentKind, DocumentListItem } from "@/types";
@@ -433,7 +433,9 @@ export function DocumentBrowser({
                       <div className="mt-1 break-words text-xs text-muted-foreground">
                         {(modelId !== undefined && doc.filename) || doc.kind}
                         {" · "}
-                        {timeAgoShort(doc.updated_at)}
+                        {timeAgoShort(
+                          parseApiInstant(doc.updated_at)?.toISOString() ?? doc.updated_at,
+                        )}
                       </div>
                     </div>
                   </Link>

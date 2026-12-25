@@ -239,7 +239,7 @@ async function continueToTelemetry(user: ReturnType<typeof userEvent.setup>) {
   await user.click(screen.getByRole("button", { name: "Continue" }));
   await screen.findByRole("heading", { name: "Customize previews" });
   await user.click(screen.getByRole("button", { name: "Continue" }));
-  await screen.findByRole("heading", { name: "Record printer telemetry" });
+  await screen.findByRole("heading", { name: "Save printer readings" });
 }
 
 async function continueToReview(user: ReturnType<typeof userEvent.setup>) {
@@ -451,9 +451,9 @@ describe("SetupPage", () => {
         .map((item) => item.textContent),
     ).toEqual(["Account", "Storage", "Appearance", "4Telemetry", "5Review"]);
     expect(progress.querySelector('[aria-current="step"]')).toHaveTextContent("Telemetry");
-    expect(screen.getByRole("switch", { name: "Record printer telemetry" })).not.toBeChecked();
+    expect(screen.getByRole("switch", { name: "Save printer readings" })).not.toBeChecked();
     expect(screen.getByRole("radio", { name: /^30 seconds/ })).toBeChecked();
-    expect(screen.queryByText(/no analytics store/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/nowhere to save readings/)).not.toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Back" }));
     expect(await screen.findByRole("heading", { name: "Customize previews" })).toBeVisible();
@@ -466,7 +466,7 @@ describe("SetupPage", () => {
     const user = await reachStorage();
     await continueToTelemetry(user);
 
-    expect(screen.getByRole("switch", { name: "Record printer telemetry" })).toBeChecked();
+    expect(screen.getByRole("switch", { name: "Save printer readings" })).toBeChecked();
     expect(screen.getByRole("radio", { name: /^5 seconds/ })).toBeChecked();
   });
   it("explains a choice this deployment cannot sample yet", async () => {
@@ -477,13 +477,13 @@ describe("SetupPage", () => {
     const user = await reachStorage();
     await continueToTelemetry(user);
 
-    expect(screen.getByText(/no analytics store/)).toBeVisible();
-    expect(screen.getByRole("switch", { name: "Record printer telemetry" })).toBeEnabled();
+    expect(screen.getByText(/nowhere to save readings/)).toBeVisible();
+    expect(screen.getByRole("switch", { name: "Save printer readings" })).toBeEnabled();
   });
   it("sends the chosen sampling with the new account", async () => {
     const user = await reachStorage();
     await continueToTelemetry(user);
-    await user.click(screen.getByRole("switch", { name: "Record printer telemetry" }));
+    await user.click(screen.getByRole("switch", { name: "Save printer readings" }));
     await user.click(screen.getByRole("radio", { name: /^60 seconds/ }));
     await user.click(screen.getByRole("button", { name: "Continue" }));
 
@@ -493,7 +493,7 @@ describe("SetupPage", () => {
     expect(telemetry.getByText("On")).toBeVisible();
     expect(telemetry.getByText("60 seconds")).toBeVisible();
     await user.click(screen.getByRole("button", { name: "Edit telemetry" }));
-    expect(screen.getByRole("switch", { name: "Record printer telemetry" })).toBeChecked();
+    expect(screen.getByRole("switch", { name: "Save printer readings" })).toBeChecked();
     expect(screen.getByRole("radio", { name: /^60 seconds/ })).toBeChecked();
     await user.click(screen.getByRole("button", { name: "Continue" }));
     await user.click(await screen.findByRole("button", { name: "Create account" }));
@@ -506,7 +506,7 @@ describe("SetupPage", () => {
     await continueToReview(user);
     const telemetry = within(telemetryReview(screen.getByRole("heading", { name: "Telemetry" })));
     expect(telemetry.getByText("Off")).toBeVisible();
-    expect(telemetry.queryByText("Sample every")).not.toBeInTheDocument();
+    expect(telemetry.queryByText("Save one every")).not.toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Create account" }));
 

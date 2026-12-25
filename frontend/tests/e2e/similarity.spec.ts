@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 import { aModel, aRevision } from "../../src/test-support/factories";
 import { aSimilarityCandidate, similarityStatus } from "../../src/test-support/similarity";
 import type { MetadataRead } from "../../src/types/models";
+import { collapseNavigationSidebar } from "../e2e-real/util";
 import { selectModelDetailTab } from "../model-detail-navigation";
 import { silhouetteAreaRatio, silhouetteOverlap } from "../similarity-pixels";
 import { collectPageProblems, useMockApi } from "./_setup";
@@ -629,6 +630,7 @@ test.describe("Similarity preview compensation", () => {
         );
       }
       await page.goto("/library/similar/1");
+      await collapseNavigationSidebar(page);
       await expect(page.locator("canvas")).toHaveCount(2, { timeout: 30_000 });
       const first = page.locator("canvas").nth(0),
         second = page.locator("canvas").nth(1);
@@ -674,15 +676,27 @@ test.describe("Similarity preview compensation", () => {
       await expect(control).toBeChecked();
       await expect.poll(overlap).toBeGreaterThan(0.98);
       if (variant === "mirror") {
-        const before = await first.screenshot({ style: screenshotStyle });
         await page.getByRole("button", { name: "Overlay meshes", exact: true }).click();
         await expect(page.locator("canvas")).toHaveCount(1);
         await expect(
           page.getByRole("button", { name: "Overlay meshes", exact: true }),
         ).toHaveAttribute("aria-pressed", "true");
+        // A wider canvas alone changes pixels. Compare silhouettes within the loaded overlay.
+        const overlayImage = () => first.screenshot({ style: screenshotStyle });
         await expect
-          .poll(async () => (await first.screenshot({ style: screenshotStyle })).equals(before))
-          .toBe(false);
+          .poll(async () => meshForegroundFraction(page, await overlayImage()))
+          .toBeGreaterThan(0.05);
+        const aligned = await overlayImage();
+        const overlayOverlap = async () => silhouetteOverlap(page, aligned, await overlayImage());
+        await control.click();
+        await expect
+          .poll(async () => {
+            const fraction = await overlayOverlap();
+            return fraction > 0 && fraction < 0.98;
+          })
+          .toBe(true);
+        await control.click();
+        await expect.poll(overlayOverlap).toBeGreaterThan(0.98);
         await page.getByRole("button", { name: "Side by side", exact: true }).click();
         await expect(page.locator("canvas")).toHaveCount(2);
         await expect.poll(overlap).toBeGreaterThan(0.98);

@@ -7,6 +7,8 @@ processes, on the durable engine, and kill one mid-step:
 - a process dies while a derivative is running; a restarted process finds the
   execution stranded on a dead executor, interrupts it, and runs it again to
   completion;
+- it does so in its first look even when the process died before the Job
+  recorded that the engine had taken the attempt;
 - a process of the next application version starts on a vault whose previous
   version died mid-step; it cancels the old version's execution immediately
   and reruns the work on its own code;
@@ -94,8 +96,8 @@ def _kill(process: subprocess.Popen) -> None:
     process.wait(timeout=30)
 
 
-def _run(environment: dict[str, str], *role: str) -> dict:
-    """Run one role to completion; its outcome, once every derivative is ready."""
+def _outcome(environment: dict[str, str], *role: str) -> tuple[dict, str]:
+    """Run one role to completion: what it reported last, and its whole output."""
     result = subprocess.run(
         [sys.executable, "-m", _ROLE, *role],
         cwd=BACKEND_DIR,
@@ -108,13 +110,17 @@ def _run(environment: dict[str, str], *role: str) -> dict:
     assert result.returncode == 0, result.stdout + result.stderr
     lines = [line for line in result.stdout.splitlines() if line.startswith("{")]
     assert lines, result.stdout + result.stderr
-    outcome = json.loads(lines[-1])
+    return json.loads(lines[-1]), result.stdout + result.stderr
+
+
+def _run(environment: dict[str, str], *role: str) -> dict:
+    """The outcome of one role, once every derivative is ready."""
+    outcome, output = _outcome(environment, *role)
     if "diagnostics" in outcome or set(outcome["states"].values()) != {"ready"}:
         # pytest.fail keeps the whole message; an assertion repr would cut
         # the diagnostics that say why the work never converged.
         pytest.fail(
-            f"did not converge:\n{json.dumps(outcome, indent=1)}\n"
-            f"{(result.stdout + result.stderr)[-6000:]}"
+            f"did not converge:\n{json.dumps(outcome, indent=1)}\n{output[-6000:]}"
         )
     return outcome
 
@@ -178,6 +184,22 @@ class TestCrashRecovery:
             "thumbnail": "ready",
             "previews": "ready",
         }
+
+    def test_a_restart_reruns_an_attempt_its_job_never_recorded(
+        self, vault_env: dict[str, str]
+    ) -> None:
+        """Neither the stale window nor a later tick may be what repairs it."""
+        restarted = {
+            **vault_env,
+            "VAULT_JOBS_EXECUTOR_STALE_SECONDS": "3600",
+            "VAULT_JOBS_RECONCILE_INTERVAL_SECONDS": "3600",
+        }
+        process, held = _start(vault_env, "stall_unrecorded")
+        _kill(process)
+
+        outcome, _output = _outcome(restarted, "finish_import", held["job_id"])
+
+        assert outcome["state"] == "completed", outcome["jobs"]
 
     def test_a_new_version_reruns_what_the_old_one_left_running(
         self, vault_env: dict[str, str], tmp_path: Path

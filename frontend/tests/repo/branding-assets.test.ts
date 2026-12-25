@@ -2,6 +2,7 @@
  * Published assets share the UI mark. Small theme-aware favicons use the
  * silhouette alone so the diagonal gap remains distinct at tab size.
  */
+// @vitest-environment node
 
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -133,7 +134,7 @@ describe("README badges", () => {
   );
 
   it("uses the same rounded style across the badge row", () => {
-    expect(badges).toHaveLength(6);
+    expect(badges).toHaveLength(5);
     expect(new Set(badges.map((badge) => badge.searchParams.get("style")))).toEqual(
       new Set(["flat"]),
     );

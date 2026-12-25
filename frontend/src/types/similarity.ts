@@ -18,11 +18,17 @@ export type SimilarityAction =
   | "later"
   | "reopen";
 
-export interface SimilaritySettings {
-  enabled: boolean;
-  fingerprint_on_ingest: boolean;
+export interface SimilaritySelection {
   minimum_confidence: number;
   class_overrides: Partial<Record<EvidenceClass, number>>;
+}
+export interface SimilaritySelectionPreview {
+  total: number;
+  by_class: Partial<Record<EvidenceClass, number>>;
+}
+export interface SimilaritySettings extends SimilaritySelection {
+  enabled: boolean;
+  fingerprint_on_ingest: boolean;
   triangle_cap: number;
   sample_points: number;
   voxel_resolution: 64;
@@ -32,17 +38,17 @@ export interface SimilaritySettings {
   embeddings_enabled: boolean;
 }
 export interface SimilarityStatus {
-  embeddings_enabled?: boolean;
+  embeddings_enabled: boolean;
   enabled: boolean;
   algorithm_version: string;
   pending_fingerprints: number;
-  selection?: Pick<SimilaritySettings, "minimum_confidence" | "class_overrides">;
+  selection: SimilaritySelection;
   capabilities: {
     multipart_resolution: boolean;
     step: boolean;
     local_embeddings: boolean;
-    ["text_to_shape"]?: boolean;
-    embedding_reason?: string | null;
+    ["text_to_shape"]: boolean;
+    embedding_reason: string | null;
   };
   settings: SimilaritySettings | null;
 }
@@ -68,11 +74,15 @@ export interface SimilarityRun {
   scope_ids: number[];
   state: "queued" | "running" | "cancelling" | "cancelled" | "completed" | "failed";
   phase: "fingerprint" | "candidates" | "embeddings";
-  checkpoint?: { embedding_failure_code?: string };
+  checkpoint: { embedding_failure_code?: string };
   counters: SimilarityCounters;
   failure_code: string | null;
   created_at: string;
   finished_at: string | null;
+}
+export interface SimilarityRunPage {
+  items: SimilarityRun[];
+  next_cursor: number | null;
 }
 export interface SimilarityModel {
   id: number;
@@ -98,14 +108,14 @@ export interface SimilarityEvidence {
   composition?: { model_id: number; quantity: number }[];
   unmatched_components?: number;
 }
-export interface SimilaritySource {
+export type SimilaritySource = {
   file_id: number;
   component_index: number;
   surface_area: number | null;
   volume: number | null;
   face_count: number | null;
   watertight: boolean | null;
-}
+} | null;
 export interface SimilarityObservation {
   lineage_key: string;
   source_a?: SimilaritySource;
@@ -141,9 +151,23 @@ export interface SimilarityCandidate {
   algorithm_version: string;
   reconsidered_candidate_id: number | null;
 }
+// An observation in the detail response always names both sources, even
+// when the fingerprint behind one of them no longer exists.
+interface SimilarityObservationDetail extends SimilarityObservation {
+  kind: "whole" | "component_match";
+  source_a: SimilaritySource;
+  source_b: SimilaritySource;
+}
+export interface SimilarityCandidateDetail extends SimilarityCandidate {
+  observations: SimilarityObservationDetail[];
+  observations_truncated: boolean;
+}
 export interface SimilarityPage {
-  items: SimilarityCandidate[];
+  items: Omit<SimilarityCandidate, "observations" | "observations_truncated">[];
   next_cursor: string | null;
+}
+export interface SimilarityQueryResult extends SimilarityPage {
+  run: SimilarityRun;
 }
 export interface SimilarityFilters {
   evidence_class?: EvidenceClass;
@@ -166,6 +190,12 @@ export interface SimilarityDecision {
   name?: string;
   collection_id?: number;
   parts?: { name: string; model_ids: number[]; quantity: number }[];
+}
+export interface SimilarityDecisionResult {
+  decision_id: number;
+  resolution_kind: SimilarityCandidate["resolution_kind"];
+  target_id: number | null;
+  candidate: SimilarityCandidateDetail;
 }
 
 export interface SemanticNeighbors {

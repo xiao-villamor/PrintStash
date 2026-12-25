@@ -10,6 +10,7 @@ import { parseApiError } from "@/lib/errors";
 import { formatNumber, parseApiInstant } from "@/lib/format";
 import { useUiLocale } from "@/lib/i18n";
 import { uiText, type MessageKey } from "@/lib/locale";
+import { cn } from "@/lib/utils";
 import {
   spoolmanConsumptionReceiptOptions,
   useSpoolmanAdministrator,
@@ -394,7 +395,7 @@ function ConsumptionReview({ session }: { session: number }) {
           <>
             <select
               aria-label={uiText("spoolman.review.filter")}
-              className={SETTINGS_FIELD}
+              className={cn(SETTINGS_FIELD, "w-auto")}
               value={filter}
               onChange={(event) => setFilter(event.target.value === "all" ? "all" : "needs_review")}
             >

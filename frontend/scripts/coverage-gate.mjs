@@ -24,7 +24,7 @@
  */
 
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { join, matchesGlob, relative } from "node:path";
 
 const ROOT = new URL("..", import.meta.url).pathname;
 
@@ -58,7 +58,12 @@ const SUITES = [
       { prefix: "src/pages/", statements: 88.8, branches: 82.2 },
       // Root-level wiring: the router shell and the layout. Rendered by every
       // Playwright spec, unit-tested by nothing.
-      { prefix: "src/", statements: 55.3, branches: 89.2 },
+      {
+        prefix: "src/",
+        directories: ["features", "locales", "routes", "types", "workers"],
+        statements: 55.3,
+        branches: 89.2,
+      },
     ],
   },
   {
@@ -66,7 +71,7 @@ const SUITES = [
     summary: "packages/domain/coverage/coverage-summary.json",
     command: "pnpm --filter @printstash/domain test:coverage",
     total: { statements: 94.5, branches: 91.7 },
-    areas: [{ prefix: "src/", statements: 94.5, branches: 91.7 }],
+    areas: [{ prefix: "src/", directories: [], statements: 94.5, branches: 91.7 }],
   },
   {
     // The primitives DESIGN.md requires every component to compose. Being the
@@ -79,7 +84,9 @@ const SUITES = [
     summary: "packages/ui/coverage/coverage-summary.json",
     command: "pnpm --filter @printstash/ui test:coverage",
     total: { statements: 98.5, branches: 97.0 },
-    areas: [{ prefix: "src/", statements: 98.5, branches: 97.0 }],
+    areas: [
+      { prefix: "src/", directories: ["components", "lib"], statements: 98.5, branches: 97.0 },
+    ],
   },
 ];
 
@@ -88,23 +95,68 @@ const failures = [];
 const improvements = [];
 
 /** Newest mtime under a directory tree, for the staleness check. */
-const newestSource = (dir) => {
+const sourceInventory = (suiteDir, suite) => {
+  const eligible = new Set();
+  const exclude = ["src/**/*.{test,spec}.{ts,tsx}", "src/**/__tests__/**", "src/**/*.d.ts"];
+  if (suite.name === "app") exclude.push("src/generated/**", "src/test-support/**", "src/main.tsx");
   let newest = 0;
   const walk = (path) => {
     for (const entry of readdirSync(path, { withFileTypes: true })) {
-      if (entry.name === "node_modules" || entry.name === "coverage") continue;
+      if (entry.name === "node_modules") continue;
       const child = join(path, entry.name);
       if (entry.isDirectory()) walk(child);
       else if (/\.(ts|tsx)$/.test(entry.name)) {
         newest = Math.max(newest, statSync(child).mtimeMs);
+        const file = relative(suiteDir, child);
+        if (!exclude.some((pattern) => matchesGlob(file, pattern))) eligible.add(file);
       }
     }
   };
-  walk(dir);
-  return newest;
+  walk(join(suiteDir, "src"));
+  return { newest, eligible };
 };
 
-const pct = (entry, metric) => entry[metric].pct;
+function validMetric(value) {
+  const { total, covered, pct, skipped = 0 } = value ?? {};
+  if (
+    !Number.isSafeInteger(total) ||
+    !Number.isSafeInteger(covered) ||
+    !Number.isSafeInteger(skipped) ||
+    covered < 0 ||
+    covered > total ||
+    skipped < 0 ||
+    skipped > total
+  )
+    return false;
+  return pct === (total === 0 ? 100 : Math.floor((100_000 * covered) / total / 10) / 100);
+}
+
+function reportProblem(total, files) {
+  for (const metric of METRICS) {
+    const summary = total?.[metric];
+    if (!validMetric(summary)) return `invalid ${metric} for total`;
+    if (summary.total === 0) return `no measurable ${metric}`;
+
+    let count = 0;
+    let covered = 0;
+    let skipped = 0;
+    for (const [path, entry] of files) {
+      const value = entry?.[metric];
+      if (!validMetric(value)) return `invalid ${metric} for ${path}`;
+      count += value.total;
+      covered += value.covered;
+      skipped += value.skipped ?? 0;
+    }
+    if (
+      count !== summary.total ||
+      covered !== summary.covered ||
+      skipped !== (summary.skipped ?? 0)
+    ) {
+      return `${metric} total does not match files`;
+    }
+  }
+  return null;
+}
 
 for (const suite of SUITES) {
   const path = join(ROOT, suite.summary);
@@ -121,7 +173,13 @@ for (const suite of SUITES) {
   const total = report.total;
   delete report.total;
 
-  const files = Object.entries(report);
+  const suiteDir = join(ROOT, suite.summary.replace(/coverage\/coverage-summary\.json$/, ""));
+  const suitePrefix = suiteDir.endsWith("/") ? suiteDir : `${suiteDir}/`;
+
+  const files = Object.entries(report).map(([file, entry]) => [
+    file.startsWith(suitePrefix) ? file.slice(suitePrefix.length) : file,
+    entry,
+  ]);
   if (files.length === 0) {
     failures.push(
       `${suite.name}: the report contains no files. An \`include\` that matches ` +
@@ -130,12 +188,44 @@ for (const suite of SUITES) {
     continue;
   }
 
+  const reportAge = statSync(path).mtimeMs;
+  const { newest, eligible } = sourceInventory(suiteDir, suite);
+  if (newest > reportAge) {
+    failures.push(
+      `${suite.name}: a source file is newer than ${suite.summary}, so this gate ` +
+        `would be judging a report that predates the change. Re-run \`pnpm coverage\`.`,
+    );
+  }
+
+  const seen = new Set();
+  const inventoryProblems = [];
+  for (const [file] of files) {
+    if (!eligible.has(file)) inventoryProblems.push(`unexpected coverage for ${file}`);
+    else if (seen.has(file)) inventoryProblems.push(`duplicate coverage for ${file}`);
+    else seen.add(file);
+  }
+  const missing = [...eligible].filter((file) => !seen.has(file));
+  if (missing.length > 0)
+    inventoryProblems.push(`missing coverage for ${missing.sort().join(", ")}`);
+  if (inventoryProblems.length > 0) {
+    for (const problem of inventoryProblems) {
+      failures.push(`${suite.name}: ${problem}. Re-run \`${suite.command}\`.`);
+    }
+    continue;
+  }
+
+  const problem = reportProblem(total, files);
+  if (problem) {
+    failures.push(`${suite.name}: ${problem}`);
+    continue;
+  }
+
   const totalStatements = total.statements.total;
   const slack = slackFor(totalStatements);
 
   for (const metric of METRICS) {
     const floor = suite.total[metric];
-    const measured = pct(total, metric);
+    const measured = total[metric].pct;
     if (measured < floor) {
       failures.push(
         `${suite.name} total ${metric}: ${measured.toFixed(2)}% < ${floor}% floor. ` +
@@ -154,19 +244,17 @@ for (const suite of SUITES) {
   const buckets = new Map(
     areas.map((area) => [area.prefix, { statements: [0, 0], branches: [0, 0] }]),
   );
-  const suiteDir = join(ROOT, suite.summary.replace(/coverage\/coverage-summary\.json$/, ""));
-  const suitePrefix = suiteDir.endsWith("/") ? suiteDir : `${suiteDir}/`;
-
-  for (const [absolute, entry] of files) {
-    const relative = absolute.startsWith(suitePrefix)
-      ? absolute.slice(suitePrefix.length)
-      : absolute;
-    const area = areas.find((candidate) => relative.startsWith(candidate.prefix));
+  for (const [relative, entry] of files) {
+    const area = areas.find((candidate) => {
+      if (!relative.startsWith(candidate.prefix)) return false;
+      if (candidate.prefix !== "src/") return true;
+      const [name, child] = relative.slice(candidate.prefix.length).split("/", 2);
+      return child === undefined || candidate.directories.includes(name);
+    });
     if (!area) {
       failures.push(
-        `${suite.name}: ${relative} falls under no area in scripts/coverage-gate.mjs. ` +
-          `Give it a floor — averaging it into a neighbouring area is how a new ` +
-          `directory arrives untested and nobody notices.`,
+        `${suite.name}: unclassified coverage area for ${relative}. ` +
+          `Declare a floor or list the directory in the src/ aggregate in scripts/coverage-gate.mjs.`,
       );
       continue;
     }
@@ -182,7 +270,12 @@ for (const suite of SUITES) {
     const areaSlack = slackFor(bucket.statements[1]);
     for (const metric of METRICS) {
       const [covered, count] = bucket[metric];
-      if (count === 0) continue;
+      if (count === 0) {
+        if (metric === "statements") {
+          failures.push(`${suite.name} ${area.prefix}: no measurable statements`);
+        }
+        continue;
+      }
       const measured = (100 * covered) / count;
       const floor = area[metric];
       if (measured < floor) {
@@ -198,18 +291,9 @@ for (const suite of SUITES) {
     }
   }
 
-  const reportAge = statSync(path).mtimeMs;
-  const sourceAge = newestSource(join(suiteDir, "src"));
-  if (sourceAge > reportAge) {
-    failures.push(
-      `${suite.name}: a source file is newer than ${suite.summary}, so this gate ` +
-        `would be judging a report that predates the change. Re-run \`pnpm coverage\`.`,
-    );
-  }
-
   const width = Math.max(...METRICS.map((metric) => metric.length));
   const line = METRICS.map(
-    (metric) => `${metric.padEnd(width)} ${pct(total, metric).toFixed(2).padStart(6)}%`,
+    (metric) => `${metric.padEnd(width)} ${total[metric].pct.toFixed(2).padStart(6)}%`,
   ).join("   ");
   console.log(`${suite.name.padEnd(20)} ${line}`);
 }

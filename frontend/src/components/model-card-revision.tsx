@@ -1,21 +1,16 @@
 import { lazy, Suspense, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
-import { Download } from "lucide-react";
+import { isCancelledError, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Download, Loader2 } from "lucide-react";
 import { Printer3D } from "@/components/ui/printer-3d";
-import { modelPrinterFilesOptions, useModelPrintJobs } from "@/features/library/model-detail";
+import { modelDetailOptions, modelPrinterFilesOptions } from "@/features/library/model-detail";
 import { useAuth } from "@/lib/auth-context";
 import { downloadAuthenticatedFile } from "@/lib/api";
 import { uiText } from "@/lib/locale";
 import { formatCalendarDate } from "@/lib/format";
 import { useUiLocale } from "@/lib/i18n";
 import { toast } from "@/lib/toast";
-import type {
-  FileRead,
-  FileRevisionStatus,
-  ModelListItem,
-  ModelPrintJobRead,
-  ModelRead,
-} from "@/types";
+import type { FileRead, FileRevisionStatus, ModelListItem, ModelRead } from "@/types";
+import type { CardRevision } from "@/types/library-browse";
 import { Button } from "@/components/ui/button";
 import { RevisionStatusBadge } from "@/components/revision-status-badge";
 const SendToButtons = lazy(() =>
@@ -26,26 +21,11 @@ const SendToButtons = lazy(() =>
 import { cardRevisions } from "@/features/library/card-detail";
 import type { ReactNode, Ref } from "react";
 
-function outcomes(jobs: ModelPrintJobRead[], file: FileRead) {
-  const groups = new Map<
-    string,
-    { state: ModelPrintJobRead["state"]; printer: string; count: number }
-  >();
-  for (const job of jobs) {
-    if (job.file_id !== file.id) continue;
-    const key = JSON.stringify([job.state, job.printer_name]);
-    const group = groups.get(key);
-    if (group) group.count += 1;
-    else groups.set(key, { state: job.state, printer: job.printer_name, count: 1 });
-  }
-  return [...groups.values()];
-}
-
 type ModelCardRevisionProps = {
   model: ModelListItem;
-  detail?: ModelRead;
+  shown: CardRevision | null | undefined;
   summaryRef?: Ref<HTMLDivElement>;
-  admitted: boolean;
+  onIntent?: (id: number | null) => void;
   /** The recommended revision's status; absent when no status is known. */
   status: FileRevisionStatus | null | undefined;
   statusLabel: string | null | undefined;
@@ -57,14 +37,8 @@ type ModelCardRevisionProps = {
 };
 
 export function ModelCardRevision(props: ModelCardRevisionProps) {
-  const revisions = cardRevisions(props.detail);
-  const file = revisions.find((revision) => revision.is_recommended) ?? revisions[0];
-  // The list row says whether any G-code exists, so the card takes its final
-  // footer at once instead of swapping it when the detail arrives; a Model
-  // without G-code never reads its detail at all. Most cards in a grid have
-  // no G-code and mount as the grid scrolls, so they skip the revision's
-  // print history and actions entirely.
-  const showsRevision = props.detail ? Boolean(file) : props.model.gcode_file_count > 0;
+  const { shown, status, statusLabel, ...card } = props;
+  const showsRevision = shown === undefined ? props.model.gcode_file_count > 0 : shown !== null;
   if (!showsRevision) {
     return (
       <CardContextFooter
@@ -77,11 +51,10 @@ export function ModelCardRevision(props: ModelCardRevisionProps) {
   }
   return (
     <CardRevisionFooter
-      {...props}
-      revisions={revisions}
-      file={file}
-      status={file?.revision_status ?? props.status}
-      statusLabel={file?.revision_label ?? props.statusLabel}
+      {...card}
+      file={shown ?? undefined}
+      status={shown?.revision_status ?? status}
+      statusLabel={shown?.revision_label ?? statusLabel}
     />
   );
 }
@@ -112,30 +85,51 @@ export function CardContextFooter({
   );
 }
 
+function useSendRevisions(modelId: number, fileId: number | undefined) {
+  const client = useQueryClient();
+  const [open, setOpen] = useState(false);
+  const holdsShown = (detail: ModelRead | undefined) =>
+    detail?.files.some((file) => file.id === fileId) ?? false;
+  const detail = useQuery(modelDetailOptions(open ? modelId : null));
+  const ready = detail.data !== undefined && (holdsShown(detail.data) || !detail.isFetching);
+  const revisions = open && ready ? cardRevisions(detail.data) : null;
+  return {
+    revisions,
+    preparing: open && revisions === null && !detail.isError,
+    close: () => setOpen(false),
+    prepare: async () => {
+      setOpen(true);
+      const options = modelDetailOptions(modelId);
+      const current = holdsShown(client.getQueryData(options.queryKey));
+      try {
+        await client.fetchQuery(current ? options : { ...options, staleTime: 0 });
+      } catch (error) {
+        if (isCancelledError(error)) return;
+        setOpen(false);
+        toast.error(error);
+      }
+    },
+  };
+}
+
 function CardRevisionFooter({
   model,
   summaryRef,
-  detail,
-  admitted,
   status,
   statusLabel,
-  revisions,
   file,
+  onIntent,
   children,
-}: ModelCardRevisionProps & { revisions: FileRead[]; file: FileRead | undefined }) {
+}: Omit<ModelCardRevisionProps, "shown"> & { file: CardRevision | undefined }) {
   useUiLocale();
   const { user } = useAuth();
   const administrator = !!user?.is_superuser;
-  const history = useModelPrintJobs(model.id, admitted && !!file && administrator);
-  const [sendOpen, setSendOpen] = useState(false);
+  const send = useSendRevisions(model.id, file?.file_id);
   const [downloading, setDownloading] = useState(false);
   const canPrint =
-    administrator && (detail?.effective_role === "edit" || detail?.effective_role === "admin");
-  const results = file && history.data ? outcomes(history.data, file) : null;
-  const outcomeLabels = results?.map(({ state, printer, count }) => ({
-    state,
-    printer,
-    label: uiText("library.cardOutcome", {
+    administrator && (model.effective_role === "edit" || model.effective_role === "admin");
+  const outcomeLabels = file?.outcomes?.map(({ state, printer_name: printer, count }) =>
+    uiText("library.cardOutcome", {
       result:
         state === "completed"
           ? uiText("OK")
@@ -147,22 +141,25 @@ function CardRevisionFooter({
       count,
       printer,
     }),
-  }));
+  );
   const resultText =
     outcomeLabels === undefined
       ? uiText("Print results not available")
       : outcomeLabels.length === 0
         ? uiText("Not printed yet")
-        : outcomeLabels.map(({ label }) => label).join(" · ");
+        : outcomeLabels.join(" · ");
   const revision = file
-    ? uiText("Rev {value1}", { value1: String(file.gcode_revision_number ?? file.version) })
+    ? uiText("Rev {value1}", { value1: String(file.revision_number) })
     : uiText("Revision");
 
   async function download() {
     if (!file || downloading) return;
     setDownloading(true);
     try {
-      await downloadAuthenticatedFile(`/api/v1/files/${file.id}/download`, file.original_filename);
+      await downloadAuthenticatedFile(
+        `/api/v1/files/${file.file_id}/download`,
+        file.original_filename,
+      );
     } catch (error) {
       toast.error(error);
     } finally {
@@ -184,12 +181,21 @@ function CardRevisionFooter({
                 variant="ghost"
                 size="icon-sm"
                 disabled={!canPrint}
-                onClick={() => setSendOpen(true)}
+                aria-busy={send.preparing || undefined}
+                onPointerMove={() => canPrint && onIntent?.(model.id)}
+                onFocus={() => canPrint && onIntent?.(model.id)}
+                onPointerLeave={() => onIntent?.(null)}
+                onBlur={() => onIntent?.(null)}
+                onClick={() => void send.prepare()}
                 aria-label={`${uiText("Print")} ${revision}`}
                 title={canPrint ? uiText("Print") : uiText("Access restricted")}
                 className="library-card-send"
               >
-                <Printer3D aria-hidden />
+                {send.preparing ? (
+                  <Loader2 className="animate-spin" aria-hidden />
+                ) : (
+                  <Printer3D aria-hidden />
+                )}
               </Button>
             )}
             {file && (
@@ -211,8 +217,13 @@ function CardRevisionFooter({
           <time dateTime={model.updated_at}>{formatCalendarDate(model.updated_at)}</time>
         </div>
       </div>
-      {sendOpen && canPrint && file && (
-        <CardSendTo model={model} revisions={revisions} file={file} onOpenChange={setSendOpen} />
+      {send.revisions && canPrint && file && (
+        <CardSendTo
+          model={model}
+          revisions={send.revisions}
+          fileId={file.file_id}
+          onClose={send.close}
+        />
       )}
     </div>
   );
@@ -222,13 +233,13 @@ function CardRevisionFooter({
 function CardSendTo({
   model,
   revisions,
-  file,
-  onOpenChange,
+  fileId,
+  onClose,
 }: {
   model: ModelListItem;
   revisions: FileRead[];
-  file: FileRead;
-  onOpenChange: (open: boolean) => void;
+  fileId: number;
+  onClose: () => void;
 }) {
   const printerFiles = useQuery(modelPrinterFilesOptions(model.id));
   return (
@@ -248,8 +259,8 @@ function CardSendTo({
               : undefined
           }
           open
-          onOpenChange={onOpenChange}
-          preselectFileId={file.id}
+          onOpenChange={(open) => !open && onClose()}
+          preselectFileId={fileId}
           compact
         />
       </Suspense>

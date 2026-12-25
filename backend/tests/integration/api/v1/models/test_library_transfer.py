@@ -93,7 +93,7 @@ class TestExportLibraryArchive:
         def too_large(*_args: object, **_kwargs: object):
             raise ValueError("archive_too_large")
 
-        monkeypatch.setattr(models_api.library_transfer, "create_archive", too_large)
+        monkeypatch.setattr(models_api.library_export, "create_archive", too_large)
 
         response = client.get("/api/v1/models/library-archive", headers=auth_headers)
 
@@ -112,7 +112,7 @@ class TestExportLibraryArchive:
         def mismatch(*_args: object, **_kwargs: object):
             raise ValueError("archive_blob_hash_mismatch")
 
-        monkeypatch.setattr(models_api.library_transfer, "create_archive", mismatch)
+        monkeypatch.setattr(models_api.library_export, "create_archive", mismatch)
 
         response = client.get("/api/v1/models/library-archive", headers=auth_headers)
 
@@ -132,7 +132,7 @@ class TestExportLibraryArchive:
         def unexpected(*_args: object, **_kwargs: object):
             raise ValueError("something_nobody_planned_for")
 
-        monkeypatch.setattr(models_api.library_transfer, "create_archive", unexpected)
+        monkeypatch.setattr(models_api.library_export, "create_archive", unexpected)
 
         # Swallowing it as a 400 would turn a bug into a client error.
         with pytest.raises(ValueError, match="something_nobody_planned_for"):
@@ -287,7 +287,7 @@ class TestImportLibraryArchive:
         local_storage,
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        from app.modules.ingestion import inbox
+        from app.core.config import settings
 
         _leave_free_bytes(monkeypatch, 4096)
 
@@ -299,7 +299,7 @@ class TestImportLibraryArchive:
             },
         )
 
-        assert list(inbox.settings.incoming_dir.iterdir()) == []
+        assert list(settings.incoming_dir.iterdir()) == []
 
     def test_a_refused_lease_leaves_neither_a_job_nor_its_bytes(
         self,
@@ -312,7 +312,7 @@ class TestImportLibraryArchive:
         # The Job and its lease commit together: a Job without its staged bytes
         # is a queue entry that can only ever fail.
         from app.api.v1 import models as models_api
-        from app.modules.ingestion import inbox
+        from app.core.config import settings
 
         def refused(*_args: object, **_kwargs: object):
             raise ValueError("staging_capacity_exceeded")
@@ -328,7 +328,7 @@ class TestImportLibraryArchive:
         assert response.status_code == 507, response.text
         db_session.expire_all()
         assert db_session.exec(select(Job)).all() == []
-        assert list(inbox.settings.incoming_dir.iterdir()) == []
+        assert list(settings.incoming_dir.iterdir()) == []
 
     def test_a_broken_staging_ledger_leaves_neither_a_job_nor_its_bytes(
         self,
@@ -339,7 +339,7 @@ class TestImportLibraryArchive:
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         from app.api.v1 import models as models_api
-        from app.modules.ingestion import inbox
+        from app.core.config import settings
 
         def unavailable(*_args: object, **_kwargs: object):
             raise RuntimeError("staging ledger unavailable")
@@ -358,7 +358,7 @@ class TestImportLibraryArchive:
 
         db_session.expire_all()
         assert db_session.exec(select(Job)).all() == []
-        assert list(inbox.settings.incoming_dir.iterdir()) == []
+        assert list(settings.incoming_dir.iterdir()) == []
 
     def test_rejects_a_non_superuser(
         self, client: TestClient, user_headers, local_storage

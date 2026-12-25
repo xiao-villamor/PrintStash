@@ -2,7 +2,7 @@
 
 from datetime import datetime
 
-from sqlmodel import Session, select
+from sqlmodel import Session, col, select
 
 from app.core.errors import ErrorKind, OperationError
 from app.core.time import ensure_utc
@@ -23,7 +23,7 @@ def subscriptions_for_channel(
 ) -> list[InsightKind]:
     return sorted(
         session.exec(
-            select(InsightSubscription.kind).where(
+            select(col(InsightSubscription.kind)).where(
                 InsightSubscription.user_id == actor.id,
                 InsightSubscription.channel_id == channel_id,
             )

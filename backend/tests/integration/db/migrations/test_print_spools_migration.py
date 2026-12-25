@@ -9,8 +9,6 @@ leaves the attempt's own spool columns as they were.
 
 from __future__ import annotations
 
-from pathlib import Path
-
 import pytest
 from sqlalchemy import Engine, create_engine, inspect, text
 from sqlalchemy.exc import IntegrityError
@@ -47,16 +45,14 @@ def _seed_attempt(connection, job_id: int, **spool: object) -> None:
 @pytest.fixture(
     params=["sqlite", pytest.param("postgresql", marks=pytest.mark.postgres)]
 )
-def upgraded(request, tmp_path: Path):
+def upgraded(request, sqlite_at_revision):
     url = (
-        f"sqlite:///{tmp_path / 'print-spools.sqlite'}"
+        sqlite_at_revision(PREVIOUS)
         if request.param == "sqlite"
         else fresh_postgres_database("print_spools")
     )
     config = _alembic_config(url)
-    if request.param == "sqlite":
-        command.upgrade(config, PREVIOUS)
-    else:
+    if request.param == "postgresql":
         run_migrations(url)
         command.downgrade(config, PREVIOUS)
     engine = create_engine(normalize_database_url(url))

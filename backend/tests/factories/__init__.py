@@ -73,6 +73,7 @@ from tests.factories.identity import (
     PASSWORD,
     bearer,
     build_user,
+    grant_camera_role,
     grant_collection_role,
     grant_printer_role,
     user_config,
@@ -157,12 +158,16 @@ from tests.factories.provenance import (
     build_artifact_link,
     build_capture,
     build_cover,
+    build_cover_lease,
     build_provenance_source,
+    leave_unadopted_cover,
+    publish_source_cover,
 )
 from tests.factories.scenarios import (
     a_gcode_artifact,
     a_member_who_can_see_one_collection,
     a_printer_with_a_queue,
+    a_stored_gcode_artifact,
 )
 from tests.factories.search import build_search_dependency as build_search_dependency
 from tests.factories.search import build_search_expansion as build_search_expansion
@@ -207,6 +212,7 @@ from tests.factories.similarity import (
     surface_cloud_blob,
 )
 from tests.factories.storage import (
+    build_blocked_backup_deletion,
     build_owned_storage_object,
     build_storage_delete_intent,
     build_storage_publication_locator,
@@ -233,6 +239,7 @@ __all__ = [
     "PASSWORD",
     "a_member_who_can_see_one_collection",
     "a_gcode_artifact",
+    "a_stored_gcode_artifact",
     "a_printer_with_a_queue",
     "bearer",
     "build_artifact_link",
@@ -254,6 +261,7 @@ __all__ = [
     "build_capture_slot",
     "build_collection",
     "build_cover",
+    "build_cover_lease",
     "build_document",
     "build_external_library",
     "build_source_archive",
@@ -291,6 +299,7 @@ __all__ = [
     "build_backup_destination_result",
     "build_backup_retry_attempt",
     "build_stored_file",
+    "build_blocked_backup_deletion",
     "build_storage_delete_intent",
     "build_storage_publication_locator",
     "build_tag",
@@ -301,6 +310,7 @@ __all__ = [
     "detached_model",
     "capture_source",
     "content",
+    "grant_camera_role",
     "grant_collection_role",
     "print_job_config",
     "printer_config",
@@ -317,6 +327,8 @@ __all__ = [
     "tag_collection",
     "tag_file",
     "unique_hash",
+    "leave_unadopted_cover",
+    "publish_source_cover",
 ]
 from tests.factories.capacity import (
     build_capacity_lock,

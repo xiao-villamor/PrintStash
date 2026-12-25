@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
 from croniter import croniter
+from sqlalchemy import update
 from sqlmodel import Session, col, select
 
 from app.core.time import ensure_utc, utcnow
@@ -26,7 +27,8 @@ from app.db.models import (
     WorkPriority,
 )
 from app.db.session import get_session_factory
-from app.modules.administration.config_repository import is_configured
+from app.db.setup_state import is_configured
+from app.db.transactions import begin_write
 
 from .contracts import JobContext, JobDefinition, SkipReason, Step, WorkItem
 
@@ -146,15 +148,63 @@ def mark_idle(
     this gate a no-progress drain would resubmit itself in a tight loop. The
     source stays quiet until ``seconds`` pass or genuinely new work arrives.
     """
-    now = now or utcnow()
     with get_session_factory().scoped_session() as session:
         cursor = session.get(ReconcileCursor, definition) or ReconcileCursor(
             source=definition
         )
-        cursor.idle_since = now
-        cursor.idle_until = now + timedelta(seconds=seconds)
-        session.add(cursor)
-        session.commit()
+        _park(session, cursor, seconds, now or utcnow())
+
+
+def _park(
+    session: Session, cursor: ReconcileCursor, seconds: float, now: datetime
+) -> None:
+    cursor.idle_since = now
+    cursor.idle_until = now + timedelta(seconds=seconds)
+    session.add(cursor)
+    session.commit()
+
+
+def idle_mark(definition: JobKind) -> datetime | None:
+    """What a pass reads before it looks for work, to park with afterwards."""
+    with get_session_factory().scoped_session() as session:
+        cursor = session.get(ReconcileCursor, definition)
+        return cursor.idle_until if cursor is not None else None
+
+
+def park_unless_woken(
+    definition: JobKind, *, seconds: float, mark: datetime | None
+) -> bool:
+    """``mark_idle`` for a pass that ``wake`` may have overtaken.
+
+    The pass read the queue before the change that woke the source, so parking
+    now would hide that change until the window ends. ``mark`` is the
+    ``idle_mark`` the pass started from; the source stays awake if it moved.
+    """
+    with get_session_factory().scoped_session() as session:
+        begin_write(session, immediate=True)
+        cursor = session.get(
+            ReconcileCursor, definition, with_for_update=True
+        ) or ReconcileCursor(source=definition)
+        if cursor.idle_until != mark:
+            return False
+        _park(session, cursor, seconds, utcnow())
+        return True
+
+
+def wake(session: Session, definition: JobKind) -> None:
+    """Unpark a source in the caller's transaction; a rollback keeps it parked.
+
+    The window ends now rather than being cleared, so that a pass already
+    running can tell it was overtaken (``park_unless_woken``). A source with no
+    cursor has never run a pass, and has nothing to wake from.
+    """
+    now = utcnow()
+    session.execute(
+        update(ReconcileCursor)
+        .where(col(ReconcileCursor.source) == definition)
+        .values(idle_since=now, idle_until=now)
+        .execution_options(synchronize_session=False)
+    )
 
 
 def clear_idle(definition: JobKind) -> None:

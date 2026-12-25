@@ -22,6 +22,7 @@ from sqlmodel import Session, select
 from app.db.models import DerivativeKind, DerivativeState, File
 from app.modules.derivatives import records
 from app.modules.sources import external_library
+from app.modules.sources.external_library.indexing import reindex_changed
 from app.runtime.engine.inline import InlineJobEngine
 from tests._env import use_local_storage
 from tests.factories import build_external_library
@@ -60,9 +61,7 @@ class TestReindexChanged:
         _edit(path)
         stat = path.stat()
 
-        external_library._reindex_changed(
-            db_session, file_row, path, stat.st_size, stat.st_mtime
-        )
+        reindex_changed(db_session, file_row, path, stat.st_size, stat.st_mtime)
 
         assert DerivativeKind.METADATA not in records.rows_for(db_session, file_row)
 
@@ -74,9 +73,7 @@ class TestReindexChanged:
         _edit(path)
         stat = path.stat()
 
-        external_library._reindex_changed(
-            db_session, file_row, path, stat.st_size, stat.st_mtime
-        )
+        reindex_changed(db_session, file_row, path, stat.st_size, stat.st_mtime)
         work_engine.drain()
 
         db_session.expire_all()
@@ -102,9 +99,7 @@ class TestReindexChanged:
 
         monkeypatch.setattr(records, "invalidate", fail_invalidate)
         with pytest.raises(RuntimeError, match="invalidation_failed"):
-            external_library._reindex_changed(
-                db_session, file_row, path, stat.st_size, stat.st_mtime
-            )
+            reindex_changed(db_session, file_row, path, stat.st_size, stat.st_mtime)
         db_session.rollback()
         db_session.refresh(file_row)
 
@@ -117,7 +112,7 @@ class TestReindexChanged:
         make_derivative(file_row, DerivativeKind.METADATA, state=DerivativeState.READY)
         stat = path.stat()
 
-        changed = external_library._reindex_changed(
+        changed = reindex_changed(
             db_session, file_row, path, stat.st_size, stat.st_mtime + 60
         )
 

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from sqlmodel import select
+from sqlmodel import col, select
 
 from app.db.models import OwnedStorageObject, StorageObjectState
 from app.db.session import get_session_factory
@@ -26,7 +26,7 @@ def backup_operations(meta: BackupMeta) -> dict[str, dict]:
                 OwnedStorageObject.provider_ref == meta.provider_ref,
                 OwnedStorageObject.namespace == meta.namespace,
                 OwnedStorageObject.key == meta.path,
-                OwnedStorageObject.object_kind.in_(("backup", "backup-legacy")),
+                col(OwnedStorageObject.object_kind).in_(("backup", "backup-legacy")),
                 OwnedStorageObject.state == StorageObjectState.COMMITTED,
             )
         ).first()
@@ -45,11 +45,11 @@ def backup_operations(meta: BackupMeta) -> dict[str, dict]:
                 )
     gc_reason = "storage_gc_witness_unsupported"
     if meta.location in {"s3", "opendal:s3"}:
-        from app.modules.backups.gc_planner import _source_identity_evidence
+        from app.modules.backups.gc_planner import source_identity_evidence
 
         gc_reason = (
             "storage_gc_verification_required"
-            if _source_identity_evidence(meta) is not None
+            if source_identity_evidence(meta) is not None
             else "storage_independent_backup_required"
         )
     return serialize_operations(

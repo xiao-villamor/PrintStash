@@ -1,0 +1,117 @@
+.settings-table[data-table="users"] {
+  --settings-table-columns: minmax(12rem, 1fr) 7.5rem 11.875rem 11.875rem 8.125rem 4.5rem;
+}
+
+.settings-access-menu {
+  width: 300px;
+  max-width: calc(100vw - 2rem);
+}
+
+.settings-access-option {
+  display: grid;
+  grid-template-columns: 1rem minmax(0, 1fr);
+  gap: 10px;
+  width: 100%;
+  padding: 7px 10px;
+  border-radius: var(--radius);
+  text-align: start;
+}
+
+.settings-access-option[aria-checked="true"] {
+  background: var(--accent);
+}
+
+.settings-access-toggle,
+.settings-access-remove {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  margin-block: 9px 4px;
+  padding: 7px 10px 7px 36px;
+  border-radius: var(--radius);
+  font-size: 14px;
+  line-height: 20px;
+  text-align: start;
+}
+
+.settings-access-toggle::before,
+.settings-access-remove::before {
+  content: "";
+  position: absolute;
+  inset: -5px -4px auto;
+  border-top: 1px solid var(--border);
+}
+
+.settings-access-remove {
+  margin-bottom: 0;
+  color: var(--destructive);
+}
+
+.settings-access-switch {
+  position: relative;
+  width: 40px;
+  height: 24px;
+  flex: none;
+  border-radius: 9999px;
+  background: var(--input);
+}
+
+.settings-access-switch::after {
+  content: "";
+  position: absolute;
+  inset-block-start: 3px;
+  inset-inline-start: 3px;
+  width: 18px;
+  height: 18px;
+  border-radius: 9999px;
+  background: var(--card);
+}
+
+.settings-access-switch[data-on="true"] {
+  background: var(--primary);
+}
+
+.settings-access-switch[data-on="true"]::after {
+  inset-inline: auto 3px;
+}
+
+.settings-access-cameras {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 2px;
+  padding: 2px;
+  border-radius: var(--radius);
+  background: var(--muted);
+}
+
+.settings-access-cameras > button {
+  min-height: 28px;
+  padding-inline: 4px;
+  border-radius: 4px;
+  color: var(--muted-foreground);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.settings-access-cameras > button[aria-checked="true"] {
+  background: var(--accent);
+  color: var(--accent-foreground);
+}
+
+:is(.settings-access-option, .settings-access-toggle, .settings-access-remove):is(:hover, :focus),
+.settings-access-cameras > button[aria-checked="false"]:is(:hover, :focus) {
+  background: var(--popover-hover);
+  outline: none;
+}
+
+.settings-access-menu button:focus-visible {
+  box-shadow: 0 0 0 2px var(--ring);
+  outline: none;
+}
+
+.settings-table[data-table="api-keys"] {
+  --settings-table-columns: minmax(10rem, 1fr) 17.5rem 9.5rem 10.5rem 9rem 6.5rem;
+}

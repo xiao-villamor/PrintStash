@@ -241,9 +241,10 @@ PrintStash must observe the start and end of the same run on an uninterrupted
 Moonraker connection and confirm that the native Spoolman component is absent.
 The printer must acknowledge the start command. PrintStash checks the
 controller identity, run ID, start time, filename and saved configuration.
-Keep the clocks on both hosts synchronized. A run that appears to predate
-the command cannot authorize a deduction. If tracking is uncertain,
-PrintStash keeps the print result for review.
+Keep the clocks on both hosts synchronized. If the printer did not name its last
+print before the start, a run that appears to predate the command cannot
+authorize a deduction. If tracking is uncertain, PrintStash keeps the print
+result for review.
 
 An unreadable start acknowledgement leaves the outcome uncertain even
 when the printer's HTTP response indicates success. Check the printer before
@@ -263,6 +264,9 @@ before starting the same file again. A later run cannot confirm the outcome
 of an earlier start. If the printer is idle and the original job is known
 to have failed or been cancelled, choose **Resolve** on the active job in
 the printer queue. This closes the local job without sending a command.
+
+PrintStash tells the job's own print from an earlier print of the same file. See
+[Repeated results of an earlier print](#repeated-results-of-an-earlier-print).
 
 Turning off write-back prevents new deductions. An operation already recorded
 as in flight may still reach the original Spoolman server, even after you change
@@ -373,7 +377,7 @@ Administrators can assign, change or remove the outlet from the card's
 
 When analytics and telemetry are enabled, PrintStash records a sample at the
 chosen interval (every 30 seconds by default; 5, 15 or 60 seconds under
-**Settings → Maintenance → Printer telemetry sampling**) for each printer whose integration reports live status: Moonraker, Bambu LAN,
+**Settings → Maintenance → Printer readings**) for each printer whose integration reports live status: Moonraker, Bambu LAN,
 PrusaLink, OctoPrint and the Elegoo integrations. A sample keeps the printer
 state, the active print, nozzle, bed and chamber temperatures with their
 targets, progress, fan output and speed factor, as far as that integration
@@ -385,15 +389,197 @@ and utilization. They follow the
 [telemetry retention](deployment.md#api-settings-reference) setting and are
 included in backups. See [Statistics](statistics.md#printer-telemetry-history).
 
+If you lose permission to print or edit the linked collection while
+PrintStash checks the printer or uploads a file, the next command is
+blocked. An acknowledged upload stays in **Files**. Revoking access
+cannot stop a command already sent to the printer.
+
 In **Files**, browse the printer’s folders or search by filename, path or
 matched Model name. Select a file to inspect its details and available actions.
 Use **Upload from library** to transfer a saved Revision to this printer. For a
 multi-plate Revision, select the plate to transfer. A successful transfer shows
 the remote filename. Starting that file is a separate action.
+
+When upload history or a verified Vault marker identifies the Revision,
+**Start** requires that Revision and its Model to remain available. You
+need permission to print on the machine and edit the linked collection.
+After a Revision is withdrawn, choose an available Revision and upload it
+before starting. A name or size match alone cannot confirm
+which Revision was uploaded.
+
 In **Jobs**, search runs or filter by outcome, then select a run for timestamps,
 evidence and repeat printing. **Materials & maintenance** puts the loaded feeds,
 nozzle, service history and scheduling controls together. **Diagnostics** shows
 individual check results and the capabilities reported for the integration.
+
+## Starting while a print is running or paused
+
+PrintStash never starts a file on a printer that reports a print running or
+paused. Before each start it asks the printer for its state, and this applies to
+queued jobs, direct sends, files already on the printer, API keys and MCP tools
+alike.
+
+- **Send and Files** do not offer the start while the printer is printing or
+  paused, and say why. If the print began a moment earlier, the server refuses
+  the start with `409 printer_busy`.
+- **Queued jobs** wait, and the queue shows why. The job stays queued and starts
+  after the current print finishes or is cancelled. Jobs for other printers
+  continue, and printers that do not answer are asked again only after the others
+  had their turn.
+- **Sending without starting** still works on a busy Moonraker, OctoPrint,
+  PrusaLink or Elegoo printer. Bambu accepts files only while it is idle.
+
+For a send that also starts, PrintStash asks before the upload and again right
+before the start command. A start from **Files** is also asked twice, before
+PrintStash records the job and right before the command. Bambu repeats its check on the connection that carries
+the start. A state PrintStash does not recognize refuses the start with
+`409 printer_not_ready`.
+
+These states also count as a print in progress:
+
+- **PrusaLink:** Attention and Error. Both wait for a person and can hide a print
+  that has not ended. A job in Attention shows as paused, as Prusa's own
+  firmware reports it.
+- **Elegoo:** homing, file and printer checks, levelling, preheating and
+  resonance testing. The same steps run from the printer's menu refuse a start
+  until they end.
+- **OctoPrint:** a cancel that has not finished.
+
+What happens when the printer does not answer within five seconds, or answers
+with an error, depends on whether the printer itself refuses a start while it
+has a print:
+
+| Printer | Refuses by itself | Without an answer |
+| --- | --- | --- |
+| Moonraker | No: Klipper replaces a paused print | Nothing starts: `409 printer_did_not_answer`, and a queued job waits |
+| Elegoo | Not documented | Same as Moonraker |
+| Bambu | Not relied on | The send fails and nothing starts |
+| OctoPrint, PrusaLink | Yes | The start is sent, and the printer decides |
+
+A print begun at the printer in the instant between its answer and the start
+command cannot be detected, because these printers accept no conditional start.
+Klipper refuses the start if a print is running. When Moonraker then shows
+another file, PrintStash reports `409 printer_busy`. When it shows the same file,
+or none, the outcome is [uncertain](#uncertain-print-starts), because a macro can
+start the file and report the refusal of its own second start. Klipper does not
+refuse if the print is already paused.
+
+The G-code console is not covered. An administrator who types a start command
+there, such as `SDCARD_PRINT_FILE`, sends it to Klipper as written.
+
+## Uncertain print starts
+
+For Moonraker, OctoPrint and PrusaLink, a lost or unreadable reply or an
+HTTP 5xx response after a start command leaves the outcome uncertain. This applies to
+direct sends, files already on the printer and queued jobs, including those
+without a verified spool selection. PrintStash keeps the printer reserved
+and blocks retries while the outcome is unknown.
+
+While the printer has not answered a start, **Resolve** in the queue does not
+close the job, because a second print could then reach the same printer. If no
+answer arrives within 30 minutes, the job moves to **Recent** as uncertain.
+
+Check the printer and its history. If the job still needs review, use
+**Resolve print outcome** in the queue’s **Recent** view and report
+**Printed** or **Did not print**. Check older transport failures before
+retrying them, too. Existing records keep their original status.
+
+On OctoPrint and PrusaLink, a redirect after a start also leaves the
+outcome uncertain. A failed connection before sending the command can
+be retried. PrusaLink checks its storage before sending the start.
+
+An administrator can still resolve a job whose printer was deleted, through the
+API: `POST /api/v1/fleet/queue/{job_id}/resolve`, or `resolve-dispatch` once the
+job is uncertain. The queue does not list jobs of deleted printers.
+
+### Repeated results of an earlier print
+
+A printer can repeat the result of its previous print after you send the same
+file again. Before each start, PrintStash asks the printer for its last print and
+keeps the answer with the job. Bambu answers in the readiness check, before the
+upload. The others answer right before the start command. A later report of that
+same print does not close the job. The first different print does. Live status,
+the printer's history and spool accounting use this same rule, with or without a
+verified spool, and it does not depend on the printer's clock being right. A
+print that begins more than a day after the start is always another print. The
+same answer says whether the printer already has a print, so what happens
+without it depends on the provider: see
+[Starting while a print is running or paused](#starting-while-a-print-is-running-or-paused).
+
+What identifies a print depends on the provider:
+
+| Provider | Identifies the last print by | What PrintStash cannot tell |
+| --- | --- | --- |
+| Moonraker | Its newest history entry: job ID and start time | A change to the printer's clock between two prints |
+| Bambu | The start time the printer reports | A report that arrives before the printer updates that time |
+| PrusaLink | Job ID | Prints it never saw, because PrusaLink keeps no history |
+| Elegoo Centauri | Task ID | The order of older history entries when the clock is wrong |
+| OctoPrint | State and file name only | Whether a repeated "complete" of the same file is the old print or the new one |
+
+On OctoPrint, PrintStash ignores such a result while the start is unanswered, and
+accepts it once OctoPrint has accepted the start.
+
+If someone starts the same file at the printer before the job's own print, on any
+provider, PrintStash takes that print for the job's own.
+
+If the printer did not say what its last print was, only times are left. While the
+start has no answer, the printer's history does not decide. If the answer was
+lost, a print in the history is the job's own when it began within 75 seconds of
+the command by both clocks and did not end before it. After an accepted start, a finished print is new when
+at least half of it falls after the command. If the clocks differ by more, the
+job stays open and the print is recorded separately. Resolve the job as not
+printed, or as failed or cancelled if its start was accepted, so the print counts
+once.
+
+If the printer's clock is moved back between two prints, or runs more than a day
+ahead, and PrintStash did not see the second print in progress, that print is
+recorded separately and its job stays open. Resolve the job before you send the
+same file again. Until then, later jobs for that file can also stay open.
+
+When the reply to a start was lost and the printer then reports that print,
+PrintStash does not record it as a print started elsewhere. On Moonraker,
+OctoPrint and Elegoo Centauri, the job stays uncertain until the printer's
+history confirms the outcome or you resolve it. Bambu and PrusaLink have no
+history to read, so you resolve it. When the printer identifies its prints, the
+next one is recorded separately. OctoPrint does not, so PrintStash cannot tell
+two prints of the same file apart while the job is uncertain. A Moonraker print with a verified spool
+selection is recorded separately if the printer did not say what its last print
+was.
+
+## Printer file sync
+
+Moonraker, OctoPrint and PrusaLink must return a complete file list before
+PrintStash can mark a previously listed file as missing. If the printer reports
+an error or sends a damaged listing, the Files tab keeps the last confirmed
+inventory. Retry the sync when the printer can return a complete list.
+
+For OctoPrint and PrusaLink, a folder must include its contents. An explicit
+empty list confirms that the folder is empty. A folder entry without its list
+of children leaves the contents unknown and stops the sync. PrusaLink can
+still identify a file by its short name when its display label is missing.
+
+PrintStash preserves spaces at the beginning and end of a listed filename.
+Use the exact listed name when starting a print through the API.
+
+OctoPrint file commands target local storage. Sync excludes SD card files,
+even when a local file has the same name. Older listings without an origin
+are treated as local. An unrecognized origin stops the sync.
+
+Moonraker and PrusaLink must return HTTP 200 for a complete listing. An
+accepted request (202) or a partial response (206) leaves the inventory
+unchanged. For PrusaLink, PrintStash remembers which storage held the file.
+If the printer switches from USB to local storage, sync and check the new
+list before deleting a file. The same applies to older entries whose storage
+is unknown. Firmware that answers storage discovery with 404 or 204 uses
+the legacy `/local` path.
+
+API clients must send the selected file's `delete_etag` as the `If-Match`
+header on `DELETE /api/v1/printers/{printer_id}/files/{printer_file_id}`.
+Keep the double quotes in the value. A missing header returns 428. A changed
+selection returns 412, a missing file returns 404 and a storage change returns
+409. Refresh the list and ask the operator to confirm the new selection
+before trying again. The tag identifies the last observation in PrintStash.
+Changes made directly on the printer may remain invisible until the next sync.
 
 ## Moonraker / Klipper
 
@@ -468,8 +654,6 @@ is available under **Reported configuration**. Saving never restarts firmware.
 
 ## Bambu LAN
 
-Support level: beta.
-
 Current behavior:
 
 - local MQTT status, including nozzle and bed readings and targets and
@@ -481,7 +665,10 @@ Current behavior:
 - choose upload only, send and start, or queue. The Queue map connects each queued Revision to its routing rule and assigned printer. Drag its output port to another printer, or select the job and choose **Edit routing**, then **Save job**. Printer nodes show reported progress and time remaining during a print. Select a printer to inspect its current job and next job. Switch to **Table** for a list of printers and routing holds.
 - pause, resume, and cancel controls
 - record externally-started jobs with the task, subtask, project, profile,
-  plate, layer, nozzle, and G-code identity fields the printer actually reports
+  plate, layer, nozzle, and G-code identity fields the printer actually reports.
+  An invalid plate or layer counter leaves the last valid reading for that
+  print intact. A new print starts with its own readings. A nozzle diameter
+  must be a positive, finite number to appear in the tool and print details.
 - best-effort archive of an external G-code or project 3MF while it remains in
   the printer's FTPS cache; the history labels whether the exact artifact was
   archived or only printer-reported metadata is available
@@ -502,7 +689,8 @@ Safety rules:
   Check the printer, then report **Printed** or **Did not print**.
 - **Upload from library** transfers the file. Choose **Start** in Files or select
   **Start print immediately** in the send dialog to run it.
-- Upload and start remain beta until validated against more firmware versions.
+- Upload and start have no entry in the [Hardware Validation Log](#hardware-validation-log) yet. Supervise the first
+  print on a new printer or firmware.
 
 ### Assign feeds to a sliced plate
 
@@ -564,12 +752,10 @@ FTPS endpoint uses a device-local self-signed certificate, so the stored SHA-256
 proves the captured bytes stay unchanged after ingestion, not the authenticity
 of their transport.
 
-The API exposes this through provider capabilities and diagnostics. The UI labels
-Bambu LAN as beta and disables unsupported actions.
+The API exposes this through provider capabilities and diagnostics. The UI
+disables unsupported actions.
 
 ## PrusaLink
-
-Support level: beta.
 
 PrintStash connects directly to PrusaLink on the local network; it does not
 send printer credentials or jobs through Prusa Connect cloud. Supported:
@@ -598,15 +784,13 @@ adding or updating a PrusaLink device.
 
 ## OctoPrint
 
-Support level: beta.
-
 PrintStash connects to an OctoPrint/OctoPi instance on the local network
 using an `X-Api-Key`. Supported:
 
 - pushed printer/job status and temperatures over OctoPrint's socket, falling
   back to polling where the socket is unavailable
 - G-code upload and explicit start of an existing file
-- remote G-code inventory and deletion
+- G-code inventory and deletion on OctoPrint's local storage
 - pause, resume, and cancel controls
 - print history from each file's latest run
 
@@ -630,8 +814,6 @@ support is documented separately below.
 
 ## Elegoo Centauri Carbon
 
-Support level: beta.
-
 - Original Centauri Carbon: local SDCP v3 over WebSocket port 3030; no
   authentication. Saving the mainboard ID is needed for reliable command paths:
   firmware announcements become intermittent while idle and may be absent while
@@ -643,6 +825,12 @@ Support level: beta.
 - Upload runs over plain HTTP (CC1: chunked multipart POST, 1 MiB chunks; CC2:
   chunked PUT with `Content-Range`), independent of the SDCP/MQTT control
   channel used for status and print control.
+
+If the start reply is lost, PrintStash keeps the printer reserved. A Carbon
+reply must include the integer `0` in `Ack` to confirm a start.
+An unexpected acknowledgement leaves the outcome uncertain. Check the
+printer before using **Resolve print outcome** in the queue’s **Recent**
+view. An idle printer may already have finished the print.
 
 Both models keep a task history. PrintStash reads it only while the printer is
 not printing (CC1: SDCP commands 320 and 321; CC2: method 1036), and each
@@ -697,7 +885,7 @@ validation" note in `docs/known-limitations.md` — don't leave it silently
 implied as done.
 
 The issue #69 MQTT fixes and issue #70 external-artifact capture still need a
-real Bambu firmware validation entry before either can be described as stable.
+real Bambu firmware validation entry.
 
 ## Diagnostics
 
@@ -707,7 +895,7 @@ Use:
 curl http://localhost:8000/api/v1/printers/<printer-id>/diagnostics
 ```
 
-The response reports provider support level, capabilities, unsupported actions,
+The response reports provider capabilities, unsupported actions,
 configuration checks, and live-status connectivity checks without returning stored
 secrets.
 
@@ -723,6 +911,22 @@ recorded as an unattributed attempt, like a print started outside PrintStash.
 The first read of a printer starts when it was added to PrintStash, so older
 history does not appear in Statistics at once.
 
+A print sent from the Library that history reports as completed marks its
+Revision as known good, as a live report does, if **Auto-mark known good on
+successful print** is on and nobody gave the Revision a failed or archived
+verdict. A print that PrintStash did not send never marks its Revision.
+
+A print cancelled in PrintStash ends at once, and its duration and filament are
+added when the printer reports how it ended. The report must carry the identity
+of that print or come on the connection that watched it. Otherwise only a later
+history entry can add them.
+
+On Moonraker, if the cancelled print still has no recorded run identity,
+PrintStash keeps a run that reports a start after cancellation separate, even
+after a reconnect. A printer clock that runs ahead can therefore leave two
+records to review. An identity already recorded before cancellation still
+matches when the clock runs ahead.
+
 A run PrintStash already recorded on that printer is not added again. This
 includes a dispatch, live tracking, an earlier import, or a manual log. The
 history completes the recorded attempt instead: it adds the measured duration,
@@ -731,15 +935,19 @@ saw start but not end. An unattributed live capture of the run moves to the
 matched G-code revision, so Statistics counts the run once. PrintStash
 recognizes a run by its time on the printer and, where the provider has one,
 its run ID. Neither is a key alone: Moonraker reuses job IDs after history is
-cleared. A live attempt PrintStash timed on its own clock matches when the
+cleared. On Moonraker, a print sent from PrintStash matches the first entry after
+the one the printer had before the start, even when its clock is wrong. Without
+that answer, an attempt PrintStash timed on its own clock matches when the
 printer and PrintStash clocks agree within 15 seconds.
 
 For a Moonraker print with a verified spool selection, a matching filename
-alone cannot link a history entry to a pending command. PrintStash uses
-the recorded run identity or checks the physical start against the acknowledged
-command. While a command remains unconfirmed, an independently imported run
-can stay separate even after a later acknowledgement. Check both records
-before resolving the command or adjusting the spool.
+alone cannot link a history entry to a pending command. PrintStash uses the
+recorded run identity, or takes the first run after the one the printer had
+before the start. If the printer did not name that run, PrintStash checks the
+physical start against the acknowledged command. While such a command remains
+unconfirmed, an independently imported run can stay separate even after a later
+acknowledgement. Check both records before resolving the command or adjusting
+the spool.
 
 The per-Model **Import from printer** action reads a printer's whole history
 for that Model's G-code files, including runs from before the printer was

@@ -16,6 +16,7 @@ from __future__ import annotations
 import hashlib
 import json
 import threading
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -33,6 +34,7 @@ from sqlalchemy import Engine, event
 from sqlalchemy.exc import OperationalError
 from sqlmodel import Session, SQLModel, create_engine, select
 
+from app.core.cancellation import OperationCancelled
 from app.core.config import _overlay
 from app.core.errors import OperationError
 from app.core.time import utcnow
@@ -43,6 +45,10 @@ from app.db.models import (
     Metadata,
     Model,
     ModelProvenanceField,
+    ModelProvenanceSource,
+    ModelStar,
+    PartGroup,
+    PartOption,
     ProvenanceCapture,
     ReconcileCursor,
 )
@@ -101,11 +107,16 @@ def _persist(db_session: Session, model: Model, staged: Path, **kwargs):
         staged_path=staged,
         original_filename=staged.name,
         file_type=FileType.STL,
-        blob_hash="b" * 64,
+        blob_hash=hashlib.sha256(staged.read_bytes()).hexdigest(),
         meta={"estimated_time_s": 120},
     )
     defaults.update(kwargs)
     return ingestion.persist_artifact(db_session, ingestion.ArtifactCommand(**defaults))
+
+
+def _visible_models(session: Session) -> list[Model]:
+    """The Models a person can see, without the holder of external Artifacts."""
+    return list(session.exec(select(Model).where(Model.name != "__external__")).all())
 
 
 class TestPersistArtifact:
@@ -703,7 +714,7 @@ class TestIncomingVolumeEvidence:
     def test_persists_explicit_volume_evidence(
         self, db_session, storage, model, tmp_path, volume
     ):
-        from app.modules.library.volume_metadata import read_volume
+        from app.db.volume_metadata import read_volume
 
         artifact = _persist(
             db_session,
@@ -720,7 +731,7 @@ class TestIncomingVolumeEvidence:
     def test_preserves_scalar_only_payload_as_unassessed(
         self, db_session, storage, model, tmp_path, value
     ):
-        from app.modules.library.volume_metadata import read_volume
+        from app.db.volume_metadata import read_volume
 
         artifact = _persist(
             db_session, model, _staged(tmp_path), meta={"volume_mm3": value}
@@ -741,6 +752,17 @@ class TestMetadata:
         tmp_path: Path,
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
+        from app.db.models import OwnedStorageObject, StorageObjectState
+        from app.modules.storage.storage_ownership import provider_ref_for_backend
+
+        staged = _staged(tmp_path)
+        original = staged.read_bytes()
+        digest = hashlib.sha256(original).hexdigest()
+        model_id = model.id
+        ingestion_key = "bracket-lost-ack"
+        distractor = storage.blob_key("other", 1, "unrelated.stl")
+        storage.write_bytes(b"unrelated", distractor)
+        published_keys: list[str] = []
         original_commit = db_session.commit
         commit_calls = 0
 
@@ -751,19 +773,63 @@ class TestMetadata:
             if commit_calls == 2:
                 raise ConnectionError("acknowledgement lost after commit")
 
-        monkeypatch.setattr(db_session, "commit", commit_then_lose_ack)
-        monkeypatch.setattr(
-            ingestion,
-            "_resolve_committed_artifact",
-            lambda **_kwargs: (_ for _ in ()).throw(OSError("database unavailable")),
-        )
+        def unavailable(*, key: str, **_kwargs) -> None:
+            published_keys.append(key)
+            raise OSError("database unavailable")
 
-        with pytest.raises(ingestion.ArtifactCommitUncertain):
-            _persist(db_session, model, _staged(tmp_path))
+        with monkeypatch.context() as fault:
+            fault.setattr(db_session, "commit", commit_then_lose_ack)
+            fault.setattr(ingestion, "_resolve_committed_artifact", unavailable)
+            with pytest.raises(ingestion.ArtifactCommitUncertain) as raised:
+                _persist(db_session, model, staged, ingestion_key=ingestion_key)
 
         # An unresolved acknowledgement is not permission to roll back storage.
         db_session.rollback()
-        assert list(storage.walk_keys())
+        assert isinstance(raised.value.__cause__, OSError)
+        (key,) = published_keys
+        namespace = storage.namespace_for(key)
+
+        def committed_identity() -> tuple[int, str]:
+            assert set(storage.walk_keys()) == {key, distractor}
+            assert storage.read_bytes(key) == original
+            assert storage.read_bytes(distractor) == b"unrelated"
+            with get_session_factory().session() as fresh:
+                artifact = fresh.exec(
+                    select(File).where(File.model_id == model_id)
+                ).one()
+                assert artifact.id is not None
+                assert artifact.model_id == model_id
+                assert artifact.ingestion_key == ingestion_key
+                assert artifact.path == key
+                assert artifact.sha256 == digest
+                metadata = fresh.exec(
+                    select(Metadata).where(Metadata.file_id == artifact.id)
+                ).one()
+                assert metadata.file_id == artifact.id
+                assert metadata.estimated_time_s == 120
+                owner = fresh.exec(
+                    select(OwnedStorageObject).where(
+                        OwnedStorageObject.namespace == namespace
+                    )
+                ).one()
+                assert owner.state == StorageObjectState.COMMITTED
+                assert owner.key == key
+                assert owner.backend == storage.backend_name
+                assert owner.namespace == namespace
+                assert owner.provider_ref == provider_ref_for_backend(
+                    storage, namespace=namespace
+                )
+                assert owner.object_kind == "artifact"
+                assert owner.sha256 == digest
+                assert owner.size_bytes == len(original)
+                return artifact.id, owner.publication_generation
+
+        identity = committed_identity()
+        retried = _persist(
+            db_session, model, _staged(tmp_path), ingestion_key=ingestion_key
+        )
+        assert retried.id == identity[0]
+        assert committed_identity() == identity
 
     def test_commit_ack_loss_resolves_from_a_fresh_session(
         self,
@@ -1151,6 +1217,183 @@ class TestCommitStagedArtifact:
             "c" * 64,
             False,
         )
+
+    @staticmethod
+    def _fail_after(monkeypatch: pytest.MonkeyPatch, before=lambda: None) -> None:
+        """Refuse the bytes once the Model exists, as a full or lost disk does."""
+
+        def refuse(*_args, **_kwargs):
+            before()
+            raise OSError("no space left on device")
+
+        monkeypatch.setattr(ingestion, "prepare_file", refuse)
+
+    def test_a_failed_commit_leaves_no_model_without_files(
+        self,
+        db_session: Session,
+        storage,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        self._fail_after(monkeypatch)
+
+        with pytest.raises(OSError, match="no space left"):
+            self._commit(_staged(tmp_path), tags="kept, small")
+
+        assert _visible_models(db_session) == []
+
+    def test_a_cancelled_commit_leaves_no_model_without_files(
+        self,
+        db_session: Session,
+        storage,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        def cancel(*_args, **_kwargs):
+            raise OperationCancelled()
+
+        monkeypatch.setattr(ingestion, "prepare_file", cancel)
+
+        with pytest.raises(OperationCancelled):
+            self._commit(_staged(tmp_path))
+
+        assert _visible_models(db_session) == []
+
+    def test_a_retry_after_a_failed_commit_adds_one_model(
+        self, db_session: Session, storage, tmp_path: Path
+    ) -> None:
+        staged = _staged(tmp_path)
+        with pytest.MonkeyPatch.context() as broken:
+            self._fail_after(broken)
+            with pytest.raises(OSError, match="no space left"):
+                self._commit(staged)
+
+        outcome, _ = self._commit(staged)
+
+        assert [model.id for model in _visible_models(db_session)] == [outcome.model_id]
+
+    def test_a_failed_commit_keeps_the_model_it_was_added_to(
+        self,
+        db_session: Session,
+        storage,
+        make_model,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        staged = _staged(tmp_path)
+        existing = make_model(hash=hashlib.sha256(staged.read_bytes()).hexdigest())
+        self._fail_after(monkeypatch)
+
+        with pytest.raises(OSError, match="no space left"):
+            self._commit(staged)
+
+        db_session.expire_all()
+        assert db_session.get(Model, existing.id) is not None
+
+    def test_a_failed_commit_keeps_a_model_another_upload_joined(
+        self,
+        db_session: Session,
+        storage,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        staged = _staged(tmp_path)
+        joined: list[tuple[int | None, bool]] = []
+
+        def join() -> None:
+            with get_session_factory().session() as other:
+                model, created = ingestion.resolve_or_create_model(
+                    other,
+                    dedup_hash=hashlib.sha256(staged.read_bytes()).hexdigest(),
+                    model_name="Bracket",
+                )
+                joined.append((model.id, created))
+
+        self._fail_after(monkeypatch, join)
+
+        with pytest.raises(OSError, match="no space left"):
+            self._commit(staged)
+
+        assert [(model.id, False) for model in _visible_models(db_session)] == joined
+
+    @pytest.mark.parametrize(
+        "use",
+        [
+            pytest.param(
+                lambda session, model: ModelStar(
+                    model_id=model.id, user_id=build_user(session).id
+                ),
+                id="starred",
+            ),
+            pytest.param(
+                lambda _session, model: ModelProvenanceSource(
+                    model_id=model.id,
+                    provider="printables",
+                    identity_key="1" * 64,
+                    canonical_url="https://www.printables.com/model/1",
+                ),
+                id="sourced",
+            ),
+            pytest.param(
+                lambda _session, model: PartGroup(
+                    model_id=model.id, name="Lid", name_key="lid"
+                ),
+                id="given-part-choices",
+            ),
+        ],
+    )
+    def test_a_failed_commit_keeps_a_model_someone_used_meanwhile(
+        self,
+        db_session: Session,
+        storage,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        use: Callable[[Session, Model], SQLModel],
+    ) -> None:
+        def join() -> None:
+            with get_session_factory().session() as other:
+                other.add(use(other, _visible_models(other)[0]))
+                other.commit()
+
+        self._fail_after(monkeypatch, join)
+
+        with pytest.raises(OSError, match="no space left"):
+            self._commit(_staged(tmp_path))
+
+        assert len(_visible_models(db_session)) == 1
+
+    def test_a_failed_commit_keeps_a_model_offered_as_a_part(
+        self,
+        db_session: Session,
+        storage,
+        make_model,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        owner = make_model()
+
+        def offer() -> None:
+            with get_session_factory().session() as other:
+                model = next(m for m in _visible_models(other) if m.id != owner.id)
+                group = PartGroup(model_id=owner.id, name="Lid", name_key="lid")
+                other.add(group)
+                other.flush()
+                other.add(
+                    PartOption(
+                        part_group_id=group.id,
+                        model_id=model.id,
+                        name="Tall",
+                        name_key="tall",
+                    )
+                )
+                other.commit()
+
+        self._fail_after(monkeypatch, offer)
+
+        with pytest.raises(OSError, match="no space left"):
+            self._commit(_staged(tmp_path))
+
+        assert len(_visible_models(db_session)) == 2
 
 
 class TestDerivativeHandoff:

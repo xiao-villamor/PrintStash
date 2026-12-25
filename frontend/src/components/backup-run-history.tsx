@@ -1,9 +1,7 @@
-import { currentLocale } from "@/lib/locale";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import {} from "lucide-react";
+import { formatDateTime } from "@/components/settings/settings-format";
 import { Button } from "@/components/ui/button";
-import { SettingsCard } from "@/components/settings-card";
 import { backupRunsOptions, useBackupDestinationRetry } from "@/lib/queries/settings-backup-runs";
 import { useAuth } from "@/lib/auth-context";
 import { onAuthChange } from "@/lib/auth-store";
@@ -12,6 +10,7 @@ import { parseApiError } from "@/lib/errors";
 import { useI18n } from "@/lib/i18n";
 import { toast } from "@/lib/toast";
 
+/** What each backup run did at every destination, with a retry for a copy that failed. */
 export function BackupRunHistory({ onPublished }: { onPublished: () => void }) {
   const { t } = useI18n();
   const { user } = useAuth();
@@ -73,89 +72,71 @@ export function BackupRunHistory({ onPublished }: { onPublished: () => void }) {
 
   if (retired) return null;
   return (
-    <SettingsCard
-      title={t("settings.backupRunsTitle")}
-      description={t("settings.backupRunsDescription")}
-      action={
-        <Button
-          variant="outline"
-          size="sm"
-          disabled={!user?.is_superuser || loading || retrying !== null}
-          onClick={() => void history.refetch()}
+    <div className="space-y-4 py-4" aria-busy={loading}>
+      {failed && (
+        <p role="alert" className="text-sm text-destructive">
+          {t("settings.backupRunsLoadFailed")}
+        </p>
+      )}
+      {!loading && !failed && runs.length === 0 && (
+        <p className="text-sm text-muted-foreground">{t("settings.backupRunsEmpty")}</p>
+      )}
+      {runs.map((run) => (
+        <article
+          key={run.id}
+          aria-label={`${run.backup_id}: ${runLabels[run.outcome]}`}
+          className="space-y-3 border-t border-border pt-4 first:border-t-0 first:pt-0"
         >
-          {t("settings.backupRunRefresh")}
-        </Button>
-      }
-    >
-      <div className="space-y-4 py-4" aria-busy={loading}>
-        {failed && (
-          <p role="alert" className="text-sm text-destructive">
-            {t("settings.backupRunsLoadFailed")}
-          </p>
-        )}
-        {!loading && !failed && runs.length === 0 && (
-          <p className="text-sm text-muted-foreground">{t("settings.backupRunsEmpty")}</p>
-        )}
-        {runs.map((run) => (
-          <article
-            key={run.id}
-            aria-label={`${run.backup_id}: ${runLabels[run.outcome]}`}
-            className="space-y-3 border-t border-border pt-4 first:border-t-0 first:pt-0"
-          >
-            <div className="flex flex-wrap items-baseline justify-between gap-2">
-              <p className="text-sm font-medium">{runLabels[run.outcome]}</p>
-              <time className="text-xs text-muted-foreground" dateTime={run.created_at}>
-                {new Date(run.created_at).toLocaleString(currentLocale())}
-              </time>
-            </div>
-            <ul className="space-y-3">
-              {run.destinations.map((destination) => (
-                <li
-                  key={destination.id}
-                  className="flex flex-wrap items-start justify-between gap-3"
-                >
-                  <div className="min-w-0 space-y-1">
-                    <p className="text-sm font-medium">
-                      {destination.name} · {replicaLabels[destination.outcome]}
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <p className="text-sm font-medium">{runLabels[run.outcome]}</p>
+            <time className="text-xs text-muted-foreground" dateTime={run.created_at}>
+              {formatDateTime(run.created_at)}
+            </time>
+          </div>
+          <ul className="space-y-3">
+            {run.destinations.map((destination) => (
+              <li key={destination.id} className="flex flex-wrap items-start justify-between gap-3">
+                <div className="min-w-0 space-y-1">
+                  <p className="text-sm font-medium">
+                    {destination.name} · {replicaLabels[destination.outcome]}
+                  </p>
+                  <p className="text-xs text-muted-foreground">
+                    {destination.verified_at
+                      ? `${t("settings.backupLastVerified")}: ${formatDateTime(destination.verified_at)}`
+                      : t("settings.backupNeverVerified")}
+                  </p>
+                  {run.outcome === "failed" && run.archive_sha256 === null ? (
+                    <p className="max-w-prose text-sm text-destructive">
+                      {t("settings.backupRetryNewRequired")}
                     </p>
-                    <p className="text-xs text-muted-foreground">
-                      {destination.verified_at
-                        ? `${t("settings.backupLastVerified")}: ${new Date(destination.verified_at).toLocaleString(currentLocale())}`
-                        : t("settings.backupNeverVerified")}
+                  ) : destination.error_code ? (
+                    <p className="max-w-prose text-sm text-destructive">
+                      {reason(destination.error_code)}
                     </p>
-                    {run.outcome === "failed" && run.archive_sha256 === null ? (
-                      <p className="max-w-prose text-sm text-destructive">
-                        {t("settings.backupRetryNewRequired")}
-                      </p>
-                    ) : destination.error_code ? (
-                      <p className="max-w-prose text-sm text-destructive">
-                        {reason(destination.error_code)}
-                      </p>
-                    ) : null}
-                  </div>
-                  {destination.outcome === "failed" && (
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      disabled={
-                        retrying !== null ||
-                        failed ||
-                        run.outcome === "running" ||
-                        run.archive_sha256 === null
-                      }
-                      onClick={() => void retry(destination.id)}
-                    >
-                      {retrying === destination.id
-                        ? t("settings.backupRetrying")
-                        : t("settings.backupRetry")}
-                    </Button>
-                  )}
-                </li>
-              ))}
-            </ul>
-          </article>
-        ))}
-      </div>
-    </SettingsCard>
+                  ) : null}
+                </div>
+                {destination.outcome === "failed" && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={
+                      retrying !== null ||
+                      failed ||
+                      run.outcome === "running" ||
+                      run.archive_sha256 === null
+                    }
+                    onClick={() => void retry(destination.id)}
+                  >
+                    {retrying === destination.id
+                      ? t("settings.backupRetrying")
+                      : t("settings.backupRetry")}
+                  </Button>
+                )}
+              </li>
+            ))}
+          </ul>
+        </article>
+      ))}
+    </div>
   );
 }

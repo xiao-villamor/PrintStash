@@ -6,7 +6,7 @@ description: >
 
 # PrintStash architecture
 
-Use this map for placement. Read [codebase-design](../codebase-design/SKILL.md)
+Use this map for placement. Read `codebase-design`
 and [implementation-principles](../implementation-principles/SKILL.md) when
 changing a seam.
 

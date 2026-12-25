@@ -57,61 +57,18 @@ A new user-facing setting goes into `docker-compose.advanced.yml` and
 `docs/deployment.md`. Images, Compose files and new runtime dependencies follow
 [distribution and packaging](distribution.md).
 
-## Migration checklist
+## Migrations
 
-Files in `backend/alembic/versions/`, named `<rev>_snake_description.py`
-(e.g. `e2b6c9a4f7d3_octoprint_provider.py`). Use the [autogenerate workflow](database.md#the-regular-workflow-changing-the-schema).
-
-- [ ] NEVER edit, delete, or branch a merged migration — add a new one
-      (self-hosters upgrade from any old release).
-- [ ] SQLite AND Postgres compatible (SQLite: no ALTER COLUMN — use
-      `batch_alter_table`; see existing migrations for the pattern).
-- [ ] Data backfills live in the migration when correctness depends on them
-      (e.g. `e8d1c5b3a7f2_backfill_recommended_gcode.py`,
-      `b2d8f6a1c94e_repair_orphan_fk_rows.py`).
-- [ ] Test the upgrade path with real data: previous-release DB →
-      `alembic upgrade head` → app boots (`tests/integration/db/migrations/` +
-      CI migration-upgrade job cover the basics).
+Follow [Database](database.md#the-regular-workflow-changing-the-schema). The files
+live in `backend/alembic/versions/`, named `<rev>_snake_description.py`. A data
+backfill lives in the migration when correctness depends on it. Prove the upgrade
+with real data: previous-release database → `alembic upgrade head` → app boots.
 
 ## Testing expectations
 
-- Run the affected backend test files during development; use
-  `./scripts/test.sh fast <affected paths> -q` when that lane fits the change.
-- Regular PR CI supplies the required handoff gate. Deep CI runs the full
-  backend partitions and combined coverage gate when explicitly requested.
-  See [running-tests.md](../../run-tests/references/running-tests.md) for
-  dispatch and reporting.
-- Report actual results; never claim a run you did not do.
-- Data-integrity and security fixes: write the failing test first
-  (AGENTS.md rule 4).
-- Lint: `uv run ruff check app/ tests/`; typecheck: `uv run pyright`.
-- Formatting writes files. Run `uv run ruff format --check app/ tests/` for a
-  read-only check, and `uv run ruff format app/ tests/` only for owned files.
-- No real secrets/access codes in fixtures or tests.
-
-### Test layers
-
-The directory is the tier, and `backend/tests/` mirrors `app/`. Full conventions
-live in the [test-design reference](../../create-tests/references/testing.md); the homes are:
-
-- **Unit** — `backend/tests/unit/<app path>/test_<module>.py`. Pure logic. A
-  conftest guard fails any test here that asks for `db_session`/`client` or opens
-  a socket.
-- **Integration** (the default) — `backend/tests/integration/<app path>/`. Real
-  SQLite with the production pragmas, real routers, real storage; only egress is
-  stood in for, and a socket guard enforces that.
-- **Contract** — `backend/tests/contract/<app path>/`. Our clients against
-  contract-enforcing fakes over a real loopback socket. Faults come from the
-  fake's own flags, never from patching.
-- **Backend e2e** — `backend/tests/e2e/`. Boots the real app and drives full
-  flows against contract-enforcing fakes under `tests/fakes/` (printer
-  emulators, `mock_oidc_provider.py`). Part of `pytest tests` since it's a
-  subdirectory; no separate command. Fakes share a wall-clock `print_sim.py`
-  so no real hardware or background tasks are needed.
-- **Mock-API Playwright** — `frontend/tests/e2e/`, run with `pnpm test:e2e`.
-  Route smoke tests against mocked API responses.
-- **Real-backend Playwright** — `frontend/tests/e2e-real/`, run with
-  `pnpm test:e2e:real`. Drives the UI against a real uvicorn backend.
+[create-tests](../../create-tests/SKILL.md) owns the tiers and the matrix, and
+[run-tests](../../run-tests/SKILL.md) owns the lanes and the CI gates. For a
+data-integrity or security fix, write the failing test first.
 
 ### Printer emulators (standalone)
 
@@ -125,53 +82,8 @@ uv run python -m tests.fakes.mock_prusalink --port 8080 --auth-mode api_key --ap
 uv run python -m tests.fakes.mock_octoprint --port 5000 --print-seconds 5
 ```
 
-Bambu's MQTT/FTPS protocol fakes run in-process and verify credentials, TLS,
-topics, pushall status, command acknowledgements, and upload semantics. Centauri
-Carbon (CC1) runs real SDCP frames over a loopback WebSocket; Carbon 2 remains a
-connection-seam fake because its protocol needs MQTT registration plus HTTP
-serial-number bootstrap. These are test helpers rather than standalone CLIs.
-
-### The rule
-
-**New feature = unit tests + one e2e test for its headline capability.** The
-unit tests cover the branches; the e2e test proves the release's marquee flow
-works end to end through the real app (and, for UI features, through
-`e2e-real/`). This applies to humans and AI contributors alike.
-
-### CI
-
-Per-PR jobs in `.github/workflows/ci.yml` run disjoint shards of the backend
-`pr` lane, autonomous
-core tests, frontend tests, extension tests and two real-browser smokes in
-parallel. The stable `PR gate` check propagates any required job failure or skip.
-`.github/workflows/deep-ci.yml` runs on manual dispatch for coverage,
-PostgreSQL/SeaweedFS contracts, compatibility matrices and full browser suites.
-The backend coverage job starts a real SeaweedFS through
-`backend/tests/containers.py`, so `S3StorageBackend`
-(`app/modules/storage/storage_backend.py`) and the S3 branches of
-`app/modules/backups/backup.py` execute under the coverage gate rather than being
-excluded from it.
-
-Coverage is gated in three places in `Deep CI`, all with **branch coverage on**.
-A regression below a floor fails; improvement beyond slack is reported for
-maintenance:
-
-| Job | Command | Floors |
-| --- | --- | --- |
-| `backend` | `./scripts/test.sh coverage` | `backend/tests/repo/test_coverage_floors.py` — aggregate, `MODULE_FLOOR = 90`, and a capped pin list for the modules already below it |
-| `printer-core` | package tests under coverage, then its floor test | that package's own `tests/repo/test_coverage_floors.py` — `MODULE_FLOOR = 96`, no pins |
-| `frontend-coverage` | `pnpm coverage` | `frontend/scripts/coverage-gate.mjs` — per-area floors for the app and both workspace packages |
-
-None of these is `--cov-fail-under`: that flag can only check the aggregate, and
-at 21,000 statements a 900-line service can fall from 95% to 70% and move the
-total by half a percent. Two things changed the headline numbers when the system
-went in, neither of them a regression — branches now count (95.07% by lines,
-93.35% with branches), and the frontend include widened from `src/lib/**` to all
-of `src/` (86% → 36%), which had also never run in CI at all.
-
-[Test design](../../create-tests/references/testing.md) carries the workflow: how to get a report, how to turn a
-partial branch into a matrix row, and why the report is the audit pass rather
-than the source of the matrix.
+The Bambu and Centauri fakes run in-process. They are test helpers, not
+standalone CLIs.
 
 ## API changes
 

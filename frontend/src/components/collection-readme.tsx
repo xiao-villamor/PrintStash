@@ -5,28 +5,34 @@ import { useTaxonomyCommands } from "@/features/library/taxonomy";
 import { uiText } from "@/lib/locale";
 import { useUiLocale } from "@/lib/i18n";
 
+import { CollectionEditReview } from "@/components/collection-edit-review";
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { FileText, Loader2, Pencil } from "lucide-react";
 
 import { useQueryClient } from "@tanstack/react-query";
 
-import { uploadCollectionImage } from "@/lib/api";
+import { getCollectionReadme, uploadCollectionImage } from "@/lib/api";
 import { invalidateCachedAsset } from "@/lib/asset-cache";
 import { useCollectionReadme } from "@/lib/queries";
 import { queryKeys } from "@/lib/query-client";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu } from "@/components/ui/dropdown-menu";
+import { parseApiError } from "@/lib/errors";
 import { toast } from "@/lib/toast";
+import type { CollectionReadmeRead } from "@/types";
+import type { EditingBase } from "@/types/editing";
 import { useCollectionReadmeRenderer } from "@/components/use-collection-readme-renderer";
 
 export function CollectionReadme({
   collectionId,
+  base,
   canEdit,
   disabled = false,
   hasReadme,
   compact = false,
 }: {
   collectionId: number;
+  base: EditingBase;
   canEdit: boolean;
   /** Keeps the edit affordance in place, but inert, while the library refreshes. */
   disabled?: boolean;
@@ -40,12 +46,14 @@ export function CollectionReadme({
   // Cached per folder, so revisiting one shows its readme with no request. A
   // readme that cannot be read is treated as absent: the folder is still usable.
   const readmeQuery = useCollectionReadme(collectionId, { enabled: hasReadme });
-  const readme = readmeQuery.data ?? null;
+  const readme = readmeQuery.data?.readme ?? null;
   const renderer = useCollectionReadmeRenderer(hasReadme || !!readme);
   const MarkdownView = renderer.data?.MarkdownView;
   const loading = readmeQuery.isLoading;
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState("");
+  const [draftBase, setDraftBase] = useState(base);
+  const [conflict, setConflict] = useState(false);
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [expanded, setExpanded] = useState(false);
@@ -83,6 +91,7 @@ export function CollectionReadme({
   if (shownCollectionId !== collectionId) {
     setShownCollectionId(collectionId);
     setEditing(false);
+    setConflict(false);
     setExpanded(false);
   }
   const [shownReadme, setShownReadme] = useState(readme);
@@ -91,9 +100,20 @@ export function CollectionReadme({
     setExpanded(false);
   }
 
-  function startEdit() {
+  async function startEdit() {
     if (editing) return;
-    setDraft(readme ?? "");
+    let current = hasReadme || readme ? readmeQuery.data : undefined;
+    if (hasReadme && !current) {
+      const read = await readmeQuery.refetch();
+      if (!read.data) {
+        toast.error(read.error);
+        return;
+      }
+      current = read.data;
+    }
+    setDraft(current?.readme ?? "");
+    setDraftBase(current ?? base);
+    setConflict(false);
     setEditing(true);
   }
 
@@ -110,15 +130,22 @@ export function CollectionReadme({
     editTrigger.current?.focus();
   }, [editing]);
 
-  async function save() {
+  function publish(latest: CollectionReadmeRead) {
+    queryClient.setQueryData<CollectionReadmeRead>(
+      queryKeys.collectionReadme(collectionId),
+      latest,
+    );
+  }
+
+  async function save(from: EditingBase = draftBase) {
     setSaving(true);
     try {
-      const trimmed = draft.trim();
-      const res = await setCollectionReadme(collectionId, trimmed || null);
-      queryClient.setQueryData<string | null>(queryKeys.collectionReadme(collectionId), res.readme);
+      publish(await setCollectionReadme(collectionId, draft.trim() || null, from));
+      setConflict(false);
       finishEdit();
     } catch (err) {
-      toast.error(err);
+      if (parseApiError(err).status === 412) setConflict(true);
+      else toast.error(err);
     } finally {
       setSaving(false);
     }
@@ -184,7 +211,7 @@ export function CollectionReadme({
           if (event.nativeEvent.isComposing || saving || uploading) return;
           if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
             event.preventDefault();
-            void save();
+            if (!conflict) void save();
           } else if (event.key === "Escape" && !compact) {
             event.preventDefault();
             event.stopPropagation();
@@ -197,8 +224,32 @@ export function CollectionReadme({
         )}
         className={`${compact ? "" : "font-mono"} w-full bg-surface text-on-surface text-sm border border-border rounded px-3 py-2 focus:outline-none focus:ring-2 focus:ring-ring`}
       />
+      {conflict && (
+        <CollectionEditReview
+          busy={saving}
+          read={(signal) => getCollectionReadme(collectionId, { signal })}
+          show={(latest) => (
+            <pre className="max-h-48 overflow-auto whitespace-pre-wrap font-sans text-sm wrap-anywhere">
+              {latest.readme ?? uiText("None")}
+            </pre>
+          )}
+          onUseLatest={(latest) => {
+            publish(latest);
+            setDraft(latest.readme ?? "");
+            setDraftBase(latest);
+            setConflict(false);
+          }}
+          onSaveDraft={save}
+        />
+      )}
       <div className="collection-description-actions flex min-w-0 flex-wrap items-center gap-2">
-        <Button type="button" size="sm" onClick={save} loading={saving} disabled={uploading}>
+        <Button
+          type="button"
+          size="sm"
+          onClick={() => void save()}
+          loading={saving}
+          disabled={uploading || conflict}
+        >
           {uiText("Save")}
         </Button>
         <Button type="button" variant="outline" size="sm" onClick={finishEdit} disabled={saving}>
@@ -263,7 +314,7 @@ export function CollectionReadme({
                 type="button"
                 variant="ghost"
                 size="xs"
-                onClick={startEdit}
+                onClick={() => void startEdit()}
                 disabled={disabled}
                 data-menu-trigger
                 aria-haspopup={compact ? "dialog" : undefined}
@@ -281,7 +332,7 @@ export function CollectionReadme({
           type="button"
           variant="ghost"
           size="xs"
-          onClick={startEdit}
+          onClick={() => void startEdit()}
           disabled={disabled}
           data-menu-trigger
           aria-haspopup={compact ? "dialog" : undefined}
@@ -313,7 +364,7 @@ export function CollectionReadme({
     <DropdownMenu
       open={editing}
       onOpenChange={(open) => {
-        if (!saving && !uploading) setEditing(open);
+        if (!saving && !uploading && !conflict) setEditing(open);
       }}
       trigger={reading}
       role="dialog"

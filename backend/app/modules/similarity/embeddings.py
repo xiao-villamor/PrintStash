@@ -96,7 +96,7 @@ def work_one(
                 select(GeometryFingerprint)
                 .where(
                     col(GeometryFingerprint.file_id).in_(sources),
-                    GeometryFingerprint.id > fp.id,
+                    col(GeometryFingerprint.id) > fp.id,
                     GeometryFingerprint.algorithm_version == run.algorithm_version,
                     GeometryFingerprint.state == "ready",
                 )

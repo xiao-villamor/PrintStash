@@ -18,7 +18,7 @@ from sqlmodel import select
 
 from app.core.time import utcnow
 from app.db.models import CollectionRole, User
-from app.modules.library.model_views.thumbnails import thumbnail_version
+from app.modules.media.thumbnail_urls import thumbnail_version
 from app.modules.storage.storage_backend.runtime import get_backend
 
 

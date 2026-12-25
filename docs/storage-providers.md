@@ -68,7 +68,7 @@ Directory `fsync` support is diagnostic only. Local paths on network or unknown 
 
 ## local
 
-Local filesystem directories.
+Folders on this server.
 
 Transport: **local**.
 
@@ -82,9 +82,9 @@ Large objects: bounded filesystem streaming and range reads.
 
 Browser delivery: Proxy. Signed targets are never returned by catalogue metadata.
 
-Expected tier: **Verified**. Verified on local filesystems with working hardlinks.
+Expected tier: **Verified**. PrintStash can confirm that every file it saves here is complete.
 
-Known limitations: Verified on local filesystems with working hardlinks.
+Known limitations: PrintStash can confirm that every file it saves here is complete.
 
 ## s3
 

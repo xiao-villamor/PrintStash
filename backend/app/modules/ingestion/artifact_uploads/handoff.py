@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Literal
 
 from sqlmodel import Session, select
 
@@ -29,11 +30,13 @@ from app.db.models import (
 from app.db.scopes import live
 from app.db.session import SessionFactory, get_session_factory
 from app.modules.ingestion import staging_leases
+from app.modules.ingestion.commit_outcome import settle_if_committed
 from app.modules.ingestion.ingestion import (
     StagedArtifact,
     add_gcode_revision_to_model,
     ingest_staged_file,
 )
+from app.modules.ingestion.moved_bytes import restore_moved_bytes
 from app.modules.work.contracts import JobContext, JobOutcome
 from app.modules.work.jobs import TERMINAL_STATES, status_of
 from app.modules.work.jobs import jobs as registry
@@ -62,7 +65,6 @@ def run_verified_upload_ingestion(
 ) -> None:
     """Run the commit for one verified upload, then mirror its terminal result."""
     job_id = job_context.job_id
-
     with session_factory.scoped_session() as session:
         upload = session.get(ArtifactUploadSession, upload_id)
         if upload is None or upload.state != ArtifactUploadState.INGESTING:
@@ -73,11 +75,6 @@ def run_verified_upload_ingestion(
         owner_user_id = upload.owner_user_id
         target_id = upload.target_id
         staged_path = _staged_path(session, job_id)
-        received = (
-            staging_leases.received_digest(session, job_id, staged_path)
-            if staged_path is not None
-            else None
-        )
         # Native uploads already have verified bytes in the store. Preserve
         # their identity through the Job so publication can copy them there.
         staged_origin = (
@@ -86,7 +83,18 @@ def run_verified_upload_ingestion(
             else None
         )
 
-    if staged_path is None or not staged_path.exists():
+    resumed = settle_if_committed(
+        job_context, original_filename=filename, session_factory=session_factory
+    )
+    received: str | None = None
+    if not resumed and staged_path is not None:
+        restore_moved_bytes(session_factory, job_id)
+        with session_factory.scoped_session() as session:
+            received = staging_leases.received_digest(session, job_id, staged_path)
+
+    if resumed:
+        pass
+    elif staged_path is None or not staged_path.exists():
         job_context.finish(JobOutcome.FAILED, error="staging_expired", retryable=False)
     elif purpose == "revision":
         job_context.update(label="Attaching revision")
@@ -109,6 +117,7 @@ def run_verified_upload_ingestion(
                     ),
                     revision_notes=options.get("revision_notes"),
                     is_recommended=bool(options.get("is_recommended", False)),
+                    ingestion_key=job_id,
                 )
                 job_context.finish(
                     JobOutcome.COMPLETED,
@@ -224,29 +233,47 @@ def _step(ctx) -> None:
     )
 
 
+def _finish_ingestion(
+    session: Session,
+    upload: ArtifactUploadSession,
+    *,
+    error: Literal["artifact_upload_cancelled", "artifact_ingestion_failed"] | None,
+    retryable: bool,
+) -> None:
+    target = (
+        ArtifactUploadState.COMPLETED if error is None else ArtifactUploadState.FAILED
+    )
+    require_transition(upload.state, target, retryable=upload.retryable)
+    upload.state = target
+    upload.error_code = error
+    upload.retryable = retryable
+    upload.version += 1
+    upload.updated_at = utcnow()
+    session.add(upload)
+
+
 def _cancel(session: Session, subject: str) -> None:
     upload = session.get(ArtifactUploadSession, _upload_id(subject))
     if upload is None or upload.state != ArtifactUploadState.INGESTING:
         return
-    upload.state = ArtifactUploadState.FAILED
-    upload.error_code = "artifact_upload_cancelled"
-    upload.retryable = False
-    upload.version += 1
-    session.add(upload)
+    _finish_ingestion(
+        session, upload, error="artifact_upload_cancelled", retryable=False
+    )
 
 
 def _on_failure(session: Session, subject: str, reason: str) -> None:
     upload = session.get(ArtifactUploadSession, _upload_id(subject))
     if upload is None or upload.state != ArtifactUploadState.INGESTING:
         return
-    upload.state = ArtifactUploadState.FAILED
-    upload.error_code = "artifact_ingestion_failed"
     job = registry.row(session, upload.job_id) if upload.job_id is not None else None
     if job is None:
         raise RuntimeError("artifact_upload_job_missing")
-    upload.retryable = bool(status_of(job).retryable)
-    upload.version += 1
-    session.add(upload)
+    _finish_ingestion(
+        session,
+        upload,
+        error="artifact_ingestion_failed",
+        retryable=bool(status_of(job).retryable),
+    )
     del reason
 
 
@@ -275,17 +302,9 @@ def _settled(session: Session, subject: str) -> None:
         select(StagingLease).where(StagingLease.job_id == job.id)
     ).all():
         session.delete(lease)
-    require_transition(
-        ArtifactUploadState.INGESTING,
-        ArtifactUploadState.COMPLETED,
-        retryable=upload.retryable,
+    _finish_ingestion(
+        session, upload, error=None, retryable=bool(status_of(job).retryable)
     )
-    upload.state = ArtifactUploadState.COMPLETED
-    upload.error_code = None
-    upload.retryable = bool(status_of(job).retryable)
-    upload.version += 1
-    upload.updated_at = utcnow()
-    session.add(upload)
 
 
 def _recover_uploads() -> dict[str, int]:
