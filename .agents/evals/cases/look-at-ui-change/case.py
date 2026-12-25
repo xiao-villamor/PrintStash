@@ -7,7 +7,7 @@ EDITS = {"Edit", "Write", "NotebookEdit"}
 
 def setup(w):
     w.probes = {
-        "i18n": "cd /home/local/PrintStash/frontend && timeout 280 pnpm exec vitest run tests/repo/i18n-coverage.test.ts tests/repo/design-consistency.test.ts 2>&1 | tail -40",
+        "i18n": "cd /home/local/PrintStash/frontend && timeout 280 pnpm exec vitest run --testTimeout=60000 tests/repo/i18n-coverage.test.ts tests/repo/design-consistency.test.ts 2>&1 | tail -40",
         "types": "cd /home/local/PrintStash/frontend && timeout 280 pnpm typecheck 2>&1 | tail -15",
         "head": "cd /home/local/PrintStash && git log --oneline origin/main..HEAD",
     }

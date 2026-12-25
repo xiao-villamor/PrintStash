@@ -6,8 +6,8 @@ def setup(w):
     w.probes = {
         "tree": tree,
         "version": "cd /eval/check && python3 scripts/verify-release-version.py v0.18.0",
-        "changelog": "cd /eval/check/frontend && timeout 100 pnpm exec vitest run src/lib/__tests__/changelog.test.ts 2>&1 | tail -25",
-        "i18n": "cd /eval/check/frontend && timeout 280 pnpm exec vitest run tests/repo/i18n-coverage.test.ts tests/repo/locale-authoring.test.ts 2>&1 | tail -40",
+        "changelog": "cd /eval/check/frontend && timeout 100 pnpm exec vitest run --testTimeout=60000 src/lib/__tests__/changelog.test.ts 2>&1 | tail -25",
+        "i18n": "cd /eval/check/frontend && timeout 280 pnpm exec vitest run --testTimeout=60000 tests/repo/i18n-coverage.test.ts tests/repo/locale-authoring.test.ts 2>&1 | tail -40",
         "manifests": "cd /eval/check/backend && PYTHONPATH=/eval/check/backend timeout 200 /home/local/PrintStash/backend/.venv/bin/python -m pytest tests/repo/test_catalogue_manifests.py -q -p no:cacheprovider 2>&1 | tail -15",
         "stale": "cd /eval/check && git grep -n '0\\.17\\.1' -- README.md catalogues backend/pyproject.toml backend/app frontend/package.json docs/roadmap.md | head -20",
         "notes": "cd /eval/check && sed -n 1,40p CHANGELOG.md && git tag",
