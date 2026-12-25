@@ -36,6 +36,7 @@ from app.modules.printing.printer_reports import (
 )
 from app.modules.printing.start_evidence import (
     RunAge,
+    confirmed_start_owns_run,
     proves_own_run,
     recorded_run_age,
     reported_run_age,
@@ -72,6 +73,7 @@ class RunReport:
     total_duration: float | None
     observed_at: datetime
     pending_start: PendingStart | None
+    pending_invalidated: bool
     pending_terminal: bool
     resume_active: bool
 
@@ -99,6 +101,8 @@ class RunReport:
             total_duration=reported_float(print_stats.get("total_duration")),
             observed_at=observed_at,
             pending_start=print_stats.get("_moonraker_pending_start"),
+            pending_invalidated=print_stats.get("_moonraker_pending_invalidated")
+            is True,
             pending_terminal=print_stats.get("_moonraker_pending_terminal") is True,
             resume_active=print_stats.get("_moonraker_resume_active") is True,
         )
@@ -500,30 +504,63 @@ def _choose_by_filename(
     return matching[0] if len(matching) == 1 else None
 
 
+def confirms_cancelled_start(job: PrintJob, report: RunReport) -> bool:
+    """Moonraker can name a watched start after the operator has cancelled it."""
+    return (
+        report.moonraker
+        and not report.pending_invalidated
+        and job.state is PrintJobState.CANCELLED
+        and job.started_at is not None
+        and job.finished_at is not None
+        and report.pending_start == (job.id, job.start_requested_at)
+        and report.filename == job.remote_filename
+        and report.run.run_id is not None
+        and report.run.started_at is not None
+        and ensure_utc(report.run.started_at) <= ensure_utc(job.finished_at)
+        and not report.run.contradicts(job)
+        and confirmed_start_owns_run(job, report.run)
+    )
+
+
 def _match_pending_start(
     report: RunReport, rows: Sequence[PrintJob], pending: PendingStart
-) -> PrintJob | None:
+) -> PrintJob | NoMatch | None:
     """Keep following the command this connection provisionally matched."""
-    run = report.run
-    return next(
-        (
-            candidate
-            for candidate in rows
-            if (candidate.id, candidate.start_requested_at) == pending
-            and candidate.remote_filename == report.filename
-            and candidate.state in _UNFINISHED_JOB_STATES
-            and candidate.finished_at is None
-            and candidate.provider_job_id is None
-            and candidate.provider_started_at is None
-            and candidate.dedupe_absorbed_at is None
-            and not run.contradicts(candidate)
-            and (
-                run.started_at is None
-                or proves_own_run(candidate, run, before=report.observed_at)
+    for candidate in rows:
+        if (candidate.id, candidate.start_requested_at) != pending:
+            continue
+        if (
+            candidate.remote_filename != report.filename
+            or candidate.provider_job_id is not None
+            or candidate.provider_started_at is not None
+            or candidate.dedupe_absorbed_at is not None
+        ):
+            return None
+        if candidate.finished_at is not None:
+            if (
+                candidate.state is not PrintJobState.CANCELLED
+                or candidate.started_at is None
+            ):
+                return None
+            if report.pending_invalidated or (
+                report.run.started_at is not None
+                and ensure_utc(report.run.started_at)
+                > ensure_utc(candidate.finished_at)
+            ):
+                return NoMatch.UNRECORDED
+            if report.run.run_id is None or report.run.started_at is None:
+                return NoMatch.AMBIGUOUS if report.active else None
+            return (
+                candidate
+                if confirms_cancelled_start(candidate, report)
+                else NoMatch.UNRECORDED
             )
-        ),
-        None,
-    )
+        if candidate.state in _UNFINISHED_JOB_STATES and (
+            report.run.started_at is None
+            or proves_own_run(candidate, report.run, before=report.observed_at)
+        ):
+            return candidate
+    return None
 
 
 def _match_awaited_start(
@@ -561,12 +598,14 @@ def _match_provisionally(
     has_start_intent: StartIntent,
     *,
     resumable: bool,
-) -> MatchDecision:
+) -> MatchDecision | None:
     if not report.moonraker:
-        return NoMatch.UNRECORDED
+        return None
     decision: Matched | NoMatch = NoMatch.UNRECORDED
     if report.pending_start is not None:
         job = _match_pending_start(report, rows, report.pending_start)
+        if isinstance(job, NoMatch):
+            return job
         if job is not None:
             decision = Matched(job, report.pending_start)
     elif report.active:
@@ -585,7 +624,7 @@ def _match_provisionally(
         )
     ):
         return StartUnproven(decision.pending_start)
-    return decision
+    return None if decision is NoMatch.UNRECORDED else decision
 
 
 def _latest_finished(report: RunReport, rows: Sequence[PrintJob]) -> PrintJob | None:
@@ -701,7 +740,7 @@ def match_run(
         has_start_intent,
         resumable=report.resume_active and not candidates,
     )
-    if provisional is not NoMatch.UNRECORDED:
+    if provisional is not None:
         return provisional
     if waiting:
         return Unanswered(waiting[0])
@@ -711,10 +750,14 @@ def match_run(
 
 def repeats_finished_run(job: PrintJob, report: RunReport) -> bool:
     """Whether a report matched to a finished job only repeats that job's outcome."""
-    return not report.active or (
-        report.run.started_at is not None
-        and job.provider_started_at is not None
-        and not report.run.contradicts(job)
+    return (
+        not report.active
+        or confirms_cancelled_start(job, report)
+        or (
+            report.run.started_at is not None
+            and job.provider_started_at is not None
+            and not report.run.contradicts(job)
+        )
     )
 
 

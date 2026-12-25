@@ -400,6 +400,75 @@ class TestCancelledHere:
     def _report(self, hub: PrinterHub, printer: Printer, state: str, **stats) -> None:
         hub._sync_active_job_db(printer.id, state, FILE, 0.5, stats)
 
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "sequence",
+        ["delayed-start", "split", "new-run", "new-terminal", "changed-id"],
+    )
+    async def test_history_arriving_after_cancel_identifies_the_print(
+        self, hub, printer, running, cancel, db_session, sequence
+    ) -> None:
+        connection = object()
+        hub._status_connections[printer.id] = connection
+
+        async def report(**stats) -> None:
+            await hub._handle_status(
+                printer.id,
+                {"print_stats": stats},
+                connection=connection,
+                provider=PrinterProvider.MOONRAKER,
+            )
+
+        await report(state="standby")
+        requested = utcnow() - timedelta(seconds=5)
+        job = running(
+            printer,
+            source="vault",
+            state=PrintJobState.STARTED,
+            started_at=None,
+            spool_selection_target="target",
+            start_requested_at=requested,
+            start_confirmed_at=requested + timedelta(seconds=1),
+            last_run_before_start=(
+                {"state": "standby", "filename": None, "history_empty": True}
+                if sequence == "new-terminal"
+                else None
+            ),
+        )
+        previous = {"run_id": "000009"} if sequence == "changed-id" else {}
+        await report(state="printing", filename=FILE, **previous)
+        [observed] = _recorded_on(printer)
+        assert (observed.id, observed.state) == (job.id, PrintJobState.PRINTING)
+        cancel(printer)
+
+        later = sequence in {"new-run", "new-terminal"}
+        started = utcnow() if later else requested + timedelta(milliseconds=100)
+        identity = {"run_id": "00000A", "run_started_at": started.timestamp()}
+        if sequence == "split":
+            await report(state="paused", run_id=identity["run_id"])
+            await report(run_started_at=identity["run_started_at"])
+        elif sequence == "changed-id":
+            await report(state="paused", **identity)
+        elif sequence != "new-terminal":
+            await report(**identity)
+        await report(state="cancelled", **identity, **self.FINAL)
+
+        cancelled, *others = _recorded_on(printer)
+        assert (cancelled.id, cancelled.state) == (job.id, PrintJobState.CANCELLED)
+        if later or sequence == "changed-id":
+            [measured] = others
+            assert (cancelled.provider_job_id, cancelled.filament_used_mm) == (
+                None,
+                None,
+            )
+            assert measured.source == "external"
+        else:
+            assert others == []
+            measured = cancelled
+        assert measured.provider_job_id == "00000A"
+        assert (measured.actual_duration_s, measured.filament_used_mm) == (90, 1000.0)
+        assert db_session.exec(select(SpoolConsumptionReceipt)).all() == []
+
     def test_the_final_report_records_what_the_print_used(
         self, hub, printer, running, cancel, db_session
     ) -> None:

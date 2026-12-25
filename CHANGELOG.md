@@ -70,6 +70,7 @@
 
 ### Fixed
 
+- When Moonraker identifies a print just after you cancel it, the print keeps its filament usage without creating a duplicate in history.
 - On SQLite, rolling back a search index update now restores the index entries and their progress together, including interrupted rebuilds and cleanup.
 - If the GPU runs out of memory while preparing a preview, the next attempt at the same resolution now rebuilds the incomplete buffers.
 - Printers with the same name now keep a consistent order. The printer dashboard counts active jobs in the database without loading the complete job history.

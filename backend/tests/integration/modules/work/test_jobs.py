@@ -466,6 +466,45 @@ class TestFinish:
         assert row.finished_at is not None
         assert ensure_utc(row.started_at) <= ensure_utc(row.finished_at)
 
+    @pytest.mark.parametrize("operation", ["finish", "settle"])
+    def test_a_rolled_back_failure_is_not_counted(
+        self, store, make_job, operation
+    ) -> None:
+        from sqlalchemy import event
+
+        job = make_job(kind=JobKind.SOURCES_SCAN, state=JobState.RUNNING, attempts=1)
+        counter = jobs_terminal.labels(kind=job.kind, result="failed")
+        before = counter._value.get()
+        changes = []
+        store.subscribe(changes.append)
+
+        def refuse_commit(session):
+            if not session.in_nested_transaction():
+                raise RuntimeError("commit refused")
+
+        event.listen(Session, "before_commit", refuse_commit)
+        try:
+            with pytest.raises(RuntimeError, match="commit refused"):
+                if operation == "finish":
+                    store.finish(job.id, JobOutcome.FAILED, error="scan failed")
+                else:
+                    store.settle(
+                        job.id,
+                        1,
+                        JobOutcome.FAILED,
+                        execution_epoch=job.execution_epoch,
+                        error="scan failed",
+                        on_failure=lambda *_: None,
+                    )
+        finally:
+            event.remove(Session, "before_commit", refuse_commit)
+
+        status = store.get(job.id)
+        assert status is not None
+        assert status.state == JobState.RUNNING
+        assert changes == []
+        assert counter._value.get() == before
+
     def test_records_the_terminal_outcome_metric(
         self, store: JobStore, make_job
     ) -> None:
@@ -477,13 +516,16 @@ class TestFinish:
 
         assert counter._value.get() == before + 1
 
+    @pytest.mark.parametrize(
+        "fields", [{}, {"error": ""}, {"error": "   "}, {"error": "\t\n\u00a0"}]
+    )
     def test_a_failure_must_say_why(
-        self, store: JobStore, make_job, db_session: Session
+        self, store: JobStore, make_job, db_session: Session, fields
     ) -> None:
         job = make_job(state=JobState.RUNNING)
 
         with pytest.raises(ValueError, match="failed_job_requires_error"):
-            store.finish(job.id, JobOutcome.FAILED)
+            store.finish(job.id, JobOutcome.FAILED, **fields)
 
         assert _row(db_session, job.id).state == JobState.RUNNING
 
@@ -1143,6 +1185,35 @@ class TestSettleAttempt:
 
 
 class TestSettle:
+    @pytest.mark.parametrize(
+        "options, retryable", [({}, True), ({"retryable": False}, False)]
+    )
+    def test_failure_hook_receives_the_stored_safe_reason(
+        self, store, make_job, options, retryable
+    ) -> None:
+        job = make_job(kind=JobKind.SOURCES_SCAN, state=JobState.RUNNING, attempts=1)
+        reasons = []
+        counter = jobs_terminal.labels(kind=job.kind, result="failed")
+        before = counter._value.get()
+
+        for _ in range(2):
+            store.settle(
+                job.id,
+                1,
+                JobOutcome.FAILED,
+                execution_epoch=job.execution_epoch,
+                error="  scan\n /private/file token=secret  ",
+                on_failure=lambda _session, _subject, reason: reasons.append(reason),
+                **options,
+            )
+
+        status = store.get(job.id)
+        assert status is not None
+        assert status.error == "scan [path] token=[redacted]"
+        assert status.retryable is retryable
+        assert reasons == [status.error]
+        assert counter._value.get() == before + 1
+
     def test_reports_the_write_that_ended_the_job(self, make_job) -> None:
         job = make_job(kind=JobKind.SOURCES_SCAN, state=JobState.RUNNING, attempts=1)
 
@@ -1294,17 +1365,38 @@ class TestSettle:
 
         assert settlement is None
 
-    def test_a_failure_without_a_reason_is_refused(self, make_job) -> None:
+    @pytest.mark.parametrize("error", [None, "", "   ", "\t\n\u00a0"])
+    def test_a_failure_without_a_reason_is_refused(
+        self, store, make_job, error
+    ) -> None:
         job = make_job(kind=JobKind.SOURCES_SCAN, state=JobState.RUNNING, attempts=1)
+        calls = []
+        store.subscribe(calls.append)
+        counter = jobs_terminal.labels(kind=job.kind, result="failed")
+        before = counter._value.get()
 
         with pytest.raises(ValueError, match="failed_job_requires_error"):
-            JobStore().settle(
+            store.settle(
                 job.id,
                 1,
                 JobOutcome.FAILED,
                 execution_epoch=job.execution_epoch,
-                on_failure=lambda *_: None,
+                error=error,
+                earlier=[{"error": "old failure"}],
+                on_failure=lambda *args: calls.append(args),
+                on_settled=lambda *args: calls.append(args),
+                on_transition=calls.append,
             )
+
+        assert calls == []
+        assert counter._value.get() == before
+        status = store.get(job.id)
+        assert status is not None
+        assert (status.state, status.error, status.finished_at) == (
+            JobState.RUNNING,
+            None,
+            None,
+        )
 
 
 class TestReconcileSettledAttempt:

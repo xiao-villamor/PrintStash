@@ -376,7 +376,10 @@ def _name_finished_run(session: Session, job: PrintJob, report: RunReport) -> No
         or job.provider_started_at is not None
         or job.state not in _FINISHED_JOB_STATES
         or job.error == dispatch_leases.OUTCOME_UNKNOWN
-        or report.age_for(job) is not RunAge.NEW
+        or (
+            report.age_for(job) is not RunAge.NEW
+            and not run_matching.confirms_cancelled_start(job, report)
+        )
         or not _fill_run_identity(job, report, None)
     ):
         return

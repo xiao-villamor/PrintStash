@@ -555,6 +555,35 @@ def nearby_workflows(query: str) -> list[str]:
     return [action for _, _, action in sorted(ranked)[:3]]
 
 
+def candidate_locations(query: str) -> list[str]:
+    from find_tests import ranked_tests
+
+    locations = []
+    for case in ranked_tests(ROOT, query):
+        try:
+            if case.path.endswith(".py"):
+                method = pytest_function(case.path, case.title, case.group)
+                if method is None or method[1].lineno != case.line:
+                    continue
+                label = method[0]
+            else:
+                pattern = (
+                    rf"""(?m)^\s*(?:it|test)\(\s*(['"]){re.escape(case.title)}\1\s*,"""
+                )
+                if (
+                    len(re.findall(pattern, source(case.path))) != 1
+                    or len(re.findall(pattern, active_test_source(case.path))) != 1
+                ):
+                    continue
+                label = case.title
+        except (OSError, ValueError):
+            continue
+        locations.append(f"{case.path}:{case.line}  {label}")
+        if len(locations) == 5:
+            break
+    return locations
+
+
 def lookup(query: str) -> tuple[str, str]:
     if not query:
         raise ValueError("No matching first test for an empty query")
@@ -575,6 +604,12 @@ def lookup(query: str) -> tuple[str, str]:
         message = f"No matching first test in APP-MAP.md or {MANIFEST}"
         if options := nearby_workflows(query):
             message += ". Related workflows: " + ", ".join(options)
+        elif (
+            len(words(query)) > 1
+            and not re.search(r"[./]", query)
+            and (locations := candidate_locations(query))
+        ):
+            message += ". Candidate tests to inspect:\n" + "\n".join(locations)
         raise ValueError(message)
     heading = f"{mapped.action} — {mapped.owner} ({mapped.symbol})"
     if query != mapped.action:
@@ -598,9 +633,18 @@ def main() -> None:
         nargs="+",
         help="action words, symbol, repository path or capability ID",
     )
+    parser.add_argument(
+        "--find", action="store_true", help="show candidate test locations only"
+    )
     args = parser.parse_args()
     try:
         query = " ".join(args.query).strip().removeprefix("./")
+        if args.find:
+            locations = candidate_locations(query)
+            if not locations:
+                raise ValueError("No matching test candidates")
+            print("\n".join(locations))
+            return
         heading, run = lookup(query)
     except (OSError, ValueError) as error:
         parser.error(str(error))

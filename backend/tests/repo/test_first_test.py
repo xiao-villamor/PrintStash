@@ -630,6 +630,125 @@ API = {
 }
 
 
+class TestCandidateSearch:
+    @pytest.fixture
+    def project(self, manifest_root):
+        write_manifest(manifest_root, BROWSER)
+        finder = REPO_ROOT / "scripts/find_tests.py"
+        (manifest_root / "scripts/find_tests.py").write_bytes(finder.read_bytes())
+        return manifest_root
+
+    def test_suggests_unmapped_assertions(self, project):
+        case = project / "backend/tests/unit/test_inventory.py"
+        case.parent.mkdir()
+        case.write_text(
+            "raise AssertionError('must never import tests')\n"
+            "class TestInventory:\n"
+            "    async def test_reserves_last_spool(self): pass\n"
+        )
+        web = project / "frontend/src/inventory.test.tsx"
+        web.parent.mkdir()
+        web.write_text("it('reserves the last spool', () => {});")
+
+        result = lookup(project, "inventory reserve spool")
+
+        assert result.returncode == 2
+        assert not result.stdout
+        assert "test_inventory.py:3" in result.stderr
+        assert "test_reserves_last_spool" in result.stderr
+        assert "inventory.test.tsx:1" in result.stderr
+        assert "reserves the last spool" in result.stderr
+        assert "test.sh" not in result.stderr
+        assert "pnpm" not in result.stderr
+
+    def test_omits_inactive_candidates(self, project):
+        root = project / "backend/tests/unit"
+        root.mkdir()
+        (root / "test_quota.py").write_text(
+            "@pytest.mark.skip(reason='example')\ndef test_quota_reserved(): pass\n"
+            "class TestHidden:\n    __test__ = False\n"
+            "    def test_quota_reserved_hidden(self): pass\n"
+            "def test_quota_reserved_live(): pass\n"
+        )
+        external = project / "local.py"
+        external.write_text("def test_quota_reserved_foreign(): pass")
+        (root / "test_foreign.py").symlink_to(external)
+        (project / "frontend/tests/quota.test.ts").write_text(
+            'describe.skip("examples", () => {\nit("quota reserved", () => {});\n});\n'
+            '/*\nit("quota reserved example", () => {});\n*/\n'
+            "it('quota reserved', () => {});\n"
+        )
+
+        result = lookup(project, "--find", "quota reserved")
+
+        assert result.returncode == 0, result.stderr
+        [line] = result.stdout.splitlines()
+        assert "test_quota_reserved_live" in line
+
+    def test_suggests_tests_by_enclosing_class(self, project):
+        case = project / "backend/tests/e2e/test_stock.py"
+        case.write_text(
+            "class TestFilamentReceipt:\n"
+            "    def test_rejects_duplicates(self): pass\n"
+            "class TestInventory:\n"
+            "    def test_rejects_duplicates(self): pass\n"
+            "def test_duplicates_ignored(): pass\n"
+        )
+
+        result = lookup(project, "--find", "filament duplicate")
+
+        assert result.returncode == 0, result.stderr
+        [line] = result.stdout.splitlines()
+        assert "test_stock.py:2" in line
+        assert "TestFilamentReceipt::test_rejects_duplicates" in line
+
+    def test_limits_candidate_output(self, project):
+        case = project / "backend/tests/e2e/test_stock.py"
+        case.write_text(
+            "".join(f"def test_stock_entry_{i}(): pass\n" for i in range(10))
+            + "def test_stock_entry_depleted(): pass\n"
+        )
+
+        result = lookup(project, "--find", "stock entry depleted")
+
+        assert result.returncode == 0, result.stderr
+        rows = result.stdout.splitlines()
+        assert len(rows) == 5
+        assert "test_stock_entry_depleted" in rows[0]
+        assert (
+            rows
+            == lookup(project, "--find", "stock entry depleted").stdout.splitlines()
+        )
+
+    def test_skipped_declarations_do_not_hide_a_match(self, project):
+        case = project / "backend/tests/e2e/test_stock.py"
+        case.write_text(
+            "".join(
+                f"@pytest.mark.skip\ndef test_stock_entry_{i}(): pass\n"
+                for i in range(25)
+            )
+            + "def test_stock_entry_available(): pass\n"
+        )
+
+        result = lookup(project, "--find", "stock entry")
+
+        assert result.returncode == 0, result.stderr
+        [line] = result.stdout.splitlines()
+        assert "test_stock_entry_available" in line
+
+    def test_prefers_declared_proof(self, project):
+        python_example(project).write_text("def test_it(): pass")
+        (project / "backend/tests/e2e/test_other.py").write_text(
+            "def test_example_test_it_again(): pass"
+        )
+
+        result = lookup(project, "example test_it")
+
+        assert result.returncode == 0
+        assert "test_example.py::test_it" in result.stdout
+        assert not result.stderr
+
+
 class TestCriticalLookup:
     @pytest.mark.parametrize(
         "query,capability,path,config",

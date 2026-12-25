@@ -255,6 +255,13 @@ exits with status 2. Run the printed command from the root and check that
 the intended case ran. The lookup excludes literal skipped suites but cannot
 predict runtime conditions such as an unavailable service.
 
+For an unmapped scenario, run `python3 scripts/first_test.py --find` with
+two or more descriptive words. It ranks up to five file and line references
+from pytest, Vitest and Playwright by the words in test names and paths.
+Read the assertions before choosing a test. Static discovery can miss
+generated cases and cannot establish whether a test passed. Unmatched
+lookups can also suggest locations on stderr while retaining exit code 2.
+
 Run `mise run test:map` after changing the map or the lookup. The PR gate
 runs this check for edits to a mapped owner or test, the map itself, its
 lookup or verification scripts and shared test configuration.

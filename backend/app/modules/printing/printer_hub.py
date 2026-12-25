@@ -148,6 +148,7 @@ def _reconciliation_facts(
     facts = dict(print_stats)
     for key in (
         "_moonraker_pending_start",
+        "_moonraker_pending_invalidated",
         "_moonraker_pending_terminal",
         "_moonraker_resume_active",
     ):
@@ -172,6 +173,7 @@ def _add_provisional_start(
     if window.pending_start is None:
         return
     facts["_moonraker_pending_start"] = window.pending_start
+    facts["_moonraker_pending_invalidated"] = window.invalidated
     if (
         state in TERMINAL_REPORT_STATES
         and window.identity is not None

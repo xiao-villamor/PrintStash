@@ -482,8 +482,6 @@ class JobStore:
 
         A failure always says why: ``error`` is required with ``FAILED``.
         """
-        if outcome is JobOutcome.FAILED and not fields.get("error"):
-            raise ValueError("failed_job_requires_error")
         self._write(
             job_id,
             outcome,
@@ -565,8 +563,6 @@ class JobStore:
         together. Each hook has its own savepoint: a hook that fails is logged
         and undone, and the settlement stands.
         """
-        if outcome is JobOutcome.FAILED and error is None:
-            raise ValueError("failed_job_requires_error")
         if error is not None:
             fields["error"] = error
             fields.setdefault("retryable", outcome is JobOutcome.FAILED)
@@ -631,6 +627,10 @@ class JobStore:
         transition_hook: Callable[[Session], None] | None = None,
         earlier: Sequence[dict[str, Any]] = (),
     ) -> Settlement | None:
+        if outcome is JobOutcome.FAILED:
+            error = fields.get("error")
+            if not isinstance(error, str) or not error.strip():
+                raise ValueError("failed_job_requires_error")
         with get_session_factory().scoped_session() as session:
             if expected_attempt is not None and expected_epoch is None:
                 raise ValueError("execution_epoch_required")
@@ -648,6 +648,7 @@ class JobStore:
             terminal = row.state in TERMINAL_STATES
             if terminal and failure_hook is None:
                 return None
+            terminal_metrics: tuple[str, float] | None = None
             if not terminal:
                 if before_transition is not None:
                     before_transition(session, row.subject_key)
@@ -657,7 +658,7 @@ class JobStore:
                 payload = _merge(payload, fields)
                 now = utcnow()
                 if outcome is not None:
-                    self._apply_terminal(row, payload, outcome, now)
+                    terminal_metrics = self._apply_terminal(row, payload, outcome, now)
                 row.status_json = json.dumps(payload, separators=(",", ":"))
                 row.updated_at = now
                 session.add(row)
@@ -700,6 +701,8 @@ class JobStore:
                         "job transition hook failed", extra={"job_id": job_id}
                     )
             session.commit()
+        if terminal_metrics is not None:
+            self._record_terminal(status, *terminal_metrics)
         if not terminal:
             self._changed(status)
         return Settlement(status=status, transitioned=not terminal, cleaned=cleaned)
@@ -707,7 +710,7 @@ class JobStore:
     @staticmethod
     def _apply_terminal(
         row: Job, payload: dict[str, Any], outcome: JobOutcome, now: datetime
-    ) -> None:
+    ) -> tuple[str, float]:
         if row.started_at is None:
             # Even a Job that failed before useful work keeps the only valid
             # sequence: queued -> running -> terminal.
@@ -727,14 +730,18 @@ class JobStore:
         else:
             payload.pop("completion", None)
             result = outcome.value
+        duration = (ensure_utc(now) - ensure_utc(row.started_at)).total_seconds()
+        return result, duration
+
+    @staticmethod
+    def _record_terminal(status: JobStatus, result: str, duration: float) -> None:
         from app.core.metrics import record_job_terminal
 
-        duration = (ensure_utc(now) - ensure_utc(row.started_at)).total_seconds()
-        record_job_terminal(row.kind, result, duration)
+        record_job_terminal(status.kind, result, duration)
         logger.info(
             "job_terminal job_id=%s kind=%s duration_s=%.3f result=%s",
-            row.id,
-            row.kind.value,
+            status.job_id,
+            status.kind.value,
             duration,
             result,
         )
