@@ -47,7 +47,11 @@ ONE_WAY_OWNERS: Mapping[str, tuple[str, ...]] = {
     "app.modules.notifications": ("app.modules.administration",),
     "app.modules.printing": ("app.modules.library",),
     "app.modules.storage": ("app.modules.library", "app.modules.backups"),
-    "app.modules.work": ("app.modules.derivatives", "app.modules.ingestion"),
+    "app.modules.work": (
+        "app.modules.administration",
+        "app.modules.derivatives",
+        "app.modules.ingestion",
+    ),
     "app.core": ("app.api", "app.modules.library", "app.modules.storage"),
 }
 _KIND_STRENGTH = {"runtime": 0, "deferred": 1, "type": 2}
@@ -467,6 +471,21 @@ def imports(
         visit_SetComp = visit_ListComp
         visit_DictComp = visit_ListComp
         visit_GeneratorExp = visit_ListComp
+
+        def visit_With(self, node: ast.With | ast.AsyncWith) -> None:
+            suppressed_entry_failures = []
+            for index, item in enumerate(node.items):
+                if index:
+                    suppressed_entry_failures.append(self.aliases.copy())
+                self.visit(item.context_expr)
+                if item.optional_vars is not None:
+                    self.bind_target(item.optional_vars, frozenset())
+            for child in node.body:
+                self.visit(child)
+            for bindings in suppressed_entry_failures:
+                self.merge_aliases(bindings)
+
+        visit_AsyncWith = visit_With
 
         def visit_For(self, node: ast.For | ast.AsyncFor | ast.While) -> None:
             self.visit(node.test if isinstance(node, ast.While) else node.iter)

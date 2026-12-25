@@ -20,7 +20,8 @@ from printstash_core.mesh.similarity.budgets import MAX_ANALYSIS_FACES
 from printstash_core.search.point_inputs import PointRecipe
 from printstash_core.search.visual_inputs import VisualRecipe, mean_pool
 from sqlalchemy import Integer, cast, delete, literal, or_
-from sqlmodel import Session, select
+from sqlalchemy import select as sa_select
+from sqlmodel import Session, col, select
 
 from app.core.time import utcnow
 from app.db.models import (
@@ -37,6 +38,7 @@ from app.db.scopes import live
 from app.db.session import SessionFactory
 from app.modules.inference.configuration import embedding_provider
 from app.modules.inference.local import acquire_slot, release_slot
+from app.modules.inference.remote import RemoteEmbeddingProvider
 from app.modules.media import visual_render
 from app.modules.media.geometry_analysis import VisualViews, thumbnail_input
 from app.modules.search import (
@@ -58,8 +60,28 @@ class VisualSource:
     input_hash: str
 
 
+def _current_source(session: Session, item: VisualSource):
+    eligible = visual_sources.eligible(session).where(
+        col(File.model_id) == item.model_id
+    )
+    return (
+        select(File)
+        .join(Model, col(Model.id) == File.model_id)
+        .where(
+            File.id == item.file_id,
+            File.sha256 == item.input_hash,
+            File.model_id == item.model_id,
+            col(File.id).in_(eligible.correlate(None)),
+            live(File),
+            live(Model),
+        )
+        .execution_options(populate_existing=True)
+    )
+
+
 def pending_candidates(session: Session, generation: IndexGeneration, limit: int = 1):
     space = generations.contract(session, generation)
+    assert generation.id is not None
     deferred = (
         select(SearchIndexFailure.id)
         .where(
@@ -67,8 +89,8 @@ def pending_candidates(session: Session, generation: IndexGeneration, limit: int
             SearchIndexFailure.file_id == File.id,
             SearchIndexFailure.input_hash == File.sha256,
             or_(
-                SearchIndexFailure.state == "quarantined",
-                SearchIndexFailure.retry_after > utcnow(),
+                col(SearchIndexFailure.state) == "quarantined",
+                col(SearchIndexFailure.retry_after) > utcnow(),
             ),
         )
         .exists()
@@ -76,16 +98,22 @@ def pending_candidates(session: Session, generation: IndexGeneration, limit: int
     statement = (
         select(File)
         .where(
-            File.id.in_(visual_sources.missing(session, generation.id, space)),
+            col(File.id).in_(visual_sources.missing(session, generation.id, space)),
             ~deferred,
         )
-        .order_by(File.id)
+        .order_by(col(File.id))
         .limit(limit)
     )
-    rows = session.exec(statement.where(File.id > generation.passage_after_id)).all()
+    rows = session.exec(
+        statement.where(col(File.id) > generation.passage_after_id)
+    ).all()
     if not rows and generation.passage_after_id:
         rows = session.exec(statement).all()
-    return [VisualSource(row.id, row.model_id, row.sha256) for row in rows]
+    candidates = []
+    for row in rows:
+        assert row.id is not None
+        candidates.append(VisualSource(row.id, row.model_id, row.sha256))
+    return candidates
 
 
 def pending(session: Session, generation: IndexGeneration) -> VisualSource | None:
@@ -107,7 +135,7 @@ def embed_ready_thumbnails(
         for candidate in pending_candidates(session, generation, limit=8):
             if candidate.file_id == first.file_id:
                 continue
-            file = session.get(File, candidate.file_id)
+            file = session.exec(_current_source(session, candidate)).first()
             if file is None:
                 continue
             image = cached_thumbnail(session, file, recipe, context)
@@ -137,7 +165,9 @@ def copied_views(
         # complete native units from the exact same Space.
         row = session.exec(
             select(PassageVector)
-            .join(IndexGeneration, IndexGeneration.id == PassageVector.generation_id)
+            .join(
+                IndexGeneration, col(IndexGeneration.id) == PassageVector.generation_id
+            )
             .where(
                 IndexGeneration.space_id == generation.space_id,
                 IndexGeneration.id != generation.id,
@@ -154,12 +184,12 @@ def copied_views(
         return (vector,), None
     candidates = session.exec(
         select(IndexGeneration, EmbeddingSpace)
-        .join(EmbeddingSpace, EmbeddingSpace.id == IndexGeneration.space_id)
+        .join(EmbeddingSpace, col(EmbeddingSpace.id) == IndexGeneration.space_id)
         .where(
             IndexGeneration.id != generation.id,
-            EmbeddingSpace.profile.in_(visual_sources.PROFILES),
+            col(EmbeddingSpace.profile).in_(visual_sources.PROFILES),
         )
-        .order_by(IndexGeneration.id.desc())
+        .order_by(col(IndexGeneration.id).desc())
         .limit(100)
     ).all()
     for prior, row in candidates:
@@ -319,36 +349,26 @@ def publish(
     ):
         return False
     generation = session.get(IndexGeneration, generation_id, populate_existing=True)
+    assert generation is not None
     space = generations.contract(session, generation)
     recipe = visual_sources.recipe_for(space)
     if len(views) != (1 if isinstance(recipe, PointRecipe) else recipe.view_count):
         raise EmbeddingError("embedding_view_count_mismatch")
     # Lock both source rows before the insert-from-select fence on PostgreSQL.
-    current = session.exec(
-        select(File)
-        .join(Model, Model.id == File.model_id)
-        .where(
-            File.id == item.file_id,
-            File.sha256 == item.input_hash,
-            File.model_id == item.model_id,
-            live(File),
-            live(Model),
-        )
-        .with_for_update()
-    ).first()
+    current = session.exec(_current_source(session, item).with_for_update()).first()
     if current is None:
         return False
-    source = select(
+    source = sa_select(
         literal("model").label("subject_type"),
-        File.model_id.label("subject_id"),
-        File.model_id.label("model_id"),
-        File.id.label("file_id"),
+        col(File.model_id).label("subject_id"),
+        col(File.model_id).label("model_id"),
+        col(File.id).label("file_id"),
         cast(literal(None), Integer).label("passage_id"),
     ).where(
-        File.id == item.file_id,
-        File.sha256 == item.input_hash,
-        File.model_id == item.model_id,
-        File.id.in_(visual_sources.eligible(session)),
+        col(File.id) == item.file_id,
+        col(File.sha256) == item.input_hash,
+        col(File.model_id) == item.model_id,
+        col(File.id).in_(visual_sources.eligible(session)),
         select(IndexGeneration.id)
         .where(*generations.owned(generation_id, token))
         .exists(),
@@ -378,8 +398,8 @@ def publish(
                 raise EmbeddingError("embedding_source_changed")
         session.exec(
             delete(SearchIndexFailure).where(
-                SearchIndexFailure.generation_id == generation_id,
-                SearchIndexFailure.file_id == item.file_id,
+                col(SearchIndexFailure.generation_id) == generation_id,
+                col(SearchIndexFailure.file_id) == item.file_id,
             )
         )
         generation.processed += 1
@@ -434,7 +454,11 @@ def process(
     from app.modules.storage.capacity import CapacityManager, CapacityReservationHandle
 
     with sessions.scoped_session() as session:
-        generation = session.get(IndexGeneration, generation_id)
+        generation = session.exec(
+            select(IndexGeneration).where(*generations.owned(generation_id, token))
+        ).first()
+        if generation is None:
+            return
         space = generations.contract(session, generation)
         recipe = visual_sources.recipe_for(space)
         item = pending(session, generation)
@@ -459,6 +483,7 @@ def process(
                 # The exact encoder is canary-checked even for an empty library.
                 provider = embedding_provider(session, space)
                 session.rollback()
+                assert not isinstance(provider, RemoteEmbeddingProvider)
                 provider.validate(context=context)
                 if not generations.lock_owned(session, generation_id, token):
                     return
@@ -466,17 +491,18 @@ def process(
                     IndexGeneration, generation_id, populate_existing=True
                 )
                 generations._lock_cutover(session, generation_id)
+                assert generation is not None
                 generations.verify_counts(session, generation)
                 sample = session.exec(
                     select(PassageVector)
                     .where(
-                        PassageVector.id.in_(
+                        col(PassageVector.id).in_(
                             visual_sources.current_vectors(
                                 session, generation_id, space
                             )
                         )
                     )
-                    .order_by(PassageVector.id)
+                    .order_by(col(PassageVector.id))
                     .limit(1)
                 ).first()
                 if sample is not None:
@@ -502,8 +528,10 @@ def process(
             session.add(generation)
             session.commit()
             return
+        file = session.exec(_current_source(session, item)).first()
+        if file is None:
+            return
         copied = copied_views(session, generation, item, recipe)
-        file = session.get(File, item.file_id)
         session.expunge(file)
         provider = embedding_provider(session, space)
         total, indexed, _ = visual_sources.counts(session, generation_id, space)

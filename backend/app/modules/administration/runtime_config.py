@@ -27,6 +27,7 @@ from app.core.config import (
 from app.core.logging import get_logger
 from app.core.time import utcnow
 from app.db.models import File, LibraryRevision, SystemConfig
+from app.db.setup_state import is_configured
 from app.modules.administration import withheld_secrets as withheld
 from app.modules.storage.storage_providers import (
     SFTPProviderConfig,
@@ -42,7 +43,7 @@ from app.runtime.maintenance import guarded_storage_configuration
 from app.schemas.editing import EditingBase
 from app.schemas.production_costing import PricingRates
 
-from .config_repository import get_or_create, is_configured
+from .config_repository import get_or_create
 
 logger = get_logger(__name__)
 

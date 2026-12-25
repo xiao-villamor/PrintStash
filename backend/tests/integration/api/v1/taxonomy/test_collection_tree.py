@@ -568,6 +568,27 @@ class TestSearchCollections:
 
         assert _names(response) == ["Wall Brackets"]
 
+    def test_pages_equal_search_names_by_id(
+        self,
+        client: TestClient,
+        auth_headers: dict[str, str],
+        make_collection: MakeCollection,
+    ) -> None:
+        make_collection("bolts", parent=make_collection("Zinc"))
+        make_collection("Bolts", parent=make_collection("Brass"))
+        params = {"q": "bolt", "limit": 1}
+
+        first = client.get(SEARCH, params=params, headers=auth_headers)
+        assert _names(first) == ["bolts"]
+        second = client.get(
+            SEARCH,
+            params={**params, "cursor": first.json()["next_cursor"]},
+            headers=auth_headers,
+        )
+
+        assert _names(second) == ["Bolts"]
+        assert second.json()["next_cursor"] is None
+
     def test_pages_through_everything_for_an_empty_query(
         self,
         client: TestClient,

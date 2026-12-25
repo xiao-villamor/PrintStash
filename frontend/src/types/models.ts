@@ -1012,9 +1012,9 @@ export interface ShareLinkRead {
   id: number;
   model_id: number;
   expires_at: string;
-  revoked_at: string | null;
+  revoked_at?: string | null;
   allow_download: boolean;
-  revision_file_ids: number[] | null;
+  revision_file_ids?: number[] | null;
   access_count: number;
   created_at: string;
   is_active: boolean;

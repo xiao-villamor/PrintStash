@@ -86,7 +86,7 @@ function ShareForm({
   const [selectedRevisionIds, setSelectedRevisionIds] = useState<number[]>(
     initialRevision ? [initialRevision.id] : [],
   );
-  const [lastToken, setLastToken] = useState<string | null>(null);
+  const [newLink, setNewLink] = useState<{ id: number; url: string } | null>(null);
 
   const active = useRef(open);
   useEffect(() => {
@@ -113,7 +113,7 @@ function ShareForm({
       });
       if (!current()) return;
       const full = shareUrl(created.url);
-      setLastToken(full);
+      setNewLink({ id: created.id, url: full });
       const reached = await copyReached(full);
       if (!current()) return;
       if (reached) toast.success(uiText("Share link created and copied."));
@@ -131,7 +131,8 @@ function ShareForm({
 
   async function doRevoke(id: number) {
     try {
-      await revoke(id);
+      const revoked = await revoke(id);
+      if (current()) setNewLink((link) => (link?.id === revoked.id ? null : link));
     } catch (e) {
       if (current()) toast.error(e);
     }
@@ -192,7 +193,7 @@ function ShareForm({
               />
             )}
           </div>
-          {lastToken && <NewShareLink key={lastToken} lastToken={lastToken} current={current} />}
+          {newLink && <NewShareLink key={newLink.id} lastToken={newLink.url} current={current} />}
           <ActiveLinks list={list} doRevoke={doRevoke} />
         </div>
       </Modal>

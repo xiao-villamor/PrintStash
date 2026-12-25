@@ -26,10 +26,10 @@ from app.core.topology import (
     shared_runtime,
 )
 from app.db.session import get_session_factory, init_db
+from app.db.setup_state import is_configured
 from app.modules.administration.audit import (
     install_audit_listeners,
 )
-from app.modules.administration.config_repository import is_configured
 from app.modules.administration.runtime_config import (
     apply_environment_storage_provider,
     apply_overlay,

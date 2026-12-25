@@ -44,8 +44,9 @@ export function useModelShares(modelId: number, session: number, open: boolean) 
     },
     async revoke(id: number) {
       requireSessionVersion(session);
-      await revokeShare(id);
+      const revoked = await revokeShare(id);
       refresh();
+      return revoked;
     },
   };
 }

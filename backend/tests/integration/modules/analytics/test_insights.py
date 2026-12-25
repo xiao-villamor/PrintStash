@@ -7,6 +7,7 @@ import pytest
 from sqlmodel import select
 
 from app.db.models import InsightDirection, InsightFinding, InsightResolution, Printer
+from app.modules.analytics.insight_actions import RateInsight, record_feedback
 from app.modules.analytics.insight_statistics import DurationFinding, PrinterCohort
 from app.modules.analytics.insights import active_duration_findings, reconcile_duration
 
@@ -30,6 +31,35 @@ def evidence(make_printer, make_filament_profile):
 
 
 class TestDurationReconciliation:
+    def test_limits_duration_votes_to_the_current_episode(
+        self, db_session, evidence, make_user
+    ):
+        viewer, other = make_user(superuser=True), make_user(superuser=True)
+        reconcile_duration(db_session, _START, [evidence])
+        db_session.commit()
+        [finding] = active_duration_findings(db_session, 10, user_id=viewer.id)
+        record_feedback(
+            db_session,
+            finding.id,
+            viewer,
+            RateInsight(action="rate", opened_at=finding.opened_at, helpful=False),
+        )
+
+        [rated] = active_duration_findings(db_session, 10, user_id=viewer.id)
+        [unrated] = active_duration_findings(db_session, 10, user_id=other.id)
+        assert rated.helpful is False
+        assert unrated.helpful is None
+
+        reconcile_duration(db_session, _NEXT, [])
+        db_session.commit()
+        reconcile_duration(db_session, _LATER, [evidence])
+        db_session.commit()
+
+        [reopened] = active_duration_findings(db_session, 10, user_id=viewer.id)
+        assert reopened.id == finding.id
+        assert reopened.opened_at == _LATER
+        assert reopened.helpful is None
+
     def test_reconciles_the_same_subject_in_place(self, db_session, evidence):
         assert reconcile_duration(db_session, _START, [evidence])
         db_session.commit()

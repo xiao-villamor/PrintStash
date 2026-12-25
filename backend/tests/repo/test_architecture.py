@@ -268,6 +268,21 @@ class TestImports:
             ("enabled or (store := other())\nstore._client()", "runtime"),
             ("(store := other()) if enabled else None\nstore._client()", "runtime"),
             ("local = store\nlocal._client()", "runtime"),
+            ("with store._client() as store: pass", "runtime"),
+            ("with other() as local: store._client()", "runtime"),
+            (
+                "from contextlib import suppress\n"
+                "with suppress(FileNotFoundError), open('missing') as store: pass\n"
+                "store._client()",
+                "runtime",
+            ),
+            (
+                "async def f():\n"
+                "    from app.modules.storage import backend as store\n"
+                "    async with suppressor(), connect() as store: pass\n"
+                "    store._client()",
+                "deferred",
+            ),
             (
                 "class C:\n    store = other\n    def f(self): return store._client()",
                 "deferred",
@@ -303,6 +318,10 @@ class TestImports:
             "short-circuit-or",
             "conditional-expression",
             "module",
+            "with-manager",
+            "with-different-binding",
+            "with-suppressed-entry",
+            "async-with-suppressed-entry",
             "method",
             "function",
             "type",
@@ -352,6 +371,10 @@ class TestImports:
     @pytest.mark.parametrize(
         "use",
         [
+            "with other() as store: store._client()",
+            "with other() as (store, _): pass\nstore._client()",
+            "with other() as store, store._client(): pass",
+            "async def f():\n    async with other() as store: store._client()",
             "(store,) = (other(),)\nstore._client()",
             "(store,) = unknown()\nstore._client()",
             "local, *rest = (*values, store)\nlocal._client()",
@@ -378,6 +401,10 @@ class TestImports:
             "if TYPE_CHECKING:\n    local = store\nelse:\n    local._client()",
         ],
         ids=[
+            "with-binding",
+            "with-unpacked",
+            "with-next-manager",
+            "async-with-binding",
             "unpacked-call",
             "unknown-iterable",
             "starred-source",
@@ -1070,6 +1097,7 @@ class TestMutualOwnerDependencies:
             ("notifications", "administration", "notifications", "runtime_config"),
             ("work", "ingestion", "jobs", "staging_leases"),
             ("work", "derivatives", "contracts", "kinds"),
+            ("work", "administration", "sources", "config_repository"),
         ],
         ids=[
             "media",
@@ -1079,6 +1107,7 @@ class TestMutualOwnerDependencies:
             "notifications",
             "work",
             "work-derivatives",
+            "work-administration",
         ],
     )
     def test_rejects_reverse_module_imports(

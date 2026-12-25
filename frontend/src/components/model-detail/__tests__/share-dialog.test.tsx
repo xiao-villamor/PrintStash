@@ -183,7 +183,7 @@ describe("ShareDialog", () => {
       const view = renderShare({
         routes: {
           "GET /api/v1/models/1/shares": json([aShareLink()]),
-          "DELETE /api/v1/shares/1": json(null, 204),
+          "DELETE /api/v1/shares/1": json(aShareLink({ revoked_at: FROZEN_NOW, is_active: false })),
         },
       });
       const dialog = within(await screen.findByRole("dialog"));
@@ -377,12 +377,83 @@ describe("ShareDialog", () => {
   });
 
   describe("revoking a link", () => {
+    it.each([
+      { id: 1, outcome: "revoked", visible: false },
+      { id: 2, outcome: "different link", visible: true },
+      { id: 1, outcome: "refused", visible: true },
+    ])("updates the copy control after revocation: $outcome", async ({ id, outcome, visible }) => {
+      const user = userEvent.setup();
+      const revoked = aShareLink({ id, revoked_at: FROZEN_NOW, is_active: false });
+      const response = Promise.withResolvers<Response>();
+      const view = renderShare();
+      const dialog = within(await screen.findByRole("dialog"));
+      await dialog.findByText("No share links yet.");
+      view.route({
+        "GET /api/v1/models/1/shares": json(
+          id === 1 ? [aShareLink()] : [aShareLink({ id }), aShareLink()],
+        ),
+        [`DELETE /api/v1/shares/${id}`]: () => response.promise,
+      });
+      await user.click(dialog.getByRole("button", { name: "Create link" }));
+      const url = await dialog.findByDisplayValue(/\/share\/abc123/);
+      const copy = dialog.getByRole("button", { name: "Copy link" });
+      const [revoke] = await dialog.findAllByRole("button", { name: /Revoke/ });
+      view.route({ "GET /api/v1/models/1/shares": json({ detail: "unavailable" }, 503) });
+
+      await user.click(revoke);
+
+      expect(view.requestsWithMethod("DELETE")).toHaveLength(1);
+      expect(copy).toBeVisible();
+      await act(async () =>
+        response.resolve(
+          outcome === "refused" ? json({ detail: "permission_denied" }, 403) : json(revoked),
+        ),
+      );
+      if (outcome !== "refused") await dialog.findByRole("alert");
+      expect(dialog.queryByDisplayValue(/\/share\/abc123/)).toBe(visible ? url : null);
+      expect(dialog.queryByRole("button", { name: "Copy link" })).toBe(visible ? copy : null);
+    });
+
+    it("keeps a newer link when the previous revocation finishes", async () => {
+      const user = userEvent.setup();
+      const response = Promise.withResolvers<Response>();
+      const view = renderShare();
+      const dialog = within(await screen.findByRole("dialog"));
+      await dialog.findByText("No share links yet.");
+      view.route({
+        "GET /api/v1/models/1/shares": json([aShareLink()]),
+        "DELETE /api/v1/shares/1": () => response.promise,
+      });
+      const create = dialog.getByRole("button", { name: "Create link" });
+      await user.click(create);
+      await dialog.findByDisplayValue(/\/share\/abc123/);
+      await user.click(await dialog.findByRole("button", { name: /Revoke/ }));
+      expect(view.requestsWithMethod("DELETE")).toHaveLength(1);
+
+      const next = aCreatedShareLink({ id: 2, token: "next", url: "/share/next" });
+      view.route({
+        "POST /api/v1/models/1/shares": json(next, 201),
+        "GET /api/v1/models/1/shares": json([aShareLink({ id: 2 }), aShareLink()]),
+      });
+      await user.click(create);
+      const url = await dialog.findByDisplayValue(/\/share\/next/);
+      await dialog.findAllByRole("button", { name: /Revoke/ });
+      view.route({ "GET /api/v1/models/1/shares": json([aShareLink({ id: 2 })]) });
+      await act(async () =>
+        response.resolve(json(aShareLink({ revoked_at: FROZEN_NOW, is_active: false }))),
+      );
+
+      await dialog.findByRole("button", { name: /Revoke/ });
+      expect(url).toBeVisible();
+      expect(dialog.getByRole("button", { name: "Copy link" })).toBeVisible();
+    });
+
     it("revokes the link the user chose", async () => {
       const user = userEvent.setup();
       const { requestsWithMethod } = renderShare({
         routes: {
           "GET /api/v1/models/1/shares": json([aShareLink()]),
-          "DELETE /api/v1/shares/1": json(null, 204),
+          "DELETE /api/v1/shares/1": json(aShareLink({ revoked_at: FROZEN_NOW, is_active: false })),
         },
       });
       await screen.findByRole("dialog");

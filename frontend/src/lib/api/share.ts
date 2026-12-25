@@ -1,4 +1,4 @@
-import { getJson, getPublicJson, sendAction, sendJson } from "@/lib/api/request";
+import { getJson, getPublicJson, requestApi, sendJson } from "@/lib/api/request";
 import { PublicModelRead, ShareLinkCreate, ShareLinkCreated, ShareLinkRead } from "@/types";
 
 // Public (unauthenticated) — used by the /share/:token page.
@@ -40,6 +40,6 @@ export function listModelShares(
   return getJson<ShareLinkRead[]>(`/api/v1/models/${modelId}/shares`, options);
 }
 
-export function revokeShare(shareId: number): Promise<void> {
-  return sendAction(`/api/v1/shares/${shareId}`, "DELETE");
+export function revokeShare(shareId: number): Promise<ShareLinkRead> {
+  return requestApi<ShareLinkRead>(`/api/v1/shares/${shareId}`, { method: "DELETE" });
 }
