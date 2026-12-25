@@ -83,10 +83,7 @@ class Statistics(Enum):
 
 
 @pytest.fixture(params=list(Statistics), ids=lambda kept: kept.value)
-def settle(request, db_session):
-    def analyze(statement: str = "ANALYZE") -> None:
-        db_session.connection().exec_driver_sql(statement)
-
+def settle(request, db_session, no_planner_statistics):
     gathered = False
 
     def run() -> None:
@@ -94,15 +91,11 @@ def settle(request, db_session):
         if request.param is Statistics.FRESH or (
             request.param is Statistics.STALE and not gathered
         ):
-            analyze()
+            db_session.connection().exec_driver_sql("ANALYZE")
             gathered = True
         db_session.commit()
 
-    yield run
-    if gathered:
-        analyze("DELETE FROM sqlite_stat1")
-        analyze("ANALYZE sqlite_schema")
-        db_session.commit()
+    return run
 
 
 class TestPageWork:
