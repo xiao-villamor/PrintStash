@@ -81,12 +81,10 @@ test.describe("filter choices with thousands of tags", () => {
     await page.keyboard.press("PageDown");
     await expect(tag(page, 0)).not.toBeInViewport();
 
-    const steps = await picker.getByRole("listitem").evaluateAll((rows) =>
-      rows.slice(2, -2).map((row, index) => {
-        const next = rows[index + 3]!.getBoundingClientRect();
-        return Math.abs(next.top - row.getBoundingClientRect().bottom);
-      }),
-    );
+    const steps = await picker.getByRole("list").evaluate((list) => {
+      const rows = [...list.children].map((row) => row.getBoundingClientRect());
+      return rows.slice(2, -2).map((row, index) => Math.abs(rows[index + 3]!.top - row.bottom));
+    });
 
     expect(steps.length).toBeGreaterThan(15);
     expect(Math.max(...steps)).toBeLessThan(0.1);
@@ -200,6 +198,18 @@ test.describe("filter choices with thousands of tags", () => {
 
     await expect(tag(page, TAGS - 1)).toBeInViewport({ ratio: 1 });
     expect(await picker.evaluate((sheet) => sheet.scrollWidth <= sheet.clientWidth)).toBe(true);
+  });
+
+  test("starts at the first tag after scrolling down to its category", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto("/");
+    const picker = await openPicker(page);
+    const category = picker.getByRole("button", { name: "Tags", exact: true });
+    await category.evaluate((row) => row.scrollIntoView({ block: "start" }));
+
+    await category.click();
+
+    await expect(tag(page, 0)).toBeInViewport({ ratio: 1 });
   });
 
   test("moves nothing while scrolling with reduced motion", async ({ page }) => {

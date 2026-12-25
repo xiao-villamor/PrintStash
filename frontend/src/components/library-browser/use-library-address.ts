@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import type { LibraryFilterField } from "@/components/library-filter-picker";
 import { collectionIdentity } from "@/features/library/collection-navigation";
+import type { LibraryFilterField } from "@/components/library-filter-categories";
 import {
   narrowsLibrary,
   readLibraryFilters,
