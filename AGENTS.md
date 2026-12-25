@@ -147,9 +147,9 @@ Link the file, PR or commit instead of retelling it, and leave out what you
 checked and found fine. Say what you did not verify. Claim a push, a green check
 or a fix only from the command that shows it for the current commit.
 
-Text posted for someone else, such as an issue reply, is one comment of two or
-three plain sentences in their language, without formatting: what changed, when
-they get it, what you need from them.
+Text posted for someone else, such as an issue reply, is one comment in their
+language, under 60 words and without formatting: what changed, when they get it,
+what you need from them.
 
 ## Task completion
 
