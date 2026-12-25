@@ -177,16 +177,18 @@ class _AnyUses(ast.NodeVisitor):
     def visit_Assign(self, node: ast.Assign | ast.AnnAssign) -> None:
         if isinstance(node, ast.AnnAssign):
             self._visit_expression(node.annotation)
-            if node.value is None:
+            value = node.value
+            if value is None:
                 return
             targets = [node.target]
             self._visit_expression(
-                node.value, is_type=self._typing_name(node.annotation) == "TypeAlias"
+                value, is_type=self._typing_name(node.annotation) == "TypeAlias"
             )
         else:
             targets = node.targets
-            self._visit_assignment_value(node.value)
-        binding = self._typing_name(node.value)
+            value = node.value
+            self._visit_assignment_value(value)
+        binding = self._typing_name(value)
         for target in targets:
             self.visit(target)
             if binding == "cast" and isinstance(target, ast.Name):

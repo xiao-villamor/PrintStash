@@ -353,6 +353,93 @@ class TestImports:
         }
         assert {d.kind for d in dependencies if d.symbol == "_client"} == {kind}
 
+    @pytest.mark.parametrize(
+        "body",
+        [
+            "from app.modules.storage import backend as store\n"
+            "    def call(): return store._value",
+            "def call(): return store._value\n"
+            "    from app.modules.storage import backend as store",
+            "call = lambda: store._value\n"
+            "    from app.modules.storage import backend as store",
+            "def call():\n"
+            "        def inner(): return store._value\n"
+            "        return inner()\n"
+            "    from app.modules.storage import backend as store",
+            "def call(): return store._value\n"
+            "    from app.modules.storage import backend as store\n"
+            "    call()\n"
+            "    store = other",
+            "from app.modules.storage import backend as store\n"
+            "    def call(saved=store): return saved._value\n"
+            "    store = other",
+        ],
+        ids=[
+            "earlier",
+            "later",
+            "lambda",
+            "nested",
+            "used-before-replacement",
+            "default",
+        ],
+    )
+    def test_tracks_captured_module(self, body):
+        source = f"def demo(other):\n    {body}\n    return call()"
+
+        dependencies = imports(source, "app.modules.library.commands")
+
+        assert {(d.target, d.kind) for d in dependencies if d.symbol == "_value"} == {
+            ("app.modules.storage.backend", "deferred")
+        }
+
+    @pytest.mark.parametrize(
+        ("definition", "use"),
+        [
+            ("def call(store): return store._value", "return call(other)"),
+            ("def call(): store = other; return store._value", "return call()"),
+            ("def call(): return store._value", "store = other\n    return call()"),
+            ("call = lambda: store._value", "store = other\n    return call()"),
+        ],
+        ids=["parameter", "local", "replaced", "lambda-replaced"],
+    )
+    def test_ignores_shadowed_capture(self, definition, use):
+        source = (
+            f"def demo(other):\n    {definition}\n"
+            "    from app.modules.storage import backend as store\n"
+            f"    {use}"
+        )
+
+        dependencies = imports(source, "app.modules.library.commands")
+
+        assert not {d for d in dependencies if d.symbol == "_value"}
+
+    def test_tracks_capture_across_exclusive_branches(self):
+        source = (
+            "def demo(other, enabled):\n"
+            "    from app.modules.storage import backend as store\n"
+            "    def call(): return store._value\n"
+            "    if enabled:\n"
+            "        store = other\n"
+            "        return call()\n"
+            "    else:\n"
+            "        return call()"
+        )
+        deps = imports(source, "app.modules.library.commands")
+        assert {(d.target, d.kind) for d in deps if d.symbol == "_value"} == {
+            ("app.modules.storage.backend", "deferred")
+        }
+
+    def test_ignores_capture_replaced_before_first_use(self):
+        source = (
+            "def demo(other):\n"
+            "    from app.modules.storage import backend as store\n"
+            "    def call(): return store._value\n"
+            "    store = other\n"
+            "    return call()"
+        )
+
+        assert violations(imports(source, "app.modules.library.commands")) == set()
+
     def test_tracks_qualified_module_default(self):
         source = (
             "import app.modules.storage.backend\n"
@@ -1133,6 +1220,7 @@ class TestMutualOwnerDependencies:
             ("printing", "library", "costing", "multipart_models"),
             ("notifications", "administration", "notifications", "runtime_config"),
             ("sources", "administration", "edits", "runtime_config"),
+            ("storage", "ingestion", "migration_census", "artifact_uploads"),
             ("work", "ingestion", "jobs", "staging_leases"),
             ("work", "derivatives", "contracts", "kinds"),
             ("work", "administration", "sources", "config_repository"),
@@ -1147,6 +1235,7 @@ class TestMutualOwnerDependencies:
             "printing",
             "notifications",
             "sources-administration",
+            "storage-ingestion",
             "work",
             "work-derivatives",
             "work-administration",

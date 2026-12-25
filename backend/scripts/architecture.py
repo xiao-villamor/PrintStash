@@ -28,7 +28,7 @@ import json
 import subprocess
 import sys
 from collections import Counter, defaultdict
-from collections.abc import Mapping, Set
+from collections.abc import Callable, Mapping, Set
 from dataclasses import dataclass
 from importlib.util import resolve_name
 from io import BytesIO
@@ -49,7 +49,11 @@ ONE_WAY_OWNERS: Mapping[str, tuple[str, ...]] = {
     "app.modules.notifications": ("app.modules.administration",),
     "app.modules.printing": ("app.modules.library",),
     "app.modules.sources": ("app.modules.administration",),
-    "app.modules.storage": ("app.modules.library", "app.modules.backups"),
+    "app.modules.storage": (
+        "app.modules.library",
+        "app.modules.backups",
+        "app.modules.ingestion",
+    ),
     "app.modules.work": (
         "app.modules.administration",
         "app.modules.derivatives",
@@ -146,12 +150,31 @@ def imports(
             map(irrefutable, pattern.patterns)
         )
 
+    class Closure:
+        """Analyze a body once with the bindings from all its possible uses."""
+
+        def __init__(self, visit: Callable[[Aliases], None]) -> None:
+            self.visit = visit
+            self.captured: Aliases | None = None
+
+        def observe(self, aliases: Aliases) -> None:
+            if self.captured is None:
+                self.captured = aliases.copy()
+                return
+            for key, bindings in aliases.items():
+                self.captured[key] = self.captured.get(key, frozenset()) | bindings
+
+        def resolve(self, final: Aliases) -> None:
+            self.visit(final if self.captured is None else self.captured)
+
     class Visitor(ast.NodeVisitor):
         runtime = True
         annotation = False
 
         def __init__(self) -> None:
             self.aliases: Aliases = {}
+            self.closures: dict[str, Closure] = {}
+            self.bodies: list[Closure] = []
             self.conditional_values: dict[ast.IfExp | ast.BoolOp, Bindings] = {}
             self.class_parent: Aliases | None = None
             self.breaks: list[list[Aliases]] = []
@@ -226,8 +249,14 @@ def imports(
             self.aliases.pop(node.name, None)
             self.class_parent = parent
 
+        def visit_Name(self, node: ast.Name) -> None:
+            if isinstance(node.ctx, ast.Load) and (body := self.closures.get(node.id)):
+                body.observe(self.aliases)
+
         def visit_FunctionDef(
-            self, node: ast.FunctionDef | ast.AsyncFunctionDef | ast.Lambda
+            self,
+            node: ast.FunctionDef | ast.AsyncFunctionDef | ast.Lambda,
+            binding: str | None = None,
         ) -> None:
             args = node.args
             positional = [*args.posonlyargs, *args.args]
@@ -261,22 +290,37 @@ def imports(
                 if node.returns:
                     self.visit_annotation(node.returns)
                 self.aliases.pop(node.name, None)
+                binding = node.name
 
-            previous = self.aliases
-            parent = self.class_parent
-            self.aliases = (previous if parent is None else parent).copy()
-            self.class_parent = None
-            for parameter in parameters:
-                self.aliases.pop(parameter.arg, None)
-            self.aliases.update(defaults)
-            if isinstance(node, ast.Lambda):
-                self.visit(node.body)
-            else:
-                for statement in node.body:
-                    self.visit(statement)
+            child = Visitor()
+            child.depth = self.depth
+            child.runtime = self.runtime
+            child.annotation = self.annotation
             self.depth -= 1
-            self.class_parent = parent
-            self.aliases = previous
+
+            def visit_body(captured: Aliases) -> None:
+                child.aliases = captured.copy()
+                for parameter in parameters:
+                    child.aliases.pop(parameter.arg, None)
+                child.aliases.update(defaults)
+                if isinstance(node, ast.Lambda):
+                    child.visit(node.body)
+                else:
+                    for statement in node.body:
+                        child.visit(statement)
+                for body in child.bodies:
+                    body.resolve(child.aliases)
+
+            # Collect uses across branches before resolving a named closure.
+            # Defaults above still see the bindings at definition time.
+            if binding is not None and self.depth and self.class_parent is None:
+                closure = Closure(visit_body)
+                self.closures[binding] = closure
+                self.bodies.append(closure)
+            else:
+                visit_body(
+                    self.aliases if self.class_parent is None else self.class_parent
+                )
 
         visit_AsyncFunctionDef = visit_FunctionDef
         visit_Lambda = visit_FunctionDef
@@ -331,7 +375,23 @@ def imports(
         def visit_Assign(self, node: ast.Assign) -> None:
             elements = fixed_elements(node.value)
             items = []
-            if elements is None:
+            if (
+                isinstance(node.value, ast.Name)
+                and (closure := self.closures.get(node.value.id))
+                and all(isinstance(target, ast.Name) for target in node.targets)
+            ):
+                for target in node.targets:
+                    if isinstance(target, ast.Name):
+                        self.closures[target.id] = closure
+                        self.aliases.pop(target.id, None)
+                return
+            if (
+                isinstance(node.value, ast.Lambda)
+                and len(node.targets) == 1
+                and isinstance(node.targets[0], ast.Name)
+            ):
+                self.visit_FunctionDef(node.value, node.targets[0].id)
+            elif elements is None:
                 self.visit(node.value)
             else:
                 for element in elements:

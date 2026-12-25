@@ -19,10 +19,12 @@ serves fakes over HTTP) and a check that the runtime package declares no
 from __future__ import annotations
 
 import ast
+import unicodedata
 from pathlib import Path
 
 import pytest
 
+from scripts.architecture import imports, module_name
 from tests.paths import BACKEND_DIR, CORE_PACKAGE_ROOT
 
 CORE_ROOT = CORE_PACKAGE_ROOT
@@ -427,14 +429,19 @@ BACKGROUND_TASK_OWNERS = {
 }
 
 
-def _imported_roots(tree: ast.AST) -> set[str]:
-    roots: set[str] = set()
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
-            roots.update(alias.name.split(".", 1)[0] for alias in node.names)
-        elif isinstance(node, ast.ImportFrom) and node.module:
-            roots.add(node.module.split(".", 1)[0])
-    return roots
+def _imports_dbos_outside_engine(module: Path, source: str) -> bool:
+    if ENGINE_ROOT in module.parents:
+        return False
+    identifiers = unicodedata.normalize("NFKC", source)
+    if "dbos" not in identifiers and "importlib" not in identifiers:
+        return False
+    dependencies = imports(
+        source,
+        module_name(module, BACKEND_DIR),
+        package=module.name == "__init__.py",
+        filename=str(module),
+    )
+    return any(dep.target.partition(".")[0] == "dbos" for dep in dependencies)
 
 
 ASYNCIO_SCHEDULERS = {"create_task", "ensure_future"}
@@ -466,13 +473,14 @@ def _worker_loop(node: ast.While) -> bool:
             "is_stopping",
             "stopping",
             "should_stop",
+            "shutdown_requested",
             "stopped",
             "is_stopped",
             "closed",
             "is_closed",
         }
     else:
-        names = {"running", "is_running", "should_run"}
+        names = {"running", "is_running", "should_run", "keep_running"}
     if (
         isinstance(condition, ast.Call)
         and not condition.args
@@ -533,18 +541,16 @@ class _SchedulerReferences(_ScopedReferences):
             "<thread_result>" if self._thread_result(value) else self.reference(value)
         )
 
+    def _awaits_thread(self, value: ast.expr) -> bool:
+        if self._thread_result(value):
+            return True
+        return isinstance(value, ast.Call) and (
+            any(map(self._awaits_thread, value.args))
+            or any(self._awaits_thread(kw.value) for kw in value.keywords)
+        )
+
     def visit_Await(self, node: ast.Await) -> None:
-        value = node.value
-        if self.in_worker_loop and (
-            self._thread_result(value)
-            or (
-                isinstance(value, ast.Call)
-                and (
-                    any(map(self._thread_result, value.args))
-                    or any(self._thread_result(kw.value) for kw in value.keywords)
-                )
-            )
-        ):
+        if self.in_worker_loop and self._awaits_thread(node.value):
             self.found = True
         self.generic_visit(node)
 
@@ -582,12 +588,46 @@ class TestBackgroundWorkBoundaries:
     stands in for it.
     """
 
+    @pytest.mark.parametrize(
+        "source",
+        [
+            "import dbos",
+            "from dbos import DBOS",
+            "import importlib\nimportlib.import_module('dbos')",
+            "import importlib as lib\nlib.import_module('dbos.runtime')",
+            "from importlib import import_module as load\nload(name='dbos')",
+            "def run():\n"
+            "    def call(): return load('dbos')\n"
+            "    callback = call\n"
+            "    from importlib import import_module as load\n"
+            "    return callback()",
+        ],
+    )
+    def test_rejects_dbos_imports_outside_the_engine(self, source: str) -> None:
+        assert _imports_dbos_outside_engine(APP_ROOT / "main.py", source)
+
+    @pytest.mark.parametrize(
+        ("module", "source"),
+        [
+            (
+                ENGINE_ROOT / "adapter.py",
+                "import importlib\nimportlib.import_module('dbos')",
+            ),
+            (APP_ROOT / "main.py", "import importlib\nrecord('dbos')"),
+            (
+                APP_ROOT / "main.py",
+                "from other import import_module\nimport_module('dbos')",
+            ),
+        ],
+    )
+    def test_allows_legitimate_dbos_references(self, module: Path, source: str) -> None:
+        assert not _imports_dbos_outside_engine(module, source)
+
     def test_only_the_engine_adapter_imports_dbos(self) -> None:
         offenders = [
             str(module.relative_to(BACKEND_DIR))
             for module in sorted(APP_ROOT.rglob("*.py"))
-            if ENGINE_ROOT not in module.parents
-            and "dbos" in _imported_roots(ast.parse(module.read_text(encoding="utf-8")))
+            if _imports_dbos_outside_engine(module, module.read_text(encoding="utf-8"))
         ]
 
         assert not offenders, f"dbos imported outside app/runtime/engine: {offenders}"
@@ -596,7 +636,7 @@ class TestBackgroundWorkBoundaries:
         offenders = [
             str(module)
             for module in sorted(RUNTIME_ROOT.rglob("*.py"))
-            if "dbos" in _imported_roots(ast.parse(module.read_text(encoding="utf-8")))
+            if _imports_dbos_outside_engine(module, module.read_text(encoding="utf-8"))
         ]
 
         assert not offenders
@@ -845,6 +885,47 @@ class TestBackgroundWorkBoundaries:
                 "    while running(): await asyncio.to_thread(drain)",
                 True,
                 id="worker-running-predicate",
+            ),
+            pytest.param(
+                "import asyncio\nasync def worker():\n"
+                "    while not shutdown_requested(): await asyncio.to_thread(take_next_job)",
+                True,
+                id="worker-shutdown-requested",
+            ),
+            pytest.param(
+                "import asyncio\nasync def worker():\n"
+                "    while keep_running(): await asyncio.to_thread(take_next_job)",
+                True,
+                id="worker-keep-running",
+            ),
+            pytest.param(
+                "import asyncio\nasync def worker():\n"
+                "    while True: await asyncio.shield("
+                "asyncio.wait_for(asyncio.to_thread(take_next_job), timeout=1))",
+                True,
+                id="worker-nested-shield",
+            ),
+            pytest.param(
+                "import asyncio as aio\nasync def worker(self):\n"
+                "    while not self._shutdown_requested():\n"
+                "        pending = aio.to_thread(take_next_job)\n"
+                "        await aio.wait_for(fut=aio.shield(pending), timeout=1)",
+                True,
+                id="worker-nested-pending",
+            ),
+            pytest.param(
+                "import asyncio\nasync def route(items):\n"
+                "    while items: await asyncio.shield("
+                "asyncio.wait_for(asyncio.to_thread(items.pop), timeout=1))",
+                False,
+                id="bounded-nested-thread",
+            ),
+            pytest.param(
+                "import asyncio\nasync def route():\n"
+                "    while keep_running(): return await asyncio.shield("
+                "asyncio.wait_for(asyncio.to_thread(read), timeout=1))",
+                False,
+                id="foreground-nested-thread",
             ),
             pytest.param(
                 "from asyncio import to_thread as offload\n"

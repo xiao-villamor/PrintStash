@@ -34,7 +34,7 @@ import {
   deletePrinterFile,
   startPrinterFile,
 } from "@/lib/api/printers";
-import type { PrinterRead, StartPrinterFile } from "@/types";
+import type { PrinterFileRead, PrinterRead, StartPrinterFile } from "@/types";
 
 export const printerKeys = {
   all: ["printers"] as const,
@@ -298,7 +298,12 @@ export function usePrinterResources(
 
 type PrinterFileChange =
   | { kind: "sync"; printerId: number; signal: AbortSignal }
-  | { kind: "delete"; printerId: number; fileId: number; signal: AbortSignal }
+  | {
+      kind: "delete";
+      printerId: number;
+      file: Pick<PrinterFileRead, "id" | "delete_etag">;
+      signal: AbortSignal;
+    }
   | { kind: "start"; printerId: number; payload: StartPrinterFile; signal: AbortSignal };
 
 /** Acknowledged file lists replace cancelled obsolete reads, within the caller's view lifetime. */
@@ -327,7 +332,7 @@ export function usePrinterFileMutation() {
         const files =
           change.kind === "sync"
             ? await syncPrinterFiles(change.printerId, { signal: request.signal })
-            : await deletePrinterFile(change.printerId, change.fileId, { signal: request.signal });
+            : await deletePrinterFile(change.printerId, change.file, { signal: request.signal });
         request.assertCurrent();
         await client.cancelQueries({ queryKey: printerKeys.files(change.printerId), exact: true });
         request.assertCurrent();

@@ -5,6 +5,7 @@ from __future__ import annotations
 import stat
 from datetime import datetime, timedelta
 from pathlib import Path
+from typing import TYPE_CHECKING, TypedDict
 
 from sqlalchemy import or_
 from sqlmodel import Session, col, select
@@ -30,6 +31,9 @@ from app.modules.work.staging_receipts import (
 )
 
 from .staging_leases import quarantine_owned_file
+
+if TYPE_CHECKING:
+    from app.modules.storage.storage_inventory import StorageInventory
 
 
 def release_lease(session: Session, lease: StagingLease) -> bool:
@@ -219,6 +223,38 @@ def prune_expired(
         )
     session.flush()
     return removed, unlinked
+
+
+class StagingCleanupResult(TypedDict):
+    leases_removed: int
+    files_removed: int
+    inventory: StorageInventory
+
+
+def cleanup_expired_staging(session: Session, actor: User) -> StagingCleanupResult:
+    """Explicit cleanup delegates receipt validation to the existing owner."""
+    from app.modules.administration import audit
+    from app.modules.storage.capacity_observability import record_cleanup
+    from app.modules.storage.storage_backend.runtime import get_backend
+    from app.modules.storage.storage_inventory import inventory, record_sample
+
+    try:
+        removed, unlinked = prune_expired(session, backend=get_backend())
+    except Exception:
+        record_cleanup("staging", "error")
+        raise
+    session.commit()
+    audit.record(
+        session,
+        action="storage.cleanup_expired_staging",
+        resource_type="storage",
+        actor_id=actor.id,
+        diff={"leases_removed": removed, "files_removed": unlinked},
+    )
+    current = inventory(session)
+    record_sample(session, current)
+    record_cleanup("staging", "success")
+    return {"leases_removed": removed, "files_removed": unlinked, "inventory": current}
 
 
 # An upload streams into ``_incoming`` before its lease commits, so a process

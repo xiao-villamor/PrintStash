@@ -893,31 +893,6 @@ def logical_drilldown(
     ]
 
 
-def cleanup_expired_staging(session: Session, actor: User) -> dict:
-    """Explicit cleanup delegates receipt validation to the existing owner."""
-    from app.modules.administration import audit
-    from app.modules.ingestion.staging_cleanup import prune_expired
-    from app.modules.storage.capacity_observability import record_cleanup
-
-    try:
-        removed, unlinked = prune_expired(session, backend=get_backend())
-    except Exception:
-        record_cleanup("staging", "error")
-        raise
-    session.commit()
-    audit.record(
-        session,
-        action="storage.cleanup_expired_staging",
-        resource_type="storage",
-        actor_id=actor.id,
-        diff={"leases_removed": removed, "files_removed": unlinked},
-    )
-    current = inventory(session)
-    record_sample(session, current)
-    record_cleanup("staging", "success")
-    return {"leases_removed": removed, "files_removed": unlinked, "inventory": current}
-
-
 def cleanup_derived_cache(session: Session, actor: User) -> dict:
     """Queue deletion only for exact, receipt-verified rebuildable STL caches."""
     from app.modules.administration import audit

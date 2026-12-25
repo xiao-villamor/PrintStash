@@ -34,6 +34,7 @@ import {
   printerCapabilities,
 } from "@/test-support/factories";
 import { json, memberSession, renderApp, type RenderAppOptions } from "@/test-support/render";
+import { printerKeys } from "@/features/printers/queries";
 import { queryClient } from "@/lib/query-client";
 import { writePrinterCardImagePreference } from "@/lib/printer-card-display";
 import { setEventSocketFactory, type EventSocket } from "@/lib/events";
@@ -1760,6 +1761,41 @@ describe("PrinterDetailPage", () => {
       await user.click(await screen.findByRole("button", { name: /Delete/ }));
 
       expect(requestsWithMethod("DELETE")).toHaveLength(0);
+    });
+
+    it("keeps the original delete tag when inventory reuses the file ID", async () => {
+      const user = userEvent.setup();
+      const original = aPrinterFile({ delete_etag: '"original"' });
+      const replacement = aPrinterFile({
+        remote_filename: "replacement.gcode",
+        delete_etag: '"new"',
+      });
+      const tags: (string | null)[] = [];
+      const app = renderPrinter({
+        routes: {
+          "GET /api/v1/printers/4/files": json([original]),
+          "DELETE /api/v1/printers/4/files/50": (_, init) => {
+            const tag = new Headers(init?.headers).get("If-Match");
+            tags.push(tag);
+            return tag === original.delete_etag ? json({ detail: "file_changed" }, 412) : json([]);
+          },
+        },
+      });
+      await openFiles(user);
+      const table = await screen.findByRole("table", { name: "Printer files" });
+      await user.click(await screen.findByRole("button", { name: "Delete" }));
+      const dialog = await screen.findByRole("dialog", { name: "Delete printer file?" });
+
+      act(() => {
+        app.client.setQueryData(printerKeys.files(4), [replacement]);
+      });
+      await within(table).findByText("replacement.gcode");
+      expect(dialog).toHaveTextContent("bracket.gcode");
+      await user.click(within(dialog).getByRole("button", { name: "Delete" }));
+
+      await waitFor(() => expect(dialog).not.toBeInTheDocument());
+      expect(tags).toEqual(['"original"']);
+      expect(within(table).getByText("replacement.gcode")).toBeVisible();
     });
 
     it("deletes the file once confirmed", async () => {

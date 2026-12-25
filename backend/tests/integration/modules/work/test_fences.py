@@ -29,12 +29,16 @@ class TestRead:
         newer = fences.begin_read(db_session, "first")
         db_session.commit()
 
+        assert not fences.read_is_current(db_session, initial)
+        assert fences.read_is_current(db_session, newer)
         assert not fences.consume_read(db_session, initial)
         assert fences.consume_read(db_session, newer)
         db_session.rollback()
 
+        assert fences.read_is_current(db_session, newer)
         assert fences.consume_read(db_session, newer)
         db_session.commit()
+        assert not fences.read_is_current(db_session, newer)
         assert not fences.consume_read(db_session, newer)
         assert fences.consume_read(db_session, neighbor)
 
@@ -44,6 +48,7 @@ class TestRead:
         holder = fences.begin_read(db_session, "first")
         db_session.commit()
         now += timedelta(seconds=settings.fence_ttl_seconds)
+        assert not fences.read_is_current(db_session, holder)
         assert not fences.consume_read(db_session, holder)
 
 

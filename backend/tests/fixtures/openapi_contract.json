@@ -30618,6 +30618,11 @@
             "title": "Created At",
             "type": "string"
           },
+          "delete_etag": {
+            "description": "Send this exact value in If-Match to delete the observed file.",
+            "title": "Delete Etag",
+            "type": "string"
+          },
           "file_id": {
             "anyOf": [
               {
@@ -30759,6 +30764,7 @@
         },
         "required": [
           "id",
+          "delete_etag",
           "printer_id",
           "remote_filename",
           "matched_by",
@@ -75321,6 +75327,24 @@
               "title": "Printer File Id",
               "type": "integer"
             }
+          },
+          {
+            "description": "Required delete_etag from the selected printer file.",
+            "in": "header",
+            "name": "if-match",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Required delete_etag from the selected printer file.",
+              "title": "If-Match"
+            }
           }
         ],
         "responses": {
@@ -75338,6 +75362,9 @@
             },
             "description": "Successful Response"
           },
+          "412": {
+            "description": "The selected file has changed. Refresh the selection."
+          },
           "422": {
             "content": {
               "application/json": {
@@ -75347,6 +75374,9 @@
               }
             },
             "description": "Validation Error"
+          },
+          "428": {
+            "description": "The If-Match header is required."
           }
         },
         "security": [

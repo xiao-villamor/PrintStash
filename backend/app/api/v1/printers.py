@@ -11,6 +11,7 @@ from typing import Annotated, Awaitable, Callable, List, Optional
 from fastapi import (
     APIRouter,
     Depends,
+    Header,
     HTTPException,
     Query,
     Request,
@@ -85,8 +86,11 @@ from app.modules.printing import (
     remote_start,
 )
 from app.modules.printing.printer_files import (
+    deletion_etag,
     list_printer_files,
     refresh_printer_files,
+    require_deletion_tag,
+    retire_inventory,
 )
 from app.modules.printing.printer_hub import PrinterHub
 from app.modules.printing.printer_jobs import (
@@ -286,20 +290,21 @@ def _to_read(
 def _to_printer_file_read(
     row: PrinterFile,
     *,
-    printer_name: str | None = None,
+    printer: Printer,
     file_row: File | None = None,
     model_row: Model | None = None,
 ) -> PrinterFileRead:
     return PrinterFileRead(
         id=stored_id(row),
+        delete_etag=deletion_etag(row, printer),
         printer_id=row.printer_id,
-        printer_name=printer_name,
+        printer_name=printer.name,
         file_id=row.file_id,
         model_id=file_row.model_id if file_row else None,
         model_name=model_row.name if model_row else None,
         original_filename=file_row.original_filename if file_row else None,
         plate_index=row.plate_index if file_row else None,
-        remote_filename=row.remote_filename,
+        remote_filename=row.name_on_storage,
         size_bytes=row.size_bytes,
         sha256=row.sha256,
         matched_by=row.matched_by,
@@ -315,7 +320,7 @@ def _printer_file_reads(
     session: Session,
     rows: list[PrinterFile],
     *,
-    printer_name: str,
+    printer: Printer,
     user: User,
 ) -> list[PrinterFileRead]:
     """Resolve the same Collection grants for the inventory in bounded batches."""
@@ -341,7 +346,7 @@ def _printer_file_reads(
         out.append(
             _to_printer_file_read(
                 row,
-                printer_name=printer_name,
+                printer=printer,
                 file_row=file_row,
                 model_row=model_row,
             )
@@ -705,6 +710,10 @@ async def update_printer(
     p = get_or_404(session, Printer, printer_id, "printer_not_found")
     printer_edits.claim(session, current_user, p, precondition)
     _require_superuser_for_connection_update(payload, current_user)
+    connection = {
+        name: getattr(p, name)
+        for name in payload.model_fields_set & _PRINTER_CONNECTION_FIELDS
+    }
     if payload.provider is not None:
         p.provider = payload.provider
     if payload.name is not None:
@@ -763,6 +772,8 @@ async def update_printer(
             )
         p.cost_profile_id = payload.cost_profile_id
     _validate_provider_config(p)
+    if any(getattr(p, name) != old for name, old in connection.items()):
+        retire_inventory(session, printer_id)
     p.detected_model = detect_printer_model(p)
     p.updated_at = utcnow()
     session.add(p)
@@ -1313,7 +1324,7 @@ def list_files_on_printer(
     )
     p = get_or_404(session, Printer, printer_id, "printer_not_found")
     rows = list(list_printer_files(session, printer_id=printer_id))
-    return _printer_file_reads(session, rows, printer_name=p.name, user=current_user)
+    return _printer_file_reads(session, rows, printer=p, user=current_user)
 
 
 @router.post(
@@ -1348,20 +1359,26 @@ async def sync_files_on_printer(
     except ProviderError as exc:
         raise HTTPException(status_code=502, detail=exc.code) from exc
 
-    return _printer_file_reads(
-        session, list(rows), printer_name=p.name, user=current_user
-    )
+    return _printer_file_reads(session, list(rows), printer=p, user=current_user)
 
 
 @router.delete(
     "/{printer_id}/files/{printer_file_id}",
     response_model=List[PrinterFileRead],
     summary="Delete a remote G-code file from the printer",
+    responses={
+        412: {"description": "The selected file has changed. Refresh the selection."},
+        428: {"description": "The If-Match header is required."},
+    },
 )
 async def delete_file_on_printer(
     printer_id: int,
     printer_file_id: int,
     request: Request,
+    if_match: Annotated[
+        str | None,
+        Header(description="Required delete_etag from the selected printer file."),
+    ] = None,
     current_user: User = Depends(require_user),
     session: Session = Depends(get_session),
 ) -> List[PrinterFileRead]:
@@ -1385,6 +1402,7 @@ async def delete_file_on_printer(
     if row is None:
         raise HTTPException(status_code=404, detail="printer_file_not_found")
 
+    require_deletion_tag(row, p, if_match)
     try:
         rows = await refresh_printer_files(
             session,
@@ -1396,9 +1414,7 @@ async def delete_file_on_printer(
         )
     except ProviderError as exc:
         raise HTTPException(status_code=502, detail=exc.code) from exc
-    return _printer_file_reads(
-        session, list(rows), printer_name=p.name, user=current_user
-    )
+    return _printer_file_reads(session, list(rows), printer=p, user=current_user)
 
 
 @router.get(

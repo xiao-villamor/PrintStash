@@ -473,6 +473,9 @@ class PrintJobRead(BaseModel):
 
 class PrinterFileRead(BaseModel):
     id: int
+    delete_etag: str = Field(
+        description="Send this exact value in If-Match to delete the observed file."
+    )
     printer_id: int
     printer_name: Optional[str] = None
     file_id: Optional[int] = None

@@ -472,15 +472,41 @@ class PrusaLinkProvider(DelegatingProvider[PrusaLinkClient]):
     capabilities = PROVIDER_DEFINITIONS[ProviderId.PRUSALINK].capabilities
     client_error = PrusaLinkError
 
+    async def upload_with_storage(self, local_path: Path, remote_filename: str) -> str:
+        with self._operation("upload"):
+            storage, _ = await self.client.upload_to_storage(
+                local_path, remote_filename
+            )
+            return storage
+
+    @staticmethod
+    def _target(path: str) -> tuple[str | None, str]:
+        if not path.startswith("/"):
+            return None, path
+        storage, _, name = path[1:].partition("/")
+        if not storage or not name:
+            raise ProviderError("remote_filename_invalid", code="provider_error")
+        return storage, name
+
+    async def delete_file(
+        self, remote_filename: str, *, before_delete: Callable[[], None] | None = None
+    ) -> dict[str, JsonValue]:
+        storage, name = self._target(remote_filename)
+        with self._operation("delete_file"):
+            return await self.client.delete_file(
+                name, expected_storage=storage, before_delete=before_delete
+            )
+
     async def start(
         self,
         remote_filename: str,
         *,
         before_publish: Callable[[], Awaitable[None]] | None = None,
     ) -> dict[str, JsonValue]:
+        storage, name = self._target(remote_filename)
         with self._operation("start"):
             return await self.client.start(
-                remote_filename, before_publish=before_publish
+                name, before_publish=before_publish, expected_storage=storage
             )
 
     @staticmethod

@@ -67,7 +67,7 @@ from app.modules.printing.dispatch_readiness import (
 )
 from app.modules.printing.printer_files import (
     build_traceable_remote_filename,
-    upsert_printer_file,
+    record_upload,
 )
 from app.modules.printing.printer_provider import (
     CapabilityLookup,
@@ -258,28 +258,6 @@ def start_failure_code(exc: Exception) -> str:
     return "provider_error"
 
 
-def _record_upload(
-    printer_id: int,
-    file_id: int,
-    remote_filename: str,
-    plate_index: int | None,
-    size_bytes: int,
-    sha256: str,
-) -> None:
-    """An acknowledged upload remains on the printer even if the start is refused."""
-    with get_session_factory().scoped_session() as session:
-        upsert_printer_file(
-            session,
-            printer_id=printer_id,
-            file_id=file_id,
-            remote_filename=remote_filename,
-            size_bytes=size_bytes,
-            sha256=sha256,
-            matched_by="upload_history",
-            plate_index=plate_index,
-        )
-
-
 def _start_may_have_begun(
     code: str, *, crossed_fence: bool, sent_to_bambu: bool
 ) -> bool:
@@ -361,23 +339,30 @@ async def transfer_artifact(
                         authority=authority,
                     )
                 # An upload alone never starts a print, so its failure is definite.
-                await provider.upload(local, remote_filename)
+                prusalink = (
+                    provider if isinstance(provider, PrusaLinkProvider) else None
+                )
+                storage_root = None
+                if prusalink is not None:
+                    storage_root = await prusalink.upload_with_storage(
+                        local, remote_filename
+                    )
+                else:
+                    await provider.upload(local, remote_filename)
                 if printer_id is not None:
                     assert artifact.id is not None
                     await asyncio.to_thread(
-                        _record_upload,
+                        record_upload,
                         printer_id,
                         artifact.id,
                         remote_filename,
                         plate_index,
                         size_bytes,
                         sha256,
+                        storage_root,
                     )
                 if start_print:
                     before_publish = None
-                    prusalink = (
-                        provider if isinstance(provider, PrusaLinkProvider) else None
-                    )
                     observation = None
                     if managed_start is not None:
                         try:
@@ -451,11 +436,14 @@ async def transfer_artifact(
                             await bambu.start(
                                 remote_filename, before_publish=before_publish
                             )
-                        elif prusalink is not None and before_publish is not None:
+                        elif prusalink is not None:
+                            assert storage_root is not None
                             await prusalink.start(
-                                remote_filename,
-                                before_publish=partial(
-                                    asyncio.to_thread, before_publish
+                                f"/{storage_root}/{remote_filename}",
+                                before_publish=(
+                                    partial(asyncio.to_thread, before_publish)
+                                    if before_publish is not None
+                                    else None
                                 ),
                             )
                         else:

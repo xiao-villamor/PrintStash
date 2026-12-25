@@ -47,7 +47,7 @@ import {
   updatePrinterPermission,
 } from "@/lib/api/printers";
 import { queryClient } from "@/lib/query-client";
-import { aPrinter, anEditingBase } from "@/test-support/factories";
+import { aPrinter, aPrinterFile, anEditingBase } from "@/test-support/factories";
 import { clearLogin } from "@/lib/auth-store";
 import { aPrinterPermission } from "@/test-support/permissions";
 
@@ -278,12 +278,24 @@ describe("printer files", () => {
     expectRequest("/api/v1/printers/3/files/sync", "POST");
   });
 
+  it.each([undefined, "", "*"])("refuses deletion without a valid file tag (%s)", async (tag) => {
+    const row = { ...aPrinterFile(), delete_etag: tag };
+    fetchMock.mockResolvedValueOnce(Response.json([row]));
+    const [file] = await listPrinterFiles(3);
+    fetchMock.mockClear();
+    respondWith([]);
+
+    await expect(deletePrinterFile(3, file)).rejects.toThrow("Invalid printer file ETag");
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it("deletes one from the machine", async () => {
     respondWith([]);
 
-    await deletePrinterFile(3, 9);
+    await deletePrinterFile(3, { id: 9, delete_etag: '"file-9"' });
 
     expectRequest("/api/v1/printers/3/files/9", "DELETE");
+    expect(new Headers(lastCall().init.headers).get("If-Match")).toBe('"file-9"');
   });
 });
 
@@ -400,7 +412,7 @@ describe("printer file transport isolation", () => {
       write: () => startPrinterFile(4, { remote_filename: "bracket.gcode", file_id: 20 }),
     },
     { label: "sync", write: () => syncPrinterFiles(4) },
-    { label: "delete", write: () => deletePrinterFile(4, 50) },
+    { label: "delete", write: () => deletePrinterFile(4, { id: 50, delete_etag: '"file-50"' }) },
   ])("leaves caches untouched after printer file transport writes ($label)", async ({ write }) => {
     queryClient.setQueryData(["printers", 99], aPrinter({ id: 99 }));
     respondWith([]);

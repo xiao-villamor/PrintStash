@@ -17,10 +17,11 @@ from app.db.models import (
     VaultMigrationObject,
     VaultMigrationRun,
 )
-from app.modules.ingestion.artifact_uploads.native_parts import (
-    NativeMultipartUploadAdapter,
-)
 from app.modules.storage.migration_identity import namespace_ref
+from app.modules.storage.native_upload_receipts import (
+    completion_receipt,
+    relocate_completion,
+)
 from app.modules.storage.storage_backend.contracts import (
     CreationReceipt,
     StorageBackend,
@@ -44,10 +45,10 @@ def activate_uploads(
             namespace_ref(source),
         }:
             continue
-        receipt = NativeMultipartUploadAdapter.completion_receipt(upload)
+        receipt = completion_receipt(upload)
         obj = moved.get(receipt.key) if receipt else None
         if obj and obj.destination_receipt:
-            NativeMultipartUploadAdapter.relocate_completion(
+            relocate_completion(
                 upload, CreationReceipt(**json.loads(obj.destination_receipt))
             )
             upload.destination_ref = namespace_ref(destination)

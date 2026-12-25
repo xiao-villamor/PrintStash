@@ -1331,10 +1331,8 @@ class TestVaultMigrations:
         from app.core.secrets import encrypt_secret
         from app.db.models import ArtifactUploadSession, ArtifactUploadState
         from app.modules.ingestion.artifact_uploads import SqlArtifactUploadManager
-        from app.modules.ingestion.artifact_uploads.native_parts import (
-            NativeMultipartUploadAdapter,
-        )
         from app.modules.storage.migration_identity import namespace_ref
+        from app.modules.storage.native_upload_receipts import completion_receipt
         from app.modules.storage.storage_backend.runtime import get_backend
         from tests.factories import build_artifact_upload, build_user
 
@@ -1373,7 +1371,8 @@ class TestVaultMigrations:
         db_session.expire_all()
         relocated = db_session.get(ArtifactUploadSession, upload_id)
         assert relocated.destination_ref == namespace_ref(get_backend())
-        moved = NativeMultipartUploadAdapter.completion_receipt(relocated)
+        moved = completion_receipt(relocated)
+        assert moved is not None
         assert moved.key != receipt.key
         assert get_backend().creation_matches(moved)
         assert source.creation_matches(receipt)

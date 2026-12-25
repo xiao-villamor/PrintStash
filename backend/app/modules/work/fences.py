@@ -84,6 +84,14 @@ def begin_read(session: Session, key: str) -> ReadTicket:
     return ticket
 
 
+def read_is_current(session: Session, ticket: ReadTicket) -> bool:
+    """Check a pending operation without consuming its publication ticket."""
+    holder = session.exec(
+        select(col(WorkFence.holder)).where(col(WorkFence.name) == f"read:{ticket.key}")
+    ).first()
+    return holder == ticket.holder and not ticket.expired
+
+
 def consume_read(session: Session, ticket: ReadTicket) -> bool:
     """Claim the result once, atomically with the caller's publication."""
     claimed = affected(

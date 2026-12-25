@@ -54,7 +54,7 @@ def printer_files(session: Session, model_id: int) -> list[ModelPrinterFileRead]
                 file_id=row.file_id,
                 printer_id=stored_id(printer),
                 printer_name=printer.name,
-                remote_filename=row.remote_filename,
+                remote_filename=row.name_on_storage,
                 matched_by=row.matched_by,
                 last_seen_at=row.last_seen_at,
                 missing_since=row.missing_since,

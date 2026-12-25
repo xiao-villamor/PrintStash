@@ -840,6 +840,13 @@ class PrinterFile(SQLModel, table=True):
     created_at: NaiveDatetime = Field(default_factory=utcnow)
     updated_at: NaiveDatetime = Field(default_factory=utcnow)
 
+    @property
+    def name_on_storage(self) -> str:
+        """A storage-qualified path includes the discovered mount as its first segment."""
+        if self.remote_filename.startswith("/"):
+            return self.remote_filename.split("/", 2)[2]
+        return self.remote_filename
+
 
 class MultipartBuild(SQLModel, table=True):
     """A frozen set of manufacturing requirements, independent of its composition."""

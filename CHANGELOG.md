@@ -4,6 +4,7 @@
 
 ### Security
 
+- **Printer file deletion.** An old confirmation could delete a different file if the printer inventory reused an ID. PrintStash now checks the selected file and its PrusaLink storage before deletion. API clients must [send the file's `delete_etag` in `If-Match`](docs/provider-support.md#printer-file-sync).
 - **Revision access.** An edit or deletion that waited for another change could still go through after an administrator disabled the account or removed its privileges. PrintStash now checks the account and its current access again before writing.
 - **Shared Revisions.** A link with a damaged list of selected Revisions could expose every Revision on the Model. These links now return 404. You can still revoke them in the Share dialog, where they appear as **Unavailable**.
 - **Open live connections.** Signing out, deactivating an account, resetting its password or removing a printer or collection grant now also ends the live status and event connections that were already open, within five seconds. Before, they kept receiving updates until the page was closed.

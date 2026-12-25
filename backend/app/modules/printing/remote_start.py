@@ -9,14 +9,13 @@ from functools import partial
 
 from printstash_core.printers import StartRefusal
 from printstash_core.printers.contracts import ProjectPrintClient
-from sqlmodel import Session, col, select
+from sqlmodel import Session, select
 
 from app.core.errors import ErrorKind, OperationError
 from app.db.models import (
     CollectionRole,
     File,
     Printer,
-    PrinterFile,
     PrinterProvider,
     PrinterRole,
     PrintJob,
@@ -35,7 +34,7 @@ from app.modules.printing import (
     unattributed,
 )
 from app.modules.printing.dispatch_readiness import require_ready_to_start
-from app.modules.printing.printer_files import confirmed_revision_id
+from app.modules.printing.printer_files import confirmed_revision_id, find_printer_file
 from app.modules.printing.printer_jobs import project_subtask_id, start_failure_code
 from app.modules.printing.printer_provider import PrinterProviderClient
 from app.schemas.printers import PrintJobRead, StartPrinterFile
@@ -46,6 +45,7 @@ class _Selection:
     file_id: int | None
     plate_index: int | None
     project: bool
+    remote_path: str
 
 
 def _select(
@@ -56,13 +56,7 @@ def _select(
     payload: StartPrinterFile,
 ) -> _Selection:
     printer_id = stored_id(p)
-    stored_remote = session.exec(
-        select(PrinterFile).where(
-            PrinterFile.printer_id == printer_id,
-            PrinterFile.remote_filename == payload.remote_filename,
-            col(PrinterFile.missing_since).is_(None),
-        )
-    ).first()
+    stored_remote = find_printer_file(session, p, payload.remote_filename)
     confirmed_id = (
         confirmed_revision_id(session, stored_remote) if stored_remote else None
     )
@@ -125,7 +119,12 @@ def _select(
     feed_assignments.validate(
         session, p, known_id, selected_index, payload.feed_assignment
     )
-    return _Selection(known_id, selected_index, native_project)
+    return _Selection(
+        known_id,
+        selected_index,
+        native_project,
+        stored_remote.remote_filename if stored_remote else payload.remote_filename,
+    )
 
 
 async def start_printer_file(
@@ -221,7 +220,7 @@ async def start_printer_file(
                 on_validated=partial(feed_assignments.persist_start_evidence, job_id),
             )
         else:
-            await provider.start(payload.remote_filename)
+            await provider.start(selection.remote_path)
     except OperationError as exc:
         dispatch_leases.fail(session, attempt, exc.code)
         session.commit()

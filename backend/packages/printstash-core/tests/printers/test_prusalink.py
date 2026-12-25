@@ -211,7 +211,7 @@ class TestRequest:
 
     @pytest.mark.asyncio
     async def test_returns_an_ok_marker_for_an_empty_body(self) -> None:
-        client = make_client(lambda _request: httpx.Response(200, content=b""))
+        client = make_client(commanding(lambda: httpx.Response(200, content=b"")))
 
         assert await client.delete_file("cube.gcode") == {"ok": True}
 
@@ -727,15 +727,17 @@ class TestListFiles:
         ]
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("status", [404, 204])
     async def test_falls_back_to_local_when_storage_discovery_is_unavailable(
         self,
+        status: int,
     ) -> None:
         seen: list[tuple[str, str]] = []
 
         def handler(request: httpx.Request) -> httpx.Response:
             seen.append((request.method, request.url.path))
             if request.url.path == "/api/v1/storage":
-                return httpx.Response(404)
+                return httpx.Response(status)
             return httpx.Response(200, json={"children": []})
 
         assert await make_client(handler).list_files() == []
@@ -762,6 +764,54 @@ class TestListFiles:
             await client.list_files()
 
         assert error.value.code == "provider_storage_unavailable"
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("operation", ["list", "delete", "start", "upload"])
+    @pytest.mark.parametrize(
+        ("status", "document"),
+        [
+            (206, {"storage_list": [{"available": True, "path": "/usb"}]}),
+            (302, {"storage_list": [{"available": True, "path": "/usb"}]}),
+            (200, {"error": "private-detail"}),
+            (200, {"ok": False}),
+            (200, {"success": False}),
+            (200, {}),
+            (200, []),
+            (200, None),
+            (200, {"children": []}),
+            (
+                200,
+                {
+                    "error": "busy",
+                    "storage_list": [{"available": True, "path": "/usb"}],
+                },
+            ),
+        ],
+    )
+    async def test_rejects_unconfirmed_storage_before_file_access(
+        self, operation: str, status: int, document: object, tmp_path: Path
+    ) -> None:
+        seen: list[tuple[str, str]] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            seen.append((request.method, request.url.path))
+            if request.url.path == "/api/v1/storage":
+                return httpx.Response(status, json=document)
+            return httpx.Response(200, json={"children": []})
+
+        client = make_client(handler)
+        with pytest.raises(PrusaLinkError) as error:
+            if operation == "list":
+                await client.list_files()
+            elif operation == "delete":
+                await client.delete_file("cube.gcode")
+            elif operation == "upload":
+                await client.upload(tmp_path / "not-read.gcode", "cube.gcode")
+            else:
+                await client.start("cube.gcode")
+
+        assert error.value.code == "provider_invalid_response"
+        assert seen == [("GET", "/api/v1/storage")]
 
     @pytest.mark.asyncio
     async def test_reports_a_malformed_storage_listing(self) -> None:
@@ -867,6 +917,7 @@ class TestListFiles:
 
         assert await client.list_files() == [
             {
+                "storage_root": "local",
                 "path": "cube.gcode",
                 "filename": "cube.gcode",
                 "size": 2048,
@@ -946,7 +997,7 @@ class TestListFiles:
     @pytest.mark.asyncio
     @pytest.mark.parametrize("body", [[], {"files": []}, {"children": []}])
     async def test_returns_nothing_for_an_empty_listing(self, body: object) -> None:
-        client = make_client(lambda _: httpx.Response(200, json=body))
+        client = make_client(responding(**{"/api/v1/files/local/": body}))
 
         assert await client.list_files() == []
 
@@ -985,7 +1036,7 @@ class TestListFiles:
     @pytest.mark.asyncio
     async def test_reads_a_listing_returned_as_a_bare_array(self) -> None:
         client = make_client(
-            lambda _request: httpx.Response(200, json=[{"name": "a.gcode"}])
+            responding(**{"/api/v1/files/local/": [{"name": "a.gcode"}]})
         )
 
         # A plugin or a proxy in front of the printer can answer with an array.
@@ -1011,7 +1062,7 @@ class TestListFiles:
         ],
     )
     async def test_rejects_an_unconfirmed_listing(self, body: object) -> None:
-        client = make_client(lambda _: httpx.Response(200, json=body))
+        client = make_client(responding(**{"/api/v1/files/local/": body}))
 
         with pytest.raises(PrusaLinkError) as error:
             await client.list_files()
@@ -1170,8 +1221,10 @@ class TestUpload:
         received: list[tuple[httpx.Headers, bytes]] = []
 
         def handler(request: httpx.Request) -> httpx.Response:
-            if request.method == "PUT":
-                received.append((request.headers, request.content))
+            if request.url.path == "/api/v1/storage":
+                return httpx.Response(404)
+            assert request.method == "PUT"
+            received.append((request.headers, request.content))
             return httpx.Response(201)
 
         await make_client(handler).upload(source, "jobs/plate.bgcode")
@@ -1187,7 +1240,7 @@ class TestUpload:
         source = tmp_path / "cube.gcode"
         source.write_bytes(b"G28\n")
         client = make_client(
-            lambda _request: httpx.Response(201, json={"name": "cube.gcode"})
+            commanding(lambda: httpx.Response(201, json={"name": "cube.gcode"}))
         )
 
         assert await client.upload(source, "cube.gcode") == {"name": "cube.gcode"}

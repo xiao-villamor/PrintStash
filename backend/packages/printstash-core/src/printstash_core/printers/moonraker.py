@@ -91,6 +91,7 @@ class _AlreadyPrinting(MoonrakerError):
     code = StartRefusal.BUSY.value
 
 
+_GCODE_FILES_PATH = "/server/files/list?root=gcodes"
 _SD_BUSY = re.compile(r'"message":\s*"SD busy"')
 
 _PRE_SEND_ERRORS = (
@@ -227,6 +228,7 @@ class MoonrakerClient:
         path: str,
         *,
         timeout: float | None = None,
+        expected_status: int | None = None,
         require_gcode_receipt: bool = False,
         **kwargs: Any,
     ) -> dict[str, Any]:
@@ -247,6 +249,8 @@ class MoonrakerClient:
                 f"moonraker {response.status_code}: {response.text[:200]}",
                 status_code=response.status_code,
             )
+        if expected_status is not None and response.status_code != expected_status:
+            raise _InvalidResponse("unexpected Moonraker response status")
         try:
             payload: object = response.json()
         except ValueError:
@@ -497,10 +501,10 @@ class MoonrakerClient:
         return await self.query_configfile()
 
     async def list_gcode_files(self) -> dict[str, Any]:
-        return await self._request("GET", "/server/files/list?root=gcodes")
+        return await self._request("GET", _GCODE_FILES_PATH)
 
     async def list_files(self) -> list[Mapping[str, Any]]:
-        body = await self.list_gcode_files()
+        body = await self._request("GET", _GCODE_FILES_PATH, expected_status=200)
         result = body.get("result")
         if "error" in body or not isinstance(result, list):
             raise _InvalidResponse("invalid Moonraker file listing")

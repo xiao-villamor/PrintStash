@@ -2,35 +2,41 @@
 
 from __future__ import annotations
 
+import json
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from hashlib import sha256
 from itertools import batched
 from pathlib import PurePosixPath
 from typing import TYPE_CHECKING
 
 from printstash_core.printers import ProviderError
-from sqlalchemy import Select, func
+from sqlalchemy import Select, func, update
 from sqlmodel import Session, col, select
 
 from app.core.errors import ErrorKind, OperationError
 from app.core.time import utcnow
+from app.db.affected import affected
 from app.db.integer_range import MAX_INTEGER, fits
 from app.db.models import (
     File,
     FileType,
     Printer,
     PrinterFile,
+    PrinterProvider,
     PrinterRole,
     PrintJob,
     User,
 )
 from app.db.scopes import live
+from app.db.session import get_session_factory
 from app.db.stored_ids import stored_id
 from app.db.transactions import begin_write, rollback_on_failure
 from app.modules.administration.audit import insert_audited_rows
 from app.modules.identity import printer_rbac
+from app.modules.printing.printer_provider import PrusaLinkProvider
 from app.modules.work import fences
 
 if TYPE_CHECKING:
@@ -97,12 +103,15 @@ def _remote_modified(raw: Mapping[str, object]) -> datetime | None:
 @dataclass(frozen=True, slots=True)
 class _ReportedFile:
     name: str
+    path: str
     size: int | None
     digest: str | None
     modified: datetime | None
 
 
-def _read_inventory(remote_files: object, *, max_size: int) -> dict[str, _ReportedFile]:
+def _read_inventory(
+    remote_files: object, *, max_size: int, mounted: bool
+) -> dict[str, _ReportedFile]:
     """Validate the complete listing before absence can retire a stored file."""
     invalid = "provider_invalid_response"
     if not isinstance(remote_files, Sequence) or isinstance(remote_files, (str, bytes)):
@@ -132,7 +141,20 @@ def _read_inventory(remote_files: object, *, max_size: int) -> dict[str, _Report
             )
         ):
             raise ProviderError(invalid, code=invalid)
-        report = _ReportedFile(name, size, digest, modified)
+        path = name
+        if mounted:
+            root = raw.get("storage_root")
+            if (
+                not isinstance(root, str)
+                or not root
+                or "/" in root
+                or root in {".", ".."}
+            ):
+                raise ProviderError(invalid, code=invalid)
+            path = f"/{root}/{name}"
+            if len(path) > 4096 or "\0" in path:
+                raise ProviderError(invalid, code=invalid)
+        report = _ReportedFile(name, path, size, digest, modified)
         if inventory.setdefault(name, report) != report:
             raise ProviderError(invalid, code=invalid)
     return inventory
@@ -320,6 +342,21 @@ def _inventory_key(printer_id: int) -> str:
     return f"printer-files:{printer_id}"
 
 
+def retire_inventory(session: Session, printer_id: int) -> None:
+    """Keep prior observations out of the new connection's file list."""
+    fences.invalidate_read(session, _inventory_key(printer_id))
+    now = utcnow()
+    affected(
+        session,
+        update(PrinterFile)
+        .where(
+            col(PrinterFile.printer_id) == printer_id,
+            col(PrinterFile.missing_since).is_(None),
+        )
+        .values(missing_since=now, updated_at=now),
+    )
+
+
 @dataclass(frozen=True)
 class _InventoryAccess:
     user_id: int
@@ -358,6 +395,35 @@ class _InventoryRead:
 
 def _removal_key(row_id: int) -> str:
     return f"printer-file-delete:{row_id}"
+
+
+def deletion_etag(row: PrinterFile, printer: Printer) -> str:
+    """Bind the confirmation to the observed file even if SQLite reuses its ID."""
+    identity = (
+        row.printer_id,
+        printer.edit_epoch,
+        printer.edit_version,
+        printer.provider.value,
+        stored_id(row),
+        row.remote_filename,
+        row.created_at.isoformat(),
+        row.updated_at.isoformat(),
+        row.size_bytes,
+        row.sha256,
+        row.modified_at.isoformat() if row.modified_at else None,
+    )
+    return f'"{sha256(json.dumps(identity).encode()).hexdigest()}"'
+
+
+def require_deletion_tag(
+    row: PrinterFile, printer: Printer, if_match: str | None
+) -> None:
+    if if_match is None:
+        raise OperationError(
+            "edit_precondition_required", kind=ErrorKind.PRECONDITION_REQUIRED
+        )
+    if if_match != deletion_etag(row, printer):
+        raise OperationError("edit_conflict", kind=ErrorKind.PRECONDITION_FAILED)
 
 
 @dataclass(frozen=True)
@@ -405,6 +471,18 @@ class _Removal:
         ):
             raise OperationError("edit_conflict", kind=ErrorKind.CONFLICT)
 
+    def after_discovery(
+        self, session: Session, printer_id: int, read: _InventoryRead
+    ) -> None:
+        """Check the ticket and the file after the storage lookup, just before DELETE."""
+        with rollback_on_failure(session):
+            printer = _lock_inventory(session, printer_id)
+            read.access.recheck(session, printer)
+            self.before_send(session, printer_id)
+            if not fences.read_is_current(session, read.ticket):
+                raise OperationError("edit_conflict", kind=ErrorKind.CONFLICT)
+            session.commit()
+
 
 async def refresh_printer_files(
     session: Session,
@@ -434,6 +512,13 @@ async def refresh_printer_files(
         access.recheck(session, _lock_inventory(session, printer_id))
         if target:
             target.before_send(session, printer_id)
+            if (
+                printer.provider == PrinterProvider.PRUSALINK
+                and not target.name.startswith("/")
+            ):
+                raise OperationError(
+                    "provider_storage_changed", kind=ErrorKind.CONFLICT
+                )
         read = _InventoryRead(
             access,
             fences.begin_read(session, _removal_key(target.row_id) if target else key),
@@ -444,7 +529,15 @@ async def refresh_printer_files(
     try:
         try:
             if target:
-                await provider.delete_file(target.name)
+                if isinstance(provider, PrusaLinkProvider):
+                    await provider.delete_file(
+                        target.name,
+                        before_delete=lambda: target.after_discovery(
+                            session, printer_id, read
+                        ),
+                    )
+                else:
+                    await provider.delete_file(target.name)
                 if not read.claim(session, _lock_inventory(session, printer_id)):
                     session.commit()
                     return list_printer_files(session, printer_id=printer_id)
@@ -473,6 +566,8 @@ async def refresh_printer_files(
         fences.consume_read(session, read.ticket)
         session.commit()
         raise
+    if failure.code == "provider_storage_changed":
+        raise OperationError(failure.code, kind=ErrorKind.CONFLICT) from failure
     raise failure
 
 
@@ -511,6 +606,48 @@ def _update_inventory_row(
     row.missing_since = None
 
 
+def find_printer_file(
+    session: Session, printer: Printer, name: str, *, include_missing: bool = False
+) -> PrinterFile | None:
+    """Look up the printer-relative name, including a PrusaLink mount if known."""
+    remote = col(PrinterFile.remote_filename)
+    matches = remote == name
+    if printer.provider == PrinterProvider.PRUSALINK:
+        matches = matches | (
+            remote.startswith("/") & remote.endswith("/" + name, autoescape=True)
+        )
+    query = select(PrinterFile).where(PrinterFile.printer_id == printer.id, matches)
+    if not include_missing:
+        query = query.where(col(PrinterFile.missing_since).is_(None))
+    return next(
+        (row for row in session.exec(query) if row.name_on_storage == name), None
+    )
+
+
+def record_upload(
+    printer_id: int,
+    file_id: int,
+    remote_filename: str,
+    plate_index: int | None,
+    size_bytes: int,
+    sha256: str,
+    storage_root: str | None,
+) -> None:
+    """An acknowledged upload remains on the printer even if the start is refused."""
+    with get_session_factory().scoped_session() as session:
+        upsert_printer_file(
+            session,
+            printer_id=printer_id,
+            file_id=file_id,
+            remote_filename=remote_filename,
+            size_bytes=size_bytes,
+            sha256=sha256,
+            matched_by="upload_history",
+            plate_index=plate_index,
+            storage_root=storage_root,
+        )
+
+
 def upsert_printer_file(
     session: Session,
     *,
@@ -522,19 +659,17 @@ def upsert_printer_file(
     matched_by: str | None = None,
     modified_at: datetime | None = None,
     plate_index: int | None = None,
+    storage_root: str | None = None,
 ) -> PrinterFile:
-    _lock_inventory(session, printer_id)
+    printer = _lock_inventory(session, printer_id)
     fences.invalidate_read(session, _inventory_key(printer_id))
-    row = session.exec(
-        select(PrinterFile).where(
-            PrinterFile.printer_id == printer_id,
-            PrinterFile.remote_filename == remote_filename,
-        )
-    ).first()
+    row = find_printer_file(session, printer, remote_filename, include_missing=True)
+    path = f"/{storage_root}/{remote_filename}" if storage_root else remote_filename
     if row is None:
-        row = PrinterFile(printer_id=printer_id, remote_filename=remote_filename)
+        row = PrinterFile(printer_id=printer_id, remote_filename=path)
     else:
         fences.invalidate_read(session, _removal_key(stored_id(row)))
+        row.remote_filename = path
 
     refresh = file_id is None and matched_by is None
     if refresh:
@@ -568,7 +703,12 @@ def sync_printer_files(
     max_size = (
         2**31 - 1 if session.get_bind().dialect.name == "postgresql" else MAX_INTEGER
     )
-    inventory = _read_inventory(remote_files, max_size=max_size)
+    inventory = _read_inventory(
+        remote_files,
+        max_size=max_size,
+        mounted=ticket is not None
+        and ticket.access.config.provider_id.value == PrinterProvider.PRUSALINK.value,
+    )
     printer = _lock_inventory(session, printer_id)
     if ticket is None:
         fences.invalidate_read(session, _inventory_key(printer_id))
@@ -580,7 +720,7 @@ def sync_printer_files(
     ).all()
     by_name: dict[str, PrinterFile] = {}
     for row in existing:
-        by_name.setdefault(row.remote_filename, row)
+        by_name.setdefault(row.name_on_storage, row)
     added: list[PrinterFile] = []
     for batch in batched(inventory.values(), 256, strict=False):
         matches = _inventory_matches(
@@ -590,8 +730,10 @@ def sync_printer_files(
             name, size = file.name, file.size
             row = by_name.get(name)
             if row is None:
-                row = PrinterFile(printer_id=printer_id, remote_filename=name)
+                row = PrinterFile(printer_id=printer_id, remote_filename=file.path)
                 added.append(row)
+            else:
+                row.remote_filename = file.path
             file_id, matched_by = matches.get((name, size), (None, "external"))
             _update_inventory_row(
                 row,
@@ -606,7 +748,7 @@ def sync_printer_files(
     insert_audited_rows(session, added, PrinterFile.remote_filename)
     now = utcnow()
     for row in existing:
-        if row.remote_filename in inventory:
+        if row.name_on_storage in inventory:
             continue
         if row.file_id is not None:
             # Vault-linked revisions are kept and flagged so the disappearance

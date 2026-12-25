@@ -36,6 +36,7 @@ from app.db.models import (
     Model,
 )
 from app.modules.administration import runtime_config
+from app.modules.identity import admission
 from app.modules.ingestion.artifact_uploads import (
     ArtifactUploadError,
     SqlArtifactUploadManager,
@@ -635,8 +636,10 @@ class TestArtifactUploads:
         assert response.json()["detail"] == "upload_chunk_too_large"
 
     def test_rate_limits_repeated_session_creation(
-        self, client: TestClient, auth_headers: dict[str, str]
+        self, client: TestClient, auth_headers: dict[str, str], monkeypatch
     ) -> None:
+        now = admission.utcnow()
+        monkeypatch.setattr(admission, "utcnow", lambda: now)
         responses = [
             client.post(
                 "/api/v1/artifact-uploads", json=_request(b"x"), headers=auth_headers
@@ -644,6 +647,7 @@ class TestArtifactUploads:
             for _ in range(upload_api.CREATE_SESSIONS_PER_MINUTE + 1)
         ]
 
+        assert all(response.status_code != 429 for response in responses[:-1])
         assert responses[-1].status_code == 429
         assert responses[-1].json()["detail"] == "rate_limited"
 

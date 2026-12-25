@@ -72,6 +72,14 @@ def commands(monkeypatch):
         calls.attach_mock(command, method)
         for provider in PROVIDERS.values():
             monkeypatch.setattr(provider, method, command)
+
+    async def upload_with_storage(_provider, local, remote):
+        await calls.upload(local, remote)
+        return "usb"
+
+    monkeypatch.setattr(
+        PROVIDERS[PrinterProvider.PRUSALINK], "upload_with_storage", upload_with_storage
+    )
     last_run = AsyncMock(return_value=LastRun(state="standby", filename=None))
     calls.attach_mock(last_run, "last_run")
     monkeypatch.setattr(PROVIDERS[PrinterProvider.MOONRAKER], "last_run", last_run)

@@ -558,6 +558,22 @@ empty list confirms that the folder is empty. A folder entry without its list
 of children leaves the contents unknown and stops the sync. PrusaLink can
 still identify a file by its short name when its display label is missing.
 
+Moonraker and PrusaLink must return HTTP 200 for a complete listing. An
+accepted request (202) or a partial response (206) leaves the inventory
+unchanged. For PrusaLink, PrintStash remembers which storage held the file.
+If the printer switches from USB to local storage, sync and check the new
+list before deleting a file. The same applies to older entries whose storage
+is unknown. Firmware that answers storage discovery with 404 or 204 uses
+the legacy `/local` path.
+
+API clients must send the selected file's `delete_etag` as the `If-Match`
+header on `DELETE /api/v1/printers/{printer_id}/files/{printer_file_id}`.
+Keep the double quotes in the value. A missing header returns 428. A changed
+selection returns 412, a missing file returns 404 and a storage change returns
+409. Refresh the list and ask the operator to confirm the new selection
+before trying again. The tag identifies the last observation in PrintStash.
+Changes made directly on the printer may remain invisible until the next sync.
+
 ## Moonraker / Klipper
 
 Printer admins can send a single G-code command from **Status → Console**. The console shows the latest 100 commands and firmware replies, newest first. Select a past command or a loaded macro to edit it in the prompt, then press Enter or **Send**. **Refresh macros** reloads the list after a Klipper configuration change.

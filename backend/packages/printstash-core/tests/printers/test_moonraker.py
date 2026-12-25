@@ -624,6 +624,53 @@ class TestSpoolmanMaterialSlots:
 
 
 class TestListFiles:
+    @pytest.mark.parametrize("status", [202, 206])
+    @pytest.mark.parametrize(
+        "files", [[], [{"path": "private.gcode"}]], ids=["empty", "populated"]
+    )
+    @pytest.mark.asyncio
+    async def test_rejects_an_unconfirmed_inventory(
+        self, status: int, files: list[dict[str, str]]
+    ) -> None:
+        client = _client(
+            lambda _request: httpx.Response(status, json={"result": files})
+        )
+        try:
+            with pytest.raises(MoonrakerError) as error:
+                await client.list_files()
+            assert error.value.invalid_response
+            assert getattr(error.value, "code", None) == "provider_invalid_response"
+            assert "private.gcode" not in str(error.value)
+        finally:
+            await client.aclose()
+
+    @pytest.mark.parametrize("status", [401, 403])
+    @pytest.mark.asyncio
+    async def test_preserves_authentication_failure_status(self, status: int) -> None:
+        client = _client(lambda _request: httpx.Response(status, json={"result": []}))
+        try:
+            with pytest.raises(MoonrakerError) as error:
+                await client.list_files()
+            assert error.value.status_code == status
+            assert not error.value.invalid_response
+        finally:
+            await client.aclose()
+
+    @pytest.mark.asyncio
+    async def test_preserves_transport_failure(self) -> None:
+        def offline(request: httpx.Request) -> httpx.Response:
+            raise httpx.ConnectError("offline", request=request)
+
+        client = _client(offline)
+        try:
+            with pytest.raises(MoonrakerError) as error:
+                await client.list_files()
+            assert error.value.status_code is None
+            assert not error.value.invalid_response
+            assert isinstance(error.value.__cause__, httpx.ConnectError)
+        finally:
+            await client.aclose()
+
     @pytest.mark.asyncio
     async def test_returns_the_reported_files(self) -> None:
         client = _client(

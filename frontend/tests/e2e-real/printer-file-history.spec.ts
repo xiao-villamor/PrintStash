@@ -10,7 +10,9 @@ const emulator = `http://127.0.0.1:${process.env.PLAYWRIGHT_MOCK_PRINTER_PORT ??
 test.describe("printer Files and Jobs", () => {
   test("keeps the last confirmed files when the printer contradicts itself", async ({ page }) => {
     let inventory = [{ path: "confirmed.gcode", size: 15 }];
+    const deletes: string[] = [];
     const printer = createServer((request, response) => {
+      if (request.method === "DELETE") deletes.push(request.url ?? "");
       if (request.url !== "/server/files/list?root=gcodes") {
         response.writeHead(404).end();
         return;
@@ -72,7 +74,31 @@ test.describe("printer Files and Jobs", () => {
       expect(stored.status()).toBe(200);
       expect((await stored.json()).map((file: PrinterFileRead) => file.id)).toEqual([confirmed.id]);
 
+      await previous.getByRole("button", { name: "confirmed.gcode" }).click();
+      const inspector = page.getByRole("complementary", { name: "Selected file" });
+      await inspector.getByRole("button", { name: "Delete", exact: true }).click();
+      const dialog = page.getByRole("dialog", { name: "Delete printer file?" });
+      await expect(dialog.getByText("confirmed.gcode", { exact: false })).toBeVisible();
+
+      inventory = [];
+      expect((await page.request.post(syncPath)).status()).toBe(200);
       inventory = [{ path: "replacement.gcode", size: 42 }];
+      const refreshed = await page.request.post(syncPath);
+      expect(refreshed.status()).toBe(200);
+      const [current] = await refreshed.json();
+      expect(current.delete_etag).not.toBe(confirmed.delete_etag);
+      const deletion = page.waitForResponse(
+        (response) =>
+          response.url().endsWith(`${api}/files/${confirmed.id}`) &&
+          response.request().method() === "DELETE",
+      );
+      await dialog.getByRole("button", { name: "Delete", exact: true }).click();
+      const refused = await deletion;
+      expect(refused.request().headers()["if-match"]).toBe(confirmed.delete_etag);
+      expect(refused.status()).toBe(current.id === confirmed.id ? 412 : 404);
+      expect(deletes).toEqual([]);
+      expect(await (await page.request.get(`${api}/files`)).json()).toEqual([current]);
+
       expect((await sync()).status()).toBe(200);
       await expect(replacement).toBeVisible();
       await expect(previous).toHaveCount(0);

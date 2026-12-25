@@ -160,6 +160,7 @@ export interface MoonrakerConfigRead {
 }
 
 export interface PrinterFileRead {
+  delete_etag: string;
   plate_index?: number | null;
   id: number;
   printer_id: number;
