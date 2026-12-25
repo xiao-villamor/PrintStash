@@ -13,6 +13,8 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import struct
+import tempfile
+import threading
 from contextlib import contextmanager
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
@@ -23,6 +25,7 @@ from sqlmodel import Session
 
 from app.db.models import (
     CollectionRole,
+    File,
     FileType,
     Model,
     Printer,
@@ -34,6 +37,7 @@ from app.db.models import (
     PrintJobState,
     RoutingStrategy,
 )
+from app.db.session import get_session_factory
 from app.modules.printing import printer_jobs
 from app.modules.printing.dispatch_leases import DispatchAttempt
 from app.modules.printing.printer_jobs import (
@@ -47,6 +51,8 @@ from app.modules.printing.printer_provider import (
     ProviderError,
     capabilities_for_provider,
 )
+from app.modules.storage import artifact_content
+from app.modules.storage.capacity import CapacityManager
 from app.modules.storage.storage_backend.local import LocalStorageBackend
 from app.modules.storage.storage_backend.runtime import get_backend
 from tests.factories import (
@@ -74,6 +80,85 @@ def _unused_provider_builder(_printer: Printer) -> PrinterProviderClient:
 # ---------------------------------------------------------------------------
 # transfer_artifact
 # ---------------------------------------------------------------------------
+
+_WAIT_SECONDS = 10
+_NAS_GCODE = b"G28\n; from NAS\n"
+
+
+class _LoopOnly:
+    """A blocking read that only a running event loop can let finish."""
+
+    def __init__(self) -> None:
+        self.reading = threading.Event()
+        self.answered = threading.Event()
+
+    def read(self) -> None:
+        self.reading.set()
+        if not self.answered.wait(_WAIT_SECONDS):
+            raise AssertionError("the event loop stopped while the file was read")
+
+    async def until_reading(self) -> None:
+        async with asyncio.timeout(_WAIT_SECONDS):
+            while not self.reading.is_set():
+                await asyncio.sleep(0.001)
+
+    async def answer(self) -> None:
+        await self.until_reading()
+        self.answered.set()
+
+
+class _ScratchWatcher:
+    """A printer that records which temporary copies exist while it receives."""
+
+    capabilities = ProviderCapabilities(
+        supported=frozenset({Capability.UPLOAD}),
+        accepted_print_formats=frozenset({PrintArtifactFormat.GCODE_TEXT}),
+    )
+
+    def __init__(self, scratch: Path, *, failure: Exception | None = None) -> None:
+        self.scratch = scratch
+        self.failure = failure
+        self.hold = asyncio.Event()
+        self.hold.set()
+        self.receiving = asyncio.Event()
+        self.copies: list[bytes] = []
+        self.received: list[Path] = []
+
+    async def upload(self, local: Path, _remote: str) -> None:
+        self.received.append(local)
+        self.copies = [path.read_bytes() for path in self.scratch.iterdir()]
+        self.receiving.set()
+        await self.hold.wait()
+        if self.failure is not None:
+            raise self.failure
+
+
+@pytest.fixture
+def scratch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    directory = tmp_path / "scratch"
+    directory.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(directory))
+    return directory
+
+
+@pytest.fixture
+def nas_artifact(tmp_path: Path) -> File:
+    source = tmp_path / "nas" / "external.gcode"
+    source.parent.mkdir()
+    source.write_bytes(_NAS_GCODE)
+    return detached_file(
+        id=1,
+        path=str(source),
+        original_filename=source.name,
+        file_type=FileType.GCODE,
+        size_bytes=len(_NAS_GCODE),
+        sha256=hashlib.sha256(_NAS_GCODE).hexdigest(),
+        is_external=True,
+    )
+
+
+def _held_space() -> list[str]:
+    return list(CapacityManager(get_session_factory()).transient_claims())
 
 
 # ---------------------------------------------------------------------------
@@ -162,6 +247,206 @@ class TestTransferArtifact:
 
         provider.upload.assert_not_awaited()
         provider.start.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_keeps_the_event_loop_running_while_storage_delivers_the_file(
+        self, tmp_path: Path
+    ) -> None:
+        store = _LoopOnly()
+
+        class Backend:
+            def exists(self, _key: str) -> bool:
+                return True
+
+            @contextmanager
+            def local_path(self, _key: str):
+                store.read()
+                target = tmp_path / "x.gcode"
+                target.write_bytes(b"G28\n")
+                yield target
+
+        artifact = detached_file(
+            path="vault-data/x.gcode",
+            original_filename="x.gcode",
+            file_type=FileType.GCODE,
+        )
+        provider = _ScratchWatcher(tmp_path)
+
+        await asyncio.gather(
+            transfer_artifact(
+                Backend(), provider, artifact, "x.gcode", start_print=False
+            ),
+            store.answer(),
+        )
+
+        assert provider.copies == [b"G28\n"]
+
+    @pytest.mark.asyncio
+    async def test_keeps_the_event_loop_running_while_a_plate_is_unpacked(
+        self, local_storage: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        backend = LocalStorageBackend()
+        artifact = detached_file(
+            path=str(local_storage / "files" / "plates.gcode.3mf"),
+            original_filename="plates.gcode.3mf",
+            file_type=FileType.GCODE,
+        )
+        backend.write_bytes(build_sliced_project(), artifact.path)
+        archive = _LoopOnly()
+        unpack = printer_jobs.plate_toolpath
+
+        @contextmanager
+        def slow_unpack(source: Path, plate_index: int):
+            archive.read()
+            with unpack(source, plate_index) as toolpath:
+                yield toolpath
+
+        monkeypatch.setattr(printer_jobs, "plate_toolpath", slow_unpack)
+        provider = _ScratchWatcher(local_storage / "files")
+
+        await asyncio.gather(
+            transfer_artifact(
+                backend,
+                provider,
+                artifact,
+                "plate.gcode",
+                start_print=False,
+                plate_index=2,
+            ),
+            archive.answer(),
+        )
+
+        (sent,) = provider.received
+        assert (sent.suffix, sent.exists()) == (".gcode", False)
+
+    @pytest.mark.asyncio
+    async def test_sends_a_locally_stored_file_without_a_copy(
+        self, local_storage: Path, scratch: Path
+    ) -> None:
+        backend = LocalStorageBackend()
+        stored = local_storage / "files" / "stored.gcode"
+        backend.write_bytes(b"G28\n", str(stored))
+        artifact = detached_file(
+            path=str(stored),
+            original_filename="stored.gcode",
+            file_type=FileType.GCODE,
+        )
+        provider = _ScratchWatcher(scratch)
+
+        await transfer_artifact(
+            backend, provider, artifact, "stored.gcode", start_print=False
+        )
+
+        assert (provider.received, provider.copies) == ([stored], [])
+
+    @pytest.mark.asyncio
+    async def test_removes_the_temporary_copy_after_a_send(
+        self, scratch: Path, nas_artifact: File
+    ) -> None:
+        provider = _ScratchWatcher(scratch)
+
+        await transfer_artifact(
+            get_backend(), provider, nas_artifact, "external.gcode", start_print=False
+        )
+
+        assert provider.copies == [_NAS_GCODE]
+        assert (list(scratch.iterdir()), _held_space()) == ([], [])
+
+    @pytest.mark.asyncio
+    async def test_removes_the_temporary_copy_after_a_refused_upload(
+        self, scratch: Path, nas_artifact: File
+    ) -> None:
+        refusal = ProviderError("printer is full", code="provider_rejected")
+        provider = _ScratchWatcher(scratch, failure=refusal)
+
+        with pytest.raises(ProviderError) as raised:
+            await transfer_artifact(
+                get_backend(),
+                provider,
+                nas_artifact,
+                "external.gcode",
+                start_print=False,
+            )
+
+        assert raised.value is refusal
+        assert provider.copies == [_NAS_GCODE]
+        assert (list(scratch.iterdir()), _held_space()) == ([], [])
+
+    @pytest.mark.asyncio
+    async def test_removes_the_temporary_copy_after_cancellation_while_copying(
+        self,
+        scratch: Path,
+        nas_artifact: File,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        nas = _LoopOnly()
+        monkeypatch.setattr(artifact_content, "checkpoint", nas.read)
+        provider = _ScratchWatcher(scratch)
+        sending = asyncio.create_task(
+            transfer_artifact(
+                get_backend(),
+                provider,
+                nas_artifact,
+                "external.gcode",
+                start_print=False,
+            )
+        )
+        await nas.until_reading()
+
+        sending.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await sending
+        copies_when_told = len(list(scratch.iterdir()))
+        nas.answered.set()
+        await asyncio.get_running_loop().shutdown_default_executor()
+
+        assert (copies_when_told, provider.received) == (1, [])
+        assert (list(scratch.iterdir()), _held_space()) == ([], [])
+
+    @pytest.mark.asyncio
+    async def test_removes_the_temporary_copy_after_cancellation_while_uploading(
+        self, scratch: Path, nas_artifact: File
+    ) -> None:
+        provider = _ScratchWatcher(scratch)
+        provider.hold.clear()
+        sending = asyncio.create_task(
+            transfer_artifact(
+                get_backend(),
+                provider,
+                nas_artifact,
+                "external.gcode",
+                start_print=False,
+            )
+        )
+        await provider.receiving.wait()
+
+        sending.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await sending
+
+        assert provider.copies == [_NAS_GCODE]
+        assert (list(scratch.iterdir()), _held_space()) == ([], [])
+
+    @pytest.mark.asyncio
+    async def test_reports_an_external_file_that_changed_as_a_storage_error(
+        self, scratch: Path, nas_artifact: File
+    ) -> None:
+        Path(nas_artifact.path).write_bytes(_NAS_GCODE.replace(b"NAS", b"SAN"))
+        provider = _ScratchWatcher(scratch)
+
+        with pytest.raises(PrinterJobError, match="storage_error") as raised:
+            await transfer_artifact(
+                get_backend(),
+                provider,
+                nas_artifact,
+                "external.gcode",
+                start_print=False,
+            )
+
+        assert isinstance(
+            raised.value.__cause__, artifact_content.ArtifactContentChangedError
+        )
+        assert (provider.received, list(scratch.iterdir())) == ([], [])
 
     def test_transfer_artifact_wraps_download_failure_as_storage_error(
         self,

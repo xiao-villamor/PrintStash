@@ -337,8 +337,20 @@ async def create_queue_job(
                 plan=payload.requested_plan(),
                 selection_target=payload.spool_selection_target,
             )
+            plate = (
+                await fleet.read_plate(
+                    session, file_id=payload.file_id, plate_index=payload.plate_index
+                )
+                if stock is None
+                else None
+            )
             job = fleet.enqueue_job(
-                session, payload, current_user, request_id=request_id, stock=stock
+                session,
+                payload,
+                current_user,
+                request_id=request_id,
+                stock=stock,
+                plate=plate,
             )
     except fleet.FleetError as exc:
         raise _queue_error(exc) from exc
@@ -420,8 +432,20 @@ async def create_batch(
                 ),
                 selection_target=payload.spool_selection_target,
             )
+            plate = (
+                await fleet.read_plate(
+                    session, file_id=payload.file_id, plate_index=payload.plate_index
+                )
+                if stock is None
+                else None
+            )
             created = fleet.create_batch(
-                session, payload, current_user, request_id=request_id, stock=stock
+                session,
+                payload,
+                current_user,
+                request_id=request_id,
+                stock=stock,
+                plate=plate,
             )
         batch, jobs = created
     except fleet.FleetError as exc:

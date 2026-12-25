@@ -401,6 +401,18 @@ async def observe_enqueue_stock(
     )
 
 
+async def read_enqueue_plate(
+    session: Session,
+    user: User,
+    build: MultipartBuild,
+    part_id: int,
+    payload: BuildQueue,
+) -> fleet.PlateReading | None:
+    _, revision = _enqueue_target(session, user, build, part_id, payload)
+    assert revision.id is not None
+    return await fleet.read_plate(session, file_id=revision.id, plate_index=None)
+
+
 def enqueue(
     session: Session,
     user: User,
@@ -409,6 +421,7 @@ def enqueue(
     payload: BuildQueue,
     *,
     stock: fleet.StockAdmission | None = None,
+    plate: fleet.PlateReading | None = None,
 ) -> list[PrintJob]:
     part, revision = _enqueue_target(session, user, build, part_id, payload)
     routing = payload.routing
@@ -430,6 +443,7 @@ def enqueue(
         user,
         commit=False,
         stock=stock,
+        plate=plate,
     )
     for job in jobs:
         assert job.id is not None

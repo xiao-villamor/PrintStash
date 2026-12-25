@@ -38,6 +38,7 @@ from app.core.config import settings
 from app.core.errors import ErrorKind, OperationError
 from app.db.migrate import run_migrations
 from app.db.models import (
+    CollectionRole,
     File,
     FileType,
     JobPriority,
@@ -77,6 +78,8 @@ from tests.factories import (
     build_printer,
     build_system_config,
     build_user,
+    grant_collection_role,
+    grant_printer_role,
 )
 from tests.factories.stock_reservations import build_plain_demand
 from tests.integration.modules.printing.fleet.conftest import load_manual_state
@@ -245,6 +248,52 @@ class TestCreateBatch:
         )
 
         assert [job.blocked_reason for job in jobs] == ["no_format_compatible_printer"]
+
+    @pytest.mark.parametrize(
+        ("remaining", "refusal"),
+        [
+            pytest.param("printer", "collection_permission_denied", id="collection"),
+            pytest.param("collection", "printer_permission_denied", id="printer"),
+        ],
+    )
+    def test_refuses_access_lost_while_the_plate_was_read(
+        self,
+        db_session: Session,
+        make_user,
+        make_collection,
+        make_model,
+        make_file,
+        printer: Printer,
+        remaining: str,
+        refusal: str,
+    ) -> None:
+        member = make_user()
+        collection = make_collection()
+        artifact = make_file(
+            make_model(collection=collection), file_type=FileType.GCODE
+        )
+        grants = {
+            "collection": lambda: grant_collection_role(
+                db_session, member, collection, CollectionRole.EDIT
+            ),
+            "printer": lambda: grant_printer_role(db_session, member, printer),
+        }
+        grants[remaining]()
+
+        with pytest.raises(OperationError, match=refusal):
+            fleet.create_batch(
+                db_session,
+                BatchCreate(
+                    file_id=int(artifact.id),
+                    quantity=2,
+                    strategy="manual",
+                    printer_id=int(printer.id),
+                ),
+                member,
+                plate=fleet.PlateReading(int(artifact.id), artifact.sha256, None),
+            )
+
+        assert db_session.exec(select(PrintJob)).all() == []
 
 
 @dataclass(frozen=True)

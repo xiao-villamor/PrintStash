@@ -58,6 +58,7 @@ from app.db.scopes import live
 from app.db.transactions import begin_write
 from app.modules.identity import printer_rbac, rbac
 from app.modules.media.sliced_gcode import (
+    is_container,
     is_sliced_filename,
     plate_filament_rows,
     selected_plate,
@@ -742,10 +743,47 @@ async def observe_admission(
     )
 
 
-def admitted_plate(stock: StockAdmission, artifact: File) -> int | None:
-    if stock.file_id != artifact.id or stock.file_hash != artifact.sha256:
+@dataclass(frozen=True)
+class PlateReading:
+    """The plate chosen from one exact Artifact before its prints are queued."""
+
+    file_id: int
+    file_hash: str
+    plate_index: int | None
+
+
+async def read_plate(
+    session: Session, *, file_id: int, plate_index: int | None
+) -> PlateReading | None:
+    """Open a sliced container off the event loop, without an open transaction.
+
+    ``None`` means there is no container to open, so queueing decides from the
+    row alone.
+    """
+    artifact = session.get(File, file_id)
+    if (
+        artifact is None
+        or artifact.deleted_at is not None
+        or artifact.file_type != FileType.GCODE
+        or not is_container(artifact)
+    ):
+        return None
+    artifact_hash = artifact.sha256
+    session.expunge(artifact)
+    session.rollback()
+    return PlateReading(
+        file_id,
+        artifact_hash,
+        await asyncio.to_thread(selected_plate, artifact, plate_index),
+    )
+
+
+def admitted_plate(
+    reading: StockAdmission | PlateReading, artifact: File
+) -> int | None:
+    if reading.file_id != artifact.id or reading.file_hash != artifact.sha256:
         raise OperationError("edit_conflict", kind=ErrorKind.PRECONDITION_FAILED)
-    return stock.plate_index
+    return reading.plate_index
 
 
 def lock_admission(
@@ -833,6 +871,7 @@ def enqueue_job(
     *,
     request_id: UUID | None = None,
     stock: StockAdmission | None = None,
+    plate: PlateReading | None = None,
 ) -> PrintJob:
     key = fingerprint = None
     if request_id is not None:
@@ -860,11 +899,16 @@ def enqueue_job(
     assert artifact.id is not None
     if artifact.file_type != FileType.GCODE:
         raise FleetError("file_not_gcode")
-    if selection is not None:
+    if plate is not None and payload.printer_id is not None:
+        printer_rbac.require_printer_role(
+            session, current_user, payload.printer_id, PrinterRole.PRINT
+        )
+    reading = stock or plate
+    if reading is not None:
         _require_live_artifact(session, current_user, artifact)
     plate_index = (
-        admitted_plate(stock, artifact)
-        if stock is not None
+        admitted_plate(reading, artifact)
+        if reading is not None
         else selected_plate(artifact, payload.plate_index)
     )
     print_spools.check_plan(session, int(artifact.id), plan, plate_index)
@@ -986,6 +1030,7 @@ def create_batch(
     commit: bool = True,
     request_id: UUID | None = None,
     stock: StockAdmission | None = None,
+    plate: PlateReading | None = None,
 ) -> tuple[PrintBatch, list[PrintJob]]:
     """Queue every copy or none. The first copy carries the request's identity."""
     key = fingerprint = None
@@ -1020,11 +1065,16 @@ def create_batch(
     assert artifact.id is not None
     if artifact.file_type != FileType.GCODE:
         raise FleetError("file_not_gcode")
-    if selection is not None:
+    if plate is not None and payload.printer_id is not None:
+        printer_rbac.require_printer_role(
+            session, current_user, payload.printer_id, PrinterRole.PRINT
+        )
+    reading = stock or plate
+    if reading is not None:
         _require_live_artifact(session, current_user, artifact)
     plate_index = (
-        admitted_plate(stock, artifact)
-        if stock is not None
+        admitted_plate(reading, artifact)
+        if reading is not None
         else selected_plate(artifact, payload.plate_index)
     )
     now = utcnow()
