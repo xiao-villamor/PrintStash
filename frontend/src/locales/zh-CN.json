@@ -3592,6 +3592,8 @@
   "uploads.ignored": {
     "other": "已忽略 {value1} 个文件 — 此处仅接受模型文件和压缩包（{value3}）。"
   },
+  "uploads.waiting": "等待中",
+  "uploads.waitingForConnection": "正在等待连接。上传会自动继续。",
   "uploads.queued": {
     "other": "已将 {value1} 个上传文件加入队列 — 可在任务中心跟踪进度"
   },

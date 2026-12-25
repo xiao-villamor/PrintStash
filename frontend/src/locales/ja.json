@@ -3592,6 +3592,8 @@
   "uploads.ignored": {
     "other": "ファイル {value1} 件を無視しました — ここではモデルファイルとアーカイブ（{value3}）のみ受け付けます。"
   },
+  "uploads.waiting": "待機中",
+  "uploads.waitingForConnection": "接続を待っています。アップロードは自動的に再開します。",
   "uploads.queued": {
     "other": "アップロード {value1} 件をキューに追加しました — タスクセンターで進行状況を確認できます"
   },

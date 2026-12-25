@@ -104,6 +104,8 @@ for published builds.
   and the generic/native S3 path are stable. Cloudflare R2, Backblaze B2, Wasabi,
   self-hosted S3 presets, Nextcloud, generic WebDAV, and SFTP are beta until their
   real-service compatibility matrices and independent deployments are broader.
+- ZIP archives upload in a single request, so a lost connection means sending the
+  archive again. Model and G-code uploads [continue where they were](artifact-uploads.md#interrupted-connections).
 - WebDAV uploads can run in parallel. PrintStash coordinates the final `MOVE`
   for the same destination URL across processes that share the vault's lock
   directory. SQLite uses the database directory. PostgreSQL uses the staging

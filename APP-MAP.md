@@ -67,7 +67,7 @@ Each row starts with the visible action. For Library, Prepare print and the view
 | Access and action | UI and related client | Router | Logic | Records |
 |---|---|---|---|---|
 | Upload → add Models, folders or archives | `components/upload-modal.tsx` `lib/model-upload-workflow.ts` `lib/bulk-upload.ts` | `ingest.py` | `ingestion/ingestion.py` `ingestion/batch_session.py` | `ingestion.py` `library.py` |
-| Upload → transfer large files in parts | `lib/artifact-upload.ts` `lib/api/artifact-uploads.ts` | `artifact_uploads.py` | `ingestion/artifact_uploads/manager.py` | `artifact_uploads.py` |
+| Upload → transfer large files in parts, wait for a lost connection | `lib/artifact-upload.ts` `lib/upload-retry.ts` `lib/api/artifact-uploads.ts` | `artifact_uploads.py` | `ingestion/artifact_uploads/manager.py` | `artifact_uploads.py` |
 | Inbox → import a URL or browser capture | `pages/inbox.tsx` `lib/queries/inbox.ts` | `inbox.py` `ingest.py` | `ingestion/import_resolvers.py` `ingestion/inbox/intake.py` `ingestion/inbox/capture_sessions.py` `ingestion/inbox/resolution.py` `ingestion/inbox/import_execution.py` `ingestion/inbox/grouping.py` | `ingestion.py` |
 | Inbox detail → review archive contents, recover staged inputs | `components/archive-review.tsx` `components/staged-input-recovery.tsx` | `inbox.py` | `ingestion/inbox/review.py` `ingestion/archive_plan.py` `ingestion/nested_archives.py` | `ingestion.py` |
 | Library → browse retained archives and download originals | `components/folder-archives.tsx` `features/library/source-archives.ts` | `source_archives.py` | `sources/source_archives.py` | `sources.py` |
@@ -244,7 +244,7 @@ Start with the component for a UI decision, the HTTP test for server behavior or
 
 **Print result → spool.** [spool_consumption](backend/app/modules/printing/spool_consumption.py) claims each physical print once before Spoolman is told. [TestSpoolConsumption](backend/tests/integration/modules/printing/printer_hub/test_spool_consumption.py) checks that a print registered twice deducts once.
 
-**Upload → resume.** [ArtifactUpload plans](backend/app/modules/ingestion/artifact_uploads/manager.py) say which parts are missing, and [the client](frontend/src/lib/artifact-upload.ts) sends only those. Start with [TestArtifactUploads](backend/tests/integration/api/v1/test_artifact_uploads.py) and [the client tests](frontend/src/lib/__tests__/artifact-upload.test.ts).
+**Upload → resume.** [ArtifactUpload plans](backend/app/modules/ingestion/artifact_uploads/manager.py) say which parts are missing, and [the client](frontend/src/lib/artifact-upload.ts) sends only those. When the connection drops it [waits](docs/adr/0013-upload-connection-loss.md) and reads a fresh plan. Start with [TestArtifactUploads](backend/tests/integration/api/v1/test_artifact_uploads.py) and [the client tests](frontend/src/lib/__tests__/artifact-upload.test.ts).
 
 **Mounted library → scan.** [find_moves](backend/app/modules/sources/external_library/mounted_files.py) recognises a file that changed its path, so its Model stays the same. Start with [TestScanLibrary](backend/tests/integration/modules/sources/external_library/test_scan_reconcile.py).
 

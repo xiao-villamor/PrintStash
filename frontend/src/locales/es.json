@@ -3619,6 +3619,8 @@
     "one": "Se ha omitido {value1} archivo — aquí solo se aceptan archivos de modelo y archivos comprimidos ({value3}).",
     "other": "Se han omitido {value1} archivos — aquí solo se aceptan archivos de modelo y archivos comprimidos ({value3})."
   },
+  "uploads.waiting": "En espera",
+  "uploads.waitingForConnection": "Esperando la conexión. La carga continúa sola.",
   "uploads.queued": {
     "one": "{value1} carga en cola — sigue el progreso en el centro de tareas",
     "other": "{value1} cargas en cola — sigue el progreso en el centro de tareas"

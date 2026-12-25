@@ -1,5 +1,11 @@
-import { parseApiError } from "@/lib/errors";
-import { withSessionRequest } from "@/lib/session-transport";
+import { ApiError } from "@/lib/errors";
+import { withSessionRequest, type SessionRequest } from "@/lib/session-transport";
+import {
+  pauseArtifactUpload,
+  registerArtifactTransfer,
+  releaseArtifactTransfer,
+} from "@/lib/upload-activity";
+import { createUploadRetry, type UploadPause, type UploadRetry } from "@/lib/upload-retry";
 import { sha256 } from "@noble/hashes/sha2.js";
 
 import {
@@ -12,12 +18,14 @@ import {
   recordArtifactUploadPart,
   signArtifactUploadPart,
   type ArtifactUploadCreate,
+  type ArtifactUploadPlan,
   type ArtifactUploadStatus,
 } from "@/lib/api/artifact-uploads";
 
 export type ArtifactUploadPhase =
   | "hashing"
   | "transferring"
+  | "waiting"
   | "verifying"
   | "ingesting"
   | "completed";
@@ -78,72 +86,17 @@ export interface UploadOptions {
   onSession?: (id: string) => void;
   digest?: (blob: Blob) => Promise<string>;
   api?: ArtifactUploadApi;
-  /** Waits out one busy refusal; replaced in tests so no real time passes. */
-  pause?: (milliseconds: number) => Promise<void>;
+  pause?: UploadPause;
 }
 
-/** Longest a queued file waits for the server to have room before it fails. */
-const BUSY_WAIT_LIMIT_MS = 10 * 60_000;
-const BUSY_WAIT_STEPS_MS = [500, 1_000, 2_000, 4_000];
-
-const pauseFor = (milliseconds: number): Promise<void> =>
-  new Promise((resolve) => setTimeout(resolve, milliseconds));
-
-/**
- * The server refuses new upload work while its staging area or request budget
- * is full. That is a "not yet", so a queued file waits its turn; every other
- * refusal is an answer and is reported at once.
- */
-function isBusyRefusal(cause: unknown): boolean {
-  const error = parseApiError(cause);
-  return (
-    (error.status === 429 && error.code === "rate_limited") ||
-    error.code === "staging_capacity_exceeded"
-  );
-}
-
-async function whenAdmitted<T>(
-  attempt: () => Promise<T>,
-  assertCurrent: () => void,
-  pause: (milliseconds: number) => Promise<void>,
-): Promise<T> {
-  let waited = 0;
-  for (let refusals = 0; ; refusals += 1) {
-    try {
-      return await attempt();
-    } catch (cause) {
-      if (!isBusyRefusal(cause) || waited >= BUSY_WAIT_LIMIT_MS) throw cause;
-    }
-    const step = BUSY_WAIT_STEPS_MS[Math.min(refusals, BUSY_WAIT_STEPS_MS.length - 1)];
-    await pause(step);
-    waited += step;
-    assertCurrent();
-  }
-}
-
-const activeControllers = new Map<string, AbortController>();
-
-function controlledOptions(id: string, options: UploadOptions): UploadOptions {
-  if (options.signal) return options;
+function controlledOptions(id: string, options: UploadOptions, parent: AbortSignal): UploadOptions {
   const controller = new AbortController();
-  activeControllers.set(id, controller);
+  parent.addEventListener("abort", () => controller.abort(parent.reason), {
+    once: true,
+    signal: controller.signal,
+  });
+  registerArtifactTransfer(id, controller);
   return { ...options, signal: controller.signal };
-}
-
-function releaseController(id: string, signal: AbortSignal | undefined): void {
-  if (activeControllers.get(id)?.signal === signal) activeControllers.delete(id);
-}
-
-export function pauseArtifactUpload(id: string): boolean {
-  const controller = activeControllers.get(id);
-  if (!controller) return false;
-  controller.abort(new DOMException("Upload paused", "AbortError"));
-  activeControllers.delete(id);
-  return true;
-}
-
-export function isArtifactUploadActive(id: string): boolean {
-  return activeControllers.has(id);
 }
 
 export interface ArtifactUploadApi {
@@ -168,78 +121,188 @@ export const defaultArtifactUploadApi: ArtifactUploadApi = {
   signArtifactUploadPart,
 };
 
-async function transfer(
+interface ProgressReporter {
+  readonly waiting: boolean;
+  report(progress: ArtifactUploadProgress): void;
+  wait(): void;
+}
+
+function progressReporter(
+  file: File,
+  onProgress: UploadOptions["onProgress"],
+  request: SessionRequest,
+): ProgressReporter {
+  let last: ArtifactUploadProgress = {
+    phase: "hashing",
+    transferredBytes: 0,
+    totalBytes: file.size,
+  };
+  return {
+    get waiting() {
+      return last.phase === "waiting";
+    },
+    report(progress) {
+      request.assertCurrent();
+      last = progress;
+      onProgress?.(progress);
+    },
+    wait() {
+      if (last.phase !== "waiting") this.report({ ...last, phase: "waiting" });
+    },
+  };
+}
+
+interface Transfer {
+  sessionId: string;
+  file: File;
+  api: ArtifactUploadApi;
+  digest: (blob: Blob) => Promise<string>;
+  request: SessionRequest;
+  retry: UploadRetry;
+  progress: ProgressReporter;
+}
+
+async function sendPart(
+  { sessionId, api, request, retry }: Transfer,
+  plan: ArtifactUploadPlan,
+  index: number,
+  bytes: Blob,
+  checksum: string,
+): Promise<void> {
+  if (plan.mode !== "native_parts") {
+    await api.putArtifactUploadChunk(
+      sessionId,
+      index,
+      index * plan.chunk_size,
+      bytes,
+      checksum,
+      request.signal,
+    );
+    return;
+  }
+  const instruction = await retry.run((signal) =>
+    api.signArtifactUploadPart(sessionId, index + 1, checksum, signal),
+  );
+  request.assertCurrent();
+  const response = await fetch(instruction.url, {
+    method: instruction.method,
+    headers: instruction.headers,
+    body: bytes,
+    signal: request.signal,
+  });
+  request.assertCurrent();
+  if (!response.ok) throw new Error("artifact_upload_part_failed");
+  const etag = response.headers.get("etag");
+  if (!etag) throw new Error("artifact_upload_receipt_missing");
+  await retry.run((signal) =>
+    api.recordArtifactUploadPart(
+      sessionId,
+      index + 1,
+      { size_bytes: bytes.size, checksum_sha256: checksum, etag },
+      signal,
+    ),
+  );
+}
+
+/** Send what the plan still misses; false when a part was lost and a fresh plan is needed. */
+async function sendMissingParts(transfer: Transfer, plan: ArtifactUploadPlan): Promise<boolean> {
+  const { file, digest, request, retry, progress } = transfer;
+  const uploaded = new Set(plan.uploaded_parts.map((part) => part.index));
+  let transferredBytes = plan.uploaded_parts.reduce((total, part) => total + part.size_bytes, 0);
+  const report = () =>
+    progress.report({ phase: "transferring", transferredBytes, totalBytes: file.size });
+  if (progress.waiting) report();
+  const parts = Math.ceil(file.size / plan.chunk_size);
+  for (let index = 0; index < parts; index += 1) {
+    if (uploaded.has(index)) continue;
+    request.assertCurrent();
+    const offset = index * plan.chunk_size;
+    const bytes = file.slice(offset, Math.min(file.size, offset + plan.chunk_size));
+    const checksum = await digest(bytes);
+    request.assertCurrent();
+    try {
+      await sendPart(transfer, plan, index, bytes, checksum);
+    } catch (cause) {
+      await retry.partLost(cause);
+      return false;
+    }
+    request.assertCurrent();
+    retry.partAccepted();
+    transferredBytes += bytes.size;
+    report();
+  }
+  return true;
+}
+
+const isStateConflict = (cause: unknown): cause is ApiError =>
+  cause instanceof ApiError && cause.code === "artifact_upload_state_conflict";
+
+const hasOutcome = (session: ArtifactUploadStatus): boolean =>
+  session.job_id !== null || session.state === "completed";
+
+const canContinue = (session: ArtifactUploadStatus): boolean =>
+  session.state === "failed"
+    ? session.retryable
+    : session.state !== "aborted" && session.state !== "expired";
+
+/** What another request already did with this upload, or null while it can still go on. */
+async function settledElsewhere(
+  { sessionId, api, retry }: Transfer,
+  conflict: ApiError,
+): Promise<ArtifactUploadStatus | null> {
+  const session = await retry.run((signal) => api.getArtifactUpload(sessionId, signal));
+  if (hasOutcome(session)) return session;
+  if (canContinue(session)) return null;
+  if (session.error_code === null) throw conflict;
+  throw new ApiError(409, session.error_code, session.error_code);
+}
+
+async function completeTransfer(transfer: Transfer): Promise<ArtifactUploadStatus> {
+  const { sessionId, file, api, request, retry, progress } = transfer;
+  for (;;) {
+    try {
+      const plan = await retry.run((signal) => api.getArtifactUploadPlan(sessionId, signal));
+      request.assertCurrent();
+      if (!(await sendMissingParts(transfer, plan))) continue;
+      progress.report({
+        phase: "verifying",
+        transferredBytes: file.size,
+        totalBytes: file.size,
+      });
+      const finalized = await retry.run((signal) => api.finalizeArtifactUpload(sessionId, signal));
+      if (hasOutcome(finalized)) return finalized;
+      await retry.contended(new Error("Upload completed without an ingestion job"));
+    } catch (cause) {
+      if (!isStateConflict(cause)) throw cause;
+      const settled = await settledElsewhere(transfer, cause);
+      if (settled !== null) return settled;
+      await retry.contended(cause);
+    }
+  }
+}
+
+async function transferFile(
   session: ArtifactUploadStatus,
   file: File,
   options: UploadOptions,
 ): Promise<ArtifactUploadStatus> {
   return withSessionRequest(async (request) => {
-    const digest = options.digest ?? sha256Blob;
-    const api = options.api ?? defaultArtifactUploadApi;
-    const plan = await api.getArtifactUploadPlan(session.id);
-    request.assertCurrent();
-    const uploaded = new Set(plan.uploaded_parts.map((part) => part.index));
-    let transferred = plan.uploaded_parts.reduce((total, part) => total + part.size_bytes, 0);
-    const parts = Math.ceil(file.size / plan.chunk_size);
-    for (let index = 0; index < parts; index += 1) {
-      if (uploaded.has(index)) continue;
-      request.assertCurrent();
-      const offset = index * plan.chunk_size;
-      const bytes = file.slice(offset, Math.min(file.size, offset + plan.chunk_size));
-      const checksum = await digest(bytes);
-      request.assertCurrent();
-      if (plan.mode === "native_parts") {
-        const instruction = await api.signArtifactUploadPart(session.id, index + 1, checksum);
-        request.assertCurrent();
-        const response = await fetch(instruction.url, {
-          method: instruction.method,
-          headers: instruction.headers,
-          body: bytes,
-          signal: request.signal,
-        });
-        request.assertCurrent();
-        if (!response.ok) throw new Error("artifact_upload_part_failed");
-        const etag = response.headers.get("etag");
-        if (!etag) throw new Error("artifact_upload_receipt_missing");
-        session = (
-          await api.recordArtifactUploadPart(session.id, index + 1, {
-            size_bytes: bytes.size,
-            checksum_sha256: checksum,
-            etag,
-          })
-        ).session;
-      } else {
-        session = await api.putArtifactUploadChunk(
-          session.id,
-          index,
-          offset,
-          bytes,
-          checksum,
-          request.signal,
-        );
-      }
-      request.assertCurrent();
-      transferred += bytes.size;
-      options.onProgress?.({
-        phase: "transferring",
-        transferredBytes: transferred,
-        totalBytes: file.size,
-      });
-    }
-    request.assertCurrent();
-    options.onProgress?.({
-      phase: "verifying",
-      transferredBytes: file.size,
-      totalBytes: file.size,
+    const progress = progressReporter(file, options.onProgress, request);
+    const finalized = await completeTransfer({
+      sessionId: session.id,
+      file,
+      api: options.api ?? defaultArtifactUploadApi,
+      digest: options.digest ?? sha256Blob,
+      request,
+      progress,
+      retry: createUploadRetry({
+        signal: request.signal,
+        pause: options.pause,
+        onWaiting: () => progress.wait(),
+        expiresAfterMs: Date.parse(session.expires_at) - Date.parse(session.created_at),
+      }),
     });
-    request.assertCurrent();
-    const finalized = await whenAdmitted(
-      () => api.finalizeArtifactUpload(session.id),
-      request.assertCurrent,
-      options.pause ?? pauseFor,
-    );
-    request.assertCurrent();
-    options.onProgress?.({
+    progress.report({
       phase: finalized.state === "completed" ? "completed" : "ingesting",
       transferredBytes: file.size,
       totalBytes: file.size,
@@ -258,30 +321,38 @@ export async function uploadArtifact(
   return withSessionRequest(async (transport) => {
     const digest = options.digest ?? sha256Blob;
     const api = options.api ?? defaultArtifactUploadApi;
-    options.onProgress?.({ phase: "hashing", transferredBytes: 0, totalBytes: file.size });
+    const progress = progressReporter(file, options.onProgress, transport);
+    progress.report({ phase: "hashing", transferredBytes: 0, totalBytes: file.size });
     const sha256 = await digest(file);
     transport.assertCurrent();
-    const session = await whenAdmitted(
-      () =>
-        api.createArtifactUpload({
+    const retry = createUploadRetry({
+      signal: transport.signal,
+      pause: options.pause,
+      onWaiting: () => progress.wait(),
+    });
+    const session = await retry.run((signal) =>
+      api.createArtifactUpload(
+        {
           ...request,
           filename: file.name,
           media_type: file.type || "application/octet-stream",
           size_bytes: file.size,
           sha256,
-        }),
-      transport.assertCurrent,
-      options.pause ?? pauseFor,
+        },
+        signal,
+      ),
     );
     transport.assertCurrent();
+    if (progress.waiting)
+      progress.report({ phase: "transferring", transferredBytes: 0, totalBytes: file.size });
     rememberArtifactUpload(session.id);
-    const controlled = controlledOptions(session.id, { ...options, digest });
+    const controlled = controlledOptions(session.id, { ...options, digest }, transport.signal);
     try {
       options.onSession?.(session.id);
       transport.assertCurrent();
-      return await transfer(session, file, controlled);
+      return await transferFile(session, file, controlled);
     } finally {
-      releaseController(session.id, controlled.signal);
+      releaseArtifactTransfer(session.id, controlled.signal);
     }
   }, options.signal);
 }
@@ -293,31 +364,58 @@ export async function resumeArtifactUpload(
 ): Promise<ArtifactUploadStatus> {
   return withSessionRequest(async (request) => {
     const api = options.api ?? defaultArtifactUploadApi;
-    const session = await api.getArtifactUpload(id);
+    const progress = progressReporter(file, options.onProgress, request);
+    const retry = createUploadRetry({
+      signal: request.signal,
+      pause: options.pause,
+      onWaiting: () => progress.wait(),
+    });
+    const session = await retry.run((signal) => api.getArtifactUpload(id, signal));
     request.assertCurrent();
     if (session.filename !== file.name || session.size_bytes !== file.size) {
       throw new Error("artifact_upload_file_mismatch");
     }
-    request.assertCurrent();
+    if (progress.waiting)
+      progress.report({ phase: "transferring", transferredBytes: 0, totalBytes: file.size });
     rememberArtifactUpload(id);
-    const controlled = controlledOptions(id, options);
+    const controlled = controlledOptions(id, options, request.signal);
     try {
       options.onSession?.(id);
       request.assertCurrent();
-      return await transfer(session, file, controlled);
+      return await transferFile(session, file, controlled);
     } finally {
-      releaseController(id, controlled.signal);
+      releaseArtifactTransfer(id, controlled.signal);
     }
   }, options.signal);
 }
 
+export interface CancelOptions {
+  api?: ArtifactUploadApi;
+  pause?: UploadPause;
+  /** The server cannot be told yet; the request is repeated until it answers. */
+  onWaiting?: () => void;
+}
+
+/** Stop the transfer and discard it on the server, unless its import already started. */
 export async function cancelArtifactUpload(
   id: string,
-  api: ArtifactUploadApi = defaultArtifactUploadApi,
+  { api = defaultArtifactUploadApi, pause, onWaiting }: CancelOptions = {},
 ): Promise<ArtifactUploadStatus> {
   return withSessionRequest(async (request) => {
     pauseArtifactUpload(id);
-    const session = await api.abortArtifactUpload(id);
+    const retry = createUploadRetry({
+      signal: request.signal,
+      pause,
+      onWaiting: () => onWaiting?.(),
+    });
+    let session: ArtifactUploadStatus;
+    try {
+      session = await retry.run(() => api.abortArtifactUpload(id));
+    } catch (cause) {
+      if (!isStateConflict(cause)) throw cause;
+      session = await retry.run((signal) => api.getArtifactUpload(id, signal));
+      if (!hasOutcome(session) && canContinue(session)) throw cause;
+    }
     request.assertCurrent();
     forgetArtifactUpload(id);
     return session;

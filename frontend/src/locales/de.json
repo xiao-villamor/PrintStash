@@ -3619,6 +3619,8 @@
     "one": "{value1} Datei ignoriert — hier sind nur Modelldateien und Archive ({value3}) zulässig.",
     "other": "{value1} Dateien ignoriert — hier sind nur Modelldateien und Archive ({value3}) zulässig."
   },
+  "uploads.waiting": "Wartet",
+  "uploads.waitingForConnection": "Wartet auf die Verbindung. Der Upload läuft von selbst weiter.",
   "uploads.queued": {
     "one": "{value1} Upload eingereiht — verfolge den Fortschritt im Aufgabencenter",
     "other": "{value1} Uploads eingereiht — verfolge den Fortschritt im Aufgabencenter"

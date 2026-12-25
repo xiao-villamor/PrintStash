@@ -70,6 +70,8 @@
 
 ### Fixed
 
+- **Uploads survive a lost connection.** Model and G-code uploads, one file or many, now wait when the connection drops or the server restarts, and then continue with the part that was in flight. Before, a short Wi-Fi drop failed the file and every file queued behind it. **Notifications** shows that the upload is waiting, and **Cancel upload** works meanwhile and for queued files. ZIP archives still start over. See [Interrupted connections](docs/artifact-uploads.md#interrupted-connections).
+- Cancelling an upload whose import had already started no longer deletes the file under that import.
 - Building the images from a checkout works again. `docker buildx bake` builds the single container, and [deployment](docs/deployment.md#images-from-a-fork-or-a-local-build) shows how to build every image for your own registry.
 - **Statistics → Time series** keeps days without prints on the axis, so the chart runs to the end of the chosen range.
 - The **Library** panel on Home draws the columns of earlier weeks, which were invisible.

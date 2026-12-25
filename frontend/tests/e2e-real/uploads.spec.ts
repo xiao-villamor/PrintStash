@@ -1,10 +1,11 @@
 /**
  * Getting files into the library through the browser.
  *
- * Five shapes that fail differently: an asymmetric model whose viewer capture must be
+ * Six shapes that fail differently: an asymmetric model whose viewer capture must be
  * real, a mesh-only model (the mesh must land as the source), a BGCODE model (the binary
  * container must reach the existing metadata parser), a bulk upload (all jobs and
- * thumbnails must finish), and an upload into a chosen collection. The bulk case catches
+ * thumbnails must finish), a bulk upload whose connection drops (it waits and imports each
+ * file once), and an upload into a chosen collection. The bulk case catches
  * a queue that reports success while a render is still missing.
  */
 import { test, expect } from "./helpers";
@@ -343,6 +344,54 @@ test.describe("uploads", () => {
         .toBeGreaterThan(0);
     }
     expect(thumbnailResponses.length).toBeGreaterThanOrEqual(3);
+  });
+
+  test("a bulk upload waits out a lost connection and imports every file once", async ({
+    page,
+  }) => {
+    const collection = `e2e-offline-${Date.now()}`;
+    const names = [0, 1, 2].map((index) => `${collection}-part-${index}`);
+    await createCollectionViaVault(page, collection);
+    await page.goto("/");
+    await page.getByRole("button", { name: "Upload", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "Upload model" });
+    await dialog.getByRole("tab", { name: "Bulk", exact: true }).click();
+    const [chooser] = await Promise.all([
+      page.waitForEvent("filechooser"),
+      dialog.getByRole("button", { name: "Choose files", exact: true }).click(),
+    ]);
+    await chooser.setFiles(
+      names.map((name) => ({
+        name: `${name}.stl`,
+        mimeType: "model/stl",
+        buffer: Buffer.from(stlFor(name)),
+      })),
+    );
+    await selectUploadCollection(page, dialog, collection);
+    let sentParts = 0;
+    await page.route(/\/artifact-uploads\/[^/]+\/chunks\/0\?/, async (route) => {
+      sentParts += 1;
+      if (sentParts !== 2) return route.continue();
+      await page.context().setOffline(true);
+      await route.abort("internetdisconnected");
+    });
+    await dialog.getByRole("button", { name: "Upload 3 models" }).click();
+    await expect(dialog).toHaveCount(0);
+    await page.getByRole("button", { name: "Notifications" }).click();
+    const statusOf = (name: string) =>
+      page.getByText(`Upload ${name}.stl`, { exact: true }).locator("..");
+    await expect(statusOf(names[1]).getByText("Waiting", { exact: true })).toBeVisible();
+    await expect(statusOf(names[2]).getByText("pending", { exact: true })).toBeVisible();
+
+    await page.context().setOffline(false);
+
+    for (const name of names)
+      await expect(statusOf(name).getByText("completed", { exact: true })).toBeVisible({
+        timeout: 60_000,
+      });
+    expect(sentParts, "one part per file and the lost one again").toBe(4);
+    await page.goto(`/?c=${encodeURIComponent(collection)}`);
+    for (const name of names) await expect(modelCard(page, name)).toHaveCount(1);
   });
 
   test("bulk DXF upload reaches a downloadable source without a drawing preview", async ({

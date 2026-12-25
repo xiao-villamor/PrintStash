@@ -3619,6 +3619,8 @@
     "one": "{value1} fichier ignoré — seuls les fichiers de modèle et les archives ({value3}) sont acceptés ici.",
     "other": "{value1} fichiers ignorés — seuls les fichiers de modèle et les archives ({value3}) sont acceptés ici."
   },
+  "uploads.waiting": "En attente",
+  "uploads.waitingForConnection": "En attente de la connexion. L’importation reprendra automatiquement.",
   "uploads.queued": {
     "one": "Importation de {value1} fichier mise en file — suivez sa progression dans le centre des tâches",
     "other": "Importation de {value1} fichiers mise en file — suivez sa progression dans le centre des tâches"
