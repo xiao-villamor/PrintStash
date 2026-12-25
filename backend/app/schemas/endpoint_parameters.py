@@ -44,7 +44,7 @@ class EndpointParameters(BaseModel):
             or any(segment in {".", ".."} for segment in unquote(url.path).split("/"))
         ):
             raise ValueError("inference_endpoint_invalid")
-        _ = url.port  # Reject invalid/out-of-range port syntax here, before HTTP.
+        _validated_port = url.port
         return urlunsplit(
             (url.scheme, url.netloc.lower(), url.path.rstrip("/"), "", "")
         )
