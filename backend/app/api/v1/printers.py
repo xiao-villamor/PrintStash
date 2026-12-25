@@ -11,7 +11,6 @@ from typing import Annotated, Awaitable, Callable, List, Optional
 from fastapi import (
     APIRouter,
     Depends,
-    Header,
     HTTPException,
     Query,
     Request,
@@ -1366,6 +1365,17 @@ async def sync_files_on_printer(
     "/{printer_id}/files/{printer_file_id}",
     response_model=List[PrinterFileRead],
     summary="Delete a remote G-code file from the printer",
+    openapi_extra={
+        "parameters": [
+            {
+                "name": "If-Match",
+                "in": "header",
+                "description": "Exact delete_etag from the selected printer file.",
+                "required": True,
+                "schema": {"type": "string"},
+            }
+        ]
+    },
     responses={
         412: {"description": "The selected file has changed. Refresh the selection."},
         428: {"description": "The If-Match header is required."},
@@ -1375,10 +1385,6 @@ async def delete_file_on_printer(
     printer_id: int,
     printer_file_id: int,
     request: Request,
-    if_match: Annotated[
-        str | None,
-        Header(description="Required delete_etag from the selected printer file."),
-    ] = None,
     current_user: User = Depends(require_user),
     session: Session = Depends(get_session),
 ) -> List[PrinterFileRead]:
@@ -1402,7 +1408,7 @@ async def delete_file_on_printer(
     if row is None:
         raise HTTPException(status_code=404, detail="printer_file_not_found")
 
-    require_deletion_tag(row, p, if_match)
+    require_deletion_tag(row, p, request.headers.get("If-Match"))
     try:
         rows = await refresh_printer_files(
             session,

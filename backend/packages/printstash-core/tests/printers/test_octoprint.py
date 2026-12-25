@@ -264,6 +264,26 @@ class TestNormalizeStatus:
 
 
 class TestFlattenFiles:
+    def test_excludes_files_under_sd_folders(self) -> None:
+        entries = [
+            {
+                "type": "folder",
+                "name": "remote",
+                "origin": "sdcard",
+                "children": [{"name": "card.gcode"}],
+            },
+            {"name": "local.gcode", "origin": "local"},
+            {"name": "old.gcode"},
+        ]
+        files = OctoPrintClient._flatten_files(entries)
+        assert [row["path"] for row in files] == ["local.gcode", "old.gcode"]
+
+    @pytest.mark.parametrize("origin", [None, False, "", "other", [], {}])
+    def test_refuses_an_unknown_storage_origin(self, origin: object) -> None:
+        with pytest.raises(OctoPrintError) as failure:
+            OctoPrintClient._flatten_files([{"path": "part.gcode", "origin": origin}])
+        assert failure.value.code == "provider_invalid_response"
+
     def test_lists_a_file_at_the_top_level(self) -> None:
         files = OctoPrintClient._flatten_files(
             [{"name": "cube.gcode", "path": "cube.gcode", "type": "machinecode"}]

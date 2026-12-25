@@ -370,6 +370,11 @@ class OctoPrintClient:
         for item in items:
             if not isinstance(item, dict) or _reports_failure(item):
                 raise _invalid_response()
+            origin = item.get("origin", "local")
+            if origin == "sdcard":
+                continue
+            if origin != "local":
+                raise _invalid_response()
             item_type = item.get("type", "machinecode")
             if (
                 not isinstance(item_type, str)

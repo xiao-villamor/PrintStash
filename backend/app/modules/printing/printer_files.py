@@ -72,7 +72,7 @@ def _remote_name(raw: Mapping[str, object]) -> str | None:
     value = _reported_value(raw, "path", "filename", "name")
     if not isinstance(value, str) or not value:
         return None
-    return value.strip().lstrip("/")
+    return value.lstrip("/")
 
 
 def _remote_size(raw: Mapping[str, object]) -> int | None:

@@ -8,7 +8,7 @@ import { collapseNavigationSidebar, gcodeFor } from "./util";
 const emulator = `http://127.0.0.1:${process.env.PLAYWRIGHT_MOCK_PRINTER_PORT ?? "7530"}`;
 
 test.describe("printer Files and Jobs", () => {
-  test("keeps the last confirmed files when the printer contradicts itself", async ({ page }) => {
+  test("protects the confirmed file selection", { tag: "@pr-smoke" }, async ({ page }) => {
     let inventory = [{ path: "confirmed.gcode", size: 15 }];
     const deletes: string[] = [];
     const printer = createServer((request, response) => {
@@ -41,7 +41,17 @@ test.describe("printer Files and Jobs", () => {
       expect(initial.status()).toBe(200);
       const [confirmed] = await initial.json();
 
-      await page.goto(`/printers/${id}?tab=files`);
+      function readInventory() {
+        return page.waitForResponse(
+          (response) =>
+            new URL(response.url()).pathname === `${api}/files` &&
+            response.request().method() === "GET",
+        );
+      }
+
+      const [opened] = await Promise.all([readInventory(), page.goto(`/printers/${id}?tab=files`)]);
+      expect(opened.status()).toBe(200);
+      expect(await opened.json()).toEqual([confirmed]);
       await collapseNavigationSidebar(page);
       const files = page.getByRole("table", { name: "Printer files" });
       const previous = files.getByRole("row", { name: /confirmed\.gcode/ });
@@ -67,14 +77,19 @@ test.describe("printer Files and Jobs", () => {
       ).toBeVisible();
       await expect(previous).toBeVisible();
       await expect(replacement).toHaveCount(0);
-      await page.reload();
+      const [reloaded] = await Promise.all([readInventory(), page.reload()]);
+      expect(reloaded.status()).toBe(200);
+      expect(await reloaded.json()).toEqual([confirmed]);
       await expect(previous).toBeVisible();
       await expect(replacement).toHaveCount(0);
       const stored = await page.request.get(`${api}/files`);
       expect(stored.status()).toBe(200);
       expect((await stored.json()).map((file: PrinterFileRead) => file.id)).toEqual([confirmed.id]);
 
-      await previous.getByRole("button", { name: "confirmed.gcode" }).click();
+      await expect(previous.getByRole("button", { name: "confirmed.gcode" })).toHaveAttribute(
+        "aria-pressed",
+        "true",
+      );
       const inspector = page.getByRole("complementary", { name: "Selected file" });
       await inspector.getByRole("button", { name: "Delete", exact: true }).click();
       const dialog = page.getByRole("dialog", { name: "Delete printer file?" });

@@ -75329,21 +75329,12 @@
             }
           },
           {
-            "description": "Required delete_etag from the selected printer file.",
+            "description": "Exact delete_etag from the selected printer file.",
             "in": "header",
-            "name": "if-match",
-            "required": false,
+            "name": "If-Match",
+            "required": true,
             "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "Required delete_etag from the selected printer file.",
-              "title": "If-Match"
+              "type": "string"
             }
           }
         ],

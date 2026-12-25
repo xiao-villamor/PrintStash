@@ -94,6 +94,18 @@ def _job_fields(schemas: dict) -> str:
 
 
 class TestOpenapi:
+    def test_requires_the_printer_file_deletion_tag(self) -> None:
+        path = "/api/v1/printers/{printer_id}/files/{printer_file_id}"
+        delete = app.openapi()["paths"][path]["delete"]
+        (tag,) = [
+            item
+            for item in delete["parameters"]
+            if item["in"] == "header" and item["name"].lower() == "if-match"
+        ]
+        assert tag["required"] is True
+        assert tag["schema"]["type"] == "string"
+        assert {"412", "428"} <= delete["responses"].keys()
+
     def test_publishes_required_print_job_fields(self) -> None:
         generated = _job_fields(app.openapi()["components"]["schemas"])
         if os.environ.get("UPDATE_OPENAPI_CONTRACT") == "1":

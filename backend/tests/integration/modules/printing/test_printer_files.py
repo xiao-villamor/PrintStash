@@ -140,7 +140,7 @@ class TestRemoteFieldParsers:
     def test_remote_name_prefers_the_path_with_no_leading_slash(self) -> None:
         assert pf._remote_name({"path": "/sub/a.gcode"}) == "sub/a.gcode"
         assert pf._remote_name({"filename": "b.gcode"}) == "b.gcode"
-        assert pf._remote_name({"name": "  c.gcode  "}) == "c.gcode"
+        assert pf._remote_name({"name": "  c.gcode  "}) == "  c.gcode  "
         assert pf._remote_name({}) is None
 
     def test_remote_size_coerces_whatever_the_printer_reported(self) -> None:
@@ -189,7 +189,7 @@ class TestSyncPrinterFiles:
     @pytest.mark.parametrize(
         "invalid",
         [
-            pytest.param({"filename": " /valid-0.gcode ", "size": 0}, id="conflict"),
+            pytest.param({"filename": "/valid-0.gcode", "size": 0}, id="conflict"),
             pytest.param({"name": " "}, id="blank"),
             pytest.param({"filename": 4}, id="wrong-type"),
             pytest.param({"path": "bad", "size": -1}, id="negative"),
@@ -221,7 +221,7 @@ class TestSyncPrinterFiles:
             remote_files=[
                 {"path": "a/part.gcode", "size": 10, "sha256": "abc", "modified": 100},
                 {
-                    "filename": " /a/part.gcode ",
+                    "filename": "/a/part.gcode",
                     "size_bytes": "10",
                     "hash": "abc",
                     "modified_at": "100",

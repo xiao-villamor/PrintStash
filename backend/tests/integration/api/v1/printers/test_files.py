@@ -60,6 +60,88 @@ from tests.integration.api.v1.printers._helpers import grant_printer, user_heade
 
 
 class TestPrinterFiles:
+    @pytest.mark.parametrize(
+        "provider", [PrinterProvider.MOONRAKER, PrinterProvider.OCTOPRINT]
+    )
+    @pytest.mark.parametrize(
+        "selected", [" part.gcode", "part.gcode ", "one part.gcode"]
+    )
+    def test_deletes_only_the_exact_listed_path(
+        self, client, auth_headers, db_session, monkeypatch, provider, selected
+    ):
+        octoprint = provider == PrinterProvider.OCTOPRINT
+        prefix = "/api/files/local/" if octoprint else "/server/files/gcodes/"
+        entries = [{"path": name, "size": 20} for name in ("part.gcode", selected)]
+        deletes = []
+
+        def respond(request):
+            if request.method == "DELETE":
+                deletes.append(request.url.raw_path)
+                return httpx.Response(200, json={"result": "ok"})
+            listed = entries[:1] if deletes else entries
+            return httpx.Response(
+                200, json={"files" if octoprint else "result": listed}
+            )
+
+        transport = httpx.MockTransport(respond)
+        if octoprint:
+            printer = build_printer(
+                db_session,
+                provider=provider,
+                octoprint_url="http://10.0.0.1",
+                octoprint_api_key="test-key",
+            )
+            monkeypatch.setattr(
+                printer_provider,
+                "OctoPrintClient",
+                partial(printer_provider.OctoPrintClient, transport=transport),
+            )
+        else:
+            printer = build_printer(db_session, moonraker_url="http://10.0.0.1:7125")
+            http = httpx.AsyncClient(transport=transport)
+            monkeypatch.setattr(moonraker, "get_http_client", lambda: http)
+
+        path = f"/api/v1/printers/{printer.id}/files"
+        sync = client.post(f"{path}/sync", headers=auth_headers)
+        assert sync.status_code == 200
+        files = {row["remote_filename"]: row for row in sync.json()}
+        assert set(files) == {"part.gcode", selected}
+        target = files[selected]
+        deleted = client.delete(
+            f"{path}/{target['id']}",
+            headers={**auth_headers, "If-Match": target["delete_etag"]},
+        )
+        assert deleted.status_code == 200, deleted.text
+        assert deletes == [(prefix + selected.replace(" ", "%20")).encode()]
+        (remaining,) = deleted.json()
+        assert remaining["id"] == files["part.gcode"]["id"]
+        assert remaining["remote_filename"] == "part.gcode"
+
+    def test_only_local_octoprint_files_can_be_selected(
+        self, client, auth_headers, db_session, monkeypatch
+    ):
+        printer = self._inventory_printer(
+            db_session,
+            monkeypatch,
+            PrinterProvider.OCTOPRINT,
+            iter(
+                [
+                    {
+                        "files": [
+                            {"path": "part.gcode", "size": 3, "origin": "sdcard"},
+                            {"path": "part.gcode", "size": 5, "origin": "local"},
+                            {"path": "card.gcode", "origin": "sdcard"},
+                        ]
+                    }
+                ]
+            ),
+        )
+        path = f"/api/v1/printers/{printer.id}/files"
+        result = client.post(f"{path}/sync", headers=auth_headers)
+        assert result.status_code == 200
+        (row,) = client.get(path, headers=auth_headers).json()
+        assert (row["remote_filename"], row["size_bytes"]) == ("part.gcode", 5)
+
     @pytest.mark.parametrize("change_provider", [False, True])
     def test_rejects_delete_after_connection_change(
         self, client, auth_headers, db_session, monkeypatch, change_provider
@@ -1476,8 +1558,9 @@ class TestPrinterFiles:
         mock_start.assert_awaited_once_with("folder/bracket.gcode")
 
     @pytest.mark.usefixtures("moonraker_that_has_not_printed")
+    @pytest.mark.parametrize("name", ["external.gcode", " external.gcode"])
     def test_start_external_printer_file_creates_external_job(
-        self, client: TestClient, auth_headers, db_session: Session
+        self, client: TestClient, auth_headers, db_session: Session, name
     ):
         from app.db.models import SENTINEL_FILE_HASH, PrinterFile
 
@@ -1487,7 +1570,7 @@ class TestPrinterFiles:
         db_session.add(
             PrinterFile(
                 printer_id=p.id,
-                remote_filename="external.gcode",
+                remote_filename=name,
                 matched_by="external",
             )
         )
@@ -1500,7 +1583,7 @@ class TestPrinterFiles:
             mock_start.return_value = {"result": "ok"}
             resp = client.post(
                 f"/api/v1/printers/{p.id}/start",
-                json={"remote_filename": "external.gcode"},
+                json={"remote_filename": name},
                 headers=auth_headers,
             )
 
@@ -1510,7 +1593,7 @@ class TestPrinterFiles:
         sentinel_file = db_session.get(File, data["file_id"])
         assert sentinel_file is not None
         assert sentinel_file.sha256 == SENTINEL_FILE_HASH
-        mock_start.assert_awaited_once_with("external.gcode")
+        mock_start.assert_awaited_once_with(name)
 
     def test_a_refused_external_start_leaves_no_placeholder(
         self, client: TestClient, auth_headers, db_session: Session

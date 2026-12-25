@@ -26,15 +26,14 @@ from app.schemas.production_costing import JobProductionCost
 def validate_remote_filename_value(value: Optional[str]) -> Optional[str]:
     if value is None:
         return value
-    cleaned = value.strip()
-    if not cleaned:
-        return cleaned
-    parts = cleaned.replace("\\", "/").split("/")
-    if cleaned.startswith("/") or any(part in {"", ".", ".."} for part in parts):
+    if not value.strip():
+        return ""
+    parts = value.replace("\\", "/").split("/")
+    if value.startswith("/") or any(part.strip() in {"", ".", ".."} for part in parts):
         raise ValueError("remote_filename_invalid")
-    if any(ord(char) < 32 for char in cleaned):
+    if any(ord(char) < 32 for char in value):
         raise ValueError("remote_filename_invalid")
-    return cleaned
+    return value
 
 
 class PrinterCapabilities(BaseModel):
@@ -298,7 +297,7 @@ class SendToPrinter(SpoolPlanRequest):
     @field_validator("remote_filename")
     @classmethod
     def validate_remote_filename(cls, value: Optional[str]) -> Optional[str]:
-        return validate_remote_filename_value(value)
+        return validate_remote_filename_value(value.strip() if value else value)
 
 
 class StartPrinterFile(BaseModel):

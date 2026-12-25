@@ -558,6 +558,13 @@ empty list confirms that the folder is empty. A folder entry without its list
 of children leaves the contents unknown and stops the sync. PrusaLink can
 still identify a file by its short name when its display label is missing.
 
+PrintStash preserves spaces at the beginning and end of a listed filename.
+Use the exact listed name when starting a print through the API.
+
+OctoPrint file commands target local storage. Sync excludes SD card files,
+even when a local file has the same name. Older listings without an origin
+are treated as local. An unrecognized origin stops the sync.
+
 Moonraker and PrusaLink must return HTTP 200 for a complete listing. An
 accepted request (202) or a partial response (206) leaves the inventory
 unchanged. For PrusaLink, PrintStash remembers which storage held the file.
@@ -783,7 +790,7 @@ using an `X-Api-Key`. Supported:
 - pushed printer/job status and temperatures over OctoPrint's socket, falling
   back to polling where the socket is unavailable
 - G-code upload and explicit start of an existing file
-- remote G-code inventory and deletion
+- G-code inventory and deletion on OctoPrint's local storage
 - pause, resume, and cancel controls
 - print history from each file's latest run
 

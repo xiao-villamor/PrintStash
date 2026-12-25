@@ -48,25 +48,50 @@ FORBIDDEN_ROOTS = {
 TESTKIT_FORBIDDEN_ROOTS = FORBIDDEN_ROOTS - {"fastapi"}
 
 
+def _package_imports(source_path: Path, root: Path = CORE_ROOT / "src") -> set[str]:
+    dependencies = imports(
+        source_path.read_text(encoding="utf-8"),
+        module_name(source_path, root),
+        package=source_path.name == "__init__.py",
+        filename=str(source_path),
+    )
+    return {entry.target.partition(".")[0].lower() for entry in dependencies}
+
+
 class TestImportBoundaries:
+    @pytest.mark.parametrize(
+        ("source", "expected"),
+        [
+            ("from app import models", {"app"}),
+            ("from .app import models", {"example"}),
+            ("import sqlalchemy.orm", {"sqlalchemy"}),
+            (
+                "import importlib as lib\nlib.import_module('app.db')",
+                {"importlib", "app"},
+            ),
+            (
+                "from importlib import import_module as load\ndef run(): return load('sqlmodel')",
+                {"importlib", "sqlmodel"},
+            ),
+            (
+                "from importlib import import_module as load\ndef run(load): return load('app')",
+                {"importlib"},
+            ),
+            ("example = 'importlib.import_module(1)'", set()),
+        ],
+    )
+    def test_recognizes_package_dependencies(self, tmp_path, source, expected):
+        path = tmp_path / "example" / "commands.py"
+        path.parent.mkdir()
+        path.write_text(source)
+        assert _package_imports(path, tmp_path) == expected
+
     @pytest.mark.parametrize(
         "source_path",
         sorted(RUNTIME_ROOT.rglob("*.py")),
     )
     def test_core_package_has_no_forbidden_imports(self, source_path: Path) -> None:
-        tree = ast.parse(
-            source_path.read_text(encoding="utf-8"), filename=str(source_path)
-        )
-        imported_roots: set[str] = set()
-
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Import):
-                imported_roots.update(
-                    alias.name.split(".", 1)[0].lower() for alias in node.names
-                )
-            elif isinstance(node, ast.ImportFrom) and node.module:
-                imported_roots.add(node.module.split(".", 1)[0].lower())
-
+        imported_roots = _package_imports(source_path)
         assert imported_roots.isdisjoint(FORBIDDEN_ROOTS)
 
     @pytest.mark.parametrize("source_path", sorted(TESTKIT_ROOT.rglob("*.py")))
@@ -74,19 +99,7 @@ class TestImportBoundaries:
         self,
         source_path: Path,
     ) -> None:
-        tree = ast.parse(
-            source_path.read_text(encoding="utf-8"), filename=str(source_path)
-        )
-        imported_roots: set[str] = set()
-
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Import):
-                imported_roots.update(
-                    alias.name.split(".", 1)[0].lower() for alias in node.names
-                )
-            elif isinstance(node, ast.ImportFrom) and node.module:
-                imported_roots.add(node.module.split(".", 1)[0].lower())
-
+        imported_roots = _package_imports(source_path)
         assert imported_roots.isdisjoint(TESTKIT_FORBIDDEN_ROOTS)
 
     def test_runtime_package_has_no_mandatory_dependencies(self) -> None:
