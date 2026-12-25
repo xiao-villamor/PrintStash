@@ -729,7 +729,9 @@ class TestRemoteScanSafety:
         existing = _indexed(db_session, library, key)
         existing.deleted_at = utcnow()
         db_session.add(existing)
-        source_tombstones.record_source_tombstone(db_session, existing, "revision_trashed")
+        source_tombstones.record_source_tombstones(
+            db_session, [existing], "revision_trashed"
+        )
         db_session.commit()
 
         trash.restore_resource(db_session, existing)

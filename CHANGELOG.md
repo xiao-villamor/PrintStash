@@ -234,6 +234,7 @@
 
 ### Performance
 
+- **Tagging, moving and deleting many Models.** A bulk edit is now written as one set instead of Model by Model, so a selection of 500 saves in well under a second and other saves wait much less behind it. Deleting or restoring a folder with thousands of Models is several times faster. A Model that someone else changed in the meantime is still reported on its own and left as it was.
 - **Undo after deleting many Models.** Undo now restores the whole selection at once instead of one Model at a time, so 200 Models come back in about the time it took to delete them. A Model that cannot be restored no longer holds back the display of the others. The API has the same operation as `POST /api/v1/models/batch/restore`.
 - **Statistics after a restart.** PrintStash keeps the analytics database's write log under 1 MiB and folds a log left by an earlier run into the file the first time it opens. The first Home or Statistics read after a restart no longer waits several seconds while that log is replayed.
 - **ZIP imports.** PrintStash can unpack the next file while saving the current one. It still confirms each file in order and checks that there is space for both. Import workers skip redundant queue checks as they finish batches. Advanced Compose forwards both [batch limits](docs/deployment.md) to the API.

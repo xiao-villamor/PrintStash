@@ -749,7 +749,7 @@ def soft_delete_model(session: Session, model: Model) -> None:
     """Move a model to the trash."""
     model.deleted_at = utcnow()
     model.updated_at = utcnow()
-    source_tombstones.record_model_tombstones(session, model)
+    source_tombstones.record_model_tombstones(session, [model])
     session.add(model)
     content_changed(session, "model", [model.id])
     session.commit()
@@ -762,14 +762,13 @@ def soft_delete_models(session: Session, models: Iterable[Model]) -> None:
     persisted atomically.
     """
     now = utcnow()
-    changed_ids = []
-    for model in models:
+    trashed_models = list(models)
+    source_tombstones.record_model_tombstones(session, trashed_models)
+    for model in trashed_models:
         model.deleted_at = now
         model.updated_at = now
-        source_tombstones.record_model_tombstones(session, model)
         session.add(model)
-        changed_ids.append(model.id)
-    content_changed(session, "model", changed_ids)
+    content_changed(session, "model", [model.id for model in trashed_models])
 
 
 def _is_owned_by_purge(resource) -> bool:
@@ -1242,9 +1241,13 @@ def restore_collection(session: Session, collection: Collection) -> list[int]:
         for row in trashed_collection_subtree(session, collection)
         if row.deleted_at == collection.deleted_at
     ]
+    if any(_is_owned_by_purge(row) for row in restored):
+        raise PurgeConflictError("storage_cleanup_blocked")
     for row in restored:
-        restore_resource(session, row, commit=False)
-    return sorted(int(row.id) for row in restored if row.id is not None)
+        _stage_restore(session, row)
+    restored_ids = sorted(int(row.id) for row in restored if row.id is not None)
+    content_changed(session, "collection", restored_ids)
+    return restored_ids
 
 
 def _live_sibling_named(session: Session, collection: Collection) -> bool:
