@@ -389,15 +389,22 @@ def _entries(session: Session, user: User, query: BrowseQuery) -> BrowseEntries:
             literal(None), value.type if value.type is not None else Float
         )
     groups = _multipart_statement(session, user, filters, visible)
+    named = names_its_models(filters)
     group_cards = Cards(
         BrowseKind.MULTIPART,
         MultipartModel,
         matching=groups,
         ordered=groups,
         value=group_value,
+        named=named,
     )
     model_cards = Cards(
-        BrowseKind.MODEL, Model, matching=models, ordered=ordered, value=value
+        BrowseKind.MODEL,
+        Model,
+        matching=models,
+        ordered=ordered,
+        value=value,
+        named=status_first or named,
     )
     one_folder = ModelFilters(
         collection=filters.collection if filters.direct else None,
@@ -418,7 +425,6 @@ def _entries(session: Session, user: User, query: BrowseQuery) -> BrowseEntries:
         },
         superuser=user.is_superuser,
         narrowed=not user.is_superuser or filters != one_folder,
-        named=status_first or names_its_models(filters),
     )
 
 

@@ -265,3 +265,23 @@ class TestRevisionStatusFilter:
         large_first, large_next = work(558)
         assert large_first <= first * 2
         assert large_next <= next_page * 2
+
+    def test_rare_status_counts_sets_by_folder_in_the_mixed_view(
+        self, db_session, no_planner_statistics, make_user, make_model, make_file
+    ):
+        user = make_user(superuser=True)
+        status = FileRevisionStatus.FAILED
+        make_file(make_model(), status=status)
+        build_library_at_scale(
+            db_session, collections=1, models=0, multipart_models=3000
+        )
+
+        def work(view: LibraryView, expected: int) -> int:
+            query = BrowseQuery(view=view, revision_status=[status])
+            entries = browse._entries(db_session, user, query)
+            with sqlite_work(db_session) as counted:
+                assert entries.total(db_session) == expected
+            return counted.instructions
+
+        sets = work(LibraryView.MULTIPART, 0)
+        assert work(LibraryView.ALL, 1) <= sets * 1.1
