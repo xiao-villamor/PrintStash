@@ -11,9 +11,11 @@ import json
 import os
 import re
 import subprocess
+from collections.abc import Callable
 from pathlib import Path
+from threading import Barrier, Event
 from types import ModuleType
-from typing import Any
+from typing import IO, Any
 
 import pytest
 
@@ -222,7 +224,9 @@ def script(monkeypatch: pytest.MonkeyPatch) -> ModuleType:
 @pytest.fixture
 def pulled(script: ModuleType, monkeypatch: pytest.MonkeyPatch) -> list[str]:
     references: list[str] = []
-    monkeypatch.setattr(script, "run", lambda *command: references.append(command[-1]))
+    monkeypatch.setattr(
+        script, "run", lambda *command, log: references.append(command[-1])
+    )
     return references
 
 
@@ -231,6 +235,14 @@ def _metadata() -> dict[str, dict[str, str]]:
         target: {"containerimage.digest": f"sha256:{str(index) * 64}"}
         for index, target in enumerate(PUBLISHED)
     }
+
+
+def _passes(references: dict[str, str], log: IO[str]) -> None:
+    """An image that works."""
+
+
+def _fails(references: dict[str, str], log: IO[str]) -> None:
+    raise subprocess.CalledProcessError(1, "smoke")
 
 
 def _exported(root: Path) -> set[str]:
@@ -261,22 +273,25 @@ class TestReleaseScript:
         pulled: list[str],
         tmp_path: Path,
     ) -> None:
-        smoked: list[str] = []
-        for name in PUBLISHED:
+        smoked: dict[str, str] = {}
 
-            def smoke(references: dict[str, str], target: str = name) -> None:
+        def smoke(target: str) -> Callable[[dict[str, str], IO[str]], None]:
+            def check(references: dict[str, str], log: IO[str]) -> None:
                 assert not _exported(tmp_path)
-                smoked.append(references[target])
+                smoked[target] = references[target]
 
-            monkeypatch.setitem(script.SMOKES, name, smoke)
+            return check
+
+        for name in PUBLISHED:
+            monkeypatch.setitem(script.SMOKES, name, smoke(name))
 
         script.verify(_metadata(), "arm64", tmp_path)
 
-        assert smoked == [
-            f"localhost:5000/example/{image}@sha256:{str(index) * 64}"
-            for index, image in enumerate(PUBLISHED.values())
-        ]
-        assert pulled == smoked
+        assert smoked == {
+            target: f"localhost:5000/example/{image}@sha256:{str(index) * 64}"
+            for index, (target, image) in enumerate(PUBLISHED.items())
+        }
+        assert set(pulled) == set(smoked.values())
         assert _exported(tmp_path) == {
             f"{image}/arm64--{str(index) * 64}"
             for index, image in enumerate(PUBLISHED.values())
@@ -289,17 +304,67 @@ class TestReleaseScript:
         pulled: list[str],
         tmp_path: Path,
     ) -> None:
-        def fail(references: dict[str, str]) -> None:
-            raise subprocess.CalledProcessError(1, "smoke")
-
         for name in PUBLISHED:
-            monkeypatch.setitem(script.SMOKES, name, lambda references: None)
-        monkeypatch.setitem(script.SMOKES, "unified", fail)
+            monkeypatch.setitem(script.SMOKES, name, _passes)
+        monkeypatch.setitem(script.SMOKES, "unified", _fails)
 
-        with pytest.raises(subprocess.CalledProcessError):
+        with pytest.raises(SystemExit, match="Smoke test failed for: unified$"):
             script.verify(_metadata(), "amd64", tmp_path)
 
         assert _exported(tmp_path) == set()
+
+    def test_smokes_every_image_at_once(
+        self, script: ModuleType, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        together = Barrier(len(PUBLISHED), timeout=30)
+        for name in PUBLISHED:
+            monkeypatch.setitem(
+                script.SMOKES, name, lambda references, log: together.wait()
+            )
+
+        script.smoke_all(PUBLISHED)
+
+        assert not together.broken
+
+    def test_names_every_image_that_fails(
+        self, script: ModuleType, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        for name in PUBLISHED:
+            monkeypatch.setitem(script.SMOKES, name, _passes)
+        monkeypatch.setitem(script.SMOKES, "unified", _fails)
+        monkeypatch.setitem(script.SMOKES, "api", _fails)
+
+        with pytest.raises(SystemExit, match="Smoke test failed for: api, unified$"):
+            script.smoke_all(PUBLISHED)
+
+    def test_keeps_the_output_of_each_image_together(
+        self,
+        script: ModuleType,
+        monkeypatch: pytest.MonkeyPatch,
+        capfd: pytest.CaptureFixture[str],
+    ) -> None:
+        other_wrote = Event()
+
+        def api(references: dict[str, str], log: IO[str]) -> None:
+            script.run("echo", "api starts", log=log)
+            assert other_wrote.wait(30)
+            script.run("sh", "-c", "echo api breaks >&2; exit 3", log=log)
+
+        def lite(references: dict[str, str], log: IO[str]) -> None:
+            script.run("echo", "lite works", log=log)
+            other_wrote.set()
+
+        monkeypatch.setitem(script.SMOKES, "api", api)
+        monkeypatch.setitem(script.SMOKES, "api-lite", lite)
+
+        with pytest.raises(SystemExit):
+            script.smoke_all({"api": "image-a", "api-lite": "image-b"})
+
+        output = re.sub(r"\d+ s\n", "N s\n", capfd.readouterr().out)
+        assert "== api-lite (image-b), N s\nlite works\n== api-lite: passed\n" in output
+        assert (
+            "== api (image-a), N s\napi starts\napi breaks\n== api: Command" in output
+        )
 
     def test_refuses_an_image_without_a_smoke_test(
         self,
