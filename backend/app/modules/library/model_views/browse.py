@@ -348,7 +348,8 @@ def _entries(session: Session, user: User, query: BrowseQuery) -> BrowseEntries:
     filters = query.filters()
     visible = _visible_collections(session, user)
     status_first = (
-        bool(filters.revision_status)
+        user.is_superuser
+        and bool(filters.revision_status)
         and filters == ModelFilters(revision_status=filters.revision_status)
         and query.view is LibraryView.ALL
         and not isinstance(query, BrowseSelectionQuery)

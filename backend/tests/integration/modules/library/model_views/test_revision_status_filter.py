@@ -21,6 +21,7 @@ class TestRevisionStatusFilter:
         "file_types", [[], [FileType.STL]], ids=["status", "with-type"]
     )
     @pytest.mark.parametrize("threshold", [0, 100])
+    @pytest.mark.parametrize("admin", [False, True])
     def test_revision_status_matches_visible_active_revisions(
         self,
         db_session,
@@ -34,11 +35,12 @@ class TestRevisionStatusFilter:
         monkeypatch,
         threshold,
         file_types,
+        admin,
     ):
         from app.modules.library.model_views import browse_entries
 
         monkeypatch.setattr(browse_entries, "SORTED_MATCHES", threshold)
-        reader = make_user()
+        reader = make_user(superuser=admin)
         shared = make_collection("Shared")
         grant_role(reader, shared)
         failed = FileRevisionStatus.FAILED
@@ -57,16 +59,17 @@ class TestRevisionStatusFilter:
         other = build_design_version(db_session, inactive)
         make_file(inactive, design_version=other, status=failed)
         make_file(with_mesh(shared), status=failed, trashed=True)
-        make_file(with_mesh(make_collection("Private")), status=failed)
+        private = with_mesh(make_collection("Private"))
+        make_file(private, status=failed)
         query = BrowseQuery(file_type=file_types, revision_status=[failed])
 
         page = page_items(db_session, reader, query)
 
-        assert page.total == 2
-        assert sorted(map(entry, page.items)) == [
-            ("model", shown.id),
-            ("multipart", group.id),
-        ]
+        expected = [("model", shown.id), ("multipart", group.id)]
+        if admin:
+            expected.append(("model", private.id))
+        assert page.total == len(expected)
+        assert sorted(map(entry, page.items)) == sorted(expected)
 
     @pytest.mark.parametrize("statistics", ["none", "fresh", "stale"])
     def test_sparse_revision_status_skips_unrelated_models(
@@ -199,3 +202,41 @@ class TestRevisionStatusFilter:
 
         small = work(20)
         assert work(180) <= small * 2
+
+    def test_restricted_reader_skips_private_revision_matches(
+        self, db_session, make_user, make_collection, grant_role, make_model, make_file
+    ):
+        reader = make_user()
+        shared = make_collection("Shared")
+        private = make_collection("Private")
+        grant_role(reader, shared)
+        status = FileRevisionStatus.FAILED
+        query = BrowseQuery(revision_status=[status], limit=1)
+        visible = [make_model(collection=shared) for _ in range(2)]
+        for model in visible:
+            make_file(model, status=status)
+
+        def work(count: int) -> tuple[int, int]:
+            for _ in range(count):
+                make_file(make_model(collection=private), status=status)
+            db_session.commit()
+            with sqlite_work(db_session) as initial:
+                first = page_items(db_session, reader, query)
+            assert first.next_cursor
+            with sqlite_work(db_session) as continuation:
+                second = page_items(
+                    db_session,
+                    reader,
+                    query.model_copy(update={"cursor": first.next_cursor}),
+                )
+            assert first.total == second.total == 2
+            assert second.next_cursor is None
+            assert sorted(map(entry, first.items + second.items)) == [
+                ("model", model.id) for model in visible
+            ]
+            return initial.instructions, continuation.instructions
+
+        first, next_page = work(20)
+        large_first, large_next = work(180)
+        assert large_first <= first * 2
+        assert large_next <= next_page * 2
