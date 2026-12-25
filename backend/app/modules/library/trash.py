@@ -979,7 +979,6 @@ def hard_delete_file(
         and file_row.file_type == FileType.GCODE
         and file_row.deleted_at is None
     )
-    # Purge already holds File. Yield to an editor holding Model in the opposite order.
     if choosing and not revision_choices.lock_model(
         session, file_row.model_id, skip_locked=True
     ):
