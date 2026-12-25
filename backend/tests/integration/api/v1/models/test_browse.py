@@ -1120,7 +1120,7 @@ class TestBrowseCardRevisions:
         assert response.status_code == 401, response.text
 
     @pytest.mark.parametrize("member", [False, True])
-    def test_statement_count_is_independent_of_the_cards_and_their_prints(
+    def test_statement_count_does_not_grow_with_the_cards_read(
         self,
         client,
         auth_headers,
@@ -1198,7 +1198,7 @@ class TestBrowseCardRevisions:
         assert after["browse_revision"] != before["browse_revision"]
         assert self.read(client, auth_headers, model)[0]["file_id"] == second.id
 
-    def test_a_deleted_and_restored_model_leaves_and_returns(
+    def test_restoring_a_deleted_model_returns_its_card_unchanged(
         self, client, auth_headers, make_model, make_file
     ):
         model = make_model()
