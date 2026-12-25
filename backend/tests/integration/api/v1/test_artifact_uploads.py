@@ -38,7 +38,11 @@ from app.modules.ingestion.artifact_uploads import (
     ArtifactUploadError,
     SqlArtifactUploadManager,
 )
-from app.modules.ingestion.artifact_uploads.api_chunks import CHUNK_SIZE, ApiChunkError
+from app.modules.ingestion.artifact_uploads.api_chunks import (
+    CHUNK_SIZE,
+    ApiChunkError,
+    ApiChunkUploadAdapter,
+)
 from app.modules.storage.storage_backend.contracts import (
     CreationReceipt,
     NativeMultipartCapability,
@@ -1061,6 +1065,74 @@ class TestArtifactUploads:
         assert not db_session.exec(
             select(ArtifactUploadPart).where(ArtifactUploadPart.session_id == upload_id)
         ).all()
+
+    def test_cancelling_a_finalized_upload_leaves_its_import_running(
+        self,
+        client: TestClient,
+        auth_headers: dict[str, str],
+        db_session: Session,
+        tmp_path,
+    ) -> None:
+        use_local_storage(tmp_path)
+        payload = content.binary_stl()
+        upload_url = (
+            "/api/v1/artifact-uploads/"
+            + client.post(
+                "/api/v1/artifact-uploads", json=_request(payload), headers=auth_headers
+            ).json()["id"]
+        )
+        upload_id = upload_url.rsplit("/", 1)[1]
+        assert _put_chunk(client, auth_headers, upload_id, payload).status_code == 200
+        finalized = client.post(f"{upload_url}/finalize", headers=auth_headers)
+        assert finalized.status_code == 200, finalized.text
+
+        cancelled = client.delete(upload_url, headers=auth_headers)
+
+        assert cancelled.status_code == 409, cancelled.text
+        assert cancelled.json()["detail"] == "artifact_upload_state_conflict"
+        drain_work()
+        settled = client.get(upload_url, headers=auth_headers).json()
+        assert (settled["state"], settled["job_id"]) == (
+            "completed",
+            finalized.json()["job_id"],
+        )
+        digest = hashlib.sha256(payload).hexdigest()
+        assert (
+            len(db_session.exec(select(File).where(File.sha256 == digest)).all()) == 1
+        )
+
+    def test_a_chunk_another_tab_records_first_is_a_state_conflict(
+        self,
+        client: TestClient,
+        auth_headers: dict[str, str],
+        tmp_path,
+        monkeypatch,
+    ) -> None:
+        use_local_storage(tmp_path)
+        payload = content.binary_stl()
+        upload_id = client.post(
+            "/api/v1/artifact-uploads", json=_request(payload), headers=auth_headers
+        ).json()["id"]
+        write_chunk = ApiChunkUploadAdapter.write_chunk
+        other_tab: list[httpx.Response] = []
+
+        def overtaken(adapter, upload, receipt, body):
+            if not other_tab:
+                other_tab.append(httpx.Response(102))
+                other_tab[0] = _put_chunk(client, auth_headers, upload_id, payload)
+            write_chunk(adapter, upload, receipt, body)
+
+        monkeypatch.setattr(ApiChunkUploadAdapter, "write_chunk", overtaken)
+
+        second = _put_chunk(client, auth_headers, upload_id, payload)
+
+        assert other_tab[0].status_code == 200, other_tab[0].text
+        assert second.status_code == 409, second.text
+        assert second.json()["detail"] == "artifact_upload_state_conflict"
+        plan = client.get(
+            f"/api/v1/artifact-uploads/{upload_id}/plan", headers=auth_headers
+        ).json()
+        assert [part["index"] for part in plan["uploaded_parts"]] == [0]
 
     def test_concurrent_duplicate_abort_returns_the_winners_state(
         self,
