@@ -37,6 +37,10 @@ from app.db.models import (
 from app.db.scopes import live
 from app.modules.identity import printer_rbac, rbac
 from app.modules.printing import fleet, print_spools
+from app.modules.printing.printer_provider import (
+    CapabilityLookup,
+    capabilities_for_provider,
+)
 from app.schemas.fleet import BatchCreate
 from app.schemas.multipart_builds import (
     BuildAttemptRead,
@@ -408,6 +412,7 @@ def enqueue(
     payload: BuildQueue,
     *,
     stock: fleet.StockAdmission | None = None,
+    capabilities: CapabilityLookup = capabilities_for_provider,
 ) -> list[PrintJob]:
     part, revision = _enqueue_target(session, user, build, part_id, payload)
     routing = payload.routing
@@ -428,6 +433,7 @@ def enqueue(
         BatchCreate(file_id=revision.id, quantity=count, **routing.model_dump()),
         user,
         commit=False,
+        capabilities=capabilities,
         stock=stock,
     )
     for job in jobs:

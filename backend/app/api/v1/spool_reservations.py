@@ -2,7 +2,7 @@
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Path, Query, Response
+from fastapi import APIRouter, Depends, Path, Query, Request, Response
 from sqlmodel import Session
 
 from app.api.edit_preconditions import edit_precondition
@@ -63,9 +63,14 @@ ResourceId = Annotated[int, Path(gt=0, le=2**31 - 1)]
 
 @router.post("/preview")
 async def preview(
-    draft: ReservationPreviewRequest, actor: Admin, session: Database
+    request: Request, draft: ReservationPreviewRequest, actor: Admin, session: Database
 ) -> ReservationPreview:
-    return await reservation_review.preview(session, actor, draft)
+    return await reservation_review.preview(
+        session,
+        actor,
+        draft,
+        capabilities=request.app.state.printer_provider_registry.capabilities,
+    )
 
 
 @router.get("/queue")

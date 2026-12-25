@@ -1,6 +1,6 @@
 """Manufacturing history and explicit physical results for multipart compositions."""
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlmodel import Session, col, select
 
 from app.core.security import (
@@ -105,6 +105,7 @@ def select_revision(
     dependencies=[Depends(require_auth)],
 )
 async def enqueue_part(
+    request: Request,
     build_id: int,
     part_id: int,
     payload: BuildQueue,
@@ -127,7 +128,15 @@ async def enqueue_part(
         stock = await builds.observe_enqueue_stock(
             session, user, build, part_id, payload
         )
-        jobs = builds.enqueue(session, user, build, part_id, payload, stock=stock)
+        jobs = builds.enqueue(
+            session,
+            user,
+            build,
+            part_id,
+            payload,
+            stock=stock,
+            capabilities=request.app.state.printer_provider_registry.capabilities,
+        )
     except fleet.FleetError as exc:
         raise HTTPException(
             409 if exc.code == "material_mismatch_confirmation_required" else 400,

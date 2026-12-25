@@ -4,7 +4,16 @@ from itertools import batched
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response, status
+from fastapi import (
+    APIRouter,
+    Depends,
+    Header,
+    HTTPException,
+    Query,
+    Request,
+    Response,
+    status,
+)
 from sqlalchemy import and_
 from sqlmodel import Session, col, select
 
@@ -181,6 +190,7 @@ def get_fleet_summary(
 )
 @allow_mcp_printer_operation(McpPrinterOperation.READ)
 def get_print_options(
+    request: Request,
     model_id: int,
     printer_id: int = Query(gt=0),
     cost_basis: PrintCostBasis = Query(default="material"),
@@ -205,6 +215,7 @@ def get_print_options(
         session,
         model_id,
         printer,
+        capabilities=request.app.state.printer_provider_registry.capabilities,
         cost_basis=cost_basis,
         limit=limit,
         plate_index=plate_index,
@@ -301,6 +312,7 @@ def get_queue(
 )
 @allow_mcp_printer_operation(McpPrinterOperation.QUEUE)
 async def create_queue_job(
+    request: Request,
     payload: QueueJobCreate,
     current_user: User = Depends(require_user),
     session: Session = Depends(get_session),
@@ -340,7 +352,12 @@ async def create_queue_job(
                 selection_target=payload.spool_selection_target,
             )
             job = fleet.enqueue_job(
-                session, payload, current_user, request_id=request_id, stock=stock
+                session,
+                payload,
+                current_user,
+                request_id=request_id,
+                stock=stock,
+                capabilities=request.app.state.printer_provider_registry.capabilities,
             )
     except fleet.FleetError as exc:
         raise _queue_error(exc) from exc
@@ -385,6 +402,7 @@ def check_compatibility(
     responses={409: {"model": BatchConflict}},
 )
 async def create_batch(
+    request: Request,
     payload: BatchCreate,
     current_user: User = Depends(require_user),
     session: Session = Depends(get_session),
@@ -426,7 +444,12 @@ async def create_batch(
                 selection_target=payload.spool_selection_target,
             )
             created = fleet.create_batch(
-                session, payload, current_user, request_id=request_id, stock=stock
+                session,
+                payload,
+                current_user,
+                request_id=request_id,
+                stock=stock,
+                capabilities=request.app.state.printer_provider_registry.capabilities,
             )
         batch, jobs = created
     except fleet.FleetError as exc:
@@ -546,6 +569,7 @@ def get_job_spools(
 @router.patch("/queue/{job_id}", response_model=PrintJobRead)
 @allow_mcp_printer_operation(McpPrinterOperation.QUEUE)
 def patch_queue_job(
+    request: Request,
     job_id: int,
     payload: QueueJobUpdate,
     current_user: User = Depends(require_user),
@@ -562,7 +586,13 @@ def patch_queue_job(
             session, current_user, payload.printer_id, PrinterRole.PRINT
         )
     try:
-        job = fleet.update_queue_job(session, job_id, payload, current_user)
+        job = fleet.update_queue_job(
+            session,
+            job_id,
+            payload,
+            current_user,
+            capabilities=request.app.state.printer_provider_registry.capabilities,
+        )
     except fleet.FleetError as exc:
         raise _queue_error(exc) from exc
     if job.spool_selection_target is not None:
@@ -627,13 +657,19 @@ def resolve_dispatch_outcome(
 @router.post("/queue/{job_id}/retry", response_model=PrintJobRead)
 @allow_mcp_printer_operation(McpPrinterOperation.QUEUE)
 async def retry_queue_job(
+    request: Request,
     job_id: int,
     current_user: User = Depends(require_user),
     session: Session = Depends(get_session),
 ) -> PrintJobRead:
     _require_queue_job_role(session, current_user, job_id, PrinterRole.PRINT)
     try:
-        job = fleet.retry_queue_job(session, job_id, current_user)
+        job = fleet.retry_queue_job(
+            session,
+            job_id,
+            current_user,
+            capabilities=request.app.state.printer_provider_registry.capabilities,
+        )
     except fleet.FleetError as exc:
         raise _queue_error(exc) from exc
     wake_dispatch()

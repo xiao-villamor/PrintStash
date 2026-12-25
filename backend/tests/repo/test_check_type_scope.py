@@ -438,6 +438,80 @@ b = cast("Any", None)
 
         assert escapes(source) == Escapes(any=expected)
 
+    @pytest.mark.parametrize(
+        ("binding", "marker", "expected"),
+        [
+            ("from typing import TypeAlias as TA", "TA", 1),
+            ("import typing_extensions as t", "t.TypeAlias", 1),
+            ("from unrelated import TypeAlias", "TypeAlias", 0),
+            ("from typing import TypeAlias as TA\nTA = str", "TA", 0),
+        ],
+    )
+    def test_resolves_type_alias_marker(self, binding, marker, expected):
+        source = f'from typing import Any\n{binding}\nT: {marker} = "list[Any]"'
+
+        assert escapes(source) == Escapes(any=expected)
+
+    @pytest.mark.parametrize(
+        ("binding", "annotation", "expected"),
+        [
+            ("from typing import Literal as L", 'L["Any"]', 0),
+            ("from typing import Annotated as A, cast as c", "A[str, c(Any, data)]", 1),
+            ("import typing as t", 't.Annotated[str, t.cast("Any", data)]', 1),
+            ("from typing_extensions import Annotated as A", 'A[str, "Any"]', 0),
+            ("import typing as t", 't.Annotated["Any", "Any"]', 1),
+            ("import typing_extensions as t", """'t.Literal["Any"]'""", 0),
+            ("from typing import Annotated as A", """'A["Any", "Any"]'""", 1),
+            ("from typing import Literal as L\nL = list", 'L["Any"]', 1),
+            ("import unrelated as t", 't.Literal["Any"]', 1),
+        ],
+    )
+    def test_reads_only_type_arguments(self, binding, annotation, expected):
+        source = f'from typing import Any\n{binding}\nval: {annotation} = "Any"'
+
+        assert escapes(source) == Escapes(any=expected)
+
+    @pytest.mark.parametrize(
+        ("body", "expected"),
+        [
+            ("value = cast('Any', None)", 0),
+            ("def f(self): return cast('Any', None)", 1),
+            ("async def f(self, cast): return cast('Any', None)", 0),
+            ("def f(self): cast = str; return cast('Any', None)", 0),
+            ("def f(self, x=cast('Any', None)): pass", 0),
+            ("f = lambda: cast('Any', None)", 1),
+            ("xs = [cast('Any', x) for x in items]", 1),
+        ],
+    )
+    def test_scopes_class_cast(self, body, expected):
+        source = f"from typing import Any, cast\nclass C:\n    cast = str\n    {body}"
+
+        assert escapes(source) == Escapes(any=expected)
+
+    @pytest.mark.parametrize(
+        ("definition", "expected"),
+        [
+            ("def f(Any: 'Any', /, *, x: L['Any']) -> 'Any': return Any", 2),
+            ("async def f(L: L['Any']) -> L['Any']: x: L['Any']", 1),
+            ("def f(TA): T: TA = 'Any'", 0),
+            ("def f[T = Any](x: T): pass", 1),
+            ("def f[T = 'Any'](x: T): pass", 1),
+            ("def f(*, cast=cast('Any', None)): return cast('Any', None)", 1),
+            ("def f(t): return t.cast('t.Any', None)", 0),
+            ("def f(x: 'Any['): raise AssertionError", 0),
+            ("def f() -> cast('Any', object): pass", 1),
+            ("def f(x: cast(str, 'Any')): pass", 0),
+        ],
+    )
+    def test_scopes_signature(self, definition, expected):
+        source = (
+            "import typing as t\n"
+            "from typing import Any, Literal as L, TypeAlias as TA, cast\n"
+            f"{definition}"
+        )
+
+        assert escapes(source) == Escapes(any=expected)
+
     def test_reads_many_committed_paths_in_one_git_process(
         self, repository, monkeypatch
     ):
@@ -469,6 +543,16 @@ b = cast("Any", None)
         ("source", "what"),
         [
             pytest.param(ONE_ANY, "Any", id="name"),
+            pytest.param(
+                'def read() -> "Payload": ...\nfrom typing import Any as Payload\n',
+                "Any",
+                id="late-any",
+            ),
+            pytest.param(
+                'def read(v: "list[t.Any]"): ...\nimport typing_extensions as t\n',
+                "Any",
+                id="late-typing",
+            ),
             pytest.param(
                 "from typing import Any as Whatever\nfirst: Whatever = 1\n",
                 "Any",
@@ -690,13 +774,58 @@ b = cast("Any", None)
         ]
 
     def test_accepts_an_escape_that_replaces_another(self, repository):
-        _start_from(repository, "jobs.py", ONE_ANY)
-        _write(repository, "jobs.py", SOURCE)
+        _start_from(repository, "work/one.py", ONE_ANY)
+        _write(repository, "work/one.py", SOURCE)
         _write(repository, "work/three.py", ONE_ANY)
 
         result = _check(repository)
 
         assert result.returncode == 0, result.stdout + result.stderr
+
+    @pytest.mark.parametrize(
+        ("source", "what", "name"),
+        [
+            pytest.param(ONE_ANY, "Any", "receipt.py", id="any"),
+            pytest.param(
+                "v: int = ''  # type: ignore\n",
+                "ignore comments",
+                "receipt.pyi",
+                id="ignore",
+            ),
+        ],
+    )
+    def test_rejects_offsetting_escapes_across_owners(
+        self, repository, source, what, name
+    ):
+        for folder in ("ingestion", "work"):
+            (repository / "backend/app/modules" / folder).mkdir(parents=True)
+        _register(repository, "pyrightconfig.json", "app")
+        _start_from(repository, "modules/ingestion/uploads.py", source)
+        _write(repository, "modules/ingestion/uploads.py", SOURCE)
+        _write(repository, f"modules/work/{name}", source)
+
+        result = _check(repository)
+
+        assert result.returncode == 1, result.stdout + result.stderr
+        assert f"app.modules.work gains 1 {what}" in result.stdout
+        assert f"backend/app/modules/work/{name}: 0 -> 1 {what}" in result.stdout
+        assert "app.modules.ingestion gains" not in result.stdout
+
+    @pytest.mark.parametrize("extra", [False, True], ids=["move", "growth"])
+    def test_accounts_for_a_renamed_module_in_its_new_owner(self, repository, extra):
+        _register(repository, "pyrightconfig.json", "app")
+        _start_from(repository, "work/one.py", ONE_ANY + SOURCE)
+        app = repository / "backend/app"
+        (app / "media").mkdir()
+        (app / "work/one.py").rename(app / "media/moved.py")
+        if extra:
+            _write(repository, "media/moved.py", ONE_ANY + SOURCE + "second: Any = 2\n")
+
+        result = _check(repository)
+
+        assert result.returncode == int(extra), result.stdout + result.stderr
+        if extra:
+            assert "backend/app/media/moved.py: 1 -> 2 Any" in result.stdout
 
     def test_an_ignore_comment_does_not_pay_for_an_any(self, repository):
         _start_from(repository, "jobs.py", "first: int = ''  # type: ignore\n")

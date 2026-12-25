@@ -13,6 +13,7 @@ import io
 import re
 import tokenize
 from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 
 TYPING = ("typing", "typing_extensions")
@@ -37,12 +38,58 @@ def _last_name(node: ast.expr) -> str | None:
     return None
 
 
-class _CastTargets(ast.NodeVisitor):
-    """Resolve cast calls in their own lexical scope, including local imports."""
+class _AnyUses(ast.NodeVisitor):
+    """Resolve typing names where they are used, parsing strings only in types."""
 
     def __init__(self) -> None:
         self.bindings: dict[str, str] = {}
-        self.targets: list[ast.expr] = []
+        self.enclosing = self.bindings
+        self.count = 0
+        self.in_type = False
+
+    @contextmanager
+    def _scope(self, *, class_body: bool = False) -> Iterator[None]:
+        """Class names are visible in signatures but do not form a closure."""
+        outer, enclosing = self.bindings, self.enclosing
+        self.bindings = enclosing.copy()
+        if not class_body:
+            self.enclosing = self.bindings
+        try:
+            yield
+        finally:
+            self.bindings, self.enclosing = outer, enclosing
+
+    def _visit_expression(self, node: ast.expr, *, is_type: bool = True) -> None:
+        previous = self.in_type
+        self.in_type = is_type
+        self.visit(node)
+        self.in_type = previous
+
+    def visit_Module(self, node: ast.Module) -> None:
+        """Forward references can resolve imports below their declarations."""
+        for statement in node.body:
+            if isinstance(statement, (ast.Import, ast.ImportFrom)):
+                self.visit(statement)
+        self.generic_visit(node)
+
+    def visit_Constant(self, node: ast.Constant) -> None:
+        if self.in_type and isinstance(node.value, str):
+            try:
+                expression = ast.parse(f"({node.value})", mode="eval").body
+            except SyntaxError:
+                return
+            self.visit(expression)
+
+    def visit_Subscript(self, node: ast.Subscript) -> None:
+        marker = self._typing_name(node.value)
+        if self.in_type and marker == "Literal":
+            self._visit_expression(node.slice, is_type=False)
+            return
+        if self.in_type and marker == "Annotated" and isinstance(node.slice, ast.Tuple):
+            for index, value in enumerate(node.slice.elts):
+                self._visit_expression(value, is_type=index == 0)
+            return
+        self.generic_visit(node)
 
     def visit_Import(self, node: ast.Import) -> None:
         for item in node.names:
@@ -56,6 +103,29 @@ class _CastTargets(ast.NodeVisitor):
     def visit_Name(self, node: ast.Name) -> None:
         if isinstance(node.ctx, (ast.Store, ast.Del)):
             self.bindings.pop(node.id, None)
+        elif self._typing_name(node) == "Any":
+            self.count += 1
+
+    def visit_Attribute(self, node: ast.Attribute) -> None:
+        if isinstance(node.ctx, ast.Load) and self._typing_name(node) == "Any":
+            self.count += 1
+        self.generic_visit(node)
+
+    def visit_arg(self, node: ast.arg) -> None:
+        if node.annotation:
+            self._visit_expression(node.annotation)
+
+    def visit_TypeVar(self, node: ast.TypeVar) -> None:
+        if node.bound:
+            self._visit_expression(node.bound)
+        if node.default_value:
+            self._visit_expression(node.default_value)
+
+    def visit_TypeAlias(self, node: ast.TypeAlias) -> None:
+        for param in node.type_params:
+            self.visit(param)
+        self._visit_expression(node.value)
+        self.visit(node.name)
 
     def visit_FunctionDef(
         self, node: ast.FunctionDef | ast.AsyncFunctionDef | ast.Lambda
@@ -65,43 +135,50 @@ class _CastTargets(ast.NodeVisitor):
                 self.visit(decorator)
         self.visit(node.args)
         if not isinstance(node, ast.Lambda):
+            if node.returns:
+                self._visit_expression(node.returns)
+            for param in node.type_params:
+                self.visit(param)
             self.bindings.pop(node.name, None)
-        outer = self.bindings
-        self.bindings = outer.copy()
-        for arg in ast.iter_child_nodes(node.args):
-            if isinstance(arg, ast.arg):
-                self.bindings.pop(arg.arg, None)
-        if isinstance(node, ast.Lambda):
-            self.visit(node.body)
-        else:
-            for statement in node.body:
-                self.visit(statement)
-        self.bindings = outer
+        with self._scope():
+            for arg in ast.iter_child_nodes(node.args):
+                if isinstance(arg, ast.arg):
+                    self.bindings.pop(arg.arg, None)
+            if isinstance(node, ast.Lambda):
+                self.visit(node.body)
+            else:
+                for statement in node.body:
+                    self.visit(statement)
 
     visit_AsyncFunctionDef = visit_FunctionDef
     visit_Lambda = visit_FunctionDef
 
     def visit_ClassDef(self, node: ast.ClassDef) -> None:
-        outer = self.bindings
-        self.bindings = outer.copy()
-        self.generic_visit(node)
-        self.bindings = outer
+        for expr in [*node.decorator_list, *node.type_params, *node.keywords]:
+            self.visit(expr)
+        for base in node.bases:
+            self._visit_expression(base)
+        with self._scope(class_body=True):
+            for statement in node.body:
+                self.visit(statement)
         self.bindings.pop(node.name, None)
 
     def visit_Assign(self, node: ast.Assign | ast.AnnAssign) -> None:
         if isinstance(node, ast.AnnAssign):
-            self.visit(node.annotation)
+            self._visit_expression(node.annotation)
             if node.value is None:
                 return
             targets = [node.target]
+            is_alias = self._typing_name(node.annotation) == "TypeAlias"
         else:
             targets = node.targets
-        self.visit(node.value)
-        binding = self._cast_name(node.value)
+            is_alias = False
+        self._visit_expression(node.value, is_type=is_alias)
+        binding = self._typing_name(node.value)
         for target in targets:
             self.visit(target)
-            if binding is not None and isinstance(target, ast.Name):
-                self.bindings[target.id] = binding
+            if binding == "cast" and isinstance(target, ast.Name):
+                self.bindings[target.id] = "typing.cast"
 
     visit_AnnAssign = visit_Assign
 
@@ -109,26 +186,24 @@ class _CastTargets(ast.NodeVisitor):
         self, node: ast.ListComp | ast.SetComp | ast.DictComp | ast.GeneratorExp
     ) -> None:
         self.visit(node.generators[0].iter)
-        outer = self.bindings
-        self.bindings = outer.copy()
-        for index, generator in enumerate(node.generators):
-            if index:
-                self.visit(generator.iter)
-            self.visit(generator.target)
-            for condition in generator.ifs:
-                self.visit(condition)
-        if isinstance(node, ast.DictComp):
-            self.visit(node.key)
-            self.visit(node.value)
-        else:
-            self.visit(node.elt)
-        self.bindings = outer
+        with self._scope():
+            for index, generator in enumerate(node.generators):
+                if index:
+                    self.visit(generator.iter)
+                self.visit(generator.target)
+                for condition in generator.ifs:
+                    self.visit(condition)
+            if isinstance(node, ast.DictComp):
+                self.visit(node.key)
+                self.visit(node.value)
+            else:
+                self.visit(node.elt)
 
     visit_SetComp = visit_ListComp
     visit_DictComp = visit_ListComp
     visit_GeneratorExp = visit_ListComp
 
-    def _cast_name(self, func: ast.expr) -> str | None:
+    def _typing_name(self, func: ast.expr) -> str | None:
         parts = []
         while isinstance(func, ast.Attribute):
             parts.append(func.attr)
@@ -136,101 +211,26 @@ class _CastTargets(ast.NodeVisitor):
         if isinstance(func, ast.Name) and func.id in self.bindings:
             name = ".".join([self.bindings[func.id], *reversed(parts)])
             module, _, method = name.rpartition(".")
-            if method == "cast" and (
-                module in TYPING or module.partition(".")[0] in OURS
-            ):
-                return name
+            if module in TYPING or module.partition(".")[0] in OURS:
+                return method
         return None
 
     def visit_Call(self, node: ast.Call) -> None:
-        if self._cast_name(node.func) is not None:
-            if node.args:
-                self.targets.append(node.args[0])
-            else:
-                self.targets.extend(k.value for k in node.keywords if k.arg == "typ")
-        self.generic_visit(node)
-
-
-def _type_expressions(tree: ast.AST) -> Iterator[ast.expr]:
-    """Every expression that a checker reads as a type, where a string is code."""
-    for node in ast.walk(tree):
-        match node:
-            case ast.arg(annotation=ast.expr() as annotation):
-                yield annotation
-            case (
-                ast.FunctionDef(returns=ast.expr() as returns)
-                | ast.AsyncFunctionDef(returns=ast.expr() as returns)
-            ):
-                yield returns
-            case ast.AnnAssign(annotation=annotation, value=value):
-                yield annotation
-                if value is not None and _last_name(annotation) == "TypeAlias":
-                    yield value
-            case ast.TypeAlias(value=value):
-                yield value
-            case ast.TypeVar(bound=ast.expr() as bound):
-                yield bound
-            case ast.ClassDef(bases=bases):
-                yield from bases
-    calls = _CastTargets()
-    calls.visit(tree)
-    yield from calls.targets
-
-
-def _quoted(node: ast.AST) -> Iterator[ast.expr]:
-    """The expressions written as strings inside a type expression."""
-    match node:
-        case ast.Constant(value=str(text)):
-            try:
-                expression = ast.parse(f"({text})", mode="eval").body
-            except SyntaxError:
-                return
-            yield expression
-            yield from _quoted(expression)
-        case ast.Subscript(value=value) if _last_name(value) == "Literal":
-            return
-        case ast.Subscript(value=value, slice=ast.Tuple(elts=[annotated, *_])) if (
-            _last_name(value) == "Annotated"
-        ):
-            yield from _quoted(annotated)
-        case _:
-            for child in ast.iter_child_nodes(node):
-                yield from _quoted(child)
+        is_cast = self._typing_name(node.func) == "cast"
+        self._visit_expression(node.func, is_type=False)
+        for index, arg in enumerate(node.args):
+            self._visit_expression(arg, is_type=is_cast and index == 0)
+        for keyword in node.keywords:
+            self._visit_expression(
+                keyword.value,
+                is_type=is_cast and not node.args and keyword.arg == "typ",
+            )
 
 
 def _count_any(tree: ast.Module) -> int:
-    names: set[str] = set()
-    modules: set[str] = set()
-    for node in ast.walk(tree):
-        match node:
-            case ast.ImportFrom(module=str(module), names=aliases) if (
-                module in TYPING or module.partition(".")[0] in OURS
-            ):
-                names |= {
-                    item.asname or item.name for item in aliases if item.name == "Any"
-                }
-            case ast.Import(names=aliases):
-                modules |= {
-                    item.asname or item.name for item in aliases if item.name in TYPING
-                }
-
-    def used(root: ast.AST) -> int:
-        count = 0
-        for node in ast.walk(root):
-            match node:
-                case ast.Name(id=name):
-                    count += name in names
-                case ast.Attribute(value=ast.Name(id=module), attr="Any"):
-                    count += module in modules
-        return count
-
-    if not names and not modules:
-        return 0
-    return used(tree) + sum(
-        used(quoted)
-        for expression in _type_expressions(tree)
-        for quoted in _quoted(expression)
-    )
+    uses = _AnyUses()
+    uses.visit(tree)
+    return uses.count
 
 
 def _count_ignores(source: str, tree: ast.Module) -> int:

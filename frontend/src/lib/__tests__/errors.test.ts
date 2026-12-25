@@ -324,6 +324,13 @@ describe("provider connection errors", () => {
     );
   });
 
+  it("explains a rejected printer inventory", () => {
+    const message = userMessage(new ApiError(502, "provider_invalid_response", "", "abc123"));
+    expect(message).toBe(
+      "The provider sent an invalid response. Try again later. Reference: abc123",
+    );
+  });
+
   it("explains an invalid provider response", () => {
     expect(userMessage(new Error('HTTP 502: {"detail":"provider_response_invalid"}'))).toMatch(
       /provider.*response/i,

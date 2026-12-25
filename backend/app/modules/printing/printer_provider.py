@@ -584,8 +584,23 @@ def _adapter_capabilities(adapter: type[DeclaresProvider]) -> ProviderCapabiliti
     return capabilities
 
 
+CapabilityLookup = Callable[[PrinterProvider], ProviderCapabilities]
+
+
 def capabilities_for_provider(provider: PrinterProvider) -> ProviderCapabilities:
     return _adapter_capabilities(PROVIDERS[provider])
+
+
+def routing_capabilities(
+    lookup: CapabilityLookup, provider: PrinterProvider
+) -> ProviderCapabilities | None:
+    """A saved printer may outlive its integration in this installation."""
+    try:
+        return lookup(provider)
+    except ProviderError as error:
+        if error.code == "unknown_provider":
+            return None
+        raise
 
 
 def printer_config_from_model(
@@ -631,6 +646,9 @@ class PrinterProviderRegistry(ProviderRegistry):
             _ProductProviderFactory(ProviderId(provider.value), adapter)
             for provider, adapter in self._adapters.items()
         )
+
+    def __call__(self, printer: Printer) -> PrinterProviderClient:
+        return get_provider_client(printer, registry=self)
 
     def build_for_printer(self, printer: Printer) -> PrinterClient:
         config = printer_config_from_model(printer, adapters=self._adapters)

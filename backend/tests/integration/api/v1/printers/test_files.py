@@ -50,6 +50,24 @@ class TestPrinterFiles:
     @pytest.mark.parametrize(
         "invalid",
         [
+            *(
+                pytest.param(
+                    {
+                        "result": [
+                            {"path": "part.gcode", **left},
+                            {"path": "/part.gcode", **right},
+                        ][::step]
+                    },
+                    id=f"conflict-{field}-{order}",
+                )
+                for field, left, right in [
+                    ("size", {"size": 10}, {"size": 20}),
+                    ("digest", {"sha256": "a" * 64}, {"hash": "b" * 64}),
+                    ("modified", {"modified": 100}, {"modified": 101}),
+                    ("omitted", {}, {"size": 0}),
+                ]
+                for order, step in [("forward", 1), ("reverse", -1)]
+            ),
             pytest.param({}, id="missing"),
             pytest.param({"result": None}, id="null"),
             pytest.param({"result": ["bracket.gcode"]}, id="string"),

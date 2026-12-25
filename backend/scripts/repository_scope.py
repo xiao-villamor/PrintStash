@@ -5,10 +5,11 @@ import json
 import subprocess
 from pathlib import Path
 
-from architecture import boundaries_at, module_name, owner
+from architecture import boundaries_at
 from check_type_scope import (
     APP_REGISTRIES,
     APPLICATION,
+    application_owner,
     coverage,
     escapes_at,
     git,
@@ -24,7 +25,7 @@ def escapes_by_owner(
     for path, counts in escapes_at(root, commit, files).items():
         if not (counts.any or counts.ignores):
             continue
-        name = owner(module_name(root / path, root / "backend"))
+        name = application_owner(path)
         row = owners.setdefault(name, {"any": 0, "ignores": 0, "files": 0})
         row["any"] += counts.any
         row["ignores"] += counts.ignores

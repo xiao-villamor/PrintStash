@@ -10,10 +10,10 @@ from datetime import datetime, timedelta
 from functools import partial
 from pathlib import Path
 from types import MappingProxyType
-from typing import Any, Callable, Collection, Mapping, Protocol, cast
+from typing import Any, Callable, Collection, Mapping, Protocol, cast, runtime_checkable
 
 from printstash_core.gcode import PrintArtifactFormatError, classify_print_artifact
-from printstash_core.printers import LastRun, StartRefusal
+from printstash_core.printers import LastRun, ProviderCapabilities, StartRefusal
 from printstash_core.printers.bambu import BambuClient
 from printstash_core.printers.bambu_feeds import ProjectFeeds
 from printstash_core.printers.contracts import ProjectPrintClient
@@ -70,9 +70,11 @@ from app.modules.printing.printer_files import (
     upsert_printer_file,
 )
 from app.modules.printing.printer_provider import (
+    CapabilityLookup,
     PrinterProviderClient,
     ProviderError,
     PrusaLinkProvider,
+    capabilities_for_provider,
 )
 from app.modules.storage.artifact_content import (
     ArtifactContentError,
@@ -600,6 +602,7 @@ class _RequesterAccess:
 def _claim_next_sync(
     excluded: Collection[int] = (),
     refused: Mapping[int, str] = MappingProxyType({}),
+    capabilities: CapabilityLookup = capabilities_for_provider,
 ) -> dispatch_leases.DispatchAttempt | StockDispatchCandidate | None:
     """Resolve and claim one job using a bounded, fixed-query scheduler batch.
 
@@ -686,6 +689,7 @@ def _claim_next_sync(
                     row.routing_strategy,
                     requested_printer_id,
                     snapshot=routing,
+                    capabilities=capabilities,
                     file_id=row.file_id,
                     plate_index=row.plate_index,
                     assignments=assigned_feeds.get(row.id, []),
@@ -699,7 +703,10 @@ def _claim_next_sync(
                     check_manual_compatibility=row.spool_selection_target is None,
                 )
             except fleet.FleetError as exc:
-                printer, blocked_reason = None, exc.code
+                blocked_reason = exc.code
+                printer = next(
+                    (p for p in routing.printers if p.id == requested_printer_id), None
+                )
             if printer is not None and printer.id is not None:
                 selected_printer_ids.add(int(printer.id))
                 blocked_reason = reason_to_wait(blocked_reason, refused.get(printer.id))
@@ -978,6 +985,7 @@ def _claim_stock_dispatch(
     candidate: StockDispatchCandidate,
     observation: spool_reservations.StockObservation,
     refused: Collection[int] = (),
+    capabilities: CapabilityLookup = capabilities_for_provider,
 ) -> dispatch_leases.FleetStockClaim | StockReason | None:
     assert candidate.actor is not None
     with get_session_factory().scoped_session() as session:
@@ -991,6 +999,7 @@ def _claim_stock_dispatch(
             job.routing_strategy,
             job.printer_id,
             snapshot=routing,
+            capabilities=capabilities,
             file_id=job.file_id,
             plate_index=job.plate_index,
             assignments=feeds.get(candidate.job_id, []),
@@ -1056,12 +1065,15 @@ def _claim_stock_dispatch(
 
 
 async def _claim_next(
-    excluded: set[int], refused: Mapping[int, str], deadline: float | None
+    excluded: set[int],
+    refused: Mapping[int, str],
+    deadline: float | None,
+    capabilities: CapabilityLookup,
 ) -> tuple[
     dispatch_leases.DispatchAttempt | None, dispatch_leases.FleetStockClaim | None
 ]:
     """Claim the next job, holding each verified plan its stock refuses."""
-    claimed = await asyncio.to_thread(_claim_next_sync, excluded, refused)
+    claimed = await asyncio.to_thread(_claim_next_sync, excluded, refused, capabilities)
     while isinstance(claimed, StockDispatchCandidate):
         if deadline is not None and time.monotonic() >= deadline:
             return None, None
@@ -1083,7 +1095,7 @@ async def _claim_next(
                     claimed.actor, claimed.selection_target
                 )
                 result = await asyncio.to_thread(
-                    _claim_stock_dispatch, claimed, observation, refused
+                    _claim_stock_dispatch, claimed, observation, refused, capabilities
                 )
                 if isinstance(result, dispatch_leases.FleetStockClaim):
                     return result.attempt, result
@@ -1104,8 +1116,15 @@ async def _claim_next(
             excluded.add(claimed.job_id)
         if len(excluded) >= _CANDIDATE_BATCH_SIZE:
             return None, None
-        claimed = await asyncio.to_thread(_claim_next_sync, excluded, refused)
+        claimed = await asyncio.to_thread(
+            _claim_next_sync, excluded, refused, capabilities
+        )
     return claimed, None
+
+
+@runtime_checkable
+class _CapabilitySource(Protocol):
+    def capabilities(self, provider: PrinterProvider, /) -> ProviderCapabilities: ...
 
 
 async def dispatch_next(
@@ -1113,18 +1132,27 @@ async def dispatch_next(
     *,
     deadline: float | None = None,
     refused: dict[int, str] | None = None,
+    capabilities: CapabilityLookup | None = None,
 ) -> int | None:
     """Atomically claim and dispatch oldest eligible assigned fleet job.
 
     A printer that refuses the start is left alone: the job goes back to the
     queue with the reason, and the next job for another printer takes its turn.
     ``refused`` names the printers to leave alone from the start, and gains the
-    ones that refuse now.
+    ones that refuse now. A wrapper around a registry must also expose its
+    capabilities or pass the lookup explicitly. Plain builders use the built-in
+    adapters.
     """
+    if capabilities is None:
+        capabilities = (
+            provider_builder.capabilities
+            if isinstance(provider_builder, _CapabilitySource)
+            else capabilities_for_provider
+        )
     excluded: set[int] = set()
     refused = {} if refused is None else refused
     while True:
-        attempt, claim = await _claim_next(excluded, refused, deadline)
+        attempt, claim = await _claim_next(excluded, refused, deadline, capabilities)
         if attempt is None:
             return None
         refusal = await _dispatch_attempt(attempt, claim, provider_builder)

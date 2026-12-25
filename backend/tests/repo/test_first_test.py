@@ -928,6 +928,7 @@ class TestCandidateSearch:
             ("save draft", "test_saving_drafts"),
             ("g-code artifact", "test_reads_gcode_files"),
             ("file checksum", "test_checks_artifact_checksums"),
+            ("gcode file", "test_reads_g_code_artifacts"),
         ],
     )
     def test_recognizes_related_word_forms(self, project, query, name):
@@ -1097,6 +1098,35 @@ class TestCandidateSearch:
 
         assert result.returncode == 2
         assert not result.stdout
+
+    @pytest.mark.parametrize("size", [5, 80])
+    def test_opens_only_suites_with_two_possible_terms(
+        self, project, monkeypatch, size
+    ):
+        folder = project / "frontend/tests"
+        for number in range(size):
+            (folder / f"case-{number}.spec.ts").write_text(
+                'describe("Stock", () => {\n  it("reads items", () => {});\n});\n'
+            )
+        (folder / "items.spec.ts").write_text(
+            'describe("Stock", () => {\n  it("reads entries", () => {});\n});\n'
+        )
+        monkeypatch.syspath_prepend(str(project / "scripts"))
+        lookup = runpy.run_path(str(project / "scripts/first_test.py"))
+        opened = []
+        scopes = lookup["web_test_scopes"]
+
+        def record(path):
+            opened.append(path)
+            return scopes(path)
+
+        search = lookup["candidate_locations"]
+        monkeypatch.setitem(search.__globals__, "web_test_scopes", record)
+
+        assert search("stock entry") == [
+            "frontend/tests/items.spec.ts:2  reads entries"
+        ]
+        assert opened == ["frontend/tests/items.spec.ts"]
 
     @pytest.mark.parametrize("size", [5, 80])
     def test_reads_named_matches_before_opening_assertion_candidates(

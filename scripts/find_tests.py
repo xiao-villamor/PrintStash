@@ -96,6 +96,29 @@ def _terms(text: str) -> set[str]:
     }
 
 
+def _possible_match(text: str, terms: set[str], path_terms: set[str]) -> bool:
+    """Skip a file only if even its raw text cannot supply two distinct terms.
+
+    Stemming preserves a substring except for -ies/-ied, Artifact and G-code.
+    """
+    needed = 2 - len(path_terms)
+    if needed <= 0:
+        return True
+    lower = text.lower()
+    for term in terms - path_terms:
+        if (
+            term.removesuffix("y") in lower
+            or term == _stem("artifact")
+            and "artifact" in lower
+            or term.startswith("gcod")
+            and "cod" in lower
+        ):
+            needed -= 1
+            if not needed:
+                return True
+    return False
+
+
 @dataclass(frozen=True)
 class Candidate:
     path: str
@@ -207,19 +230,24 @@ def ranked_tests(
             scope = file_terms
             group = None
             text = file.read_text(encoding="utf-8")
+            if not _possible_match(text, terms, file_terms):
+                continue
             suites = {}
-            if pattern == WEB_DECLARATION and any(
-                (terms - file_terms) & _terms(match["title"])
-                for match in WEB_DECLARATION.finditer(text)
-                if match["suite"]
-            ):
-                try:
-                    suites = web_test_scopes(path)
-                except CANDIDATE_ERRORS:
-                    continue
+            declarations = pattern.finditer(text)
+            if pattern == WEB_DECLARATION:
+                declarations = list(declarations)
+                if any(
+                    (terms - file_terms) & _terms(match["title"])
+                    for match in declarations
+                    if match["suite"]
+                ):
+                    try:
+                        suites = web_test_scopes(path)
+                    except CANDIDATE_ERRORS:
+                        continue
             lines = text.split("\n")
             line = offset = 0
-            for match in pattern.finditer(text):
+            for match in declarations:
                 if pattern == _PYTHON:
                     if match["group"]:
                         group = match["group"]

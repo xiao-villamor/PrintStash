@@ -73,7 +73,7 @@
 
 ### Fixed
 
-- **Printer files.** If Moonraker returns an incomplete list, PrintStash keeps the last confirmed inventory and reports the sync failure. A confirmed empty list still clears missing files from the active list.
+- **Printer files.** If Moonraker returns an incomplete list or conflicting details for the same path, PrintStash keeps the last confirmed inventory and reports the sync failure. A confirmed empty list still clears missing files from the active list.
 - The printer monitor now marks an invalid initial status as offline and retries before showing new readings.
 - **Vault audits.** Repairing a missing recommendation now keeps the Revision you chose after the scan. If the repair cannot be recorded, the choice stays unchanged and you can retry the finding.
 - Choosing a Revision while someone deletes it now leaves a surviving G-code Revision recommended. If the deletion finishes first, the edit reports that the file is gone.

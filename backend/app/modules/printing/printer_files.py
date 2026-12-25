@@ -82,12 +82,12 @@ class _ReportedFile:
     modified: datetime | None
 
 
-def _read_inventory(remote_files: object, *, max_size: int) -> list[_ReportedFile]:
+def _read_inventory(remote_files: object, *, max_size: int) -> dict[str, _ReportedFile]:
     """Validate the complete listing before absence can retire a stored file."""
     invalid = "provider_invalid_response"
     if not isinstance(remote_files, Sequence) or isinstance(remote_files, (str, bytes)):
         raise ProviderError(invalid, code=invalid)
-    inventory = []
+    inventory: dict[str, _ReportedFile] = {}
     for raw in remote_files:
         if not isinstance(raw, Mapping):
             raise ProviderError(invalid, code=invalid)
@@ -112,7 +112,9 @@ def _read_inventory(remote_files: object, *, max_size: int) -> list[_ReportedFil
             )
         ):
             raise ProviderError(invalid, code=invalid)
-        inventory.append(_ReportedFile(name, size, digest, modified))
+        report = _ReportedFile(name, size, digest, modified)
+        if inventory.setdefault(name, report) != report:
+            raise ProviderError(invalid, code=invalid)
     return inventory
 
 
@@ -384,9 +386,8 @@ def sync_printer_files(
     by_name: dict[str, PrinterFile] = {}
     for row in existing:
         by_name.setdefault(row.remote_filename, row)
-    seen: set[str] = set()
     added: list[PrinterFile] = []
-    for batch in batched(inventory, 256, strict=False):
+    for batch in batched(inventory.values(), 256, strict=False):
         matches = _inventory_matches(
             session, printer_id, [(file.name, file.size) for file in batch]
         )
@@ -395,7 +396,6 @@ def sync_printer_files(
             row = by_name.get(name)
             if row is None:
                 row = PrinterFile(printer_id=printer_id, remote_filename=name)
-                by_name[name] = row
                 added.append(row)
             file_id, matched_by = matches.get((name, size), (None, "external"))
             _update_inventory_row(
@@ -407,12 +407,11 @@ def sync_printer_files(
                 file.modified,
                 refresh=True,
             )
-            seen.add(name)
 
     insert_audited_rows(session, added, PrinterFile.remote_filename)
     now = utcnow()
     for row in existing:
-        if row.remote_filename in seen:
+        if row.remote_filename in inventory:
             continue
         if row.file_id is not None:
             # Vault-linked revisions are kept and flagged so the disappearance

@@ -10,16 +10,19 @@ new name. Every new application path must enter at least one required check.
 The settings answer to the same comparison: a mode, a rule or a boolean that
 reveals errors may become stricter, and never laxer.
 
-So do the escapes from a checker: the total of ``Any`` in ``backend/app``, and that
-of ignore comments, may shrink or move between files, and never grow.
+Each application owner can reduce its uses of ``Any`` and its ignore comments
+or move them between files. A renamed file keeps its previous counts at the
+destination. Removing an escape in one owner cannot pay for one in another.
 """
 
 import argparse
 import subprocess
 import sys
+from collections import Counter
 from io import BytesIO
 from pathlib import Path, PurePosixPath
 
+from architecture import module_name, owner
 from type_escapes import Escapes, escapes
 from type_selection import PYTHON_SUFFIXES, SelectionError, read_entries, read_settings
 from type_strictness import lowered
@@ -109,16 +112,28 @@ def escapes_at(root: Path, commit: str, files: set[str]) -> dict[str, Escapes]:
     return found
 
 
+def application_owner(file: str) -> str:
+    return owner(module_name(Path(file), Path("backend")))
+
+
 def grown(what: str, before: dict[str, int], after: dict[str, int]) -> list[str]:
-    """Each file that holds more than it did, once the total is larger."""
-    added = sum(after.values()) - sum(before.values())
-    if added <= 0:
+    """Report growth even when a different owner reduced the application total."""
+    changes: Counter[str] = Counter()
+    for file in before.keys() | after.keys():
+        changes[application_owner(file)] += after.get(file, 0) - before.get(file, 0)
+    increases = +changes
+    if not increases:
         return []
-    return [
+    files = [
         f"{file}: {before.get(file, 0)} -> {count} {what}"
         for file, count in after.items()
-        if count > before.get(file, 0)
-    ] + [f"{APPLICATION} gains {added} {what}"]
+        if count > before.get(file, 0) and application_owner(file) in increases
+    ]
+    if changes.total() > 0:
+        return files + [f"{APPLICATION} gains {changes.total()} {what}"]
+    return files + [
+        f"{name} gains {increases[name]} {what}" for name in sorted(increases)
+    ]
 
 
 def new_escapes(
@@ -140,7 +155,7 @@ def new_escapes(
         if file.endswith(PYTHON_SUFFIXES)
     }
     old = {
-        moved.get(file, file): found
+        (moved[file] if moved.get(file) in changed else file): found
         for file, found in escapes_at(root, base, changed & before).items()
     }
     new = escapes_at(root, "HEAD", changed & after)
@@ -209,7 +224,7 @@ def main() -> None:
         print(
             "Give each new value the type it has: an existing model, a TypedDict, a "
             "Protocol, a TypeVar or an array type. Fix what an ignore comment hides. "
-            f"Removing as many elsewhere in {APPLICATION} passes too."
+            f"Compare changes within each owner with mise run repo:scope -- --escapes {base} HEAD."
         )
     sys.exit(bool(lost or uncovered or laxer or escaped))
 

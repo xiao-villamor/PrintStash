@@ -189,6 +189,7 @@ class TestSyncPrinterFiles:
     @pytest.mark.parametrize(
         "invalid",
         [
+            pytest.param({"filename": " /valid-0.gcode ", "size": 0}, id="conflict"),
             pytest.param({"name": " "}, id="blank"),
             pytest.param({"filename": 4}, id="wrong-type"),
             pytest.param({"path": "bad", "size": -1}, id="negative"),
@@ -204,7 +205,7 @@ class TestSyncPrinterFiles:
         from printstash_core.printers import ProviderError
 
         printer_id = make_printer().id
-        files = [{"path": f"valid-{i}.gcode"} for i in range(256)]
+        files = [{"path": f"valid-{i}.gcode"} for i in range(513)]
         with sql_statements.recording(), pytest.raises(ProviderError) as failure:
             sync_printer_files(
                 db_session, printer_id=printer_id, remote_files=[*files, invalid]
@@ -212,6 +213,27 @@ class TestSyncPrinterFiles:
 
         assert failure.value.code == "provider_invalid_response"
         assert sql_statements.count == 0
+
+    def test_sync_keeps_one_file_per_normalized_path(self, db_session, make_printer):
+        rows = sync_printer_files(
+            db_session,
+            printer_id=make_printer().id,
+            remote_files=[
+                {"path": "a/part.gcode", "size": 10, "sha256": "abc", "modified": 100},
+                {
+                    "filename": " /a/part.gcode ",
+                    "size_bytes": "10",
+                    "hash": "abc",
+                    "modified_at": "100",
+                },
+                {"name": "b/part.gcode", "size": 20},
+            ],
+        )
+
+        assert [(row.remote_filename, row.size_bytes, row.sha256) for row in rows] == [
+            ("a/part.gcode", 10, "abc"),
+            ("b/part.gcode", 20, None),
+        ]
 
     def test_inventory_audit_trail_scales_by_refresh(
         self, db_session, make_printer, make_user, sql_statements

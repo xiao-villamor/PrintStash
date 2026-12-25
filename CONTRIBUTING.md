@@ -157,10 +157,14 @@ The same comparison fails when Pyright becomes less strict: a lower
 `strictParameterNoneValue` turned off. Raising the mode while exempting rules
 that the earlier mode did not report passes.
 
-It also fails when `backend/app` gains uses of `Any`, or `# type: ignore`,
-`# pyright: ignore` and `# ty: ignore` comments. The two totals are compared
-separately. A use may move to another file, and the output names each file that
-holds more than before. Give the value the type it has: an existing model, a
+The check counts uses of `Any` separately from suppressions such as
+`# type: ignore`, `# pyright: ignore` and `# ty: ignore`. Neither count may grow
+in `backend/app` or within any architecture owner (`app.modules.<module>` or
+`app.<area>`). You can move a use within its owner. For a Git rename, the
+destination owner inherits the file’s earlier counts. Inspect both revisions
+with `mise run repo:scope -- --escapes origin/main HEAD`.
+
+Give the value the type it has. Use an existing model, a
 `TypedDict`, a `Protocol` or an array type. `object`, a cast or an alias for `Any`
 says no more than `Any` does.
 
