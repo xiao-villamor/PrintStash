@@ -7,11 +7,14 @@ test.use({ serviceWorkers: "block" });
 
 async function stopServer(context: BrowserContext, status: 502 | null): Promise<() => void> {
   let stopped = true;
-  await context.route("**/api/**", (route) => {
-    if (!stopped) return route.fallback();
-    if (status === null) return route.abort("connectionrefused");
-    return route.fulfill({ status, contentType: "text/html", body: "<h1>Bad Gateway</h1>" });
-  });
+  await context.route(
+    (url) => url.pathname.startsWith("/api/"),
+    (route) => {
+      if (!stopped) return route.fallback();
+      if (status === null) return route.abort("connectionrefused");
+      return route.fulfill({ status, contentType: "text/html", body: "<h1>Bad Gateway</h1>" });
+    },
+  );
   return () => {
     stopped = false;
   };
