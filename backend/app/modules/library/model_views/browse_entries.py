@@ -12,13 +12,14 @@ from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
 from enum import Enum
-from typing import Any, Literal
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import (
     ColumnElement,
     Integer,
     Row,
+    Select,
     String,
     and_,
     case,
@@ -110,9 +111,9 @@ class Cards:
 
     kind: BrowseKind
     entity: type[Model] | type[MultipartModel]
-    matching: Any
+    matching: Select
     """Every matching row, before the folder of an administrator's card is checked."""
-    ordered: Any
+    ordered: Select
     """``matching``, joined to whatever ``value`` reads."""
     value: ColumnElement
 
