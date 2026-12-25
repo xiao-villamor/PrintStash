@@ -13,6 +13,8 @@ change nobody's feature test would.
   and no job is left out that reads a changed path. An unmapped path runs everything.
   What a job reads is computed from its starting files by `_job_reads.py`, which
   **`test_job_reads.py`** checks form by form.
+- **`test_ci_proven.py`** — a push to `main` leaves out only what its pull request passed
+  on the same tree. Every doubt runs everything.
 - **`test_workflow_guide.py`** — every command, path, symbol and label that the
   `verify-workflow` skill names still exists.
 - **`test_schema_ddl.py`** — the models still render every foreign key they declare

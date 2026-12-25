@@ -4,10 +4,13 @@
     python scripts/ci_selection.py --explain frontend/src/main.tsx README.md
 
 `RULES` is the declared map. The first rule that matches a path decides it, and a path
-without a rule selects every job. Only a pull request into `main` is selected: a push to
-`main`, a merge group and a manual run select everything. So does a pull request into
+without a rule selects every job. Only a pull request into `main` is selected by its
+paths: a merge group and a manual run select everything. So does a pull request into
 another branch, whose checks stay when its base becomes `main` and its change grows.
 Neither the title, the labels nor the author of a change is read.
+
+A push to `main` selects everything but the jobs its pull request already passed on the
+same tree, which `scripts/ci_proven.py` names and `--proven` receives.
 
 A rule may leave a job out only when nothing that job runs can read the path.
 `backend/tests/repo/test_ci_selection.py` compares the map with the tree.
@@ -106,6 +109,7 @@ PYTHON = NATIVE | {"printer-core", "browser-harness"}
 RULES: tuple[tuple[str, frozenset[str]], ...] = (
     (".github/workflows/ci.yml", EVERYTHING),
     ("scripts/ci_selection.py", EVERYTHING),
+    ("scripts/ci_proven.py", EVERYTHING),
     (".python-version", EVERYTHING),
     ("backend/.python-version", EVERYTHING),
     ("testdata/*", EVERYTHING),
@@ -260,15 +264,28 @@ def select(paths: Iterable[str]) -> frozenset[str]:
     return frozenset().union(*(targets(path) for path in changed)) | REPOSITORY
 
 
-def outputs(selected: frozenset[str]) -> dict[str, str]:
-    """The step outputs: the jobs to run, and the rows of the backend matrix."""
+def without_proven(selected: frozenset[str], proven: dict) -> frozenset[str]:
+    """What is left to run. The repository checks never count as proven."""
+    unknown = set(proven["targets"]) - EVERYTHING
+    if unknown or (proven["targets"] and not proven["run"]):
+        raise ValueError(f"unusable proof: {proven}")
+    return selected - set(proven["targets"]) | REPOSITORY
+
+
+def outputs(selected: frozenset[str], proven: dict | None = None) -> dict[str, str]:
+    """The step outputs: the jobs to run, the rows of the backend matrix, and what a
+    pull request proved instead."""
     jobs = [job for job in JOBS if job in selected or job == "backend"]
     rows = [
         {"suite": suite, "paths": paths}
         for suite, paths in BACKEND_SUITES.items()
         if f"backend:{suite}" in selected
     ]
-    return {"jobs": json.dumps(jobs), "backend": json.dumps(rows)}
+    return {
+        "jobs": json.dumps(jobs),
+        "backend": json.dumps(rows),
+        "proven": json.dumps(proven or {"run": None, "targets": []}),
+    }
 
 
 def changed_paths(base: str) -> list[str]:
@@ -287,6 +304,7 @@ def main() -> int:
     parser.add_argument("--event", help="the event that started the workflow")
     parser.add_argument("--into", help="the branch a pull request merges into")
     parser.add_argument("--base", help="the commit a pull request starts from")
+    parser.add_argument("--proven", type=json.loads, help="what ci_proven.py wrote")
     parser.add_argument("--explain", nargs="+", metavar="PATH", help="paths to look up")
     args = parser.parse_args()
     if args.explain:
@@ -299,12 +317,14 @@ def main() -> int:
             parser.error("--into and --base are required for a pull request")
         changed = changed_paths(args.base)
         selected = select(changed) if args.into == "main" else EVERYTHING
+    elif args.event == "push" and args.proven:
+        selected = without_proven(EVERYTHING, args.proven)
     elif args.event:
         selected = EVERYTHING
     else:
         parser.error("--event or --explain is required")
 
-    values = outputs(selected)
+    values = outputs(selected, args.proven if args.event == "push" else None)
     print(f"Runs: {', '.join(sorted(selected))}")
     print(f"Leaves out: {', '.join(sorted(EVERYTHING - selected)) or 'nothing'}")
     if destination := os.environ.get("GITHUB_OUTPUT"):
