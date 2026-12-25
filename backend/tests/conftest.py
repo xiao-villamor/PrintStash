@@ -51,7 +51,12 @@ from app.db.session import (  # noqa: E402
     override_session_factory,
 )
 from app.modules.printing.printer_hub import PrinterHub  # noqa: E402
-from tests import _column_lengths, _sqlite_durability, containers  # noqa: E402
+from tests import (  # noqa: E402
+    _column_lengths,
+    _password_cost,
+    _sqlite_durability,
+    containers,
+)
 from tests._bounds import (  # noqa: E402
     bounded_websocket_receive as bounded_websocket_receive,
 )
@@ -178,6 +183,7 @@ TEST_DATA_DIR.mkdir(exist_ok=True)
 # SQLite engine in the run refuses a write PostgreSQL would reject.
 _column_lengths.install()
 _sqlite_durability.install()
+_password_cost.install()
 COLLISIONS.install()
 
 TEST_DB_URL = "sqlite:///:memory:"
