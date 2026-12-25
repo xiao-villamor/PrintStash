@@ -161,7 +161,12 @@ def disabled(scope: ast.Module | ast.ClassDef, markers: set[str]) -> bool:
 def pytest_function(
     path: str, name: str, group: str | None = None
 ) -> tuple[str, ast.FunctionDef | ast.AsyncFunctionDef] | None:
-    module = python_module(path)
+    return _pytest_case(python_module(path), name, group)
+
+
+def _pytest_case(
+    module: ast.Module, name: str, group: str | None
+) -> tuple[str, ast.FunctionDef | ast.AsyncFunctionDef] | None:
     markers = disabled_markers(module)
     if disabled(module, markers):
         return None
@@ -583,11 +588,18 @@ def web_test_scopes(path: str) -> dict[str, str]:
 def candidate_locations(query: str) -> list[str]:
     from find_tests import CANDIDATE_ERRORS, Candidate, ranked_tests, web_cases
 
+    parsed = lru_cache(maxsize=1)(python_module)
+
+    @lru_cache(maxsize=1)
+    def web_file(path: str) -> tuple[str, dict[str, list[int]], dict[str, list[int]]]:
+        active = active_test_source(path)
+        return active, web_cases(active), web_cases(source(path))
+
     @lru_cache(maxsize=512)
     def active_label(case: Candidate) -> str | None:
         try:
             if case.path.endswith(".py"):
-                method = pytest_function(case.path, case.title, case.group)
+                method = _pytest_case(parsed(case.path), case.title, case.group)
                 if (
                     method is None
                     or method[1].lineno != case.line
@@ -595,10 +607,10 @@ def candidate_locations(query: str) -> list[str]:
                 ):
                     return None
                 return method[0]
-            active = active_test_source(case.path)
-            declarations = web_cases(active, case.title)
+            active, enabled, declared = web_file(case.path)
+            declarations = enabled.get(case.title, [])
             if (
-                len(web_cases(source(case.path), case.title)) != 1
+                len(declared.get(case.title, [])) != 1
                 or len(declarations) != 1
                 or not case.matches_web(active, declarations[0])
             ):

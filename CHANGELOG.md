@@ -73,6 +73,8 @@
 
 ### Fixed
 
+- **Printer files.** If Moonraker returns an incomplete list, PrintStash keeps the last confirmed inventory and reports the sync failure. A confirmed empty list still clears missing files from the active list.
+- The printer monitor now marks an invalid initial status as offline and retries before showing new readings.
 - **Vault audits.** Repairing a missing recommendation now keeps the Revision you chose after the scan. If the repair cannot be recorded, the choice stays unchanged and you can retry the finding.
 - Choosing a Revision while someone deletes it now leaves a surviving G-code Revision recommended. If the deletion finishes first, the edit reports that the file is gone.
 - Similar Models ignores a cached vector when its Artifact has moved to another Model.
@@ -88,7 +90,7 @@
 - **Print history** uses the reported print duration when the total duration is invalid. Looking up an identified print in a long history now uses its run ID first.
 - When Moonraker identifies a print just after you cancel it, the run identity and filament usage are saved together. After a reconnect, a later start of the same file stays separate from the cancelled print.
 - On SQLite, rolling back a search index update now restores the index entries and their progress together, including interrupted rebuilds and cleanup.
-- If the GPU runs out of memory while preparing a preview, the next attempt at the same resolution now rebuilds the incomplete buffers.
+- If the GPU runs out of memory while preparing or resizing a preview, the next attempt rebuilds any missing textures and buffers. Incomplete frames stay out of the preview cache.
 - Printers with the same name now keep a consistent order. The printer dashboard counts active jobs in the database without loading the complete job history.
 - Restoring a local backup now preserves archive and cache receipt times without relying on Python’s deprecated SQLite date adapter.
 

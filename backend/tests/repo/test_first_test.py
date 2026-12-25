@@ -1,5 +1,6 @@
 """The workflow map must lead to a runnable first assertion without executing it."""
 
+import ast
 import json
 import re
 import runpy
@@ -1096,6 +1097,73 @@ class TestCandidateSearch:
 
         assert result.returncode == 2
         assert not result.stdout
+
+    @pytest.mark.parametrize("size", [5, 80])
+    def test_reads_named_matches_before_opening_assertion_candidates(
+        self, project, monkeypatch, size
+    ):
+        folder = project / "backend/tests/e2e"
+        (folder / "test_stock.py").write_text(
+            "".join(f"def test_entry_{i}(): pass\n" for i in range(5))
+        )
+        (folder / "test_stock_totals.py").write_text(
+            "".join(
+                f"def test_balance_{i}():\n    assert entry == 1\n" for i in range(size)
+            )
+        )
+        parsed = []
+        parse = ast.parse
+
+        def record(source, filename="<unknown>", *args, **kwargs):
+            if str(filename).startswith("backend/tests/"):
+                parsed.append(filename)
+            return parse(source, filename, *args, **kwargs)
+
+        with monkeypatch.context() as patch:
+            patch.syspath_prepend(str(project / "scripts"))
+            patch.setattr(ast, "parse", record)
+            search = runpy.run_path(str(project / "scripts/first_test.py"))[
+                "candidate_locations"
+            ]
+            rows = search("stock entry")
+
+        assert len(rows) == 5
+        assert all("test_stock.py:" in row for row in rows)
+        assert parsed == ["backend/tests/e2e/test_stock.py"]
+
+    def test_reads_the_current_source_on_every_lookup(self, project, monkeypatch):
+        case = project / "backend/tests/e2e/test_stock.py"
+        case.write_text("import pytest\n@pytest.mark.unit\ndef test_entry(): pass\n")
+        monkeypatch.syspath_prepend(str(project / "scripts"))
+        search = runpy.run_path(str(project / "scripts/first_test.py"))[
+            "candidate_locations"
+        ]
+        assert search("stock entry") == [
+            "backend/tests/e2e/test_stock.py:3  test_entry"
+        ]
+
+        case.write_text("import pytest\n@pytest.mark.skip\ndef test_entry(): pass\n")
+
+        assert search("stock entry") == []
+
+    def test_reads_fallback_matches_when_named_cases_are_disabled(self, project):
+        folder = project / "backend/tests/e2e"
+        (folder / "test_stock.py").write_text(
+            "import pytest\n"
+            + "".join(
+                f"@pytest.mark.skip\ndef test_entry_{i}(): pass\n" for i in range(5)
+            )
+        )
+        (folder / "test_stock_totals.py").write_text(
+            "def test_balance():\n    assert entry == 1\n"
+        )
+
+        result = lookup(project, "--find", "stock entry")
+
+        assert result.returncode == 0, result.stderr
+        assert result.stdout.splitlines() == [
+            "backend/tests/e2e/test_stock_totals.py:1  test_balance"
+        ]
 
     def test_limits_candidate_output(self, project):
         case = project / "backend/tests/e2e/test_stock.py"

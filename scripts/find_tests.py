@@ -33,12 +33,12 @@ _TREES = (
 )
 
 
-def web_cases(text: str, title: str) -> list[int]:
-    return [
-        match.start("open")
-        for match in WEB_DECLARATION.finditer(text)
-        if not match["suite"] and match["title"][1:-1] == title
-    ]
+def web_cases(text: str) -> dict[str, list[int]]:
+    cases: dict[str, list[int]] = {}
+    for match in WEB_DECLARATION.finditer(text):
+        if not match["suite"]:
+            cases.setdefault(match["title"][1:-1], []).append(match.start("open"))
+    return cases
 
 
 _FILLER = frozenset(
@@ -182,11 +182,11 @@ def ranked_tests(
     query: str,
     web_test_scopes: Callable[[str], dict[str, str]],
     active_label: Callable[[Candidate], str | None],
-) -> list[Candidate]:
+) -> Iterator[Candidate]:
     """Count each named match once, using only verified assertions to improve its rank."""
     terms = _terms(query)
     if len(terms) < 2:
-        return []
+        return
     named: list[_Match] = []
     fallback: list[_Match] = []
     for tree in _TREES:
@@ -254,12 +254,17 @@ def ranked_tests(
                         case = Candidate(
                             path, line + 1, title, group, frozenset(evidence)
                         )
+                        if not by_name:
+                            fallback.append((case, matched, scope | evidence))
+                            continue
                         if active_label(case) is not None:
-                            target = named if by_name else fallback
-                            target.append((case, matched, scope | evidence))
+                            named.append((case, matched, scope | evidence))
                             continue
                 if by_name:
                     named.append(
                         (Candidate(path, line + 1, title, group), matched, scope)
                     )
-    return _rank(named) + _rank(fallback)
+    yield from _rank(named)
+    yield from _rank(
+        [match for match in fallback if active_label(match[0]) is not None]
+    )
