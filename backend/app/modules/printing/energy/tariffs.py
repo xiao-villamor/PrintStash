@@ -10,14 +10,8 @@ from fractions import Fraction
 from itertools import pairwise
 from zoneinfo import ZoneInfo
 
-from .attribution import (
-    Interval,
-    Segment,
-    Source,
-    _naive,
-    _nonnegative,
-    _round_units,
-)
+from .attribution import Interval, Segment, Source
+from .units import require_naive_utc, require_nonnegative_units, round_units
 
 _MINUTES_PER_DAY = 1440
 
@@ -36,7 +30,7 @@ class TariffRevision:
     ended_at: datetime | None = None
 
     def __post_init__(self) -> None:
-        _naive(self.started_at)
+        require_naive_utc(self.started_at)
         if self.ended_at is not None:
             Interval(self.started_at, self.ended_at)
         if self.version <= 0 or not self.reference.strip():
@@ -167,12 +161,12 @@ def _utc_boundaries(wall: datetime, zone: ZoneInfo) -> tuple[datetime, ...]:
 
 
 @dataclass(frozen=True, slots=True)
-class _RateWindow:
+class RateWindow:
     window: Interval
     price: Decimal
 
 
-def _expand_rates(tariff: CalendarTariff, window: Interval) -> tuple[_RateWindow, ...]:
+def calendar_rates(tariff: CalendarTariff, window: Interval) -> tuple[RateWindow, ...]:
     exceptions = {exception.day: exception.bands for exception in tariff.exceptions}
     boundaries = {window.start, window.end}
     # UTC offsets have magnitude below one day, even around date-line changes.
@@ -189,7 +183,7 @@ def _expand_rates(tariff: CalendarTariff, window: Interval) -> tuple[_RateWindow
                 if window.start < at < window.end
             )
 
-    result: list[_RateWindow] = []
+    result: list[RateWindow] = []
     for start, end in pairwise(sorted(boundaries)):
         local = _local(start, tariff.zone)
         minute = local.hour * 60 + local.minute
@@ -198,13 +192,13 @@ def _expand_rates(tariff: CalendarTariff, window: Interval) -> tuple[_RateWindow
         price = next(band.rate_per_kwh for band in bands if minute < band.end_minute)
         if result and result[-1].price == price:
             start = result.pop().window.start
-        result.append(_RateWindow(Interval(start, end), price))
+        result.append(RateWindow(Interval(start, end), price))
     return tuple(result)
 
 
 def _priced_segments(
     segments: Sequence[Segment],
-    rates: tuple[_RateWindow, ...],
+    rates: tuple[RateWindow, ...],
     window: Interval,
     total_mwh: int,
 ) -> tuple[tuple[PricedPart, ...], bool] | None:
@@ -244,7 +238,7 @@ def _priced_segments(
             cumulative = 0
             if weight and segment.energy_mwh:
                 through = segment.weight(Interval(span.start, end))
-                cumulative = _round_units(segment.energy_mwh * through / weight)
+                cumulative = round_units(segment.energy_mwh * through / weight)
             parts.append(
                 PricedPart(
                     Interval(start, end), cumulative - allocated, rates[index].price
@@ -266,8 +260,8 @@ def _charge(
 ) -> EnergyCharge:
     # mWh per kWh and monetary micros per currency unit cancel. Round once,
     # after adding the complete line, independently of the caller's context.
-    micros = _round_units(energy_times_rate)
-    _nonnegative(micros)
+    micros = round_units(energy_times_rate)
+    require_nonnegative_units(micros)
     return EnergyCharge(
         Decimal(f"{micros}e-6"),
         revision.currency,
@@ -292,7 +286,7 @@ def price_energy(
     currency = revision.currency if revision is not None else None
     if energy_mwh is None:
         return EnergyCharge(None, currency, revision, PendingReason.MISSING_ENERGY)
-    _nonnegative(energy_mwh)
+    require_nonnegative_units(energy_mwh)
     if tariff is None:
         return EnergyCharge(None, None, None, PendingReason.MISSING_TARIFF)
     revision = tariff.revision
@@ -310,7 +304,7 @@ def price_energy(
     if energy_mwh == 0:
         return _charge(revision, Fraction())
     if window is not None:
-        rates = _expand_rates(tariff, window)
+        rates = calendar_rates(tariff, window)
         if len(rates) == 1:
             return _charge(
                 revision,

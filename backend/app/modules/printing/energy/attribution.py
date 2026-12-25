@@ -9,28 +9,14 @@ from enum import StrEnum
 from fractions import Fraction
 from itertools import pairwise
 
-MAX_VALUE = 2**63 - 1
+from .units import MAX_VALUE, require_naive_utc, require_nonnegative_units, round_units
+
 _US_PER_SECOND = 1_000_000
 _US_PER_HOUR = 3600 * _US_PER_SECOND
 
 
-def _naive(at: datetime) -> None:
-    if at.tzinfo is not None:
-        raise ValueError("expected a naive UTC datetime")
-
-
 def _microseconds(delta: timedelta) -> int:
     return delta // timedelta(microseconds=1)
-
-
-def _nonnegative(value: int) -> None:
-    if type(value) is not int or not 0 <= value <= MAX_VALUE:
-        raise ValueError("expected a nonnegative signed 64-bit integer")
-
-
-def _round_units(value: Fraction) -> int:
-    # All energy and monetary inputs here are nonnegative.
-    return (2 * value.numerator + value.denominator) // (2 * value.denominator)
 
 
 class Quantity(StrEnum):
@@ -80,8 +66,8 @@ class Interval:
     end: datetime
 
     def __post_init__(self) -> None:
-        _naive(self.start)
-        _naive(self.end)
+        require_naive_utc(self.start)
+        require_naive_utc(self.end)
         if self.end <= self.start:
             raise ValueError("interval must have positive duration")
 
@@ -115,13 +101,13 @@ class Binding:
     created_by: int | None = None
 
     def __post_init__(self) -> None:
-        _naive(self.started_at)
+        require_naive_utc(self.started_at)
         if self.ended_at is not None:
-            _naive(self.ended_at)
+            require_naive_utc(self.ended_at)
             if self.ended_at < self.started_at:
                 raise ValueError("binding ends before it starts")
         if self.last_success is not None:
-            _naive(self.last_success)
+            require_naive_utc(self.last_success)
         if self.cadence_s not in (5, 15, 30, 60) or self.publication_s <= 0:
             raise ValueError("invalid binding cadence")
         if self.max_power_w <= 0 or self.max_power_w > MAX_VALUE // 1000:
@@ -148,11 +134,11 @@ class Reading:
     requested_at: datetime | None = None
 
     def __post_init__(self) -> None:
-        _naive(self.observed_at)
-        _naive(self.received_at)
-        _nonnegative(self.value)
-        _nonnegative(self.epoch)
-        _nonnegative(self.resolution)
+        require_naive_utc(self.observed_at)
+        require_naive_utc(self.received_at)
+        require_nonnegative_units(self.value)
+        require_nonnegative_units(self.epoch)
+        require_nonnegative_units(self.resolution)
         if not self.resolution or not self.source_key:
             raise ValueError("reading requires positive resolution and source identity")
         query = self.query_window
@@ -536,7 +522,7 @@ def _counter_segments(
     allocated = 0
     for span in spans:
         through = _microseconds(span.window.end - window.start)
-        cumulative = _round_units(Fraction(delta * through, window.microseconds))
+        cumulative = round_units(Fraction(delta * through, window.microseconds))
         yield Segment(
             span.window,
             first,
@@ -612,10 +598,45 @@ def _consolidate_power(segments: list[Segment]) -> list[Segment]:
     result: list[Segment] = []
     for segment in sorted(segments, key=lambda item: item.window):
         total += segment.weight(segment.window)
-        cumulative = _round_units(total)
+        cumulative = round_units(total)
         result.append(replace(segment, energy_mwh=cumulative - rounded))
         rounded = cumulative
     return result
+
+
+def rollup_segments(
+    channel: Binding,
+    quantity: Quantity,
+    readings: Sequence[Reading],
+    attempts: Sequence[AttemptWindow],
+) -> dict[datetime, Segment]:
+    """Validated channel coverage indexed by the start of each reading pair."""
+    if any(
+        row.observed_at < channel.started_at
+        or (channel.ended_at is not None and row.observed_at > channel.ended_at)
+        for row in readings
+    ):
+        raise ValueError("reading falls outside its binding")
+    if quantity is Quantity.ENERGY:
+        balance = attribute_energy([channel], readings, attempts).balances[channel.id]
+        return {segment.window.start: segment for segment in balance.segments}
+    if channel.power_entity is None:
+        raise ValueError("power reading has no corresponding binding entity")
+    # Per-attempt attribution excludes power outside a print. Retention needs the same
+    # validated pairs for the entire channel, including outside of attempts.
+    return {
+        first.observed_at: Segment(
+            Interval(first.observed_at, last.observed_at),
+            first,
+            last,
+            0,
+            Source.POWER,
+            Destination.UNASSIGNED,
+            None,
+            True,
+        )
+        for first, last in _pairs(channel, Quantity.POWER, readings, [])
+    }
 
 
 def attribute_energy(
@@ -764,7 +785,7 @@ class ProviderTotal:
     per_job: bool
 
     def __post_init__(self) -> None:
-        _nonnegative(self.energy_mwh)
+        require_nonnegative_units(self.energy_mwh)
         if not self.provider or not self.field:
             raise ValueError("provider total requires source provenance")
 
@@ -778,7 +799,7 @@ class Candidate:
     provider_total: ProviderTotal | None = None
 
     def __post_init__(self) -> None:
-        _nonnegative(self.energy_mwh)
+        require_nonnegative_units(self.energy_mwh)
 
 
 @dataclass(frozen=True, slots=True)
@@ -789,7 +810,7 @@ class Correction:
     original_automatic: Candidate | None
 
     def __post_init__(self) -> None:
-        _nonnegative(self.energy_mwh)
+        require_nonnegative_units(self.energy_mwh)
         if not self.reason.strip():
             raise ValueError("manual correction requires a reason")
 
@@ -855,7 +876,7 @@ def select_energy(
     if any(total.attempt_id != attempt.attempt_id for total in totals):
         raise ValueError("provider total references another attempt")
     if nominal_mw is not None:
-        _nonnegative(nominal_mw)
+        require_nonnegative_units(nominal_mw)
     eligible = [
         total
         for total in totals
@@ -903,7 +924,7 @@ def select_energy(
         if nominal_mw is not None and attempt.window is not None:
             nominal = Candidate(
                 Source.NOMINAL,
-                _round_units(
+                round_units(
                     Fraction(nominal_mw * attempt.window.microseconds, _US_PER_HOUR)
                 ),
             )
