@@ -955,8 +955,6 @@ class TestParentAdmission:
     def test_restricts_a_parent_that_inherited_group_access(
         self, local_storage, inherited_group_access, origin
     ):
-        # TrueNAS NFSv4 datasets create the parent as 0770 (#836). The window
-        # still opens, and the parent is made private before anything is staged.
         from app.core.config import settings
 
         parent = settings.incoming_dir / "scratch-windows"
@@ -982,7 +980,6 @@ class TestParentAdmission:
         parent = settings.incoming_dir / "scratch-windows"
         parent.parent.mkdir(parents=True, exist_ok=True)
         if kind == "unrestrictable-directory":
-            # A dataset with aclmode=restricted refuses chmod on an ACL'd path.
             parent.mkdir()
             parent.chmod(0o770)
             monkeypatch.setattr(os, "fchmod", _refuse_chmod, raising=True)

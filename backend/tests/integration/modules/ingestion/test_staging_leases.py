@@ -101,8 +101,6 @@ class TestEntryHelpers:
     def test_cleans_when_inherited_acl_grants_group_access(
         self, tmp_path: Path, inherited_group_access: None, origin: str
     ) -> None:
-        # TrueNAS NFSv4 datasets create the quarantine as 0770 (#836). Cleanup
-        # makes it private instead of refusing every dismissal.
         path = tmp_path / "capture-slot.upload"
         path.write_bytes(b"owned partial")
         info = path.stat()
@@ -135,8 +133,6 @@ class TestEntryHelpers:
         inherited_group_access: None,
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        # With aclmode=restricted the dataset refuses chmod; group members
-        # could reach the quarantine, so the bytes are not moved into it.
         path = tmp_path / "capture-slot.upload"
         path.write_bytes(b"owned partial")
         info = path.stat()

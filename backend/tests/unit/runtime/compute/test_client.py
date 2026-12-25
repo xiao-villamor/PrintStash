@@ -60,22 +60,19 @@ class TestConnect:
     def test_restricts_a_root_that_inherited_group_access(
         self, broker_startup, tmp_path, inherited_group_access
     ):
-        # The root lives under the data directory, which a TrueNAS NFSv4 ACL
-        # makes 0770 on creation (#836). A short name keeps the broker socket
-        # path under the AF_UNIX limit in deep test directories.
         from app.core.cancellation import OperationCancelled
 
-        root = tmp_path / "c"
+        short_socket_root = tmp_path / "c"
 
         def checkpoint():
             if broker_startup.launched:
                 raise OperationCancelled()
 
         with pytest.raises(OperationCancelled):
-            client._connect(root, 40, checkpoint=checkpoint)
+            client._connect(short_socket_root, 40, checkpoint=checkpoint)
 
         assert broker_startup.launched
-        assert root.stat().st_mode & 0o777 == 0o700
+        assert short_socket_root.stat().st_mode & 0o777 == 0o700
 
     def test_refuses_a_root_it_cannot_make_private(
         self, broker_startup, tmp_path, monkeypatch

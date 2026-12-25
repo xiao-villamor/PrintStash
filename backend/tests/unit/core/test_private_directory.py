@@ -69,7 +69,6 @@ class TestRefusal:
     def test_refuses_when_the_dataset_rejects_chmod(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog
     ):
-        # aclmode=restricted rejects chmod on a path that carries an ACL.
         directory = tmp_path / "private"
         directory.mkdir()
         directory.chmod(0o770)
@@ -87,7 +86,6 @@ class TestRefusal:
     def test_refuses_when_chmod_leaves_group_access(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ):
-        # A filesystem can accept chmod and keep reporting the ACL's mode.
         directory = tmp_path / "private"
         directory.mkdir()
         directory.chmod(0o770)
@@ -111,7 +109,7 @@ class TestRefusal:
     ):
         target = tmp_path / "foreign"
         target.mkdir()
-        target.chmod(0o770)  # mkdir's mode is reduced by the umask.
+        target.chmod(0o770)
         candidate = tmp_path / "private"
         if kind == "symlink":
             candidate.symlink_to(target, target_is_directory=True)

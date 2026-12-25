@@ -132,8 +132,6 @@ class TestPrivateOwnerElection:
     def test_restricts_a_root_that_inherited_group_access(
         self, tmp_path, inherited_group_access
     ):
-        # The root lives under the data directory, which a TrueNAS NFSv4 ACL
-        # makes 0770 on creation (#836).
         import fcntl
         from unittest.mock import Mock
 
