@@ -15,7 +15,7 @@ const MODELS = Array.from({ length: 100 }, (_, index) =>
 );
 
 test.describe("Library card reads", () => {
-  test("reads a screen of G-code cards together and a Model only when it is opened", async ({
+  test("reads a screen of G-code cards without reading any Model until one is opened", async ({
     page,
   }) => {
     const batches: number[][] = [];

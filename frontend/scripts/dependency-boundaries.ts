@@ -87,6 +87,7 @@ export const FEATURE_PUBLIC_MODULES = new Set([
     "batch-edits",
     "browse",
     "card-detail",
+    "card-revisions",
     "builds",
     "collection-navigation",
     "collection-overview",

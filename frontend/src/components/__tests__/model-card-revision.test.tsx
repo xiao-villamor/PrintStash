@@ -184,7 +184,7 @@ describe("ModelCardRevision", () => {
 describe("printing from a card", () => {
   beforeAll(() => import("@/components/model-detail/send-to-buttons"), 30_000);
 
-  it("reads the Model and its printer files only once printing is asked for", async () => {
+  it("reads what printing needs only once it is asked for", async () => {
     const app = renderRevision();
     expect(app.requests()).toEqual([]);
 
@@ -218,7 +218,7 @@ describe("printing from a card", () => {
 
     expect(reads(app, "/models/1")).toBe(1);
   });
-  it("reports a failed read and opens on the next try", async () => {
+  it("opens on the next try after reporting a failed read", async () => {
     const app = renderRevision(shown, {
       routes: { "GET /api/v1/models/1": json({ detail: "Model unavailable" }, 503) },
     });
