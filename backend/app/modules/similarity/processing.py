@@ -452,7 +452,9 @@ class SimilarityProcessor:
             runs.normalize_scope(session, actor, "models", [file.model_id])
         # Neither shortcut publishes evidence, so neither needs source bytes.
         if (first.component_index or second.component_index) and (
-            verification_cache.proven_exact_files(session, fa, fb)
+            verification_cache.proven_exact_files(
+                session, fa, fb, sample_points=config.sample_points
+            )
         ):
             return Outcome.IMPLIED_BY_WHOLE
         if verification_cache.known_empty(

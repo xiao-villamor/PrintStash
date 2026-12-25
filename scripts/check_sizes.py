@@ -24,7 +24,14 @@ from collections import defaultdict
 from check_comments import excluded, git, language, tree
 from tree_sitter_language_pack import get_parser
 
-ROOTS = ("backend/app/", "frontend/src/", "browser-extension/")
+ROOTS = (
+    "backend/app/",
+    "backend/packages/printstash-core/src/printstash_core/",
+    "frontend/src/",
+    "frontend/packages/domain/src/",
+    "frontend/packages/ui/src/",
+    "browser-extension/",
+)
 LANGUAGES = {"python", "typescript", "tsx", "javascript"}
 TEST = re.compile(r"/(?:__tests__|test-support)/|\.(?:test|spec)\.\w+$")
 FILE_LIMIT = 1500

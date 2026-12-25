@@ -401,6 +401,31 @@ class TestListItems:
 
 
 class TestListTrashed:
+    def test_pages_only_visible_trashed_models(
+        self, db_session, make_user, make_collection, grant_role, make_model, make_file
+    ):
+        reader = make_user()
+        shared = make_collection()
+        grant_role(reader, shared, CollectionRole.VIEW)
+        tied = datetime(2026, 1, 1, tzinfo=timezone.utc)
+        older = make_model("Older", collection=shared, trashed=tied)
+        newer = make_model("Newer", collection=shared, trashed=tied)
+        make_model("Hidden", collection=make_collection("Private"), trashed=tied)
+        make_model("Live", collection=shared)
+        make_file(newer, size_bytes=11)
+        make_file(newer, size_bytes=17)
+
+        pages = [
+            models_trash.list_trashed(
+                db_session, reader, limit=1, offset=offset, retention_days=30
+            )
+            for offset in range(3)
+        ]
+
+        assert [
+            [(row.id, row.file_count, row.size_bytes) for row in page] for page in pages
+        ] == [[(newer.id, 2, 28)], [(older.id, 0, 0)], []]
+
     def test_trashed_pagination_visits_every_model_exactly_once(
         self, db_session: Session, superuser: User
     ) -> None:

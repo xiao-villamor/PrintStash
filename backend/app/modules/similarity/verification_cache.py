@@ -10,10 +10,13 @@ lookup never turns retrieval hashes or approximate evidence into an exact proof.
 from __future__ import annotations
 
 import json
+from typing import get_args
 
 from printstash_core.mesh.similarity.verification import (
     VERIFICATION_VERSION,
+    EvidenceClass,
     Verification,
+    exact_classification,
 )
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, col, select
@@ -25,6 +28,7 @@ from app.db.models import (
     SimilarityCandidateObservation,
     SimilarityEmptyVerification,
 )
+from app.modules.media.fingerprints import ALGORITHM_VERSION
 
 
 def reusable_pair(
@@ -67,6 +71,10 @@ def reusable_pair(
         .order_by(col(observation.id).desc())
         .limit(1)
     ).first()
+    return _can_reuse(encoded, sample_points=sample_points, exact_only=False)
+
+
+def _can_reuse(encoded: str | None, *, sample_points: int, exact_only: bool) -> bool:
     if encoded is None:
         return False
     try:
@@ -76,19 +84,33 @@ def reusable_pair(
     if (
         not isinstance(evidence, dict)
         or evidence.get("version") != VERIFICATION_VERSION
+        or evidence.get("evidence_class") not in get_args(EvidenceClass)
+        or type(evidence.get("exact_equivalence")) is not bool
         or type(evidence.get("sample_points")) is not int
-        or not evidence["sample_points"] <= 5000
+        or not 256 <= evidence["sample_points"] <= 5000
     ):
         return False
     if evidence.get("exact_equivalence") is True:
         # More samples than requested can only tighten an exact proof.
-        return sample_points <= evidence["sample_points"]
+        factor = evidence.get("scale_factor")
+        mirrored = evidence.get("mirrored")
+        ambiguous = evidence.get("mirror_ambiguous")
+        if (
+            not isinstance(factor, (float, int))
+            or isinstance(factor, bool)
+            or not 0 < factor < float("inf")
+            or type(mirrored) is not bool
+            or type(ambiguous) is not bool
+            or type(evidence.get("confidence")) not in (int, float)
+        ):
+            return False
+        return sample_points <= evidence["sample_points"] and (
+            evidence["evidence_class"],
+            evidence["confidence"],
+        ) == exact_classification(factor, mirrored=mirrored, mirror_ambiguous=ambiguous)
     # Seeded verification repeats itself for these inputs, so approximate
     # evidence is reused only for the very same sample count.
-    return (
-        evidence.get("evidence_class") is not None
-        and sample_points == evidence["sample_points"]
-    )
+    return not exact_only and sample_points == evidence["sample_points"]
 
 
 def known_empty(
@@ -148,7 +170,9 @@ def record_empty(
         pass  # A concurrent run recorded the same outcome first.
 
 
-def proven_exact_files(session: Session, first: File, second: File) -> bool:
+def proven_exact_files(
+    session: Session, first: File, second: File, *, sample_points: int
+) -> bool:
     """Both whole files are exactly equivalent, so their Components are too.
 
     Component pairs between such files cannot change the Candidate: exact whole
@@ -157,37 +181,39 @@ def proven_exact_files(session: Session, first: File, second: File) -> bool:
     if first.model_id > second.model_id:
         first, second = second, first
     observation = SimilarityCandidateObservation
-    return (
-        session.exec(
-            select(observation.id)
-            .join(
-                SimilarityCandidate,
-                col(SimilarityCandidate.id) == observation.candidate_id,
-            )
-            .join(
-                GeometryFingerprint,
-                col(GeometryFingerprint.id) == observation.fingerprint_a_id,
-            )
-            .where(
-                GeometryFingerprint.file_id == first.id,
-                GeometryFingerprint.component_index == 0,
-                observation.input_hash_a == first.sha256,
-                observation.input_hash_b == second.sha256,
-                observation.kind == "whole",
-                SimilarityCandidate.model_a_id == first.model_id,
-                SimilarityCandidate.model_b_id == second.model_id,
-                col(SimilarityCandidate.exact_equivalence).is_(True),
-                col(observation.fingerprint_b_id).in_(
-                    select(GeometryFingerprint.id).where(
-                        GeometryFingerprint.file_id == second.id,
-                        GeometryFingerprint.component_index == 0,
-                    )
-                ),
-            )
-            .limit(1)
-        ).first()
-        is not None
+
+    def whole_fingerprints(file: File):
+        return select(GeometryFingerprint.id).where(
+            GeometryFingerprint.file_id == file.id,
+            GeometryFingerprint.component_index == 0,
+            GeometryFingerprint.state == "ready",
+            GeometryFingerprint.source_sha256 == file.sha256,
+            GeometryFingerprint.algorithm_version == ALGORITHM_VERSION,
+        )
+
+    proofs = (
+        select(observation.evidence_json)
+        .join(
+            SimilarityCandidate, col(SimilarityCandidate.id) == observation.candidate_id
+        )
+        .where(
+            SimilarityCandidate.model_a_id == first.model_id,
+            SimilarityCandidate.model_b_id == second.model_id,
+            SimilarityCandidate.algorithm_version == ALGORITHM_VERSION,
+            observation.kind == "whole",
+            observation.input_hash_a == first.sha256,
+            observation.input_hash_b == second.sha256,
+            col(observation.fingerprint_a_id).in_(whole_fingerprints(first)),
+            col(observation.fingerprint_b_id).in_(whole_fingerprints(second)),
+        )
+        .order_by(col(observation.id).desc())
+        .execution_options(yield_per=1)
     )
+    with session.exec(proofs) as rows:
+        return any(
+            _can_reuse(encoded, sample_points=sample_points, exact_only=True)
+            for encoded in rows
+        )
 
 
 def _ordered(

@@ -277,6 +277,7 @@ Start with the component for a UI decision, the HTTP test for server behavior or
 
   [The queue](frontend/src/components/similarity-queue.tsx) calls [useSimilarityCommands](frontend/src/lib/queries/similarity.ts) → [findModelSimilar](frontend/src/lib/api/similarity.ts) → `POST /api/v1/models/{model_id}/similar/query`. Pass the cursor to `GET /api/v1/models/{model_id}/similar` for the next page.
 
+- **Similarity → component verification** — [proven_exact_files](backend/app/modules/similarity/verification_cache.py) checks whole-file evidence for this pair before skipping part comparisons. Start with [test_only_the_proven_pair_inherits_exact_equivalence](backend/tests/integration/modules/similarity/processing/test_processing.py).
 - **Similarity → stored scope** — [revalidate_scope](backend/app/modules/similarity/runs.py) checks the selected scope again on read and during processing. Start with [test_rejects_unknown_stored_scope](backend/tests/integration/modules/similarity/test_runs.py).
 - **Similar models → Review pairs** — [read_candidate](backend/app/api/v1/similarity.py) returns pair details even when a source is missing. Start with [test_preserves_missing_source](backend/tests/integration/api/v1/test_similarity.py).
 

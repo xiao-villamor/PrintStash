@@ -520,6 +520,55 @@ class ToolSnapshot:
     nozzle_diameter_mm: int | float | None = None
 
 
+def _material_slots(raw: object) -> tuple[MaterialSlotSnapshot, ...]:
+    rows: list[MaterialSlotSnapshot] = []
+    if isinstance(raw, (list, tuple)):
+        for item in raw:
+            source = _mapping(item)
+            slot_key = _optional_str(source.get("slot_key"))
+            label = _optional_str(source.get("label"))
+            state = _optional_str(source.get("state"))
+            if slot_key and label and state:
+                rows.append(
+                    MaterialSlotSnapshot(
+                        slot_key=slot_key,
+                        label=label,
+                        state=state,
+                        material_type=_optional_str(source.get("material_type")),
+                        material_brand=_optional_str(source.get("material_brand")),
+                        color_hex=_optional_str(source.get("color_hex")),
+                        tray_uuid=_optional_str(source.get("tray_uuid")),
+                        tray_info_idx=_optional_str(source.get("tray_info_idx")),
+                        remain_percent=_optional_number(source.get("remain_percent")),
+                        external_spool_id=_optional_int(
+                            source.get("external_spool_id")
+                        ),
+                        tool_key=_optional_str(source.get("tool_key")),
+                    )
+                )
+    return tuple(rows)
+
+
+def _material_tools(raw: object) -> tuple[ToolSnapshot, ...]:
+    rows: list[ToolSnapshot] = []
+    if isinstance(raw, (list, tuple)):
+        for item in raw:
+            source = _mapping(item)
+            tool_key = _optional_str(source.get("tool_key"))
+            label = _optional_str(source.get("label"))
+            if tool_key and label:
+                rows.append(
+                    ToolSnapshot(
+                        tool_key=tool_key,
+                        label=label,
+                        nozzle_diameter_mm=_optional_number(
+                            source.get("nozzle_diameter_mm")
+                        ),
+                    )
+                )
+    return tuple(rows)
+
+
 @dataclass(frozen=True)
 class PrinterSnapshot:
     """Immutable printer state independent of a provider wire protocol."""
@@ -611,51 +660,6 @@ class PrinterSnapshot:
         webhooks = _mapping(status.get("webhooks"))
         gcode_move = _mapping(status.get("gcode_move"))
         fan = _mapping(status.get("fan"))
-        raw_material_slots = status.get("material_slots")
-        material_slots: list[MaterialSlotSnapshot] = []
-        if isinstance(raw_material_slots, (list, tuple)):
-            for item in raw_material_slots:
-                source = _mapping(item)
-                slot_key = _optional_str(source.get("slot_key"))
-                label = _optional_str(source.get("label"))
-                state = _optional_str(source.get("state"))
-                if slot_key and label and state:
-                    material_slots.append(
-                        MaterialSlotSnapshot(
-                            slot_key=slot_key,
-                            label=label,
-                            state=state,
-                            material_type=_optional_str(source.get("material_type")),
-                            material_brand=_optional_str(source.get("material_brand")),
-                            color_hex=_optional_str(source.get("color_hex")),
-                            tray_uuid=_optional_str(source.get("tray_uuid")),
-                            tray_info_idx=_optional_str(source.get("tray_info_idx")),
-                            remain_percent=_optional_number(
-                                source.get("remain_percent")
-                            ),
-                            external_spool_id=_optional_int(
-                                source.get("external_spool_id")
-                            ),
-                            tool_key=_optional_str(source.get("tool_key")),
-                        )
-                    )
-        raw_material_tools = status.get("material_tools")
-        material_tools: list[ToolSnapshot] = []
-        if isinstance(raw_material_tools, (list, tuple)):
-            for item in raw_material_tools:
-                source = _mapping(item)
-                tool_key = _optional_str(source.get("tool_key"))
-                label = _optional_str(source.get("label"))
-                if tool_key and label:
-                    material_tools.append(
-                        ToolSnapshot(
-                            tool_key=tool_key,
-                            label=label,
-                            nozzle_diameter_mm=_optional_number(
-                                source.get("nozzle_diameter_mm")
-                            ),
-                        )
-                    )
 
         print_snapshot = PrintSnapshot(
             state=_optional_str(print_stats.get("state")),
@@ -742,8 +746,8 @@ class PrinterSnapshot:
             homed_axes=_optional_str(toolhead.get("homed_axes")),
             webhook_state=_optional_str(webhooks.get("state")),
             webhook_message=_optional_str(webhooks.get("state_message")),
-            material_slots=tuple(material_slots),
-            material_tools=tuple(material_tools),
+            material_slots=_material_slots(status.get("material_slots")),
+            material_tools=_material_tools(status.get("material_tools")),
             extra=extra,
             toolhead_extra=_extra(toolhead, _TOOLHEAD_FIELDS),
             webhook_extra=_extra(webhooks, _WEBHOOK_FIELDS),

@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from printstash_core.inference import EmbeddingError
 from printstash_core.inference.vectors import normalize
 from sqlalchemy import update
-from sqlmodel import select
+from sqlmodel import col, select
 
 from app.db.models import IndexGeneration, Model, PassageVector
 from app.modules.library.model_views.access import accessible_live_model_ids_stmt
@@ -37,11 +37,11 @@ def existing(session, user, query: ModelQuery, leg, allowed):
     rows = session.exec(
         select(PassageVector)
         .where(
-            PassageVector.id.in_(allowed),
+            col(PassageVector.id).in_(allowed),
             PassageVector.subject_type == "model",
             PassageVector.subject_id == query.model_id,
         )
-        .order_by(PassageVector.id)
+        .order_by(col(PassageVector.id))
         .limit(129)
     ).all()
     if len(rows) > 128:
@@ -52,8 +52,8 @@ def existing(session, user, query: ModelQuery, leg, allowed):
         session.exec(
             update(IndexGeneration)
             .where(
-                IndexGeneration.id == leg.generation_id,
-                IndexGeneration.state == "active",
+                col(IndexGeneration.id) == leg.generation_id,
+                col(IndexGeneration.state) == "active",
             )
             .values(phase="backfill", passage_after_id=0)
         )
@@ -83,11 +83,11 @@ def fingerprint(session, user, model_id, legs, types):
         rows = session.exec(
             select(PassageVector.id, PassageVector.input_hash)
             .where(
-                PassageVector.id.in_(allowed),
+                col(PassageVector.id).in_(allowed),
                 PassageVector.subject_type == "model",
                 PassageVector.subject_id == model_id,
             )
-            .order_by(PassageVector.id)
+            .order_by(col(PassageVector.id))
             .limit(129)
         ).all()
         if len(rows) > 128:
@@ -100,8 +100,8 @@ def unchanged(session, user, query: ModelQuery, snapshot, allowed) -> bool:
     require_visible(session, user, query.model_id)
     rows = session.exec(
         select(PassageVector.id, PassageVector.input_hash).where(
-            PassageVector.id.in_(allowed),
-            PassageVector.id.in_([id for id, _ in snapshot]),
+            col(PassageVector.id).in_(allowed),
+            col(PassageVector.id).in_([id for id, _ in snapshot]),
             PassageVector.subject_id == query.model_id,
             PassageVector.subject_type == "model",
         )

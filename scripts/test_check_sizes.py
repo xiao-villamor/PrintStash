@@ -88,6 +88,44 @@ class GitSnapshots(unittest.TestCase):
         reduced = {path: lines(1599), "browser-extension/popup.test.ts": lines(1800)}
         self.assertEqual(self.compare(previous, reduced), (0, ""))
 
+    def test_measures_shared_package_sources(self):
+        for path, body in [
+            (
+                "backend/packages/printstash-core/src/printstash_core/status.py",
+                function("read", 151),
+            ),
+            (
+                "frontend/packages/domain/src/record.ts",
+                "export function read() {\n" + "read();\n" * 149 + "}",
+            ),
+            (
+                "frontend/packages/ui/src/view.tsx",
+                "export const Card = () => {\n" + "read();\n" * 149 + "};",
+            ),
+        ]:
+            with self.subTest(path=path):
+                status, output = self.compare({}, {path: body})
+                self.assertEqual(status, 1)
+                self.assertIn(f"{path}:1:", output)
+                self.assertIn("function of 151 lines, new, may reach 150", output)
+                status, output = self.compare({}, {path: "\n" * 1501})
+                self.assertEqual(status, 1)
+                self.assertIn(f"{path}: file of 1501 lines", output)
+
+    def test_excludes_package_tests(self):
+        files = {
+            "backend/packages/printstash-core/src/printstash_core_testkit/samples.py": lines(
+                1501
+            ),
+            "backend/packages/printstash-core/tests/printers/test_status.py": lines(
+                1501
+            ),
+            "frontend/packages/ui/src/__tests__/view.test.tsx": "\n" * 1501,
+            "frontend/packages/domain/src/record.test.ts": "\n" * 1501,
+            "frontend/packages/domain/src/generated/types.ts": "\n" * 1501,
+        }
+        self.assertEqual(self.compare({}, files), (0, ""))
+
     def test_rejects_growth(self):
         for before, after, message in [
             ({}, {APP: lines(1501)}, f"{APP}: file of 1501 lines, new, may reach 1500"),

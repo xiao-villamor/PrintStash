@@ -70,6 +70,7 @@
 
 ### Fixed
 
+- **Similar Models** now checks the parts of each file pair even when other files on the same two Models are identical. Run detection again to check pairs skipped by earlier versions.
 - **Bambu LAN** keeps recording a print when the printer sends an invalid plate number, layer number or nozzle diameter. A new print no longer inherits the previous print's counters.
 - **Print history** uses the reported print duration when the total duration is invalid. Looking up an identified print in a long history now uses its run ID first.
 - When Moonraker identifies a print just after you cancel it, the run identity and filament usage are saved together. After a reconnect, a later start of the same file stays separate from the cancelled print.

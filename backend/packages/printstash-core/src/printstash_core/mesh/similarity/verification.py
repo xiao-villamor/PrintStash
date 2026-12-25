@@ -73,6 +73,18 @@ class Verification:
     sampled_surface_hausdorff: float = 0.0
 
 
+def exact_classification(
+    scale_factor: float, *, mirrored: bool, mirror_ambiguous: bool
+) -> tuple[EvidenceClass, float]:
+    """Classify a proven equivalence under its measured transformation."""
+    if mirrored and mirror_ambiguous:
+        return "remeshed", 0.99
+    scaled = abs(scale_factor - 1) > 1e-6
+    if mirrored:
+        return ("rescaled_mirrored" if scaled else "mirrored"), 1.0
+    return ("rescaled" if scaled else "identical_geometry"), 1.0
+
+
 def verify_meshes(
     left_vertices: NDArray[Any],
     left_faces: NDArray[Any],
@@ -266,18 +278,12 @@ def verify_meshes(
             if other_union and np.count_nonzero(vox_a & other) / other_union >= 0.999:
                 mirror_ambiguous = True
                 break
-    scaled = abs(factor - 1) > 1e-6
     evidence: EvidenceClass | None = None
     confidence = 0.0
     if exact:
-        evidence = (
-            ("rescaled_mirrored" if scaled else "mirrored")
-            if reflected
-            else ("rescaled" if scaled else "identical_geometry")
+        evidence, confidence = exact_classification(
+            factor, mirrored=reflected, mirror_ambiguous=mirror_ambiguous
         )
-        confidence = 1.0
-        if reflected and mirror_ambiguous:
-            evidence, confidence = "remeshed", 0.99
     elif (
         surface_chamfer < 0.004
         and surface_hausdorff < 0.025

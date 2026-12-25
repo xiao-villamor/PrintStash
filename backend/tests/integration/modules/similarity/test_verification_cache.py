@@ -357,14 +357,38 @@ def whole_files(db_session, verified_pair):
 
 class TestProvenExactFiles:
     def test_proves_files_with_exact_whole_evidence(self, db_session, whole_files):
-        assert verification_cache.proven_exact_files(db_session, *whole_files)
+        assert verification_cache.proven_exact_files(
+            db_session, *whole_files, sample_points=256
+        )
+
+    def test_rechecks_a_whole_proof_with_too_few_samples(self, db_session, whole_files):
+        assert not verification_cache.proven_exact_files(
+            db_session, *whole_files, sample_points=512
+        )
+
+    @pytest.mark.parametrize("side", [0, 1])
+    def test_rejects_an_incomplete_whole_fingerprint(
+        self, db_session, verified_pair, whole_files, side
+    ):
+        verified_pair[side].state = "partial"
+        db_session.add(verified_pair[side])
+        db_session.commit()
+
+        assert not verification_cache.proven_exact_files(
+            db_session, *whole_files, sample_points=256
+        )
 
     def test_proves_files_in_either_order(self, db_session, whole_files):
-        assert verification_cache.proven_exact_files(db_session, *whole_files[::-1])
+        assert verification_cache.proven_exact_files(
+            db_session, *whole_files[::-1], sample_points=256
+        )
 
     def test_does_not_prove_unverified_files(self, db_session, make_model, make_file):
         assert not verification_cache.proven_exact_files(
-            db_session, make_file(make_model()), make_file(make_model())
+            db_session,
+            make_file(make_model()),
+            make_file(make_model()),
+            sample_points=256,
         )
 
     @pytest.mark.parametrize("side", [0, 1])
@@ -375,7 +399,9 @@ class TestProvenExactFiles:
         db_session.add(whole_files[side])
         db_session.commit()
 
-        assert not verification_cache.proven_exact_files(db_session, *whole_files)
+        assert not verification_cache.proven_exact_files(
+            db_session, *whole_files, sample_points=256
+        )
 
     @pytest.mark.parametrize("side", [0, 1])
     def test_rejects_another_artifact_with_the_same_digest(
@@ -387,7 +413,9 @@ class TestProvenExactFiles:
             db_session.get(Model, original.model_id), sha256=original.sha256
         )
 
-        assert not verification_cache.proven_exact_files(db_session, *files)
+        assert not verification_cache.proven_exact_files(
+            db_session, *files, sample_points=256
+        )
 
     def test_does_not_prove_files_with_approximate_evidence(
         self, db_session, make_model, make_file, make_geometry_fingerprint, exact_proof
@@ -408,7 +436,84 @@ class TestProvenExactFiles:
         )
         files = [db_session.get(File, row.file_id) for row in pair]
 
-        assert not verification_cache.proven_exact_files(db_session, *files)
+        assert not verification_cache.proven_exact_files(
+            db_session, *files, sample_points=256
+        )
+
+    @pytest.mark.parametrize(
+        "encoded",
+        [
+            "invalid",
+            "[]",
+            '{"exact_equivalence":true,"version":"old","sample_points":256}',
+            '{"exact_equivalence":1}',
+        ],
+    )
+    def test_rechecks_invalid_whole_proof(self, db_session, whole_files, encoded):
+        observation = db_session.exec(select(SimilarityCandidateObservation)).one()
+        observation.evidence_json = encoded
+        db_session.add(observation)
+        db_session.commit()
+
+        assert not verification_cache.proven_exact_files(
+            db_session, *whole_files, sample_points=256
+        )
+
+    @pytest.mark.parametrize(
+        "invalid",
+        [
+            {"evidence_class": None},
+            {"evidence_class": "unknown"},
+            {"version": "old"},
+            {"evidence_class": "similar_shape"},
+            {"evidence_class": "remeshed", "mirrored": False},
+            {"scale_factor": "invalid"},
+            {"mirror_ambiguous": 1},
+            {"confidence": 0.9},
+            {"exact_equivalence": 1},
+            {"sample_points": True},
+        ],
+    )
+    def test_rejects_malformed_whole_result(self, db_session, whole_files, invalid):
+        observation = db_session.exec(select(SimilarityCandidateObservation)).one()
+        observation.evidence_json = json.dumps(
+            json.loads(observation.evidence_json) | invalid
+        )
+        db_session.add(observation)
+        db_session.commit()
+
+        assert not verification_cache.proven_exact_files(
+            db_session, *whole_files, sample_points=256
+        )
+
+    @pytest.mark.parametrize(
+        ("kind", "scale", "mirrored", "ambiguous", "confidence"),
+        [
+            ("rescaled", 2.0, False, False, 1.0),
+            ("mirrored", 1.0, True, False, 1.0),
+            ("rescaled_mirrored", 2.0, True, False, 1.0),
+            ("remeshed", 1.0, True, True, 0.99),
+        ],
+    )
+    def test_reuses_exact_whole_transform(
+        self, db_session, whole_files, kind, scale, mirrored, ambiguous, confidence
+    ):
+        observation = db_session.exec(select(SimilarityCandidateObservation)).one()
+        proof = json.loads(observation.evidence_json)
+        proof.update(
+            evidence_class=kind,
+            scale_factor=scale,
+            mirrored=mirrored,
+            mirror_ambiguous=ambiguous,
+            confidence=confidence,
+        )
+        observation.evidence_json = json.dumps(proof)
+        db_session.add(observation)
+        db_session.commit()
+
+        assert verification_cache.proven_exact_files(
+            db_session, *whole_files, sample_points=256
+        )
 
     def test_does_not_prove_files_from_component_evidence(
         self, db_session, make_model, make_file, make_geometry_fingerprint, exact_proof
@@ -422,4 +527,6 @@ class TestProvenExactFiles:
         candidates.publish(db_session, *pair, exact_proof, kind="component_match")
         files = [db_session.get(File, row.file_id) for row in pair]
 
-        assert not verification_cache.proven_exact_files(db_session, *files)
+        assert not verification_cache.proven_exact_files(
+            db_session, *files, sample_points=256
+        )

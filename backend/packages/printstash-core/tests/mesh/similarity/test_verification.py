@@ -18,6 +18,12 @@ from printstash_core.mesh.similarity.verification import verify_meshes
 
 
 class TestVerifyMeshes:
+    @pytest.mark.parametrize("scale", [1.0, 2.0])
+    def test_classifies_ambiguous_reflections_conservatively(self, scale):
+        assert verification.exact_classification(
+            scale, mirrored=True, mirror_ambiguous=True
+        ) == ("remeshed", 0.99)
+
     @pytest.mark.parametrize("stretch", [1, 1.002], ids=["exact", "near-shape"])
     def test_holds_one_proximity_index_at_a_time(self, tetra, stretch, monkeypatch):
         vertices, faces = tetra

@@ -294,6 +294,41 @@ class TestFromLegacyPayload:
         # placeholder key would merge two unrelated trays.
         assert snapshot.material_slots == ()
 
+    def test_preserves_material_order_among_incomplete_reports(self) -> None:
+        status = {
+            "material_slots": (
+                {"slot_key": "b", "label": "B", "state": "empty", "remain_percent": 0},
+                {"slot_key": "missing-state", "label": "Unknown"},
+                {
+                    "slot_key": "a",
+                    "label": "A",
+                    "state": "loaded",
+                    "external_spool_id": 41,
+                    "tool_key": "t1",
+                },
+            ),
+            "material_tools": (
+                {"tool_key": "t1", "label": "Right", "nozzle_diameter_mm": 0.6},
+                None,
+                {"tool_key": "t0", "label": "Left", "nozzle_diameter_mm": True},
+            ),
+        }
+        snapshot = PrinterSnapshot.from_legacy_payload({"result": {"status": status}})
+
+        assert snapshot.material_slots == (
+            MaterialSlotSnapshot("b", "B", "empty", remain_percent=0),
+            MaterialSlotSnapshot(
+                "a", "A", "loaded", external_spool_id=41, tool_key="t1"
+            ),
+        )
+        assert snapshot.material_tools == (
+            ToolSnapshot("t1", "Right", 0.6),
+            ToolSnapshot("t0", "Left"),
+        )
+        assert snapshot.to_legacy_payload()["result"]["status"] == {
+            name: list(items) for name, items in status.items()
+        }
+
     def test_types_the_material_tools_a_provider_reported(self) -> None:
         snapshot = PrinterSnapshot.from_legacy_payload(
             {
