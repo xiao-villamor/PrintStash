@@ -182,7 +182,7 @@ describe("CatalogRankings", () => {
     expect(await screen.findByRole("button", { name: "Retry" })).toBeVisible();
   });
 
-  it("reads only the first Models and collections of the library", async () => {
+  it("reads only the leading rows of the library rankings", async () => {
     const { requests } = renderRankings();
     await rankingTable("Most printed Models");
 
