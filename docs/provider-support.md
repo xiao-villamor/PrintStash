@@ -718,6 +718,13 @@ Physical firmware validation is pending.
 | H2 series, X2D, A2L and other models | `feed_mapping_unsupported` |
 | AMS-HT, AMS 2 Pro and rack systems | `feed_mapping_unsupported` |
 
+For a completed sliced 3MF, Statistics uses the weight and filament cost
+for the selected plate. If the plate has no total weight, PrintStash can
+add up its filament requirements when every used filament has a weight.
+For a project started outside PrintStash, the printer must identify the
+plate and the archived project's plate estimates must be ready when the
+print finishes. A missing plate never borrows another plate's figures.
+
 Per-filament grams come from slicer estimates. When the start and terminal
 reports include RFID percentages for the same spool, the job details show
 the change in remaining percentage points as printer-estimated usage.
@@ -769,6 +776,13 @@ send printer credentials or jobs through Prusa Connect cloud. Supported:
   PrusaSlicer binary G-code (`.bgcode`)
 - remote G-code inventory and deletion
 - pause, resume, and cancel controls
+
+When local slicer weights are unavailable, Statistics can use the estimated
+grams in the job's file metadata from PrusaLink. PrintStash uses the total
+or, if absent, the sum of a complete set of per-tool weights. This also
+works for prints started on the printer. Some firmware and file formats
+omit this metadata. A new job ID clears the previous estimate even if the
+filename stays the same.
 
 Raw G-code commands and measured filament consumption are not supported.
 PrusaLink's job ID tells a reprint finished while PrintStash was disconnected

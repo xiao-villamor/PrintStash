@@ -467,6 +467,51 @@ class TestQueryStatus:
         }
 
 
+class TestSlicerEstimate:
+    @pytest.mark.parametrize(
+        ("meta", "expected"),
+        [
+            pytest.param({"filament used [g]": 0}, 0, id="zero"),
+            pytest.param({"filament used [g]": "12.5"}, 12.5, id="numeric-text"),
+            pytest.param({"filament used [g] per tool": [5, 0, 7.5]}, 12.5, id="tools"),
+            pytest.param(
+                {"filament used [g]": 10, "filament used [g] per tool": [15, 5]},
+                10,
+                id="prefer-total",
+            ),
+        ],
+    )
+    def test_reads_slicer_grams(self, meta, expected):
+        job = {**PRINTING_JOB, "file": {"name": "cube.gcode", "meta": meta}}
+
+        status = PrusaLinkClient._normalize_status(PRINTING_STATUS, job)
+
+        assert status["print_stats"]["slicer_filament_g"] == expected
+        assert "filament_used" not in status["print_stats"]
+
+    @pytest.mark.parametrize(
+        "meta",
+        [
+            pytest.param(None, id="missing"),
+            pytest.param([], id="not-an-object"),
+            pytest.param({"filament used [mm]": 100}, id="length"),
+            pytest.param({"filament used [g]": True}, id="boolean"),
+            pytest.param({"filament used [g]": -1}, id="negative"),
+            pytest.param({"filament used [g]": "NaN"}, id="not-finite"),
+            pytest.param({"filament used [g]": 10**12}, id="oversized"),
+            pytest.param({"filament used [g] per tool": []}, id="empty"),
+            pytest.param({"filament used [g] per tool": [5, None]}, id="incomplete"),
+            pytest.param({"filament used [g] per tool": [5, -1]}, id="bad-tool"),
+        ],
+    )
+    def test_ignores_invalid_slicer_grams(self, meta):
+        job = {**PRINTING_JOB, "file": {"name": "cube.gcode", "meta": meta}}
+
+        status = PrusaLinkClient._normalize_status(PRINTING_STATUS, job)
+
+        assert "slicer_filament_g" not in status["print_stats"]
+
+
 class TestNormalizeStatus:
     @pytest.mark.parametrize(
         ("raw", "normalized"),
@@ -662,6 +707,13 @@ class TestNormalizeStatus:
         status = PrusaLinkClient._normalize_status({}, {"filename": "cube.gcode"})
 
         assert status["print_stats"]["filename"] == "cube.gcode"
+
+    def test_preserves_zero_print_time(self) -> None:
+        job = {**PRINTING_JOB, "time_printing": 0, "time_elapsed": 120}
+
+        status = PrusaLinkClient._normalize_status(PRINTING_STATUS, job)
+
+        assert status["print_stats"]["print_duration"] == 0
 
     def test_falls_back_to_the_elapsed_time_field(self) -> None:
         status = PrusaLinkClient._normalize_status({}, {"time_elapsed": 90})

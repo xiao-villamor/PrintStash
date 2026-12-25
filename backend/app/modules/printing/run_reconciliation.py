@@ -13,7 +13,11 @@ from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 
-from printstash_core.printers.models import telemetry_counter, telemetry_diameter
+from printstash_core.printers.models import (
+    telemetry_counter,
+    telemetry_diameter,
+    telemetry_number,
+)
 from sqlalchemy import ColumnElement, or_, update
 from sqlalchemy.orm import Mapped
 from sqlmodel import Session, col, select
@@ -181,6 +185,12 @@ def reconcile_run(
             filename=filename,
             observed_at=utcnow(),
         )
+        if (
+            watched is not None
+            and report.provider is PrinterProvider.PRUSALINK
+            and report.run.contradicts(watched)
+        ):
+            return None
         restored = _restore_disproved_start(session, report)
         reconciled = _reconcile_report(
             session, memory, printer, report, watched, print_stats, progress, usage
@@ -900,10 +910,17 @@ def _settle_finished_run(
     ):
         feed_assignments.record_usage(session, job.id, rfid)
     if new_state == PrintJobState.COMPLETED:
+        reported_slicer_g = (
+            telemetry_number(print_stats.get("slicer_filament_g"))
+            if printer is not None and printer.provider is PrinterProvider.PRUSALINK
+            else None
+        )
         (
             job.filament_g_effective,
             job.cost,
-        ) = print_results.resolve_completion_cost(session, job)
+        ) = print_results.resolve_completion_cost(
+            session, job, reported_slicer_g=reported_slicer_g
+        )
     dispatch_leases.hold_bed(job, session.get(Printer, job.printer_id))
     return staged
 

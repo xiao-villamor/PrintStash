@@ -10,6 +10,7 @@ from urllib.parse import quote
 
 import httpx
 
+from ..filament import total_slicer_grams
 from ..gcode.formats import classify_print_artifact, content_type_for_format
 from ..networking.http_address import require_http_address
 from .contracts import PrinterClient, SnapshotCallback
@@ -24,6 +25,7 @@ from .models import (
     ProviderId,
     PrusaLinkConfig,
     progress_fraction,
+    telemetry_number,
 )
 
 
@@ -98,6 +100,17 @@ def _listing_kind(item: Mapping[str, object]) -> str | None:
     _require_success(item)
     kind = _listing_text(item, "type")
     return kind.upper() if kind else None
+
+
+def _slicer_grams(meta: object) -> float | None:
+    if not isinstance(meta, dict):
+        return None
+    if "filament used [g]" in meta:
+        return total_slicer_grams([telemetry_number(meta["filament used [g]"])])
+    values = meta.get("filament used [g] per tool")
+    if not isinstance(values, list):
+        return None
+    return total_slicer_grams(telemetry_number(value) for value in values)
 
 
 def _run_id(value: object) -> str | None:
@@ -367,10 +380,14 @@ class PrusaLinkClient:
         }
         raw_file = job_data.get("file")
         file_data: dict[str, Any] = raw_file if isinstance(raw_file, dict) else {}
+        grams = _slicer_grams(file_data.get("meta"))
         filename = file_data.get("name") or job_data.get("filename")
         run_id = _run_id(job_data.get("id"))
         if raw_state == "attention" and (filename or run_id):
             raw_state = "paused"
+        duration = job_data.get("time_printing")
+        if duration is None:
+            duration = job_data.get("time_elapsed")
         progress_value = job_data.get("progress")
         if isinstance(progress_value, dict):
             progress_value = progress_value.get("completion")
@@ -397,9 +414,9 @@ class PrusaLinkClient:
             "print_stats": {
                 "state": state_map.get(raw_state, raw_state),
                 "filename": filename,
+                **({"slicer_filament_g": grams} if grams is not None else {}),
                 "message": job_data.get("message") or status.get("message") or "",
-                "print_duration": job_data.get("time_printing")
-                or job_data.get("time_elapsed"),
+                "print_duration": duration,
                 # Both PrusaLink implementations keep a per-run job ID in the
                 # printer's EEPROM: it survives reboots and changes per run.
                 "run_id": run_id,

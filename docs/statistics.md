@@ -167,6 +167,11 @@ count and includes their completed count for context.
   recorded usage or a slicer estimate. The dashboard distinguishes recorded
   and slicer-derived coverage. Total printed time uses recorded duration
   where available and the slicer estimate otherwise.
+- For newly completed prints, [Bambu LAN](provider-support.md#bambu-lan)
+  can supply a plate-specific estimate from the sliced 3MF. [PrusaLink](provider-support.md#prusalink)
+  can supply an estimate from the print file when the Library has no weight.
+  Both count towards slicer coverage. Neither estimate deducts stock or
+  counts as a measurement in filament accuracy. Earlier totals stay unchanged.
 - Cancellation is its own outcome and is excluded from success rate and
   failed waste. Failed waste reports observed and estimated quantities
   separately. A job without an applicable observation or estimate contributes

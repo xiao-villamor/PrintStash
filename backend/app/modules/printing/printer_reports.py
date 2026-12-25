@@ -197,6 +197,33 @@ class ReportedRun:
         return self.run_id is not None and job.provider_job_id == self.run_id
 
 
+def reset_prusalink_estimate(
+    previous: dict[str, object], incoming: dict[str, object]
+) -> None:
+    if "slicer_filament_g" not in previous:
+        return
+    run_id = incoming.get("run_id")
+    filename = incoming.get("filename")
+    before = reported_duration(previous.get("print_duration"))
+    after = reported_duration(incoming.get("print_duration"))
+    continuing = (
+        (before is None or after is None or after >= before)
+        and incoming.get("state") in ("printing", "paused", "complete")
+        and run_id is not None
+        and run_id == previous.get("run_id")
+        and filename == previous.get("filename")
+    )
+    retired = (
+        incoming.get("state") == "complete"
+        and not filename
+        and (run_id is None or run_id == previous.get("run_id"))
+    )
+    if previous.get("state") not in ("printing", "paused") or not (
+        continuing or retired
+    ):
+        previous.pop("slicer_filament_g")
+
+
 MOONRAKER_MEASUREMENTS = ("filament_used", "total_duration", "print_duration")
 
 

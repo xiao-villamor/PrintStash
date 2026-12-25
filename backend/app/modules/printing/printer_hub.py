@@ -59,6 +59,7 @@ from app.modules.printing.printer_reports import (
     live_run_key,
     names_job_state,
     reset_moonraker_measurements,
+    reset_prusalink_estimate,
 )
 from app.modules.printing.run_reconciliation import (
     ReconciledJob,
@@ -121,6 +122,10 @@ def _merge_frame(
     }
     if provider is PrinterProvider.MOONRAKER and "print_stats" in changes:
         reset_moonraker_measurements(
+            snapshot.setdefault("print_stats", {}), changes["print_stats"]
+        )
+    if provider is PrinterProvider.PRUSALINK and "print_stats" in changes:
+        reset_prusalink_estimate(
             snapshot.setdefault("print_stats", {}), changes["print_stats"]
         )
     if provider is PrinterProvider.BAMBU_LAN and "print_stats" in changes:
@@ -595,7 +600,16 @@ class PrinterHub:
             vault_status in (PrinterStatus.PRINTING, PrinterStatus.PAUSED)
             and snap.get("webhooks", {}).get("state") != "shutdown"
         )
-        if not active or not filename or previous_key != live_run_key(print_stats):
+        run_changed = previous_key != live_run_key(print_stats)
+        if (
+            provider is PrinterProvider.PRUSALINK
+            and not filename
+            and ms_state == "complete"
+        ):
+            observed = self.live_print_observations.get(printer_id)
+            if observed is None or observed.job_id is None:
+                self._runs.last_writes.pop(printer_id, None)
+        if not active or not filename or run_changed:
             self._clear_live_print(printer_id)
         live_run = (
             self._follow_live_run(
@@ -639,7 +653,13 @@ class PrinterHub:
         ):
             usage = unwatched_completion_evidence(filename, reported_stats)
         reconcile = self._sync_active_job
-        if usage.observed is not None or new_usage_start:
+        if (
+            provider is PrinterProvider.PRUSALINK
+            and run_changed
+            and ms_state == "complete"
+        ):
+            reconcile = partial(reconcile, force_reconcile=True)
+        elif usage.observed is not None or new_usage_start:
             reconcile = partial(reconcile, usage=usage, force_reconcile=new_usage_start)
         reconciled = (
             await reconcile(printer_id, ms_state, filename, progress, facts)

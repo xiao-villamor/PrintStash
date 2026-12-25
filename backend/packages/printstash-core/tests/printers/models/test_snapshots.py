@@ -195,6 +195,16 @@ class TestFromLegacyPayload:
         assert print_snapshot.external_total_layers == 120
         assert print_snapshot.external_nozzle_diameter == 0.4
 
+    def test_round_trips_the_slicer_estimate_separately(self) -> None:
+        snapshot = PrinterSnapshot(print=PrintSnapshot(slicer_filament_g=12.5))
+
+        payload = snapshot.to_legacy_payload()
+        restored = PrinterSnapshot.from_legacy_payload(payload).print
+
+        assert payload == {"print_stats": {"slicer_filament_g": 12.5}}
+        assert restored.slicer_filament_g == 12.5
+        assert restored.filament_used is None
+
     def test_types_the_run_identity(self) -> None:
         print_snapshot = PrinterSnapshot.from_legacy_payload(
             {"print_stats": {"run_id": "000042", "run_started_at": 1_700_000_000}}

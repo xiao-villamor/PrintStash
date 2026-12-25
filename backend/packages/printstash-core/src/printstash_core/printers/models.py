@@ -397,6 +397,7 @@ _PRINT_FIELDS = frozenset(
         "print_duration",
         "total_duration",
         "filament_used",
+        "slicer_filament_g",
         "message",
         "external_display_name",
         "external_task_id",
@@ -468,6 +469,7 @@ class PrintSnapshot:
     print_duration: int | float | None = None
     total_duration: int | float | None = None
     filament_used: int | float | None = None
+    slicer_filament_g: float | None = field(default=None, kw_only=True)
     message: str | None = None
     file_position: int | float | None = None
     file_size: int | float | None = None
@@ -668,6 +670,7 @@ class PrinterSnapshot:
             print_duration=_optional_number(print_stats.get("print_duration")),
             total_duration=_optional_number(print_stats.get("total_duration")),
             filament_used=_optional_number(print_stats.get("filament_used")),
+            slicer_filament_g=_optional_number(print_stats.get("slicer_filament_g")),
             message=_optional_str(print_stats.get("message")),
             file_position=_optional_number(storage.get("file_position")),
             file_size=_optional_number(storage.get("file_size")),
@@ -784,6 +787,7 @@ class PrinterSnapshot:
             print_duration=self.print.print_duration,
             total_duration=self.print.total_duration,
             filament_used=self.print.filament_used,
+            slicer_filament_g=self.print.slicer_filament_g,
             message=self.print.message,
             external_display_name=self.print.external_display_name,
             external_task_id=self.print.external_task_id,

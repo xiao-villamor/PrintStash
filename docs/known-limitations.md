@@ -240,7 +240,10 @@ for published builds.
   PrusaSlicer, Bambu Studio, Cura, and Klipper/Orca-style profiles.
 - Slicer metadata comments vary by slicer and profile; missing fields are
   expected and should be reported with safe sample files.
-- Externally-started Bambu jobs preserve only fields supplied by printer MQTT.
+- Bambu LAN and PrusaLink can contribute [slicer estimates](statistics.md#reading-counts-costs-and-missing-values)
+  for completed jobs when the data is available at completion. PrintStash
+  does not recalculate these totals when metadata arrives later.
+- Externally-started Bambu jobs preserve the identity supplied by printer MQTT.
   Exact G-code/project recovery is best-effort while the FTPS cache entry is
   available; cloud-only, evicted, or ambiguous jobs remain metadata-only.
 - Metadata export is intentionally metadata-only. It does not include raw

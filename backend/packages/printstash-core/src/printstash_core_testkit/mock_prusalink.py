@@ -62,6 +62,7 @@ def create_app(
     username: Optional[str] = None,
     password: Optional[str] = None,
     storage_path: str = "/local",
+    file_metadata: dict[str, object] | None = None,
 ) -> tuple[FastAPI, PrintSim]:
     storage_name = storage_path.strip("/")
     if not storage_name or "/" in storage_name:
@@ -207,6 +208,7 @@ def create_app(
             "time_printing": round(sim.elapsed(), 2),
             "file": {
                 "name": sim.filename,
+                **({"meta": file_metadata} if file_metadata is not None else {}),
                 "path": f"{storage_root}/{sim.filename}",
             },
         }
