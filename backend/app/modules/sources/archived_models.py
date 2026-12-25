@@ -29,8 +29,9 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from itertools import batched
 from pathlib import Path, PurePosixPath
+from typing import Protocol
 
-from sqlalchemy import delete, func, update
+from sqlalchemy import ColumnElement, delete, exists, func, update
 from sqlmodel import Session, col, select
 
 from app.core.cancellation import checkpoint
@@ -89,7 +90,18 @@ class ArchiveSignature:
     etag: str | None = None
 
 
-def indexed_at(row: SourceArchive | None, signature: ArchiveSignature) -> bool:
+class IndexedSignature(Protocol):
+    """The signature an archive's models were last indexed at, if they were."""
+
+    @property
+    def indexed_size(self) -> int | None: ...
+    @property
+    def indexed_mtime(self) -> float | None: ...
+    @property
+    def indexed_etag(self) -> str | None: ...
+
+
+def indexed_at(row: IndexedSignature | None, signature: ArchiveSignature) -> bool:
     """Whether the archive's models were indexed at exactly this signature.
 
     A signature with neither an mtime nor an ETag proves nothing, so such an
@@ -196,15 +208,24 @@ def indexed_archives(
     return archives
 
 
-def archived_file_ids(session: Session, library_id: int) -> set[int]:
-    """The ids of a source's Files that are models inside its archives."""
-    return set(
-        session.exec(
-            select(ArchiveMember.file_id).where(
-                col(ArchiveMember.library_id) == library_id
-            )
-        ).all()
+def indexed_archive_keys(
+    session: Session, library_id: int, *, under: str | None = None
+) -> frozenset[str]:
+    """The keys :func:`indexed_archives` would answer, without their models."""
+    query = (
+        select(ArchiveMember.archive_key)
+        .join(File, col(File.id) == col(ArchiveMember.file_id))
+        .where(col(ArchiveMember.library_id) == library_id, live(File))
+        .distinct()
     )
+    if under:
+        query = query.where(col(ArchiveMember.archive_key).startswith(f"{under}/"))
+    return frozenset(session.exec(query).all())
+
+
+def is_archived() -> ColumnElement[bool]:
+    """Whether a File is a model inside an archive (reconciled per archive)."""
+    return exists().where(col(ArchiveMember.file_id) == col(File.id))
 
 
 @dataclass(frozen=True)
