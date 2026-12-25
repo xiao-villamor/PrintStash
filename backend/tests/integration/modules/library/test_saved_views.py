@@ -11,9 +11,11 @@ letting an `IntegrityError` poison the request's transaction.
 from __future__ import annotations
 
 import pytest
+from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, select
 
 from app.db.models import SavedView
+from app.db.stored_ids import stored_id
 from app.modules.library import saved_views
 from app.schemas.saved_views import SavedViewCreate, SavedViewFilters, SavedViewUpdate
 from tests.factories import build_user
@@ -67,6 +69,14 @@ class TestGetForUser:
 
 
 class TestCreate:
+    def test_rejects_an_unknown_owner_without_a_name_conflict(
+        self, db_session: Session
+    ) -> None:
+        with pytest.raises(IntegrityError):
+            saved_views.create(db_session, -1, _payload("Available"))
+
+        assert db_session.exec(select(SavedView)).all() == []
+
     def test_trims_surrounding_whitespace_from_the_name(
         self, db_session: Session
     ) -> None:
@@ -75,6 +85,23 @@ class TestCreate:
         view = saved_views.create(db_session, user.id, _payload("  Favorites  "))
 
         assert view.name == "Favorites"
+
+    def test_reports_a_duplicate_even_if_the_winner_disappears(
+        self, db_session: Session, monkeypatch
+    ) -> None:
+        owner = stored_id(build_user(db_session, "race"))
+        original = saved_views.create(db_session, owner, _payload("Taken"))
+        rollback = db_session.rollback
+
+        def remove_winner():
+            rollback()
+            assert saved_views.delete(db_session, owner, original.id)
+
+        with monkeypatch.context() as patch:
+            patch.setattr(db_session, "rollback", remove_winner)
+            with pytest.raises(saved_views.SavedViewConflict):
+                saved_views.create(db_session, owner, _payload("Taken"))
+        assert saved_views.list_for_user(db_session, owner) == []
 
     def test_raises_conflict_on_a_duplicate_name(self, db_session: Session) -> None:
         user = build_user(db_session, "conflicter")

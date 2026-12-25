@@ -74,17 +74,20 @@ test.describe("backup recovery", () => {
 
       // ── Restore through the real UI and prove the bytes came back ───────────
       await page.goto("/settings?section=backup");
-      const restored = page.waitForResponse(
-        (response) =>
-          response.url().includes(`/api/v1/backups/${metadata.backup_id}/restore`) &&
-          response.request().method() === "POST",
-      );
       await backupRow(page, metadata).getByRole("button", { name: "Restore", exact: true }).click();
-      await page
+      const confirm = page
         .getByRole("dialog", { name: "Restore backup?" })
-        .getByRole("button", { name: "Restore", exact: true })
-        .click();
-      expect((await restored).status()).toBe(200);
+        .getByRole("button", { name: "Restore", exact: true });
+      await expect(confirm).toBeEnabled();
+      const [restored] = await Promise.all([
+        page.waitForResponse(
+          (response) =>
+            new URL(response.url()).pathname === `/api/v1/backups/${metadata.backup_id}/restore` &&
+            response.request().method() === "POST",
+        ),
+        confirm.click(),
+      ]);
+      expect(restored.status()).toBe(200);
       await signInAfterRestore(page);
 
       await expect

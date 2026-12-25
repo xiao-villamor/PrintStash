@@ -7,6 +7,7 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validato
 
 from app.db.models.cameras import CameraRole
 from app.db.models.types import ApiKeyAccess, PrinterRole
+from app.schemas.instants import UtcInstant
 
 
 class LoginRequest(BaseModel):
@@ -51,8 +52,8 @@ class UserRead(BaseModel):
     is_superuser: bool
     is_active: bool
     oidc_managed: bool = False
-    created_at: datetime
-    updated_at: datetime
+    created_at: UtcInstant
+    updated_at: UtcInstant
 
 
 class UserAccessCounts(BaseModel):
@@ -106,8 +107,8 @@ class ApiKeyRead(BaseModel):
     id: int
     name: str
     prefix: str
-    created_at: datetime
-    last_used_at: Optional[datetime] = None
+    created_at: UtcInstant
+    last_used_at: Optional[UtcInstant] = None
     access: ApiKeyAccess
     expires_at: Optional[AwareDatetime]
 

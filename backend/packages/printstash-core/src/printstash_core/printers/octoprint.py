@@ -31,6 +31,7 @@ from .models import (
     ProviderCapabilities,
     ProviderError,
     ProviderId,
+    progress_fraction,
 )
 
 
@@ -38,6 +39,16 @@ class OctoPrintError(RuntimeError):
     def __init__(self, detail: str, *, code: str = "provider_transport_error") -> None:
         super().__init__(detail)
         self.code = code
+
+
+def _invalid_response() -> OctoPrintError:
+    return OctoPrintError(
+        "octoprint_invalid_response", code="provider_invalid_response"
+    )
+
+
+def _reports_failure(data: Mapping[str, object]) -> bool:
+    return "error" in data or data.get("success") is False or data.get("ok") is False
 
 
 OCTOPRINT_CAPABILITIES = ProviderCapabilities(
@@ -177,7 +188,13 @@ class OctoPrintClient:
         )
 
     async def _request(
-        self, method: str, path: str, *, starting: bool = False, **kwargs: Any
+        self,
+        method: str,
+        path: str,
+        *,
+        starting: bool = False,
+        expected_status: int | None = None,
+        **kwargs: Any,
     ) -> Any:
         allow_not_found = bool(kwargs.pop("allow_not_found", False))
         try:
@@ -217,6 +234,8 @@ class OctoPrintClient:
                 f"octoprint_http_{response.status_code}",
                 code="provider_transport_error",
             )
+        if expected_status is not None and response.status_code != expected_status:
+            raise _invalid_response()
         if response.status_code == 204 or not response.content:
             return {"ok": True}
         try:
@@ -226,9 +245,7 @@ class OctoPrintClient:
                 raise OctoPrintError(
                     "dispatch_outcome_unknown", code="dispatch_outcome_unknown"
                 ) from exc
-            raise OctoPrintError(
-                "octoprint_invalid_response", code="provider_invalid_response"
-            ) from exc
+            raise _invalid_response() from exc
 
     @staticmethod
     def _file_path(remote_filename: str) -> str:
@@ -282,7 +299,7 @@ class OctoPrintClient:
         )
         raw_file = job_data.get("file")
         file_data: dict[str, Any] = raw_file if isinstance(raw_file, dict) else {}
-        completion = progress.get("completion")
+        completion = progress_fraction(progress.get("completion"))
 
         if flags.get("paused") or flags.get("pausing"):
             state = "paused"
@@ -292,11 +309,7 @@ class OctoPrintClient:
             state = "printing"
         elif flags.get("error") or flags.get("closedOrError"):
             state = "error"
-        elif (
-            completion is not None
-            and float(completion) >= 99.9
-            and file_data.get("name")
-        ):
+        elif completion is not None and completion >= 0.999 and file_data.get("name"):
             state = "complete"
         else:
             state = "standby"
@@ -317,9 +330,7 @@ class OctoPrintClient:
                 "message": printer_state.get("text") or "",
                 "print_duration": progress.get("printTime"),
             },
-            "virtual_sdcard": {
-                "progress": max(0.0, min(1.0, float(completion or 0) / 100.0))
-            },
+            "virtual_sdcard": {"progress": completion},
             "heater_bed": {
                 "temperature": bed.get("actual"),
                 "target": bed.get("target"),
@@ -330,24 +341,67 @@ class OctoPrintClient:
             },
         }
 
+    @staticmethod
+    def _inventory_path(item: Mapping[str, object], parent: str | None) -> str | None:
+        """A missing directory name still allows children with explicit paths."""
+        path = item.get("path")
+        name = item.get("name")
+        for key in ("name", "path"):
+            if key not in item:
+                continue
+            value = item[key]
+            if (
+                not isinstance(value, str)
+                or not value.strip().lstrip("/").strip()
+                or "\0" in value
+            ):
+                raise _invalid_response()
+        if isinstance(path, str):
+            return path
+        if not isinstance(name, str) or parent is None:
+            return None
+        return f"{parent}/{name}" if parent else name
+
     @classmethod
-    def _flatten_files(cls, items: list[Any]) -> list[Mapping[str, Any]]:
+    def _flatten_files(
+        cls, items: list[Any], parent: str | None = ""
+    ) -> list[Mapping[str, Any]]:
         result: list[Mapping[str, Any]] = []
         for item in items:
-            if not isinstance(item, dict):
+            if not isinstance(item, dict) or _reports_failure(item):
+                raise _invalid_response()
+            origin = item.get("origin", "local")
+            if origin == "sdcard":
                 continue
-            item_type = item.get("type")
+            if origin != "local":
+                raise _invalid_response()
+            item_type = item.get("type", "machinecode")
+            if (
+                not isinstance(item_type, str)
+                or not item_type
+                or item_type != item_type.strip()
+            ):
+                raise _invalid_response()
             if item_type == "folder":
                 children = item.get("children")
-                if isinstance(children, list):
-                    result.extend(cls._flatten_files(children))
+                if not isinstance(children, list):
+                    raise _invalid_response()
+                result.extend(
+                    cls._flatten_files(children, cls._inventory_path(item, parent))
+                )
                 continue
-            if item_type not in (None, "machinecode"):
+            if "children" in item:
+                raise _invalid_response()
+            if item_type != "machinecode":
                 continue
+            path = cls._inventory_path(item, parent)
+            if path is None:
+                raise _invalid_response()
+            name = item.get("name", path)
             result.append(
                 {
-                    "path": item.get("path") or item.get("name"),
-                    "filename": item.get("name") or item.get("path"),
+                    "path": path,
+                    "filename": name,
                     "size": item.get("size"),
                     "modified": item.get("date"),
                 }
@@ -355,14 +409,17 @@ class OctoPrintClient:
         return result
 
     async def list_files(self) -> list[Mapping[str, Any]]:
-        body = await self._request("GET", "/api/files?recursive=true")
-        # `body.get` is evaluated before any inline fallback, so the list case
-        # has to be tested first: a bare array — which a plugin or a proxy in
-        # front of the printer can return — would otherwise raise AttributeError
-        # out of the poll loop instead of listing nothing.
-        files = body if isinstance(body, list) else body.get("files", [])
+        body = await self._request(
+            "GET", "/api/files?recursive=true", expected_status=200
+        )
+        if isinstance(body, dict):
+            if _reports_failure(body):
+                raise _invalid_response()
+            files = body.get("files")
+        else:
+            files = body
         if not isinstance(files, list):
-            return []
+            raise _invalid_response()
         return self._flatten_files(files)
 
     async def upload(self, local_path: Path, remote_filename: str) -> dict[str, Any]:

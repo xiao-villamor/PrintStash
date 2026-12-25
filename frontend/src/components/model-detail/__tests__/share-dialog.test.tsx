@@ -18,11 +18,12 @@
  */
 
 import "@testing-library/jest-dom/vitest";
-import { screen, waitFor } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ShareDialog } from "@/components/model-detail/share-dialog";
+import { storeLogin } from "@/lib/auth-store";
 import { json, renderApp, type RenderAppOptions } from "@/test-support/render";
 import type { FileRead, ShareLinkCreated, ShareLinkRead } from "@/types";
 
@@ -99,6 +100,262 @@ afterEach(() => {
 });
 
 describe("ShareDialog", () => {
+  describe("older links", () => {
+    const first = "GET /api/v1/models/1/shares?limit=21";
+    const more = first + "&before_id=31";
+    const links = Array.from({ length: 21 }, (_, index) =>
+      aShareLink({ id: 50 - index, access_count: 50 - index, is_active: index === 20 }),
+    );
+
+    it("revokes a link beyond the first page", async () => {
+      const user = userEvent.setup();
+      const view = renderShare({
+        routes: {
+          [first]: json(links),
+          [more]: json(links.slice(20)),
+          "DELETE /api/v1/shares/30": json(aShareLink({ id: 30, is_active: false })),
+        },
+      });
+      const dialog = within(await screen.findByRole("dialog"));
+      const load = await dialog.findByRole("button", { name: "Load more" });
+      expect(dialog.getByText(/31 views/)).toBeVisible();
+      expect(dialog.queryByText(/30 views/)).toBeNull();
+      expect(view.requestsWithMethod("GET")).toHaveLength(1);
+      await user.click(load);
+      expect(await dialog.findByText(/30 views/)).toBeVisible();
+      expect(dialog.getByText(/31 views/)).toBeVisible();
+      expect(dialog.queryByRole("button", { name: "Load more" })).toBeNull();
+
+      view.route({ [first]: json(links.slice(0, 20)) });
+      await user.click(dialog.getByRole("button", { name: "Revoke" }));
+      await waitFor(() => expect(dialog.queryByText(/30 views/)).toBeNull());
+      expect(await dialog.findByText(/50 views/)).toBeVisible();
+      expect(dialog.queryByRole("button", { name: "Load more" })).toBeNull();
+      expect(view.requestsWithMethod("DELETE").map((call) => call.url)).toEqual([
+        "/api/v1/shares/30",
+      ]);
+    });
+
+    it("retries only the missing page while keeping earlier links", async () => {
+      const user = userEvent.setup();
+      const view = renderShare({
+        routes: { [first]: json(links), [more]: json({ detail: "unavailable" }, 503) },
+      });
+      const dialog = within(await screen.findByRole("dialog"));
+      await user.click(await dialog.findByRole("button", { name: "Load more" }));
+      const problem = await dialog.findByRole("alert");
+      expect(dialog.getByText(/50 views/)).toBeVisible();
+      view.route({ [more]: json(links.slice(20)) });
+      await user.click(within(problem).getByRole("button", { name: "Retry" }));
+      expect(await dialog.findByText(/30 views/)).toBeVisible();
+      expect(dialog.queryByRole("alert")).toBeNull();
+      expect(view.requestsWithMethod("GET").map((call) => "GET " + call.url)).toEqual([
+        first,
+        more,
+        more,
+      ]);
+    });
+
+    it.each([403, 404])("drops previous links when access ends with %i", async (status) => {
+      const user = userEvent.setup();
+      const view = renderShare({
+        routes: {
+          [first]: json(links.map((link) => ({ ...link, is_active: true }))),
+          [more]: json({ detail: "model_unavailable" }, status),
+        },
+      });
+      const dialog = within(await screen.findByRole("dialog"));
+      await user.click(await dialog.findByRole("button", { name: "Load more" }));
+      const problem = await dialog.findByRole("alert");
+      expect(dialog.queryByText(/50 views/)).toBeNull();
+      expect(dialog.queryByRole("button", { name: "Revoke" })).toBeNull();
+      view.route({ [first]: json([aShareLink({ id: 70, access_count: 70 })]) });
+      await user.click(within(problem).getByRole("button", { name: "Retry" }));
+      expect(await dialog.findByText(/70 views/)).toBeVisible();
+      expect(view.requestsWithMethod("GET").map((call) => "GET " + call.url)).toEqual([
+        first,
+        more,
+        first,
+      ]);
+    });
+
+    it("discards a late continuation when the model changes", async () => {
+      const user = userEvent.setup();
+      const pending = Promise.withResolvers<Response>();
+      const view = renderShare({
+        routes: {
+          [first]: json(links),
+          [more]: () => pending.promise,
+          "GET /api/v1/models/2/shares": json([]),
+        },
+      });
+      await user.click(await screen.findByRole("button", { name: "Load more" }));
+      await waitFor(() => expect(view.requestsWithMethod("GET")).toHaveLength(2));
+      view.rerender(<ShareDialog modelId={2} files={[]} open onClose={view.onClose} />);
+      await screen.findByText("No share links yet.");
+      await act(async () => pending.resolve(json(links.slice(20))));
+      expect(screen.queryByText(/30 views/)).toBeNull();
+      expect(screen.getByText("No share links yet.")).toBeVisible();
+    });
+  });
+
+  describe("link list recovery", () => {
+    it("recovers from a lost connection without creating a link", async () => {
+      const user = userEvent.setup();
+      const view = renderShare({
+        routes: {
+          "GET /api/v1/models/1/shares": () => Promise.reject(new TypeError("fetch failed")),
+        },
+      });
+      const dialog = within(await screen.findByRole("dialog"));
+      const problem = await dialog.findByRole("alert");
+      expect(problem).toHaveTextContent(/reach the server/i);
+      expect(dialog.queryByText("No share links yet.")).toBeNull();
+      view.route({ "GET /api/v1/models/1/shares": json([]) });
+
+      await user.click(within(problem).getByRole("button", { name: "Retry" }));
+
+      expect(await dialog.findByText("No share links yet.")).toBeVisible();
+      expect(view.requestsWithMethod("POST")).toHaveLength(0);
+    });
+
+    it("retries an unavailable list without claiming it is empty", async () => {
+      const user = userEvent.setup();
+      const view = renderShare({
+        routes: { "GET /api/v1/models/1/shares": json({ detail: "private /srv/data" }, 503) },
+      });
+
+      const dialog = within(await screen.findByRole("dialog"));
+      const problem = await dialog.findByRole("alert");
+      expect(problem).toHaveTextContent(/server had a problem/i);
+      expect(problem).not.toHaveTextContent("/srv/data");
+      expect(dialog.queryByText("No share links yet.")).toBeNull();
+      view.route({ "GET /api/v1/models/1/shares": json([aShareLink()]) });
+
+      await user.click(within(problem).getByRole("button", { name: "Retry" }));
+
+      expect(await dialog.findByText(/Active · view-only/)).toBeVisible();
+      expect(dialog.queryByRole("alert")).toBeNull();
+      expect(view.requestsWithMethod("GET")).toHaveLength(2);
+      expect(view.requestsWithMethod("POST")).toHaveLength(0);
+    });
+
+    it("keeps the created link when the list refresh fails", async () => {
+      const user = userEvent.setup();
+      const view = renderShare();
+      const dialog = within(await screen.findByRole("dialog"));
+      await dialog.findByText("No share links yet.");
+      view.route({ "GET /api/v1/models/1/shares": json({ detail: "unavailable" }, 503) });
+
+      await user.click(dialog.getByRole("button", { name: "Create link" }));
+
+      const problem = await dialog.findByRole("alert");
+      expect(dialog.getByDisplayValue(/\/share\/abc123/)).toBeVisible();
+      expect(dialog.queryByText("No share links yet.")).toBeNull();
+      view.route({ "GET /api/v1/models/1/shares": json([aShareLink()]) });
+      await user.click(within(problem).getByRole("button", { name: "Retry" }));
+      expect(await dialog.findByText(/Active · view-only/)).toBeVisible();
+      expect(view.requestsWithMethod("POST")).toHaveLength(1);
+    });
+
+    it("keeps a confirmed creation ahead of a late empty list", async () => {
+      const user = userEvent.setup();
+      const pending = Promise.withResolvers<Response>();
+      const view = renderShare({
+        routes: { "GET /api/v1/models/1/shares": () => pending.promise },
+      });
+      const dialog = within(await screen.findByRole("dialog"));
+      await waitFor(() => expect(view.requestsWithMethod("GET")).toHaveLength(1));
+      view.route({ "GET /api/v1/models/1/shares": json([aShareLink()]) });
+
+      await user.click(dialog.getByRole("button", { name: "Create link" }));
+      await dialog.findByText(/Active · view-only/);
+      await act(async () => pending.resolve(json([])));
+
+      expect(dialog.getByText(/Active · view-only/)).toBeVisible();
+      expect(dialog.queryByText("No share links yet.")).toBeNull();
+      expect(view.requestsWithMethod("GET")).toHaveLength(2);
+    });
+
+    it("retries the list without repeating a confirmed revocation", async () => {
+      const user = userEvent.setup();
+      const view = renderShare({
+        routes: {
+          "GET /api/v1/models/1/shares": json([aShareLink()]),
+          "DELETE /api/v1/shares/1": json(aShareLink({ revoked_at: FROZEN_NOW, is_active: false })),
+        },
+      });
+      const dialog = within(await screen.findByRole("dialog"));
+      const revoke = await dialog.findByRole("button", { name: /Revoke/ });
+      view.route({ "GET /api/v1/models/1/shares": json({}, 503) });
+      await user.click(revoke);
+
+      const problem = await dialog.findByRole("alert");
+      expect(dialog.queryByRole("button", { name: /Revoke/ })).toBeNull();
+      view.route({ "GET /api/v1/models/1/shares": json([]) });
+      await user.click(within(problem).getByRole("button", { name: "Retry" }));
+
+      expect(await dialog.findByText("No share links yet.")).toBeVisible();
+      expect(view.requestsWithMethod("DELETE")).toHaveLength(1);
+    });
+
+    it("discards the previous model's late list", async () => {
+      const pending = Promise.withResolvers<Response>();
+      let signal: AbortSignal | undefined;
+      const view = renderShare({
+        routes: {
+          "GET /api/v1/models/1/shares": (_, init) => {
+            signal = init?.signal ?? undefined;
+            return pending.promise;
+          },
+          "GET /api/v1/models/2/shares": json([]),
+        },
+      });
+      await waitFor(() => expect(signal).toBeDefined());
+      expect(screen.queryByText("No share links yet.")).toBeNull();
+
+      view.rerender(<ShareDialog modelId={2} files={[]} open onClose={view.onClose} />);
+      await screen.findByText("No share links yet.");
+      await act(async () => pending.resolve(json([aShareLink()])));
+
+      expect(signal?.aborted).toBe(true);
+      expect(screen.queryByText(/Active · view-only/)).toBeNull();
+      expect(screen.getByText("No share links yet.")).toBeVisible();
+    });
+
+    it("ignores a creation that finishes in another session", async () => {
+      const user = userEvent.setup();
+      const pending = Promise.withResolvers<Response>();
+      const view = renderShare({
+        routes: { "POST /api/v1/models/1/shares": () => pending.promise },
+      });
+      await user.click(await screen.findByRole("button", { name: "Create link" }));
+      await waitFor(() => expect(view.requestsWithMethod("POST")).toHaveLength(1));
+      view.route({ "GET /api/v1/models/1/shares": json({ detail: "forbidden" }, 403) });
+      act(() => storeLogin("", { id: 2, username: "other", email: null, is_superuser: false }));
+      await within(screen.getByRole("dialog")).findByRole("alert");
+
+      await act(async () => pending.resolve(json(aCreatedShareLink())));
+
+      expect(screen.queryByDisplayValue(/\/share\/abc123/)).toBeNull();
+      expect(await navigator.clipboard.readText()).toBe("");
+      expect(screen.queryByText(/Share link created/)).toBeNull();
+    });
+
+    it("retires the one-time link on a session change", async () => {
+      const user = userEvent.setup();
+      const view = renderShare();
+      await user.click(await screen.findByRole("button", { name: "Create link" }));
+      await screen.findByDisplayValue(/\/share\/abc123/);
+      view.route({ "GET /api/v1/models/1/shares": json({ detail: "forbidden" }, 403) });
+
+      act(() => storeLogin("", { id: 2, username: "other", email: null, is_superuser: false }));
+
+      expect(screen.queryByDisplayValue(/\/share\/abc123/)).toBeNull();
+      expect(await within(screen.getByRole("dialog")).findByRole("alert")).toBeVisible();
+    });
+  });
+
   describe("what it offers", () => {
     it("renders nothing while closed", () => {
       renderShare({ open: false });
@@ -124,6 +381,22 @@ describe("ShareDialog", () => {
       renderShare();
 
       expect(await screen.findByText("No share links yet.")).toBeInTheDocument();
+    });
+
+    it("lets the owner revoke an unavailable selection", async () => {
+      const user = userEvent.setup();
+      const link = aShareLink({ is_active: false, revision_file_ids: [] });
+      const { requestsWithMethod } = renderShare({
+        routes: {
+          "GET /api/v1/models/1/shares": json([link]),
+          [`DELETE /api/v1/shares/${link.id}`]: json({ ...link, revoked_at: FROZEN_NOW }),
+        },
+      });
+
+      expect(await screen.findByText(/Unavailable/)).toBeVisible();
+      expect(screen.queryByText(/all revs|Expired/)).toBeNull();
+      await user.click(screen.getByRole("button", { name: "Revoke" }));
+      await waitFor(() => expect(requestsWithMethod("DELETE")).toHaveLength(1));
     });
 
     it("marks a revoked link as such", async () => {
@@ -219,12 +492,83 @@ describe("ShareDialog", () => {
   });
 
   describe("revoking a link", () => {
+    it.each([
+      { id: 1, outcome: "revoked", visible: false },
+      { id: 2, outcome: "different link", visible: true },
+      { id: 1, outcome: "refused", visible: true },
+    ])("updates the copy control after revocation: $outcome", async ({ id, outcome, visible }) => {
+      const user = userEvent.setup();
+      const revoked = aShareLink({ id, revoked_at: FROZEN_NOW, is_active: false });
+      const response = Promise.withResolvers<Response>();
+      const view = renderShare();
+      const dialog = within(await screen.findByRole("dialog"));
+      await dialog.findByText("No share links yet.");
+      view.route({
+        "GET /api/v1/models/1/shares": json(
+          id === 1 ? [aShareLink()] : [aShareLink({ id }), aShareLink()],
+        ),
+        [`DELETE /api/v1/shares/${id}`]: () => response.promise,
+      });
+      await user.click(dialog.getByRole("button", { name: "Create link" }));
+      const url = await dialog.findByDisplayValue(/\/share\/abc123/);
+      const copy = dialog.getByRole("button", { name: "Copy link" });
+      const [revoke] = await dialog.findAllByRole("button", { name: /Revoke/ });
+      view.route({ "GET /api/v1/models/1/shares": json({ detail: "unavailable" }, 503) });
+
+      await user.click(revoke);
+
+      expect(view.requestsWithMethod("DELETE")).toHaveLength(1);
+      expect(copy).toBeVisible();
+      await act(async () =>
+        response.resolve(
+          outcome === "refused" ? json({ detail: "permission_denied" }, 403) : json(revoked),
+        ),
+      );
+      if (outcome !== "refused") await dialog.findByRole("alert");
+      expect(dialog.queryByDisplayValue(/\/share\/abc123/)).toBe(visible ? url : null);
+      expect(dialog.queryByRole("button", { name: "Copy link" })).toBe(visible ? copy : null);
+    });
+
+    it("keeps a newer link when the previous revocation finishes", async () => {
+      const user = userEvent.setup();
+      const response = Promise.withResolvers<Response>();
+      const view = renderShare();
+      const dialog = within(await screen.findByRole("dialog"));
+      await dialog.findByText("No share links yet.");
+      view.route({
+        "GET /api/v1/models/1/shares": json([aShareLink()]),
+        "DELETE /api/v1/shares/1": () => response.promise,
+      });
+      const create = dialog.getByRole("button", { name: "Create link" });
+      await user.click(create);
+      await dialog.findByDisplayValue(/\/share\/abc123/);
+      await user.click(await dialog.findByRole("button", { name: /Revoke/ }));
+      expect(view.requestsWithMethod("DELETE")).toHaveLength(1);
+
+      const next = aCreatedShareLink({ id: 2, token: "next", url: "/share/next" });
+      view.route({
+        "POST /api/v1/models/1/shares": json(next, 201),
+        "GET /api/v1/models/1/shares": json([aShareLink({ id: 2 }), aShareLink()]),
+      });
+      await user.click(create);
+      const url = await dialog.findByDisplayValue(/\/share\/next/);
+      await dialog.findAllByRole("button", { name: /Revoke/ });
+      view.route({ "GET /api/v1/models/1/shares": json([aShareLink({ id: 2 })]) });
+      await act(async () =>
+        response.resolve(json(aShareLink({ revoked_at: FROZEN_NOW, is_active: false }))),
+      );
+
+      await dialog.findByRole("button", { name: /Revoke/ });
+      expect(url).toBeVisible();
+      expect(dialog.getByRole("button", { name: "Copy link" })).toBeVisible();
+    });
+
     it("revokes the link the user chose", async () => {
       const user = userEvent.setup();
       const { requestsWithMethod } = renderShare({
         routes: {
           "GET /api/v1/models/1/shares": json([aShareLink()]),
-          "DELETE /api/v1/shares/1": json(null, 204),
+          "DELETE /api/v1/shares/1": json(aShareLink({ revoked_at: FROZEN_NOW, is_active: false })),
         },
       });
       await screen.findByRole("dialog");

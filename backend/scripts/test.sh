@@ -145,13 +145,16 @@ case "$lane" in
     add_paths tests/e2e
     exec uv run pytest "${parallel[@]}" -m "not coverage_gate and $not_scale" ${lane_paths[@]+"${lane_paths[@]}"} ${pytest_args[@]+"${pytest_args[@]}"}
     ;;
-  critical)
-    add_paths tests
-    if [[ "$has_target" == true ]]; then
-      exec uv run pytest "${parallel[@]}" -m "critical and not coverage_gate and $not_scale" ${pytest_args[@]+"${pytest_args[@]}"}
+  critical|critical-release)
+    require_results=""
+    if [[ "$lane" == critical-release ]]; then
+      require_results=1
     fi
-    uv run pytest "${parallel[@]}" -m "critical and not coverage_gate and $not_scale and $non_resource_expression" tests ${pytest_args[@]+"${pytest_args[@]}"}
-    exec uv run pytest -m "critical and ($resource_expression)" tests ${pytest_args[@]+"${pytest_args[@]}"}
+    if [[ "$has_target" == true ]]; then
+      exec uv run pytest "${parallel[@]}" -m "critical and not coverage_gate and $not_scale" "${pytest_args[@]}" ${require_results:+--critical-suite=all}
+    fi
+    uv run pytest "${parallel[@]}" -m "critical and not coverage_gate and $not_scale and $non_resource_expression" tests ${pytest_args[@]+"${pytest_args[@]}"} ${require_results:+--critical-suite=ordinary}
+    exec uv run pytest -m "critical and ($resource_expression)" tests ${pytest_args[@]+"${pytest_args[@]}"} ${require_results:+--critical-suite=resources}
     ;;
   full-ordinary)
     add_paths tests

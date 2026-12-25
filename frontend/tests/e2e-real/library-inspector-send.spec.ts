@@ -47,7 +47,7 @@ const test = realTest.extend<{ inspector: Inspector }>({
 
 test.describe("Library inspector delivery", () => {
   test(
-    "uploads the chosen revision once after a live inspector refresh",
+    "@critical uploads the chosen revision once after a live inspector refresh",
     { tag: "@pr-smoke" },
     async ({ page, request, inspector }) => {
       const { modelId, printer, fileId, dialog, sends } = inspector;

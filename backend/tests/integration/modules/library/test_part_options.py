@@ -165,6 +165,38 @@ class TestPartOptionService:
         ).one()
         assert replacement.is_default is True
 
+    def test_removing_nondefault_model_preserves_mixed_group_order(
+        self, db_session: Session, make_model, make_file
+    ) -> None:
+        parent = make_model("Parent")
+        source = make_file(parent, filename="short.stl")
+        removed = make_model("Medium")
+        default = make_model("Long")
+        part_options.replace_for_model(
+            db_session,
+            parent.id,
+            [
+                group(
+                    "Handle",
+                    option("Short", file_id=source.id),
+                    option("Medium", model_id=removed.id),
+                    option("Long", model_id=default.id, is_default=True),
+                )
+            ],
+        )
+
+        part_options.remove_model_from_groups(db_session, removed.id)
+        db_session.commit()
+        db_session.expire_all()
+
+        (saved,) = part_options.read_for_model(db_session, parent.id)
+        assert [
+            (item.file_id, item.model.id, item.is_default) for item in saved.options
+        ] == [
+            (source.id, parent.id, False),
+            (None, default.id, True),
+        ]
+
     def test_rejects_duplicate_group_names(
         self, db_session: Session, make_model, make_file
     ) -> None:

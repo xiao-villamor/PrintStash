@@ -1077,6 +1077,7 @@ export function aPrinterFile(
 ): import("@/types").PrinterFileRead {
   return {
     id: 50,
+    delete_etag: '"printer-file-50"',
     printer_id: 4,
     printer_name: "Voron",
     file_id: 20,

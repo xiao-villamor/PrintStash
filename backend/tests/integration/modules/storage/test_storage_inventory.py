@@ -446,8 +446,8 @@ class TestInventory:
     ):
         import hashlib
 
+        from app.modules.ingestion.staging_cleanup import cleanup_expired_staging
         from app.modules.ingestion.staging_leases import create_review_lease
-        from app.modules.storage.storage_inventory import cleanup_expired_staging
 
         user = make_user(superuser=True)
         item = make_inbox_item(user)
@@ -465,6 +465,7 @@ class TestInventory:
         db_session.commit()
         assert inventory(db_session).temporary_bytes == 11
         result = cleanup_expired_staging(db_session, user)
+        assert result["leases_removed"] == 1
         assert result["files_removed"] == 1
         assert result["inventory"].temporary_bytes == 0
         assert not staged.exists()

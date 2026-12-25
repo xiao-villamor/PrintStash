@@ -2545,6 +2545,32 @@
         "title": "AutomaticCover",
         "type": "object"
       },
+      "BatchConflict": {
+        "additionalProperties": false,
+        "properties": {
+          "detail": {
+            "anyOf": [
+              {
+                "enum": [
+                  "material_mismatch_confirmation_required",
+                  "enqueue_request_conflict"
+                ],
+                "type": "string"
+              },
+              {
+                "pattern": "^feed_.+",
+                "type": "string"
+              }
+            ],
+            "title": "Detail"
+          }
+        },
+        "required": [
+          "detail"
+        ],
+        "title": "BatchConflict",
+        "type": "object"
+      },
       "BatchCreate": {
         "additionalProperties": false,
         "properties": {
@@ -15005,17 +15031,49 @@
         "type": "string"
       },
       "HTTPValidationError": {
-        "properties": {
-          "detail": {
-            "items": {
-              "$ref": "#/components/schemas/ValidationError"
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "detail": {
+                "const": "request_validation_failed",
+                "type": "string"
+              },
+              "errors": {
+                "items": {
+                  "$ref": "#/components/schemas/ValidationError"
+                },
+                "minItems": 1,
+                "type": "array"
+              }
             },
-            "title": "Detail",
-            "type": "array"
+            "required": [
+              "detail",
+              "errors"
+            ],
+            "type": "object"
+          },
+          {
+            "not": {
+              "required": [
+                "errors"
+              ]
+            },
+            "properties": {
+              "detail": {
+                "not": {
+                  "const": "request_validation_failed"
+                },
+                "pattern": "\\S",
+                "type": "string"
+              }
+            },
+            "required": [
+              "detail"
+            ],
+            "type": "object"
           }
-        },
-        "title": "HTTPValidationError",
-        "type": "object"
+        ]
       },
       "HeaviestModelRead": {
         "description": "A Model and the bytes its live files take.",
@@ -29005,7 +29063,6 @@
             "title": "Artifact Capture Error Message"
           },
           "artifact_evidence": {
-            "default": "vault",
             "title": "Artifact Evidence",
             "type": "string"
           },
@@ -29052,7 +29109,6 @@
             "type": "string"
           },
           "dispatch_attempts": {
-            "default": 0,
             "title": "Dispatch Attempts",
             "type": "integer"
           },
@@ -29350,7 +29406,6 @@
             "title": "Provider Job Id"
           },
           "queue_position": {
-            "default": 0,
             "title": "Queue Position",
             "type": "integer"
           },
@@ -29383,16 +29438,13 @@
             "title": "Requested By"
           },
           "retryable": {
-            "default": false,
             "title": "Retryable",
             "type": "boolean"
           },
           "routing_strategy": {
-            "$ref": "#/components/schemas/RoutingStrategy",
-            "default": "manual"
+            "$ref": "#/components/schemas/RoutingStrategy"
           },
           "source": {
-            "default": "vault",
             "title": "Source",
             "type": "string"
           },
@@ -29468,11 +29520,39 @@
         },
         "required": [
           "id",
+          "printer_id",
           "file_id",
           "model_id",
           "remote_filename",
           "state",
           "progress",
+          "source",
+          "external_display_name",
+          "external_task_id",
+          "external_subtask_id",
+          "external_project_id",
+          "external_profile_id",
+          "external_gcode_file",
+          "external_plate_index",
+          "plate_index",
+          "external_current_layer",
+          "external_total_layers",
+          "external_nozzle_diameter",
+          "artifact_evidence",
+          "artifact_capture_error",
+          "error",
+          "routing_strategy",
+          "queue_position",
+          "provider_job_id",
+          "blocked_reason",
+          "dispatch_claimed_at",
+          "dispatch_attempts",
+          "retryable",
+          "requested_by",
+          "spool_id",
+          "spool_name",
+          "started_at",
+          "finished_at",
           "created_at",
           "updated_at"
         ],
@@ -30848,6 +30928,11 @@
             "title": "Created At",
             "type": "string"
           },
+          "delete_etag": {
+            "description": "Send this exact value in If-Match to delete the observed file.",
+            "title": "Delete Etag",
+            "type": "string"
+          },
           "file_id": {
             "anyOf": [
               {
@@ -30989,6 +31074,7 @@
         },
         "required": [
           "id",
+          "delete_etag",
           "printer_id",
           "remote_filename",
           "matched_by",
@@ -34777,6 +34863,76 @@
         "title": "RecordedHeaterSample",
         "type": "object"
       },
+      "RedactedValidationError": {
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "detail": {
+                "const": "request_validation_failed",
+                "type": "string"
+              },
+              "errors": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "loc": {
+                      "items": {
+                        "anyOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "integer"
+                          }
+                        ]
+                      },
+                      "title": "Location",
+                      "type": "array"
+                    },
+                    "type": {
+                      "title": "Error Type",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "loc",
+                    "type"
+                  ],
+                  "type": "object"
+                },
+                "minItems": 1,
+                "type": "array"
+              }
+            },
+            "required": [
+              "detail",
+              "errors"
+            ],
+            "type": "object"
+          },
+          {
+            "not": {
+              "required": [
+                "errors"
+              ]
+            },
+            "properties": {
+              "detail": {
+                "not": {
+                  "const": "request_validation_failed"
+                },
+                "pattern": "\\S",
+                "type": "string"
+              }
+            },
+            "required": [
+              "detail"
+            ],
+            "type": "object"
+          }
+        ]
+      },
       "RefreshRequest": {
         "additionalProperties": false,
         "properties": {
@@ -37079,6 +37235,27 @@
         "title": "SemanticNeighbors",
         "type": "object"
       },
+      "SendDomainError": {
+        "additionalProperties": false,
+        "properties": {
+          "detail": {
+            "enum": [
+              "integer_out_of_range",
+              "spool_id_invalid",
+              "spool_plan_mixes_whole_print_and_tools",
+              "spool_plan_duplicate_tool",
+              "spool_plan_unknown_tool"
+            ],
+            "title": "Detail",
+            "type": "string"
+          }
+        },
+        "required": [
+          "detail"
+        ],
+        "title": "SendDomainError",
+        "type": "object"
+      },
       "SendToPrinter": {
         "additionalProperties": false,
         "properties": {
@@ -37206,6 +37383,63 @@
           "file_id"
         ],
         "title": "SendToPrinter",
+        "type": "object"
+      },
+      "SendValidationError": {
+        "additionalProperties": false,
+        "properties": {
+          "detail": {
+            "const": "request_validation_failed",
+            "title": "Detail",
+            "type": "string"
+          },
+          "errors": {
+            "items": {
+              "$ref": "#/components/schemas/SendValidationIssue"
+            },
+            "minItems": 1,
+            "title": "Errors",
+            "type": "array"
+          }
+        },
+        "required": [
+          "detail",
+          "errors"
+        ],
+        "title": "SendValidationError",
+        "type": "object"
+      },
+      "SendValidationIssue": {
+        "properties": {
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "title": "Loc",
+            "type": "array"
+          },
+          "msg": {
+            "title": "Msg",
+            "type": "string"
+          },
+          "type": {
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "loc",
+          "type",
+          "msg"
+        ],
+        "title": "SendValidationIssue",
         "type": "object"
       },
       "SensorRead": {
@@ -52963,7 +53197,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/RedactedValidationError"
                 }
               }
             },
@@ -53009,7 +53243,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/RedactedValidationError"
                 }
               }
             },
@@ -53060,7 +53294,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/RedactedValidationError"
                 }
               }
             },
@@ -53134,7 +53368,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/RedactedValidationError"
                 }
               }
             },
@@ -53180,7 +53414,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/RedactedValidationError"
                 }
               }
             },
@@ -53227,7 +53461,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/RedactedValidationError"
                 }
               }
             },
@@ -53284,7 +53518,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/RedactedValidationError"
                 }
               }
             },
@@ -53341,7 +53575,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/RedactedValidationError"
                 }
               }
             },
@@ -53398,7 +53632,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/RedactedValidationError"
                 }
               }
             },
@@ -56055,7 +56289,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/RedactedValidationError"
                 }
               }
             },
@@ -56099,7 +56333,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/RedactedValidationError"
                 }
               }
             },
@@ -56146,7 +56380,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/RedactedValidationError"
                 }
               }
             },
@@ -56201,7 +56435,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/RedactedValidationError"
                 }
               }
             },
@@ -56258,7 +56492,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/RedactedValidationError"
                 }
               }
             },
@@ -56315,7 +56549,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/RedactedValidationError"
                 }
               }
             },
@@ -56386,7 +56620,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/RedactedValidationError"
                 }
               }
             },
@@ -58489,6 +58723,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BatchConflict"
+                }
+              }
+            },
+            "description": "Conflict"
           },
           "422": {
             "content": {
@@ -68369,7 +68613,18 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/HTTPValidationError"
+                    },
+                    {
+                      "const": {
+                        "detail": {
+                          "code": "printer_required"
+                        }
+                      }
+                    }
+                  ]
                 }
               }
             },
@@ -69113,6 +69368,36 @@
             "schema": {
               "title": "Model Id",
               "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "before_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 9223372036854775807,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Before Id"
             }
           }
         ],
@@ -74437,7 +74722,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/RedactedValidationError"
                 }
               }
             },
@@ -74492,7 +74777,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/RedactedValidationError"
                 }
               }
             },
@@ -74543,7 +74828,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/RedactedValidationError"
                 }
               }
             },
@@ -74593,7 +74878,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/RedactedValidationError"
                 }
               }
             },
@@ -74643,7 +74928,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/RedactedValidationError"
                 }
               }
             },
@@ -74708,7 +74993,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/RedactedValidationError"
                 }
               }
             },
@@ -74758,7 +75043,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/RedactedValidationError"
                 }
               }
             },
@@ -74808,7 +75093,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/RedactedValidationError"
                 }
               }
             },
@@ -74858,7 +75143,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/RedactedValidationError"
                 }
               }
             },
@@ -75113,7 +75398,16 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/HTTPValidationError"
+                    },
+                    {
+                      "const": {
+                        "detail": "request_validation_failed"
+                      }
+                    }
+                  ]
                 }
               }
             },
@@ -76052,6 +76346,15 @@
               "title": "Printer File Id",
               "type": "integer"
             }
+          },
+          {
+            "description": "Exact delete_etag from the selected printer file.",
+            "in": "header",
+            "name": "If-Match",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -76069,6 +76372,9 @@
             },
             "description": "Successful Response"
           },
+          "412": {
+            "description": "The selected file has changed. Refresh the selection."
+          },
           "422": {
             "content": {
               "application/json": {
@@ -76078,6 +76384,9 @@
               }
             },
             "description": "Validation Error"
+          },
+          "428": {
+            "description": "The If-Match header is required."
           }
         },
         "security": [
@@ -76808,11 +77117,19 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/SendDomainError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/SendValidationError"
+                    }
+                  ],
+                  "title": "Response 422 Send To Printer Api V1 Printers  Printer Id  Send Post"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Unprocessable Content"
           }
         },
         "security": [

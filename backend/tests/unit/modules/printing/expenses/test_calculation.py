@@ -5,6 +5,7 @@ from decimal import Decimal, localcontext
 import pytest
 from pydantic import TypeAdapter, ValidationError
 
+from app.db.models.expense_catalog import ExpenseScope
 from app.modules.printing.expenses.allocation import (
     Allocation,
     AllocationSpan,
@@ -17,7 +18,7 @@ from app.modules.printing.expenses.calculation import (
     compose_expenses,
 )
 from app.modules.printing.expenses.money import Currency, Money
-from app.schemas.expenses import BudgetPricing, ExpenseLine, ExpenseScope, ShipmentDraft
+from app.schemas.expenses import BudgetPricing, ExpenseLine, ShipmentDraft
 
 LINE = TypeAdapter(ExpenseLine)
 

@@ -45,6 +45,11 @@ from app.modules.storage.storage_backend.contracts import (
 )
 from app.modules.storage.storage_backend.io import fsync_directory
 from app.modules.storage.storage_ownership import provider_ref_for_backend
+from app.modules.work.staging_receipts import (
+    entry_present,
+    matching_path,
+    quarantine_entry_path,
+)
 
 _JOB_INPUT_ACQUIRE_TIMEOUT_SECONDS = 10.0
 _CAPTURE_MARKER = b"user.printstash.capture-slot"
@@ -59,30 +64,6 @@ def capture_slot_staging_path(slot_id: str) -> Path:
     cleanup must not inspect or branch on the backend implementation.
     """
     return settings.incoming_dir / "capture-slots" / f"{slot_id}.upload"
-
-
-def _quarantine_entry_path(path: Path, receipt_id: str) -> Path | None:
-    """Return the deterministic private receipt path, if its id is safe."""
-    if not receipt_id or any(
-        character
-        not in "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ-_"
-        for character in receipt_id
-    ):
-        return None
-    return path.parent / ".printstash-staging-quarantine" / f"{receipt_id}.entry"
-
-
-def _entry_present(path: Path | None) -> bool:
-    """Return whether a directory entry exists, including a symlink or error."""
-    if path is None:
-        return False
-    try:
-        path.lstat()
-    except FileNotFoundError:
-        return False
-    except OSError:
-        return True
-    return True
 
 
 class StagingLeaseError(RuntimeError):
@@ -113,30 +94,9 @@ class StagingCapacityExceeded(StagingLeaseError):
     """Staging capacity could not be proven available."""
 
 
-def _matching_path(lease: StagingLease) -> Path | None:
-    """Return the recorded path only when it is still the received file."""
-    if None in (lease.device, lease.inode, lease.ctime_ns):
-        return None
-    path = Path(lease.path)
-    try:
-        current = path.lstat()
-    except OSError:
-        return None
-    if not stat.S_ISREG(current.st_mode):
-        return None
-    if (current.st_dev, current.st_ino, current.st_ctime_ns, current.st_size) != (
-        lease.device,
-        lease.inode,
-        lease.ctime_ns,
-        lease.size_bytes,
-    ):
-        return None
-    return path
-
-
 def still_received(lease: StagingLease) -> bool:
     """Whether the staged file is still the very one the lease recorded."""
-    return _matching_path(lease) is not None
+    return matching_path(lease) is not None
 
 
 def _matching_capture_staging_path(lease: StagingLease) -> Path | None:
@@ -187,7 +147,7 @@ def _matching_capture_staging_path(lease: StagingLease) -> Path | None:
     return path
 
 
-def _quarantine_owned_file(
+def quarantine_owned_file(
     path: Path,
     *,
     receipt_id: str,
@@ -236,7 +196,7 @@ def _quarantine_owned_file(
                 return False
         return True
 
-    quarantine = _quarantine_entry_path(path, receipt_id)
+    quarantine = quarantine_entry_path(path, receipt_id)
     if quarantine is None:
         return False
     parent_fd: int | None = None
@@ -451,13 +411,13 @@ def prepare_capture_slot_staging(session: Session, *, slot_id: str) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
 
     lease_slot_id = lease.capture_upload_slot_id or lease.capture_upload_slot_origin_id
-    quarantine = _quarantine_entry_path(path, lease.id)
-    if _entry_present(path) or _entry_present(quarantine):
+    quarantine = quarantine_entry_path(path, lease.id)
+    if entry_present(path) or entry_present(quarantine):
         if (
             lease.device is None
             or lease.inode is None
             or lease_slot_id is None
-            or not _quarantine_owned_file(
+            or not quarantine_owned_file(
                 path,
                 receipt_id=lease.id,
                 device=lease.device,
@@ -626,9 +586,9 @@ def remove_capture_slot_staging(
         slot_id or lease.capture_upload_slot_id or lease.capture_upload_slot_origin_id
     )
     path = capture_slot_staging_path(slot_id) if slot_id is not None else None
-    quarantine = _quarantine_entry_path(path, lease.id) if path is not None else None
+    quarantine = quarantine_entry_path(path, lease.id) if path is not None else None
     if lease.device is not None and lease.inode is not None and path is not None:
-        if _quarantine_owned_file(
+        if quarantine_owned_file(
             path,
             receipt_id=lease.id,
             device=lease.device,
@@ -644,7 +604,7 @@ def remove_capture_slot_staging(
             except OSError:
                 pass
             return True
-        if _entry_present(quarantine) or _entry_present(path):
+        if entry_present(quarantine) or entry_present(path):
             return False
         return False
     if lease.device is None and lease.inode is None:
@@ -654,7 +614,7 @@ def remove_capture_slot_staging(
         # because its path is absent or inaccessible.
         if path is None:
             return True
-        if not _entry_present(path) and not _entry_present(quarantine):
+        if not entry_present(path) and not entry_present(quarantine):
             return True
     return False
 
@@ -1207,7 +1167,7 @@ def received_digest(session: Session, job_id: str, path: Path) -> str | None:
     if len(leases) != 1:
         return None
     (lease,) = leases
-    if _matching_path(lease) != path:
+    if matching_path(lease) != path:
         return None
     return lease.sha256
 
@@ -1219,7 +1179,7 @@ def _required_job_lease(session: Session, job_id: str) -> StagingLease:
         raise StagingLeaseNotFoundError("expected one staging lease for job")
     if len(leases) != 1:
         raise StagingLeaseAmbiguousError("expected one staging lease for job")
-    path = _matching_path(leases[0])
+    path = matching_path(leases[0])
     if path is None:
         raise StagingLeaseError("staged path identity does not match receipt")
     return leases[0]
@@ -1379,9 +1339,9 @@ def dismiss_review_lease(session: Session, *, inbox_item_id: int) -> bool:
     """
     lease = _one_owner_lease(session, inbox_item_id=inbox_item_id)
     path = Path(lease.path)
-    quarantine = _quarantine_entry_path(path, lease.id)
+    quarantine = quarantine_entry_path(path, lease.id)
     if lease.device is not None and lease.inode is not None:
-        if _quarantine_owned_file(
+        if quarantine_owned_file(
             path,
             receipt_id=lease.id,
             device=lease.device,
@@ -1392,7 +1352,7 @@ def dismiss_review_lease(session: Session, *, inbox_item_id: int) -> bool:
             session.delete(lease)
             session.flush()
             return True
-        if _entry_present(quarantine) or _entry_present(path):
+        if entry_present(quarantine) or entry_present(path):
             return False
     try:
         path.lstat()

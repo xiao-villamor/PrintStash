@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import atexit
+import logging
 import os
 import re
 import shutil
+import sys
 import tempfile
 from pathlib import Path
 from types import ModuleType
@@ -20,6 +22,8 @@ from sqlalchemy.pool import NullPool, StaticPool
 from sqlmodel import Session, SQLModel, create_engine, select
 
 from tests._storage_root import owned_storage_root
+
+_COLLECTION_OUTPUT = sys.stdout
 
 # Settings() (app.core.config) reads VAULT_* env vars once at import time, so
 # the suite's data root must land before that import. Every app path derives
@@ -72,6 +76,8 @@ from tests._writer_collisions import COLLISIONS  # noqa: E402
 from tests.fixtures.native_extension import (  # noqa: E402
     native_extension_dir as native_extension_dir,
 )
+
+pytest_plugins = ("tests._critical",)
 
 _TIER_MARKERS = {"contract": "contract", "e2e": "e2e"}
 _RESOURCE_DIRS = {"postgres": "postgres"}
@@ -169,6 +175,16 @@ def pytest_collection_finish(session: pytest.Session) -> None:
 def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
     """Stop any container this session started, once."""
     containers.shutdown_containers()
+
+
+def pytest_unconfigure() -> None:
+    """Keep shutdown diagnostics on the live stream when pytest retires capture."""
+    for handler in logging.getLogger().handlers:
+        if (
+            isinstance(handler, logging.StreamHandler)
+            and handler.stream is _COLLECTION_OUTPUT
+        ):
+            handler.stream = sys.stdout
 
 
 # The dev shell exports a short VAULT_JWT_SECRET (e.g. "dev-jwt-secret", 14 bytes),

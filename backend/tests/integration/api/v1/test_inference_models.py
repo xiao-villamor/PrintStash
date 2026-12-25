@@ -3,7 +3,7 @@
 import pytest
 
 from app.core.config import _overlay
-from app.modules.inference import model_cache
+from app.modules.inference import model_cache, model_registry
 from tests.factories import bearer
 from tests.factories.embeddings import text_embedding_assets
 
@@ -148,6 +148,28 @@ class TestInferenceModels:
         assert response.status_code == 409
         assert "embedding_runtime_unavailable" in response.text
         assert not root.exists()
+
+    def test_lists_an_installed_curated_model_once(
+        self, client, auth_headers, tmp_path, monkeypatch
+    ):
+        entry = model_registry.require("bge-small-en-v1.5")
+        directory = tmp_path / "cache" / "preplaced"
+        directory.mkdir(parents=True)
+        (directory / "manifest.json").write_text(entry.manifest.model_dump_json())
+        for asset in entry.files:
+            (directory / asset.filename).touch()
+        monkeypatch.setitem(_overlay, "embedding_cache_dir", directory.parent)
+        monkeypatch.setitem(_overlay, "embedding_local_model_dir", "")
+
+        response = client.get("/api/v1/inference/models", headers=auth_headers)
+
+        assert response.status_code == 200, response.text
+        rows = response.json()
+        identities = [row["id"] for row in rows]
+        assert identities == sorted({item.id for item in model_registry.entries()})
+        row = rows[identities.index(entry.id)]
+        assert row["installed"] and row["curated"] and row["recommended"]
+        assert row["size_bytes"] == (directory / "manifest.json").stat().st_size
 
     def test_lists_preplaced_models_without_downloads(
         self, client, auth_headers, tmp_path, monkeypatch

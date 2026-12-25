@@ -81,6 +81,64 @@ def _run_due_audit(session) -> int:
 
 class TestVaultAudit:
     @pytest.mark.asyncio
+    async def test_old_finding_preserves_the_editors_choice(
+        self, api, tmp_path, e2e_db
+    ):
+        headers = await _setup_and_login(api, tmp_path)
+        model = build_model(e2e_db, "Bracket")
+        versions = []
+        for name in ("first.gcode", "second.gcode"):
+            source = tmp_path / name
+            source.write_bytes(_GCODE)
+            artifact = build_file(
+                e2e_db,
+                model,
+                external=True,
+                filename=name,
+                path=str(source),
+                size_bytes=len(_GCODE),
+                sha256=hashlib.sha256(_GCODE).hexdigest(),
+            )
+            versions.append(artifact.id)
+        chosen, newer = versions
+        path = f"/api/v1/models/{model.id}"
+        started = await api.post(
+            "/api/v1/maintenance/audits", json={"mode": "quick"}, headers=headers
+        )
+        assert started.status_code == 202, started.text
+        settle()
+        report = await api.get(
+            f"/api/v1/maintenance/audits/{started.json()['id']}", headers=headers
+        )
+        assert report.status_code == 200, report.text
+        [finding] = [
+            row
+            for row in report.json()["findings"]
+            if row["code"] == "recommended_revision_missing"
+        ]
+        edit = await api.patch(
+            f"{path}/files/{chosen}/revision",
+            json={"is_recommended": True},
+            headers=headers,
+        )
+        assert edit.status_code == 200, edit.text
+
+        repaired = await api.post(
+            f"/api/v1/maintenance/findings/{finding['id']}/repair", headers=headers
+        )
+
+        assert repaired.status_code == 200, repaired.text
+        assert repaired.json()["state"] == "resolved"
+        current = await api.get(path, headers=headers)
+        assert current.status_code == 200, current.text
+        assert {
+            file["id"]: file["is_recommended"] for file in current.json()["files"]
+        } == {
+            chosen: True,
+            newer: False,
+        }
+
+    @pytest.mark.asyncio
     async def test_a_quick_audit_repairs_a_missing_thumbnail(
         self, api, tmp_path, e2e_db
     ):

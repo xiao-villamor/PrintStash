@@ -41,7 +41,6 @@ from printstash_core.imports import resolvers as _resolver_rules
 from app.core.logging import get_logger
 from app.core.metrics import record_capture_operation
 from app.core.provider_redaction import redact_exception, redact_url
-from app.core.time import utcnow
 from app.db.session import SessionFactory
 from app.modules.ingestion import provider_connections
 from app.modules.ingestion.capture_provider_connections import ProviderModelMetadata
@@ -51,11 +50,7 @@ from app.modules.ingestion.capture_provider_transport import (
 )
 from app.modules.ingestion.importer import ImportError_
 
-from .provider_metadata_cache import (
-    _PROVIDER_CACHE_MAX,
-    _PROVIDER_CACHE_TTL,
-    _provider_metadata_cache,
-)
+from .provider_metadata_cache import ProviderMetadataLookup
 
 logger = get_logger(__name__)
 
@@ -170,9 +165,9 @@ async def resolve_connected_provider_capture(
     canonical_url, source_item_id = _canonical_provider_page(provider, url)
     if not source_item_id:
         raise ImportError_("provider_contract_changed")
-    key = (context.owner_user_id, provider, source_item_id)
-    cached = _provider_metadata_cache.get(key)
-    if cached is not None and cached[1] > utcnow():
+    lookup = ProviderMetadataLookup(context.owner_user_id, provider, source_item_id)
+    cached = lookup.cached
+    if cached is not None:
         provider_enum = (
             provider_connections.CaptureProvider.CULTS
             if provider == "cults"
@@ -180,17 +175,17 @@ async def resolve_connected_provider_capture(
         )
         with context.session_factory.scoped_session() as session:
             active = provider_connections.has_active_provider_connection(
-                session, context.owner_user_id, provider_enum
+                session,
+                context.owner_user_id,
+                provider_enum,
+                expected_update=cached.connection_updated_at,
             )
-        if active:
-            metadata = cached[0]
-            _provider_metadata_cache.move_to_end(key)
-        else:
-            _provider_metadata_cache.pop(key, None)
+        if not active:
+            lookup.discard()
             cached = None
+    if cached is not None:
+        metadata = cached
     else:
-        cached = None
-    if cached is None:
         try:
             with context.session_factory.scoped_session() as session:
                 if provider == "myminifactory":
@@ -281,7 +276,7 @@ async def resolve_connected_provider_capture(
     except Exception:
         # Keep malformed metadata out of the owner-scoped cache as well as the
         # persisted Inbox manifest.  Only the stable category crosses the seam.
-        _provider_metadata_cache.pop(key, None)
+        lookup.discard()
         record_capture_operation(
             provider,
             "provider_api",
@@ -291,11 +286,8 @@ async def resolve_connected_provider_capture(
         )
         raise ImportError_("provider_contract_changed") from None
 
-    if cached is None or cached[1] <= utcnow():
-        _provider_metadata_cache[key] = (metadata, utcnow() + _PROVIDER_CACHE_TTL)
-        _provider_metadata_cache.move_to_end(key)
-        while len(_provider_metadata_cache) > _PROVIDER_CACHE_MAX:
-            _provider_metadata_cache.popitem(last=False)
+    if cached is None:
+        lookup.publish(metadata)
     record_capture_operation(provider, "provider_api", "success", monotonic() - started)
     return manifest
 

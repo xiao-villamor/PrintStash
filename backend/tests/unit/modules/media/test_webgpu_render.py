@@ -48,6 +48,84 @@ def prepared():
 
 
 class TestAttachments:
+    def test_refuses_drawing_with_released_targets(self, renderer, prepared):
+        renderer.attachments(64, 8, 3)
+        renderer.close()
+        encoder = renderer.device.create_command_encoder()
+
+        with pytest.raises(RuntimeError, match="compute_render_unprepared"):
+            renderer.draw(encoder, prepared, "geometry", 0, 64, 8)
+
+        assert not renderer.device.dispatches
+        assert not renderer.device.draws
+
+    @pytest.mark.parametrize("failed_format", ["rgba8unorm", "depth32float"])
+    def test_recovers_previous_dimensions_after_failed_resize(
+        self, renderer, monkeypatch, failed_format
+    ):
+        renderer.attachments(64, 8, 3)
+        previous = renderer.color, renderer.depth
+        readback = renderer.readback
+        create = renderer.device.create_texture
+        partial = []
+
+        def resize(**options):
+            if options["format"] == failed_format:
+                raise MemoryError(failed_format)
+            texture = create(**options)
+            partial.append(texture)
+            return texture
+
+        with monkeypatch.context() as patch:
+            patch.setattr(renderer.device, "create_texture", resize)
+            with pytest.raises(MemoryError, match=failed_format):
+                renderer.attachments(128, 16, 3)
+
+        assert renderer.size is renderer.color is renderer.depth is None
+        assert all(texture.destroyed for texture in (*previous, *partial))
+        renderer.attachments(64, 8, 3)
+        assert renderer.size == (64, 8)
+        assert not renderer.color.destroyed and not renderer.depth.destroyed
+        assert renderer.readback is readback and not readback.destroyed
+
+    def test_recreates_readback_after_failed_growth(self, renderer, prepared):
+        renderer.attachments(64, 8, 3)
+        previous = renderer.readback
+        renderer.device.fail_allocation = len(renderer.device.buffers)
+        with pytest.raises(MemoryError, match="injected allocation failure"):
+            renderer.attachments(128, 16, 3)
+
+        assert previous.destroyed
+        assert renderer.readback is None
+        assert renderer.readback_size == 0
+        renderer.device.fail_allocation = None
+        result = renderer.execute_prepared_many(
+            [(prepared, 32, 4, [None], False)], ["geometry"], ["frame"], raw=True
+        )
+        assert result == [struct.pack("!III", 64, 8, 1) + bytes(64 * 8 * 4)]
+        assert renderer.readback_size == 256 * 8
+        assert not renderer.readback.destroyed
+
+    @pytest.mark.parametrize("offset", [1, 2], ids=["uniform", "visible"])
+    def test_retries_incomplete_frame_buffers(self, renderer, offset):
+        start = len(renderer.device.buffers)
+        renderer.device.fail_allocation = start + offset
+        with pytest.raises(MemoryError, match="injected allocation failure"):
+            renderer.attachments(64, 8, 3)
+
+        assert renderer.uniform is renderer.visible is None
+        assert all(buffer.destroyed for buffer in renderer.device.buffers[start + 1 :])
+        textures = renderer.color, renderer.depth
+        readback = renderer.readback
+        renderer.device.fail_allocation = None
+        renderer.attachments(64, 8, 3)
+        assert (renderer.color, renderer.depth) == textures
+        assert renderer.readback is readback
+        resources = *textures, readback, renderer.uniform, renderer.visible
+        assert all(not resource.destroyed for resource in resources)
+        renderer.close()
+        assert all(resource.destroyed for resource in resources)
+
     def test_refuses_workspace_that_cannot_hold_retained_view_bounds(self, renderer):
         renderer.attachments(64, 64, 4097)
         # Only enough to hold the framebuffer, readback and small model's
@@ -69,6 +147,27 @@ class TestAttachments:
 
 
 class TestExecutePreparedMany:
+    @pytest.mark.parametrize(
+        "reply", [42, memoryview(b"short")], ids=["length", "short"]
+    )
+    def test_refuses_incomplete_native_pixels(
+        self, renderer, prepared, monkeypatch, reply
+    ):
+        decoded = [(prepared, 32, 4, [None], False)]
+        with monkeypatch.context() as patch:
+            patch.setattr(Buffer, "read_mapped", lambda self, **kwargs: reply)
+            with pytest.raises(RuntimeError, match="compute_readback_invalid"):
+                renderer.execute_prepared_many(
+                    decoded, ["geometry"], ["frame"], raw=True
+                )
+
+        assert renderer.readback.map_state == "unmapped"
+        assert not renderer.outputs
+        result = renderer.execute_prepared_many(
+            decoded, ["geometry"], ["frame"], raw=True
+        )
+        assert result == [struct.pack("!III", 64, 8, 1) + bytes(64 * 8 * 4)]
+
     @pytest.mark.parametrize(
         ("width", "finalized", "result_width", "result_height", "pitch"),
         [

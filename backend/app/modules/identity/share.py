@@ -12,32 +12,41 @@ from __future__ import annotations
 import json
 import secrets
 from datetime import timedelta
+from typing import Annotated
 
 from printstash_core.mesh.preview_profile import PreviewLook
-from sqlalchemy import NotNullable
-from sqlmodel import Session, col, select
+from pydantic import Field, PositiveInt, TypeAdapter, ValidationError
+from sqlalchemy import BigInteger, NotNullable, literal, tuple_
+from sqlmodel import Session, col, select, update
 
 from app.core.errors import ErrorKind, OperationError
+from app.core.opaque_tokens import token_digest
 from app.core.time import ensure_utc, utcnow
 from app.db.models import File, FileType, Metadata, Model, ShareLink
 from app.db.scopes import live
-from app.modules.identity.auth import _token_hash
+from app.db.stored_ids import stored_id
 from app.schemas.previews import ModelPreviewRead
 from app.schemas.share import PublicFileRead, PublicModelRead, ShareLinkRead
 
 _TOKEN_BYTES = 32
+DEFAULT_SHARE_LIMIT = 100
+_REVISION_SELECTION = TypeAdapter(Annotated[list[PositiveInt], Field(min_length=1)])
+
+
+class _UnreadableSelection(OperationError):
+    def __init__(self) -> None:
+        super().__init__("not_found", kind=ErrorKind.NOT_FOUND)
 
 
 def _selected_file_ids(link: ShareLink) -> list[int] | None:
-    if not link.selected_file_ids_json:
+    if link.selected_file_ids_json is None:
         return None
     try:
-        parsed = json.loads(link.selected_file_ids_json)
-    except json.JSONDecodeError:
-        return None
-    if not isinstance(parsed, list):
-        return None
-    return [int(item) for item in parsed if isinstance(item, int)]
+        return _REVISION_SELECTION.validate_json(
+            link.selected_file_ids_json, strict=True
+        )
+    except ValidationError:
+        raise _UnreadableSelection() from None
 
 
 def is_active(link: ShareLink) -> bool:
@@ -46,16 +55,22 @@ def is_active(link: ShareLink) -> bool:
 
 
 def to_read(link: ShareLink) -> ShareLinkRead:
+    try:
+        selected_ids = _selected_file_ids(link)
+        active = is_active(link)
+    except _UnreadableSelection:
+        selected_ids = []
+        active = False
     return ShareLinkRead(
-        id=link.id,  # type: ignore[arg-type]
+        id=stored_id(link),
         model_id=link.model_id,
         expires_at=link.expires_at,
         revoked_at=link.revoked_at,
         allow_download=link.allow_download,
-        revision_file_ids=_selected_file_ids(link),
+        revision_file_ids=selected_ids,
         access_count=link.access_count,
         created_at=link.created_at,
-        is_active=is_active(link),
+        is_active=active,
     )
 
 
@@ -88,7 +103,7 @@ def create_share(
             raise OperationError("invalid_revision_file_id", kind=ErrorKind.INVALID)
     link = ShareLink(
         model_id=model_id,
-        token_hash=_token_hash(raw_token),
+        token_hash=token_digest(raw_token),
         expires_at=utcnow() + timedelta(days=days),
         allow_download=allow_download,
         selected_file_ids_json=json.dumps(selected_ids) if selected_ids else None,
@@ -100,20 +115,36 @@ def create_share(
     return link, raw_token
 
 
-def list_shares(session: Session, model_id: int) -> list[ShareLink]:
+def list_shares(
+    session: Session,
+    model_id: int,
+    *,
+    limit: int = DEFAULT_SHARE_LIMIT,
+    before_id: int | None = None,
+) -> list[ShareLink]:
     # Revoked links are hidden from the management list. The row is kept (not
     # hard-deleted) so the token stays permanently invalid — the public lookup
     # still finds it, sees it's revoked, and returns the uniform 404.
-    return list(
-        session.exec(
-            select(ShareLink)
+    query = select(ShareLink).where(
+        ShareLink.model_id == model_id,
+        col(ShareLink.revoked_at).is_(None),
+    )
+    if before_id is not None:
+        pivot = (
+            select(ShareLink.created_at, ShareLink.id)
             .where(
                 ShareLink.model_id == model_id,
-                ShareLink.revoked_at.is_(None),  # type: ignore[union-attr]
+                col(ShareLink.id) == literal(before_id, BigInteger),
             )
-            .order_by(ShareLink.created_at.desc())  # type: ignore[attr-defined]
-        ).all()
-    )
+            .scalar_subquery()
+        )
+        query = query.where(
+            tuple_(col(ShareLink.created_at), col(ShareLink.id)) < pivot
+        )
+    page = query.order_by(
+        col(ShareLink.created_at).desc(), col(ShareLink.id).desc()
+    ).limit(limit)
+    return list(session.exec(page).all())
 
 
 def revoke_share(session: Session, link: ShareLink) -> ShareLink:
@@ -134,10 +165,11 @@ def resolve_share(session: Session, token: str) -> ShareLink:
     if not token:
         raise OperationError("not_found", kind=ErrorKind.NOT_FOUND)
     link = session.exec(
-        select(ShareLink).where(ShareLink.token_hash == _token_hash(token))
+        select(ShareLink).where(ShareLink.token_hash == token_digest(token))
     ).first()
     if link is None or not is_active(link):
         raise OperationError("not_found", kind=ErrorKind.NOT_FOUND)
+    _selected_file_ids(link)
     model = session.get(Model, link.model_id)
     if model is None or model.deleted_at is not None:
         raise OperationError("not_found", kind=ErrorKind.NOT_FOUND)
@@ -145,8 +177,11 @@ def resolve_share(session: Session, token: str) -> ShareLink:
 
 
 def record_access(session: Session, link: ShareLink) -> None:
-    link.access_count += 1
-    session.add(link)
+    session.exec(
+        update(ShareLink)
+        .where(col(ShareLink.id) == stored_id(link))
+        .values(access_count=col(ShareLink.access_count) + 1)
+    )
     session.commit()
 
 
@@ -170,7 +205,7 @@ def public_detail(
         .where(File.model_id == link.model_id)
         .where(live(File))
         .outerjoin(Metadata, col(Metadata.file_id) == File.id)
-        .order_by(File.version.asc())  # type: ignore[attr-defined]
+        .order_by(col(File.version).asc())
     ).all()
     files: list[PublicFileRead] = []
     for f, md in rows:
@@ -260,6 +295,6 @@ def _gcode_revision_numbers(session: Session, model_id: int) -> dict[int, int]:
         .where(File.model_id == model_id)
         .where(File.file_type == FileType.GCODE)
         .where(live(File))
-        .order_by(File.version.asc())  # type: ignore[attr-defined]
+        .order_by(col(File.version).asc())
     ).all()
     return {f.id: i for i, f in enumerate(rows, start=1) if f.id is not None}

@@ -61,14 +61,9 @@ def bind_provider_builder(builder) -> None:
 def provider_builder():
     if _provider_builder is not None:
         return _provider_builder
-    from functools import partial
+    from app.modules.printing.printer_provider import build_provider_registry
 
-    from app.modules.printing.printer_provider import (
-        build_provider_registry,
-        get_provider_client,
-    )
-
-    return partial(get_provider_client, registry=build_provider_registry())
+    return build_provider_registry()
 
 
 def wake_dispatch() -> None:

@@ -69,8 +69,8 @@ def _page_read(kind: str, collection_found: bool):
         )
     statements = [
         select(
-            SearchDependency.subject_type.label("kind"),
-            SearchDependency.subject_id.label("subject_id"),
+            col(SearchDependency.subject_type).label("kind"),
+            col(SearchDependency.subject_id).label("subject_id"),
         ).where(
             SearchDependency.source_kind == source_kind,
             SearchDependency.source_id == source_id,
@@ -87,7 +87,7 @@ def _page_read(kind: str, collection_found: bool):
     elif kind == "collection" and collection_found:
         descendants = select(Collection.id).where(
             or_(
-                Collection.id == source_id,
+                col(Collection.id) == source_id,
                 col(Collection.path).like(
                     bindparam(_COLLECTION_PREFIX, type_=String), escape="\\"
                 ),
@@ -166,8 +166,8 @@ def _page(session: Session, source: ContentSource, after: tuple[str, int], limit
             .replace("_", "\\_")
         )
         params[_COLLECTION_PREFIX] = prefix + "/%"
-    return session.execute(
-        _page_read(source.kind, collection is not None), params
+    return session.exec(
+        _page_read(source.kind, collection is not None), params=params
     ).all()
 
 
@@ -194,7 +194,7 @@ class LibraryProjection:
         )
         now = utcnow()
         if sources:
-            statement = insert(SearchProjectionRequest.__table__)
+            statement = insert(SearchProjectionRequest)
             excluded = statement.excluded
             session.connection().execute(
                 statement.on_conflict_do_update(
@@ -270,7 +270,10 @@ def prepare_pending(session: Session, *, limit: int = 8) -> PreparedPage | None:
     requests = session.exec(
         select(SearchProjectionRequest)
         .where(SearchProjectionRequest.next_attempt_at <= utcnow())
-        .order_by(SearchProjectionRequest.next_attempt_at, SearchProjectionRequest.id)
+        .order_by(
+            col(SearchProjectionRequest.next_attempt_at),
+            col(SearchProjectionRequest.id),
+        )
         .limit(SOURCE_BATCH_SIZE)
     ).all()
     if not requests:

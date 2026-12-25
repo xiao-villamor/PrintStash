@@ -39,7 +39,7 @@ from ..staging_leases import holds_a_slot
 from .api_chunks import CHUNK_SIZE, ApiChunkUploadAdapter
 from .contracts import ChunkReceipt, UploadPlan, UploadRequest, VerifiedStagedArtifact
 from .native_parts import NativeMultipartUploadAdapter
-from .state import require_transition
+from .state import ArtifactUploadTransitionError, require_transition
 
 
 class ArtifactUploadError(ValueError):
@@ -560,17 +560,33 @@ class SqlArtifactUploadManager:
         upload = self.get(session_id, actor)
         if upload.state == ArtifactUploadState.ABORTED:
             return upload
-        if upload.state in {
-            ArtifactUploadState.INGESTING,
-            ArtifactUploadState.COMPLETED,
-            ArtifactUploadState.EXPIRED,
-        }:
-            raise ArtifactUploadError("artifact_upload_state_conflict")
-        self.adapter_for(upload).abort_owned(upload)
-        for part in self.parts(upload):
-            self.session.delete(part)
-        self.transition(upload, ArtifactUploadState.ABORTED)
-        return upload
+        self._require_abortable(upload)
+        with self.operation(session_id) as acquired:
+            if not acquired:
+                raise ArtifactUploadError("artifact_upload_state_conflict")
+            self.session.refresh(upload)
+            if upload.state == ArtifactUploadState.ABORTED:
+                return upload
+            self._require_abortable(upload)
+            adapter = self.adapter_for(upload)
+            if upload.state != ArtifactUploadState.FAILED or upload.retryable:
+                self.transition(
+                    upload,
+                    ArtifactUploadState.FAILED,
+                    error_code="artifact_upload_abort_pending",
+                    retryable=False,
+                )
+            adapter.abort_owned(upload)
+            for part in self.parts(upload):
+                self.session.delete(part)
+            return self.transition(upload, ArtifactUploadState.ABORTED, error_code=None)
+
+    @staticmethod
+    def _require_abortable(upload: ArtifactUploadSession) -> None:
+        try:
+            require_transition(upload.state, ArtifactUploadState.ABORTED)
+        except ArtifactUploadTransitionError as exc:
+            raise ArtifactUploadError("artifact_upload_state_conflict") from exc
 
     def adapter_for(
         self, upload: ArtifactUploadSession

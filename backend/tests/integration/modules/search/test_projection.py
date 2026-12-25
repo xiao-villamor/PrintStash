@@ -326,6 +326,26 @@ class TestAffectedSubjects:
 
 
 class TestPreparePending:
+    def test_prepares_tied_requests_in_registration_order(
+        self, db_session, make_model, make_search_projection_request
+    ):
+        from app.core.time import utcnow
+
+        older, newer = make_model("Older"), make_model("Newer")
+        due = utcnow() - timedelta(seconds=1)
+        first = make_search_projection_request(
+            ContentSource("model", newer.id), next_attempt_at=due
+        )
+        make_search_projection_request(
+            ContentSource("model", older.id), next_attempt_at=due
+        )
+
+        page = prepare_pending(db_session, limit=1)
+
+        assert page is not None
+        assert [request.request_id for request in page.requests] == [first.id]
+        assert [subject.subject_id for subject, _ in page.subjects] == [newer.id]
+
     def test_reads_the_page_without_writing(
         self, db_session, make_model, make_search_projection_request, statements
     ):

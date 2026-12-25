@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import hashlib
 import secrets
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -17,6 +16,7 @@ from sqlmodel import Session, col, delete, select, update
 
 from app.core.config import settings
 from app.core.logging import get_logger
+from app.core.opaque_tokens import token_digest
 from app.core.time import ensure_utc, utcnow
 from app.db.models import ApiKey, ApiKeyAccess, LibraryRevision, RefreshToken, User
 from app.db.session import get_session_factory
@@ -53,10 +53,6 @@ def _verify_password_and_update(plain: str, hashed: str) -> tuple[bool, str | No
         return _PASSWORD_HASH.verify_and_update(plain, hashed)
     except PwdlibError, TypeError, ValueError:
         return False, None
-
-
-def _token_hash(raw_token: str) -> str:
-    return hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
 
 
 def create_access_token(
@@ -151,7 +147,7 @@ def create_refresh_token(
     expires_at = utcnow() + timedelta(minutes=minutes)
     record = RefreshToken(
         user_id=user_id,
-        token_hash=_token_hash(raw_token),
+        token_hash=token_digest(raw_token),
         expires_at=expires_at,
         revoked=False,
     )
@@ -173,7 +169,7 @@ def rotate_refresh_token(
     record = session.exec(
         update(RefreshToken)
         .where(
-            col(RefreshToken.token_hash) == _token_hash(raw_token),
+            col(RefreshToken.token_hash) == token_digest(raw_token),
             col(RefreshToken.revoked) == False,  # noqa: E712
             col(RefreshToken.expires_at) > now,
         )
@@ -188,7 +184,7 @@ def rotate_refresh_token(
 
 
 def revoke_refresh_token(session: Session, raw_token: str) -> bool:
-    token_hash = _token_hash(raw_token)
+    token_hash = token_digest(raw_token)
     record = session.exec(
         select(RefreshToken).where(RefreshToken.token_hash == token_hash)
     ).first()
@@ -346,7 +342,7 @@ def create_api_key(
     record = ApiKey(
         user_id=user_id,
         name=name,
-        key_hash=_token_hash(raw_key),
+        key_hash=token_digest(raw_key),
         prefix=raw_key[:12],
         access=access,
         expires_at=ensure_utc(expires_at).replace(tzinfo=None)
@@ -395,7 +391,7 @@ def authenticate_account_api_key(
     record = session.exec(
         select(ApiKey)
         .where(ApiKey.user_id == user.id)
-        .where(ApiKey.key_hash == _token_hash(api_key))
+        .where(ApiKey.key_hash == token_digest(api_key))
         .where(ApiKey.access == ApiKeyAccess.ACCOUNT)
     ).first()
     if record is None or not api_key_is_active(record):
@@ -421,7 +417,7 @@ def authenticate_api_key(
 def find_scoped_api_key(session: Session, credential: str) -> ApiKey | None:
     return session.exec(
         select(ApiKey)
-        .where(ApiKey.key_hash == _token_hash(credential))
+        .where(ApiKey.key_hash == token_digest(credential))
         .where(ApiKey.access != ApiKeyAccess.ACCOUNT)
     ).first()
 

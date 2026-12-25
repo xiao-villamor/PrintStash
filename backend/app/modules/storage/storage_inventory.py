@@ -44,7 +44,7 @@ from app.db.models import (
     VaultAuditRun,
     VaultAuditRunState,
 )
-from app.db.scopes import live
+from app.db.scopes import live, trashed
 from app.modules.identity.rbac import accessible_live_model_ids_stmt
 from app.modules.storage.capacity import CapacityResource
 from app.modules.storage.capacity_policy import CapacityPolicy
@@ -327,7 +327,7 @@ def cleanup_opportunities(session: Session) -> list[dict]:
             )
             .join(File, col(File.model_id) == col(Model.id))
             .where(
-                col(Model.deleted_at).is_not(None),
+                trashed(Model),
                 Model.deleted_at <= trash_cutoff,  # pyright: ignore[reportOptionalOperand]
             )
         ).one()
@@ -913,31 +913,6 @@ def logical_drilldown(
         {"model_id": identity, "name": name, "logical_bytes": size}
         for identity, name, size in rows
     ]
-
-
-def cleanup_expired_staging(session: Session, actor: User) -> dict:
-    """Explicit cleanup delegates receipt validation to the existing owner."""
-    from app.modules.administration import audit
-    from app.modules.ingestion.staging_cleanup import prune_expired
-    from app.modules.storage.capacity_observability import record_cleanup
-
-    try:
-        removed, unlinked = prune_expired(session, backend=get_backend())
-    except Exception:
-        record_cleanup("staging", "error")
-        raise
-    session.commit()
-    audit.record(
-        session,
-        action="storage.cleanup_expired_staging",
-        resource_type="storage",
-        actor_id=actor.id,
-        diff={"leases_removed": removed, "files_removed": unlinked},
-    )
-    current = inventory(session)
-    record_sample(session, current)
-    record_cleanup("staging", "success")
-    return {"leases_removed": removed, "files_removed": unlinked, "inventory": current}
 
 
 def cleanup_derived_cache(session: Session, actor: User) -> dict:

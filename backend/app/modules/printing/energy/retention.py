@@ -38,7 +38,8 @@ from app.modules.analytics.outbox import record_cost_changes
 from app.modules.printing.production_attempts import ACTIVE, TERMINAL, lock_printer
 
 from . import attribution as engine
-from .evidence import _binding, _reading
+from .observations import binding_from_row, reading_from_row
+from .units import MAX_VALUE, round_units
 
 _RAW_AGE = timedelta(days=30)
 _HOUR_AGE = timedelta(days=365)
@@ -279,36 +280,11 @@ def _segments(
     groups: Sequence[tuple[datetime, list[EnergyReading]]],
     attempts: list[engine.AttemptWindow],
 ) -> dict[datetime, engine.Segment]:
-    channel = _binding(binding)
-    readings = [_reading(row) for _, rows in groups for row in rows]
-    if any(
-        row.observed_at < channel.started_at
-        or (channel.ended_at is not None and row.observed_at > channel.ended_at)
-        for row in readings
-    ):
-        raise ValueError("reading falls outside its binding")
-    if quantity is Quantity.ENERGY:
-        balance = engine.attribute_energy([channel], readings, attempts).balances[
-            channel.id
-        ]
-        return {segment.window.start: segment for segment in balance.segments}
-    if channel.power_entity is None:
-        raise ValueError("power reading has no corresponding binding entity")
-    # Per-attempt attribution excludes power outside a print. Retention needs the same
-    # validated pairs for the entire channel, including outside of attempts.
-    return {
-        first.observed_at: engine.Segment(
-            engine.Interval(first.observed_at, last.observed_at),
-            first,
-            last,
-            0,
-            engine.Source.POWER,
-            engine.Destination.UNASSIGNED,
-            None,
-            True,
-        )
-        for first, last in engine._pairs(channel, engine.Quantity.POWER, readings, [])
-    }
+    channel = binding_from_row(binding)
+    readings = [reading_from_row(row) for _, rows in groups for row in rows]
+    return engine.rollup_segments(
+        channel, engine.Quantity(quantity.value), readings, attempts
+    )
 
 
 _DESTINATION_FIELD = {
@@ -332,14 +308,14 @@ def _contributions(
     for part in _windows(window):
         if segment.method is engine.Source.POWER:
             integral += segment.weight(part) * _POWER_INTEGRAL_SCALE
-            through = engine._round_units(integral)
+            through = round_units(integral)
             fields = {
                 "power_integral_twice_mw_us": through - allocated,
                 "power_covered_us": part.microseconds,
             }
         else:
             elapsed = engine.Interval(window.start, part.end).microseconds
-            through = engine._round_units(
+            through = round_units(
                 Fraction(segment.energy_mwh * elapsed, window.microseconds)
             )
             fields = {
@@ -390,7 +366,7 @@ class _Rollups:
             totals = {
                 field: getattr(row, field) + value for field, value in fields.items()
             }
-            if any(value > engine.MAX_VALUE for value in totals.values()):
+            if any(value > MAX_VALUE for value in totals.values()):
                 return False
             rows.append((row, totals))
         for row, totals in rows:

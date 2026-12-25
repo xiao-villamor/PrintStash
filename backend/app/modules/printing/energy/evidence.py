@@ -20,8 +20,10 @@ from app.db.models.production_attempts import (
     ProductionAttempt,
 )
 from app.modules.printing.energy import attribution as engine
+from app.modules.printing.energy.observations import binding_from_row, reading_from_row
 from app.modules.printing.energy.tariff_schedule import calendar_for, revision_at
 from app.modules.printing.energy.tariffs import price_energy
+from app.modules.printing.energy.units import MAX_VALUE, round_units
 from app.schemas.attempt_receipts import EnergySummary
 from app.schemas.energy_tariffs import TariffCalendar
 
@@ -159,44 +161,6 @@ def _neighbor(
     return engine.AttemptWindow(row.id, row.printer_id, window)
 
 
-def _binding(row: EnergyBinding) -> engine.Binding:
-    assert row.id is not None
-    return engine.Binding(
-        id=row.id,
-        printer_id=row.printer_id,
-        connection_id=row.connection_id,
-        connection_version=row.connection_version,
-        physical_id=row.physical_id,
-        started_at=row.started_at,
-        ended_at=row.ended_at,
-        energy_entity=row.energy_entity,
-        power_entity=row.power_entity,
-        derived=row.derived,
-        confirmed_total=row.confirmed_total,
-        cadence_s=row.cadence_s,
-        publication_s=row.publication_s,
-        max_power_w=row.max_power_w,
-    )
-
-
-def _reading(row: EnergyReading) -> engine.Reading:
-    assert row.id is not None
-    return engine.Reading(
-        id=row.id,
-        binding_id=row.binding_id,
-        quantity=engine.Quantity(row.quantity.value),
-        observed_at=row.observed_at,
-        received_at=row.received_at,
-        source_key=row.source_key,
-        epoch=row.epoch,
-        value=row.value,
-        unit=row.unit,
-        resolution=row.resolution,
-        verified_time=row.verified_time,
-        requested_at=row.requested_at,
-    )
-
-
 def _reconcile(
     session: Session, target: engine.AttemptWindow
 ) -> tuple[engine.Attribution, str | None]:
@@ -221,8 +185,8 @@ def _reconcile(
     try:
         # No verified printer-idle intervals are available in this store.
         result = engine.attribute_energy(
-            [_binding(row) for row in bindings],
-            (_reading(row) for row in rows),
+            [binding_from_row(row) for row in bindings],
+            (reading_from_row(row) for row in rows),
             [target, *(_neighbor(row, envelope) for row in neighbors)],
             allow_query_windows=True,
         )
@@ -240,14 +204,14 @@ def _units(value: object, multiplier: int) -> int | None:
         decimal = Decimal(str(value))
     except InvalidOperation:
         return None
-    if not decimal.is_finite() or not 0 <= decimal <= engine.MAX_VALUE:
+    if not decimal.is_finite() or not 0 <= decimal <= MAX_VALUE:
         return None
     # Below half a unit at either conversion scale, even a Decimal with a
     # very small exponent rounds to zero without constructing a huge ratio.
     if decimal.is_zero() or decimal.adjusted() < -7:
         return 0
-    units = engine._round_units(Fraction(decimal) * multiplier)
-    return units if units <= engine.MAX_VALUE else None
+    units = round_units(Fraction(decimal) * multiplier)
+    return units if units <= MAX_VALUE else None
 
 
 def _provider_totals(attempt: ProductionAttempt) -> Iterable[engine.ProviderTotal]:

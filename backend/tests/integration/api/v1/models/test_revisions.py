@@ -533,6 +533,88 @@ class TestAddGcodeRevision:
 
 
 class TestUpdateRevision:
+    @pytest.mark.parametrize(
+        "selection",
+        [
+            pytest.param({}, id="omitted"),
+            pytest.param({"is_recommended": False}, id="false"),
+            pytest.param({"is_recommended": None}, id="null"),
+        ],
+    )
+    @pytest.mark.parametrize("another", [False, True], ids=["only", "with-newer"])
+    def test_keeps_the_recommendation_when_recording_a_failure(
+        self,
+        client: TestClient,
+        auth_headers,
+        model: Model,
+        make_file,
+        selection,
+        another,
+    ) -> None:
+        chosen = make_file(model, recommended=True)
+        if another:
+            make_file(model)
+        path = f"/api/v1/models/{model.id}"
+
+        updated = client.patch(
+            f"{path}/files/{chosen.id}/revision",
+            headers=auth_headers,
+            json={
+                "revision_status": "failed",
+                "revision_notes": "Layer shift",
+                **selection,
+            },
+        )
+
+        assert updated.status_code == 200, updated.text
+        fresh = client.get(path, headers=auth_headers)
+        assert fresh.status_code == 200, fresh.text
+        for result in (updated, fresh):
+            files = _gcode_files(result.json())
+            assert [f["id"] for f in files if f["is_recommended"]] == [chosen.id]
+            row = next(f for f in files if f["id"] == chosen.id)
+            assert row["revision_status"] == "failed"
+            assert row["revision_notes"] == "Layer shift"
+
+    def test_preserves_another_editors_recommendation(
+        self,
+        client: TestClient,
+        auth_headers,
+        model: Model,
+        make_file,
+        make_user,
+        headers_for,
+    ) -> None:
+        opened = make_file(model, recommended=True)
+        next_revision = make_file(model)
+        second_editor = headers_for(make_user("second-editor", superuser=True))
+        path = f"/api/v1/models/{model.id}"
+        initial = client.get(path, headers=auth_headers)
+        assert [
+            f["id"] for f in _gcode_files(initial.json()) if f["is_recommended"]
+        ] == [opened.id]
+        promoted = client.patch(
+            f"{path}/files/{next_revision.id}/revision",
+            headers=second_editor,
+            json={"is_recommended": True},
+        )
+        assert promoted.status_code == 200, promoted.text
+
+        updated = client.patch(
+            f"{path}/files/{opened.id}/revision",
+            headers=auth_headers,
+            json={"revision_status": "failed", "revision_notes": "Layer shift"},
+        )
+
+        assert updated.status_code == 200, updated.text
+        fresh = client.get(path, headers=second_editor)
+        assert fresh.status_code == 200, fresh.text
+        files = _gcode_files(fresh.json())
+        assert [f["id"] for f in files if f["is_recommended"]] == [next_revision.id]
+        saved = next(f for f in files if f["id"] == opened.id)
+        assert saved["revision_status"] == "failed"
+        assert saved["revision_notes"] == "Layer shift"
+
     def test_records_a_status_change_with_its_justification(
         self, client: TestClient, auth_headers, model: Model, make_file
     ) -> None:

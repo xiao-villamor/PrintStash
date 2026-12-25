@@ -26,10 +26,10 @@ from app.core.topology import (
     shared_runtime,
 )
 from app.db.session import get_session_factory, init_db
+from app.db.setup_state import is_configured
 from app.modules.administration.audit import (
     install_audit_listeners,
 )
-from app.modules.administration.config_repository import is_configured
 from app.modules.administration.runtime_config import (
     apply_environment_storage_provider,
     apply_overlay,
@@ -37,10 +37,7 @@ from app.modules.administration.runtime_config import (
 )
 from app.modules.backups.backup.recovery import inspect_restore_recovery
 from app.modules.printing.printer_hub import PrinterHub
-from app.modules.printing.printer_provider import (
-    build_provider_registry,
-    get_provider_client,
-)
+from app.modules.printing.printer_provider import build_provider_registry
 from app.modules.sources.library_watcher import LibraryWatcher
 from app.modules.storage.storage_backend.contracts import (
     StorageBackend,
@@ -503,18 +500,17 @@ async def _serve(app: FastAPI, prepared: PreparedProcess):
     previous_search = bind_search()
     printer_provider_registry = build_provider_registry()
     app.state.printer_provider_registry = printer_provider_registry
-    provider_builder = partial(get_provider_client, registry=printer_provider_registry)
     from app.modules.printing.jobs import bind_provider_builder
     from app.runtime.realtime import build_event_bus
 
-    bind_provider_builder(provider_builder)
+    bind_provider_builder(printer_provider_registry)
     bus = build_event_bus()
     app.state.event_bus = bus
     await bus.start()
     hub = PrinterHub(
         bus,
         session_factory=get_session_factory(),
-        provider_builder=provider_builder,
+        provider_builder=printer_provider_registry,
     )
     app.state.printer_hub = hub
     watcher = LibraryWatcher()

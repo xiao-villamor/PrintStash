@@ -1467,6 +1467,27 @@ describe("attachTaskToImportJob", () => {
     unsubscribe();
   });
 
+  it("advances a restored legacy Job only for newer API instants", async () => {
+    tc.trackImportJob("legacy", "Import parts");
+    async function sync(updated_at: string, progress: number) {
+      listJobs.mockResolvedValue([
+        aJob({ job_id: "legacy", state: "running", updated_at, progress }),
+      ]);
+      await tc.syncImportJobs();
+    }
+    await sync("2026-06-14T12:00:00", 30);
+    vi.resetModules();
+    tc = await loadTaskCenter();
+    expect(tc.listTasks()[0]).toMatchObject({
+      serverUpdatedAt: "2026-06-14T12:00:00",
+      progress: 30,
+    });
+    await sync("2026-06-14T12:01:00.000002Z", 50);
+    expect(tc.listTasks()[0]).toMatchObject({ progress: 50 });
+    await sync("2026-06-14T14:01:00.000001+02:00", 40);
+    expect(tc.listTasks()[0]).toMatchObject({ progress: 50 });
+  });
+
   it("keeps a running Job's newer progress over a late older snapshot", async () => {
     const taskId = tc.createTask({
       title: "Prepare parts.zip",

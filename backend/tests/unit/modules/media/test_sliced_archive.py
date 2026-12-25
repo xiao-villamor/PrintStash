@@ -40,6 +40,79 @@ class TestInspectSlicedArchive:
 
         assert inspect_sliced_archive(path) is None
 
+    def test_preserves_single_plate_estimates(self, tmp_path):
+        path = _sliced(
+            tmp_path,
+            {
+                "3D/3dmodel.model": "<model/>",
+                "Metadata/slice_info.config": """<config><plate>
+                    <metadata key="index" value="3"/>
+                    <metadata key="prediction" value="22.5"/>
+                    <metadata key="weight" value="0"/>
+                </plate></config>""",
+            },
+            plates=(3,),
+        )
+
+        result = inspect_sliced_archive(path)
+
+        assert result is not None
+        assert result.metadata == {
+            "estimated_time_s": 22,
+            "filament_weight_g": 0.0,
+            "printer_model": None,
+            "nozzle_diameter_mm": None,
+        }
+        assert result.plate_metadata == [{"number": 3, "metadata": result.metadata}]
+
+    @pytest.mark.parametrize(
+        ("prediction", "expected"),
+        [("2147483647.4", 2147483647), ("2147483647.5", None), ("2147483648", None)],
+    )
+    def test_bounds_rounded_plate_duration(self, tmp_path, prediction, expected):
+        path = _sliced(
+            tmp_path,
+            {
+                "3D/3dmodel.model": "<model/>",
+                "Metadata/slice_info.config": f"""<config><plate>
+                    <metadata key="index" value="1"/>
+                    <metadata key="prediction" value="{prediction}"/>
+                    <metadata key="weight" value="12"/>
+                </plate></config>""",
+            },
+        )
+
+        result = inspect_sliced_archive(path)
+
+        assert result is not None
+        assert result.metadata["estimated_time_s"] == expected
+        assert result.metadata["filament_weight_g"] == 12
+        assert result.plate_metadata == [{"number": 1, "metadata": result.metadata}]
+
+    def test_omits_matching_estimates_from_the_summary(self, tmp_path):
+        plates = "".join(
+            f"""<plate>
+                <metadata key="index" value="{number}"/>
+                <metadata key="prediction" value="60"/>
+                <metadata key="weight" value="5"/>
+                <metadata key="nozzle_diameters" value="0.4"/>
+            </plate>"""
+            for number in (3, 1)
+        )
+        path = _sliced(
+            tmp_path,
+            {
+                "3D/3dmodel.model": "<model/>",
+                "Metadata/slice_info.config": f"<config>{plates}</config>",
+            },
+            plates=(1, 3),
+        )
+
+        result = inspect_sliced_archive(path)
+
+        assert result is not None
+        assert result.metadata == {"printer_model": None, "nozzle_diameter_mm": 0.4}
+
     def test_reports_shared_printer_without_aggregating_plate_estimates(self, tmp_path):
         path = _sliced(
             tmp_path,

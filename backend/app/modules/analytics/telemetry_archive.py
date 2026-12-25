@@ -12,7 +12,11 @@ from pydantic import TypeAdapter
 
 from app.core.time import ensure_utc
 from app.modules.analytics.configuration import configured_analytics
-from app.modules.analytics.duckdb_telemetry import ledger_projection
+from app.modules.analytics.duckdb_telemetry import (
+    insert_duckdb_records,
+    ledger_projection,
+    reset_ledger_for_restore,
+)
 from app.modules.analytics.layout import TELEMETRY_LEDGER
 from app.modules.analytics.rollups import rebuild_duck_rollups
 from app.modules.analytics.telemetry import TelemetrySample
@@ -143,22 +147,13 @@ def restore_ledger(path: Path | None) -> None:
     if path is None and not config.path.is_file():
         return
     from app.modules.analytics.duckdb_projection import connect
-    from app.modules.analytics.duckdb_telemetry import (
-        clear_duckdb_ledger,
-        ensure_duckdb_ledger,
-        insert_duckdb_records,
-    )
-    from app.modules.analytics.telemetry import _ensure_duckdb_retention
 
     batches = read_ledger_batches(path) if path is not None else iter(())
     config.path.parent.mkdir(parents=True, exist_ok=True)
     with connect(config.path) as engine:
         engine.begin()
         try:
-            ensure_duckdb_ledger(engine)
-            clear_duckdb_ledger(engine)
-            _ensure_duckdb_retention(engine)
-            engine.execute("DELETE FROM printer_telemetry_retention")
+            reset_ledger_for_restore(engine)
             for batch in batches:
                 insert_duckdb_records(engine, [_record(row) for row in batch])
             rebuild_duck_rollups(engine)

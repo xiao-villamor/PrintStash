@@ -281,9 +281,9 @@ class _Ownership:
     rows: tuple[_OwnedRows, ...]
 
 
-def _owned[Row: tuple](
-    query: Select[Row], key: object, owners: Sequence[int] | None
-) -> Select[Row]:
+def _owned[*Columns](
+    query: Select[*Columns], key: object, owners: Sequence[int] | None
+) -> Select[*Columns]:
     return query if owners is None else query.where(col(key).in_(owners))
 
 

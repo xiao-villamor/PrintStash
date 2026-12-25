@@ -77,8 +77,9 @@ on an unmapped path. It also follows imports and named paths from the files each
 starts from, and fails when a change to one of them would leave the job out. Add the new
 starting files of a job to its `READERS`.
 
-`BACKEND_SUITES` in `scripts/ci_selection.py` is the backend matrix. Its rows are balanced by hand from the measured
-time of each job, and `deep-ci.yml` repeats them.
+`BACKEND_SUITES` in `scripts/ci_selection.py` owns the ordinary backend paths for
+both PR and Deep CI. Balance the suites by measured job time. Keep their names in
+`deep-ci.yml`, which also declares the resource-specific partitions.
 
 Pushes to `main` share one CI group. The active run finishes and only the newest
 waiting one is kept, so an intermediate commit can lack a result. Publishing needs

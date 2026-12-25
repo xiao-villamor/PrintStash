@@ -27,6 +27,8 @@ from tests.factories import (
     build_user,
     grant_collection_role,
 )
+from tests.factories.manufacturing import build_multipart_model_choice
+from tests.factories.protocols import MakeModel, MakeMultipartPart
 from tests.integration.modules.ingestion.library_transfer._archives import (
     seed_library,
 )
@@ -61,16 +63,28 @@ class TestPortableCompositions:
             archive_path.unlink(missing_ok=True)
 
     def test_collection_reader_archive_includes_shared_compositions(
-        self, db_session: Session, auth_headers: dict[str, str], tmp_path: Path
+        self,
+        db_session: Session,
+        auth_headers: dict[str, str],
+        tmp_path: Path,
+        make_model: MakeModel,
+        make_multipart_part: MakeMultipartPart,
     ) -> None:
         del auth_headers
         _user, model, _mesh = seed_library(db_session, tmp_path)
         collection = build_collection(db_session, "Shared shelf")
         model.collection_id = collection.id
         db_session.add(model)
+        private = make_model("Private cover")
         aggregate = build_multipart_model(
-            db_session, "Shared assembly", collection=collection
+            db_session,
+            "Shared assembly",
+            collection=collection,
+            cover_model_id=private.id,
         )
+        part = make_multipart_part(aggregate, "Base")
+        build_multipart_model_choice(db_session, part, private)
+        build_multipart_model_choice(db_session, part, model, sort_order=1)
         reader = build_user(db_session, "shared-reader")
         grant_collection_role(db_session, reader, collection)
         db_session.commit()
@@ -79,8 +93,11 @@ class TestPortableCompositions:
         try:
             with zipfile.ZipFile(archive_path) as archive:
                 manifest = json.loads(archive.read("manifest.json"))
-            assert [row["source_id"] for row in manifest["multipart_models"]] == [
-                aggregate.id
+            (composition,) = manifest["multipart_models"]
+            assert composition["source_id"] == aggregate.id
+            assert composition["parts"] == [
+                {"name": "Base", "choices": [{"model_source_id": model.id}]}
             ]
+            assert "cover_model_source_id" not in composition
         finally:
             archive_path.unlink(missing_ok=True)

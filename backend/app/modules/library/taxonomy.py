@@ -86,6 +86,10 @@ def _segments(raw_path: str | None) -> list[str]:
     return [s.strip() for s in (raw_path or "").split("/") if s.strip()]
 
 
+def has_collection_name(raw_path: str) -> bool:
+    return bool(_segments(raw_path))
+
+
 def _child_for_segment(
     session: Session, parent: Optional[Collection], segment: str
 ) -> Optional[Collection]:

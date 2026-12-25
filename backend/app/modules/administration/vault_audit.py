@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from sqlalchemy.exc import SQLAlchemyError
-from sqlalchemy.orm import lazyload
+from sqlalchemy.orm import class_mapper, lazyload
 from sqlmodel import Session, col, select
 
 import app.modules.backups.backup.blocked_deletions as backup_blocked_deletions
@@ -19,6 +19,7 @@ import app.modules.backups.backup.verification as backup_verification
 from app.core.errors import ErrorKind, OperationError
 from app.core.logging import get_logger
 from app.core.time import ensure_utc, utcnow
+from app.db import revision_choices
 from app.db.models import (
     ACTIVE_JOB_STATES,
     SENTINEL_MODEL_HASH,
@@ -34,6 +35,7 @@ from app.db.models import (
     Model,
     OwnedStorageObject,
     StorageObjectState,
+    User,
     VaultAuditFinding,
     VaultAuditFindingState,
     VaultAuditMode,
@@ -43,6 +45,8 @@ from app.db.models import (
 )
 from app.db.scopes import live
 from app.db.session import get_session_factory
+from app.db.stored_ids import stored_id
+from app.db.transactions import begin_write, rollback_on_failure
 from app.modules.administration import audit
 from app.modules.administration.vault_audit_results import finding_details
 from app.modules.backups.backup.contracts import BackupOwnershipVerification
@@ -108,7 +112,7 @@ def _repair_target(details: dict[str, object] | None, key: str) -> int:
 def finding_read(row: VaultAuditFinding) -> VaultAuditFindingRead:
     details = finding_details(row)
     return VaultAuditFindingRead(
-        id=row.id,
+        id=stored_id(row),
         run_id=row.run_id,
         code=row.code,
         severity=row.severity,
@@ -134,14 +138,17 @@ def read_run(
             session.exec(
                 select(VaultAuditFinding)
                 .where(VaultAuditFinding.run_id == row.id)
-                .order_by(VaultAuditFinding.severity.desc(), VaultAuditFinding.id.asc())  # type: ignore[attr-defined]
+                .order_by(
+                    col(VaultAuditFinding.severity).desc(),
+                    col(VaultAuditFinding.id).asc(),
+                )
             ).all()
         )
         severities = [finding.severity for finding in finding_rows]
     elif row.id is not None:
         severities = list(
             session.exec(
-                select(VaultAuditFinding.severity).where(
+                select(col(VaultAuditFinding.severity)).where(
                     VaultAuditFinding.run_id == row.id
                 )
             ).all()
@@ -184,7 +191,9 @@ def _sync_counts(session: Session, run: VaultAuditRun) -> None:
     session.flush()
     severities = list(
         session.exec(
-            select(VaultAuditFinding.severity).where(VaultAuditFinding.run_id == run.id)
+            select(col(VaultAuditFinding.severity)).where(
+                VaultAuditFinding.run_id == run.id
+            )
         ).all()
     )
     run.critical_count = severities.count(VaultAuditSeverity.CRITICAL)
@@ -283,7 +292,7 @@ def _add(
 ) -> None:
     session.add(
         VaultAuditFinding(
-            run_id=run.id,
+            run_id=stored_id(run),
             code=code,
             severity=severity,
             resource_type=resource_type,
@@ -453,9 +462,13 @@ def _check_artifact_cache(session: Session, run: VaultAuditRun) -> None:
 
 def _database_artifacts(session: Session):
     """Load each audit page with its live Files, Metadata presence and cover paths."""
+    mapper = class_mapper(Model)
     model_rows = session.exec(
         select(Model)
-        .options(lazyload(Model.tags), lazyload(Model.collection_rel))
+        .options(
+            lazyload(mapper.get_property("tags").class_attribute),
+            lazyload(mapper.get_property("collection_rel").class_attribute),
+        )
         .where(live(Model), Model.hash != SENTINEL_MODEL_HASH)
         .order_by(col(Model.id))
     )
@@ -712,14 +725,14 @@ def _check_background_jobs(session: Session, run: VaultAuditRun) -> None:
     pending_imports = session.exec(
         select(InboxItem).where(
             (
-                InboxItem.state.in_(
+                col(InboxItem.state).in_(
                     (InboxItemState.RESOLVING, InboxItemState.IMPORTING)
-                )  # type: ignore[attr-defined]
+                )
                 & (InboxItem.updated_at < cutoff)
             )
             | (
-                (InboxItem.state == InboxItemState.FAILED)
-                & (InboxItem.retryable.is_(True))  # type: ignore[union-attr]
+                (col(InboxItem.state) == InboxItemState.FAILED)
+                & (col(InboxItem.retryable).is_(True))
             )
         )
     ).all()
@@ -776,11 +789,11 @@ def _check_backups(
     rows = session.exec(
         select(OwnedStorageObject).where(
             (
-                OwnedStorageObject.backend.in_(("local", "backup-s3"))
-                | OwnedStorageObject.backend.startswith("backup-opendal-")
+                col(OwnedStorageObject.backend).in_(("local", "backup-s3"))
+                | col(OwnedStorageObject.backend).startswith("backup-opendal-")
             ),
-            OwnedStorageObject.object_kind.in_(("backup", "backup-legacy")),
-            OwnedStorageObject.state.in_(
+            col(OwnedStorageObject.object_kind).in_(("backup", "backup-legacy")),
+            col(OwnedStorageObject.state).in_(
                 (StorageObjectState.COMMITTED, StorageObjectState.BLOCKED)
             ),
         )
@@ -839,13 +852,17 @@ def _check_backups(
         # SQLite writer; result events still commit with record_success below.
         session.add(run)
         session.commit()
+        ownership_id = stored_id(row)
         try:
             result = (
                 backup_verification.verify_backup_ownership(
-                    int(row.id), progress=progress, fresh_remote=True, allocate=allocate
+                    ownership_id,
+                    progress=progress,
+                    fresh_remote=True,
+                    allocate=allocate,
                 )
                 if run.trigger == "scheduled"
-                else backup_verification.verify_backup_ownership(int(row.id))
+                else backup_verification.verify_backup_ownership(ownership_id)
             )
         except AuditWindowExpired:
             return
@@ -856,7 +873,7 @@ def _check_backups(
                 return
             logger.exception("backup %s could not be audited", row.id)
             result = BackupOwnershipVerification(
-                ownership_id=int(row.id),
+                ownership_id=ownership_id,
                 status="inaccessible",
                 error=type(exc).__name__,
             )
@@ -880,7 +897,7 @@ def _check_backups(
                 resource_type="backup",
                 identifier=source_ref,
                 details={
-                    "ownership_id": int(row.id),
+                    "ownership_id": ownership_id,
                     "location": location,
                     "provider_ref": row.provider_ref,
                     "error": result.error,
@@ -918,7 +935,7 @@ def _check_backups(
                 identifier=source_ref,
                 details={
                     "member": member,
-                    "ownership_id": int(row.id),
+                    "ownership_id": ownership_id,
                     "location": location,
                     "provider_ref": row.provider_ref,
                 },
@@ -1111,22 +1128,16 @@ def ignore_finding(
     return row
 
 
-def _restore_recommended(session: Session, model_id: int) -> bool:
-    files = session.exec(
-        select(File)
-        .where(File.model_id == model_id, File.file_type == FileType.GCODE, live(File))
-        .order_by(File.version.desc(), File.id.desc())  # type: ignore[attr-defined]
-    ).all()
-    if not files:
+def _restore_recommended(session: Session, model_id: int, user_id: int) -> bool:
+    actor = session.get(User, user_id)
+    if revision_choices.lock_live_model(session, model_id) is None:
         return False
-    for row in files:
-        row.is_recommended = False
-        session.add(row)
-    session.flush()
-    files[0].is_recommended = True
-    session.add(files[0])
-    session.commit()
-    return True
+    current = (
+        revision_choices.current_actor(session, actor) if actor is not None else None
+    )
+    if current is None or not current.is_superuser:
+        raise OperationError("admin_required", kind=ErrorKind.FORBIDDEN)
+    return revision_choices.repair_recommendation(session, model_id)
 
 
 def _source_readable(row: File) -> bool:
@@ -1191,17 +1202,52 @@ def _regenerate_thumbnail(session: Session, model_id: int) -> bool:
 def repair_finding(
     session: Session, finding_id: int, user_id: int
 ) -> VaultAuditFinding | None:
-    row = session.get(VaultAuditFinding, finding_id)
-    if row is None:
-        return None
-    if row.state == VaultAuditFindingState.RESOLVED:
+    with rollback_on_failure(session):
+        row = session.get(VaultAuditFinding, finding_id, populate_existing=True)
+        if row is None or row.state == VaultAuditFindingState.RESOLVED:
+            return row
+        reserve_writer = row.repair_action == "restore_recommended_revision"
+        if reserve_writer:
+            begin_write(session, immediate=True)
+            row = session.get(
+                VaultAuditFinding,
+                finding_id,
+                populate_existing=True,
+                with_for_update=True,
+            )
+        if (
+            row is None
+            or row.state == VaultAuditFindingState.RESOLVED
+            or not _apply_repair(session, row, user_id)
+        ):
+            if reserve_writer:
+                session.rollback()
+                if row is not None:
+                    session.refresh(row)
+            return row
+        row.state = VaultAuditFindingState.RESOLVED
+        row.resolved_at = utcnow()
+        row.resolved_by = user_id
+        session.add(row)
+        audit.record(
+            session,
+            action="audit.repair",
+            resource_type="vault_audit_finding",
+            resource_id=row.id,
+            actor_id=user_id,
+            diff={"code": row.code, "repair_action": row.repair_action},
+        )
+        session.refresh(row)
         return row
+
+
+def _apply_repair(session: Session, row: VaultAuditFinding, user_id: int) -> bool:
     details = finding_details(row)
     ok = False
     if row.repair_action == "regenerate_thumbnail":
         ok = _regenerate_thumbnail(session, _repair_target(details, "model_id"))
     elif row.repair_action == "restore_recommended_revision":
-        ok = _restore_recommended(session, _repair_target(details, "model_id"))
+        ok = _restore_recommended(session, _repair_target(details, "model_id"), user_id)
     elif row.repair_action == "reparse_metadata":
         ok = _reparse_metadata(session, _repair_target(details, "file_id"))
     elif row.repair_action == "retry_pending_import":
@@ -1220,7 +1266,6 @@ def repair_finding(
             item.retryable = True
             item.updated_at = utcnow()
             session.add(item)
-            session.commit()
             ok = True
     elif row.repair_action == "rescan_external_library":
         from app.modules.sources.external_library import scan_library
@@ -1231,20 +1276,4 @@ def repair_finding(
         ok = backup_blocked_deletions.retry_blocked_backup_deletion(
             session, _repair_target(details, "deletion_intent_id")
         )
-    if not ok:
-        return row
-    row.state = VaultAuditFindingState.RESOLVED
-    row.resolved_at = utcnow()
-    row.resolved_by = user_id
-    session.add(row)
-    session.commit()
-    session.refresh(row)
-    audit.record(
-        session,
-        action="audit.repair",
-        resource_type="vault_audit_finding",
-        resource_id=row.id,
-        actor_id=user_id,
-        diff={"code": row.code, "repair_action": row.repair_action},
-    )
-    return row
+    return ok

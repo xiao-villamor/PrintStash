@@ -4,14 +4,19 @@ from __future__ import annotations
 
 import json
 from collections import defaultdict
+from datetime import datetime
 from functools import lru_cache
 from itertools import batched
 from typing import NamedTuple, Optional
 
 from printstash_core.mesh.measurements import encode_volume
 from pydantic import ValidationError
-from sqlalchemy import Select, bindparam, case, func, text
-from sqlmodel import Session, select
+from sqlalchemy import NotNullable, Select, bindparam, case, func, text
+from sqlalchemy.orm import Session as SASession
+from sqlalchemy.orm import class_mapper, lazyload
+from sqlalchemy.orm.interfaces import LoaderOption
+from sqlmodel import Session, col, select
+from sqlmodel.sql.expression import Select as ModelSelect
 
 from app.core.time import ensure_utc
 from app.db.models import (
@@ -33,13 +38,14 @@ from app.db.models import (
     User,
 )
 from app.db.scopes import live
+from app.db.volume_metadata import read_volume
 from app.modules.derivatives.kinds import MESH_TYPES
 from app.modules.derivatives.sliced_reads import meshless_archives
 from app.modules.identity import rbac
 from app.modules.library import collection_tree
-from app.modules.library.volume_metadata import read_volume
 from app.modules.media.fingerprints import ALGORITHM_VERSION
 from app.modules.media.sliced_archive import SlicedGeometry
+from app.modules.media.thumbnail_urls import thumb_url
 from app.modules.printing.costing import (
     cost_profiles,
     match_cost_profile,
@@ -55,7 +61,6 @@ from app.schemas.models import (
 from app.schemas.orca import OrcaNativeContext
 
 from .extensions import similarity_summaries
-from .thumbnails import thumb_url
 from .viewer_meshes import viewer_mesh_urls
 
 # ---------------------------------------------------------------------------
@@ -107,9 +112,9 @@ def _file_tag_names(
     result: dict[int, list[str]] = defaultdict(list)
     rows = session.exec(
         select(FileTagLink.file_id, Tag.name)
-        .join(Tag, Tag.id == FileTagLink.tag_id)
-        .where(FileTagLink.file_id.in_(file_ids), live(Tag))  # type: ignore[union-attr]
-        .order_by(FileTagLink.file_id.asc(), Tag.name.asc())  # type: ignore[attr-defined]
+        .join(Tag, col(Tag.id) == col(FileTagLink.tag_id))
+        .where(col(FileTagLink.file_id).in_(file_ids), live(Tag))
+        .order_by(col(FileTagLink.file_id).asc(), col(Tag.name).asc())
     ).all()
     for file_id, name in rows:
         if file_id is not None:
@@ -127,7 +132,7 @@ def _file_reads_with_revisions(
     geometric_hashes = dict(
         session.exec(
             select(GeometryFingerprint.file_id, GeometryFingerprint.physical_hash_0)
-            .join(File, File.id == GeometryFingerprint.file_id)
+            .join(File, col(File.id) == col(GeometryFingerprint.file_id))
             .where(
                 File.model_id == model_id,
                 live(File),
@@ -154,7 +159,7 @@ def _file_reads_with_revisions(
     return [
         FileRead(
             sliced_geometry=SlicedGeometry.GCODE_ONLY if f.id in meshless else None,
-            id=f.id,  # type: ignore[arg-type]
+            id=f.id,
             model_id=f.model_id,
             original_filename=f.original_filename,
             file_type=f.file_type,
@@ -177,6 +182,20 @@ def _file_reads_with_revisions(
     ]
 
 
+def _sqlite_tag_links(session: SASession, model_ids: list[int]):
+    # SQLite can retain a one-row ANALYZE estimate after the catalog grows,
+    # preferring a full link scan even for one Model. The composite primary
+    # key is the covering index for this lookup; pin that access path.
+    return session.execute(
+        text(
+            "SELECT model_id, tag_id FROM model_tags "
+            "INDEXED BY sqlite_autoindex_model_tags_1 "
+            "WHERE model_id IN :model_ids"
+        ).bindparams(bindparam("model_ids", expanding=True)),
+        {"model_ids": model_ids},
+    ).all()
+
+
 class ModelTags(NamedTuple):
     by_model: dict[int, list[int]]
     names: dict[int, str]
@@ -188,25 +207,11 @@ def model_tags(session: Session, model_ids: list[int]) -> ModelTags:
     # Stale SQLite statistics can turn that join into a whole-catalog scan.
     # Read links and then tags by their own keys, without a parent-table join.
     if session.get_bind().dialect.name == "sqlite":
-        # SQLite can retain a one-row ANALYZE estimate after the catalog grows,
-        # preferring a full link scan even for one Model. The composite primary
-        # key is the covering index for this lookup; pin that access path.
-        tag_links = (
-            session.execute(
-                text(
-                    "SELECT model_id, tag_id FROM model_tags "
-                    "INDEXED BY sqlite_autoindex_model_tags_1 "
-                    "WHERE model_id IN :model_ids"
-                ).bindparams(bindparam("model_ids", expanding=True)),
-                {"model_ids": model_ids},
-            )
-            .tuples()
-            .all()
-        )
+        tag_links = _sqlite_tag_links(session, model_ids)
     else:
         tag_links = session.exec(
             select(ModelTagLink.model_id, ModelTagLink.tag_id).where(
-                ModelTagLink.model_id.in_(model_ids)  # type: ignore[union-attr]
+                col(ModelTagLink.model_id).in_(model_ids)
             )
         ).all()
     by_model: dict[int, list[int]] = defaultdict(list)
@@ -218,7 +223,7 @@ def model_tags(session: Session, model_ids: list[int]) -> ModelTags:
     linked = sorted({tag_id for tag_ids in by_model.values() for tag_id in tag_ids})
     for tag_ids in batched(linked, _TAG_LOOKUP, strict=False):
         names.update(
-            session.exec(select(Tag.id, Tag.name).where(Tag.id.in_(tag_ids))).all()  # type: ignore[union-attr]
+            session.exec(select(Tag.id, Tag.name).where(col(Tag.id).in_(tag_ids))).all()
         )
     return ModelTags(dict(by_model), names)
 
@@ -241,70 +246,74 @@ def _list_related_queries():
     return (
         select(ModelStar.model_id).where(
             ModelStar.user_id == bindparam("user_id"),
-            ModelStar.model_id.in_(bindparam("model_ids", expanding=True)),  # type: ignore[union-attr]
+            col(ModelStar.model_id).in_(bindparam("model_ids", expanding=True)),
         ),
         select(
             File.model_id,
-            func.count(File.id),
-            func.sum(case((File.file_type == FileType.GCODE, 1), else_=0)),
+            func.count(col(File.id)),
+            func.sum(case((col(File.file_type) == FileType.GCODE, 1), else_=0)),
         )
-        .where(File.model_id.in_(bindparam("model_ids", expanding=True)), live(File))  # type: ignore[union-attr]
-        .group_by(File.model_id),
-        select(
-            File.model_id,
-            File.id,
-            Metadata.bbox_x_mm,
-            Metadata.bbox_y_mm,
-            Metadata.bbox_z_mm,
-        )
-        .outerjoin(Metadata, Metadata.file_id == File.id)  # type: ignore[arg-type]
         .where(
-            File.model_id.in_(bindparam("model_ids", expanding=True)),  # type: ignore[union-attr]
-            File.file_type.in_(MESH_TYPES),  # type: ignore[attr-defined]
+            col(File.model_id).in_(bindparam("model_ids", expanding=True)), live(File)
+        )
+        .group_by(col(File.model_id)),
+        ModelSelect[int, int, float | None, float | None, float | None](
+            col(File.model_id),
+            NotNullable(col(File.id)),
+            col(Metadata.bbox_x_mm),
+            col(Metadata.bbox_y_mm),
+            col(Metadata.bbox_z_mm),
+        )
+        .outerjoin(Metadata, col(Metadata.file_id) == col(File.id))
+        .where(
+            col(File.model_id).in_(bindparam("model_ids", expanding=True)),
+            col(File.file_type).in_(MESH_TYPES),
             live(File),
         )
-        .order_by(File.model_id.asc(), File.version.desc()),
+        .order_by(col(File.model_id).asc(), col(File.version).desc()),
         select(File.model_id, File.revision_status, File.revision_label).where(
-            File.model_id.in_(bindparam("model_ids", expanding=True)),  # type: ignore[union-attr]
+            col(File.model_id).in_(bindparam("model_ids", expanding=True)),
             live(File),
             File.is_recommended == True,  # noqa: E712
         ),
         select(
             File.model_id,
-            Printer.id,
+            NotNullable(col(Printer.id)),
             Printer.name,
-            func.count(PrinterFile.id),
+            func.count(col(PrinterFile.id)),
         )
-        .join(PrinterFile, PrinterFile.file_id == File.id)
-        .join(Printer, Printer.id == PrinterFile.printer_id)
+        .join(PrinterFile, col(PrinterFile.file_id) == col(File.id))
+        .join(Printer, col(Printer.id) == col(PrinterFile.printer_id))
         .where(
-            File.model_id.in_(bindparam("model_ids", expanding=True)),  # type: ignore[union-attr]
+            col(File.model_id).in_(bindparam("model_ids", expanding=True)),
             File.file_type == FileType.GCODE,
             live(File),
             live(Printer),
-            PrinterFile.missing_since.is_(None),  # type: ignore[union-attr]
+            col(PrinterFile.missing_since).is_(None),
         )
-        .group_by(File.model_id, Printer.id, Printer.name)
-        .order_by(Printer.name.asc()),
+        .group_by(col(File.model_id), col(Printer.id), col(Printer.name))
+        .order_by(col(Printer.name).asc()),
         select(File.model_id, Metadata)
-        .join(File, File.id == Metadata.file_id)
+        .join(File, col(File.id) == col(Metadata.file_id))
         .where(
-            File.model_id.in_(bindparam("model_ids", expanding=True)),  # type: ignore[union-attr]
+            col(File.model_id).in_(bindparam("model_ids", expanding=True)),
             File.file_type == FileType.GCODE,
             live(File),
         )
         .order_by(
-            File.model_id.asc(),
-            File.uploaded_at.desc(),
-            File.id.desc(),  # type: ignore[attr-defined]
+            col(File.model_id).asc(),
+            col(File.uploaded_at).desc(),
+            col(File.id).desc(),
         ),
-        select(
-            PrintJob.model_id,
-            func.sum(case((PrintJob.state == PrintJobState.COMPLETED, 1), else_=0)),
+        ModelSelect[int, int, int, datetime | None, float | None, float | None](
+            col(PrintJob.model_id),
+            func.sum(
+                case((col(PrintJob.state) == PrintJobState.COMPLETED, 1), else_=0)
+            ),
             func.sum(
                 case(
                     (
-                        PrintJob.state.in_(
+                        col(PrintJob.state).in_(
                             [PrintJobState.COMPLETED, PrintJobState.FAILED]
                         ),
                         1,
@@ -317,10 +326,10 @@ def _list_related_queries():
             func.sum(PrintJob.cost),
         )
         .where(
-            PrintJob.model_id.in_(bindparam("model_ids", expanding=True)),
+            col(PrintJob.model_id).in_(bindparam("model_ids", expanding=True)),
             live(PrintJob),
-        )  # type: ignore[union-attr]
-        .group_by(PrintJob.model_id),
+        )
+        .group_by(col(PrintJob.model_id)),
     )
 
 
@@ -348,7 +357,11 @@ def mesh_facts(
     return mesh_file_ids, bounding_boxes
 
 
-def _hydrate_list_rows(
+def lazy_model_tags() -> LoaderOption:
+    return lazyload(class_mapper(Model).get_property("tags").class_attribute)
+
+
+def hydrate_list_rows(
     session: Session, user: User, rows: list[Model]
 ) -> list[ModelListItem]:
     """Compose one already-ordered Model page with bounded batch queries."""

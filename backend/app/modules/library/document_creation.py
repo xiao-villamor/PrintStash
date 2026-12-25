@@ -16,6 +16,7 @@ from sqlmodel import Session, col, select
 from app.core.errors import ErrorKind, OperationError
 from app.db.models import CollectionRole, Document, DocumentKind, User
 from app.db.projections import content_changed
+from app.db.stored_ids import stored_id
 from app.modules.identity import rbac
 from app.modules.library import document_access
 from app.schemas.documents import DocumentCreate
@@ -90,7 +91,7 @@ def create_markdown(
         if created is None:
             raise
         return created
-    content_changed(session, "document", [document.id])
+    content_changed(session, "document", [stored_id(document)])
     session.commit()
     session.refresh(document)
     return document

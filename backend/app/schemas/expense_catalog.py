@@ -5,12 +5,12 @@ from typing import Annotated, Literal, Self
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
 
 from app.core.time import ensure_utc
+from app.db.models.expense_catalog import ExpenseScope
 from app.schemas.expenses import (
     Amount,
     CurrencyCode,
     DecimalText,
     ExpenseLine,
-    ExpenseScope,
     Label,
     PositiveQuantity,
     RowId,

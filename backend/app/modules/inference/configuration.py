@@ -11,7 +11,7 @@ from printstash_core.inference import EmbeddingError, EmbeddingSpace
 from printstash_core.inference.chat import ChatInput
 from printstash_core.inference.model_capabilities import capabilities_for_identity
 from pydantic import SecretStr
-from sqlmodel import Session, select
+from sqlmodel import Session, col, select
 
 from app.core.errors import ErrorKind, OperationError
 from app.db.models import InferenceEndpoint
@@ -40,6 +40,8 @@ def read(row: InferenceEndpoint) -> EndpointRead:
     capabilities = capabilities_for_identity(
         config.model_repo, config.revision, row.native_dimension
     )
+    if row.id is None:
+        raise ValueError("inference_endpoint_id_missing")
     return EndpointRead(
         id=row.id,
         kind=row.kind,
@@ -71,7 +73,7 @@ def list_endpoints(session: Session) -> list[EndpointRead]:
     return [
         read(row)
         for row in session.exec(
-            select(InferenceEndpoint).order_by(InferenceEndpoint.id).limit(64)
+            select(InferenceEndpoint).order_by(col(InferenceEndpoint.id)).limit(64)
         ).all()
     ]
 
@@ -116,6 +118,8 @@ def create(session: Session, proposal: EndpointProposal) -> EndpointRead:
     dialect = None
     try:
         if proposal.kind == "embedding":
+            if proposal.native_dimension is None:
+                raise EmbeddingError("embedding_space_invalid")
             space = EmbeddingSpace(
                 model_key=endpoint.model,
                 model_revision=endpoint.revision,
@@ -187,7 +191,7 @@ def embedding_provider(
         from app.core.config import settings
         from app.db.session import get_session_factory
         from app.modules.inference.model_cache import for_space
-        from app.modules.search.settings import settings as search_settings
+        from app.modules.inference.search_settings import settings as search_settings
 
         if not search_settings(session).local_models_enabled:
             raise EmbeddingError("embedding_local_disabled")

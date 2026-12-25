@@ -18,10 +18,12 @@ class TestInsightSubscriptions:
         for kind in (InsightKind.SPOOL_SHORTAGE, InsightKind.DURATION_DRIFT):
             set_insight_subscription(db_session, actor, channel.id, kind, True)
 
-        assert subscriptions_for_channel(db_session, actor, channel.id) == [
-            InsightKind.DURATION_DRIFT,
-            InsightKind.SPOOL_SHORTAGE,
-        ]
+        kinds = subscriptions_for_channel(db_session, actor, channel.id)
+
+        assert isinstance(kinds, list)
+        first, second = kinds
+        assert first is InsightKind.DURATION_DRIFT
+        assert second is InsightKind.SPOOL_SHORTAGE
 
     def test_keeps_one_row_for_a_repeated_opt_in(self, db_session, make_user):
         actor = make_user(superuser=True)

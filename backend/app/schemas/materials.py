@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from datetime import datetime
 from typing import Annotated, Literal
 
 from pydantic import (
@@ -13,6 +12,7 @@ from pydantic import (
 )
 
 from app.db.models import MaterialSlotState, MaterialSource
+from app.schemas.instants import UtcInstant, VersionInstant
 from app.schemas.print_spools import SpoolSelectionTarget
 
 MAX_MANUAL_TOOLS = 16
@@ -76,7 +76,7 @@ class MaterialSlotWrite(BaseModel):
 class ManualMaterialStateUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    expected_updated_at: datetime | None = None
+    expected_updated_at: VersionInstant | None = None
     mode: Literal["replace", "merge"] = "replace"
     tools: list[MaterialToolWrite | MaterialNozzleWrite] = Field(
         default_factory=list, max_length=MAX_MANUAL_TOOLS
@@ -102,7 +102,7 @@ class MaterialToolRead(BaseModel):
     label: str
     nozzle_diameter_mm: float | None = None
     source: MaterialSource
-    observed_at: datetime | None = None
+    observed_at: UtcInstant | None = None
     stale: bool = False
 
 
@@ -129,13 +129,13 @@ class MaterialSlotRead(BaseModel):
             "Box slot. Inventory is unverified."
         ),
     )
-    observed_at: datetime | None = None
+    observed_at: UtcInstant | None = None
     stale: bool = False
 
 
 class PrinterMaterialStateRead(BaseModel):
     printer_id: int
-    updated_at: datetime
+    updated_at: UtcInstant
     provider_sync_enabled: bool
     tools: list[MaterialToolRead]
     slots: list[MaterialSlotRead]

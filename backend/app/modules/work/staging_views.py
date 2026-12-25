@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from pathlib import Path
 
 from sqlmodel import Session, col, select
 from sqlmodel.sql.expression import SelectOfScalar
@@ -11,16 +10,7 @@ from sqlmodel.sql.expression import SelectOfScalar
 from app.db.models import IngestRequest, StagingLease
 from app.schemas.jobs import JobStagingSummary, JobStatus
 
-from .staging_leases import _entry_present, _matching_path, _quarantine_entry_path
-
-
-def _releasable(lease: StagingLease) -> bool:
-    if lease.capture_upload_slot_origin_id is not None:
-        return False
-    return _matching_path(lease) is not None or (
-        not _entry_present(Path(lease.path))
-        and not _entry_present(_quarantine_entry_path(Path(lease.path), lease.id))
-    )
+from .staging_receipts import releasable
 
 
 def summary(
@@ -34,7 +24,7 @@ def summary(
         lease_count=len(leases),
         earliest_expiry=min(lease.expires_at for lease in leases),
         discard_available=(
-            status.terminal and ingest and all(_releasable(lease) for lease in leases)
+            status.terminal and ingest and all(releasable(lease) for lease in leases)
         ),
     )
 

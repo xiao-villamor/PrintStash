@@ -845,6 +845,9 @@ class TestRecovery:
             )
 
 
+@pytest.mark.filterwarnings(
+    "error:The Result.tuples:sqlalchemy.exc.SADeprecationWarning"
+)
 class TestInFlightReads:
     """Lane depth and the active list read only what is in flight.
 

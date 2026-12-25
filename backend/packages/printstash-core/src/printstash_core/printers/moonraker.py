@@ -71,6 +71,13 @@ class MoonrakerError(RuntimeError):
         self.invalid_response = invalid_response
 
 
+class _InvalidResponse(MoonrakerError):
+    code = "provider_invalid_response"
+
+    def __init__(self, message: str) -> None:
+        super().__init__(message, invalid_response=True)
+
+
 class _StartOutcomeUnknown(MoonrakerError):
     code = "dispatch_outcome_unknown"
 
@@ -84,6 +91,7 @@ class _AlreadyPrinting(MoonrakerError):
     code = StartRefusal.BUSY.value
 
 
+_GCODE_FILES_PATH = "/server/files/list?root=gcodes"
 _SD_BUSY = re.compile(r'"message":\s*"SD busy"')
 
 _PRE_SEND_ERRORS = (
@@ -220,6 +228,7 @@ class MoonrakerClient:
         path: str,
         *,
         timeout: float | None = None,
+        expected_status: int | None = None,
         require_gcode_receipt: bool = False,
         **kwargs: Any,
     ) -> dict[str, Any]:
@@ -240,6 +249,8 @@ class MoonrakerClient:
                 f"moonraker {response.status_code}: {response.text[:200]}",
                 status_code=response.status_code,
             )
+        if expected_status is not None and response.status_code != expected_status:
+            raise _InvalidResponse("unexpected Moonraker response status")
         try:
             payload: object = response.json()
         except ValueError:
@@ -247,10 +258,7 @@ class MoonrakerClient:
                 raise MoonrakerError("no G-code receipt") from None
             return {"raw": response.text}
         if not isinstance(payload, dict):
-            raise MoonrakerError(
-                "invalid Moonraker response: expected a JSON object",
-                invalid_response=True,
-            )
+            raise _InvalidResponse("invalid Moonraker response: expected a JSON object")
         if require_gcode_receipt and (
             payload.get("result") != "ok" or "error" in payload
         ):
@@ -493,12 +501,18 @@ class MoonrakerClient:
         return await self.query_configfile()
 
     async def list_gcode_files(self) -> dict[str, Any]:
-        return await self._request("GET", "/server/files/list?root=gcodes")
+        return await self._request("GET", _GCODE_FILES_PATH)
 
     async def list_files(self) -> list[Mapping[str, Any]]:
-        body = await self.list_gcode_files()
-        result = body.get("result", [])
-        return cast(list[Mapping[str, Any]], result) if isinstance(result, list) else []
+        body = await self._request("GET", _GCODE_FILES_PATH, expected_status=200)
+        result = body.get("result")
+        if "error" in body or not isinstance(result, list):
+            raise _InvalidResponse("invalid Moonraker file listing")
+        for entry in result:
+            path = entry.get("path") if isinstance(entry, dict) else None
+            if not isinstance(path, str) or not path.strip().lstrip("/").strip():
+                raise _InvalidResponse("invalid Moonraker file entry")
+        return result
 
     async def delete_gcode_file(self, remote_filename: str) -> dict[str, Any]:
         encoded = "/".join(quote(part, safe="") for part in remote_filename.split("/"))

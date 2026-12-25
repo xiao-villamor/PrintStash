@@ -30,6 +30,7 @@ jobs:
     outputs:
       jobs: ${{ steps.select.outputs.jobs }}
       backend: ${{ steps.select.outputs.backend }}
+      workflows: ${{ steps.select.outputs.workflows }}
       proven: ${{ steps.select.outputs.proven }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -99,6 +100,9 @@ jobs:
           runner=(uv run --no-project --python 3.14 --with-requirements scripts/comment-requirements.txt python)
           "${runner[@]}" scripts/test_check_sizes.py
           "${runner[@]}" scripts/check_sizes.py --base HEAD^1
+      - name: Preserve merged Alembic revisions
+        if: matrix.suite == 'repository'
+        run: uv run --locked python scripts/check_migrations.py --base HEAD^1
       - name: Keep type-checked files checked
         if: matrix.suite == 'repository'
         run: uv run --locked python scripts/check_type_scope.py --base HEAD^1
@@ -132,7 +136,7 @@ jobs:
         run: uv run --locked python scripts/check_pyright.py
       - name: Check required modules with ty
         if: matrix.suite == 'unit'
-        run: uv run --locked python scripts/check_ty.py --required
+        run: uv run --locked --extra dev --extra full --extra gpu python scripts/check_ty.py --required
       - name: Prepare PID namespace qualification
         if: matrix.suite == 'integration-platform'
         run: |
@@ -140,8 +144,42 @@ jobs:
             sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           fi
           unshare --user --map-root-user --pid --fork /usr/bin/true
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        if: matrix.suite == 'repository' && needs.select.outputs.workflows == 'true'
+        with:
+          version: 10
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: matrix.suite == 'repository' && needs.select.outputs.workflows == 'true'
+        with:
+          node-version: "24"
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
+      - name: Install frontend
+        if: matrix.suite == 'repository' && needs.select.outputs.workflows == 'true'
+        working-directory: frontend
+        run: pnpm install --frozen-lockfile
+      - name: Verify the mapped workflow assertions
+        id: mapped
+        if: matrix.suite == 'repository' && needs.select.outputs.workflows == 'true'
+        working-directory: .
+        run: python3 scripts/check_workflow_tests.py
+      - name: Check mapped test outcome
+        if: matrix.suite == 'repository'
+        env:
+          REQUESTED: ${{ needs.select.outputs.workflows }}
+          RESULT: ${{ steps.mapped.outcome }}
+        run: |
+          case "$REQUESTED:$RESULT" in
+            true:success|false:skipped) ;;
+            *) echo "Mapped test result does not match the selection" >&2; exit 1 ;;
+          esac
       - name: Test backend once without external resources
-        run: ./scripts/test.sh pr ${{ matrix.paths }} -q --durations=20
+        env:
+          SUITE: ${{ matrix.suite }}
+        run: |
+          targets=$(python3 ../scripts/ci_selection.py --backend-paths "$SUITE")
+          mapfile -t paths <<< "$targets"
+          ./scripts/test.sh pr "${paths[@]}" -q --durations=20 --critical-suite="$SUITE"
       - name: Keep the native module for pull requests
         if: >-
           github.ref == 'refs/heads/main' && matrix.suite == 'unit'
@@ -333,6 +371,7 @@ jobs:
       - name: Verify model lifecycle and backup recovery
         working-directory: frontend
         env:
+          PRINTSTASH_CRITICAL: pr-smoke
           PLAYWRIGHT_HTML_OUTPUT_DIR: playwright-report/pr-smoke
         run: pnpm test:e2e:pr --fail-on-flaky-tests --output=test-results/pr-smoke
       - name: Allow installations their own mount namespace
@@ -586,11 +625,15 @@ jobs:
                 "integration-library-media", "integration-administration",
                 "integration-domains-b", "repository"] | sort) as $suites
             | (.select.outputs.jobs | fromjson) as $selected
-            | (.select.outputs.backend | fromjson | map(.suite) | sort) as $rows
+            | (.select.outputs.backend | fromjson) as $matrix
+            | ($matrix | map(.suite) | sort) as $rows
             | (.select.outputs.proven | fromjson) as $proven
             | ($proven.targets | map(select(startswith("backend:") | not))) as $proven_jobs
             | ($proven.targets | map(select(startswith("backend:")) | ltrimstr("backend:"))) as $proven_suites
             | .select.result == "success"
+            and ($matrix | type == "array" and all(.[]; keys == ["suite"]))
+            and (.select.outputs.workflows == "true"
+              or ($event == "pull_request" and .select.outputs.workflows == "false"))
             and keys == ($all + ["select"] | sort)
             and ($selected | index("backend")) != null
             and $selected - $all == []

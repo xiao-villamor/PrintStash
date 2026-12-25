@@ -1,6 +1,6 @@
 """DuckDB adapter for the Statistics metric reader."""
 
-from collections.abc import Iterable, Iterator, Sequence
+from collections.abc import Generator, Iterable, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -633,7 +633,7 @@ class DuckDBMetricReader:
         self.path = path
 
     @contextmanager
-    def _engine(self) -> "Iterator[DuckDBPyConnection]":
+    def _engine(self) -> "Generator[DuckDBPyConnection]":
         try:
             with connect(self.path) as engine:
                 yield engine

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import re
 from enum import Enum
+from pathlib import Path
 
 import pytest
 
@@ -20,11 +21,20 @@ MODELS_TS = REPO_ROOT / "frontend/src/types/models.ts"
 CONFIG_TS = REPO_ROOT / "frontend/src/types/config.ts"
 
 
-def _union(name: str, source_file=MODELS_TS) -> set[str]:
-    source = source_file.read_text()
-    match = re.search(rf"export type {name} =(.*?);", source, re.S)
+def _union(name: str, source_file: Path = MODELS_TS) -> set[str]:
+    source = re.sub(r"//[^\n]*|/\*.*?\*/", " ", source_file.read_text(), flags=re.S)
+    match = re.search(rf"^\s*export type {name}\s*=\s*\|?([^;]*);", source, re.M)
     assert match is not None, f"{name} is not declared in {source_file.name}"
-    return set(re.findall(r'"([^"]+)"', match.group(1)))
+    values: set[str] = set()
+    for member in match.group(1).split("|"):
+        literal = re.fullmatch(r"""(["'])([a-zA-Z0-9_.-]+)\1""", member.strip())
+        assert literal is not None, (
+            f"{name}: expected a string literal, got {member.strip()!r}"
+        )
+        value = literal.group(2)
+        assert value not in values, f"{name}: duplicate value {value!r}"
+        values.add(value)
+    return values
 
 
 class TestUnions:
@@ -38,3 +48,43 @@ class TestUnions:
         assert _union("LibrarySourceKind", CONFIG_TS) == {
             member.value for member in LibrarySourceKind
         }
+
+    def test_reads_only_literal_members(self, tmp_path: Path) -> None:
+        source = tmp_path / "types.ts"
+        source.write_text(
+            """// export type Example = "stale";
+            export type Example =
+              | "a" /* | "unused"; */
+              | 'b';"""
+        )
+
+        assert _union("Example", source) == {"a", "b"}
+
+    @pytest.mark.parametrize(
+        "body",
+        [
+            '"a" | string',
+            'Other | "a"',
+            '"a" | `prefix.${string}`',
+            '"a" & Other',
+            '"a" /* ; */ | string',
+            '"a" // ;\n | string',
+            '"a" || "b"',
+            '"a" |',
+            "\"a'",
+            "",
+        ],
+    )
+    def test_rejects_invalid_members(self, tmp_path: Path, body: str) -> None:
+        source = tmp_path / "types.ts"
+        source.write_text(f"export type Example = {body};")
+
+        with pytest.raises(AssertionError, match="Example.*literal"):
+            _union("Example", source)
+
+    def test_rejects_duplicate_values(self, tmp_path: Path) -> None:
+        source = tmp_path / "types.ts"
+        source.write_text("""export type Example = "a" | 'a';""")
+
+        with pytest.raises(AssertionError, match="Example.*duplicate.*'a'"):
+            _union("Example", source)

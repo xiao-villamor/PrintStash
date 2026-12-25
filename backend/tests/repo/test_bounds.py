@@ -16,6 +16,7 @@ import tomllib
 from pathlib import Path
 
 import pytest
+import pytest_asyncio
 import yaml
 from starlette.applications import Starlette
 from starlette.routing import WebSocketRoute
@@ -135,6 +136,21 @@ async def _keep_talking(websocket: WebSocket) -> None:
 async def _say_goodbye(websocket: WebSocket) -> None:
     await websocket.send_json("frame")
     await websocket.close(code=1008)
+
+
+class TestFixtureIsolation:
+    @pytest_asyncio.fixture
+    async def fixture_loop(self):
+        loop = asyncio.get_running_loop()
+        yield loop
+        assert asyncio.get_running_loop() is loop
+
+    @pytest.mark.asyncio
+    async def test_async_fixture_uses_the_test_loop(
+        self, fixture_loop, pytestconfig
+    ) -> None:
+        assert pytestconfig.getini("asyncio_default_fixture_loop_scope") == "function"
+        assert asyncio.get_running_loop() is fixture_loop
 
 
 class TestLimitForEveryTest:

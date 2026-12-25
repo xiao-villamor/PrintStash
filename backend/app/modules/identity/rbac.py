@@ -4,7 +4,16 @@ from __future__ import annotations
 
 from typing import Iterable, cast
 
-from sqlalchemy import ColumnElement, NotNullable, Select, func, literal, or_, true
+from sqlalchemy import (
+    ColumnElement,
+    NotNullable,
+    Select,
+    SQLColumnExpression,
+    func,
+    literal,
+    or_,
+    true,
+)
 from sqlalchemy import select as sa_select
 from sqlalchemy.dialects.postgresql import insert as postgres_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
@@ -20,6 +29,7 @@ from app.db.models import (
     CollectionPermission,
     CollectionRole,
     Model,
+    MultipartModel,
     User,
 )
 from app.db.scopes import live, trashed
@@ -148,6 +158,24 @@ def require_collection_role(
     raise OperationError("collection_permission_denied", kind=ErrorKind.FORBIDDEN)
 
 
+def require_multipart_model(
+    session: Session,
+    user: User,
+    aggregate_id: int,
+    minimum: CollectionRole,
+    *,
+    include_trashed: bool = False,
+) -> MultipartModel:
+    statement = select(MultipartModel).where(MultipartModel.id == aggregate_id)
+    if not include_trashed:
+        statement = statement.where(live(MultipartModel))
+    aggregate = session.exec(statement).first()
+    if aggregate is None:
+        raise OperationError("multipart_model_not_found", kind=ErrorKind.NOT_FOUND)
+    require_collection_role(session, user, aggregate.collection_id, minimum)
+    return aggregate
+
+
 def accessible_collection_ids_stmt(
     session: Session,
     user: User,
@@ -196,7 +224,7 @@ def accessible_collection_ids_stmt(
     )
 
 
-def in_live_folder(folder: ColumnElement) -> ColumnElement[bool]:
+def in_live_folder(folder: SQLColumnExpression[int | None]) -> ColumnElement[bool]:
     """Whether column ``folder`` names the root or a folder outside the Trash.
 
     Each row looks its own folder up. Listing every live folder to test a page
@@ -211,7 +239,7 @@ def in_live_folder(folder: ColumnElement) -> ColumnElement[bool]:
     )
 
 
-def among_live_folders(folder: ColumnElement) -> ColumnElement[bool]:
+def among_live_folders(folder: SQLColumnExpression[int | None]) -> ColumnElement[bool]:
     """The answer of ``in_live_folder``, for a read that checks most of the library.
 
     One list serves every row, and PostgreSQL can share the rows among workers.
@@ -222,7 +250,7 @@ def among_live_folders(folder: ColumnElement) -> ColumnElement[bool]:
 
 
 def live_folder_scope(
-    folder: ColumnElement, user: User, visible: SelectOfScalar[int]
+    folder: SQLColumnExpression[int | None], user: User, visible: SelectOfScalar[int]
 ) -> ColumnElement[bool]:
     """Restrict column ``folder`` to live folders *user* reaches.
 
@@ -328,7 +356,7 @@ def grant_all_collection_trees(
         .outerjoin(parent, col(parent.id) == Collection.parent_id)
         .where(
             live(Collection),
-            or_(col(parent.id).is_(None), col(parent.deleted_at).is_not(None)),
+            or_(col(parent.id).is_(None), trashed(parent)),
         )
     )
     statement = insert(table).from_select(

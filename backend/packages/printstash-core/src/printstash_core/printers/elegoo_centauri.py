@@ -26,6 +26,7 @@ from pycentauri.client import Printer, PrinterError
 from .contracts import PrinterClient, SnapshotCallback
 from .history import HistoryPage, ProviderRun, RunOutcome
 from .models import (
+    CHAMBER_SENSOR,
     Capability,
     ElegooCentauriConfig,
     PrintArtifactFormat,
@@ -34,6 +35,7 @@ from .models import (
     ProviderCapabilities,
     ProviderError,
     ProviderId,
+    progress_fraction,
 )
 
 
@@ -183,6 +185,38 @@ def _history_run(
         if finished_at is not None
         else None,
     )
+
+
+async def _validated_status(read: Awaitable[object]) -> object:
+    try:
+        return await read
+    except ValueError, TypeError, OverflowError:
+        raise ElegooCentauriError(
+            "Invalid Centauri status", code="provider_invalid_response"
+        ) from None
+
+
+def _reported_progress(
+    status: object, raw: Mapping[str, Any], connection: _CentauriConnection | None
+) -> float | None:
+    info = raw.get("PrintInfo")
+    value = (
+        info.get("Progress")
+        if isinstance(info, Mapping)
+        else getattr(status, "progress", None)
+    )
+    progress = progress_fraction(value)
+    if "_cc2" in raw and value == 0:
+        result = getattr(connection, "_last_full_result", None)
+        if isinstance(result, Mapping):
+            machine = result.get("machine_status")
+            if (
+                getattr(connection, "_latest_status", None) is not status
+                or not isinstance(machine, Mapping)
+                or "progress" not in machine
+            ):
+                return None
+    return progress
 
 
 def _sdcp_data(message: object) -> Mapping[str, Any]:
@@ -368,16 +402,19 @@ class ElegooCentauriClient:
         self._unsupported()
 
     async def query_status(self) -> dict[str, Any]:
-        status = await self._with_connection(
-            False, lambda connection: connection.status()
-        )
-        return {"result": {"status": self.normalize_status(status)}}
+        async def read(connection: _CentauriConnection) -> dict[str, Any]:
+            status = await _validated_status(connection.status())
+            return self.normalize_status(status, connection=connection)
+
+        return {"result": {"status": await self._with_connection(False, read)}}
 
     async def query_snapshot(self) -> PrinterSnapshot:
         return PrinterSnapshot.from_legacy_payload(await self.query_status())
 
     @staticmethod
-    def normalize_status(status: object) -> dict[str, Any]:
+    def normalize_status(
+        status: object, *, connection: _CentauriConnection | None = None
+    ) -> dict[str, Any]:
         print_state = getattr(status, "print_status", None)
         state_map = {
             5: "paused",
@@ -406,11 +443,7 @@ class ElegooCentauriClient:
                 cast(int, print_state),
                 "standby" if print_state is None else "unknown",
             )
-        raw_progress = getattr(status, "progress", 0)
-        try:
-            progress = float(raw_progress or 0) / 100.0
-        except TypeError, ValueError:
-            progress = 0.0
+        progress = _reported_progress(status, raw_mapping, connection)
         print_info = getattr(status, "print_info", None)
         task_id = getattr(print_info, "task_id", None) if print_info else None
         message = raw_mapping.get("Message") or raw_mapping.get("Error") or ""
@@ -430,7 +463,7 @@ class ElegooCentauriClient:
                 if isinstance(task_id, str) and task_id.strip()
                 else None,
             },
-            "virtual_sdcard": {"progress": max(0.0, min(1.0, progress))},
+            "virtual_sdcard": {"progress": progress},
             "heater_bed": {
                 "temperature": getattr(status, "temp_bed", None),
                 "target": getattr(status, "temp_bed_target", None),
@@ -439,9 +472,7 @@ class ElegooCentauriClient:
                 "temperature": getattr(status, "temp_nozzle", None),
                 "target": getattr(status, "temp_nozzle_target", None),
             },
-            "temperature_sensor chamber": {
-                "temperature": getattr(status, "temp_chamber", None)
-            },
+            CHAMBER_SENSOR: {"temperature": getattr(status, "temp_chamber", None)},
         }
 
     async def list_files(self) -> list[Mapping[str, Any]]:
@@ -597,7 +628,7 @@ class ElegooCentauriClient:
             while stop_event is None or not stop_event.is_set():
                 try:
                     async with asyncio.timeout(_STATUS_UPDATE_TIMEOUT):
-                        status = await anext(updates)
+                        status = await _validated_status(anext(updates))
                 except StopAsyncIteration:
                     return
                 except TimeoutError as exc:
@@ -605,7 +636,7 @@ class ElegooCentauriClient:
                     raise ElegooCentauriError(
                         "Centauri status stream timed out"
                     ) from exc
-                await on_status(self.normalize_status(status))
+                await on_status(self.normalize_status(status, connection=connection))
         except PrinterError as exc:
             raise ElegooCentauriError(str(exc)) from exc
         except (OSError, asyncio.TimeoutError) as exc:

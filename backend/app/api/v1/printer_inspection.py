@@ -8,7 +8,6 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from printstash_core.printers import (
     MachineControlError,
     ProviderError,
-    ProviderRegistry,
 )
 from sqlmodel import Session
 
@@ -24,7 +23,11 @@ from app.modules.printing.printer_inspection import (
     read_heater_history,
     read_macro_names,
 )
-from app.modules.printing.printer_provider import MoonrakerProvider, get_provider_client
+from app.modules.printing.printer_provider import (
+    MoonrakerProvider,
+    PrinterProviderRegistry,
+    get_provider_client,
+)
 from app.schemas.printer_inspection import (
     ActiveBedMesh,
     BedMeasurementAvailability,
@@ -66,7 +69,7 @@ def _moonraker_provider(
     printer = get_or_404(session, Printer, printer_id, "printer_not_found")
     if printer.provider != PrinterProvider.MOONRAKER:
         raise HTTPException(409, detail="operation_not_supported_for_provider")
-    registry: ProviderRegistry = request.app.state.printer_provider_registry
+    registry: PrinterProviderRegistry = request.app.state.printer_provider_registry
     try:
         provider = get_provider_client(printer, registry=registry)
     except ProviderError as exc:

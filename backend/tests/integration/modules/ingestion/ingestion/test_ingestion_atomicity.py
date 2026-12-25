@@ -714,7 +714,7 @@ class TestIncomingVolumeEvidence:
     def test_persists_explicit_volume_evidence(
         self, db_session, storage, model, tmp_path, volume
     ):
-        from app.modules.library.volume_metadata import read_volume
+        from app.db.volume_metadata import read_volume
 
         artifact = _persist(
             db_session,
@@ -731,7 +731,7 @@ class TestIncomingVolumeEvidence:
     def test_preserves_scalar_only_payload_as_unassessed(
         self, db_session, storage, model, tmp_path, value
     ):
-        from app.modules.library.volume_metadata import read_volume
+        from app.db.volume_metadata import read_volume
 
         artifact = _persist(
             db_session, model, _staged(tmp_path), meta={"volume_mm3": value}
@@ -752,6 +752,17 @@ class TestMetadata:
         tmp_path: Path,
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
+        from app.db.models import OwnedStorageObject, StorageObjectState
+        from app.modules.storage.storage_ownership import provider_ref_for_backend
+
+        staged = _staged(tmp_path)
+        original = staged.read_bytes()
+        digest = hashlib.sha256(original).hexdigest()
+        model_id = model.id
+        ingestion_key = "bracket-lost-ack"
+        distractor = storage.blob_key("other", 1, "unrelated.stl")
+        storage.write_bytes(b"unrelated", distractor)
+        published_keys: list[str] = []
         original_commit = db_session.commit
         commit_calls = 0
 
@@ -762,19 +773,63 @@ class TestMetadata:
             if commit_calls == 2:
                 raise ConnectionError("acknowledgement lost after commit")
 
-        monkeypatch.setattr(db_session, "commit", commit_then_lose_ack)
-        monkeypatch.setattr(
-            ingestion,
-            "_resolve_committed_artifact",
-            lambda **_kwargs: (_ for _ in ()).throw(OSError("database unavailable")),
-        )
+        def unavailable(*, key: str, **_kwargs) -> None:
+            published_keys.append(key)
+            raise OSError("database unavailable")
 
-        with pytest.raises(ingestion.ArtifactCommitUncertain):
-            _persist(db_session, model, _staged(tmp_path))
+        with monkeypatch.context() as fault:
+            fault.setattr(db_session, "commit", commit_then_lose_ack)
+            fault.setattr(ingestion, "_resolve_committed_artifact", unavailable)
+            with pytest.raises(ingestion.ArtifactCommitUncertain) as raised:
+                _persist(db_session, model, staged, ingestion_key=ingestion_key)
 
         # An unresolved acknowledgement is not permission to roll back storage.
         db_session.rollback()
-        assert list(storage.walk_keys())
+        assert isinstance(raised.value.__cause__, OSError)
+        (key,) = published_keys
+        namespace = storage.namespace_for(key)
+
+        def committed_identity() -> tuple[int, str]:
+            assert set(storage.walk_keys()) == {key, distractor}
+            assert storage.read_bytes(key) == original
+            assert storage.read_bytes(distractor) == b"unrelated"
+            with get_session_factory().session() as fresh:
+                artifact = fresh.exec(
+                    select(File).where(File.model_id == model_id)
+                ).one()
+                assert artifact.id is not None
+                assert artifact.model_id == model_id
+                assert artifact.ingestion_key == ingestion_key
+                assert artifact.path == key
+                assert artifact.sha256 == digest
+                metadata = fresh.exec(
+                    select(Metadata).where(Metadata.file_id == artifact.id)
+                ).one()
+                assert metadata.file_id == artifact.id
+                assert metadata.estimated_time_s == 120
+                owner = fresh.exec(
+                    select(OwnedStorageObject).where(
+                        OwnedStorageObject.namespace == namespace
+                    )
+                ).one()
+                assert owner.state == StorageObjectState.COMMITTED
+                assert owner.key == key
+                assert owner.backend == storage.backend_name
+                assert owner.namespace == namespace
+                assert owner.provider_ref == provider_ref_for_backend(
+                    storage, namespace=namespace
+                )
+                assert owner.object_kind == "artifact"
+                assert owner.sha256 == digest
+                assert owner.size_bytes == len(original)
+                return artifact.id, owner.publication_generation
+
+        identity = committed_identity()
+        retried = _persist(
+            db_session, model, _staged(tmp_path), ingestion_key=ingestion_key
+        )
+        assert retried.id == identity[0]
+        assert committed_identity() == identity
 
     def test_commit_ack_loss_resolves_from_a_fresh_session(
         self,

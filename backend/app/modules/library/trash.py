@@ -20,6 +20,7 @@ from sqlmodel import Session, col, delete, select
 from app.core.config import settings
 from app.core.logging import get_logger
 from app.core.time import utcnow
+from app.db import revision_choices
 from app.db.models import (
     ArtifactDerivative,
     ArtifactMaterialRequirement,
@@ -72,7 +73,11 @@ from app.db.scopes import live, trashed
 from app.db.session import get_session_factory
 from app.db.transactions import begin_write
 from app.modules.analytics.outbox import invalidate_costs
-from app.modules.library import collection_covers, part_options, source_tombstones
+from app.modules.library import (
+    collection_covers,
+    part_options,
+    source_tombstones,
+)
 from app.modules.library.restore_destination import restore_destination
 from app.modules.printing import (
     dispatch_leases,
@@ -794,6 +799,10 @@ def restore_resource(session: Session, resource, *, commit: bool = True) -> None
     database boundary. Restoring that row would expose an object whose bytes can
     disappear underneath it, so every restore entrypoint shares this guard.
     """
+    if isinstance(resource, File) and resource.file_type == FileType.GCODE:
+        resource = revision_choices.lock_for_restore(session, resource)
+        if resource is None:
+            raise PurgeConflictError("storage_cleanup_blocked")
     if resource.deleted_at is None:
         return
     if _is_owned_by_purge(resource):
@@ -801,6 +810,10 @@ def restore_resource(session: Session, resource, *, commit: bool = True) -> None
     if isinstance(resource, Model):
         source_tombstones.clear_model_tombstones(session, [resource])
     elif isinstance(resource, File):
+        if resource.file_type == FileType.GCODE:
+            resource.is_recommended = not revision_choices.has_recommendation(
+                session, resource.model_id
+            )
         source_tombstones.clear_file_tombstone(session, resource)
     _stage_restore(session, resource)
     if isinstance(resource, File):
@@ -921,6 +934,15 @@ def hard_delete_file(
     else:
         deletions = prepared_deletions
     _require_destructive_maintenance_safe(session)
+    choosing = (
+        maintain_revision_invariant
+        and file_row.file_type == FileType.GCODE
+        and file_row.deleted_at is None
+    )
+    if choosing and not revision_choices.lock_model(
+        session, file_row.model_id, skip_locked=True
+    ):
+        raise PurgeConflictError("storage_cleanup_blocked")
     if not purge_claimed_by_parent:
         _claim_purge(session, file_row)
 
@@ -932,29 +954,8 @@ def hard_delete_file(
         model.updated_at = utcnow()
         session.add(model)
 
-    was_live_recommended = (
-        maintain_revision_invariant
-        and file_row.file_type == FileType.GCODE
-        and file_row.deleted_at is None
-        and file_row.is_recommended
-    )
-    if was_live_recommended:
-        file_row.is_recommended = False
-        session.add(file_row)
-        session.flush()
-        replacement = session.exec(
-            select(File)
-            .where(
-                File.model_id == file_row.model_id,
-                File.id != file_id,
-                File.file_type == FileType.GCODE,
-                live(File),
-            )
-            .order_by(col(File.version).desc())
-        ).first()
-        if replacement is not None:
-            replacement.is_recommended = True
-            session.add(replacement)
+    if choosing:
+        revision_choices.promote_after_purge(session, file_row)
 
     file_jobs = col(PrintJob.file_id) == file_id
     checked = (

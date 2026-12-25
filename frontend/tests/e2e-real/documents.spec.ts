@@ -10,7 +10,7 @@ import { readFile } from "node:fs/promises";
 import { devices } from "@playwright/test";
 import { test, expect, authBundleFor, authedContext, type Page } from "./helpers";
 import { collapseNavigationSidebar, stlFor } from "./util";
-import type { DocumentListItem } from "@/types";
+import type { DocumentListItem, DocumentRead } from "@/types";
 
 // Collection documents (new in 0.8.0): markdown editor, collection README, and
 // the pdf.js viewer. All real — every save/upload hits the backend DB + storage.
@@ -52,7 +52,9 @@ function minimalPdf(height = 300): Buffer {
   return Buffer.from(body, "latin1");
 }
 
-test.describe("documents", () => {
+test.describe("markdown documents", () => {
+  test.use({ timezoneId: "America/Los_Angeles", locale: "en-US" });
+
   test("create, edit and preview a markdown document in a collection", async ({ page }) => {
     const col = `e2e-docs-${Date.now()}`;
     await makeCollection(page, col);
@@ -91,15 +93,51 @@ test.describe("documents", () => {
 
     // Edit an existing doc → Save returns to preview automatically.
     await page.getByRole("tab", { name: "Edit" }).click();
+    const documentPath = new URL(page.url()).pathname;
     await page.getByPlaceholder(/Write markdown/).fill("# Step one\n\nUse the M3 bolts.");
+    const saving = page.waitForResponse(
+      (response) =>
+        response.request().method() === "PUT" &&
+        new URL(response.url()).pathname === `/api/v1${documentPath}`,
+    );
     await page.getByRole("button", { name: "Save", exact: true }).click();
+    const receipt = await saving;
+    expect(receipt.status()).toBe(200);
+    const saved: DocumentRead = await receipt.json();
+    expect(`/documents/${saved.id}`).toBe(documentPath);
+    expect(saved.updated_at).toMatch(/(?:Z|[+-]\d{2}:\d{2})$/);
     await expect(page.getByRole("textbox", { name: "Markdown source" })).toBeHidden();
     await expect(page.getByText("Use the M3 bolts.", { exact: true })).toBeVisible();
 
     // It shows up as a card back on the Documents tab.
-    await page.goto(`/?c=${col}&v=docs`);
-    const card = page.getByText("Assembly guide");
+    await page.clock.setFixedTime(new Date(Date.parse(saved.updated_at) + 15 * 60_000));
+    await openDocsTab(page, col);
+    await collapseNavigationSidebar(page);
+    const card = page.getByRole("link", { name: /Assembly guide/ });
+    await expect(card).toHaveAttribute("href", documentPath);
     await expect(card).toBeVisible();
+    await expect(card).toContainText("markdown · 15m ago");
+
+    const listing = page.waitForResponse((response) => {
+      const url = new URL(response.url());
+      return (
+        response.request().method() === "GET" &&
+        url.pathname === "/api/v1/documents" &&
+        url.searchParams.get("collection") === col
+      );
+    });
+    await page.reload();
+    const response = await listing;
+    expect(response.status()).toBe(200);
+    const documents: DocumentListItem[] = await response.json();
+    expect(documents.find((doc) => doc.id === saved.id)).toMatchObject({
+      updated_at: saved.updated_at,
+      edit_version: saved.edit_version,
+    });
+    await collapseNavigationSidebar(page);
+    await expect(card).toHaveAttribute("href", documentPath);
+    await expect(card).toBeVisible();
+    await expect(card).toContainText("markdown · 15m ago");
 
     // Cleanup: delete the doc through the shared confirmation dialog.
     await card.hover();
@@ -107,7 +145,9 @@ test.describe("documents", () => {
     await page.getByRole("dialog").getByRole("button", { name: "Delete" }).click();
     await expect(page.getByText("No documents here yet.")).toBeVisible();
   });
+});
 
+test.describe("documents", () => {
   test("edit a collection README and have it persist", async ({ page }) => {
     const col = `e2e-readme-${Date.now()}`;
     await makeCollection(page, col);
@@ -540,42 +580,55 @@ test.describe("conditional Document edits", () => {
     }
   });
 
-  test("creates one document when the answer to the first save is lost", async ({ page }) => {
-    const name = `doc-once-${Date.now()}`;
-    const stored = async (): Promise<DocumentListItem[]> => {
-      const listed = await page.request.get(`/api/v1/documents?q=${name}`);
-      expect(listed.ok()).toBeTruthy();
-      return listed.json();
-    };
-    try {
-      await page.goto("/documents/new");
-      await collapseNavigationSidebar(page);
-      await page.getByRole("textbox", { name: "Document name" }).fill(name);
-      await page.getByPlaceholder(/Write markdown/).fill("Oil the parts");
-      await page.route(
-        "**/api/v1/documents",
-        async (route) => {
-          const response = await route.fetch();
-          expect(response.status()).toBe(201);
-          await route.abort("failed");
-        },
-        { times: 1 },
-      );
-      const save = page.getByRole("button", { name: "Save", exact: true });
+  test(
+    "@critical creates one document when the answer to the first save is lost",
+    { tag: "@pr-smoke" },
+    async ({ page }) => {
+      const name = `doc-once-${Date.now()}`;
+      const stored = async (): Promise<DocumentListItem[]> => {
+        const listed = await page.request.get(`/api/v1/documents?q=${name}`);
+        expect(listed.ok()).toBeTruthy();
+        return listed.json();
+      };
+      try {
+        await page.goto("/documents/new");
+        await collapseNavigationSidebar(page);
+        await page.getByRole("textbox", { name: "Document name" }).fill(name);
+        await page.getByPlaceholder(/Write markdown/).fill("Oil the parts");
+        const attempts: (string | null)[] = [];
+        await page.route(
+          "**/api/v1/documents",
+          async (route) => {
+            attempts.push(await route.request().headerValue("Idempotency-Key"));
+            if (attempts.length === 2) {
+              await route.continue();
+              return;
+            }
+            const response = await route.fetch();
+            expect(response.status()).toBe(201);
+            await route.abort("failed");
+          },
+          { times: 2 },
+        );
+        const save = page.getByRole("button", { name: "Save", exact: true });
 
-      await save.click();
-      await expect.poll(async () => (await stored()).length).toBe(1);
-      await expect(page).toHaveURL(/\/documents\/new$/);
-      await save.click();
+        await save.click();
+        await expect.poll(async () => (await stored()).length).toBe(1);
+        await expect(page).toHaveURL(/\/documents\/new$/);
+        await save.click();
 
-      await expect(page).toHaveURL(/\/documents\/\d+$/);
-      await expect(page.getByText("Oil the parts")).toBeVisible();
-      expect(await stored()).toHaveLength(1);
-    } finally {
-      for (const { id } of await stored())
-        expect((await page.request.delete(`/api/v1/documents/${id}`)).ok()).toBeTruthy();
-    }
-  });
+        await expect(page).toHaveURL(/\/documents\/\d+$/);
+        await expect(page.getByText("Oil the parts")).toBeVisible();
+        expect(attempts.length).toBe(2);
+        expect(Boolean(attempts[0]), "The first attempt must carry a key").toBe(true);
+        expect(attempts[0] === attempts[1], "The retry must reuse the original key").toBe(true);
+        expect((await stored()).length).toBe(1);
+      } finally {
+        for (const { id } of await stored())
+          expect((await page.request.delete(`/api/v1/documents/${id}`)).ok()).toBeTruthy();
+      }
+    },
+  );
 
   test("keeps a local draft after its collection grant is revoked", async ({ page, browser }) => {
     const stamp = Date.now();

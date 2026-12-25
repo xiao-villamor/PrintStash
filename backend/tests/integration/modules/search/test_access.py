@@ -161,6 +161,29 @@ class TestPassageInScope:
 
 
 class TestMultipartTrashVisibility:
+    @pytest.mark.parametrize("active", [True, False])
+    def test_scopes_multipart_subjects_to_the_current_member(
+        self, db_session, make_multipart_model, make_user, make_collection, active
+    ):
+        from sqlalchemy import select
+
+        from app.modules.search.access import visible_subjects
+
+        actor = make_user(active=active)
+        allowed = make_collection("Shared")
+        grant_collection_role(db_session, actor, allowed)
+        visible = make_multipart_model(collection=allowed)
+        make_multipart_model(collection=allowed, trashed=True)
+        make_multipart_model(collection=make_collection("Private"))
+
+        subjects = visible_subjects(db_session, actor)
+        rows = (
+            db_session.connection()
+            .scalars(select(subjects.c.id).where(subjects.c.kind == "multipart_model"))
+            .all()
+        )
+        assert rows == ([visible.id] if active else [])
+
     def test_trashed_set_is_not_a_visible_search_subject(
         self, db_session, make_multipart_model, make_user
     ):

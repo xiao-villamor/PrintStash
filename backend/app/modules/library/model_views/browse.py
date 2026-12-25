@@ -42,6 +42,7 @@ from sqlalchemy import Float, cast, func, literal, or_, select
 from sqlalchemy.orm import lazyload
 from sqlalchemy.orm.attributes import set_committed_value
 from sqlmodel import Session, col
+from sqlmodel import select as select_rows
 
 from app.core.config import settings
 from app.core.errors import ErrorKind, OperationError
@@ -61,6 +62,7 @@ from app.db.scopes import live
 from app.db.transactions import read_snapshot
 from app.modules.identity import rbac
 from app.modules.library import collection_covers, multipart_models
+from app.modules.media.thumbnail_urls import thumb_url
 from app.schemas.collection_covers import ImageCover, ModelsCover
 from app.schemas.library_browse import (
     BrowseKind,
@@ -89,7 +91,6 @@ from .filters import filtered_with_rank, names_its_models
 from .listing import read_items_by_ids
 from .pagination import _sort_value_and_statement
 from .projections import mesh_facts, model_tags
-from .thumbnails import thumb_url
 
 
 class _Continuation(BaseModel):
@@ -116,8 +117,8 @@ _LEGACY_OFFSET_CURSOR = re.compile(rb'^\{"version":1,')
 
 def revision(session: Session) -> BrowseRevisionRead:
     """Cheap catalog/access discriminator; this never grants resource access."""
-    row = session.execute(
-        select(
+    row = session.exec(
+        select_rows(
             col(LibraryRevision.epoch),
             col(LibraryRevision.revision),
             col(LibraryRevision.authorization_revision),
@@ -126,10 +127,11 @@ def revision(session: Session) -> BrowseRevisionRead:
     ).one_or_none()
     if row is None:
         raise OperationError("browse_revision_unavailable", kind=ErrorKind.UNAVAILABLE)
+    epoch, catalog, authorization, geometry = row
     return BrowseRevisionRead(
-        browse_revision=f"{row.epoch}:{row.revision}",
-        authorization_revision=f"{row.epoch}:{row.authorization_revision}",
-        geometry_revision=f"{row.epoch}:{row.geometry_revision}",
+        browse_revision=f"{epoch}:{catalog}",
+        authorization_revision=f"{epoch}:{authorization}",
+        geometry_revision=f"{epoch}:{geometry}",
     )
 
 
@@ -355,7 +357,7 @@ def _entries(session: Session, user: User, query: BrowseQuery) -> BrowseEntries:
         query.sort is ModelSort.RELEVANCE and rank is None
     ):
         order = CardOrder.DATE
-        group_value = col(MultipartModel.updated_at)
+        group_value = col(MultipartModel.updated_at).label("value")
     else:
         order = (
             CardOrder.RANK if query.sort is ModelSort.RELEVANCE else CardOrder.METRIC
@@ -560,9 +562,9 @@ def _selection_items(
         row.collection_id: row.path for row in models if row.collection_id is not None
     }
     tags = model_tags(session, [row.id for row in models])
-    edit_epoch = session.execute(
-        select(col(LibraryRevision.epoch)).where(col(LibraryRevision.id) == 1)
-    ).scalar_one()
+    edit_epoch = session.exec(
+        select_rows(col(LibraryRevision.epoch)).where(col(LibraryRevision.id) == 1)
+    ).one()
     if not snapshot:
         listing.require_unchanged(session)
     return BrowseSelectionPage(
@@ -609,6 +611,13 @@ def _selection_items(
     )
 
 
+class _CoverRow(NamedTuple):
+    id: int
+    cover_filename: str | None
+    thumbnail_file_id: int | None
+    thumbnail_path: str | None
+
+
 def thumbnail_items(
     session: Session, user: User, model_ids: list[int]
 ) -> BrowseThumbnailsRead:
@@ -626,24 +635,23 @@ def thumbnail_items(
         raise OperationError("browse_thumbnail_ids_invalid")
     authenticated_version = user.auth_version
     authority = revision(session)
-    actor = session.execute(
-        select(
+    actor = session.exec(
+        select_rows(
             col(User.auth_version), col(User.is_active), col(User.is_superuser)
         ).where(col(User.id) == user.id)
     ).one_or_none()
-    if (
-        actor is None
-        or not actor.is_active
-        or actor.auth_version != authenticated_version
-    ):
+    if actor is None:
         raise OperationError("collection_permission_denied", kind=ErrorKind.FORBIDDEN)
-    set_committed_value(user, "is_superuser", actor.is_superuser)
+    version, active, is_superuser = actor
+    if not active or version != authenticated_version:
+        raise OperationError("collection_permission_denied", kind=ErrorKind.FORBIDDEN)
+    set_committed_value(user, "is_superuser", is_superuser)
     ids = list(dict.fromkeys(model_ids))
     requested = col(Model.id).in_(ids)
     # Only the columns the cover references read, straight from this
     # transaction; an identity-map Model could carry stale cover columns.
-    rows = session.execute(
-        select(
+    rows = session.exec(
+        select_rows(
             col(Model.id),
             Model.cover_filename,
             col(Model.thumbnail_file_id),
@@ -660,10 +668,14 @@ def thumbnail_items(
             ),
         )
     ).all()
-    models = {model.id: model for model in rows}
+    models = {}
+    for model_id, filename, file_id, path in rows:
+        if model_id is None:
+            raise RuntimeError("Stored thumbnail has no Model ID")
+        models[model_id] = _CoverRow(model_id, filename, file_id, path)
     from .previews import summaries as preview_summaries
 
-    previews = preview_summaries(session, rows)
+    previews = preview_summaries(session, list(models.values()))
     _, bounding_boxes = mesh_facts(session, list(models))
     items = [
         BrowseThumbnail(
@@ -701,8 +713,8 @@ def _collection_preview(
     session.refresh(user)
     if not user.is_active or user.auth_version != authenticated_version:
         raise OperationError("collection_permission_denied", kind=ErrorKind.FORBIDDEN)
-    custom_collection = session.execute(
-        select(
+    custom_collection = session.exec(
+        select_rows(
             col(Collection.id),
             col(Collection.path),
             col(Collection.cover_selection),
@@ -713,15 +725,12 @@ def _collection_preview(
             col(Collection.id).in_(rbac.accessible_collection_ids_stmt(session, user)),
         )
     ).one_or_none()
-    selection = (
-        collection_covers.read_cover(
-            session, user, custom_collection.path, custom_collection.cover_selection
-        )
-        if custom_collection is not None
-        else None
-    )
+    selection = None
+    if custom_collection is not None:
+        collection_id, path, cover_selection = custom_collection
+        selection = collection_covers.read_cover(session, user, path, cover_selection)
     if isinstance(selection, ImageCover):
-        assert custom_collection is not None and custom_collection.id is not None
+        assert custom_collection is not None and collection_id is not None
         if not snapshot and _bound(revision(session), geometry=False) != _bound(
             authority, geometry=False
         ):
@@ -729,9 +738,7 @@ def _collection_preview(
         return CollectionPreviewRead(
             items=[],
             authorization_revision=authority.authorization_revision,
-            image_url=collection_covers.image_url(
-                custom_collection.id, selection.filename
-            ),
+            image_url=collection_covers.image_url(collection_id, selection.filename),
         )
 
     if isinstance(selection, ModelsCover):
@@ -752,9 +759,7 @@ def _collection_preview(
         {
             model.id: thumb_url(model)
             for model in session.scalars(
-                select(Model)
-                .options(lazyload(Model.tags), lazyload(Model.collection_rel))
-                .where(col(Model.id).in_(model_ids))
+                select(Model).options(lazyload("*")).where(col(Model.id).in_(model_ids))
             )
         }
         if model_ids

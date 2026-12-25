@@ -4,10 +4,13 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from decimal import Decimal, InvalidOperation
 from enum import StrEnum
 from math import isfinite
 from types import MappingProxyType
 from typing import Any, ClassVar, TypeAlias, cast
+
+CHAMBER_SENSOR = "temperature_sensor chamber"
 
 
 class ProviderId(StrEnum):
@@ -517,6 +520,55 @@ class ToolSnapshot:
     nozzle_diameter_mm: int | float | None = None
 
 
+def _material_slots(raw: object) -> tuple[MaterialSlotSnapshot, ...]:
+    rows: list[MaterialSlotSnapshot] = []
+    if isinstance(raw, (list, tuple)):
+        for item in raw:
+            source = _mapping(item)
+            slot_key = _optional_str(source.get("slot_key"))
+            label = _optional_str(source.get("label"))
+            state = _optional_str(source.get("state"))
+            if slot_key and label and state:
+                rows.append(
+                    MaterialSlotSnapshot(
+                        slot_key=slot_key,
+                        label=label,
+                        state=state,
+                        material_type=_optional_str(source.get("material_type")),
+                        material_brand=_optional_str(source.get("material_brand")),
+                        color_hex=_optional_str(source.get("color_hex")),
+                        tray_uuid=_optional_str(source.get("tray_uuid")),
+                        tray_info_idx=_optional_str(source.get("tray_info_idx")),
+                        remain_percent=_optional_number(source.get("remain_percent")),
+                        external_spool_id=_optional_int(
+                            source.get("external_spool_id")
+                        ),
+                        tool_key=_optional_str(source.get("tool_key")),
+                    )
+                )
+    return tuple(rows)
+
+
+def _material_tools(raw: object) -> tuple[ToolSnapshot, ...]:
+    rows: list[ToolSnapshot] = []
+    if isinstance(raw, (list, tuple)):
+        for item in raw:
+            source = _mapping(item)
+            tool_key = _optional_str(source.get("tool_key"))
+            label = _optional_str(source.get("label"))
+            if tool_key and label:
+                rows.append(
+                    ToolSnapshot(
+                        tool_key=tool_key,
+                        label=label,
+                        nozzle_diameter_mm=_optional_number(
+                            source.get("nozzle_diameter_mm")
+                        ),
+                    )
+                )
+    return tuple(rows)
+
+
 @dataclass(frozen=True)
 class PrinterSnapshot:
     """Immutable printer state independent of a provider wire protocol."""
@@ -577,6 +629,10 @@ class PrinterSnapshot:
         return self.temperatures.get("heater_bed")
 
     @property
+    def chamber(self) -> TemperatureSnapshot | None:
+        return self.temperatures.get(CHAMBER_SENSOR, self.temperatures.get("chamber"))
+
+    @property
     def extruder(self) -> TemperatureSnapshot | None:
         return self.temperatures.get("extruder")
 
@@ -604,51 +660,6 @@ class PrinterSnapshot:
         webhooks = _mapping(status.get("webhooks"))
         gcode_move = _mapping(status.get("gcode_move"))
         fan = _mapping(status.get("fan"))
-        raw_material_slots = status.get("material_slots")
-        material_slots: list[MaterialSlotSnapshot] = []
-        if isinstance(raw_material_slots, (list, tuple)):
-            for item in raw_material_slots:
-                source = _mapping(item)
-                slot_key = _optional_str(source.get("slot_key"))
-                label = _optional_str(source.get("label"))
-                state = _optional_str(source.get("state"))
-                if slot_key and label and state:
-                    material_slots.append(
-                        MaterialSlotSnapshot(
-                            slot_key=slot_key,
-                            label=label,
-                            state=state,
-                            material_type=_optional_str(source.get("material_type")),
-                            material_brand=_optional_str(source.get("material_brand")),
-                            color_hex=_optional_str(source.get("color_hex")),
-                            tray_uuid=_optional_str(source.get("tray_uuid")),
-                            tray_info_idx=_optional_str(source.get("tray_info_idx")),
-                            remain_percent=_optional_number(
-                                source.get("remain_percent")
-                            ),
-                            external_spool_id=_optional_int(
-                                source.get("external_spool_id")
-                            ),
-                            tool_key=_optional_str(source.get("tool_key")),
-                        )
-                    )
-        raw_material_tools = status.get("material_tools")
-        material_tools: list[ToolSnapshot] = []
-        if isinstance(raw_material_tools, (list, tuple)):
-            for item in raw_material_tools:
-                source = _mapping(item)
-                tool_key = _optional_str(source.get("tool_key"))
-                label = _optional_str(source.get("label"))
-                if tool_key and label:
-                    material_tools.append(
-                        ToolSnapshot(
-                            tool_key=tool_key,
-                            label=label,
-                            nozzle_diameter_mm=_optional_number(
-                                source.get("nozzle_diameter_mm")
-                            ),
-                        )
-                    )
 
         print_snapshot = PrintSnapshot(
             state=_optional_str(print_stats.get("state")),
@@ -671,14 +682,16 @@ class PrinterSnapshot:
             external_artifact_path=_optional_str(
                 print_stats.get("external_artifact_path")
             ),
-            external_plate_index=_optional_int(print_stats.get("external_plate_index")),
-            external_current_layer=_optional_int(
+            external_plate_index=telemetry_counter(
+                print_stats.get("external_plate_index")
+            ),
+            external_current_layer=telemetry_counter(
                 print_stats.get("external_current_layer")
             ),
-            external_total_layers=_optional_int(
+            external_total_layers=telemetry_counter(
                 print_stats.get("external_total_layers")
             ),
-            external_nozzle_diameter=_optional_number(
+            external_nozzle_diameter=telemetry_diameter(
                 print_stats.get("external_nozzle_diameter")
             ),
             run_id=_optional_str(print_stats.get("run_id")),
@@ -733,8 +746,8 @@ class PrinterSnapshot:
             homed_axes=_optional_str(toolhead.get("homed_axes")),
             webhook_state=_optional_str(webhooks.get("state")),
             webhook_message=_optional_str(webhooks.get("state_message")),
-            material_slots=tuple(material_slots),
-            material_tools=tuple(material_tools),
+            material_slots=_material_slots(status.get("material_slots")),
+            material_tools=_material_tools(status.get("material_tools")),
             extra=extra,
             toolhead_extra=_extra(toolhead, _TOOLHEAD_FIELDS),
             webhook_extra=_extra(webhooks, _WEBHOOK_FIELDS),
@@ -880,6 +893,45 @@ class PrinterSnapshot:
                 for row in self.material_tools
             ]
         return status
+
+
+def telemetry_number(value: object) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (str, int, float)):
+        return None
+    try:
+        number = float(value)
+    except ValueError, OverflowError:
+        return None
+    return number if isfinite(number) else None
+
+
+def telemetry_diameter(value: object) -> float | None:
+    diameter = telemetry_number(value)
+    return diameter if diameter is not None and diameter > 0 else None
+
+
+def telemetry_counter(value: object) -> int | None:
+    """Plate and layer counters must fit a nonnegative signed 32-bit integer."""
+    if isinstance(value, bool) or not isinstance(value, (str, int, float)):
+        return None
+    if isinstance(value, str):
+        try:
+            number = Decimal(value)
+        except InvalidOperation:
+            return None
+        if not number.is_finite() or number != number.to_integral_value():
+            return None
+        return int(number) if 0 <= number < 2**31 else None
+    if isinstance(value, float) and not value.is_integer():
+        return None
+    return int(value) if 0 <= value < 2**31 else None
+
+
+def progress_fraction(value: object) -> float | None:
+    percent = telemetry_number(value)
+    if percent is None:
+        return None
+    return max(0.0, min(1.0, percent / 100.0))
 
 
 def _optional_str(value: object) -> str | None:

@@ -131,6 +131,13 @@ class TestNormalizeStatus:
             "print_stats": {"external_current_layer": 0, "external_total_layers": 120}
         }
 
+    @pytest.mark.parametrize("value", [True, float("inf"), -1, 0.25, 2**31, 10**80])
+    def test_ignores_invalid_print_counters(self, value: object) -> None:
+        status = make_client()._normalize_status(
+            {"print": {"plate_num": value, "layer_num": value, "total_layer_num": 120}}
+        )
+        assert status == {"print_stats": {"external_total_layers": 120}}
+
     @pytest.mark.parametrize("value", [-1, 3.5, "invalid", True])
     def test_ignores_invalid_layer_totals(self, value: Any) -> None:
         status = make_client()._normalize_status(
@@ -302,25 +309,34 @@ class TestNormalizeStatus:
         # running backwards or past its end.
         assert status["virtual_sdcard"] == {"progress": progress}
 
-    def test_omits_progress_when_the_percentage_is_not_a_number(self) -> None:
-        status = make_client()._normalize_status({"print": {"mc_percent": "N/A"}})
+    @pytest.mark.parametrize(
+        "value", ["N/A", "NaN", "-inf", float("inf"), True, 10**400]
+    )
+    def test_clears_progress_when_the_percentage_is_not_a_number(
+        self, value: object
+    ) -> None:
+        status = make_client()._normalize_status({"print": {"mc_percent": value}})
 
-        assert "virtual_sdcard" not in status
+        assert status["virtual_sdcard"] == {"progress": None}
 
     def test_reports_the_nozzle_as_a_tool(self) -> None:
         status = make_client()._normalize_status({"print": {"nozzle_diameter": "0.4"}})
 
+        assert status["print_stats"]["external_nozzle_diameter"] == 0.4
         assert status["material_tools"] == [
             {"tool_key": "tool0", "label": "Tool 0", "nozzle_diameter_mm": 0.4}
         ]
 
-    @pytest.mark.parametrize("nozzle", [0, "", "unknown", None])
+    @pytest.mark.parametrize(
+        "nozzle", [0, "", "unknown", None, True, -0.5, "NaN", "1e400", 10**400]
+    )
     def test_omits_the_tool_when_no_usable_nozzle_is_reported(
         self, nozzle: object
     ) -> None:
         status = make_client()._normalize_status({"print": {"nozzle_diameter": nozzle}})
 
         assert "material_tools" not in status
+        assert "external_nozzle_diameter" not in status.get("print_stats", {})
 
     def test_exposes_every_material_source_as_a_slot(self) -> None:
         status = make_client()._normalize_status(

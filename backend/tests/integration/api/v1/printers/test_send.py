@@ -20,7 +20,9 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from jsonschema import Draft202012Validator
 from sqlmodel import Session, select
 
 from app.core.security import (
@@ -38,6 +40,94 @@ from app.db.models import (
 from app.modules.printing.printer_jobs import PrinterJobError
 from app.modules.printing.printer_provider import ProviderError
 from tests.factories import build_file, build_model, build_printer
+
+
+@pytest.fixture
+def send_422(app: FastAPI) -> Draft202012Validator:
+    document = app.openapi()
+    operation = document["paths"]["/api/v1/printers/{printer_id}/send"]["post"]
+    schema = operation["responses"]["422"]["content"]["application/json"]["schema"]
+    return Draft202012Validator({**schema, "components": document["components"]})
+
+
+class TestSendRefusalSchema:
+    def test_publishes_out_of_range_printer_refusal(
+        self, client, auth_headers, db_session, send_422
+    ):
+        response = client.post(
+            f"/api/v1/printers/{2**63}/send",
+            json={"file_id": 1},
+            headers=auth_headers,
+        )
+
+        assert response.status_code == 422, response.text
+        assert response.json() == {"detail": "integer_out_of_range"}
+        assert db_session.exec(select(PrintJob)).all() == []
+        send_422.validate(response.json())
+
+    @pytest.mark.parametrize(
+        ("fields", "reason"),
+        [
+            pytest.param({"spool_id": 0}, "spool_id_invalid", id="legacy"),
+            pytest.param(
+                {"spool_plan": [{"spool_id": 1}, {"spool_id": 2, "tool_index": 0}]},
+                "spool_plan_mixes_whole_print_and_tools",
+                id="mixed",
+            ),
+            pytest.param(
+                {"spool_plan": [{"spool_id": 1, "tool_index": 0}] * 2},
+                "spool_plan_duplicate_tool",
+                id="duplicate",
+            ),
+            pytest.param(
+                {"spool_plan": [{"spool_id": 1, "tool_index": 0}]},
+                "spool_plan_unknown_tool",
+                id="unknown",
+            ),
+        ],
+    )
+    def test_publishes_spool_refusals(
+        self,
+        client,
+        auth_headers,
+        make_printer,
+        make_model,
+        make_file,
+        send_422,
+        fields,
+        reason,
+    ):
+        artifact = make_file(make_model(), file_type=FileType.GCODE)
+        printer = make_printer()
+
+        response = client.post(
+            f"/api/v1/printers/{printer.id}/send",
+            json={"file_id": artifact.id, **fields},
+            headers=auth_headers,
+        )
+
+        assert response.status_code == 422, response.text
+        assert response.json() == {"detail": reason}
+        send_422.validate(response.json())
+
+    @pytest.mark.parametrize(
+        "body",
+        [
+            pytest.param({}, id="missing"),
+            pytest.param({"detail": []}, id="fastapi-default"),
+            pytest.param({"detail": "unknown"}, id="unknown-reason"),
+            pytest.param({"detail": "spool_id_invalid", "errors": []}, id="mixed"),
+            pytest.param({"detail": "request_validation_failed"}, id="missing-errors"),
+            pytest.param(
+                {"detail": "request_validation_failed", "errors": []}, id="empty"
+            ),
+            pytest.param(
+                {"detail": "request_validation_failed", "errors": [{}]}, id="malformed"
+            ),
+        ],
+    )
+    def test_rejects_invalid_refusal_shapes(self, send_422, body):
+        assert not send_422.is_valid(body)
 
 
 class TestSendToPrinter:
@@ -161,7 +251,7 @@ class TestSendToPrinter:
         assert resp.status_code == 404
 
     def test_send_rejects_path_traversal_remote_filename(
-        self, client: TestClient, auth_headers
+        self, client: TestClient, auth_headers, send_422
     ):
         resp = client.post(
             "/api/v1/printers/1/send",
@@ -170,6 +260,7 @@ class TestSendToPrinter:
         )
         assert resp.status_code == 422
         assert resp.json()["detail"] == "request_validation_failed"
+        send_422.validate(resp.json())
 
     def test_send_provider_crash_returns_stable_error(
         self, client: TestClient, auth_headers, db_session: Session, tmp_path

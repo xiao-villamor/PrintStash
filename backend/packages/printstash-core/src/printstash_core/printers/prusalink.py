@@ -23,6 +23,7 @@ from .models import (
     ProviderError,
     ProviderId,
     PrusaLinkConfig,
+    progress_fraction,
 )
 
 
@@ -56,6 +57,47 @@ PRUSALINK_CAPABILITIES = ProviderCapabilities(
 )
 
 HttpClientFactory = Callable[..., httpx.AsyncClient]
+
+
+def _invalid_response() -> PrusaLinkError:
+    return PrusaLinkError(
+        "prusalink_invalid_response", code="provider_invalid_response"
+    )
+
+
+def _listing_text(item: Mapping[str, object], key: str) -> str | None:
+    if key not in item:
+        return None
+    value = item[key]
+    if key == "display_name" and value in (None, ""):
+        return None
+    if (
+        not isinstance(value, str)
+        or not value.strip().lstrip("/").strip()
+        or "\0" in value
+    ):
+        raise _invalid_response()
+    return value
+
+
+def _inventory_document(response: httpx.Response) -> object:
+    if response.status_code != 200:
+        raise _invalid_response()
+    try:
+        return response.json()
+    except ValueError as exc:
+        raise _invalid_response() from exc
+
+
+def _require_success(item: Mapping[str, object]) -> None:
+    if "error" in item or item.get("ok") is False or item.get("success") is False:
+        raise _invalid_response()
+
+
+def _listing_kind(item: Mapping[str, object]) -> str | None:
+    _require_success(item)
+    kind = _listing_text(item, "type")
+    return kind.upper() if kind else None
 
 
 def _run_id(value: object) -> str | None:
@@ -122,10 +164,15 @@ class PrusaLinkClient:
             transport=self.transport,
         )
 
-    async def _request(
-        self, method: str, path: str, *, starting: bool = False, **kwargs: Any
-    ) -> Any:
-        allow_not_found = bool(kwargs.pop("allow_not_found", False))
+    async def _send(
+        self,
+        method: str,
+        path: str,
+        *,
+        starting: bool = False,
+        allow_not_found: bool = False,
+        **kwargs: Any,
+    ) -> httpx.Response:
         try:
             require_http_address(self.base_url)
             async with self._client() as client:
@@ -151,7 +198,7 @@ class PrusaLinkClient:
             )
         if response.status_code == 404:
             if allow_not_found:
-                return {}
+                return response
             raise PrusaLinkError(
                 "prusalink_endpoint_not_supported",
                 code="provider_endpoint_not_supported",
@@ -161,6 +208,28 @@ class PrusaLinkClient:
                 f"prusalink_http_{response.status_code}",
                 code="provider_transport_error",
             )
+        return response
+
+    async def _request(
+        self,
+        method: str,
+        path: str,
+        *,
+        starting: bool = False,
+        allow_not_found: bool = False,
+        content: httpx.AsyncByteStream | None = None,
+        headers: dict[str, str] | None = None,
+    ) -> Any:
+        response = await self._send(
+            method,
+            path,
+            starting=starting,
+            allow_not_found=allow_not_found,
+            content=content,
+            headers=headers,
+        )
+        if response.status_code == 404:
+            return {}
         if response.status_code == 204 or not response.content:
             return {"ok": True}
         try:
@@ -170,9 +239,7 @@ class PrusaLinkClient:
                 raise PrusaLinkError(
                     "dispatch_outcome_unknown", code="dispatch_outcome_unknown"
                 ) from exc
-            raise PrusaLinkError(
-                "prusalink_invalid_response", code="provider_invalid_response"
-            ) from exc
+            raise _invalid_response() from exc
 
     @staticmethod
     def _file_path(remote_filename: str) -> str:
@@ -206,9 +273,13 @@ class PrusaLinkClient:
         exposes ``/local`` or ``/sdcard``. Older releases without storage
         discovery keep the historical ``local`` fallback.
         """
-        body = await self._request("GET", "/api/v1/storage", allow_not_found=True)
-        if not isinstance(body, dict) or "storage_list" not in body:
+        response = await self._send("GET", "/api/v1/storage", allow_not_found=True)
+        if response.status_code in {404, 204}:
             return "local"
+        body = _inventory_document(response)
+        if not isinstance(body, dict):
+            raise _invalid_response()
+        _require_success(body)
         storage_list = body.get("storage_list")
         if not isinstance(storage_list, list):
             raise PrusaLinkError(
@@ -300,16 +371,16 @@ class PrusaLinkClient:
         run_id = _run_id(job_data.get("id"))
         if raw_state == "attention" and (filename or run_id):
             raw_state = "paused"
-        progress_data = job_data.get("progress")
-        if isinstance(progress_data, dict):
-            progress_value = progress_data.get("completion", 0)
-        else:
-            progress_value = progress_data or job_data.get("progress_percent", 0)
-        try:
-            progress = float(progress_value or 0)
-        except TypeError, ValueError:
-            progress = 0.0
-        progress = 1.0 if raw_state in {"finished", "complete"} else progress / 100.0
+        progress_value = job_data.get("progress")
+        if isinstance(progress_value, dict):
+            progress_value = progress_value.get("completion")
+        if progress_value is None:
+            progress_value = job_data.get("progress_percent")
+        progress = (
+            1.0
+            if raw_state in {"finished", "complete"}
+            else progress_fraction(progress_value)
+        )
         raw_telemetry = printer.get("telemetry")
         telemetry: dict[str, Any] = (
             raw_telemetry if isinstance(raw_telemetry, dict) else {}
@@ -333,7 +404,7 @@ class PrusaLinkClient:
                 # printer's EEPROM: it survives reboots and changes per run.
                 "run_id": run_id,
             },
-            "virtual_sdcard": {"progress": max(0.0, min(1.0, progress))},
+            "virtual_sdcard": {"progress": progress},
             "heater_bed": {"temperature": bed_actual, "target": bed_target},
             "extruder": {
                 "temperature": nozzle_actual,
@@ -347,38 +418,51 @@ class PrusaLinkClient:
 
     async def list_files(self) -> list[Mapping[str, Any]]:
         storage = await self._storage(prefer_writable=True)
-        body = await self._request("GET", f"/api/v1/files/{storage}/")
-        # The list case is tested first because `body.get` is evaluated before
-        # any inline fallback: a bare array would otherwise raise AttributeError
-        # out of the poll loop rather than listing nothing.
-        if isinstance(body, list):
-            files: Any = body
+        body = _inventory_document(await self._send("GET", f"/api/v1/files/{storage}/"))
+        if isinstance(body, dict):
+            if _listing_kind(body) not in {None, "FOLDER"} or (
+                "children" in body and "files" in body
+            ):
+                raise _invalid_response()
+            files = body.get("children", body.get("files"))
         else:
-            files = body.get("children", body.get("files", []))
+            files = body
         if not isinstance(files, list):
-            return []
+            raise _invalid_response()
         result: list[Mapping[str, Any]] = []
 
         def append_items(items: list[Any], parent: str = "") -> None:
             for item in items:
-                if not isinstance(item, dict):
-                    continue
-                name = str(item.get("name") or item.get("display_name") or "")
-                path = str(
-                    item.get("path")
-                    or "/".join(part for part in (parent, name) if part)
-                )
-                if str(item.get("type", "")).upper() == "FOLDER":
+                if not isinstance(item, dict) or "files" in item:
+                    raise _invalid_response()
+                display_name = _listing_text(item, "display_name")
+                name = _listing_text(item, "name") or display_name
+                path = _listing_text(item, "path")
+                if path is None:
+                    if name is None:
+                        raise _invalid_response()
+                    path = f"{parent}/{name}" if parent else name
+                kind = _listing_kind(item)
+                if kind == "FOLDER":
                     children = item.get("children")
-                    if isinstance(children, list):
-                        append_items(children, path)
+                    if not isinstance(children, list):
+                        raise _invalid_response()
+                    append_items(children, path)
                     continue
+                if "children" in item:
+                    raise _invalid_response()
+                if kind == "FIRMWARE":
+                    continue
+                modified = item.get("m_timestamp")
                 result.append(
                     {
-                        "path": path or name,
-                        "filename": item.get("display_name") or name or path,
+                        "storage_root": storage,
+                        "path": path,
+                        "filename": display_name or name or path,
                         "size": item.get("size"),
-                        "modified": item.get("m_timestamp") or item.get("modified"),
+                        "modified": modified
+                        if modified is not None
+                        else item.get("modified"),
                     }
                 )
 
@@ -386,6 +470,13 @@ class PrusaLinkClient:
         return result
 
     async def upload(self, local_path: Path, remote_filename: str) -> dict[str, Any]:
+        _, response = await self.upload_to_storage(local_path, remote_filename)
+        return response
+
+    async def upload_to_storage(
+        self, local_path: Path, remote_filename: str
+    ) -> tuple[str, dict[str, Any]]:
+        """Return the destination used for this PUT alongside its native receipt."""
         target = self._file_path(remote_filename)
         storage = await self._storage(writable=True)
         artifact_format = await asyncio.to_thread(
@@ -404,11 +495,23 @@ class PrusaLinkClient:
                 "Print-After-Upload": "?0",
             },
         )
-        return body if isinstance(body, dict) else {"ok": True}
+        return storage, body if isinstance(body, dict) else {"ok": True}
 
-    async def delete_file(self, remote_filename: str) -> dict[str, Any]:
+    async def delete_file(
+        self,
+        remote_filename: str,
+        *,
+        expected_storage: str | None = None,
+        before_delete: Callable[[], None] | None = None,
+    ) -> dict[str, Any]:
         target = self._file_path(remote_filename)
         storage = await self._storage(writable=True)
+        if expected_storage is not None and expected_storage != storage:
+            raise PrusaLinkError(
+                "prusalink_storage_changed", code="provider_storage_changed"
+            )
+        if before_delete is not None:
+            before_delete()
         return await self._request("DELETE", f"/api/v1/files/{storage}/{target}")
 
     async def start(
@@ -416,9 +519,14 @@ class PrusaLinkClient:
         remote_filename: str,
         *,
         before_publish: Callable[[], Awaitable[None]] | None = None,
+        expected_storage: str | None = None,
     ) -> dict[str, Any]:
         target = self._file_path(remote_filename)
         storage = await self._storage(prefer_writable=True)
+        if expected_storage is not None and expected_storage != storage:
+            raise PrusaLinkError(
+                "prusalink_storage_changed", code="provider_storage_changed"
+            )
         if before_publish is not None:
             await before_publish()
         return await self._request(

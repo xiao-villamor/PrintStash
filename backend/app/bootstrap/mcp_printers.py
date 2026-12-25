@@ -19,8 +19,8 @@ from app.schemas.fleet import QueueJobCreate, QueueJobUpdate
 from app.schemas.print_options import PrintCostBasis
 
 RecordId = Annotated[int, Field(gt=0, le=2**63 - 1)]
-ReadOnly = ToolAnnotations(readOnlyHint=True)
-Write = ToolAnnotations(readOnlyHint=False, destructiveHint=True)
+ReadOnly = ToolAnnotations(read_only_hint=True)
+Write = ToolAnnotations(read_only_hint=False, destructive_hint=True)
 PRINTER_FIELDS = (
     "id",
     "name",
@@ -107,7 +107,7 @@ def register_printer_tools(
 
     @server.tool(
         annotations=ToolAnnotations(
-            readOnlyHint=False, destructiveHint=True, idempotentHint=True
+            read_only_hint=False, destructive_hint=True, idempotent_hint=True
         )
     )
     async def enqueue_print(

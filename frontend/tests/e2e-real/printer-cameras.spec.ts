@@ -1,12 +1,14 @@
 /** A browser operator can verify the physical printer shown by each configured camera. */
 import { execFile } from "node:child_process";
-import { mkdir } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { mkdir, readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
 import type { Locator, Page } from "@playwright/test";
 import { DESKTOP_CHROMIUM } from "../playwright-desktop";
-import { authBundleFor, authedContext, expect, test } from "./helpers";
+import { cameraAddressPending } from "./camera-network";
+import { authBundleFor, authedContext, expect, test as base } from "./helpers";
 import { collapseNavigationSidebar } from "./util";
 
 const docker = promisify(execFile);
@@ -52,11 +54,82 @@ async function addCamera(page: Page, name: string, source: string, color: string
   await dialog.getByRole("button", { name: "Test camera" }).click();
   await expectFrame(page, name, color);
   await captureEvidence(page, `test-${color}`);
-  await dialog.getByRole("button", { name: "Save", exact: true }).click();
-  await expect(dialog).toHaveCount(0);
+  const endpoint = `/api/v1${new URL(page.url()).pathname}/cameras`;
+  const [created] = await Promise.all([
+    page.waitForResponse(
+      (response) =>
+        response.request().method() === "POST" && new URL(response.url()).pathname === endpoint,
+    ),
+    dialog
+      .getByRole("button", { name: "Save", exact: true })
+      .click()
+      .then(async () => {
+        await expect(dialog).toHaveCount(0);
+      }),
+  ]);
+  expect(created.status()).toBe(201);
 }
 
+const test = base.extend<Record<never, never>, { source: string }>({
+  source: [
+    async ({ browserName }, provide) => {
+      const fixture = `printstash-camera-test-${browserName}-${Date.now()}`;
+      const fixtureNetwork = process.env.PRINTSTASH_CAMERA_TEST_NETWORK ?? "bridge";
+      const { stdout: id } = await docker("docker", [
+        "run",
+        "--rm",
+        "-d",
+        "--name",
+        fixture,
+        "--network",
+        fixtureNetwork,
+        "--mount",
+        `type=bind,source=${fixturePath},target=/camera.py,readonly`,
+        "python:3.14.10-slim-trixie",
+        "python",
+        "/camera.py",
+      ]);
+      try {
+        const { stdout } = await docker("docker", [
+          "inspect",
+          "-f",
+          "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}",
+          id.trim(),
+        ]);
+        const source = `http://${stdout.trim()}:8090`;
+        await expect
+          .poll(async () => (await fetch(`${source}/health`).catch(() => null))?.status)
+          .toBe(204);
+
+        const addresses = "/proc/net/if_inet6";
+        if (existsSync(addresses)) {
+          const { stdout: link } = await docker("docker", [
+            "exec",
+            id.trim(),
+            "cat",
+            "/sys/class/net/eth0/iflink",
+          ]);
+          const peer = Number(link.trim());
+          expect(peer, "Docker camera peer interface index").toBeGreaterThan(0);
+          await expect
+            .poll(async () => cameraAddressPending(peer, await readFile(addresses, "utf8")))
+            .toBe(false);
+        }
+        await provide(source);
+      } finally {
+        await docker("docker", ["rm", "-f", id.trim()]);
+      }
+    },
+    { scope: "worker", auto: true },
+  ],
+});
+
 test.describe("printer cameras", () => {
+  test.skip(
+    process.platform !== "linux",
+    "The host must be able to reach the camera container's private IP.",
+  );
+
   let cleanup: (() => Promise<void>) | undefined;
 
   test.afterEach(async () => {
@@ -65,54 +138,20 @@ test.describe("printer cameras", () => {
     await release?.();
   });
 
-  test("opens the verified camera for each printer @pr-smoke", async ({
+  test("@critical opens the verified camera for each printer @pr-smoke", async ({
+    source,
     page,
     browser,
     baseURL,
   }) => {
-    test.skip(
-      process.platform !== "linux",
-      "The host must be able to reach the camera container's private IP.",
-    );
     test.setTimeout(180_000);
     const suffix = Date.now();
-    const fixture = `printstash-camera-test-${suffix}`;
-    const fixtureNetwork = process.env.PRINTSTASH_CAMERA_TEST_NETWORK ?? "bridge";
-    await docker("docker", [
-      "run",
-      "--rm",
-      "-d",
-      "--name",
-      fixture,
-      "--network",
-      fixtureNetwork,
-      "--mount",
-      `type=bind,source=${fixturePath},target=/camera.py,readonly`,
-      "python:3.14.10-slim-trixie",
-      "python",
-      "/camera.py",
-    ]);
     const printerIds: number[] = [];
     let userId: number | undefined;
     cleanup = async () => {
-      try {
-        await Promise.all(printerIds.map((id) => page.request.delete(`/api/v1/printers/${id}`)));
-        if (userId) await page.request.delete(`/api/v1/admin/users/${userId}`);
-      } finally {
-        await docker("docker", ["rm", "-f", fixture]);
-      }
+      await Promise.all(printerIds.map((id) => page.request.delete(`/api/v1/printers/${id}`)));
+      if (userId) await page.request.delete(`/api/v1/admin/users/${userId}`);
     };
-    const { stdout } = await docker("docker", [
-      "inspect",
-      "-f",
-      "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}",
-      fixture,
-    ]);
-    const source = `http://${stdout.trim()}:8090`;
-    await expect
-      .poll(async () => (await fetch(`${source}/health`).catch(() => null))?.status)
-      .toBe(204);
-
     const gateway = Boolean(process.env.VAULT_CAMERA_GATEWAY_URL);
     const printerNames = [`Workshop ${suffix}`, `Office ${suffix}`];
     for (const name of printerNames) {

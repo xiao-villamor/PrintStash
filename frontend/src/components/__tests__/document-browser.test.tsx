@@ -64,6 +64,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
 });
 
 describe("DocumentBrowser", () => {
@@ -72,6 +73,36 @@ describe("DocumentBrowser", () => {
       renderBrowser();
 
       expect(await screen.findByText("Assembly guide")).toBeInTheDocument();
+    });
+
+    it.each(
+      ["UTC", "Europe/Madrid", "America/Los_Angeles"].flatMap((zone) =>
+        [
+          "2026-06-14T11:45:00.123456",
+          "2026-06-14T11:45:00.123456Z",
+          "2026-06-14T13:45:00.123456+02:00",
+        ].map((updated_at) => ({ zone, updated_at })),
+      ),
+    )("shows the age of an update at $updated_at in $zone", async ({ zone, updated_at }) => {
+      vi.stubEnv("TZ", zone);
+      const clock = vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-06-14T12:00:00.123Z"));
+      try {
+        renderBrowser({ locale: "en", documents: [aDocument({ updated_at })] });
+
+        expect(await screen.findByRole("link", { name: /Assembly guide/ })).toHaveTextContent(
+          "markdown · 15m ago",
+        );
+      } finally {
+        clock.mockRestore();
+      }
+    });
+
+    it("preserves the invalid date display for an unreadable timestamp", async () => {
+      renderBrowser({ locale: "en", documents: [aDocument({ updated_at: "unknown" })] });
+
+      expect(await screen.findByRole("link", { name: /Assembly guide/ })).toHaveTextContent(
+        "markdown · Invalid Date",
+      );
     });
 
     it("links each one to its page", async () => {

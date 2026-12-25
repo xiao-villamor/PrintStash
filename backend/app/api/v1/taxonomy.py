@@ -24,9 +24,9 @@ from fastapi import (
     File as FileParam,
 )
 from sqlalchemy import func
-from sqlalchemy import select as sa_select
 from sqlalchemy.orm import lazyload
 from sqlmodel import Session, col, delete, select
+from sqlmodel.sql.expression import Select
 
 from app.api.artifact_responses import serve_stored_file
 from app.api.command_actor import CommandActor, command_session, require_command_writer
@@ -57,6 +57,7 @@ from app.db.models import (
 from app.db.projections import content_changed
 from app.db.scopes import live
 from app.db.session import get_session
+from app.db.stored_ids import stored_id
 from app.modules.derivatives import repair
 from app.modules.identity import rbac
 from app.modules.library import (
@@ -131,20 +132,19 @@ def _collection_read(
     *,
     model_count: int,
 ) -> CollectionRead:
-    tags = collection_tree.collection_tags(
-        session, [collection.id] if collection.id is not None else []
-    )
+    collection_id = stored_id(collection)
+    tags = collection_tree.collection_tags(session, [collection_id])
     return CollectionRead(
-        id=collection.id,  # type: ignore[arg-type]
+        id=collection_id,
         name=collection.name,
         slug=collection.slug,
         path=collection.path,
         parent_id=collection.parent_id,
         model_count=model_count,
         effective_role=rbac.effective_collection_role(
-            session, current_user, collection.id
+            session, current_user, collection_id
         ),
-        tags=tags.get(collection.id or 0, []),
+        tags=tags.get(collection_id, []),
         has_readme=bool(collection.readme),
         has_custom_cover=collection.cover_selection is not None,
         edit_epoch=collection.edit_epoch,
@@ -191,16 +191,16 @@ def _collection_etag(collection_id: int, base: EditingBase) -> str:
 
 def _collection_model_count(session: Session, path: str, user: User) -> int:
     matching_cat_ids = select(Collection.id).where(
-        (Collection.path == path) | (Collection.path.startswith(path + "/"))
+        (col(Collection.path) == path) | (col(Collection.path).startswith(path + "/"))
     )
     if not user.is_superuser:
         matching_cat_ids = matching_cat_ids.where(
-            Collection.id.in_(rbac.accessible_collection_ids_stmt(session, user))  # type: ignore[union-attr]
+            col(Collection.id).in_(rbac.accessible_collection_ids_stmt(session, user))
         )
     count = session.exec(
-        select(func.count(Model.id)).where(
+        select(func.count(col(Model.id))).where(
             live(Model),
-            Model.collection_id.in_(matching_cat_ids),
+            col(Model.collection_id).in_(matching_cat_ids),
         )
     ).one()
     return int(count or 0)
@@ -287,34 +287,34 @@ def list_collections(
     # A fixed number of statements, none binding a parameter per collection:
     # the visible set is one subquery every other read filters by (#295).
     visible = rbac.accessible_collection_ids_stmt(session, current_user)
-    rows = session.execute(
-        sa_select(
-            Collection.id,
-            Collection.name,
-            Collection.slug,
-            Collection.path,
-            Collection.parent_id,
+    rows = session.exec(
+        Select[int, str, str, str, int | None, bool, bool, str, int](
+            col(Collection.id),
+            col(Collection.name),
+            col(Collection.slug),
+            col(Collection.path),
+            col(Collection.parent_id),
             # Only whether a readme exists; the text can be large.
             func.coalesce(func.length(Collection.readme), 0) > 0,
             col(Collection.cover_selection).is_not(None),
             Collection.edit_epoch,
-            Collection.edit_version,
+            col(Collection.edit_version),
         )
-        .where(Collection.id.in_(visible))  # type: ignore[union-attr]
-        .order_by(Collection.path)
+        .where(col(Collection.id).in_(visible))
+        .order_by(col(Collection.path))
     ).all()
     direct_counts: dict[int, int] = dict(
         session.exec(
-            select(Model.collection_id, func.count(Model.id))
-            .where(live(Model), Model.collection_id.in_(visible))  # type: ignore[union-attr]
-            .group_by(Model.collection_id)
+            select(Model.collection_id, func.count(col(Model.id)))
+            .where(live(Model), col(Model.collection_id).in_(visible))
+            .group_by(col(Model.collection_id))
         ).all()
     )
     totals = taxonomy.subtree_totals(
-        {row.path: direct_counts.get(row.id, 0) for row in rows}
+        {path: direct_counts.get(cid, 0) for cid, _, _, path, *_ in rows}
     )
     roles = rbac.effective_roles_for_paths(
-        session, current_user, ((row.id, row.path) for row in rows)
+        session, current_user, ((cid, path) for cid, _, _, path, *_ in rows)
     )
     tags_by_collection = collection_tree.collection_tags(session, visible)
     return [
@@ -472,7 +472,7 @@ def replace_collection_tags(
 
     linked = session.exec(
         select(CollectionTagLink.tag_id).where(
-            CollectionTagLink.collection_id == collection_id
+            col(CollectionTagLink.collection_id) == collection_id
         )
     ).all()
     tags = taxonomy.resolve_or_create_tags_in_transaction(session, payload.tags)
@@ -480,7 +480,7 @@ def replace_collection_tags(
     if changed:
         session.exec(
             delete(CollectionTagLink).where(
-                CollectionTagLink.collection_id == collection_id
+                col(CollectionTagLink.collection_id) == collection_id
             )
         )
         for tag in tags:
@@ -675,7 +675,7 @@ def upload_collection_image(
 
         name = f"{hashlib.sha256(data).hexdigest()}{'.jpg' if ext == '.jpeg' else ext}"
         backend = get_backend()
-        key = backend.collection_image_key(col.id, name)
+        key = backend.collection_image_key(collection_id, name)
         candidate = None
         try:
             candidate = prepare_bytes(
@@ -719,7 +719,7 @@ def get_collection_image(
     col = get_or_404(session, Collection, collection_id, "collection_not_found")
     rbac.require_collection_role(session, current_user, col.id, CollectionRole.VIEW)
     backend = get_backend()
-    key = backend.collection_image_key(col.id, name)
+    key = backend.collection_image_key(collection_id, name)
     if not backend.exists(key):
         raise HTTPException(status_code=404, detail="image_not_found")
     media_type = _IMAGE_TYPES[f".{name.rsplit('.', 1)[-1]}"]
@@ -859,14 +859,15 @@ def delete_collection(
     rbac.require_collection_role(session, current_user, cat.id, CollectionRole.ADMIN)
     now = utcnow()
     tree_ids = select(Collection.id).where(
-        (Collection.path == cat.path) | Collection.path.startswith(cat.path + "/")
+        (col(Collection.path) == cat.path)
+        | col(Collection.path).startswith(cat.path + "/")
     )
     # Multipart Models are independent rows that reference their collection.
     # Both paths fail closed on one, and the check precedes every mutation
     # below so a conflict leaves collections and Models untouched.
     if session.exec(
-        select(func.count(MultipartModel.id)).where(
-            MultipartModel.collection_id.in_(tree_ids)  # type: ignore[union-attr]
+        select(func.count(col(MultipartModel.id))).where(
+            col(MultipartModel.collection_id).in_(tree_ids)
         )
     ).one():
         raise HTTPException(status_code=409, detail="collection_has_models")
@@ -946,9 +947,7 @@ def list_tags(
     current_user: User = Depends(require_user),
     session: Session = Depends(get_session),
 ) -> List[TagRead]:
-    tags = session.exec(
-        select(Tag).where(live(Tag)).order_by(Tag.name)  # type: ignore[union-attr]
-    ).all()
+    tags = session.exec(select(Tag).where(live(Tag)).order_by(col(Tag.name))).all()
     if current_user.is_superuser:
         visible = None
         accessible_multipart_ids = select(MultipartModel.id).where(live(MultipartModel))
@@ -957,7 +956,7 @@ def list_tags(
         visible = rbac.accessible_collection_ids_stmt(session, current_user)
         accessible_multipart_ids = select(MultipartModel.id).where(
             live(MultipartModel),
-            MultipartModel.collection_id.in_(visible),  # type: ignore[union-attr]
+            col(MultipartModel.collection_id).in_(visible),
         )
     counts = dict(
         session.exec(library_search.accessible_tag_counts_stmt(visible)).all()
@@ -969,14 +968,16 @@ def list_tags(
                 func.count(func.distinct(MultipartModelTagLink.multipart_model_id)),
             )
             .where(
-                MultipartModelTagLink.multipart_model_id.in_(accessible_multipart_ids)
-            )  # type: ignore[union-attr]
-            .group_by(MultipartModelTagLink.tag_id)
+                col(MultipartModelTagLink.multipart_model_id).in_(
+                    accessible_multipart_ids
+                )
+            )
+            .group_by(col(MultipartModelTagLink.tag_id))
         ).all()
     )
     return [
         TagRead(
-            id=t.id,
+            id=stored_id(t),
             name=t.name,
             slug=t.slug,
             model_count=counts.get(t.id, 0),
@@ -999,7 +1000,7 @@ def create_tag(
     session: Session = Depends(get_session),
 ) -> TagRead:
     tag = shared_tags.create(session, current_user, payload.name)
-    return TagRead(id=tag.id, name=tag.name, slug=tag.slug, model_count=0)
+    return TagRead(id=stored_id(tag), name=tag.name, slug=tag.slug, model_count=0)
 
 
 @router.delete(
@@ -1034,13 +1035,13 @@ def list_collection_permissions(
     )
     rows = session.exec(
         select(CollectionPermission, User)
-        .join(User, User.id == CollectionPermission.user_id)
+        .join(User, col(User.id) == col(CollectionPermission.user_id))
         .where(CollectionPermission.collection_id == collection_id)
         .order_by(User.username)
     ).all()
     return [
         CollectionPermissionRead(
-            user_id=user.id,  # type: ignore[arg-type]
+            user_id=stored_id(user),
             username=user.username,
             collection_id=permission.collection_id,
             role=permission.role,
@@ -1090,7 +1091,7 @@ def upsert_collection_permission(
     session.add(permission)
     session.commit()
     return CollectionPermissionRead(
-        user_id=target_user.id,  # type: ignore[arg-type]
+        user_id=stored_id(target_user),
         username=target_user.username,
         collection_id=collection_id,
         role=permission.role,

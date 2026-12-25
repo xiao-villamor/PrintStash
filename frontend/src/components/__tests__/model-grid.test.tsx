@@ -409,6 +409,10 @@ afterEach(() => {
 });
 
 describe("ModelBrowser", () => {
+  beforeAll(async function loadDocumentBrowser() {
+    await import("@/components/document-browser");
+  });
+
   describe("library actions", () => {
     it("keeps library commands beside Filters", async () => {
       renderVault({ models: [aModelListItem({ name: "Benchy" })] });
@@ -1813,26 +1817,31 @@ describe("ModelBrowser", () => {
   });
 
   it("releases the inspector shortcut when Documents takes over", async () => {
-    const user = userEvent.setup();
     const { unmount } = renderVault({
       withTopBar: true,
       historyProbe: true,
       matchesMedia: (query) => query !== "(max-width: 767px)",
       models: [aModelListItem({ id: 21, name: "Benchy" })],
     });
-    const details = { name: "Show or hide details" };
+    const details = async () => {
+      const button = await screen.findByLabelText("Show or hide details");
+      expect(button).toHaveRole("button");
+      expect(button).toBeVisible();
+      return button;
+    };
     const shortcut = () =>
       fireEvent.keyDown(window, { key: "b", code: "KeyB", ctrlKey: true, altKey: true });
-    const trigger = await screen.findByRole("button", details);
+    const trigger = await details();
     expect(shortcut()).toBe(false);
     expect(trigger).toHaveAttribute("aria-pressed", "true");
-    await user.click(screen.getByRole("button", { name: "Open documents location" }));
-    await screen.findByRole("heading", { name: "Documents" });
-    expect(screen.queryByRole("button", details)).toBeNull();
+    fireEvent.click(screen.getByText("Open documents location"));
+    expect(await screen.findByRole("heading", { name: "Documents", level: 2 })).toBeVisible();
+    expect(trigger).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Show or hide details" })).toBeNull();
     expect(screen.queryByRole("complementary", { name: "Model details" })).toBeNull();
     expect(shortcut()).toBe(true);
-    await user.click(screen.getByRole("button", { name: "History back" }));
-    expect(await screen.findByRole("button", details)).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(screen.getByText("History back"));
+    expect(await details()).toHaveAttribute("aria-pressed", "true");
     unmount();
     expect(shortcut()).toBe(true);
   });

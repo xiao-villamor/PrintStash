@@ -46,6 +46,10 @@ from app.modules.printing import (
     spoolman_editing,
 )
 from app.modules.printing import spool_reservations as stock
+from app.modules.printing.printer_provider import (
+    CapabilityLookup,
+    capabilities_for_provider,
+)
 from app.modules.printing.spool_reservations import StockReason
 from app.schemas.editing import EditingBase, EditPrecondition
 from app.schemas.feed_assignments import FeedSelection
@@ -154,7 +158,10 @@ def _draft_plate(session: Session, file: File, plate_index: int | None) -> int |
 
 
 def _preview_candidate(
-    session: Session, actor: stock.StockActor, draft: ReservationPreviewRequest
+    session: Session,
+    actor: stock.StockActor,
+    draft: ReservationPreviewRequest,
+    capabilities: CapabilityLookup = capabilities_for_provider,
 ) -> tuple[File, int | None, Printer | None, ReservationReason | None]:
     user = _require_admin(session, actor)
     file = _file_for_print(session, user, draft.file_id, CollectionRole.EDIT)
@@ -172,6 +179,7 @@ def _preview_candidate(
             draft.strategy,
             draft.printer_id,
             snapshot=snapshot,
+            capabilities=capabilities,
             file_id=draft.file_id,
             plate_index=plate,
             target_group=draft.target_group,
@@ -355,9 +363,15 @@ def _without_stock(reason: ReservationReason | None) -> ReservationAssessment:
 
 
 async def preview(
-    session: Session, actor: stock.StockActor, draft: ReservationPreviewRequest
+    session: Session,
+    actor: stock.StockActor,
+    draft: ReservationPreviewRequest,
+    *,
+    capabilities: CapabilityLookup = capabilities_for_provider,
 ) -> ReservationPreview:
-    file, plate, printer, reason = _preview_candidate(session, actor, draft)
+    file, plate, printer, reason = _preview_candidate(
+        session, actor, draft, capabilities
+    )
     plan = draft.requested_plan()
     print_spools.check_plan(session, draft.file_id, plan, plate)
     selection_target = draft.spool_selection_target
@@ -376,7 +390,9 @@ async def preview(
         original_printer = (printer_id, printer.edit_version if printer else None)
         observation = await _observe(session, actor, selection_target)
         with read_snapshot(session):
-            file, plate, printer, reason = _preview_candidate(session, actor, draft)
+            file, plate, printer, reason = _preview_candidate(
+                session, actor, draft, capabilities
+            )
             printer_id = printer.id if printer is not None else None
             if (file.sha256, plate) != original_artifact or (
                 printer_id,
@@ -459,7 +475,7 @@ def _queue_rows(session: Session, printer_id: int | None) -> list[PrintJob]:
             live(PrintJob),
             live(File),
             live(Model),
-            col(Printer.deleted_at).is_(None),
+            live(Printer),
         )
         .order_by(*queue_page.queue_order())
     )

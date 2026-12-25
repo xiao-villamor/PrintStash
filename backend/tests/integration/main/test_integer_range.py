@@ -31,12 +31,12 @@ def http(app: FastAPI) -> TestClient:
 
 
 @pytest.fixture
-def populated(db_session: Session, monkeypatch: pytest.MonkeyPatch) -> None:
+def populated(db_session: Session) -> None:
     """Rows and features that let a request get past its first lookup."""
     printer, _ = a_printer_with_a_queue(db_session)
     build_printer_maintenance_log(db_session, printer)
     build_printer_maintenance_window(db_session, printer)
-    monkeypatch.setattr(runtime_config, "external_libraries_enabled", lambda _: True)
+    runtime_config.set_external_libraries_enabled(db_session, True)
 
 
 def _send(

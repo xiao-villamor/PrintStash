@@ -233,6 +233,27 @@ class TestSyncSubject:
         assert row.text == "Title: Dragon\nDescription: No supports"
         assert row.access_dependencies_json == "[]"
 
+    def test_refreshes_the_normalized_title_in_place(self, db_session, make_model):
+        model = make_model("Cafe\u0301    holder")
+        subject = SearchSubject(SubjectType.MODEL, model.id)
+        sync_subject(db_session, subject)
+        db_session.commit()
+        original = db_session.exec(select(SearchPassage)).one()
+        identity = original.id
+        assert original.title == "Café holder"
+
+        model.name = "Tea   holder"
+        db_session.add(model)
+        changes = sync_subject(db_session, subject)
+        db_session.commit()
+
+        current = db_session.exec(select(SearchPassage)).one()
+        assert changes == PassageChanges(updated=1)
+        assert current.id == identity
+        assert current.title == "Tea holder"
+        assert current.truncated is False
+        assert current.tags_text == ""
+
     def test_preserves_idempotent_passage_identity(self, db_session, make_model):
         model = make_model("Dragon")
         subject = SearchSubject(SubjectType.MODEL, model.id)

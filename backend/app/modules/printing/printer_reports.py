@@ -11,8 +11,9 @@ import math
 from collections.abc import Buffer
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import Dict, SupportsFloat, SupportsIndex, SupportsInt
+from typing import Dict, SupportsFloat, SupportsIndex
 
+from printstash_core.printers.models import telemetry_number
 from sqlalchemy import ColumnElement, true
 from sqlmodel import col
 
@@ -100,19 +101,6 @@ def reported_text(value: object) -> str | None:
     return str(value) if value is not None and value != "" else None
 
 
-def reported_int(value: object) -> int | None:
-    try:
-        return (
-            int(value)
-            if value is not None
-            and value != ""
-            and isinstance(value, (str, Buffer, SupportsInt, SupportsIndex))
-            else None
-        )
-    except TypeError, ValueError:
-        return None
-
-
 def reported_float(value: object) -> float | None:
     try:
         return (
@@ -122,8 +110,13 @@ def reported_float(value: object) -> float | None:
             and isinstance(value, (str, Buffer, SupportsFloat, SupportsIndex))
             else None
         )
-    except TypeError, ValueError:
+    except TypeError, ValueError, OverflowError:
         return None
+
+
+def reported_duration(value: object) -> float | None:
+    seconds = telemetry_number(value)
+    return seconds if seconds is not None and 0 <= seconds < 2**31 else None
 
 
 _RUN_START_TOLERANCE = timedelta(seconds=2)
@@ -228,8 +221,8 @@ def reset_moonraker_measurements(
     reset_elapsed = False
     if new_state in ("printing", "paused"):
         for field in ("total_duration", "print_duration"):
-            before = reported_float(previous.get(field))
-            after = reported_float(incoming.get(field))
+            before = reported_duration(previous.get(field))
+            after = reported_duration(incoming.get(field))
             if before is not None and after is not None and 0 <= after < before:
                 reset_elapsed = True
                 break
@@ -245,6 +238,12 @@ BAMBU_ID_FIELDS = (
     "external_task_id",
     "external_subtask_id",
     "external_project_id",
+)
+
+BAMBU_COUNTER_FIELDS = (
+    "external_plate_index",
+    "external_current_layer",
+    "external_total_layers",
 )
 
 

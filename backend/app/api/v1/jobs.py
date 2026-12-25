@@ -11,7 +11,6 @@ from __future__ import annotations
 import asyncio
 import time
 from collections.abc import Collection
-from functools import partial
 
 from fastapi import (
     APIRouter,
@@ -309,7 +308,9 @@ async def _follow(
                     return
             if isinstance(wanted, str) and len(channels) < _MAX_SUBSCRIPTIONS:
                 allowed = await access.admit(
-                    partial(asyncio.to_thread, _subscription_allowed, identity, wanted)
+                    lambda channel=wanted: asyncio.to_thread(
+                        _subscription_allowed, identity, channel
+                    )
                 )
                 if allowed:
                     channels.add(wanted)

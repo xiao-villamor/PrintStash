@@ -55,11 +55,11 @@ from app.db.models import (
     NotificationTarget,
     Printer,
     PrintJob,
+    SystemConfig,
     User,
 )
 from app.db.scopes import live
 from app.db.session import get_session_factory
-from app.modules.administration.runtime_config import notifications_enabled
 from app.modules.notifications import notification_renderers as renderers
 
 logger = get_logger(__name__)
@@ -204,6 +204,12 @@ def subscribed_insight_channels(session: Session, kind: InsightKind) -> set[int]
             .distinct()
         )
     )
+
+
+def notifications_enabled(session: Session) -> bool:
+    """Master opt-in switch for outbound notifications. Off by default."""
+    config = session.get(SystemConfig, 1)
+    return False if config is None else bool(config.notifications_enabled)
 
 
 def enqueue_for_event(

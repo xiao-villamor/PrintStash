@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from fractions import Fraction
 from typing import assert_never
 
+from app.db.models.expense_catalog import ExpenseCategory, ExpenseScope
 from app.modules.printing.expenses.allocation import (
     Allocation,
     PositionRange,
@@ -23,9 +24,7 @@ from app.modules.printing.expenses.money import (
 from app.schemas.expenses import (
     BudgetPricing,
     DurationExpense,
-    ExpenseCategory,
     ExpenseLine,
-    ExpenseScope,
     FixedExpense,
     PercentageExpense,
     UnitExpense,

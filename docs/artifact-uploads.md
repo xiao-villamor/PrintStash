@@ -17,7 +17,14 @@ Clients should create a session, request its current plan, transfer only the
 missing parts, and finalize it. After an interruption, retain only the opaque
 PrintStash session ID and request a fresh status and plan. Do not persist signed
 URLs or native upload receipts. `DELETE /api/v1/artifact-uploads/{id}` cancels a
-session and is idempotent.
+session before ingestion. Repeating a successful cancellation returns the
+aborted session. If finalization holds the session lock or ingestion has
+started, cancellation returns HTTP 409. Read the session again to track the
+original operation.
+
+Cancellation disables further transfers before removing staged data. If cleanup
+is interrupted, the session can remain in `failed` with retries disabled. Repeat
+the cancellation to finish cleanup. Do not try to resume from its part list.
 
 Simple integrations such as slicer hooks follow the returned plan serially:
 upload each part in index order with its byte offset, length, and SHA-256, then

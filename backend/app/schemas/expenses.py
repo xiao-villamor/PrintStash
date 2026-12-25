@@ -2,7 +2,6 @@
 
 import re
 from decimal import Decimal
-from enum import StrEnum
 from fractions import Fraction
 from typing import Annotated, Literal, Self
 
@@ -16,6 +15,7 @@ from pydantic import (
     model_validator,
 )
 
+from app.db.models import expense_catalog
 from app.modules.printing.expenses.money import (
     CURRENCY_PATTERN,
     INT64_MAX,
@@ -56,30 +56,10 @@ RowId = Annotated[int, Field(strict=True, gt=0, le=INT64_MAX)]
 PieceQuantity = Annotated[int, Field(strict=True, gt=0, lt=INT64_MAX)]
 
 
-class ExpenseCategory(StrEnum):
-    CONSUMABLE = "consumable"
-    HARDWARE = "hardware"
-    LABOR = "labor"
-    LICENSING = "licensing"
-    PACKAGING = "packaging"
-    SHIPPING = "shipping"
-    OVERHEAD = "overhead"
-    COMMISSION = "commission"
-    CUSTOM = "custom"
-
-
-class ExpenseScope(StrEnum):
-    ATTEMPT = "attempt"
-    PIECE = "piece"
-    LOT = "lot"
-    SHIPMENT = "shipment"
-    PERIOD = "period"
-
-
 class _ExpenseLine(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    category: ExpenseCategory
+    category: expense_catalog.ExpenseCategory
     label: Label
 
 

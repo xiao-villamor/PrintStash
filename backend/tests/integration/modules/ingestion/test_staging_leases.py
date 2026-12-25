@@ -63,6 +63,7 @@ from app.core.time import utcnow
 from app.db.models import InboxItem, JobKind, JobState, StagingLease, User
 from app.modules.ingestion import staging_leases
 from app.modules.ingestion.inbox import capture_sessions
+from app.modules.work import staging_receipts
 from tests.factories import build_job, build_user
 from tests.integration.api.v1.inbox.conftest import slot_payload
 from tests.paths import ALEMBIC_DIR, ALEMBIC_INI
@@ -85,7 +86,7 @@ class TestEntryHelpers:
             raise OSError(errno.EPERM, "no hard links")
 
         monkeypatch.setattr(os, "link", unsupported)
-        assert staging_leases._quarantine_owned_file(
+        assert staging_leases.quarantine_owned_file(
             path,
             receipt_id="receipt-1",
             device=info.st_dev,
@@ -101,12 +102,12 @@ class TestEntryHelpers:
         self, tmp_path: Path, receipt_id: str
     ) -> None:
         assert (
-            staging_leases._quarantine_entry_path(tmp_path / "upload", receipt_id)
+            staging_receipts.quarantine_entry_path(tmp_path / "upload", receipt_id)
             is None
         )
 
     def test_absent_quarantine_destination_is_not_present(self) -> None:
-        assert staging_leases._entry_present(None) is False
+        assert staging_receipts.entry_present(None) is False
 
     def test_quarantines_owned_file_without_xattrs(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -120,7 +121,7 @@ class TestEntryHelpers:
 
         monkeypatch.setattr(staging_leases.os, "getxattr", unsupported, raising=False)
 
-        assert staging_leases._quarantine_owned_file(
+        assert staging_leases.quarantine_owned_file(
             path,
             receipt_id="slot-1",
             device=info.st_dev,
@@ -906,7 +907,7 @@ class TestMatchingPath:
         path = tmp_path / "staged.bin"
         path.write_bytes(b"payload")
 
-        assert staging_leases._matching_path(_lease_for(path)) == path
+        assert staging_receipts.matching_path(_lease_for(path)) == path
 
     def test_refuses_a_lease_with_no_identity_recorded(self, tmp_path: Path) -> None:
         path = tmp_path / "staged.bin"
@@ -914,7 +915,7 @@ class TestMatchingPath:
 
         # A lease from before identity was recorded proves nothing about the
         # file at its path, so it is never a licence to unlink.
-        assert staging_leases._matching_path(_lease_for(path, device=None)) is None
+        assert staging_receipts.matching_path(_lease_for(path, device=None)) is None
 
     def test_refuses_a_file_that_is_gone(self, tmp_path: Path) -> None:
         path = tmp_path / "staged.bin"
@@ -922,7 +923,7 @@ class TestMatchingPath:
         lease = _lease_for(path)
         path.unlink()
 
-        assert staging_leases._matching_path(lease) is None
+        assert staging_receipts.matching_path(lease) is None
 
     def test_refuses_a_path_that_is_now_a_directory(self, tmp_path: Path) -> None:
         path = tmp_path / "staged.bin"
@@ -931,7 +932,7 @@ class TestMatchingPath:
         path.unlink()
         path.mkdir()
 
-        assert staging_leases._matching_path(lease) is None
+        assert staging_receipts.matching_path(lease) is None
 
     def test_refuses_a_path_that_is_now_a_symlink(self, tmp_path: Path) -> None:
         target = tmp_path / "somebodys-library.stl"
@@ -944,7 +945,7 @@ class TestMatchingPath:
 
         # This is the whole reason `lstat` is used rather than `stat`: following
         # the link would delete the user's file.
-        assert staging_leases._matching_path(lease) is None
+        assert staging_receipts.matching_path(lease) is None
         assert target.exists()
 
     def test_refuses_a_replacement_at_the_same_path(self, tmp_path: Path) -> None:
@@ -955,7 +956,7 @@ class TestMatchingPath:
         replacement.write_bytes(b"payload")
         replacement.replace(path)
 
-        assert staging_leases._matching_path(lease) is None
+        assert staging_receipts.matching_path(lease) is None
 
     def test_refuses_a_file_whose_size_changed(self, tmp_path: Path) -> None:
         path = tmp_path / "staged.bin"
@@ -964,7 +965,7 @@ class TestMatchingPath:
 
         # An ordinary lease is taken on a finished file; a size change means it
         # is not the file the lease describes.
-        assert staging_leases._matching_path(lease) is None
+        assert staging_receipts.matching_path(lease) is None
 
 
 class TestMatchingCaptureStagingPath:

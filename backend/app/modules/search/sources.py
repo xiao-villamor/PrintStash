@@ -13,7 +13,6 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from functools import cache
-from typing import Any
 
 from printstash_core.search.passages import (
     MAX_FIELD_ITEMS,
@@ -22,7 +21,9 @@ from printstash_core.search.passages import (
     SubjectType,
 )
 from sqlalchemy import bindparam, func
+from sqlalchemy import select as sa_select
 from sqlmodel import Session, col, select
+from sqlmodel.sql.expression import Select
 
 from app.db.models import (
     SENTINEL_MODEL_HASH,
@@ -104,11 +105,11 @@ class ModelProjection:
 class _ModelReads:
     """The page reads of ``project_models``, bound to one expanding id list."""
 
-    models: Any
-    tags: Any
-    files: Any
-    sources: Any
-    fields: Any
+    models: Select[Model, str | None]
+    tags: Select[int, int, str]
+    files: Select[int, int, str, FileType, str | None, str | None]
+    sources: Select[int, int, str]
+    fields: Select[int, ModelProvenanceField]
 
 
 _MODEL_IDS = "projection_model_ids"
@@ -136,7 +137,7 @@ def _model_reads() -> _ModelReads:
     )
     scope = select(models.c.id)
     model_rows = (
-        select(Model, col(Collection.path))
+        Select[Model, str | None](Model, col(Collection.path))
         .outerjoin(
             Collection,
             (col(Collection.id) == col(Model.collection_id)) & live(Collection),
@@ -155,7 +156,7 @@ def _model_reads() -> _ModelReads:
         partition_by=distinct_tags.c.model_id,
         order_by=(distinct_tags.c.name, distinct_tags.c.id),
     )
-    ranked_tags = select(distinct_tags, tag_rank.label("rank")).subquery()
+    ranked_tags = sa_select(distinct_tags, tag_rank.label("rank")).subquery()
     tags = (
         select(ranked_tags.c.model_id, ranked_tags.c.id, ranked_tags.c.name)
         .where(ranked_tags.c.rank <= MAX_FIELD_ITEMS + 1)
@@ -166,20 +167,20 @@ def _model_reads() -> _ModelReads:
         partition_by=col(File.model_id), order_by=(col(File.version), col(File.id))
     )
     ranked_files = (
-        select(
-            File.model_id,
-            File.id,
-            File.original_filename,
-            File.file_type,
-            File.revision_label,
-            File.revision_notes,
+        sa_select(
+            col(File.model_id),
+            col(File.id),
+            col(File.original_filename),
+            col(File.file_type),
+            col(File.revision_label),
+            col(File.revision_notes),
             file_rank.label("rank"),
         )
         .where(col(File.model_id).in_(scope), live(File))
         .subquery()
     )
     files = (
-        select(
+        Select[int, int, str, FileType, str | None, str | None](
             ranked_files.c.model_id,
             ranked_files.c.id,
             ranked_files.c.original_filename,
@@ -348,29 +349,33 @@ def _multipart(session: Session, subject_id: int) -> SubjectProjection | None:
         return None
     tags = session.exec(
         select(col(Tag.id), Tag.name)
-        .join(MultipartModelTagLink, MultipartModelTagLink.tag_id == Tag.id)
+        .join(MultipartModelTagLink, col(MultipartModelTagLink.tag_id) == col(Tag.id))
         .where(MultipartModelTagLink.multipart_model_id == subject_id, live(Tag))
         .order_by(col(Tag.name), col(Tag.id))
         .limit(MAX_FIELD_ITEMS + 1)
     ).all()
+    tag_ids: list[int] = []
+    for tag_id, _ in tags:
+        assert tag_id is not None
+        tag_ids.append(tag_id)
     parts = session.exec(
         select(MultipartPart.name)
         .where(MultipartPart.multipart_model_id == subject_id)
-        .order_by(MultipartPart.sort_order, MultipartPart.id)
+        .order_by(col(MultipartPart.sort_order), col(MultipartPart.id))
         .limit(MAX_FIELD_ITEMS + 1)
     ).all()
     choices = session.exec(
         select(Model.id, Model.name, MultipartModelChoice.label)
-        .join(MultipartModelChoice, MultipartModelChoice.model_id == Model.id)
+        .join(MultipartModelChoice, col(MultipartModelChoice.model_id) == col(Model.id))
         .where(
             MultipartModelChoice.multipart_model_id == subject_id,
             live(Model),
             Model.hash != SENTINEL_MODEL_HASH,
         )
         .order_by(
-            MultipartModelChoice.multipart_part_id,
-            MultipartModelChoice.sort_order,
-            MultipartModelChoice.id,
+            col(MultipartModelChoice.multipart_part_id),
+            col(MultipartModelChoice.sort_order),
+            col(MultipartModelChoice.id),
         )
         .limit(MAX_FIELD_ITEMS + 1)
     ).all()
@@ -402,7 +407,7 @@ def _multipart(session: Session, subject_id: int) -> SubjectProjection | None:
             )
         )
     return SubjectProjection(
-        tuple(segments), multipart.updated_at, tag_ids=tuple(id for id, _ in tags)
+        tuple(segments), multipart.updated_at, tag_ids=tuple(tag_ids)
     )
 
 

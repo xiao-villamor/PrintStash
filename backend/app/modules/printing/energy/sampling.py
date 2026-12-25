@@ -113,7 +113,7 @@ def request(session: Session, printer_id: int) -> None:
             live(Printer),
         )
     )
-    updated = session.execute(
+    updated = session.exec(
         update(EnergyWork)
         .where(
             col(EnergyWork.binding_id).in_(active),
@@ -296,7 +296,7 @@ def store(
             end > previous,
             end <= latest_pending[series].observed_at,
         )
-        changed = session.execute(
+        changed = session.exec(
             update(AttemptSettlement)
             .where(
                 col(AttemptSettlement.attempt_id).in_(affected),

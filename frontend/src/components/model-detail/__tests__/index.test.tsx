@@ -29,6 +29,7 @@ import { ModelDetail } from "@/components/model-detail";
 import { LibraryItemLink } from "@/features/library/navigation";
 import { knownOrigin, useLibraryEntry } from "@/features/library/navigation-state";
 import { useOutlinerEntries } from "@/lib/queries";
+import { clearLogin } from "@/lib/auth-store";
 import { queryKeys } from "@/lib/query-client";
 import { aCollection, aFilePlate, aMetadata, aTag } from "@/test-support/factories";
 import { similarityStatus } from "@/test-support/similarity";
@@ -1172,6 +1173,204 @@ describe("ModelDetail", () => {
   });
 
   describe("editing", () => {
+    it.each(["switching Models", "session retirement"])(
+      "ignores a save after %s",
+      async (event) => {
+        const user = userEvent.setup();
+        const pending = Promise.withResolvers<Response>();
+        const app = renderDetail({
+          routes: { "PATCH /api/v1/models/1": () => pending.promise },
+        });
+        await openEdit(user);
+        await user.type(screen.getByRole("textbox", { name: "Name" }), " draft");
+        await user.click(screen.getByRole("button", { name: "Save changes" }));
+        expect(app.requestsWithMethod("PATCH")).toHaveLength(1);
+        if (event === "switching Models") {
+          app.rerender(
+            <>
+              <ModelDetail model={aModel({ id: 2, name: "Cube", files: [] })} />
+              <DetailLocation />
+            </>,
+          );
+          await screen.findByRole("heading", { level: 1, name: "Cube" });
+        } else {
+          act(() => clearLogin());
+        }
+        expect(screen.queryByRole("textbox", { name: "Name" })).toBeNull();
+        await act(async () => {
+          pending.resolve(json(aModel({ name: "Benchy draft", edit_version: 2 })));
+          await pending.promise;
+        });
+        expect(app.client.getQueryData<ModelRead>(queryKeys.model(1))?.name).not.toBe(
+          "Benchy draft",
+        );
+        expect(screen.queryByText("Model updated")).toBeNull();
+        expect(screen.queryByRole("heading", { name: "Benchy draft" })).toBeNull();
+      },
+    );
+
+    it("retains the original draft base after a lost cover reply", async () => {
+      const user = userEvent.setup();
+      let stored = aModel();
+      const versions: (string | null)[] = [];
+      const app = renderDetail({
+        routes: {
+          "PUT /api/v1/models/1/cover": (_url, init) => {
+            versions.push(new Headers(init?.headers).get("If-Match"));
+            stored = aModel({ has_custom_cover: true, edit_version: 2 });
+            throw new TypeError("Failed to fetch");
+          },
+          "GET /api/v1/models/1": () => json(stored),
+          "PATCH /api/v1/models/1": (_url, init) => {
+            versions.push(new Headers(init?.headers).get("If-Match"));
+            return json({ detail: "edit_conflict" }, 412);
+          },
+        },
+      });
+      await openEdit(user);
+      await user.type(screen.getByRole("textbox", { name: "Name" }), " draft");
+      await user.click(screen.getByRole("button", { name: "Edit cover" }));
+      await user.upload(
+        await screen.findByLabelText("Upload image"),
+        new File(["png"], "chosen.png", { type: "image/png" }),
+      );
+      const cover = within(screen.getByRole("dialog", { name: "Model cover" }));
+      expect(await cover.findByText(/The save was not confirmed/)).toBeVisible();
+      await waitFor(() =>
+        expect(app.client.getQueryData(queryKeys.model(1))).toMatchObject({
+          has_custom_cover: true,
+          edit_version: 2,
+        }),
+      );
+      await user.click(cover.getByRole("button", { name: "Close" }));
+      await user.click(await screen.findByRole("button", { name: "Save changes" }));
+
+      expect(await screen.findByText(/This item changed elsewhere/)).toBeVisible();
+      expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("Benchy draft");
+      expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled();
+      expect(screen.getByRole("button", { name: "Review latest version" })).toBeEnabled();
+      const original = '"model-1-eaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-v1"';
+      expect(versions).toEqual([original, original]);
+    });
+
+    it("ignores a cover receipt after closing the cover editor", async () => {
+      const user = userEvent.setup();
+      const pending = Promise.withResolvers<Response>();
+      let version: string | null = null;
+      const app = renderDetail({
+        routes: {
+          "PUT /api/v1/models/1/cover": () => pending.promise,
+          "PATCH /api/v1/models/1": (_url, init) => {
+            version = new Headers(init?.headers).get("If-Match");
+            return json({ detail: "edit_conflict" }, 412);
+          },
+        },
+      });
+      await openEdit(user);
+      await user.click(screen.getByRole("button", { name: "Edit cover" }));
+      await user.upload(
+        await screen.findByLabelText("Upload image"),
+        new File(["png"], "chosen.png", { type: "image/png" }),
+      );
+      expect(app.requestsWithMethod("PUT")).toHaveLength(1);
+      await user.click(
+        within(screen.getByRole("dialog", { name: "Model cover" })).getByRole("button", {
+          name: "Close",
+        }),
+      );
+      await act(async () => {
+        pending.resolve(json(aModel({ has_custom_cover: true, edit_version: 2 })));
+        await pending.promise;
+      });
+      await user.click(await screen.findByRole("button", { name: "Save changes" }));
+      expect(await screen.findByText(/This item changed elsewhere/)).toBeVisible();
+      expect(version).toBe('"model-1-eaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-v1"');
+      expect(app.client.getQueryData(queryKeys.model(1))).toMatchObject({
+        has_custom_cover: false,
+      });
+    });
+
+    it.each([
+      { label: "for another Model", current: aModel(), reply: aModel({ id: 2, edit_version: 2 }) },
+      {
+        label: "overtaken by a newer version",
+        current: aModel({ edit_version: 3 }),
+        reply: aModel({ edit_version: 2 }),
+      },
+      {
+        label: "overtaken by a new history",
+        current: aModel({ edit_epoch: "b".repeat(32) }),
+        reply: aModel({ edit_version: 2 }),
+      },
+    ])("ignores a review $label", async ({ current, reply }) => {
+      const user = userEvent.setup();
+      const pending = Promise.withResolvers<Response>();
+      const app = renderDetail({
+        routes: {
+          "PATCH /api/v1/models/1": json({ detail: "edit_conflict" }, 412),
+          "GET /api/v1/models/1": () => pending.promise,
+        },
+      });
+      await openEdit(user);
+      await user.type(screen.getByRole("textbox", { name: "Name" }), " draft");
+      await user.click(screen.getByRole("button", { name: "Save changes" }));
+      await user.click(await screen.findByRole("button", { name: "Review latest version" }));
+      act(() => app.client.setQueryData(queryKeys.model(1), current));
+      await act(async () => {
+        pending.resolve(json(reply));
+        await pending.promise;
+      });
+      expect(screen.queryByRole("dialog", { name: "Latest saved version" })).toBeNull();
+      expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("Benchy draft");
+      expect(screen.getByRole("button", { name: "Review latest version" })).toBeEnabled();
+      expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled();
+      expect(app.requestsWithMethod("PATCH")).toHaveLength(1);
+    });
+
+    it("withdraws an open review when a newer version arrives", async () => {
+      const user = userEvent.setup();
+      const app = renderDetail({
+        routes: {
+          "PATCH /api/v1/models/1": json({ detail: "edit_conflict" }, 412),
+          "GET /api/v1/models/1": json(aModel({ edit_version: 2 })),
+        },
+      });
+      await openEdit(user);
+      await user.type(screen.getByRole("textbox", { name: "Name" }), " draft");
+      await user.click(screen.getByRole("button", { name: "Save changes" }));
+      await user.click(await screen.findByRole("button", { name: "Review latest version" }));
+      await screen.findByRole("dialog", { name: "Latest saved version" });
+
+      const newer = aModel({ edit_version: 3, name: "Current name" });
+      act(() => app.client.setQueryData(queryKeys.model(1), newer));
+      expect(await screen.findByRole("textbox", { name: "Name" })).toHaveValue("Benchy draft");
+      expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled();
+      app.route({ "GET /api/v1/models/1": json(newer) });
+      await user.click(screen.getByRole("button", { name: "Review latest version" }));
+      const review = await screen.findByRole("dialog", { name: "Latest saved version" });
+      expect(within(review).getByText("Current name")).toBeVisible();
+      expect(app.requestsWithMethod("PATCH")).toHaveLength(1);
+    });
+
+    it("ignores a late tag after reopening the drawer", async () => {
+      const user = userEvent.setup();
+      const pending = Promise.withResolvers<Response>();
+      const app = renderDetail({ routes: { "POST /api/v1/tags": () => pending.promise } });
+      await openEdit(user);
+      await user.type(screen.getByRole("combobox", { name: "Model tags" }), "Fresh");
+      await user.click(screen.getByRole("option", { name: /Create "Fresh"/ }));
+      expect(
+        app.requestsWithMethod("POST").filter(({ url }) => url.endsWith("/tags")),
+      ).toHaveLength(1);
+      await user.click(screen.getByRole("button", { name: "Cancel" }));
+      await openEdit(user);
+      await act(async () => {
+        pending.resolve(json(aTag({ name: "Fresh", slug: "fresh" })));
+        await pending.promise;
+      });
+      expect(screen.queryByRole("button", { name: "Remove Fresh" })).toBeNull();
+    });
+
     it("preserves a Model draft on edit conflict", async () => {
       const user = userEvent.setup();
       const app = renderDetail({
@@ -1198,6 +1397,38 @@ describe("ModelDetail", () => {
         "Other editor",
       );
       expect(app.requestsWithMethod("PATCH")).toHaveLength(1);
+    });
+
+    it("locks the review until the retried save settles", async () => {
+      const user = userEvent.setup();
+      const app = renderDetail({
+        routes: {
+          "PATCH /api/v1/models/1": json({ detail: "edit_conflict" }, 412),
+          "GET /api/v1/models/1": json(aModel({ name: "Other editor", edit_version: 7 })),
+        },
+      });
+      await openEdit(user);
+      await user.click(screen.getByRole("button", { name: "Save changes" }));
+      await user.click(await screen.findByRole("button", { name: "Review latest version" }));
+      const dialog = await screen.findByRole("dialog", { name: "Latest saved version" });
+      const pending = Promise.withResolvers<Response>();
+      app.route({ "PATCH /api/v1/models/1": () => pending.promise });
+      await user.click(
+        within(dialog).getByRole("button", { name: "Save my draft against this version" }),
+      );
+
+      const actions = ["Keep my draft", "Use latest version", "Close"].map((name) =>
+        within(dialog).getByRole("button", { name }),
+      );
+      for (const action of actions) expect(action).toBeDisabled();
+      await user.keyboard("{Escape}");
+      expect(dialog).toBeVisible();
+      await act(async () => {
+        pending.resolve(json({ detail: "refused" }, 400));
+        await pending.promise;
+      });
+      for (const action of actions) expect(action).toBeEnabled();
+      expect(app.requestsWithMethod("PATCH")).toHaveLength(2);
     });
 
     it("saves a retained Model draft only after explicit version review", async () => {
@@ -1603,21 +1834,32 @@ describe("ModelDetail", () => {
     it("keeps an unconfirmed draft blocked when review fails", async () => {
       const user = userEvent.setup();
       const app = renderDetail({
+        model: aModel({ files: [] }),
         routes: {
           "PATCH /api/v1/models/1": json({ detail: "unavailable" }, 503),
           "GET /api/v1/models/1": json({ detail: "unavailable" }, 503),
         },
       });
       await openEdit(user);
-      await user.click(screen.getByRole("button", { name: "Save changes" }));
+      const editor = within(screen.getByRole("dialog", { name: "Edit Model details" }));
+      const name = editor.getByRole("textbox", { name: "Name" });
+      await user.click(name);
+      await user.paste(" draft");
+      await user.click(editor.getByRole("button", { name: "Save changes" }));
 
-      await user.click(await screen.findByRole("button", { name: "Review latest version" }));
-      await waitFor(() =>
-        expect(screen.getByRole("button", { name: "Review latest version" })).not.toBeDisabled(),
-      );
+      const review = await editor.findByRole("button", { name: "Review latest version" });
+      const reads = () =>
+        app.requestsWithMethod("GET").filter(({ url }) => url === "/api/v1/models/1");
+      await waitFor(() => expect(reads()).toHaveLength(1));
+      await user.click(review);
+      await waitFor(() => {
+        expect(review).toBeInTheDocument();
+        expect(review).toBeEnabled();
+      });
 
-      expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled();
-      expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("Benchy");
+      expect(editor.getByRole("button", { name: "Save changes" })).toBeDisabled();
+      expect(editor.getByRole("textbox", { name: "Name" })).toHaveValue("Benchy draft");
+      expect(reads()).toHaveLength(2);
       expect(app.requestsWithMethod("PATCH")).toHaveLength(1);
     });
 

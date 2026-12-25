@@ -1,11 +1,10 @@
 """Manufacturing contracts: quantities are units, never implicit job counts."""
 
-from datetime import datetime
-
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.db.models import CollectionRole
 from app.schemas.fleet import BatchRouting
+from app.schemas.instants import UtcInstant
 
 
 class BuildCreate(BaseModel):
@@ -95,7 +94,7 @@ class BuildRead(BaseModel):
     composition_name: str
     object_quantity: int
     version: int
-    archived_at: datetime | None
-    created_at: datetime
+    archived_at: UtcInstant | None
+    created_at: UtcInstant
     completed: bool
     parts: list[BuildPartRead]

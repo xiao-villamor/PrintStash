@@ -15,7 +15,9 @@ from sqlmodel import Session
 from app.core.security import require_auth, require_superuser
 from app.db.models import DerivativeKind, LaneName, User
 from app.db.session import get_session
+from app.modules.administration import work_overview
 from app.modules.derivatives.activity import preview_activity
+from app.modules.derivatives.regeneration import regenerate_derivatives
 from app.modules.work import service as work_service
 from app.schemas.jobs import (
     CancelQueued,
@@ -37,7 +39,7 @@ def get_preview_activity(
 
 @router.get("", response_model=WorkOverview, summary="Background work overview")
 def overview(_user: User = Depends(require_superuser)) -> WorkOverview:
-    return work_service.overview()
+    return work_overview.overview()
 
 
 @router.put(
@@ -50,7 +52,7 @@ def update_lane(
     lane: LaneName, body: LaneUpdate, user: User = Depends(require_superuser)
 ) -> WorkOverview:
     work_service.set_lane_concurrency(lane, body.concurrency, actor=user)
-    return work_service.overview()
+    return work_overview.overview()
 
 
 @router.post(
@@ -77,5 +79,5 @@ def regenerate(
     body: DerivativeRegenerate,
     user: User = Depends(require_superuser),
 ) -> dict:
-    work_service.regenerate_derivatives(kind, mode=body.mode, actor=user)
+    regenerate_derivatives(kind, mode=body.mode, actor=user)
     return {"kind": kind, "mode": body.mode}

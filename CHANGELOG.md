@@ -4,6 +4,10 @@
 
 ### Security
 
+- **Printer file deletion.** An old confirmation could delete a different file if the printer inventory reused an ID. PrintStash now checks the selected file and its PrusaLink storage before deletion. API clients must [send the file's `delete_etag` in `If-Match`](docs/provider-support.md#printer-file-sync).
+- **Printer file names.** Sync, print and delete preserve spaces at the ends of file names. OctoPrint lists only files on local storage so an SD card entry cannot select a local file with the same name.
+- **Revision access.** An edit or deletion that waited for another change could still go through after an administrator disabled the account or removed its privileges. PrintStash now checks the account and its current access again before writing.
+- **Shared Revisions.** A link with a damaged list of selected Revisions could expose every Revision on the Model. These links now return 404. You can still revoke them in the Share dialog, where they appear as **Unavailable**.
 - **Open live connections.** Signing out, deactivating an account, resetting its password or removing a printer or collection grant now also ends the live status and event connections that were already open, within five seconds. Before, they kept receiving updates until the page was closed.
 - **Development server.** The app, browser extension and viewer pilot now resolve Vite 8.4.4. Reinstall dependencies before starting a development server. [GHSA-p4f5-76q4-ffq7](https://github.com/vitejs/vite/security/advisories/GHSA-p4f5-76q4-ffq7) affects Vite development servers exposed to the network. The static production build does not run that server.
 
@@ -44,6 +48,7 @@
 
 ### Changed
 
+- **Share links.** Choose **Load more** in the Share dialog to manage older links. The management API `GET /api/v1/models/{model_id}/shares` now returns the newest 100 links by default. Clients can request 1–200 links with `limit` and pass the last returned ID as `before_id` to continue. The response remains a JSON array.
 - **Settings** puts what you come to do first. Sections have plain names, related choices share one save bar, and the search opens the match.
   - **Users** lists everyone with the collections and printers they can use. Open a person to add several collections at once and change what they can do with each collection, printer and camera. Every choice applies immediately.
   - **API & assistants** holds API keys and assistant connections, also for members. Create a key in one dialog that explains each permission and copy it once.
@@ -76,6 +81,40 @@
 - In the **Library**, pressing **Done** while all matching items are being selected no longer brings the selection back afterwards, and opening another folder no longer leaves **Select all matching items** disabled.
 - **Library.** Filtering by print outcome or by similar Models no longer hangs when the library has thousands of Models and prints. The list, the filter counts and the folder tree answer about as fast as without the filter.
 - **Statistics → Rankings** and the **Never printed** panel load in libraries with more than 32,766 Models to list. They used to fail.
+- **Printer files.** If Moonraker, OctoPrint or PrusaLink returns an incomplete list or conflicting details for the same path, PrintStash keeps the last confirmed inventory and reports the sync failure. A confirmed empty list still clears missing files from the active list. Files with the same name in separate OctoPrint folders keep their distinct paths.
+- **Printer configuration.** If Moonraker returns an error or a malformed configuration document, PrintStash reports a failed read without displaying a partial configuration.
+- The printer monitor now marks an invalid initial status as offline and retries before showing new readings.
+- **Vault audits.** Repairing a missing recommendation now keeps the Revision you chose after the scan. If the repair cannot be recorded, the choice stays unchanged and you can retry the finding.
+- Choosing a Revision while someone deletes it now leaves a surviving G-code Revision recommended. If the deletion finishes first, the edit reports that the file is gone.
+- Similar Models ignores a cached vector when its Artifact has moved to another Model.
+- Sliced 3MF imports keep the other plate details when the estimated print time rounds beyond the supported range.
+- **Admin Trash.** Deleting the recommended Revision promotes the newest remaining one. Restoring a Revision keeps your current choice, even if the restored file was once recommended. Restoring the only Revision recommends it automatically.
+- **Revisions.** Saving a label, status or note with **Keep current recommendation** preserves the recommended G-code, even if someone chose a different Revision while the editor was open.
+- **Visual search.** Indexing now skips work that another worker has taken over and checks for removed or replaced meshes before preparing the encoder.
+- **Sharing a Model.** If the list of links fails to load, you can retry it in the dialog. A link you just created stays available to copy during the retry. Revoking that link or switching accounts clears it.
+- **Natural language filters.** If you withdraw consent or an administrator disables the feature while a search is waiting to start, PrintStash keeps the original query local.
+- **Shared links.** When two people open a link at the same time, both visits now count. Links and Model captures with identical timestamps appear in a consistent order, newest entry first.
+- **Similar Models** now checks the parts of each file pair even when other files on the same two Models are identical. Run detection again to check pairs skipped by earlier versions.
+- **Bambu LAN** keeps recording a print when the printer sends an invalid plate number, layer number or nozzle diameter. A new print no longer inherits the previous print's counters.
+- **Print history** uses the reported print duration when the total duration is invalid. Looking up an identified print in a long history now uses its run ID first.
+- When Moonraker identifies a print just after you cancel it, the run identity and filament usage are saved together. After a reconnect, a later start of the same file stays separate from the cancelled print.
+- On SQLite, rolling back a search index update now restores the index entries and their progress together, including interrupted rebuilds and cleanup.
+- If the GPU runs out of memory while preparing or resizing a preview, the next attempt rebuilds any missing textures and buffers. Incomplete frames stay out of the preview cache.
+- Printers with the same name now keep a consistent order. The printer dashboard counts active jobs in the database without loading the complete job history.
+- Restoring a local backup now preserves archive and cache receipt times without relying on Python’s deprecated SQLite date adapter.
+
+- **Printer service history.** Maintenance totals now count each displayed printer once, even when its service windows overlap. A retired printer no longer inflates the total. Equal timestamps have a stable order in the maintenance log and schedule.
+- **Service dates and manual prints.** New and edited maintenance records and newly logged prints keep the correct instant when the submitted time includes a UTC offset. Older records stay unchanged because their original offsets were lost. A maintenance category or note must contain more than whitespace.
+- **Document names.** Creating or renaming a Markdown document with only whitespace now returns 422. A rejected edit leaves the name and body intact.
+- **Collection moves.** A destination made of slashes and spaces is rejected before any changes are saved, both for individual Models and for batch moves. An empty destination still moves Models to the root.
+- **API clients.** OpenAPI describes validation errors, including the reduced details returned by sensitive settings, and conflicts when creating a print batch.
+- **Resumable uploads.** Cancelling an upload during finalization or ingestion now returns a conflict and leaves the staged files available to the active operation.
+- **Saved views** reject names made entirely of spaces. A rejected rename leaves the original name and filters intact.
+- **API timestamps.** Responses for Models, printers, jobs, saved views, resumable uploads and other resources now include the UTC offset on stored timestamps. Clients can read the original instant in any time zone.
+- **Printer history** now records chamber temperatures reported by Bambu LAN and Elegoo Centauri printers, including 0 °C. Earlier gaps remain empty.
+- **Printer progress.** Missing or invalid progress from Bambu LAN, Elegoo Centauri, OctoPrint and PrusaLink leaves a gap in history. An unreadable OctoPrint percentage no longer interrupts readings from other printers.
+- **Documents.** The list now shows the correct time since your last edit in any time zone, even when an older server omits the UTC offset.
+- When you review a conflicting Model edit, an older reply can no longer replace a newer version. A tag created after you close the editor no longer appears in a new draft.
 - Building the images from a checkout works again. `docker buildx bake` builds the single container, and [deployment](docs/deployment.md#images-from-a-fork-or-a-local-build) shows how to build every image for your own registry.
 - **Statistics → Time series** keeps days without prints on the axis, so the chart runs to the end of the chosen range.
 - The **Library** panel on Home draws the columns of earlier weeks, which were invisible.

@@ -71,7 +71,7 @@ def regenerations(
         else kind_wide
     )
     result: dict[DerivativeKind, datetime] = {}
-    for kind, requested_at in session.execute(requests).tuples():
+    for kind, requested_at in session.execute(requests):
         requested = ensure_utc(requested_at)
         if kind not in result or requested > result[kind]:
             result[kind] = requested

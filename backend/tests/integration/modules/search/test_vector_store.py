@@ -42,6 +42,45 @@ def source(session, actor, passage_id, input_hash):
 
 
 class TestVectorStore:
+    def test_replaying_a_published_unit_preserves_its_vector(
+        self, db_session, document_unit
+    ):
+        actor, doc, passage, contract, generation = document_unit
+
+        def publish(values):
+            return vector_store.publish(
+                db_session,
+                generation_id=generation.id,
+                space=contract,
+                unit_kind="text_passage",
+                unit_key=f"passage:{passage.id}",
+                input_hash=passage.content_hash,
+                vector=values,
+                source=source(db_session, actor, passage.id, passage.content_hash),
+            )
+
+        assert vector_store.active_generation(db_session, contract) == generation
+        assert publish([1, 0, 0])
+        db_session.commit()
+        stored = db_session.exec(select(PassageVector)).one()
+        original = stored.model_dump()
+
+        assert not publish([0, 1, 0])
+        db_session.commit()
+        db_session.expire_all()
+
+        assert db_session.exec(select(PassageVector)).one().model_dump() == original
+        page = vector_store.query(
+            db_session,
+            generation_id=generation.id,
+            space=contract,
+            vector=[1, 0, 0],
+            allowed_ids=select(PassageVector.id),
+            max_scan=1,
+        )
+        assert not page.truncated
+        assert [(hit.subject_id, hit.score) for hit in page.items] == [(doc.id, 1.0)]
+
     def test_publishes_a_document_without_similarity(self, db_session, document_unit):
         actor, doc, passage, contract, generation = document_unit
         assert vector_store.publish(

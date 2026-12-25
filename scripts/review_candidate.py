@@ -6,7 +6,25 @@ import re
 import subprocess
 import sys
 
+from ci_selection import JOBS, select
+
 REPO = "xiao-villamor/PrintStash"
+LABEL = "frontend/src/locales/en.json"
+DIALOG = "frontend/src/features/library/url.ts"
+LIBRARY_JOBS = {
+    "backend:repository": ("Backend quick (repository)",),
+    "frontend": ("Frontend checks and packages",),
+    "frontend-tests": ("Frontend tests (1/2)", "Frontend tests (2/2)"),
+    "browser-smoke": ("Real-browser smoke",),
+    "browser-viewer": ("Viewer in a real browser",),
+    "installations": ("Restore between installations",),
+}
+UNSELECTED = {
+    "printer-core": "Printer core quick",
+    "native-kernels": "Native kernels",
+    "browser-harness": "Installation harness",
+    "browser-extension": "Browser extension",
+}
 QUERY = """
 query($number:Int!) {
   repository(owner:"xiao-villamor",name:"PrintStash") {
@@ -19,7 +37,7 @@ query($number:Int!) {
       commits(last:1) {nodes{commit{oid statusCheckRollup{
         state contexts(first:100){pageInfo{hasNextPage} nodes{
           __typename
-          ... on CheckRun {name status conclusion checkSuite {app {databaseId} workflowRun {event workflow {databaseId}}}}
+          ... on CheckRun {name status conclusion checkSuite {app {databaseId} workflowRun {databaseId event workflow {databaseId}}}}
         }}
       }}}}
     }
@@ -42,14 +60,14 @@ def scope(files: list[dict]) -> str | None:
     ):
         return None
     if (
-        change["filename"] == "frontend/src/locales/en.json"
+        change["filename"] == LABEL
         and len(removed) == 1
         and added[0] == '"nav.vault": "Library",'
         and re.fullmatch(r'"nav.vault": "[a-zA-Z]{5,9}",', removed[0])
     ):
         return "Library label"
     if (
-        change["filename"] == "frontend/src/features/library/url.ts"
+        change["filename"] == DIALOG
         and not removed
         and added[0] == 'if (createCollectionRequested) params.delete("newCollection");'
     ):
@@ -95,22 +113,41 @@ def ready(pr: dict, base: str, head: str, workflow: int) -> bool:
     if commit["oid"] != head or not rollup or rollup["state"] != "SUCCESS":
         return False
     checks = complete(rollup["contexts"])
-    if not all(
-        c["__typename"] == "CheckRun"
-        and c["status"] == "COMPLETED"
-        and c["conclusion"] == "SUCCESS"
-        for c in checks
-    ):
+    return verified_checks(checks, workflow)
+
+
+def verified_checks(checks: list[dict], workflow: int) -> bool:
+    selected = LIBRARY_JOBS.keys()
+    if any(select([path]) != selected for path in (LABEL, DIALOG)):
         return False
-    gates = [c for c in checks if c["name"] == "PR gate"]
-    if len(gates) != 1:
+    if set(JOBS) - {"backend"} - selected != UNSELECTED.keys():
         return False
-    suite = gates[0]["checkSuite"]
-    return (
-        suite["app"]["databaseId"] == 15368
-        and suite["workflowRun"]["event"] == "pull_request"
-        and suite["workflowRun"]["workflow"]["databaseId"] == workflow
-    )
+    expected = {"Select jobs": "SUCCESS", "PR gate": "SUCCESS"}
+    for names in LIBRARY_JOBS.values():
+        expected.update(dict.fromkeys(names, "SUCCESS"))
+    expected.update(dict.fromkeys(UNSELECTED.values(), "SKIPPED"))
+    if len(checks) != len(expected):
+        return False
+    runs = set()
+    for check in checks:
+        if (
+            check["__typename"] != "CheckRun"
+            or check["status"] != "COMPLETED"
+            or check["name"] not in expected
+            or check["conclusion"] != expected.pop(check["name"])
+        ):
+            return False
+        suite = check["checkSuite"]
+        run = suite["workflowRun"]
+        if (
+            suite["app"]["databaseId"] != 15368
+            or run["event"] != "pull_request"
+            or run["workflow"]["databaseId"] != workflow
+            or not run["databaseId"]
+        ):
+            return False
+        runs.add(run["databaseId"])
+    return not expected and len(runs) == 1
 
 
 def api(*args: str):

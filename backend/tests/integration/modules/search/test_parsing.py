@@ -6,7 +6,8 @@ import pytest
 from printstash_core.inference import EmbeddingError
 from sqlmodel import select
 
-from app.db.models import UserSearchPreferences
+from app.db.models import SystemConfig, User, UserSearchPreferences
+from app.db.session import get_session_factory
 from app.modules.search import configuration, parsing, preferences
 from app.schemas.inference import SearchSettings
 from app.schemas.search_parsing import SearchPreferencesPatch
@@ -252,6 +253,64 @@ class TestPreferences:
 
 
 class TestParseAdmission:
+    @pytest.mark.parametrize(
+        "change", ["search", "filters", "endpoint", "consent", "session", "disabled"]
+    )
+    def test_honors_a_disable_during_admission(
+        self, db_session, parser_setup, monkeypatch, change
+    ):
+        import threading
+
+        user, _ = parser_setup
+        user_id = user.id
+        config = db_session.get(SystemConfig, 1)
+        personal = db_session.get(UserSearchPreferences, user_id)
+        slots = threading.BoundedSemaphore(1)
+        acquire = slots.acquire
+
+        def revoke(*, blocking):
+            with get_session_factory().scoped_session() as writer:
+                actor = writer.get(User, user_id)
+                assert actor is not None and actor is not user
+                if change == "consent":
+                    preferences.update(
+                        writer, actor, SearchPreferencesPatch(nl_filters_enabled=False)
+                    )
+                elif change == "session":
+                    actor.auth_version += 1
+                elif change == "disabled":
+                    actor.is_active = False
+                else:
+                    values = {
+                        "search": {"enabled": False},
+                        "filters": {"nl_filters_enabled": False},
+                        "endpoint": {
+                            "nl_filters_enabled": False,
+                            "chat_endpoint_id": None,
+                        },
+                    }
+                    settings = configuration.settings(writer)
+                    configuration.update(
+                        writer, settings.model_copy(update=values[change])
+                    )
+                writer.commit()
+            assert config is not None and personal is not None
+            return acquire(blocking=blocking)
+
+        monkeypatch.setattr(slots, "acquire", revoke)
+        monkeypatch.setattr(parsing, "_slots", slots)
+        provider = ParseProvider()
+
+        result = parsing.parse(
+            db_session, user, "original", provider_factory=lambda *_: provider
+        )
+
+        assert provider.requests == []
+        assert not result.parsed
+        assert result.reason == "search_parse_unavailable"
+        assert result.residual_query == "original"
+        assert acquire(blocking=False)
+
     def test_rejects_excess_work_without_egress(
         self, db_session, parser_setup, monkeypatch
     ):

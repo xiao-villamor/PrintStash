@@ -149,6 +149,8 @@ screenshots/gif-frames/
 !/docs/adr/0021-upload-connection-loss.md
 !/docs/adr/0022-compressed-api-reads.md
 !/docs/adr/0023-search-access-by-key.md
+!/docs/adr/0024-setup-state.md
+!/docs/adr/0025-revision-choice.md
 !/docs/agents/
 !/docs/agents/domain.md
 !/docs/agents/issue-tracker.md

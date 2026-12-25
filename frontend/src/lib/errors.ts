@@ -221,6 +221,7 @@ const ERROR_MESSAGES = {
     "The printer finished measuring, but the new grid could not be read. Refresh the bed mesh.",
   part_cooling_fan_unavailable: "The printer did not report a controllable part cooling fan.",
   operation_not_supported_for_provider: "This action is unavailable for the printer integration.",
+  provider_invalid_response: "The provider sent an invalid response. Try again later.",
   provider_transport_error:
     "Could not connect to the printer. Check its address and network connection, then retry.",
   printer_permission_denied: "Your role does not allow this printer action.",

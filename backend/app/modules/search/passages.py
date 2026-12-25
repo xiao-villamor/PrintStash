@@ -12,6 +12,7 @@ import secrets
 import unicodedata
 from dataclasses import dataclass, replace
 from itertools import batched
+from typing import TypedDict
 
 from printstash_core.search.passages import (
     RECIPE_VERSION,
@@ -22,12 +23,13 @@ from printstash_core.search.passages import (
 )
 from printstash_core.search.text_inputs import TextRecipe
 from sqlalchemy import insert
-from sqlmodel import Session, select
+from sqlmodel import Session, col, select
 
 from app.core.time import utcnow
 from app.db.models import EmbeddingSpace, IndexGeneration, SubjectCaption
 from app.db.models.search import SearchDependency, SearchPassage
 from app.db.projections import ContentSource
+from app.db.stored_ids import stored_id
 from app.modules.search import lexical_index
 from app.modules.search.configuration import settings
 from app.modules.search.dependencies import extraction_dependencies, model_dependencies
@@ -37,6 +39,15 @@ from app.modules.search.sources import (
     project_models,
     project_subject,
 )
+
+
+class _IndexedContent(TypedDict):
+    access_dependencies_json: str
+    content_hash: str
+    text: str
+    truncated: bool
+    title: str
+    tags_text: str
 
 
 @dataclass(frozen=True)
@@ -106,10 +117,10 @@ def passage_policy(session: Session) -> PassagePolicy:
     # A blue/green v2 build needs its passages before inference begins.
     recipes = session.exec(
         select(EmbeddingSpace.recipe_json)
-        .join(IndexGeneration, IndexGeneration.space_id == EmbeddingSpace.id)
+        .join(IndexGeneration, col(IndexGeneration.space_id) == EmbeddingSpace.id)
         .where(
             EmbeddingSpace.profile == "semantic_text",
-            IndexGeneration.state.in_(("building", "ready", "active")),
+            col(IndexGeneration.state).in_(("building", "ready", "active")),
         )
     ).all()
     for recipe in recipes:
@@ -178,7 +189,7 @@ def sync_subject(
     rows = session.exec(statement).all()
     if projection is None:
         for row in rows:
-            invalidate_passage(session, row.id)
+            invalidate_passage(session, stored_id(row))
             lexical_index.replace(
                 session, row, lexical_index.snapshot(row), deleted=True
             )
@@ -249,7 +260,7 @@ def sync_subject(
                 key = (version, segment_key, passage.chunk_index)
                 row = existing.pop(key, None)
                 old_lexical = lexical_index.snapshot(row) if row is not None else None
-                values = {
+                values: _IndexedContent = {
                     "access_dependencies_json": dependencies_json,
                     "content_hash": passage.content_hash,
                     "text": passage.text,
@@ -275,7 +286,7 @@ def sync_subject(
                 elif any(
                     getattr(row, field) != value for field, value in values.items()
                 ):
-                    invalidate_passage(session, row.id)
+                    invalidate_passage(session, stored_id(row))
                     for field, value in values.items():
                         setattr(row, field, value)
                     row.updated_at = utcnow()
@@ -291,7 +302,7 @@ def sync_subject(
                 ):
                     lexical_index.replace(session, row, old_lexical, deleted=deleted)
     for row in existing.values():
-        invalidate_passage(session, row.id)
+        invalidate_passage(session, stored_id(row))
         lexical_index.replace(session, row, lexical_index.snapshot(row), deleted=True)
         session.delete(row)
     session.flush()

@@ -11,14 +11,72 @@ from __future__ import annotations
 
 from unittest.mock import AsyncMock, patch
 
+import httpx
+import pytest
 from fastapi.testclient import TestClient
 from sqlmodel import Session
 
+from app.modules.printing import moonraker
 from app.modules.printing.printer_provider import ProviderError
 from tests.factories import build_printer
 
 
 class TestPrinterConfig:
+    @pytest.mark.parametrize(
+        ("path", "reply"),
+        [
+            ("/server/info", {"result": None}),
+            ("/printer/info", {"error": {"message": "private-detail"}}),
+            ("/server/config", {"result": [], "error": "private-detail"}),
+            ("/server/config", b"private-detail"),
+            ("/printer/objects/query", {"result": None}),
+            ("/printer/objects/query", {"result": []}),
+            ("/printer/objects/query", {"result": {}}),
+            ("/printer/objects/query", {"result": {"status": False}}),
+            ("/printer/objects/query", {"result": {"status": None}}),
+            ("/printer/objects/query", {"error": {"message": "private-detail"}}),
+            (
+                "/printer/objects/query",
+                {"result": {"status": {}}, "error": "private-detail"},
+            ),
+        ],
+    )
+    def test_rejects_an_invalid_configuration_document(
+        self,
+        client: TestClient,
+        auth_headers,
+        db_session: Session,
+        monkeypatch,
+        path,
+        reply,
+    ):
+        printer = build_printer(
+            db_session, name="Ender 3", moonraker_url="http://10.0.0.1:7125"
+        )
+        documents = {
+            "/server/info": {"result": {"klippy_state": "ready"}},
+            "/printer/info": {"result": {"software_version": "v1"}},
+            "/server/config": {"result": {"server": {}}},
+            "/printer/objects/query": {"result": {"status": {"configfile": {}}}},
+        }
+
+        def respond(request):
+            body = reply if request.url.path == path else documents[request.url.path]
+            if isinstance(body, bytes):
+                return httpx.Response(200, content=body)
+            return httpx.Response(200, json=body)
+
+        http = httpx.AsyncClient(transport=httpx.MockTransport(respond))
+        monkeypatch.setattr(moonraker, "get_http_client", lambda: http)
+
+        response = client.get(
+            f"/api/v1/printers/{printer.id}/config", headers=auth_headers
+        )
+
+        assert response.status_code == 502
+        assert response.json() == {"detail": "provider_invalid_response"}
+        assert "private-detail" not in response.text
+
     def test_moonraker_config_returns_both_config_documents(
         self, client: TestClient, auth_headers, db_session: Session
     ):

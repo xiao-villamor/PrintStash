@@ -16,10 +16,12 @@ from app.db.models import AnalyticsFactKind, User
 from app.db.models.expense_catalog import (
     ExpenseCatalogCommand,
     ExpenseCatalogCommandKind,
+    ExpenseCategory,
     ExpenseItem,
     ExpenseMode,
     ExpensePeriod,
     ExpensePeriodLine,
+    ExpenseScope,
     ExpenseVersion,
 )
 from app.db.scopes import live
@@ -49,7 +51,7 @@ from app.schemas.expense_catalog import (
     PeriodExpenseRead,
     SelectedExpense,
 )
-from app.schemas.expenses import ExpenseCategory, ExpenseLine, ExpenseScope
+from app.schemas.expenses import ExpenseLine
 
 _LINE = TypeAdapter(ExpenseLine)
 _COPY = TypeAdapter(ExpenseCopy)

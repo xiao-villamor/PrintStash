@@ -19,6 +19,7 @@ from __future__ import annotations
 import asyncio
 import io
 import uuid
+from datetime import timedelta
 from typing import Any
 
 import httpx
@@ -281,6 +282,43 @@ class TestVersionedProvenance:
 
 
 class TestGetModelProvenance:
+    @pytest.mark.usefixtures("no_planner_statistics")
+    @pytest.mark.parametrize(
+        "analyzed", [False, True], ids=["without-statistics", "after-analyze"]
+    )
+    def test_orders_capture_summaries_by_newest_time_then_highest_id(
+        self,
+        client,
+        auth_headers,
+        db_session,
+        make_model,
+        make_provenance_source,
+        make_capture,
+        analyzed,
+    ):
+        model = make_model()
+        source = make_provenance_source(model)
+        make_capture(make_provenance_source(model))
+        latest = utcnow()
+        first = make_capture(source, captured_at=latest)
+        second = make_capture(source, captured_at=latest)
+        older = make_capture(source, captured_at=latest - timedelta(days=1))
+        if analyzed:
+            db_session.connection().exec_driver_sql("ANALYZE provenance_captures")
+        db_session.commit()
+
+        response = client.get(
+            f"/api/v1/models/{model.id}/provenance", headers=auth_headers
+        )
+
+        assert response.status_code == 200, response.text
+        captures = _source_read(response.json(), source.id)["captures"]
+        assert [capture["id"] for capture in captures] == [
+            second.id,
+            first.id,
+            older.id,
+        ]
+
     def test_returns_the_source_it_captured_from(
         self,
         client: TestClient,

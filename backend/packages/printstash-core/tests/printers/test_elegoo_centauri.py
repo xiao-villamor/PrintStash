@@ -486,6 +486,46 @@ class TestServerInfo:
 
 class TestQueryStatus:
     @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("fields", "expected"),
+        [
+            ({}, None),
+            ({"progress": 0}, 0.0),
+            ({"progress": True}, None),
+            ({"progress": 25}, 0.25),
+        ],
+    )
+    async def test_carbon_2_reads_only_reported_progress(
+        self, fields: dict[str, object], expected: float | None
+    ) -> None:
+        publisher = Carbon2Publisher({"machine_status": {"status": 2, **fields}})
+
+        snapshot = await publisher.client().query_snapshot()
+
+        assert snapshot.progress == expected
+        assert publisher.methods == [1002]
+
+    @pytest.mark.asyncio
+    async def test_rejects_malformed_carbon_2_status(self) -> None:
+        publisher = Carbon2Publisher(
+            {"machine_status": {"status": 2, "progress": "bad"}}
+        )
+
+        with pytest.raises(ElegooCentauriError) as error:
+            await publisher.client().query_snapshot()
+
+        assert error.value.code == "provider_invalid_response"
+        assert "bad" not in str(error.value)
+
+    @pytest.mark.asyncio
+    async def test_ignores_boolean_progress_from_the_sdk(self) -> None:
+        status = Status.from_payload({"PrintInfo": {"Progress": True}})
+
+        snapshot = await make_client(FakeConnection(status)).query_snapshot()
+
+        assert snapshot.progress is None
+
+    @pytest.mark.asyncio
     async def test_normalizes_a_status_into_the_shared_envelope(self) -> None:
         assert await make_client().query_status() == PRINTING_ENVELOPE
 
@@ -648,16 +688,19 @@ class TestNormalizeStatus:
 
         assert normalized["virtual_sdcard"] == {"progress": progress}
 
+    @pytest.mark.parametrize(
+        "value", [None, "n/a", "NaN", "-inf", float("inf"), True, 10**400]
+    )
     def test_reports_no_progress_when_the_printer_sends_something_unusable(
-        self,
+        self, value: object
     ) -> None:
         class Unusable:
-            progress = "n/a"
+            progress = value
 
         normalized = ElegooCentauriClient.normalize_status(Unusable())
 
         # A progress bar is not worth a crashed poll loop.
-        assert normalized["virtual_sdcard"] == {"progress": 0.0}
+        assert normalized["virtual_sdcard"] == {"progress": None}
 
     def test_reports_no_duration_when_the_printer_sends_no_print_info(self) -> None:
         normalized = ElegooCentauriClient.normalize_status(object())
@@ -896,6 +939,49 @@ class TestCloseQuietly:
 
 
 class TestSubscribeStatus:
+    @pytest.mark.asyncio
+    async def test_distinguishes_queued_carbon_2_readings(self) -> None:
+        publisher = Carbon2Publisher({"machine_status": {"status": 2}})
+        stop = asyncio.Event()
+        readings: list[float | None] = []
+
+        async def collect(status: dict[str, Any]) -> None:
+            readings.append(status["virtual_sdcard"]["progress"])
+            if len(readings) == 1:
+                publisher._printer._apply_push({"heater_bed": {"temperature": 54}})
+                publisher._printer._apply_push({"machine_status": {"progress": 25}})
+                publisher._printer._apply_push({"machine_status": {"progress": 0}})
+            elif len(readings) == 4:
+                stop.set()
+
+        await publisher.client().subscribe_status(collect, stop_event=stop)
+
+        assert readings == [None, None, 0.25, 0.0]
+
+    @pytest.mark.asyncio
+    async def test_rejects_malformed_carbon_2_stream(self) -> None:
+        publisher = Carbon2Publisher(
+            {"machine_status": {"status": 2, "progress": "bad"}}
+        )
+
+        with pytest.raises(ElegooCentauriError) as error:
+            await publisher.client().subscribe_status(_ignore)
+
+        assert error.value.code == "provider_invalid_response"
+        assert "bad" not in str(error.value)
+
+    @pytest.mark.asyncio
+    async def test_keeps_the_subscribers_own_errors(self) -> None:
+        connection = FakeConnection()
+
+        async def fail(_status: dict[str, Any]) -> None:
+            raise ValueError("subscriber error")
+
+        with pytest.raises(ValueError, match="subscriber error"):
+            await make_client(connection).subscribe_status(fail)
+
+        assert connection.closed is True
+
     @pytest.mark.asyncio
     async def test_delivers_the_watched_status(self) -> None:
         stop = asyncio.Event()

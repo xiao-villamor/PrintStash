@@ -33,7 +33,9 @@ from app.schemas.energy import (
 )
 
 
-def _printer(session: Session, printer_id: int, *, lock: bool = False) -> Printer:
+def require_printer(
+    session: Session, printer_id: int, *, lock: bool = False
+) -> Printer:
     query = select(Printer).where(Printer.id == printer_id, live(Printer))
     if lock:
         query = query.with_for_update()
@@ -125,7 +127,7 @@ def power_snapshots(
 
 
 def current(session: Session, printer_id: int) -> BindingRead | None:
-    _printer(session, printer_id)
+    require_printer(session, printer_id)
     row = _active(session, printer_id)
     return BindingRead.model_validate(row) if row else None
 
@@ -140,7 +142,7 @@ def _close(
         if now < ensure_utc(row.started_at):
             raise OperationError("energy_clock_changed", kind=ErrorKind.CONFLICT)
         row.ended_at = now
-        session.execute(
+        session.exec(
             update(EnergyWork)
             .where(col(EnergyWork.binding_id) == row.id)
             .values(due_at=None, lease_id=None, health=EnergyHealth.PAUSED)
@@ -152,7 +154,7 @@ def disconnect(
     session: Session, actor: User, printer_id: int, previous_id: int
 ) -> None:
     connections.require_admin(session, actor)
-    _printer(session, printer_id, lock=True)
+    require_printer(session, printer_id, lock=True)
     _close(session, printer_id, previous_id, utcnow())
     session.commit()
 
@@ -163,7 +165,7 @@ def bind(
     actor_id = connections.require_admin(session, actor)
     item = connections.probe(session, actor, payload.probe_id)
     connections.connection(session, item.connection_id, item.connection_version)
-    printer = _printer(session, printer_id, lock=True)
+    printer = require_printer(session, printer_id, lock=True)
     session.refresh(item, with_for_update=True)
     if (
         not connections.probe_result(item).bindable
@@ -244,7 +246,7 @@ def meter(
     session: Session, actor: User, printer_id: int, hours: int, limit: int
 ) -> MeterRead:
     printer_rbac.require_printer_role(session, actor, printer_id, PrinterRole.VIEW)
-    _printer(session, printer_id)
+    require_printer(session, printer_id)
     row = _active(session, printer_id)
     due = (
         session.exec(

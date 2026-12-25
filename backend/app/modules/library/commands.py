@@ -16,6 +16,7 @@ from sqlmodel import Session, col, delete, select
 import app.modules.library.revision_labels as models_revision_labels
 from app.core.errors import ErrorKind, OperationError
 from app.core.time import utcnow
+from app.db import revision_choices
 from app.db.models import (
     Collection,
     CollectionRole,
@@ -30,11 +31,10 @@ from app.db.models import (
 )
 from app.db.projections import content_changed
 from app.db.scopes import live
+from app.db.stored_ids import stored_id
 from app.db.transactions import begin_write, rollback_on_failure
 from app.modules.identity import rbac
-from app.modules.library import (
-    taxonomy,
-)
+from app.modules.library import taxonomy
 from app.modules.library.edit_preconditions import (
     EditPrecondition,
     claim_models,
@@ -81,10 +81,16 @@ def _require_model_role(
     minimum: CollectionRole,
 ) -> Model:
     model = _live_model(session, model_id)
+    _check_model_role(session, user, model, minimum)
+    return model
+
+
+def _check_model_role(
+    session: Session, user: User, model: Model, minimum: CollectionRole
+) -> None:
     if model.collection_id is None and not user.is_superuser:
         raise OperationError("root_collection_admin_required", kind=ErrorKind.FORBIDDEN)
     _require_collection_role(session, user, model.collection_id, minimum)
-    return model
 
 
 def star_model(
@@ -98,11 +104,12 @@ def star_model(
         _require_model_role(session, current_user, model_id, CollectionRole.VIEW)
         existing = session.exec(
             select(ModelStar).where(
-                ModelStar.user_id == current_user.id, ModelStar.model_id == model_id
+                col(ModelStar.user_id) == current_user.id,
+                col(ModelStar.model_id) == model_id,
             )
         ).first()
         if existing is None:
-            session.add(ModelStar(user_id=current_user.id, model_id=model_id))
+            session.add(ModelStar(user_id=stored_id(current_user), model_id=model_id))
             if commit:
                 session.commit()
             else:
@@ -119,7 +126,8 @@ def unstar_model(model_id: int, current_user: User, session: Session) -> ModelSt
         _require_model_role(session, current_user, model_id, CollectionRole.VIEW)
         session.exec(
             delete(ModelStar).where(
-                ModelStar.user_id == current_user.id, ModelStar.model_id == model_id
+                col(ModelStar.user_id) == current_user.id,
+                col(ModelStar.model_id) == model_id,
             )
         )
         session.commit()
@@ -239,6 +247,13 @@ def _edit_batch_result(
     )
 
 
+def _resolve_named_destination(session: Session, path: str) -> Collection:
+    destination = taxonomy.resolve_or_create_collection_in_transaction(session, path)
+    if destination is None:
+        raise OperationError("invalid_collection_name")
+    return destination
+
+
 def batch_move_models(
     payload: ModelBatchMove,
     current_user: User,
@@ -279,6 +294,12 @@ def batch_move_models(
         model_ids = _require_all_editable_models(
             session, current_user, payload.model_ids
         )
+        if (
+            not dest_is_root
+            and existing_dest is None
+            and not taxonomy.has_collection_name(payload.collection)
+        ):
+            raise OperationError("invalid_collection_name")
         editable, failed = _claim_batch_models(
             session, current_user, model_ids, payload.expected_versions
         )
@@ -296,18 +317,17 @@ def batch_move_models(
         elif existing_dest is not None:
             dest_id = existing_dest.id
         else:
-            cat = taxonomy.resolve_or_create_collection_in_transaction(
-                session, payload.collection
+            dest_id = stored_id(_resolve_named_destination(session, payload.collection))
+            _require_collection_role(
+                session, current_user, dest_id, CollectionRole.EDIT
             )
-            _require_collection_role(session, current_user, cat.id, CollectionRole.EDIT)
-            dest_id = cat.id
 
         succeeded: List[int] = []
         for m in editable:
             m.collection_id = dest_id
             m.updated_at = utcnow()
             session.add(m)
-            succeeded.append(m.id)  # type: ignore[arg-type]
+            succeeded.append(stored_id(m))
 
         content_changed(session, "model", succeeded)
         # Read trigger-produced versions while this transaction still owns
@@ -425,7 +445,7 @@ def batch_set_revision_labels(
             )
         file_ids = _dedupe_ids(payload.file_ids)
         rows = session.exec(
-            select(File).where(File.id.in_(file_ids), live(File))  # type: ignore[union-attr]
+            select(File).where(col(File.id).in_(file_ids), live(File))
         ).all()
         by_id = {row.id: row for row in rows}
         ordered: List[File] = []
@@ -578,20 +598,17 @@ def update_model(
                         raise OperationError(
                             "collection_permission_denied", kind=ErrorKind.FORBIDDEN
                         )
-                    cat = taxonomy.resolve_or_create_collection_in_transaction(
-                        session, payload.collection
-                    )
-                if cat is not None:
-                    _require_collection_role(
-                        session,
-                        current_user,
-                        cat.id,
-                        CollectionRole.EDIT,
-                    )
-                    m.collection_id = cat.id
+                    cat = _resolve_named_destination(session, payload.collection)
+                dest_id = stored_id(cat)
+                _require_collection_role(
+                    session, current_user, dest_id, CollectionRole.EDIT
+                )
+                m.collection_id = dest_id
 
         if payload.tags is not None:
-            session.exec(delete(ModelTagLink).where(ModelTagLink.model_id == model_id))  # type: ignore[call-overload]
+            session.exec(
+                delete(ModelTagLink).where(col(ModelTagLink.model_id) == model_id)
+            )
             if payload.tags:
                 new_tags = taxonomy.resolve_or_create_tags_in_transaction(
                     session, payload.tags
@@ -618,13 +635,22 @@ def update_file_revision(
             raise OperationError(
                 "collection_permission_denied", kind=ErrorKind.FORBIDDEN
             )
-        m = _require_model_role(session, current_user, model_id, CollectionRole.EDIT)
-        file_row = session.get(File, file_id)
-        if (
-            file_row is None
-            or file_row.model_id != model_id
-            or file_row.deleted_at is not None
-        ):
+        m = revision_choices.lock_live_model(session, model_id)
+        if m is None:
+            raise OperationError("model_not_found", kind=ErrorKind.NOT_FOUND)
+        actor = revision_choices.current_actor(session, current_user)
+        if actor is None:
+            raise OperationError(
+                "collection_permission_denied", kind=ErrorKind.FORBIDDEN
+            )
+        _check_model_role(session, actor, m, CollectionRole.EDIT)
+        file_row = session.exec(
+            select(File)
+            .where(File.id == file_id, File.model_id == model_id, live(File))
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        ).one_or_none()
+        if file_row is None:
             raise OperationError("file_not_found", kind=ErrorKind.NOT_FOUND)
         if file_row.file_type != FileType.GCODE:
             raise OperationError("revision_not_supported", kind=ErrorKind.INVALID)
@@ -638,23 +664,8 @@ def update_file_revision(
         if "revision_notes" in fields:
             notes = payload.revision_notes
             file_row.revision_notes = notes.strip() if notes and notes.strip() else None
-        if "is_recommended" in fields:
-            make_recommended = bool(payload.is_recommended)
-            if make_recommended:
-                other_gcode = session.exec(
-                    select(File).where(
-                        File.model_id == model_id,
-                        File.id != file_id,
-                        File.file_type == FileType.GCODE,
-                        live(File),
-                    )
-                ).all()
-                for other in other_gcode:
-                    other.is_recommended = False
-                    session.add(other)
-                if other_gcode:
-                    session.flush()
-            file_row.is_recommended = make_recommended
+        if payload.is_recommended is True:
+            revision_choices.recommend(session, file_row)
 
         m.updated_at = utcnow()
         session.add(file_row)
@@ -687,7 +698,7 @@ def replace_file_tags(
         ):
             raise OperationError("file_not_found", kind=ErrorKind.NOT_FOUND)
 
-        session.exec(delete(FileTagLink).where(FileTagLink.file_id == file_id))
+        session.exec(delete(FileTagLink).where(col(FileTagLink.file_id) == file_id))
         tags = taxonomy.resolve_or_create_tags_in_transaction(session, payload.tags)
         for tag in tags:
             session.add(FileTagLink(file_id=file_id, tag_id=tag.id))

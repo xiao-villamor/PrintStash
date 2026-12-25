@@ -23,6 +23,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { PrinterMaterials } from "@/components/printer-materials";
+import { printerMaterialsKey } from "@/features/printers/materials";
 import { queryKeys } from "@/lib/query-client";
 import { aPrinter, aSpool } from "@/test-support/factories";
 import { json, renderApp, type RenderAppOptions } from "@/test-support/render";
@@ -155,6 +156,28 @@ describe("PrinterMaterials", () => {
       renderMaterials();
 
       expect(await screen.findByText(/Manual feed · Loaded · PLA/)).toBeInTheDocument();
+    });
+
+    it.each([
+      ["12:00:00Z", "12:00:00.500000Z", "Side"],
+      ["12:00:00.000002", "14:00:00.000001+02:00", "Slot 1"],
+    ])("orders manual receipts by instant from %s to %s", async (before, after, label) => {
+      const state = materialState({ updated_at: `2026-01-02T${before}` });
+      const saved = materialState({
+        updated_at: `2026-01-02T${after}`,
+        slots: [aSlot({ label: "Side" })],
+      });
+      const { client, requestsWithMethod } = renderMaterials({
+        state,
+        routes: { "PUT /api/v1/printers/4/material-state/manual": json(saved) },
+      });
+      await editFeed();
+      const input = screen.getByRole("textbox", { name: "Feed label" });
+      await userEvent.clear(input);
+      await userEvent.type(input, "Side");
+      await saveFeed();
+      expect(requestsWithMethod("PUT")).toHaveLength(1);
+      expect(client.getQueryData(printerMaterialsKey(4))).toEqual(label === "Side" ? saved : state);
     });
 
     it("keeps the manual observation time visible after a label edit", async () => {

@@ -42,7 +42,6 @@ SMALL_BY_NATURE = {
     "/api/v1/libraries": "configured library sources",
     "/api/v1/libraries/locations": "configured library locations",
     "/api/v1/maintenance/audit-policies": "one policy per audit kind",
-    "/api/v1/models/{model_id}/shares": "one Model's share links",
     "/api/v1/notifications/channels": "configured notification channels",
     "/api/v1/printer-camera-access": "the visible camera-enabled printers on one install",
     "/api/v1/printer-profiles": "configured printer profiles",

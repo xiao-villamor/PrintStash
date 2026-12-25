@@ -1,5 +1,7 @@
 """Apply the library's canonical Model predicates before every search ranker."""
 
+from sqlmodel import col
+
 from app.core.errors import ErrorKind, OperationError
 from app.db.models import Model, PassageVector, SearchPassage
 from app.modules.library.model_views.filters import filtered_with_rank
@@ -41,5 +43,5 @@ def vectors(statement, session, user, filters):
         return statement
     return statement.where(
         PassageVector.subject_type == "model",
-        PassageVector.subject_id.in_(model_ids(session, user, filters)),
+        col(PassageVector.subject_id).in_(model_ids(session, user, filters)),
     )
