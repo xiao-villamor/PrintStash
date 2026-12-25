@@ -735,9 +735,12 @@ class TestBrowseCardRevisions:
                         )
                         writer.commit()
 
-            event.listen(reader.connection(), "after_cursor_execute", revoke)
-            with pytest.raises(OperationError, match="browse_refresh_required"):
-                card_revisions(reader, user, [model_id])
+            event.listen(pg_library, "after_cursor_execute", revoke)
+            try:
+                with pytest.raises(OperationError, match="browse_refresh_required"):
+                    card_revisions(reader, user, [model_id])
+            finally:
+                event.remove(pg_library, "after_cursor_execute", revoke)
             assert race["committed"] is True
 
 
