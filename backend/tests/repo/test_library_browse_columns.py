@@ -11,7 +11,6 @@ from sqlmodel import SQLModel
 import app.db.models  # noqa: F401  (registers every table)
 from app.db import library_browse_v2
 
-# Columns added after the frozen v2 contract that are absent from browse data.
 # Production estimates have their own file endpoint and conditional edit contract.
 # Canonical 3MF and project conversion demand is written by a download
 # request and changes no listing.
@@ -20,7 +19,12 @@ POST_V2_IGNORED_FIELDS = {
         "production_estimate",
         "canonical_3mf_requested_at",
         "project_conversion_requested_at",
-    }
+        "design_version_id",
+    },
+    "models": {
+        "active_design_version_id",
+        "next_design_version_number",
+    },
 }
 
 # Columns added after the released v6 contract that no library listing reads.

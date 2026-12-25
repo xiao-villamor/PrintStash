@@ -1,4 +1,5 @@
 "use client";
+import { versionFiles } from "@/features/library/version-files";
 
 import { Suspense, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -77,7 +78,9 @@ export function InspectorContent({
   const printersQuery = usePrinters({ enabled: administrator });
   const printers = printersQuery.data ?? [];
   const files = normalizeRecommendedGcodeFiles(
-    [...model.files].sort((a, b) => a.version - b.version),
+    [...versionFiles(model.files, model.active_design_version_id)].sort(
+      (a, b) => a.version - b.version,
+    ),
   );
   const revisions = files.filter((file) => file.file_type === "gcode");
   const [selectedId, setSelectedId] = useState<number | null>(null);

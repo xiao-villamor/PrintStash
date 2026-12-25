@@ -571,28 +571,24 @@ def _check_database(session: Session, run: VaultAuditRun) -> None:
                 details={"model_id": model.id},
             )
             continue
-        gcode = [item for item in files if item.file_type == FileType.GCODE]
-        recommended = [item for item in gcode if item.is_recommended]
-        if gcode and not recommended:
+        gcode_by_version: dict[int, list[File]] = {}
+        for item in files:
+            if item.file_type == FileType.GCODE:
+                gcode_by_version.setdefault(item.design_version_id, []).append(item)
+        for version_id, gcode in sorted(gcode_by_version.items()):
+            recommended = [item for item in gcode if item.is_recommended]
+            if len(recommended) == 1:
+                continue
             _add(
                 session,
                 run,
-                code="recommended_revision_missing",
+                code="recommended_revision_missing"
+                if not recommended
+                else "recommended_revision_duplicate",
                 severity=VaultAuditSeverity.WARNING,
                 resource_type="model",
                 identifier=model.name,
-                details={"model_id": model.id},
-                repair_action="restore_recommended_revision",
-            )
-        elif len(recommended) > 1:
-            _add(
-                session,
-                run,
-                code="recommended_revision_duplicate",
-                severity=VaultAuditSeverity.WARNING,
-                resource_type="model",
-                identifier=model.name,
-                details={"model_id": model.id},
+                details={"model_id": model.id, "design_version_id": version_id},
                 repair_action="restore_recommended_revision",
             )
         for item in files:

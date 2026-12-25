@@ -7,7 +7,12 @@
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { readColorToken, readHeightRamp, useSceneColors } from "@/lib/theme-tokens";
+import {
+  readColorToken,
+  readHeightRamp,
+  useDeviationColors,
+  useSceneColors,
+} from "@/lib/theme-tokens";
 
 const root = document.documentElement;
 const SCENE = {
@@ -18,6 +23,9 @@ const SCENE = {
   "--scene-travel": "#737373",
   "--scene-light-sky": "#ffffff",
   "--scene-light-ground": "#737373",
+  "--scene-deviation-same": "#d4d4d4",
+  "--scene-deviation-added": "#a4742d",
+  "--scene-deviation-removed": "#2d7eac",
 };
 
 beforeEach(() => {
@@ -114,6 +122,26 @@ describe("useSceneColors", () => {
     expect(result.current).toMatchObject({ dark: true, grid: "#404040" });
     // Unmount before teardown strips the roles: a flip seen afterwards would
     // reread roles that no longer exist and throw outside the test.
+    unmount();
+  });
+});
+
+describe("useDeviationColors", () => {
+  it("rereads the deviation roles when the theme flips", async () => {
+    const { result, unmount } = renderHook(() => useDeviationColors());
+    expect(result.current).toMatchObject({
+      dark: false,
+      same: "#d4d4d4",
+      added: "#a4742d",
+      removed: "#2d7eac",
+    });
+
+    root.style.setProperty("--scene-deviation-same", "#8f8f8f");
+    await act(async () => {
+      root.classList.add("dark");
+    });
+
+    expect(result.current).toMatchObject({ dark: true, same: "#8f8f8f" });
     unmount();
   });
 });

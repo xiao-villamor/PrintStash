@@ -401,8 +401,7 @@ export async function openModelPage(page: Page, name: string): Promise<void> {
   await expect(page).toHaveURL(/\/models\/\d+(?:\?|$)/);
 }
 
-// The detail header exposes editing directly, with other actions in its menu.
-export function modelActionItem(page: Page, name: "Share" | "Delete model") {
+export function modelActionItem(page: Page, name: "Share" | "Edit details" | "Delete model") {
   return page.getByRole("menuitem", { name, exact: true });
 }
 
@@ -410,10 +409,6 @@ export async function clickModelAction(
   page: Page,
   name: "Share" | "Edit details" | "Delete model",
 ): Promise<void> {
-  if (name === "Edit details") {
-    await page.getByRole("button", { name, description: name, exact: true }).click();
-    return;
-  }
   await page.getByRole("button", { name: "More model actions", exact: true }).click();
   await modelActionItem(page, name).click();
 }

@@ -14,6 +14,7 @@ from app.db.models import (
     Model,
     PrintJob,
 )
+from app.db.session import ensure_sentinel_version
 from app.db.transactions import begin_write
 
 
@@ -72,6 +73,7 @@ def _create(session: Session) -> tuple[int, int]:
     assert model.id is not None
     file = File(
         model_id=model.id,
+        design_version_id=ensure_sentinel_version(session, model),
         path="/dev/null",
         original_filename="__external__",
         file_type=FileType.GCODE,

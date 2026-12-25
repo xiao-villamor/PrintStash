@@ -22,6 +22,7 @@ class ShareLinkCreate(BaseModel):
     expires_in_days: int = Field(default=7, ge=1, le=365)
     allow_download: bool = False
     revision_file_ids: Optional[list[int]] = None
+    design_version_id: Optional[int] = Field(default=None, ge=1)
 
 
 class ShareLinkRead(BaseModel):
@@ -33,6 +34,7 @@ class ShareLinkRead(BaseModel):
     revoked_at: Optional[UtcInstant] = None
     allow_download: bool
     revision_file_ids: Optional[list[int]] = None
+    design_version_id: Optional[int] = None
     access_count: int
     created_at: UtcInstant
     is_active: bool

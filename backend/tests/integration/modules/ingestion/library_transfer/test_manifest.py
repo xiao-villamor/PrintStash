@@ -359,3 +359,37 @@ class TestPortableManifest:
                     }
                 ],
             )
+
+
+class TestPortableDesignHistory:
+    @pytest.mark.parametrize(
+        "history",
+        [
+            [
+                {"source_id": 1, "number": 1, "parent_source_ids": [2]},
+                {"source_id": 2, "number": 2, "parent_source_ids": []},
+            ],
+            [{"source_id": 1, "number": 1, "parent_source_ids": [1]}],
+            [
+                {"source_id": 1, "number": 1},
+                {"source_id": 2, "number": 2, "parent_source_ids": [1, 1]},
+            ],
+            [{"source_id": 1, "number": 1}, {"source_id": 2, "number": 1}],
+        ],
+        ids=["later-parent", "self-parent", "duplicate-parent", "duplicate-number"],
+    )
+    def test_refuses_a_history_that_is_not_an_acyclic_graph(
+        self, history: list[dict]
+    ) -> None:
+        portable = {
+            "source_id": 1,
+            "name": "Bracket",
+            "slug": "bracket",
+            "hash": "e" * 64,
+        }
+        PortableModel.model_validate(
+            portable | {"design_versions": [{"source_id": 1, "number": 1}]}
+        )
+
+        with pytest.raises(ValueError, match="design version"):
+            PortableModel.model_validate(portable | {"design_versions": history})

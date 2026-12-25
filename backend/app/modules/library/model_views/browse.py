@@ -616,6 +616,7 @@ class _CoverRow(NamedTuple):
     cover_filename: str | None
     thumbnail_file_id: int | None
     thumbnail_path: str | None
+    active_design_version_id: int | None
 
 
 def thumbnail_items(
@@ -650,12 +651,13 @@ def thumbnail_items(
     requested = col(Model.id).in_(ids)
     # Only the columns the cover references read, straight from this
     # transaction; an identity-map Model could carry stale cover columns.
-    rows = session.exec(
-        select_rows(
+    rows = session.execute(
+        select(
             col(Model.id),
-            Model.cover_filename,
+            col(Model.cover_filename),
             col(Model.thumbnail_file_id),
             col(Model.thumbnail_path),
+            col(Model.active_design_version_id),
         ).where(
             requested,
             # Bounding the access scope to the requested Models keeps SQLite
@@ -669,14 +671,22 @@ def thumbnail_items(
         )
     ).all()
     models = {}
-    for model_id, filename, file_id, path in rows:
+    for model_id, filename, file_id, path, active_version_id in rows:
         if model_id is None:
             raise RuntimeError("Stored thumbnail has no Model ID")
-        models[model_id] = _CoverRow(model_id, filename, file_id, path)
+        models[model_id] = _CoverRow(
+            model_id, filename, file_id, path, active_version_id
+        )
     from .previews import summaries as preview_summaries
 
     previews = preview_summaries(session, list(models.values()))
-    _, bounding_boxes = mesh_facts(session, list(models))
+    _, bounding_boxes = mesh_facts(
+        session,
+        {
+            model_id: model.active_design_version_id
+            for model_id, model in models.items()
+        },
+    )
     items = [
         BrowseThumbnail(
             model_id=model_id,

@@ -277,6 +277,7 @@ describe("share link management", () => {
     revoked_at: { required: false, nullable: true, type: "string" },
     allow_download: { required: true, nullable: false, type: "boolean" },
     revision_file_ids: { required: false, nullable: true, scalarItems: "integer" },
+    design_version_id: { required: false, nullable: true, type: "integer" },
     access_count: { required: true, nullable: false, type: "integer" },
     created_at: { required: true, nullable: false, type: "string" },
     is_active: { required: true, nullable: false, type: "boolean" },

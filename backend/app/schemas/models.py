@@ -89,6 +89,7 @@ class FileRead(BaseModel):
     )
     id: int
     model_id: int
+    design_version_id: int
     original_filename: str
     file_type: FileType
     version: int
@@ -206,6 +207,8 @@ class ModelRead(EditingBase):
     created_at: UtcInstant
     updated_at: UtcInstant
     files: List[FileRead] = []
+    active_design_version_id: Optional[int] = None
+    design_version_count: int = 0
     trashed_source_files: List[TrashedSourceFileRead] = []
     # Set on the detail read while Library sources are on and the Model has an
     # indexed file; None for a vault-only Model and in list reads.

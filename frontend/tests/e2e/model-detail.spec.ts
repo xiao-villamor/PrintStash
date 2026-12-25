@@ -124,9 +124,8 @@ test.describe("model detail route", () => {
       route.fulfill({ json: [aTag({ name: "Short-editor tag" })] }),
     );
     await page.goto("/models/1");
-    await page
-      .getByRole("button", { name: "Edit details", description: "Edit details", exact: true })
-      .click();
+    await page.getByRole("button", { name: "More model actions", exact: true }).click();
+    await page.getByRole("menuitem", { name: "Edit details", exact: true }).click();
     const editor = page.getByRole("dialog", { name: "Edit Model details" });
     const search = editor.getByRole("combobox", { name: "Model tags" });
     await search.fill("short-editor");
@@ -145,9 +144,8 @@ test.describe("model detail route", () => {
       }),
     );
     await page.goto("/models/1");
-    await page
-      .getByRole("button", { name: "Edit details", description: "Edit details", exact: true })
-      .click();
+    await page.getByRole("button", { name: "More model actions", exact: true }).click();
+    await page.getByRole("menuitem", { name: "Edit details", exact: true }).click();
     const editor = page.getByRole("dialog", { name: "Edit Model details" });
     const collection = editor.getByRole("button", { name: collectionLabel, exact: true });
     const offset = await collection.evaluate((element) => {
@@ -162,9 +160,8 @@ test.describe("model detail route", () => {
   test("keeps the details save button clear of overlays", async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 720 });
     await page.goto("/models/1");
-    await page
-      .getByRole("button", { name: "Edit details", description: "Edit details", exact: true })
-      .click();
+    await page.getByRole("button", { name: "More model actions", exact: true }).click();
+    await page.getByRole("menuitem", { name: "Edit details", exact: true }).click();
     const editor = page.getByRole("dialog", { name: "Edit Model details" });
     const save = editor.getByRole("button", { name: "Save changes", exact: true });
     await expect(save).toBeEnabled();
@@ -670,17 +667,9 @@ test.describe("model detail route", () => {
   test("anchors the title editor without shifting header actions at 1080p", async ({ page }) => {
     await page.goto("/models/1");
     const title = page.getByRole("heading", { name: "skadis_kitchen-roll_screw", exact: true });
-    const favorite = page.getByRole("button", {
-      name: "Add skadis_kitchen-roll_screw to favorites",
-      exact: true,
-    });
     const actions = page.getByRole("button", { name: "More model actions", exact: true });
     const header = actions.locator("xpath=ancestor::header");
-    const controls = [
-      header.getByRole("button", { name: "Edit details", exact: true }),
-      favorite,
-      actions,
-    ];
+    const controls = [actions];
     await expect(title).toBeVisible();
     await page.evaluate(() => document.fonts.ready);
     const originalHeader = await header.boundingBox();
@@ -944,9 +933,8 @@ test.describe("model detail route", () => {
       });
     });
     await page.goto("/models/1");
-    await page
-      .getByRole("button", { name: "Edit details", description: "Edit details", exact: true })
-      .click();
+    await page.getByRole("button", { name: "More model actions", exact: true }).click();
+    await page.getByRole("menuitem", { name: "Edit details", exact: true }).click();
     await page.getByRole("textbox", { name: "Name" }).fill("Saved draft");
     await page.getByRole("button", { name: "Save changes", exact: true }).click();
     await expect(
@@ -991,9 +979,8 @@ test.describe("model detail route", () => {
       });
     });
     await page.goto("/models/1");
-    await page
-      .getByRole("button", { name: "Edit details", description: "Edit details", exact: true })
-      .click();
+    await page.getByRole("button", { name: "More model actions", exact: true }).click();
+    await page.getByRole("menuitem", { name: "Edit details", exact: true }).click();
     await page.getByRole("textbox", { name: "Name" }).fill("My browser draft");
     await page.getByRole("button", { name: "Save changes", exact: true }).click();
 

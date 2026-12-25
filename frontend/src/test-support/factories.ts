@@ -425,6 +425,8 @@ export function aModel(
     files: [],
     starred: false,
     derivatives_revision: "0",
+    active_design_version_id: 1,
+    design_version_count: 1,
     similarity: { open_candidates: 0, confirmed: 0 },
     ...override,
   };
@@ -439,6 +441,7 @@ export function aRevision(
     original_filename: "leg.gcode",
     file_type: "gcode",
     version: 1,
+    design_version_id: 1,
     size_bytes: 128,
     sha256: "a".repeat(64),
     geometric_sha256: null,

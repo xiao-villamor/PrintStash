@@ -67,7 +67,8 @@ from app.modules.ingestion.commit_outcome import (
 )
 from app.modules.ingestion.profile_names import profile_model_name
 from app.modules.ingestion.unused_models import withdrawn_on_failure
-from app.modules.library import taxonomy
+from app.modules.library import design_versions, taxonomy
+from app.modules.library.design_versions import SourceDesign
 from app.modules.library.restore_destination import restore_destination
 from app.modules.library.volume_metadata import incoming_volume
 from app.modules.storage import storage
@@ -405,7 +406,7 @@ def resolve_or_create_model(
     created changes who may see it: it is briefly visible at the root, and
     every open library view must assume its access changed and start over.
     """
-    existing = session.exec(select(Model).where(Model.hash == dedup_hash)).first()
+    existing = design_versions.model_for_source(session, dedup_hash)
     if existing is None:
         name = checked_model_name(model_name)
         home = collection() if collection is not None else None
@@ -419,16 +420,14 @@ def resolve_or_create_model(
         )
         session.add(model)
         try:
+            session.flush()
+            design_versions.record_model_source(session, model)
             content_changed(session, "model", (row.id for row in (model,)))
             session.commit()
         except IntegrityError:
             # Another upload of the same bytes won the race between the SELECT
-            # above and this INSERT (Model.hash is unique). Dedup onto theirs
-            # rather than failing the second uploader's request.
             session.rollback()
-            existing = session.exec(
-                select(Model).where(Model.hash == dedup_hash)
-            ).first()
+            existing = design_versions.model_for_source(session, dedup_hash)
             if existing is None:
                 raise
         else:
@@ -538,6 +537,7 @@ class ArtifactCommand:
     original_filename: str
     file_type: FileType
     blob_hash: str
+    design: design_versions.DesignTarget
     destination: Destination = VaultDestination()
     revision: Revision = Revision()
     meta: dict[str, Any] | None = None
@@ -762,10 +762,14 @@ def _record(
     external = not isinstance(destination, VaultDestination)
     revision = command.revision
     is_recommended = revision.is_recommended
+    design_version = design_versions.place_artifact(
+        session, model_id, command.design, command.file_type
+    )
+    assert design_version.id is not None
     if command.file_type == FileType.GCODE:
         recommended_rows = session.exec(
             select(File).where(
-                File.model_id == model_id,
+                File.design_version_id == design_version.id,
                 File.file_type == FileType.GCODE,
                 File.is_recommended == True,  # noqa: E712
                 live(File),
@@ -780,13 +784,13 @@ def _record(
             if recommended_rows:
                 session.flush()
         else:
-            # A Model's first live G-code claims the recommendation marker.
             is_recommended = (
                 revision.auto_recommend_first_gcode and not recommended_rows
             )
 
     file_row = File(
         model_id=model_id,
+        design_version_id=design_version.id,
         path=reserved.key,
         original_filename=command.original_filename,
         file_type=command.file_type,
@@ -1167,6 +1171,7 @@ class StagedArtifact:
     # Without it the commit hashes the file.
     received_sha256: str | None = None
     on_reserved: Callable[[], None] | None = None
+    design_version_id: int | None = None
 
 
 Report = Callable[..., None]
@@ -1353,6 +1358,9 @@ def commit_staged_artifact(
                     original_filename=artifact.original_filename,
                     file_type=artifact.file_type,
                     blob_hash=blob_hash,
+                    design=SourceDesign(dedup_hash)
+                    if artifact.design_version_id is None
+                    else design_versions.ExistingDesign(artifact.design_version_id),
                     destination=dest,
                     revision=Revision(
                         label=artifact.revision_label,
@@ -1491,10 +1499,11 @@ def add_gcode_revision_to_model(
     revision_status: FileRevisionStatus | None,
     revision_notes: str | None,
     is_recommended: bool,
+    design: design_versions.DesignTarget,
     staged_origin: StagedRemoteObject | None = None,
     ingestion_key: str | None = None,
 ) -> File:
-    """Attach a staged G-code file as a new revision of an existing model.
+    """Attach a staged G-code file as a new revision of one Design Version.
 
     Synchronous and cheap: hash, publish, commit. The revision's slicer
     metadata, detected profiles and thumbnail are derivatives, so the request
@@ -1521,6 +1530,7 @@ def add_gcode_revision_to_model(
             original_filename=original_filename,
             file_type=FileType.GCODE,
             blob_hash=blob_hash,
+            design=design,
             destination=dest,
             revision=Revision(
                 label=revision_label.strip()

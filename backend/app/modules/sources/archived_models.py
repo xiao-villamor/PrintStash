@@ -58,6 +58,7 @@ from app.modules.ingestion.archive_walk import (
 from app.modules.ingestion.ingestion import (
     ArtifactCommand,
     ExternalArchived,
+    SourceDesign,
     persist_artifact,
     resolve_or_create_model,
 )
@@ -401,6 +402,7 @@ def _index_member(
             original_filename=name,
             file_type=SUFFIX_TO_FILE_TYPE[PurePosixPath(name).suffix.lower()],
             blob_hash=member.sha256,
+            design=SourceDesign(member.sha256),
             destination=ExternalArchived(
                 uri,
                 stored_id(library),

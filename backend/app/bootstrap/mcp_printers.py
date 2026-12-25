@@ -75,8 +75,9 @@ def register_printer_tools(
         cost_basis: PrintCostBasis = "material",
         limit: Annotated[int, Field(ge=1, le=50)] = 5,
         plate_index: Annotated[int, Field(ge=1)] | None = None,
+        design_version_id: RecordId | None = None,
     ) -> dict[str, Any]:
-        """Rank compatible known-good revisions by estimated run cost. Pass plate_index to inspect a selected plate and its logical filaments."""
+        """Rank compatible known-good revisions of the Model's active Design Version by estimated run cost. Pass design_version_id to rank another version's revisions, and plate_index to inspect a selected plate and its logical filaments."""
         reply = await request(
             "GET",
             f"fleet/models/{model_id}/print-options",
@@ -85,6 +86,11 @@ def register_printer_tools(
                 "cost_basis": cost_basis,
                 "limit": limit,
                 **({"plate_index": plate_index} if plate_index is not None else {}),
+                **(
+                    {"design_version_id": design_version_id}
+                    if design_version_id is not None
+                    else {}
+                ),
             },
         )
         return reply.json()

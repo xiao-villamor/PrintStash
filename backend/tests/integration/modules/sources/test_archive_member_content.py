@@ -27,6 +27,7 @@ from app.modules.ingestion.ingestion import (
     add_gcode_revision_to_model,
     resolve_write_target,
 )
+from app.modules.library import design_versions
 from app.modules.sources import archive_member_content, external_library
 from app.modules.sources.external_library import remote_scan
 from app.modules.sources.library_source import (
@@ -321,6 +322,7 @@ class TestResolveWriteTarget:
             revision_status=None,
             revision_notes=None,
             is_recommended=False,
+            design=design_versions.revision_target(db_session, archived.model.id, None),
         )
 
         assert not revision.is_external

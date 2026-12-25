@@ -17,6 +17,7 @@ from app.db.models import FileType
 
 FORMAT = "printstash-library-v2"
 LEGACY_FORMAT = "printstash-library-v1"
+HEX_DIGITS = frozenset("0123456789abcdefABCDEF")
 
 
 class PortableArtifact(BaseModel):
@@ -37,6 +38,22 @@ class PortableArtifact(BaseModel):
     is_recommended: bool = False
     metadata: dict[str, Any] = PydanticField(default_factory=dict)
     tags: list[str] = PydanticField(default_factory=list)
+    design_version_source_id: int | None = None
+
+
+class PortableDesignVersion(BaseModel):
+    """One exported Design Version; ancestry is carried by source ids."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    source_id: int
+    number: int = PydanticField(gt=0)
+    label: str | None = PydanticField(default=None, max_length=128)
+    notes: str | None = PydanticField(default=None, max_length=4096)
+    origin: Literal["created", "migrated"] = "created"
+    archived: bool = False
+    parent_source_ids: list[int] = PydanticField(default_factory=list, max_length=8)
+    source_hashes: list[str] = PydanticField(default_factory=list, max_length=64)
 
 
 class PortablePartOption(BaseModel):
@@ -98,9 +115,47 @@ class PortableModel(BaseModel):
     tags: list[str] = PydanticField(default_factory=list)
     starred: bool = False
     artifacts: list[PortableArtifact] = PydanticField(default_factory=list)
+    design_versions: list[PortableDesignVersion] | None = None
+    active_design_version_source_id: int | None = None
     part_groups: list[PortablePartGroup] | None = PydanticField(
         default=None, max_length=50
     )
+
+    @model_validator(mode="after")
+    def valid_design_history(self) -> "PortableModel":
+        referenced = {
+            artifact.design_version_source_id
+            for artifact in self.artifacts
+            if artifact.design_version_source_id is not None
+        }
+        if self.design_versions is None:
+            if referenced or self.active_design_version_source_id is not None:
+                raise ValueError("design versions are referenced but not listed")
+            return self
+        numbers: dict[int, int] = {}
+        for version in sorted(self.design_versions, key=lambda row: row.number):
+            if version.source_id in numbers or version.number in numbers.values():
+                raise ValueError("design versions must be unique")
+            if len(set(version.parent_source_ids)) != len(version.parent_source_ids):
+                raise ValueError("design version parents must be unique")
+            if any(parent not in numbers for parent in version.parent_source_ids):
+                raise ValueError("design version parents must be earlier versions")
+            for digest in version.source_hashes:
+                if len(digest) != 64 or any(c not in HEX_DIGITS for c in digest):
+                    raise ValueError("design version source hash invalid")
+            numbers[version.source_id] = version.number
+        if not referenced <= set(numbers):
+            raise ValueError("artifacts reference an unlisted design version")
+        if any(
+            artifact.design_version_source_id is None for artifact in self.artifacts
+        ):
+            raise ValueError("artifacts must name their design version")
+        if (
+            self.active_design_version_source_id is not None
+            and self.active_design_version_source_id not in numbers
+        ):
+            raise ValueError("active design version is not listed")
+        return self
 
     @model_validator(mode="after")
     def valid_part_groups(self) -> "PortableModel":

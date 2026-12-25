@@ -21,6 +21,7 @@ from app.modules.ingestion.archive_walk import RefusedArchive
 from app.modules.ingestion.ingestion import (
     ArtifactCommand,
     ExternalIndexed,
+    SourceDesign,
     persist_artifact,
 )
 from app.modules.storage.hashing import sha256_file
@@ -75,6 +76,7 @@ def index_remote_file(
                 original_filename=name.name,
                 file_type=SUFFIX_TO_FILE_TYPE[name.suffix.lower()],
                 blob_hash=digest,
+                design=SourceDesign(digest),
                 destination=ExternalIndexed(
                     remote_uri(library, entry.key),
                     library_id,

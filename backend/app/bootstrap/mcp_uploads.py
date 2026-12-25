@@ -132,14 +132,21 @@ def register_upload_tools(
         content_base64: InlineContent,
         label: Annotated[str, Field(max_length=128)] | None = None,
         notes: Annotated[str, Field(max_length=4096)] | None = None,
+        design_version_id: ModelId | None = None,
     ) -> AddedRevision:
         """Add sliced G-code (up to 2 MiB) to a Model as a revision that needs a test.
 
-        Use notes for settings the G-code header does not report. If the reply is
-        lost, check get_model for the file before sending it again.
+        Use notes for settings the G-code header does not report. A Model with
+        several Design Versions needs design_version_id, the version the G-code
+        was sliced from; list_design_versions names them. If the reply is lost,
+        check get_model for the file before sending it again.
         """
         data = _inline_file(filename, content_base64)
-        fields = {"revision_label": label, "revision_notes": notes}
+        fields = {
+            "revision_label": label,
+            "revision_notes": notes,
+            "design_version_id": design_version_id,
+        }
         response = await request(
             "POST",
             f"models/{model_id}/gcode-revisions",
@@ -167,7 +174,8 @@ def register_upload_tools(
 
         POST multipart/form-data with the returned headers and the G-code in the
         file field. Optional revision_label and revision_notes fields describe the
-        slice. Keep the upload credential out of chat and command logs.
+        slice. A Model with several Design Versions also needs the design_version_id
+        field. Keep the upload credential out of chat and command logs.
         """
         principal = uploader()
         model = (await request("GET", f"models/{model_id}")).json()

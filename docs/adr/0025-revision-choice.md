@@ -5,6 +5,11 @@ promotes a Revision while another user deletes it, both can clear the previous
 choice. A unique index prevents two live recommendations but cannot prevent
 the loss of the last one.
 
+The choice is scoped to a [Design Version](0026-design-versions.md). Each
+version with live G-code has exactly one recommended Revision. A version's
+first live G-code claims the marker, and promotion after a deletion never
+crosses into another version.
+
 [Revision edits](../../backend/app/modules/library/commands.py) and
 [deletions](../../backend/app/modules/library/revisions.py) use the
 [same Model lock](../../backend/app/db/revision_choices.py)

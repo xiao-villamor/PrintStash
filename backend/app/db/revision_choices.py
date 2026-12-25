@@ -1,4 +1,8 @@
-"""Serialize the choice of a live G-code Revision across writers."""
+"""Serialize the choice of a live G-code Revision across writers.
+
+The choice belongs to a Design Version: each version with live G-code has exactly
+one recommended Revision, and another version's G-code never takes it over.
+"""
 
 from collections.abc import Sequence
 
@@ -37,11 +41,14 @@ def current_actor(session: Session, actor: User) -> User | None:
     return current
 
 
-def _choice_ids(session: Session, model_id: int) -> Sequence[int | None]:
+def _choice_ids(
+    session: Session, model_id: int, design_version_id: int
+) -> Sequence[int | None]:
     return session.exec(
         select(col(File.id))
         .where(
             File.model_id == model_id,
+            File.design_version_id == design_version_id,
             File.file_type == FileType.GCODE,
             live(File),
             col(File.is_recommended).is_(True),
@@ -51,11 +58,12 @@ def _choice_ids(session: Session, model_id: int) -> Sequence[int | None]:
 
 
 def recommend(session: Session, revision: File) -> None:
-    """Replace the choice on the locked Model without overlapping live flags."""
+    """Replace the version's choice on the locked Model without overlapping flags."""
     previous = session.exec(
         select(File)
         .where(
             File.model_id == revision.model_id,
+            File.design_version_id == revision.design_version_id,
             File.id != revision.id,
             File.file_type == FileType.GCODE,
             live(File),
@@ -71,19 +79,25 @@ def recommend(session: Session, revision: File) -> None:
 
 
 def repair_recommendation(session: Session, model_id: int) -> bool:
-    """Keep a single live choice or restore the newest Revision on the locked Model."""
-    if len(_choice_ids(session, model_id)) == 1:
-        return True
-    newest = session.exec(
+    """Give every Design Version with live G-code exactly one choice.
+
+    A version that has a single choice keeps it; otherwise its newest Revision on
+    the locked Model takes the marker.
+    """
+    revisions = session.exec(
         select(File)
         .where(File.model_id == model_id, File.file_type == FileType.GCODE, live(File))
         .order_by(col(File.version).desc(), col(File.id).desc())
-        .limit(1)
         .execution_options(populate_existing=True)
-    ).first()
-    if newest is None:
+    ).all()
+    if not revisions:
         return False
-    recommend(session, newest)
+    by_version: dict[int, list[File]] = {}
+    for row in revisions:
+        by_version.setdefault(row.design_version_id, []).append(row)
+    for rows in by_version.values():
+        if sum(row.is_recommended for row in rows) != 1:
+            recommend(session, rows[0])
     return True
 
 
@@ -109,8 +123,9 @@ def lock_for_restore(session: Session, revision: File) -> File | None:
     return current if current is not None and current.model_id == model_id else None
 
 
-def has_recommendation(session: Session, model_id: int) -> bool:
-    return bool(_choice_ids(session, model_id))
+def has_recommendation(session: Session, revision: File) -> bool:
+    """Whether another live Revision of the same Design Version is the choice."""
+    return bool(_choice_ids(session, revision.model_id, revision.design_version_id))
 
 
 def promote_after_purge(session: Session, file_row: File) -> None:
@@ -122,6 +137,7 @@ def promote_after_purge(session: Session, file_row: File) -> None:
         select(File)
         .where(
             File.model_id == file_row.model_id,
+            File.design_version_id == file_row.design_version_id,
             File.id != file_row.id,
             File.file_type == FileType.GCODE,
             live(File),

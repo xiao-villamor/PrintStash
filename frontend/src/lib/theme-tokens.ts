@@ -69,6 +69,23 @@ export function useSceneColors() {
   );
 }
 
+/** The geometry comparison's colours, read again whenever the page theme flips. */
+export function useDeviationColors() {
+  const dark = useSyncExternalStore(subscribeTheme, isDarkTheme, () => false);
+  return useMemo(
+    () => ({
+      dark,
+      same: readColorToken("--scene-deviation-same"),
+      added: readColorToken("--scene-deviation-added"),
+      removed: readColorToken("--scene-deviation-removed"),
+      overlay: readColorToken("--scene-overlay"),
+      lightSky: readColorToken("--scene-light-sky"),
+      lightGround: readColorToken("--scene-light-ground"),
+    }),
+    [dark],
+  );
+}
+
 /** The toolpath's height ramp, low to high, for a G-code without slicer features. */
 export function readHeightRamp(): readonly [low: string, high: string] {
   return [readColorToken("--scene-height-low"), readColorToken("--scene-height-high")];

@@ -13,6 +13,7 @@
 
 ### Added
 
+- **[Design Versions](docs/design-versions.md).** A Model keeps the history of its design. Upload changed geometry as a new version based on one or more earlier versions, with a name and notes about what changed. Design history shows branches and merges as a graph or a list, **Compare** reads two versions in one table, older first, or measures their geometry changes, with a deviation map in millimetres, a coloured side-by-side view with one camera, an overlay, automatic alignment of re-exported parts and pairing of multi-part versions, and `?version=` links open a specific version. Each version keeps its own Revisions, recommended G-code and print history. Adding a version never changes what the library prints; activating a version does, and a version without G-code is never printed with another version's G-code. Existing share links keep showing the version they were created with, and portable exports carry the whole history. Upgrading gives each existing Model one version holding all of its files. A version added by mistake can be removed while nothing depends on it, which releases its file for the Model it belongs to, and the Model page suggests activating a newer version once it has printed successfully.
 - **Charts that move with the time range.** Statistics charts stay on screen and slide to the new dates when the range or step changes, and ranking rows glide to their new place. Charts in Statistics, Home, cost reports and printer history draw themselves in when they first appear. Reduced motion turns all of it off.
 - **Assistants can file a sliced design.** Over MCP, an assistant can add G-code to a Model as a new revision and set the Model's source link. Those revisions start as **Needs test**, and only a signed-in person can mark one known good. API keys with **Upload** access can add revisions the same way. [Try it with your library](docs/mcp.md#try-it-with-your-library)
 - Dashboards such as Homarr can show how many Models and files are in the library. `GET /api/v1/models/stats/library` accepts a **Read library** API key and returns only the totals the key's account can view. See [Show library totals on a dashboard](docs/dashboards.md).
@@ -48,6 +49,7 @@
 
 ### Changed
 
+- **The Model header is quieter.** Favorite sits beside the Model's name, and Edit details moves into **More**, so the header keeps only text commands such as Compare and New version.
 - **Share links.** Choose **Load more** in the Share dialog to manage older links. The management API `GET /api/v1/models/{model_id}/shares` now returns the newest 100 links by default. Clients can request 1–200 links with `limit` and pass the last returned ID as `before_id` to continue. The response remains a JSON array.
 - **Settings** puts what you come to do first. Sections have plain names, related choices share one save bar, and the search opens the match.
   - **Users** lists everyone with the collections and printers they can use. Open a person to add several collections at once and change what they can do with each collection, printer and camera. Every choice applies immediately.

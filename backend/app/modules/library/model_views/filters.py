@@ -39,7 +39,6 @@ def _reads_artifact_rows(filters: ModelFilters) -> bool:
             filters.material_type,
             filters.slicer_name,
             filters.printer_model,
-            filters.revision_status,
             filters.storage,
             filters.uploaded_after,
             filters.uploaded_before,
@@ -58,10 +57,6 @@ def _apply_structured_filters(stmt, filters: ModelFilters):
         if filters.file_type:
             artifact_ids = artifact_ids.where(
                 col(File.file_type).in_(filters.file_type)
-            )
-        if filters.revision_status:
-            artifact_ids = artifact_ids.where(
-                col(File.revision_status).in_(filters.revision_status)
             )
         if len(set(filters.storage)) == 1:
             artifact_ids = artifact_ids.where(
@@ -101,6 +96,19 @@ def _apply_structured_filters(stmt, filters: ModelFilters):
             col(File.file_type).in_(filters.file_type),
         )
         stmt = stmt.where(of_type.correlate(Model).exists())
+
+    if filters.revision_status:
+        stmt = stmt.where(
+            select(File.id)
+            .where(
+                File.model_id == Model.id,
+                col(File.design_version_id) == Model.active_design_version_id,
+                col(File.revision_status).in_(filters.revision_status),
+                live(File),
+            )
+            .correlate(Model)
+            .exists()
+        )
 
     if filters.untagged:
         stmt = stmt.where(library_search.untagged())

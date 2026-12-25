@@ -25,11 +25,23 @@ from fastapi.testclient import TestClient
 from sqlmodel import Session, select
 
 from app.core.time import utcnow
-from app.db.models import ApiKeyAccess, File, FileType, LibrarySourceKind, Model
+from app.db.models import (
+    ApiKeyAccess,
+    DesignVersion,
+    File,
+    FileType,
+    LibrarySourceKind,
+    Model,
+)
 from app.db.session import get_session_factory, override_session_factory
 from app.modules.identity.auth import create_api_key
 from app.modules.storage import storage
-from tests.factories import build_external_library, build_file
+from tests.factories import (
+    build_design_version,
+    build_external_library,
+    build_file,
+    design_version_id_for,
+)
 from tests.fakes.thread_sessions import ThreadBoundSessionFactory
 from tests.fixtures.three_mf_projects import build_sliced_project
 
@@ -635,6 +647,36 @@ class TestUpdateRevision:
         assert revision["revision_status"] == "known_good"
         assert revision["revision_notes"] == "Printed cleanly in PETG"
         assert revision["is_recommended"] is True
+
+    def test_marking_one_version_leaves_another_versions_recommendation(
+        self,
+        client: TestClient,
+        db_session: Session,
+        auth_headers,
+        model: Model,
+        make_file,
+    ) -> None:
+        v1 = db_session.get(DesignVersion, design_version_id_for(db_session, model))
+        assert v1 is not None
+        v2 = build_design_version(db_session, model, parents=(v1,))
+        first = make_file(model, recommended=True, design_version=v1)
+        other = make_file(model, recommended=True, design_version=v2)
+        sibling = make_file(model, design_version=v2)
+
+        response = client.patch(
+            f"/api/v1/models/{model.id}/files/{sibling.id}/revision",
+            headers=auth_headers,
+            json={"is_recommended": True},
+        )
+
+        assert response.status_code == 200, response.text
+        for row in (first, other, sibling):
+            db_session.refresh(row)
+        assert (first.is_recommended, other.is_recommended, sibling.is_recommended) == (
+            True,
+            False,
+            True,
+        )
 
     def test_records_the_label_it_was_given(
         self, client: TestClient, auth_headers, model: Model, make_file

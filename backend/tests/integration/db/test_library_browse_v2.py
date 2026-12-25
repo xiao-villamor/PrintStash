@@ -13,6 +13,7 @@ from sqlmodel import Session
 
 from app.db import library_browse_v2, library_browse_v4
 from app.db.models import ModelStar
+from app.modules.library import design_versions
 from app.modules.library.model_views.browse import revision
 from tests.factories import identity, library
 
@@ -178,3 +179,25 @@ class TestDowngrade:
             # trigger beside v4's, which a later test would find still there.
             library_browse_v4.install(db_session.connection())
             db_session.commit()
+
+
+class TestDesignVersions:
+    def test_activating_a_version_advances_the_revision(
+        self, db_session: Session
+    ) -> None:
+        """v2 does not watch the active version; the same write moves `updated_at`.
+
+        Cards show the active version's files, so the listing changes. A future
+        activation path that skipped `updated_at` would leave open views stale.
+        """
+        actor = identity.build_user(db_session, superuser=True)
+        model = library.build_model(db_session)
+        v1 = library.build_design_version(db_session, model)
+        v2 = library.build_design_version(db_session, model, parents=(v1,))
+        before = _browse(db_session)
+
+        design_versions.activate(
+            db_session, actor, model.id, v2.id, expected_active_version_id=v1.id
+        )
+
+        assert _browse(db_session) != before

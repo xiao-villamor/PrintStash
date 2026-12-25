@@ -511,7 +511,11 @@ class TestBatchAudit:
 
         edit(MOVE, moved, at_root, collection="Destination")
 
-        rows = _audited(db_session, "update", "models")
+        rows = [
+            row
+            for row in _audited(db_session, "update", "models")
+            if row["id"] in {moved.id, at_root.id}
+        ]
         assert {row["id"]: row["collection_id"] for row in rows} == {
             moved.id: {"before": source.id, "after": destination.id},
             at_root.id: {"before": None, "after": destination.id},

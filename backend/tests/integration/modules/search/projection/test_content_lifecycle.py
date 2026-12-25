@@ -8,7 +8,11 @@ from sqlmodel import select
 from app.db.models import AuditLog, FileType, SearchDependency, SearchPassage
 from app.db.projections import bind_content_projection, content_changed
 from app.modules.administration.audit import install_audit_listeners
-from app.modules.ingestion.ingestion import ArtifactCommand, persist_artifact
+from app.modules.ingestion.ingestion import (
+    ArtifactCommand,
+    SourceDesign,
+    persist_artifact,
+)
 from app.modules.library import commands, provenance, revisions, taxonomy, trash
 from app.modules.search.projection import LibraryProjection, process_pending
 from app.schemas.models import (
@@ -409,6 +413,7 @@ class TestModelProjection:
                 original_filename=staged.name,
                 file_type=FileType.STL,
                 blob_hash=hashlib.sha256(data).hexdigest(),
+                design=SourceDesign(model.hash),
                 meta={},
             ),
         )

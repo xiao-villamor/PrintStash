@@ -44,6 +44,7 @@ from app.modules.storage.storage_backend.runtime import get_backend
 from app.modules.storage.storage_ownership import replace_owned_bytes
 from tests._vault_database import create_vault_database
 from tests.factories import store_owned_bytes as _store_owned_bytes
+from tests.factories.library import design_version_id_for
 from tests.integration._backup_damage import undeclared_database
 
 # Kept here as part of the file-based backup harness API used by router tests.
@@ -140,6 +141,7 @@ def seed_model_with_blob(
         session.add(
             File(
                 model_id=model.id,
+                design_version_id=design_version_id_for(session, model),
                 path=key,
                 original_filename=f"{slug}.stl",
                 file_type=FileType.STL,
