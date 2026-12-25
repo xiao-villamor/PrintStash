@@ -8,7 +8,6 @@ import os
 import stat as stat_module
 import tempfile
 import uuid
-from functools import lru_cache
 from pathlib import Path
 from typing import BinaryIO, Callable, Collection, Iterator
 
@@ -42,6 +41,7 @@ from .contracts import (
     local_generation_token,
 )
 from .io import _copy_stream_create_only, fsync_directory
+from .local_namespaces import bulk_namespaces
 from .probes import probe_local_root
 
 logger = get_logger(__name__)
@@ -50,7 +50,6 @@ logger = get_logger(__name__)
 # another mount, the filesystem has no hard links, or the inode is at its limit.
 _LINK_UNAVAILABLE = LINK_UNAVAILABLE_ERRNOS
 _CREATE_PREFIX = ".printstash-create-"
-_SHARED_DIRECTORY_DEPTH = 64
 
 
 def _stage_stream(src: ByteSource, out: BinaryIO) -> tuple[int, str]:
@@ -461,40 +460,7 @@ class LocalStorageBackend(StorageBackend):
         return namespace
 
     def namespace_resolver(self) -> Callable[[str], str]:
-        """Resolve each root and directory once, and only the last name per key.
-
-        The last name is still looked up every time: a link there can leave the
-        managed root while its directory does not. A key nested past
-        ``_SHARED_DIRECTORY_DEPTH`` is resolved whole instead of by recursion.
-        """
-        roots = [(role, str(root)) for role, root in self._namespace_roots()]
-
-        @lru_cache(maxsize=None)
-        def root_namespace(role: str, configured: str) -> tuple[str, str, str]:
-            root = os.path.realpath(configured)
-            return f"{role}:{root}", root, os.path.join(root, "")
-
-        def resolve(path: str) -> str:
-            parent, name = os.path.split(path)
-            if (
-                name in {"", ".", ".."}
-                or path.count(os.sep) > _SHARED_DIRECTORY_DEPTH
-                or os.path.islink(path)
-            ):
-                return os.path.realpath(path)
-            return os.path.join(directory(parent), name)
-
-        directory = lru_cache(maxsize=1024)(resolve)
-
-        def namespace_for(key: str) -> str:
-            resolved = resolve(key)
-            for role, configured in roots:
-                namespace, root, prefix = root_namespace(role, configured)
-                if resolved == root or resolved.startswith(prefix):
-                    return namespace
-            raise StorageCollisionError("storage_key_outside_managed_root")
-
-        return namespace_for
+        return bulk_namespaces(self._namespace_roots())
 
     def validate_restore_key(self, key: str) -> None:
         path = self.direct_path(key)
