@@ -39,8 +39,8 @@ from pathlib import Path
 # contract needs no exceptions. Other mutual owners stay outside the contract
 # until their dependency direction is resolved.
 ONE_WAY_OWNERS: Mapping[str, tuple[str, ...]] = {
-    "app.db": ("app.modules",),
-    "app.modules.analytics": ("app.modules.library",),
+    "app.db": ("app.modules", "app.schemas"),
+    "app.modules.analytics": ("app.modules.administration", "app.modules.library"),
     "app.modules.derivatives": ("app.modules.library",),
     "app.modules.identity": ("app.modules",),
     "app.modules.library": ("app.modules.administration",),

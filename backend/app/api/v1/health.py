@@ -30,6 +30,7 @@ from app.db.models import (
 )
 from app.db.scopes import live
 from app.db.session import get_session_factory
+from app.db.setup_state import spoolman_enabled
 from app.modules.administration.release_check import get_release_status
 from app.modules.printing.printer_provider import provider_diagnostic_summary
 from app.modules.storage.materializer_runtime import cache_health
@@ -384,7 +385,7 @@ def _spoolman_probe() -> dict:
         from app.modules.administration import runtime_config
 
         with get_session_factory().session() as session:
-            if not runtime_config.spoolman_enabled(session):
+            if not spoolman_enabled(session):
                 return {"ok": True, "enabled": False}
             config = runtime_config.spoolman_config(session)
         base_url = config.get("base_url")

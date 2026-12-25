@@ -16,15 +16,18 @@ from app.db.scopes import live
 
 
 def visible_jobs(
-    printer_ids: set[int], include_unassigned_queue: bool
+    printer_ids: set[int],
+    include_unassigned_queue: bool,
+    *,
+    job: type[PrintJob] = PrintJob,
 ) -> ColumnElement[bool]:
-    assigned = col(PrintJob.printer_id).in_(printer_ids)
+    assigned = col(job.printer_id).in_(printer_ids)
     if include_unassigned_queue:
         return or_(
             assigned,
             and_(
-                col(PrintJob.printer_id).is_(None),
-                col(PrintJob.state) == PrintJobState.QUEUED,
+                col(job.printer_id).is_(None),
+                col(job.state) == PrintJobState.QUEUED,
             ),
         )
     return assigned

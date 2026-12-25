@@ -8,11 +8,12 @@ from sqlmodel import Session
 
 from app.core.errors import ErrorKind, OperationError
 from app.db.models import User
+from app.db.models.expense_catalog import ExpenseScope
 from app.modules.printing.expenses.calculation import calculate_budget
 from app.modules.printing.expenses.currencies import currency_for
 from app.modules.printing.expenses.money import Currency, Money
 from app.schemas.editing import EditingBase
-from app.schemas.expenses import BudgetPricing, ExpenseLine, ExpenseScope
+from app.schemas.expenses import BudgetPricing, ExpenseLine
 from app.schemas.production_costing import (
     ArtifactBudgetInputs,
     ArtifactBudgetSnapshot,

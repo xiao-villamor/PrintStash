@@ -213,43 +213,30 @@ jobs:
           # Mirror the PR partitions so expensive suites stay split under coverage.
           - suite: unit
             lane: full-ordinary
-            paths: tests/unit
           - suite: contract
             lane: full-ordinary
-            paths: tests/contract
           - suite: e2e-a
             lane: full-ordinary
-            paths: tests/e2e/test_[a-hj-m]*.py
           - suite: e2e-b
             lane: full-ordinary
-            paths: tests/e2e/test_[in-z]*.py tests/e2e/scripts
           - suite: integration-api-routes
             lane: full-ordinary
-            paths: tests/integration/api/test_*.py tests/integration/api/v1/test_*.py
           - suite: integration-api-domains
             lane: full-ordinary
-            paths: tests/integration/api/v1/auth tests/integration/api/v1/config tests/integration/api/v1/files tests/integration/api/v1/fleet tests/integration/api/v1/inbox tests/integration/api/v1/ingest tests/integration/api/v1/models tests/integration/api/v1/printers tests/integration/api/v1/provider_connections tests/integration/api/v1/spoolman tests/integration/api/v1/storage tests/integration/api/v1/taxonomy tests/integration/modules/ingestion
           - suite: integration-migrations-a
             lane: full-ordinary
-            paths: tests/integration/db/migrations/test_[a-lqr]*.py tests/integration/db/migrations/test_mi*.py
           - suite: integration-migrations-b
             lane: full-ordinary
-            paths: tests/integration/db/migrations/test_m[!i]*.py tests/integration/db/migrations/test_[n-ps-z]*.py
           - suite: integration-platform
             lane: full-ordinary
-            paths: tests/integration/bootstrap tests/integration/core tests/integration/db/test_*.py tests/integration/db/models tests/integration/db/derived_objects tests/integration/main tests/integration/postgres tests/integration/runtime tests/integration/scripts tests/integration/worker
           - suite: integration-library-media
             lane: full-ordinary
-            paths: tests/integration/modules/library tests/integration/modules/media tests/integration/modules/derivatives
           - suite: integration-administration
             lane: full-ordinary
-            paths: tests/integration/modules/administration tests/integration/modules/analytics tests/integration/modules/backups tests/integration/modules/identity tests/integration/modules/inference
           - suite: integration-domains-b
             lane: full-ordinary
-            paths: tests/integration/modules/notifications tests/integration/modules/printing tests/integration/modules/search tests/integration/modules/similarity tests/integration/modules/sources tests/integration/modules/storage tests/integration/modules/work
           - suite: repository
             lane: full-ordinary
-            paths: tests/repo
           - suite: services-postgres-migrations-a
             lane: full-resources
             paths: tests/integration/db/migrations/test_[a-l]*.py
@@ -318,9 +305,18 @@ jobs:
         # Only the combined report is meaningful against the global floors.
         env:
           PRINTSTASH_TEST_RESOURCE_EXPRESSION: ${{ matrix.markers }}
-        run: >-
-          ./scripts/test.sh ${{ matrix.lane }} ${{ matrix.paths }} -q
-          --cov --cov-report= --durations=20 --critical-suite=${{ matrix.suite }}
+          LANE: ${{ matrix.lane }}
+          SUITE: ${{ matrix.suite }}
+        run: |
+          if [[ "$LANE" == "full-ordinary" ]]; then
+            targets=$(python3 ../scripts/ci_selection.py --backend-paths "$SUITE")
+            mapfile -t paths <<< "$targets"
+          else
+            shopt -s failglob
+            paths=(${{ matrix.paths }})
+          fi
+          (( ${#paths[@]} > 0 ))
+          ./scripts/test.sh "$LANE" "${paths[@]}" -q --cov --cov-report= --durations=20 --critical-suite="$SUITE"
       - name: Remove PID namespace qualification
         if: always()
         run: bash ../scripts/prepare-ci-pid-namespace.sh cleanup

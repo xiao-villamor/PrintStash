@@ -8,6 +8,7 @@ from sqlmodel import Session, col, select
 from app.core.errors import ErrorKind, OperationError
 from app.core.time import ensure_utc, utcnow
 from app.db.models import User
+from app.db.models.expense_catalog import ExpenseScope
 from app.db.models.shipments import (
     Shipment,
     ShipmentAction,
@@ -23,7 +24,7 @@ from app.modules.printing.expenses import shipment_receipts as receipts
 from app.modules.printing.expenses.allocation import ReturnedPositions, return_positions
 from app.modules.printing.expenses.calculation import compose_expenses
 from app.modules.printing.expenses.currencies import currency_for
-from app.schemas.expenses import ExpenseScope, ShipmentDraft
+from app.schemas.expenses import ShipmentDraft
 from app.schemas.shipments import (
     CreditEffect,
     CreditShipment,

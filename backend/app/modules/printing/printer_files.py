@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from itertools import batched
 from pathlib import PurePosixPath
+from typing import TYPE_CHECKING
 
 from printstash_core.printers import ProviderError
 from sqlalchemy import Select, func
@@ -16,10 +17,29 @@ from sqlmodel import Session, col, select
 from app.core.errors import ErrorKind, OperationError
 from app.core.time import utcnow
 from app.db.integer_range import MAX_INTEGER, fits
-from app.db.models import File, FileType, Printer, PrinterFile, PrintJob
+from app.db.models import (
+    File,
+    FileType,
+    Printer,
+    PrinterFile,
+    PrinterRole,
+    PrintJob,
+    User,
+)
 from app.db.scopes import live
-from app.db.transactions import begin_write
+from app.db.stored_ids import stored_id
+from app.db.transactions import begin_write, rollback_on_failure
 from app.modules.administration.audit import insert_audited_rows
+from app.modules.identity import printer_rbac
+from app.modules.work import fences
+
+if TYPE_CHECKING:
+    from printstash_core.printers import PrinterConfig
+
+    from app.modules.printing.printer_provider import (
+        PrinterProviderClient,
+        PrinterProviderRegistry,
+    )
 
 # The vault marker is appended by build_traceable_remote_filename as the LAST
 # "__"-delimited segment, right before the extension:
@@ -36,8 +56,8 @@ _VAULT_MARKER_RE = re.compile(
 
 
 def _reported_value(raw: Mapping[str, object], *fields: str) -> object:
-    for field in fields:
-        if (value := raw.get(field)) is not None:
+    for name in fields:
+        if (value := raw.get(name)) is not None:
             return value
     return None
 
@@ -283,11 +303,177 @@ def _inventory_matches(
     return matches
 
 
-def _lock_inventory(session: Session, printer_id: int) -> None:
+def _lock_inventory(session: Session, printer_id: int) -> Printer:
     begin_write(session, immediate=True)
-    session.exec(
-        select(col(Printer.id)).where(Printer.id == printer_id).with_for_update()
-    ).one()
+    printer = session.exec(
+        select(Printer)
+        .where(Printer.id == printer_id, live(Printer))
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    ).one_or_none()
+    if printer is None:
+        raise OperationError("printer_not_found", kind=ErrorKind.NOT_FOUND)
+    return printer
+
+
+def _inventory_key(printer_id: int) -> str:
+    return f"printer-files:{printer_id}"
+
+
+@dataclass(frozen=True)
+class _InventoryAccess:
+    user_id: int
+    auth_version: int
+    printer_epoch: str
+    registry: PrinterProviderRegistry
+    config: PrinterConfig = field(repr=False)
+
+    def recheck(self, session: Session, printer: Printer) -> None:
+        actor = session.get(User, self.user_id, populate_existing=True)
+        if not actor or not actor.is_active or actor.auth_version != self.auth_version:
+            raise OperationError("printer_permission_denied", kind=ErrorKind.FORBIDDEN)
+        printer_rbac.require_printer_role(
+            session, actor, stored_id(printer), PrinterRole.ADMIN
+        )
+        if (
+            printer.edit_epoch != self.printer_epoch
+            or printer.provider.value != self.config.provider_id.value
+            or self.registry.config_for_printer(printer) != self.config
+        ):
+            raise OperationError("edit_conflict", kind=ErrorKind.CONFLICT)
+
+
+@dataclass(frozen=True)
+class _InventoryRead:
+    access: _InventoryAccess
+    ticket: fences.ReadTicket
+
+    def claim(self, session: Session, printer: Printer) -> bool:
+        self.access.recheck(session, printer)
+        current = fences.consume_read(session, self.ticket)
+        if not current and self.ticket.expired:
+            raise OperationError("edit_conflict", kind=ErrorKind.CONFLICT)
+        return current
+
+
+def _removal_key(row_id: int) -> str:
+    return f"printer-file-delete:{row_id}"
+
+
+@dataclass(frozen=True)
+class _Removal:
+    row_id: int
+    name: str
+    created_at: datetime
+    updated_at: datetime
+    size: int | None
+    digest: str | None
+    modified_at: datetime | None
+
+    @classmethod
+    def capture(cls, row: PrinterFile) -> _Removal:
+        return cls(
+            stored_id(row),
+            row.remote_filename,
+            row.created_at,
+            row.updated_at,
+            row.size_bytes,
+            row.sha256,
+            row.modified_at,
+        )
+
+    def current(self, session: Session, printer_id: int) -> PrinterFile | None:
+        row = session.get(PrinterFile, self.row_id, populate_existing=True)
+        if (
+            row is None
+            or row.printer_id != printer_id
+            or row.remote_filename != self.name
+            or row.created_at != self.created_at
+            or row.size_bytes != self.size
+            or row.sha256 != self.digest
+            or row.modified_at != self.modified_at
+        ):
+            return None
+        return row
+
+    def before_send(self, session: Session, printer_id: int) -> None:
+        row = self.current(session, printer_id)
+        if (
+            row is None
+            or row.missing_since is not None
+            or row.updated_at != self.updated_at
+        ):
+            raise OperationError("edit_conflict", kind=ErrorKind.CONFLICT)
+
+
+async def refresh_printer_files(
+    session: Session,
+    *,
+    printer: Printer,
+    actor: User,
+    provider: PrinterProviderClient,
+    registry: PrinterProviderRegistry,
+    remove: PrinterFile | None = None,
+) -> list[PrinterFile]:
+    """Order remote observations without holding a database lock during I/O.
+
+    A confirmed deletion must survive even if the following listing fails.
+    Record it and retire earlier observations in the same short transaction.
+    """
+    printer_id = stored_id(printer)
+    key = _inventory_key(printer_id)
+    access = _InventoryAccess(
+        stored_id(actor),
+        actor.auth_version,
+        printer.edit_epoch,
+        registry,
+        registry.config_for_printer(printer),
+    )
+    target = _Removal.capture(remove) if remove else None
+    with rollback_on_failure(session):
+        access.recheck(session, _lock_inventory(session, printer_id))
+        if target:
+            target.before_send(session, printer_id)
+        read = _InventoryRead(
+            access,
+            fences.begin_read(session, _removal_key(target.row_id) if target else key),
+        )
+        session.commit()
+
+    deleted = False
+    try:
+        try:
+            if target:
+                await provider.delete_file(target.name)
+                if not read.claim(session, _lock_inventory(session, printer_id)):
+                    session.commit()
+                    return list_printer_files(session, printer_id=printer_id)
+                if current_row := target.current(session, printer_id):
+                    session.delete(current_row)
+                next_read = _InventoryRead(access, fences.begin_read(session, key))
+                session.commit()
+                read = next_read
+                deleted = True
+            remote_files = await provider.list_files()
+            return sync_printer_files(
+                session, printer_id=printer_id, remote_files=remote_files, ticket=read
+            )
+        except ProviderError as exc:
+            destination = _lock_inventory(session, printer_id)
+            current = read.claim(session, destination)
+            if not deleted and current:
+                destination.last_error = exc.detail
+                destination.updated_at = utcnow()
+            session.commit()
+            if deleted:
+                return list_printer_files(session, printer_id=printer_id)
+            failure = exc
+    except BaseException:
+        session.rollback()
+        fences.consume_read(session, read.ticket)
+        session.commit()
+        raise
+    raise failure
 
 
 def _update_inventory_row(
@@ -338,6 +524,7 @@ def upsert_printer_file(
     plate_index: int | None = None,
 ) -> PrinterFile:
     _lock_inventory(session, printer_id)
+    fences.invalidate_read(session, _inventory_key(printer_id))
     row = session.exec(
         select(PrinterFile).where(
             PrinterFile.printer_id == printer_id,
@@ -346,6 +533,8 @@ def upsert_printer_file(
     ).first()
     if row is None:
         row = PrinterFile(printer_id=printer_id, remote_filename=remote_filename)
+    else:
+        fences.invalidate_read(session, _removal_key(stored_id(row)))
 
     refresh = file_id is None and matched_by is None
     if refresh:
@@ -374,12 +563,18 @@ def sync_printer_files(
     *,
     printer_id: int,
     remote_files: Sequence[Mapping[str, object]],
+    ticket: _InventoryRead | None = None,
 ) -> list[PrinterFile]:
     max_size = (
         2**31 - 1 if session.get_bind().dialect.name == "postgresql" else MAX_INTEGER
     )
     inventory = _read_inventory(remote_files, max_size=max_size)
-    _lock_inventory(session, printer_id)
+    printer = _lock_inventory(session, printer_id)
+    if ticket is None:
+        fences.invalidate_read(session, _inventory_key(printer_id))
+    elif not ticket.claim(session, printer):
+        session.commit()
+        return list_printer_files(session, printer_id=printer_id)
     existing = session.exec(
         select(PrinterFile).where(PrinterFile.printer_id == printer_id)
     ).all()

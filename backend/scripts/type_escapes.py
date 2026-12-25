@@ -17,6 +17,14 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 
 TYPING = ("typing", "typing_extensions")
+TYPED_DICTS = frozenset((module, "TypedDict") for module in TYPING)
+GENERIC_BUILTINS = ("dict", "frozenset", "list", "set", "tuple", "type")
+GENERIC_ABCS = frozenset(
+    "AsyncGenerator AsyncIterable AsyncIterator Awaitable Callable Collection "
+    "Container Coroutine Generator ItemsView Iterable Iterator KeysView Mapping "
+    "MappingView MutableMapping MutableSequence MutableSet Reversible Sequence "
+    "Set ValuesView".split()
+)
 OURS = ("app", "printstash_core")
 IGNORE = re.compile(
     r"\b(?:type|pyright|ty):\s*ignore\b"
@@ -42,7 +50,7 @@ class _AnyUses(ast.NodeVisitor):
     """Resolve typing names where they are used, parsing strings only in types."""
 
     def __init__(self) -> None:
-        self.bindings: dict[str, str] = {}
+        self.bindings = {name: f"builtins.{name}" for name in GENERIC_BUILTINS}
         self.enclosing = self.bindings
         self.count = 0
         self.in_type = False
@@ -97,8 +105,11 @@ class _AnyUses(ast.NodeVisitor):
             self.bindings[name] = item.name if item.asname else name
 
     def visit_ImportFrom(self, node: ast.ImportFrom) -> None:
+        prefix = "." * node.level
+        if node.module:
+            prefix += f"{node.module}."
         for item in node.names:
-            self.bindings[item.asname or item.name] = f"{node.module}.{item.name}"
+            self.bindings[item.asname or item.name] = prefix + item.name
 
     def visit_Name(self, node: ast.Name) -> None:
         if isinstance(node.ctx, (ast.Store, ast.Del)):
@@ -169,11 +180,12 @@ class _AnyUses(ast.NodeVisitor):
             if node.value is None:
                 return
             targets = [node.target]
-            is_alias = self._typing_name(node.annotation) == "TypeAlias"
+            self._visit_expression(
+                node.value, is_type=self._typing_name(node.annotation) == "TypeAlias"
+            )
         else:
             targets = node.targets
-            is_alias = False
-        self._visit_expression(node.value, is_type=is_alias)
+            self._visit_assignment_value(node.value)
         binding = self._typing_name(node.value)
         for target in targets:
             self.visit(target)
@@ -181,6 +193,14 @@ class _AnyUses(ast.NodeVisitor):
                 self.bindings[target.id] = "typing.cast"
 
     visit_AnnAssign = visit_Assign
+
+    def _visit_assignment_value(self, value: ast.expr) -> None:
+        if isinstance(value, ast.BinOp) and isinstance(value.op, ast.BitOr):
+            self._visit_assignment_value(value.left)
+            self._visit_assignment_value(value.right)
+            return
+        generic = isinstance(value, ast.Subscript) and self._is_generic(value.value)
+        self._visit_expression(value, is_type=generic)
 
     def visit_ListComp(
         self, node: ast.ListComp | ast.SetComp | ast.DictComp | ast.GeneratorExp
@@ -203,23 +223,49 @@ class _AnyUses(ast.NodeVisitor):
     visit_DictComp = visit_ListComp
     visit_GeneratorExp = visit_ListComp
 
-    def _typing_name(self, func: ast.expr) -> str | None:
+    def _qualified_name(self, func: ast.expr) -> tuple[str, str] | None:
         parts = []
         while isinstance(func, ast.Attribute):
             parts.append(func.attr)
             func = func.value
         if isinstance(func, ast.Name) and func.id in self.bindings:
             name = ".".join([self.bindings[func.id], *reversed(parts)])
-            module, _, method = name.rpartition(".")
+            module, _, member = name.rpartition(".")
+            return module, member
+        return None
+
+    def _is_generic(self, node: ast.expr) -> bool:
+        if qualified := self._qualified_name(node):
+            module, member = qualified
+            return (
+                (module in TYPING and not member.startswith("_"))
+                or (module == "builtins" and member in GENERIC_BUILTINS)
+                or (module == "collections.abc" and member in GENERIC_ABCS)
+            )
+        return False
+
+    def _typing_name(self, func: ast.expr) -> str | None:
+        if qualified := self._qualified_name(func):
+            module, member = qualified
             if module in TYPING or module.partition(".")[0] in OURS:
-                return method
+                return member
         return None
 
     def visit_Call(self, node: ast.Call) -> None:
         is_cast = self._typing_name(node.func) == "cast"
         self._visit_expression(node.func, is_type=False)
         for index, arg in enumerate(node.args):
-            self._visit_expression(arg, is_type=is_cast and index == 0)
+            if (
+                index == 1
+                and isinstance(arg, ast.Dict)
+                and self._qualified_name(node.func) in TYPED_DICTS
+            ):
+                for key, value in zip(arg.keys, arg.values, strict=True):
+                    if key is not None:
+                        self._visit_expression(key, is_type=False)
+                    self._visit_expression(value, is_type=key is not None)
+            else:
+                self._visit_expression(arg, is_type=is_cast and index == 0)
         for keyword in node.keywords:
             self._visit_expression(
                 keyword.value,

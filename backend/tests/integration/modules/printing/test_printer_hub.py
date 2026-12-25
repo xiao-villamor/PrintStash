@@ -82,6 +82,7 @@ from tests.factories import (
     build_printer,
 )
 from tests.factories.printers import record_observation
+from tests.factories.protocols import MakeSystemConfig
 from tests.fakes.mock_bambu import make_mqtt_factory
 from tests.fakes.print_sim import PrintSim
 from tests.integration.modules.printing._hub_sessions import run_session
@@ -1917,8 +1918,16 @@ class TestPrinterHubSyncActiveJob:
 
     @pytest.mark.parametrize("legacy", [False, True])
     def test_records_moonraker_number_without_resolving_inventory(
-        self, hub: PrinterHub, printer: Printer, db_session: Session, legacy: bool
+        self,
+        hub: PrinterHub,
+        printer: Printer,
+        db_session: Session,
+        legacy: bool,
+        make_system_config: MakeSystemConfig,
     ) -> None:
+        make_system_config(
+            spoolman_enabled=True, spoolman_base_url="http://inventory-b"
+        )
         if legacy:
             build_material_slot(
                 db_session,
@@ -1942,14 +1951,8 @@ class TestPrinterHubSyncActiveJob:
                 },
             }
         )
-        with (
-            patch.object(runtime_config, "spoolman_enabled", return_value=True),
-            patch.object(
-                runtime_config,
-                "spoolman_config",
-                return_value={"base_url": "http://inventory-b"},
-            ),
-            patch("app.modules.printing.spoolman.SpoolmanClient.get_spool", new=lookup),
+        with patch(
+            "app.modules.printing.spoolman.SpoolmanClient.get_spool", new=lookup
         ):
             asyncio.run(
                 hub._handle_status(

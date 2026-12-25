@@ -10,7 +10,7 @@ import pytest
 from sqlmodel import Session
 
 from app.core.config import DEFAULT_JWT_SECRET, _overlay, settings
-from app.db.setup_state import external_libraries_enabled
+from app.db.setup_state import external_libraries_enabled, spoolman_enabled
 from app.modules.administration import runtime_config
 
 
@@ -170,7 +170,6 @@ class TestGetEffectiveConfig:
 
 _BOOLEAN_TOGGLES = [
     ("auto_mark_known_good_enabled", "set_auto_mark_known_good", True),
-    ("spoolman_enabled", "set_spoolman_enabled", False),
     ("spoolman_write_enabled", "set_spoolman_write_enabled", False),
     ("spoolman_write_force", "set_spoolman_write_force", False),
 ]
@@ -187,6 +186,12 @@ class TestBooleanToggles:
         assert external_libraries_enabled(db_session)
         runtime_config.set_external_libraries_enabled(db_session, False)
         assert not external_libraries_enabled(db_session)
+
+    def test_spoolman_toggle_round_trips(self, db_session: Session) -> None:
+        runtime_config.set_spoolman_enabled(db_session, True)
+        assert spoolman_enabled(db_session) is True
+        runtime_config.set_spoolman_enabled(db_session, False)
+        assert spoolman_enabled(db_session) is False
 
     @pytest.mark.parametrize(
         ("getter", "setter", "default"), _BOOLEAN_TOGGLES, ids=_TOGGLE_IDS

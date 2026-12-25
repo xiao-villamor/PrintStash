@@ -12,13 +12,18 @@ operator's next action is different in each case.
 
 from __future__ import annotations
 
+import asyncio
+from datetime import timedelta
 from unittest.mock import AsyncMock, patch
 
 import httpx
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import event
 from sqlmodel import Session, select
 
+from app.core.config import settings
+from app.core.time import utcnow
 from app.db.models import (
     SENTINEL_FILE_HASH,
     SENTINEL_MODEL_HASH,
@@ -26,14 +31,19 @@ from app.db.models import (
     File,
     FileType,
     Model,
+    Printer,
     PrinterFile,
+    PrinterPermission,
     PrinterRole,
     PrintJob,
     PrintJobState,
     User,
+    WorkFence,
 )
-from app.modules.printing import moonraker
-from app.modules.printing.printer_provider import ProviderError
+from app.modules.printing import moonraker, printer_files
+from app.modules.printing.printer_files import upsert_printer_file
+from app.modules.printing.printer_provider import MoonrakerProvider, ProviderError
+from app.modules.work import fences
 from tests.factories import (
     build_collection,
     build_file,
@@ -47,6 +57,374 @@ from tests.integration.api.v1.printers._helpers import grant_printer, user_heade
 
 
 class TestPrinterFiles:
+    @pytest.mark.parametrize("operation", ["sync", "delete-error"])
+    @pytest.mark.parametrize(
+        ("change", "status"),
+        [("printer", 409), ("permission", 403), ("account", 403)],
+    )
+    def test_rechecks_the_inventory_destination(
+        self, client, db_session, monkeypatch, change, status, operation
+    ):
+        headers = user_headers(db_session, "printer-admin")
+        printer = build_printer(db_session)
+        grant_printer(db_session, "printer-admin", printer, PrinterRole.ADMIN)
+        known = build_printer_file(db_session, printer)
+        pid = printer.id
+
+        async def change_during_read(_provider, *args):
+            with Session(db_session.get_bind()) as writer:
+                writer.get_one(Printer, pid).last_error = "current"
+                if change == "printer":
+                    writer.get_one(Printer, pid).moonraker_url = "http://other.test"
+                elif change == "permission":
+                    writer.delete(writer.exec(select(PrinterPermission)).one())
+                else:
+                    user = writer.exec(
+                        select(User).where(User.username == "printer-admin")
+                    ).one()
+                    user.is_active = False
+                writer.commit()
+            if operation == "delete-error":
+                raise ProviderError("obsolete", code="printer_offline")
+            return []
+
+        path = f"/api/v1/printers/{pid}/files"
+        if operation == "sync":
+            monkeypatch.setattr(MoonrakerProvider, "list_files", change_during_read)
+            response = client.post(f"{path}/sync", headers=headers)
+        else:
+            monkeypatch.setattr(MoonrakerProvider, "delete_file", change_during_read)
+            response = client.delete(f"{path}/{known.id}", headers=headers)
+        assert response.status_code == status, response.text
+        with Session(db_session.get_bind()) as reader:
+            assert reader.get_one(PrinterFile, known.id).missing_since is None
+            assert reader.get_one(Printer, pid).last_error == "current"
+            assert not reader.exec(select(WorkFence)).all()
+
+    def test_rechecks_a_file_before_sending_delete(
+        self, client, auth_headers, db_session, monkeypatch
+    ):
+        printer = build_printer(db_session)
+        target = build_printer_file(
+            db_session, printer, remote_filename="part.gcode", size_bytes=1
+        )
+        pid, row_id = printer.id, target.id
+        sent = AsyncMock(return_value={})
+        original = printer_files.refresh_printer_files
+
+        async def upload_before_lock(session, **kwargs):
+            with Session(db_session.get_bind()) as writer:
+                upsert_printer_file(
+                    writer, printer_id=pid, remote_filename="part.gcode", size_bytes=42
+                )
+            return await original(session, **kwargs)
+
+        monkeypatch.setattr(
+            "app.api.v1.printers.refresh_printer_files", upload_before_lock
+        )
+        monkeypatch.setattr(MoonrakerProvider, "delete_file", sent)
+        monkeypatch.setattr(MoonrakerProvider, "list_files", AsyncMock(return_value=[]))
+        response = client.delete(
+            f"/api/v1/printers/{pid}/files/{row_id}", headers=auth_headers
+        )
+        sent.assert_not_awaited()
+        assert response.status_code == 409
+        with Session(db_session.get_bind()) as reader:
+            assert reader.get_one(PrinterFile, row_id).size_bytes == 42
+            assert not reader.exec(select(WorkFence)).all()
+
+    @pytest.mark.parametrize(
+        "change", ["notes", "destination", "upload", "identical-upload", "observation"]
+    )
+    def test_confirms_only_the_deleted_file(
+        self, client, auth_headers, db_session, monkeypatch, change
+    ):
+        printer = build_printer(db_session)
+        known = build_printer_file(
+            db_session, printer, remote_filename="part.gcode", size_bytes=1
+        )
+        pid, row_id = printer.id, known.id
+
+        async def delete(_provider, name):
+            assert name == "part.gcode"
+            with Session(db_session.get_bind()) as writer:
+                if change in {"upload", "identical-upload"}:
+                    current = upsert_printer_file(
+                        writer,
+                        printer_id=pid,
+                        remote_filename=name,
+                        size_bytes=42 if change == "upload" else 1,
+                        sha256="d" * 64 if change == "upload" else None,
+                    )
+                    assert current.id == row_id
+                elif change == "observation":
+                    printer_files.sync_printer_files(
+                        writer, printer_id=pid, remote_files=[{"path": name, "size": 1}]
+                    )
+                elif change == "notes":
+                    writer.get_one(Printer, pid).notes = "operator note"
+                else:
+                    writer.get_one(Printer, pid).moonraker_url = "http://other.test"
+                writer.commit()
+            return {}
+
+        monkeypatch.setattr(MoonrakerProvider, "delete_file", delete)
+        monkeypatch.setattr(
+            MoonrakerProvider,
+            "list_files",
+            AsyncMock(side_effect=ProviderError("unavailable", code="printer_offline")),
+        )
+        response = client.delete(
+            f"/api/v1/printers/{pid}/files/{row_id}", headers=auth_headers
+        )
+        assert response.status_code == (409 if change == "destination" else 200)
+        with Session(db_session.get_bind()) as reader:
+            row = reader.get(PrinterFile, row_id)
+            if change in {"notes", "observation"}:
+                assert row is None and response.json() == []
+                if change == "notes":
+                    assert reader.get_one(Printer, pid).notes == "operator note"
+            elif change in {"upload", "identical-upload"}:
+                expected = (42, "d" * 64) if change == "upload" else (1, None)
+                assert (row.size_bytes, row.sha256) == expected
+                assert [item["id"] for item in response.json()] == [row_id]
+            else:
+                assert row.size_bytes == 1
+            assert not reader.exec(select(WorkFence)).all()
+
+    @pytest.mark.parametrize("offset", [-1, 0])
+    def test_expires_an_inventory_on_the_deadline(
+        self, client, auth_headers, db_session, monkeypatch, offset
+    ):
+        pid = build_printer(db_session).id
+        now = utcnow()
+        monkeypatch.setattr(fences, "utcnow", lambda: now)
+
+        async def wait_for_deadline(_provider):
+            nonlocal now
+            now += timedelta(seconds=settings.fence_ttl_seconds, microseconds=offset)
+            return [{"path": "part.gcode"}]
+
+        monkeypatch.setattr(MoonrakerProvider, "list_files", wait_for_deadline)
+        response = client.post(
+            f"/api/v1/printers/{pid}/files/sync", headers=auth_headers
+        )
+        assert response.status_code == (200 if offset < 0 else 409)
+        with Session(db_session.get_bind()) as reader:
+            rows = reader.exec(select(PrinterFile)).all()
+            assert [r.remote_filename for r in rows] == (
+                ["part.gcode"] if offset < 0 else []
+            )
+            assert not reader.exec(select(WorkFence)).all()
+
+    def test_rolls_back_inventory_publication(
+        self, client, auth_headers, db_session, monkeypatch
+    ):
+        printer = build_printer(db_session)
+        known = build_printer_file(
+            db_session, printer, remote_filename="old.gcode", size_bytes=1
+        )
+        path = f"/api/v1/printers/{printer.id}/files/sync"
+        files = [{"path": "old.gcode", "size": 2}, {"path": "new.gcode"}]
+        monkeypatch.setattr(
+            MoonrakerProvider, "list_files", AsyncMock(return_value=files)
+        )
+
+        def interrupt(_conn, _cursor, statement, *_args):
+            if statement.lower().startswith("insert into printer_files"):
+                raise RuntimeError("interrupted inventory publication")
+
+        engine = db_session.get_bind()
+        event.listen(engine, "after_cursor_execute", interrupt)
+        try:
+            with pytest.raises(RuntimeError, match="interrupted inventory publication"):
+                client.post(path, headers=auth_headers)
+        finally:
+            event.remove(engine, "after_cursor_execute", interrupt)
+        with Session(engine) as reader:
+            assert not reader.exec(select(WorkFence)).all()
+            [retained] = reader.exec(select(PrinterFile)).all()
+            assert (retained.id, retained.size_bytes) == (known.id, 1)
+        response = client.post(path, headers=auth_headers)
+        assert response.status_code == 200
+        assert [item["remote_filename"] for item in response.json()] == [
+            "new.gcode",
+            "old.gcode",
+        ]
+
+    def test_an_upload_retires_an_older_listing(
+        self, client, auth_headers, db_session, monkeypatch
+    ):
+        printer = build_printer(db_session)
+        pid = printer.id
+
+        async def upload_during_read(_provider):
+            with Session(db_session.get_bind()) as writer:
+                upsert_printer_file(
+                    writer, printer_id=pid, remote_filename="uploaded.gcode"
+                )
+            return []
+
+        monkeypatch.setattr(MoonrakerProvider, "list_files", upload_during_read)
+        path = f"/api/v1/printers/{pid}/files"
+        response = client.post(f"{path}/sync", headers=auth_headers)
+        assert response.status_code == 200
+        assert [row["remote_filename"] for row in response.json()] == ["uploaded.gcode"]
+        assert client.get(path, headers=auth_headers).json() == response.json()
+
+    def test_denies_cached_inventory_after_losing_access_during_delete(
+        self, client, db_session, monkeypatch
+    ):
+        headers = user_headers(db_session, "printer-admin")
+        printer = build_printer(db_session)
+        grant_printer(db_session, "printer-admin", printer, PrinterRole.ADMIN)
+        removed = build_printer_file(db_session, printer, remote_filename="gone.gcode")
+        kept = build_printer_file(db_session, printer, remote_filename="private.gcode")
+        removed_id, kept_id = removed.id, kept.id
+
+        async def revoke_and_fail(_provider):
+            with Session(db_session.get_bind()) as writer:
+                writer.delete(writer.exec(select(PrinterPermission)).one())
+                writer.commit()
+            raise ProviderError("unavailable", code="printer_offline")
+
+        monkeypatch.setattr(
+            MoonrakerProvider, "delete_file", AsyncMock(return_value={})
+        )
+        monkeypatch.setattr(MoonrakerProvider, "list_files", revoke_and_fail)
+        response = client.delete(
+            f"/api/v1/printers/{printer.id}/files/{removed_id}", headers=headers
+        )
+        assert response.status_code == 403, response.text
+        assert "private.gcode" not in response.text
+        with Session(db_session.get_bind()) as reader:
+            assert reader.get(PrinterFile, removed_id) is None
+            assert reader.get_one(PrinterFile, kept_id).missing_since is None
+            assert not reader.exec(select(WorkFence)).all()
+
+    def test_an_obsolete_failure_cannot_replace_the_printer_diagnostic(
+        self, client, auth_headers, db_session, monkeypatch
+    ):
+        pid = build_printer(db_session).id
+
+        async def fail_after_upload(_provider):
+            with Session(db_session.get_bind()) as writer:
+                upsert_printer_file(writer, printer_id=pid, remote_filename="new.gcode")
+                writer.get_one(Printer, pid).last_error = "current"
+                writer.commit()
+            raise ProviderError("obsolete", code="printer_offline")
+
+        monkeypatch.setattr(MoonrakerProvider, "list_files", fail_after_upload)
+        response = client.post(
+            f"/api/v1/printers/{pid}/files/sync", headers=auth_headers
+        )
+        assert response.status_code == 502
+        with Session(db_session.get_bind()) as reader:
+            assert reader.get_one(Printer, pid).last_error == "current"
+            assert not reader.exec(select(WorkFence)).all()
+
+    @pytest.mark.asyncio
+    async def test_cancelling_a_listing_retires_its_ticket(
+        self, app, auth_headers, db_session, monkeypatch
+    ):
+        printer = build_printer(db_session)
+        known = build_printer_file(db_session, printer, remote_filename="kept.gcode")
+        path = f"/api/v1/printers/{printer.id}/files/sync"
+        started = asyncio.Event()
+
+        async def list_files(_provider):
+            if started.is_set():
+                return [{"path": "kept.gcode"}]
+            started.set()
+            await asyncio.Event().wait()
+
+        monkeypatch.setattr(MoonrakerProvider, "list_files", list_files)
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://test",
+            headers=auth_headers,
+        ) as client:
+            async with asyncio.TaskGroup() as group:
+                listing = group.create_task(client.post(path))
+                await asyncio.wait_for(started.wait(), timeout=5)
+                listing.cancel()
+            assert listing.cancelled()
+            with Session(db_session.get_bind()) as reader:
+                assert not reader.exec(select(WorkFence)).all()
+                assert reader.get_one(PrinterFile, known.id).missing_since is None
+            retried = await client.post(path)
+            assert retried.status_code == 200
+            assert [row["id"] for row in retried.json()] == [known.id]
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("first", "second", "same_printer"),
+        [
+            pytest.param([], ["new.gcode"], True, id="late-empty"),
+            pytest.param(["old.gcode"], [], True, id="late-file"),
+            pytest.param(["old.gcode"], ["new.gcode"], False, id="independent"),
+        ],
+    )
+    async def test_discards_a_late_inventory(
+        self, app, auth_headers, db_session, monkeypatch, first, second, same_printer
+    ):
+        printer = build_printer(db_session, moonraker_url="http://10.0.0.1:7125")
+        other = (
+            printer
+            if same_printer
+            else build_printer(db_session, moonraker_url="http://10.0.0.2:7125")
+        )
+        path = f"/api/v1/printers/{printer.id}/files"
+        other_path = f"/api/v1/printers/{other.id}/files"
+        started, release = asyncio.Event(), asyncio.Event()
+
+        async def respond(request):
+            assert request.url.path == "/server/files/list"
+            if not started.is_set():
+                started.set()
+                await release.wait()
+                names = first
+            else:
+                names = second
+            return httpx.Response(200, json={"result": [{"path": n} for n in names]})
+
+        def files(response):
+            assert response.status_code == 200, response.text
+            return {row["remote_filename"]: row["id"] for row in response.json()}
+
+        async with (
+            httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http,
+            httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app),
+                base_url="http://test",
+                headers=auth_headers,
+            ) as client,
+        ):
+            monkeypatch.setattr(moonraker, "get_http_client", lambda: http)
+            async with asyncio.TaskGroup() as group:
+                delayed = group.create_task(client.post(f"{path}/sync"))
+                try:
+                    await asyncio.wait_for(started.wait(), timeout=5)
+                    newer = files(await client.post(f"{other_path}/sync"))
+                    assert list(newer) == second
+                finally:
+                    release.set()
+
+            result = files(delayed.result())
+            if same_printer:
+                assert result == newer
+            else:
+                assert list(result) == first
+            assert files(await client.get(path)) == result
+            assert files(await client.get(other_path)) == newer
+
+        with Session(db_session.get_bind()) as reader:
+            rows = reader.exec(select(PrinterFile)).all()
+            assert {(row.printer_id, row.remote_filename): row.id for row in rows} == {
+                **{(printer.id, name): key for name, key in result.items()},
+                **{(other.id, name): key for name, key in newer.items()},
+            }
+
     @pytest.mark.parametrize(
         "invalid",
         [

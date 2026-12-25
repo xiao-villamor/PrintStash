@@ -19,7 +19,7 @@ from sqlmodel import Session, col, select
 from app.core.time import utcnow
 from app.db.models import HomeLayout, Printer, PrintJob, PrintJobState, User
 from app.db.scopes import live
-from app.modules.administration import runtime_config
+from app.db.setup_state import spoolman_enabled
 
 COLUMNS = 12
 MAX_ROWS = 96
@@ -189,7 +189,7 @@ def default_layout(session: Session, user: User) -> list[Placement]:
             )
         ).one()
     )
-    spoolman = admin and runtime_config.spoolman_enabled(session)
+    spoolman = admin and spoolman_enabled(session)
 
     rows: list[tuple[HomeWidget, int, int, int]] = [
         (HomeWidget.LIBRARY_FIGURES, 0, 4, 3),

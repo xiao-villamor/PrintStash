@@ -5,13 +5,14 @@ from decimal import Decimal
 
 from app.core.errors import ErrorKind, OperationError
 from app.core.time import ensure_utc
+from app.db.models.expense_catalog import ExpenseScope
 from app.db.models.production_attempts import ProductionAttempt
 from app.db.models.types import PrintJobState
 from app.modules.printing.expenses.calculation import compose_expenses
 from app.modules.printing.expenses.charges import AttemptCharge
 from app.modules.printing.expenses.money import Money
 from app.schemas.attempt_receipts import ManualAmounts
-from app.schemas.expenses import ExpenseLine, ExpenseScope
+from app.schemas.expenses import ExpenseLine
 from app.schemas.production_costing import JobCostRates, JobProductionCost
 
 

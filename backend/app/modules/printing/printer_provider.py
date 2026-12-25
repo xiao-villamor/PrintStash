@@ -650,9 +650,11 @@ class PrinterProviderRegistry(ProviderRegistry):
     def __call__(self, printer: Printer) -> PrinterProviderClient:
         return get_provider_client(printer, registry=self)
 
+    def config_for_printer(self, printer: Printer) -> PrinterConfig:
+        return printer_config_from_model(printer, adapters=self._adapters)
+
     def build_for_printer(self, printer: Printer) -> PrinterClient:
-        config = printer_config_from_model(printer, adapters=self._adapters)
-        return self.build(printer.provider.value, config)
+        return self.build(printer.provider.value, self.config_for_printer(printer))
 
 
 def build_provider_registry() -> PrinterProviderRegistry:

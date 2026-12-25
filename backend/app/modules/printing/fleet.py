@@ -52,7 +52,9 @@ from app.db.models import (
     User,
 )
 from app.db.models.printing import (
+    ACTIVE_PRINT_STATE_PREDICATE,
     ACTIVE_PRINT_STATES,
+    PENDING_RELEASE_PREDICATE,
 )
 from app.db.scopes import live
 from app.db.transactions import begin_write
@@ -98,8 +100,7 @@ class FleetError(Exception):
         self.code = code
 
 
-_ACTIVE_STATES = frozenset(ACTIVE_PRINT_STATES)
-_RESOLVABLE_STATES = _ACTIVE_STATES - {PrintJobState.QUEUED}
+_RESOLVABLE_STATES = frozenset(ACTIVE_PRINT_STATES) - {PrintJobState.QUEUED}
 _PRINTER_EXECUTING_STATES = {PrinterStatus.PRINTING, PrinterStatus.PAUSED}
 
 
@@ -177,7 +178,7 @@ def build_routing_snapshot(
         )
         .where(
             col(PrintJob.printer_id).in_(printer_ids),
-            col(PrintJob.state).in_(_ACTIVE_STATES),
+            ACTIVE_PRINT_STATE_PREDICATE,
             live(PrintJob),
         )
         .group_by(col(PrintJob.printer_id))
@@ -195,8 +196,8 @@ def build_routing_snapshot(
         int(printer_id)
         for printer_id in session.exec(
             select(PrintJob.printer_id).where(
-                PrintJob.printer_id.in_(printer_ids),  # type: ignore[union-attr]
-                PrintJob.operator_gate_state == OperatorGateState.PENDING,
+                col(PrintJob.printer_id).in_(printer_ids),
+                PENDING_RELEASE_PREDICATE,
                 live(PrintJob),
             )
         ).all()
@@ -468,7 +469,7 @@ def _active_counts(session: Session) -> dict[int, int]:
         int(printer_id): int(count)
         for printer_id, count in session.exec(
             select(PrintJob.printer_id, func.count(col(PrintJob.id)))
-            .where(col(PrintJob.state).in_(_ACTIVE_STATES), live(PrintJob))
+            .where(ACTIVE_PRINT_STATE_PREDICATE, live(PrintJob))
             .group_by(col(PrintJob.printer_id))
         ).all()
         if printer_id is not None

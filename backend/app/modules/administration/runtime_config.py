@@ -1148,12 +1148,6 @@ def set_notifications_enabled(
     return config
 
 
-def spoolman_enabled(session: Session) -> bool:
-    """Master opt-in switch for the Spoolman integration. Off by default."""
-    config = session.get(SystemConfig, 1)
-    return False if config is None else bool(config.spoolman_enabled)
-
-
 def set_spoolman_enabled(
     session: Session, enabled: bool, *, commit: bool = True
 ) -> SystemConfig:

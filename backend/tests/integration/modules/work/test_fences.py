@@ -21,6 +21,32 @@ from app.db.models import WorkFence
 from app.modules.work import fences
 
 
+class TestRead:
+    def test_consumes_only_the_latest_read(self, db_session: Session) -> None:
+        initial = fences.begin_read(db_session, "first")
+        neighbor = fences.begin_read(db_session, "other")
+        db_session.commit()
+        newer = fences.begin_read(db_session, "first")
+        db_session.commit()
+
+        assert not fences.consume_read(db_session, initial)
+        assert fences.consume_read(db_session, newer)
+        db_session.rollback()
+
+        assert fences.consume_read(db_session, newer)
+        db_session.commit()
+        assert not fences.consume_read(db_session, newer)
+        assert fences.consume_read(db_session, neighbor)
+
+    def test_rejects_an_expired_read(self, db_session: Session, monkeypatch) -> None:
+        now = utcnow()
+        monkeypatch.setattr(fences, "utcnow", lambda: now)
+        holder = fences.begin_read(db_session, "first")
+        db_session.commit()
+        now += timedelta(seconds=settings.fence_ttl_seconds)
+        assert not fences.consume_read(db_session, holder)
+
+
 class TestAcquire:
     def test_takes_a_free_fence(self, db_session: Session) -> None:
         fence = fences.acquire(fences.RESTORE, holder="me", reason="restore")

@@ -24,7 +24,7 @@ from app.db.models import (
     PrintJobState,
 )
 from app.db.scopes import live
-from app.modules.administration.runtime_config import spoolman_enabled
+from app.db.setup_state import spoolman_enabled
 from app.modules.analytics.insight_catalog import (
     FLEET_IDLE_SECONDS,
     FLEET_QUEUE_WAIT_MINUTES,

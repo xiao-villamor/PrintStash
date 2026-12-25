@@ -1096,6 +1096,16 @@ class TestMutualOwnerDependencies:
 
         assert entry.startswith(f"{expected} reverses ")
 
+    def test_rejects_schema_dependencies_from_models(self, tmp_path):
+        write_modules(
+            tmp_path,
+            ("app/schemas/expenses.py", "from app.db.models import ExpenseCategory"),
+            ("app/db/models.py", "from app.schemas.expenses import ExpenseScope"),
+        )
+        [entry] = inspect(tmp_path)["mutual_owner_dependencies"]
+        assert entry.startswith("app.db -> app.schemas reverses app.schemas -> app.db")
+        assert "app.schemas.expenses.ExpenseScope [runtime]" in entry
+
     @pytest.mark.parametrize(
         ("wrapper", "kind"),
         [
@@ -1109,6 +1119,7 @@ class TestMutualOwnerDependencies:
         [
             ("media", "derivatives", "parser", "sliced_reads"),
             ("analytics", "library", "metric_reads", "model_views"),
+            ("analytics", "administration", "operational_insights", "runtime_config"),
             ("derivatives", "library", "producers", "volume_metadata"),
             ("library", "administration", "model_views", "runtime_config"),
             ("printing", "library", "costing", "multipart_models"),
@@ -1121,6 +1132,7 @@ class TestMutualOwnerDependencies:
         ids=[
             "media",
             "analytics",
+            "analytics-administration",
             "derivatives",
             "library-administration",
             "printing",

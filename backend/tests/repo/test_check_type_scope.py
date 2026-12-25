@@ -375,9 +375,114 @@ def _start_from(repository: Path, file: str, source: str) -> None:
 
 
 ONE_ANY = "from typing import Any\n\nfirst: Any = 1\n"
+DICT_ALIAS = "from typing import Any, TypedDict\nPayload = dict[str, 'Any']\n"
+TYPED_DICT = "from typing import Any, TypedDict\nPayload = TypedDict('Payload', {'item': 'Any'})\n"
 
 
 class TestEscapes:
+    @pytest.mark.parametrize(
+        ("source", "expected"),
+        [
+            pytest.param(DICT_ALIAS, 1, id="implicit-dict"),
+            pytest.param(DICT_ALIAS.rstrip() + " | None", 1, id="union-left"),
+            pytest.param(
+                "from typing import Any\nPayload = int | None | list['Any']",
+                1,
+                id="union-right",
+            ),
+            pytest.param(
+                "from collections.abc import Mapping as M\nfrom typing import Any\nPayload = M[str, 'Any']",
+                1,
+                id="mapping",
+            ),
+            pytest.param(
+                "import collections.abc as c\nimport typing as t\nPayload = c.Sequence['t.Any'] | int",
+                1,
+                id="sequence",
+            ),
+            pytest.param(TYPED_DICT, 1, id="typed-dict"),
+            pytest.param(
+                "import typing_extensions as t\n"
+                "Payload = t.Annotated[dict[str, 't.Any'], 't.Any']",
+                1,
+                id="annotated-generic",
+            ),
+            pytest.param(
+                "from typing import Any, TypedDict\n"
+                "Payload = TypedDict('P', {**fields, 'x': 'Any', 'y': 'Any'})",
+                2,
+                id="multiple-fields",
+            ),
+            pytest.param(
+                "import typing as t\nPayload = t.Dict[str, list['t.Any']]",
+                1,
+                id="qualified-generic",
+            ),
+            pytest.param(
+                'Payload = list["dict[str, t.Any]"]\nimport typing_extensions as t',
+                1,
+                id="forward-import",
+            ),
+            pytest.param(
+                "import typing_extensions as t\n"
+                "Payload = t.TypedDict('Any', {'t.Any': 'list[t.Any]', 'b': t.Any}, total=False)",
+                2,
+                id="qualified-fields",
+            ),
+            pytest.param(
+                "from typing import Any as A, TypedDict as TD\n"
+                "Payload = TD('A', {'A': \"dict[str, 'A']\"})",
+                1,
+                id="renamed-field-type",
+            ),
+            pytest.param(
+                "import typing as t\nPayload = t.TypedDict('P', {'x': 't.Any'})",
+                1,
+                id="qualified-typing",
+            ),
+        ],
+    )
+    def test_counts_quoted_types_in_assignments(self, source, expected):
+        assert escapes(source) == Escapes(any=expected)
+
+    @pytest.mark.parametrize(
+        "body",
+        [
+            "Payload = {'item': 'Any'}",
+            "Payload = 'dict[str, Any]'",
+            "Payload = values['Any']",
+            "Payload = values[str, 'Any']",
+            "Payload = values['Any'] | flags",
+            "Payload = values['Any'] | dict[str, int]",
+            "Payload = dict[str, int] | other['Any']",
+            "from other import Mapping\nPayload = Mapping[str, 'Any']",
+            "Payload = dict[str, Literal['Any']] | None",
+            "Payload = t.__dict__['Any']",
+            "Payload = dict[str, Literal['Any']]",
+            "Payload = dict[str, Annotated[str, 'Any']]",
+            "Payload = TypedDict('Any', {'Any': str}, total=False)",
+            "Payload = TypedDict('P', {'x': \"Literal['Any']\", 'y': Annotated[str, 'Any']})",
+            "Payload = TypedDict('P', {})",
+            "Payload = TypedDict('P', {'x': 'Any['})",
+            "Payload = other.TypedDict('P', {'x': 'Any'})",
+            "import app.other as other\nPayload = other.TypedDict('P', {'x': 'Any'})",
+            "from .typing import TypedDict\nPayload = TypedDict('P', {'x': 'Any'})",
+            "from other import TypedDict\nPayload = TypedDict('P', {'x': 'Any'})",
+            "from other import Dict\nPayload = Dict[str, 'Any']",
+            "def f(t): Payload = t.Dict[str, 'Any']",
+            "def f(TypedDict): return TypedDict('P', {'x': 'Any'})",
+            "def f(t): return t.TypedDict('P', {'x': 'Any'})",
+            "def f(dict): Payload = dict[str, 'Any']",
+            "dict = values\nPayload = dict[str, 'Any']",
+            "Any = str\nPayload = dict[str, 'Any']",
+            "TypedDict = factory\nPayload = TypedDict('P', {'x': 'Any'})",
+        ],
+    )
+    def test_ignores_data_or_shadowed_types(self, body):
+        source = "import typing as t\nfrom typing import Annotated, Any, Literal, TypedDict\n"
+
+        assert escapes(source + body) == Escapes()
+
     def test_counts_casts_across_comprehension(self):
         source = """
 from typing import Any, cast
@@ -786,6 +891,8 @@ b = cast("Any", None)
         ("source", "what", "name"),
         [
             pytest.param(ONE_ANY, "Any", "receipt.py", id="any"),
+            pytest.param(DICT_ALIAS, "Any", "receipt.py", id="implicit-dict"),
+            pytest.param(TYPED_DICT, "Any", "receipt.py", id="typed-dict"),
             pytest.param(
                 "v: int = ''  # type: ignore\n",
                 "ignore comments",

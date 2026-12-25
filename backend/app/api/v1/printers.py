@@ -92,7 +92,7 @@ from app.modules.printing.dispatch_readiness import require_ready_to_start
 from app.modules.printing.printer_files import (
     confirmed_revision_id,
     list_printer_files,
-    sync_printer_files,
+    refresh_printer_files,
 )
 from app.modules.printing.printer_hub import PrinterHub
 from app.modules.printing.printer_jobs import (
@@ -1536,15 +1536,14 @@ async def sync_files_on_printer(
             detail="operation_not_supported_for_provider",
         )
     try:
-        remote_files = await provider.list_files()
-        rows = sync_printer_files(
-            session, printer_id=printer_id, remote_files=remote_files
+        rows = await refresh_printer_files(
+            session,
+            printer=p,
+            actor=current_user,
+            provider=provider,
+            registry=request.app.state.printer_provider_registry,
         )
     except ProviderError as exc:
-        p.last_error = exc.detail
-        p.updated_at = utcnow()
-        session.add(p)
-        session.commit()
         raise HTTPException(status_code=502, detail=exc.code) from exc
 
     return _printer_file_reads(
@@ -1585,24 +1584,16 @@ async def delete_file_on_printer(
         raise HTTPException(status_code=404, detail="printer_file_not_found")
 
     try:
-        await provider.delete_file(row.remote_filename)
-    except ProviderError as exc:
-        p.last_error = exc.detail
-        p.updated_at = utcnow()
-        session.add(p)
-        session.commit()
-        raise HTTPException(status_code=502, detail=exc.code) from exc
-
-    session.delete(row)
-    session.commit()
-
-    try:
-        remote_files = await provider.list_files()
-        rows = sync_printer_files(
-            session, printer_id=printer_id, remote_files=remote_files
+        rows = await refresh_printer_files(
+            session,
+            printer=p,
+            actor=current_user,
+            provider=provider,
+            registry=request.app.state.printer_provider_registry,
+            remove=row,
         )
-    except ProviderError:
-        rows = list_printer_files(session, printer_id=printer_id)
+    except ProviderError as exc:
+        raise HTTPException(status_code=502, detail=exc.code) from exc
     return _printer_file_reads(
         session, list(rows), printer_name=p.name, user=current_user
     )

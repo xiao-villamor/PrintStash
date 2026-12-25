@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Collection
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 
 from sqlalchemy import delete, update
@@ -46,7 +47,53 @@ def _ttl() -> timedelta:
 
 
 def _sweep(session: Session, now: datetime) -> None:
-    session.execute(delete(WorkFence).where(col(WorkFence.expires_at) <= now))
+    affected(session, delete(WorkFence).where(col(WorkFence.expires_at) <= now))
+
+
+def invalidate_read(session: Session, key: str) -> None:
+    """Retire outstanding observations in the same transaction as a local write."""
+    affected(session, delete(WorkFence).where(col(WorkFence.name) == f"read:{key}"))
+
+
+@dataclass(frozen=True)
+class ReadTicket:
+    key: str
+    holder: str
+    expires_at: datetime
+
+    @property
+    def expired(self) -> bool:
+        return utcnow() >= self.expires_at
+
+
+def begin_read(session: Session, key: str) -> ReadTicket:
+    """Issue a single-use ticket while the caller holds the subject's write lock."""
+    invalidate_read(session, key)
+    now = utcnow()
+    ticket = ReadTicket(key, uuid.uuid4().hex, now + _ttl())
+    session.add(
+        WorkFence(
+            name=f"read:{key}",
+            holder=ticket.holder,
+            reason="pending_read",
+            acquired_at=now,
+            heartbeat_at=now,
+            expires_at=ticket.expires_at,
+        )
+    )
+    return ticket
+
+
+def consume_read(session: Session, ticket: ReadTicket) -> bool:
+    """Claim the result once, atomically with the caller's publication."""
+    claimed = affected(
+        session,
+        delete(WorkFence).where(
+            col(WorkFence.name) == f"read:{ticket.key}",
+            col(WorkFence.holder) == ticket.holder,
+        ),
+    )
+    return bool(claimed) and not ticket.expired
 
 
 def acquire(
@@ -136,10 +183,11 @@ def release_lost(prefix: str, *, owners: Collection[str]) -> int:
             if holder.rpartition(":")[0] not in owners
         ]
         for name, holder in lost:
-            session.execute(
+            affected(
+                session,
                 delete(WorkFence).where(
                     col(WorkFence.name) == name, col(WorkFence.holder) == holder
-                )
+                ),
             )
         session.commit()
     return len(lost)

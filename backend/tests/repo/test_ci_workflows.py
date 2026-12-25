@@ -812,14 +812,12 @@ class TestQuickGate:
     @pytest.mark.parametrize("workflow", ["ci.yml", "deep-ci.yml"])
     def test_gates_the_backend_partition(self, workflow: str) -> None:
         job = _workflow(workflow)["jobs"]["backend"]
-        [command] = [
-            step["run"]
-            for step in job["steps"]
-            if "./scripts/test.sh " in step.get("run", "")
+        [step] = [
+            step for step in job["steps"] if "./scripts/test.sh " in step.get("run", "")
         ]
 
-        selector = '"$SUITE"' if workflow == "ci.yml" else "${{ matrix.suite }}"
-        assert f"--critical-suite={selector}" in command
+        assert step["env"]["SUITE"] == "${{ matrix.suite }}"
+        assert '--critical-suite="$SUITE"' in step["run"]
 
     def test_critical_partitions_exist(self) -> None:
         manifest = json.loads((REPO_ROOT / "critical-capabilities.json").read_text())
@@ -1371,9 +1369,9 @@ class TestDeepSuite:
         rows = job["strategy"]["matrix"]["include"]
         ordinary = [row for row in rows if row["lane"] == "full-ordinary"]
         quick_rows = _backend_rows()
-        assert {row["suite"]: row["paths"] for row in ordinary} == {
-            row["suite"]: row["paths"] for row in quick_rows
-        }
+        assert ordinary == [
+            {"suite": row["suite"], "lane": "full-ordinary"} for row in quick_rows
+        ]
         assert len({row["suite"] for row in rows}) == len(rows)
         resources = [row for row in rows if row["lane"] == "full-resources"]
         assert {row["suite"] for row in resources} == {
@@ -1401,40 +1399,70 @@ class TestDeepSuite:
         assert all(row["lane"] in {"full-ordinary", "full-resources"} for row in rows)
         assert job["strategy"]["fail-fast"] is False
         assert job["env"]["COVERAGE_FILE"] == ".coverage.${{ matrix.suite }}"
-        assert test_step["run"] == (
-            "./scripts/test.sh ${{ matrix.lane }} ${{ matrix.paths }} -q "
-            "--cov --cov-report= --durations=20 --critical-suite=${{ matrix.suite }}"
-        )
         assert "./scripts/test.sh coverage" not in str(jobs)
         assert not job.get("continue-on-error", False)
+
+    @staticmethod
+    def _invoke_partition(row: dict[str, str]) -> subprocess.CompletedProcess[str]:
+        job = _workflow("deep-ci.yml")["jobs"]["backend"]
+        step = next(step for step in job["steps"] if step.get("name") == "Test backend")
+        assert "if" not in step and not step.get("continue-on-error")
+
+        def render(text: str) -> str:
+            return re.sub(
+                r"\$\{\{ matrix\.(\w+) \}\}",
+                lambda match: row.get(match[1], ""),
+                text,
+            )
+
+        return subprocess.run(
+            [
+                "bash",
+                "-ec",
+                render(step["run"]).replace("./scripts/test.sh", "printf '%s\\n'"),
+            ],
+            cwd=REPO_ROOT / "backend",
+            env={**os.environ, **{k: render(v) for k, v in step["env"].items()}},
+            capture_output=True,
+            text=True,
+        )
 
     def test_ordinary_coverage_partitions_cover_every_file_once(self):
         rows = _workflow("deep-ci.yml")["jobs"]["backend"]["strategy"]["matrix"][
             "include"
         ]
-        roots = [
-            path
-            for row in rows
-            if row["lane"] == "full-ordinary"
-            for path in row["paths"].split()
-        ]
-        files = [
-            path.relative_to(REPO_ROOT / "backend")
-            for path in (REPO_ROOT / "backend/tests").rglob("test_*.py")
-            if path.relative_to(REPO_ROOT / "backend/tests").parts[0]
-            in {"unit", "integration", "contract", "e2e", "repo"}
-        ]
-        occurrences = {
-            str(file): sum(
-                fnmatch(str(file), root) if "*" in root else file.is_relative_to(root)
-                for root in roots
-            )
-            for file in files
-        }
-        assert occurrences
-        assert set(occurrences.values()) == {1}, {
-            file: count for file, count in occurrences.items() if count != 1
-        }
+        ordinary = []
+        backend = REPO_ROOT / "backend"
+        for row in rows:
+            result = self._invoke_partition(row)
+            assert result.returncode == 0, (row, result.stderr)
+            suite = row["suite"]
+            if row["lane"] == "full-ordinary":
+                patterns = _selection()["BACKEND_SUITES"][suite]
+                ordinary.append(dict(suite=suite, paths=patterns))
+            else:
+                patterns = row["paths"]
+            paths = [
+                path
+                for pattern in patterns.split()
+                for path in sorted(glob(pattern, root_dir=backend))
+            ]
+            assert paths
+            assert result.stdout.splitlines() == [
+                row["lane"],
+                *paths,
+                "-q",
+                "--cov",
+                "--cov-report=",
+                "--durations=20",
+                f"--critical-suite={suite}",
+            ]
+        _pr_owners(backend, ordinary)
+
+    def test_rejects_an_unknown_ordinary_partition(self):
+        result = self._invoke_partition({"suite": "unknown", "lane": "full-ordinary"})
+        assert result.returncode != 0
+        assert not result.stdout
 
     def test_resource_partitions_select_each_file_marker_combination_once(self):
         rows = _workflow("deep-ci.yml")["jobs"]["backend"]["strategy"]["matrix"][
