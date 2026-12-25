@@ -17,6 +17,7 @@ from app.db.models.attempt_receipts import (
     AttemptReceipt,
     AttemptSettlement,
     ReceiptState,
+    SettlementIssue,
 )
 from app.db.models.energy import (
     EnergyBinding,
@@ -196,7 +197,7 @@ def _attempts(
         row.attempt_id
         for row in settlements
         if row.due_at is not None
-        or row.error_code is not None
+        or row.error_code not in (None, SettlementIssue.WITHDRAWN)
         or row.proposal is not None
     }
     latest_version = (
