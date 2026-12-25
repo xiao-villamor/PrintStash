@@ -1523,6 +1523,27 @@ def _captured_plans(session, queries, prefix):
 
 
 class TestActiveJobQueryPlans:
+    def test_create_uses_active_subject_index_before_analyze(
+        self, store, db_session, emitted_job_queries, no_planner_statistics
+    ):
+        from tests.factories.ops import build_job_history
+
+        kind = JobKind.DERIVATIVES_GCODE
+        build_job_history(db_session, count=1000, kind=kind, subject="file/1")
+
+        with emitted_job_queries() as queries:
+            store.create(
+                definition=kind,
+                subject_key="file/1",
+                owner_user_id=None,
+                session=db_session,
+            )
+
+        [plan] = _captured_plans(db_session, queries, "select jobs.id")
+        assert any(
+            "SEARCH jobs USING INDEX uq_jobs_active_subject" in step for step in plan
+        ), plan
+
     @pytest.mark.parametrize("active_history_plan", [1000, 10000], indirect=True)
     def test_source_anti_join_uses_active_history_boundary(
         self, db_session, active_history_plan, emitted_job_queries
