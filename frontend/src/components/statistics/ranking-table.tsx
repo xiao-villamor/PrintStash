@@ -50,6 +50,12 @@ export interface RankingTableProps {
   rows: RankingRow[];
 }
 
+function sortedValue(row: RankingRow, column: RankingColumn) {
+  if (column === "measure") return row.measure;
+  if (column === "name") return row.label;
+  return row.cells[Number(column.slice("column-".length))]?.value ?? null;
+}
+
 /** A ranking that holds every row, sorted here by whichever column is chosen. */
 export function RankingTable(props: RankingTableProps) {
   const [order, setOrder] = useState(LARGEST_FIRST);
@@ -81,15 +87,7 @@ export function OrderedRankingTable({
 }) {
   const body = useRankGlide<HTMLTableSectionElement>();
   const counted = rows.filter((row) => row.measure > 0);
-  const ranked = sortRows(
-    counted,
-    (row) => {
-      if (sort.key === "measure") return row.measure;
-      if (sort.key === "name") return row.label;
-      return row.cells[Number(sort.key.slice("column-".length))]?.value ?? null;
-    },
-    sort.direction,
-  );
+  const ranked = sortRows(counted, (row) => sortedValue(row, sort.key), sort.direction);
   const shown = namedFirst(ranked).slice(0, SHOWN);
   const leader = whole?.largest ?? Math.max(0, ...counted.map((row) => row.measure));
   const total = whole?.total ?? counted.reduce((sum, row) => sum + row.measure, 0);
