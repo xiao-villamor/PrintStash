@@ -223,6 +223,7 @@ class TestOpenCandidateFilterWork:
         assert large <= small * 6, instructions
 
 
+@pytest.mark.usefixtures("no_planner_statistics")
 class TestBoundedBadgeWork:
     def test_bounds_current_badges_to_candidate_identities(
         self,

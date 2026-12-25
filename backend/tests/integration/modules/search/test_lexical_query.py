@@ -634,6 +634,7 @@ class TestBoundedCandidates:
         assert len(after) == 1
         assert large.instructions <= max(1000, small.instructions * 2)
 
+    @pytest.mark.usefixtures("no_planner_statistics")
     @pytest.mark.parametrize("analyzed", [False, True], ids=["fresh", "analyzed"])
     @pytest.mark.parametrize(
         ("query", "matches"),
@@ -668,14 +669,10 @@ class TestBoundedCandidates:
                 found = name_candidates(db_session, query, allowed)
             return found, work.instructions
 
-        try:
-            replicate_models(db_session, [filler], None, count=50)
-            before, small = measure()
-            replicate_models(db_session, [filler], None, count=2000)
-            after, large = measure()
-        finally:
-            db_session.execute(text("DROP TABLE IF EXISTS sqlite_stat1"))
-            db_session.commit()
+        replicate_models(db_session, [filler], None, count=50)
+        before, small = measure()
+        replicate_models(db_session, [filler], None, count=2000)
+        after, large = measure()
         assert before == after
         assert len(after) == matches
         assert large <= small * 2

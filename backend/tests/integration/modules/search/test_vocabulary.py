@@ -84,6 +84,7 @@ class TestNearbyTerms:
         _index_words(db_session, ["bracket"])
         assert nearby_terms(db_session, "zzzzqq") == ()
 
+    @pytest.mark.usefixtures("no_planner_statistics")
     @pytest.mark.parametrize("analyzed", [False, True], ids=["fresh", "analyzed"])
     def test_ignores_how_many_words_share_the_beginning(self, db_session, analyzed):
         def measure():
@@ -93,14 +94,10 @@ class TestNearbyTerms:
                 found = nearby_terms(db_session, "print00500")
             return found, work.instructions
 
-        try:
-            _index_words(db_session, [f"print{i:05d}" for i in range(1000)])
-            before, small = measure()
-            _index_words(db_session, [f"print{i:05d}" for i in range(1000, 20000)])
-            after, large = measure()
-        finally:
-            db_session.execute(text("DROP TABLE IF EXISTS sqlite_stat1"))
-            db_session.commit()
+        _index_words(db_session, [f"print{i:05d}" for i in range(1000)])
+        before, small = measure()
+        _index_words(db_session, [f"print{i:05d}" for i in range(1000, 20000)])
+        after, large = measure()
         assert set(before) <= set(after)
         assert "print00500" in after
         assert large <= small * 2

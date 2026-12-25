@@ -592,6 +592,7 @@ def _outcome(provider: PrinterProvider, printer_id: int, run: int) -> RunReport:
     )
 
 
+@pytest.mark.usefixtures("no_planner_statistics")
 class TestLookupCost:
     @staticmethod
     def _instructions(session: Session, report: RunReport) -> int:
