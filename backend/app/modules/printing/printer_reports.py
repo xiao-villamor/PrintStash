@@ -14,7 +14,6 @@ from datetime import UTC, datetime, timedelta
 from typing import Dict, SupportsFloat, SupportsIndex
 
 from printstash_core.printers.models import telemetry_number
-
 from sqlalchemy import ColumnElement, true
 from sqlmodel import col
 
