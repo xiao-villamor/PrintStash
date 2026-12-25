@@ -299,7 +299,17 @@ def _purgeable_collections(
     return eligible
 
 
-def _candidate_pool(session: Session, cutoff: datetime) -> list[_Candidate]:
+type _PoolEntry = Model | _Candidate
+
+
+def _candidate_order(entry: _PoolEntry) -> tuple[datetime, str, int, int]:
+    if isinstance(entry, Model):
+        resource_id, deleted_at = _trash_snapshot(entry)
+        return deleted_at, "model", 0, resource_id
+    return entry.deleted_at, entry.kind, -entry.depth, entry.resource_id
+
+
+def _candidate_pool(session: Session, cutoff: datetime) -> list[_PoolEntry]:
     models = session.exec(
         select(Model).where(
             trashed(Model),
@@ -328,7 +338,7 @@ def _candidate_pool(session: Session, cutoff: datetime) -> list[_Candidate]:
     printers = session.exec(
         select(Printer).where(trashed(Printer), col(Printer.deleted_at) <= cutoff)
     ).all()
-    candidates = [_model_candidate(session, row) for row in models]
+    candidates: list[_PoolEntry] = list(models)
     candidates.extend(
         _document_candidate(row) for row in documents if row.model_id not in model_ids
     )
@@ -348,10 +358,7 @@ def _candidate_pool(session: Session, cutoff: datetime) -> list[_Candidate]:
         for row in _purgeable_collections(session, collections)
     )
     candidates.extend(_printer_candidate(row) for row in printers)
-    return sorted(
-        candidates,
-        key=lambda item: (item.deleted_at, item.kind, -item.depth, item.resource_id),
-    )
+    return sorted(candidates, key=_candidate_order)
 
 
 def _resource_limit(session: Session) -> int:
@@ -360,15 +367,18 @@ def _resource_limit(session: Session) -> int:
     return min(_MAX_RESOURCES, one_percent)
 
 
-def _select_bounded(session: Session, pool: list[_Candidate]) -> list[_Candidate]:
+def _select_bounded(session: Session, pool: Iterable[_PoolEntry]) -> list[_Candidate]:
     selected: list[_Candidate] = []
     keys = 0
     size = 0
     resource_limit = _resource_limit(session)
     collections: set[int] = set()
-    for candidate in pool:
+    for entry in pool:
         if len(selected) >= resource_limit:
             break
+        candidate = (
+            _model_candidate(session, entry) if isinstance(entry, Model) else entry
+        )
         if keys + candidate.key_count > _MAX_KEYS:
             break
         if size + candidate.size_bytes > _MAX_BYTES:
