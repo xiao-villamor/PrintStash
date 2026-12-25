@@ -19,14 +19,28 @@ rather than as code.
 from __future__ import annotations
 
 import pytest
-from sqlalchemy import text
-from sqlmodel import Session
+from sqlalchemy import create_engine, event, text
+from sqlalchemy.engine import Engine
+from sqlalchemy.pool import StaticPool
+from sqlmodel import Session, SQLModel
+
+from app.db.session import _set_sqlite_pragmas
 
 # Every pragma the app installs per connection that a test could plausibly depend
 # on, with the value production runs. `journal_mode` is deliberately absent: an
 # in-memory database cannot use WAL, and pinning it here would assert something
 # about the test engine rather than about parity.
 PRODUCTION_PRAGMAS = {"foreign_keys": 1}
+
+
+def _row_counts(engine: Engine) -> dict[str, int]:
+    with engine.connect() as connection:
+        return {
+            table: connection.exec_driver_sql(
+                f"SELECT count(*) FROM {table}"
+            ).scalar_one()
+            for table in SQLModel.metadata.tables
+        }
 
 
 class TestTestDatabase:
@@ -62,6 +76,43 @@ class TestTestDatabase:
         assert not any(
             table.startswith(name) for table in inspect(engine).get_table_names()
         )
+
+    def test_reset_leaves_what_a_new_database_holds(self, db_session: Session) -> None:
+        """Deleting a print writes to the outbox of the analytics projection."""
+        from tests.conftest import _init_test_db, _truncate_all
+        from tests.factories import build_file, build_model, build_print_job
+
+        build_print_job(db_session, build_file(db_session, build_model(db_session)))
+        db_session.commit()
+        used = db_session.get_bind()
+        db_session.close()
+        new = create_engine("sqlite://", poolclass=StaticPool)
+        event.listen(new, "connect", _set_sqlite_pragmas)
+        _init_test_db(new)
+
+        _truncate_all(used)
+        _truncate_all(new)
+
+        assert _row_counts(used) == _row_counts(new)
+
+    def test_reset_deletes_only_from_tables_with_rows(
+        self, db_session: Session, sql_statements
+    ) -> None:
+        from tests.conftest import _truncate_all
+
+        engine = db_session.get_bind()
+        db_session.close()
+        used = {table for table, rows in _row_counts(engine).items() if rows}
+
+        with sql_statements.recording() as log:
+            _truncate_all(engine)
+
+        emptied = {
+            statement.sql.removeprefix("DELETE FROM ")
+            for statement in log.statements
+            if statement.sql.startswith("DELETE FROM ")
+        }
+        assert emptied == used
 
     @pytest.mark.parametrize("pragma", sorted(PRODUCTION_PRAGMAS))
     def test_matches_the_pragma_production_runs(

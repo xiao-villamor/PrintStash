@@ -15,7 +15,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import event
-from sqlalchemy.engine import Engine
+from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.pool import NullPool, StaticPool
 from sqlmodel import Session, SQLModel, create_engine, select
 
@@ -266,6 +266,20 @@ def _all_table_names() -> list[str]:
     return list(SQLModel.metadata.tables)
 
 
+def _tables_with_rows(connection: Connection) -> list[str]:
+    """The tables a test left something in: a handful, out of almost two hundred.
+
+    One question costs less than one ``DELETE`` per table, and every test asks it.
+    The reset repeats it: a deleted row fires the same triggers as a real purge, and
+    some of them write to a table already emptied.
+    """
+    probes = " UNION ALL ".join(
+        f"SELECT '{table}' WHERE EXISTS (SELECT 1 FROM {table})"
+        for table in _all_table_names()
+    )
+    return list(connection.exec_driver_sql(probes).scalars())
+
+
 def _truncate_all(engine: Engine = _test_engine) -> None:
     """Wipe every table between tests, leaving foreign keys enforced afterwards.
 
@@ -294,11 +308,9 @@ def _truncate_all(engine: Engine = _test_engine) -> None:
             for name in managed_names(conn):
                 if re.fullmatch(r"(?:vec|code)_gen_[1-9][0-9]*", name):
                     conn.exec_driver_sql(f"DROP TABLE {name}")
-            # Deleting PrintJobs fires the same capture trigger as a real purge.
-            for table in sorted(
-                _all_table_names(), key=lambda name: name == "analytics_changes"
-            ):
-                conn.exec_driver_sql(f"DELETE FROM {table}")
+            while used := _tables_with_rows(conn):
+                for table in used:
+                    conn.exec_driver_sql(f"DELETE FROM {table}")
         finally:
             conn.exec_driver_sql("PRAGMA foreign_keys=ON")
     # Re-create sentinel rows.
@@ -324,8 +336,7 @@ def _ensure_test_sentinels(engine: Engine = _test_engine) -> None:
                 name="__external__", slug="__external__", hash=SENTINEL_MODEL_HASH
             )
             session.add(sm)
-            session.commit()
-            session.refresh(sm)
+            session.flush()
         sf = session.exec(select(File).where(File.sha256 == SENTINEL_FILE_HASH)).first()
         if sf is None:
             sf = File(
@@ -338,7 +349,7 @@ def _ensure_test_sentinels(engine: Engine = _test_engine) -> None:
                 sha256=SENTINEL_FILE_HASH,
             )
             session.add(sf)
-            session.commit()
+        session.commit()
 
 
 def _reset_test_storage() -> None:
