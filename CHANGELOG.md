@@ -72,7 +72,7 @@
 - The printer's **Telemetry** tab places the temperature history across the top, then the outlet's power and energy beside its outlet, tariff and alert setup. Each reading shows its latest value above its chart, and charts pick their window from **1h / 24h / 7d** buttons.
 - Electricity reads one way everywhere: power in watts with one decimal and energy in kWh to the watt-hour, on the printer, in cost reports and in **Statistics**. Statistics and printer charts share one style, hover card and legend.
 - At startup, PrintStash removes access for other host users from its data directories. The `PGID` group keeps its access. The all-in-one image runs its camera gateway as the reserved user `10002`, which cannot read the data. That image must start as root, and `PUID`/`PGID` cannot be `10002`. To run the image as a non-root Docker user, set `VAULT_CAMERA_GATEWAY_URL=` to run without the gateway.
-- **Select all matching items** takes seconds instead of minutes in a large library. It shows how many items it has read, can be cancelled, and continues from where it stopped after a lost connection. Up to 250,000 items can be selected at once.
+- **Select all matching items** takes seconds instead of minutes in a large library. It shows how many items it has read, can be cancelled, and continues from where it stopped after a lost connection. Up to 250,000 items can be selected at once. If you already have folders selected, the Library spends less time checking which matches those folders cover.
 
 ### Fixed
 
