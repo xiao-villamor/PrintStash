@@ -62,7 +62,7 @@ The PrintStash browser extension connects your browser to your self-hosted
 PrintStash server. Send a supported model page or direct file link to Pending Imports,
 then review the files before adding them to your library.
 
-• Pair your browser with a one-time code from PrintStash Settings → Imports.
+• Pair your browser with a one-time code from PrintStash Settings → Browser extension.
 • Capture individual MakerWorld models using your signed-in browser session.
 • Capture Printables models and collections, with file selection when available.
 • Select files from Thingiverse model pages, with manual attachment as a fallback.
@@ -155,7 +155,7 @@ account with the extension publisher. Installation instructions for the server
 are available in the linked PrintStash repository README.
 
 1. Start PrintStash locally and complete its initial account setup.
-2. In PrintStash Settings → Imports, create a browser pairing code.
+2. In PrintStash Settings → Browser extension, create a browser pairing code.
 3. Open the extension, enter the local server URL and code, and click Pair browser.
 4. Open a supported model page, reopen the extension, and select Send to Pending
    Imports. For MakerWorld, sign in on the source site first. Select files when

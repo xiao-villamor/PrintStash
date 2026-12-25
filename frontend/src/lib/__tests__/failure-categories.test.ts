@@ -1,4 +1,5 @@
 /** Failure categories have one translated name each. */
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 
 import { failureCategoryLabel, isFailureCategory } from "@/lib/failure-categories";

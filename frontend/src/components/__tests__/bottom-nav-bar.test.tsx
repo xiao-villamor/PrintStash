@@ -293,6 +293,7 @@ describe("BottomNavBar", () => {
         "Settings",
         "Language: English",
         "Connect MCP",
+        "Getting started",
         "Trash",
         "Docs",
         "Log out",

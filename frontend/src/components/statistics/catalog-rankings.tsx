@@ -1,11 +1,28 @@
-import { useQueries } from "@tanstack/react-query";
-import { useEffect, type ReactNode } from "react";
+import { queryOptions, useQueries, useQuery } from "@tanstack/react-query";
+import { useEffect, useState, type ReactNode } from "react";
 
-import { RankingTable } from "@/components/statistics/ranking-table";
+import { Held } from "@/components/statistics/held";
+import {
+  isLargestFirst,
+  LARGEST_FIRST,
+  type RankingOrder,
+} from "@/components/statistics/ranking-order";
+import {
+  OrderedRankingTable,
+  RankingTable,
+  type RankingRow,
+  type RankingTableProps,
+} from "@/components/statistics/ranking-table";
 import { ErrorState } from "@/components/ui/error-state";
 import { Skeleton } from "@/components/ui/skeleton";
 import type { StatsRange } from "@/lib/stats-range";
-import { getMetricReport, type MetricReport, type MetricReportRow } from "@/lib/api/analytics";
+import {
+  getMetricReport,
+  type MetricReport,
+  type MetricReportRow,
+  type RankingSort,
+  type ReportMetric,
+} from "@/lib/api/analytics";
 import { formatCurrency } from "@/lib/currency";
 import { formatNumber } from "@/lib/format";
 import { Link } from "@/lib/link";
@@ -13,12 +30,36 @@ import { uiText } from "@/lib/locale";
 import { groupName, materialName, printerTotals } from "@/lib/catalog-panels";
 import { overviewWindows } from "@/lib/statistics-overview";
 
-const REPORTS = [
-  "top_models",
-  "monthly_printer_totals",
-  "material_consumption",
-  "collection_totals",
-] as const;
+type LibraryMetric = "top_models" | "collection_totals";
+
+interface Period {
+  from: string | undefined;
+  to: string | undefined;
+}
+
+const LEADING_ROWS = 50;
+
+function reportQuery(metric: ReportMetric, { from, to }: Period) {
+  return queryOptions({
+    queryKey: ["statistics-rankings", metric, from, to],
+    queryFn: ({ signal }) => getMetricReport(metric, { from, to }, signal),
+    staleTime: 30_000,
+  });
+}
+
+function leadingQuery(
+  metric: LibraryMetric,
+  { from, to }: Period,
+  direction: RankingOrder["direction"] = "desc",
+  sortBy?: RankingSort,
+) {
+  return queryOptions({
+    queryKey: ["statistics-rankings", metric, from, to, sortBy ?? null, direction],
+    queryFn: ({ signal }) =>
+      getMetricReport(metric, { from, to }, signal, { limit: LEADING_ROWS, sortBy, direction }),
+    staleTime: 30_000,
+  });
+}
 
 /** A reading, or null when the catalog measured nothing for it. */
 function measured(row: MetricReportRow, name: string) {
@@ -53,15 +94,17 @@ export function CatalogRankings({
   onFallbackChange?: (showing: boolean) => void;
 }) {
   const windows = overviewWindows(range, new Date());
-  const from = windows?.current.from.toISOString();
-  const to = windows?.current.to.toISOString();
+  const period = {
+    from: windows?.current.from.toISOString(),
+    to: windows?.current.to.toISOString(),
+  };
   const reads = useQueries({
-    queries: REPORTS.map((metric) => ({
-      queryKey: ["statistics-rankings", metric, from, to] as const,
-      queryFn: ({ signal }: { signal: AbortSignal }) =>
-        getMetricReport(metric, { from, to }, signal),
-      staleTime: 30_000,
-    })),
+    queries: [
+      leadingQuery("top_models", period),
+      reportQuery("monthly_printer_totals", period),
+      reportQuery("material_consumption", period),
+      leadingQuery("collection_totals", period),
+    ],
   });
   const showingFallback = reads.some((read) => read.data !== undefined && "status" in read.data);
   useEffect(() => onFallbackChange?.(showingFallback), [onFallbackChange, showingFallback]);
@@ -76,50 +119,126 @@ export function CatalogRankings({
       />
     );
   const reports = reads.flatMap((read) => (read.data && "rows" in read.data ? [read.data] : []));
-  if (reports.length < REPORTS.length)
-    return (
-      <div className="grid gap-4 lg:grid-cols-2" aria-busy>
-        {REPORTS.map((metric) => (
-          <Skeleton key={metric} className="h-64" />
-        ))}
-      </div>
-    );
-  const [models, printers, materials, collections]: MetricReport[] = reports;
+  return (
+    <Held
+      waiting={reports.length < reads.length}
+      placeholder={
+        <div className="grid gap-4 lg:grid-cols-2" aria-busy>
+          {reads.map((_, index) => (
+            <Skeleton key={index} className="h-64" />
+          ))}
+        </div>
+      }
+    >
+      {() => <Rankings reports={reports} period={period} currency={currency} />}
+    </Held>
+  );
+}
+
+function sortedBy(order: RankingOrder, columnSorts: readonly RankingSort[]) {
+  if (order.key === "measure") return undefined;
+  if (order.key === "name") return "name";
+  return columnSorts[Number(order.key.slice("column-".length))];
+}
+
+function LibraryRanking({
+  metric,
+  period,
+  leading,
+  readRows,
+  columnSorts = [],
+  ...table
+}: Omit<RankingTableProps, "rows"> & {
+  metric: LibraryMetric;
+  period: Period;
+  leading: MetricReport;
+  readRows: (report: MetricReport) => RankingRow[];
+  columnSorts?: readonly RankingSort[];
+}) {
+  const [order, setOrder] = useState(LARGEST_FIRST);
+  const complete = !leading.ranking || leading.rows.length >= leading.ranking.groups;
+  const elsewhere = !complete && !isLargestFirst(order);
+  const reordered = useQuery({
+    ...leadingQuery(metric, period, order.direction, sortedBy(order, columnSorts)),
+    enabled: elsewhere,
+  });
+  const read = reordered.data && "rows" in reordered.data ? reordered.data : null;
+  const failed = elsewhere && !reordered.isPending && !read;
+  const report = elsewhere && read ? read : leading;
+  return (
+    <Held waiting={elsewhere && reordered.isPending} placeholder={null}>
+      {() => (
+        <OrderedRankingTable
+          {...table}
+          rows={readRows(report)}
+          whole={report.ranking}
+          order={failed ? LARGEST_FIRST : order}
+          onOrder={setOrder}
+          notice={
+            failed && (
+              <ErrorState
+                message={uiText("dashboards.panelFailed")}
+                retryLabel={uiText("Retry")}
+                onRetry={() => void reordered.refetch()}
+              />
+            )
+          }
+        />
+      )}
+    </Held>
+  );
+}
+
+function Rankings({
+  reports,
+  period,
+  currency,
+}: {
+  reports: MetricReport[];
+  period: Period;
+  currency: string | null;
+}) {
+  const [models, printers, materials, collections] = reports;
   const money = (value: number) =>
     currency ? formatCurrency(value, currency) : formatNumber(value, { maximumFractionDigits: 2 });
   const count = (value: number) => formatNumber(value);
 
   return (
     <div className="grid items-start gap-4 lg:grid-cols-2">
-      <RankingTable
+      <LibraryRanking
+        metric="top_models"
+        period={period}
+        leading={models}
         title={uiText("Most printed models")}
         nameLabel={uiText("Model")}
         measureLabel={uiText("Prints")}
         formatMeasure={count}
         columns={[]}
-        rows={models.rows.map((row) => {
-          const id = String(row.keys.model_id);
-          const { label, unknown } = groupName(
-            models.labels.models,
-            row.keys.model_id,
-            "dashboards.unknownModel",
-            "dashboards.unknownModel",
-          );
-          return {
-            key: id,
-            name: unknown ? (
-              label
-            ) : (
-              <Link href={`/models/${id}`} className="hover:underline">
-                {label}
-              </Link>
-            ),
-            label,
-            unknown,
-            measure: measured(row, "completed") ?? 0,
-            cells: [],
-          };
-        })}
+        readRows={({ rows, labels }) =>
+          rows.map((row) => {
+            const id = String(row.keys.model_id);
+            const { label, unknown } = groupName(
+              labels.models,
+              row.keys.model_id,
+              "dashboards.unknownModel",
+              "dashboards.unknownModel",
+            );
+            return {
+              key: id,
+              name: unknown ? (
+                label
+              ) : (
+                <Link href={`/models/${id}`} className="hover:underline">
+                  {label}
+                </Link>
+              ),
+              label,
+              unknown,
+              measure: measured(row, "completed") ?? 0,
+              cells: [],
+            };
+          })
+        }
       />
       <RankingTable
         title={uiText("Printer workload")}
@@ -174,34 +293,40 @@ export function CatalogRankings({
           };
         })}
       />
-      <RankingTable
+      <LibraryRanking
+        metric="collection_totals"
+        period={period}
+        leading={collections}
         title={uiText("Top collections")}
         nameLabel={uiText("Collection")}
         measureLabel={uiText("Prints")}
         formatMeasure={count}
         columns={[uiText("Print hours"), uiText("Cost")]}
-        rows={collections.rows.map((row) => {
-          const { label, unknown } = groupName(
-            collections.labels.collections,
-            row.keys.collection_id,
-            "dashboards.noCollection",
-            "dashboards.unknownCollection",
-          );
-          return {
-            key: String(row.keys.collection_id),
-            name: label,
-            label,
-            unknown,
-            measure: measured(row, "completed") ?? 0,
-            cells: [
-              cell(
-                measured(row, "print_hours"),
-                (value) => `${formatNumber(value, { maximumFractionDigits: 1 })} h`,
-              ),
-              cell(measured(row, "total_cost"), money),
-            ],
-          };
-        })}
+        columnSorts={["print_hours", "total_cost"]}
+        readRows={({ rows, labels }) =>
+          rows.map((row) => {
+            const { label, unknown } = groupName(
+              labels.collections,
+              row.keys.collection_id,
+              "dashboards.noCollection",
+              "dashboards.unknownCollection",
+            );
+            return {
+              key: String(row.keys.collection_id),
+              name: label,
+              label,
+              unknown,
+              measure: measured(row, "completed") ?? 0,
+              cells: [
+                cell(
+                  measured(row, "print_hours"),
+                  (value) => `${formatNumber(value, { maximumFractionDigits: 1 })} h`,
+                ),
+                cell(measured(row, "total_cost"), money),
+              ],
+            };
+          })
+        }
       />
     </div>
   );

@@ -34,6 +34,22 @@ from app.core.telemetry_sampling import DEFAULT_TELEMETRY_INTERVAL, TelemetryInt
 _overlay: dict[str, Any] = {}
 _overlay_lock = RLock()
 
+
+def overlay_snapshot() -> dict[str, object]:
+    """Copy the runtime overrides, waiting for a reload that is filling them.
+
+    A reload empties the overrides and sets them one by one under the same lock.
+    """
+    with _overlay_lock:
+        return dict(_overlay)
+
+
+def override_setting(name: str, value: object) -> None:
+    """Make a saved choice the effective value of a setting in this process."""
+    with _overlay_lock:
+        _overlay[name] = value
+
+
 # The secret shipped in .env.example and the compose defaults. Public knowledge,
 # therefore never usable: ``runtime_config.ensure_jwt_secret`` replaces it with a
 # generated one on first boot.

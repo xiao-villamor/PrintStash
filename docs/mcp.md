@@ -5,8 +5,8 @@ vault's HTTPS URL in the client and sign in with your PrintStash account.
 
 ## Connect from PrintStash
 
-1. Sign in to your vault and open **Settings → Users & Access → MCP connection**.
-2. Select **Copy MCP URL**. The address should start with `https://` and end
+1. Sign in to your vault and open **Settings → API & assistants → AI assistants**.
+2. Copy the **Server address**. The address should start with `https://` and end
    with `/mcp`. If this section says MCP is disabled, follow [Enable MCP on your server](#enable-mcp-on-your-server).
 3. Pick your client and follow its steps below. When PrintStash opens in your
    browser, use your usual password or single sign-on, then select **Allow access**.
@@ -76,13 +76,20 @@ on a supported workspace. [OpenAI setup guide](https://developers.openai.com/api
 
 ### Enable MCP on your server
 
-If you self-host PrintStash, serve the vault over HTTPS and set
-`VAULT_MCP_PUBLIC_URL` in the PrintStash server environment to the full endpoint,
-such as `https://vault.example.com/mcp`. For the basic Docker Compose file,
-add the variable under the PrintStash service's `environment` section and run
-`docker compose up -d` to apply it. The advanced Compose file reads it from
-`.env`. Reopen **MCP connection** after the service restarts and copy the URL.
+Assistants need PrintStash on an HTTPS address. Once you have one, an
+administrator turns them on without restarting anything:
+
+1. Open **Settings → API & assistants** and turn on **Let assistants connect**.
+2. Enter the `https://` address you open PrintStash with, such as
+   `https://vault.example.com`, and select **Turn on**.
+3. Copy the **Server address** shown there, which ends in `/mcp`.
+
+Turning the switch off disconnects every assistant and keeps the address for the
+next time. Changing the address makes connected assistants connect again.
 PrintStash handles OAuth for password and SSO accounts. [HTTPS and proxy setup](deployment.md#remote-mcp)
+
+To set it from the server instead, put the full endpoint in `VAULT_MCP_PUBLIC_URL`.
+A choice saved in Settings wins over the variable.
 
 ## Try it with your library
 
@@ -92,6 +99,8 @@ assistant can see them, try a workflow below.
 | Task | Example |
 | --- | --- |
 | Upload from a coding client | “Upload my exported bracket to Workshop and add the router tag.” |
+| Record where a design came from | “Set the source link on my cable comb to this page.” |
+| Add a slice | “Add this G-code to my cable comb. Note that it uses 3 walls and 25% infill.” |
 | Download a source file | “Find my router bracket and give me a download link to the original STEP.” |
 | Preview a batch | “Find untagged mounts in Workshop. Show me which models you would move to Network. Wait for my confirmation.” |
 | Link printable alternatives | “Group the reinforced bracket and the original as printable alternatives in Workshop.” |
@@ -104,6 +113,13 @@ supply base64-encoded bytes to the upload tool. For larger exports, a coding cli
 send the file directly to PrintStash over HTTPS as multipart data. Uploads
 use your vault's normal size limit. Ask the assistant to wait for the import
 before editing the description, tagging the Model or adding it to a project.
+
+An assistant can add sliced G-code to a Model as a new revision, with the same
+2 MiB inline limit and a two-minute upload ticket for anything larger. The
+ticket works for that Model only. Every revision an assistant adds starts as
+**Needs test**. Mark it known good yourself in PrintStash after it prints well,
+because `get_print_options` only offers known-good revisions. This needs
+`printstash:upload` and Edit access to the Model's collection.
 
 Collection moves and tag edits use a preview that expires after ten minutes.
 If someone edits a Model after the preview, the batch reports the conflict.

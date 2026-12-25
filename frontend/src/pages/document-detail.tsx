@@ -31,6 +31,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { TabBar } from "@/components/ui/tabs";
 import { PageFailure } from "@/components/page-failure";
+import { createRequestKeys } from "@/lib/request-key";
 import { getSessionVersion } from "@/lib/session-transport";
 import { ApiError, parseApiError, userMessage } from "@/lib/errors";
 import type { DocumentRead } from "@/types";
@@ -128,6 +129,7 @@ export default function DocumentDetailPage({
 
   const documentQuery = useDocument(isNew || invalidId ? null : docId);
   const mutations = useDocumentMutations();
+  const [createKeys] = useState(createRequestKeys);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [modeChoice, setModeChoice] = useState<{ docId: number; mode: ViewMode } | null>(null);
   const [recovery, setRecovery] = useState<SaveRecovery | null>(null);
@@ -314,15 +316,18 @@ export default function DocumentDetailPage({
     setSavingKey(docKey);
     try {
       if (isNew) {
+        const payload = {
+          name: draftName.trim() || uiText("Untitled document"),
+          collection_id: doc.model_id === null ? collectionId : null,
+          model_id: doc.model_id ?? undefined,
+          body: draftBody,
+        };
         const created = await mutations.create.mutateAsync({
           session,
-          payload: {
-            name: draftName.trim() || uiText("Untitled document"),
-            collection_id: doc.model_id === null ? collectionId : null,
-            model_id: doc.model_id ?? undefined,
-            body: draftBody,
-          },
+          payload,
+          key: createKeys.keyFor(JSON.stringify([session, payload])),
         });
+        createKeys.settle();
         if (getSessionVersion() !== session || routeRef.current !== route) return;
         setModeChoice({ docId: created.id, mode: "edit" });
         router.replace(`/documents/${created.id}`);
@@ -341,8 +346,9 @@ export default function DocumentDetailPage({
       setDraft(null);
       setModeChoice({ docId: docKey, mode: "preview" });
     } catch (err) {
-      if (getSessionVersion() !== session || routeRef.current !== route) return;
       const error = parseApiError(err);
+      if (error.code === "document_request_conflict") createKeys.settle();
+      if (getSessionVersion() !== session || routeRef.current !== route) return;
       if (!isNew && error.status === 412 && error.code === "edit_conflict") {
         await recoverSave({ kind: "conflict" });
       } else if (!isNew && (error.status >= 500 || error.code === "network_unreachable")) {

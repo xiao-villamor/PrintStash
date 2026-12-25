@@ -70,7 +70,7 @@ class FakeMqttClient:
         *,
         expected_access_code: Optional[str] = None,
         reject_commands: bool = False,
-        pushall_report: dict[str, Any] | None = None,
+        pushall_report: dict[str, Any] | bytes | None = None,
     ) -> None:
         self.sim = sim
         self.expected_access_code = expected_access_code
@@ -125,7 +125,7 @@ class FakeMqttClient:
         body = json.loads(payload)
         self.published_topics.append(topic)
         self.published.append(body)
-        report: dict[str, Any]
+        report: dict[str, Any] | bytes
         if "pushing" in body:
             report = self.pushall_report or _status_report(self.sim)
         else:
@@ -153,7 +153,9 @@ class FakeMqttClient:
         if self.on_message is not None:
             message = SimpleNamespace(
                 topic=topic.replace("/request", "/report"),
-                payload=json.dumps(report).encode(),
+                payload=report
+                if isinstance(report, bytes)
+                else json.dumps(report).encode(),
             )
             self.on_message(self, None, message)
         return _FakePublishInfo(published=True)
@@ -164,7 +166,7 @@ def make_mqtt_factory(
     *,
     expected_access_code: Optional[str] = None,
     reject_commands: bool = False,
-    pushall_report: dict[str, Any] | None = None,
+    pushall_report: dict[str, Any] | bytes | None = None,
 ) -> tuple[Callable[..., FakeMqttClient], list[FakeMqttClient]]:
     """Raw-client factory injected below provider credential/TLS setup."""
     built: list[FakeMqttClient] = []

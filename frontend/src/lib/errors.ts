@@ -27,12 +27,10 @@ export class ApiError extends Error {
     this.requestId = requestId;
   }
 
-  /** Is this a 401 / authentication error? */
   get isAuthError(): boolean {
     return this.status === 401;
   }
 
-  /** Is the server saying the vault is not yet configured? */
   get isUnconfigured(): boolean {
     return this.status === 409 && this.code === "already_configured";
   }
@@ -49,6 +47,24 @@ function thrownMessage(cause: unknown): string {
   return "Unknown error";
 }
 
+/**
+ * Whether a write may have been applied although it failed here: the answer was
+ * lost, timed out, or was a server fault. A 4xx is the server's own refusal.
+ */
+export function isUnknownOutcome(cause: unknown): boolean {
+  return (
+    !(cause instanceof ApiError) ||
+    cause.status === 0 ||
+    cause.status === 408 ||
+    cause.status >= 500
+  );
+}
+
+/** What a failed write tells its author: refused for a reason, or not confirmed. */
+export function writeFailure(cause: unknown): string | ApiError {
+  return isUnknownOutcome(cause) ? uiText("library.saveUnconfirmed") : parseApiError(cause);
+}
+
 const BARE_DETAIL_CODE = /^[a-z][a-z0-9_]*$/;
 const HTTP_ERROR = /^HTTP\s+(\d{3}):\s*([\s\S]+)$/;
 
@@ -62,7 +78,16 @@ export function isAuthoredErrorMessage(message: string): boolean {
 
 /** `fetch` rejection messages: Chromium, Firefox, WebKit, then Node/undici. */
 const FETCH_FAILURE =
-  /^(Failed to fetch|NetworkError when attempting to fetch resource\.?|Load failed|fetch failed)$/;
+  /^(Failed to fetch|network error|NetworkError when attempting to fetch resource\.?|Error in input stream|Load failed|The network connection was lost\.|The Internet connection appears to be offline\.|The request timed out\.|fetch failed)$/;
+
+const PROXY_FAILURE_STATUSES = new Set([502, 503, 504]);
+
+/** Whether PrintStash itself never answered: the network failed or a proxy replied in its place. */
+export function isConnectionFailure(cause: unknown): boolean {
+  if (cause instanceof ApiError)
+    return PROXY_FAILURE_STATUSES.has(cause.status) && cause.code === String(cause.status);
+  return cause instanceof TypeError && FETCH_FAILURE.test(cause.message);
+}
 
 /**
  * Parse a caught error value into an ApiError.
@@ -121,6 +146,9 @@ export function parseApiError(cause: unknown): ApiError {
 /** Human-readable error messages keyed by server detail codes. */
 const ERROR_MESSAGES = {
   pricing_template_name_exists: "A pricing template with that name already exists.",
+  pricing_template_not_found: "This pricing template was deleted.",
+  pricing_template_changed:
+    "This template changed while you were editing it. Close it and open it again.",
   artifact_costing_unsupported: "Production costing is available for STL and G-code files.",
   edit_conflict: "This record changed before your changes were saved.",
   spool_selection_target_changed: "spoolman.selection.required",
@@ -143,6 +171,8 @@ const ERROR_MESSAGES = {
   model_not_found: "This model no longer exists.",
   storage_ownership_unverified:
     "This item was not deleted because storage ownership could not be verified. Check Storage health before retrying.",
+  storage_write_unverified: "storageWrites.uploadRefused",
+  storage_root_unavailable: "storageWrites.rootUnavailable",
   audit_finding_details_unreadable: "settings.auditDetailsUnreadable",
   storage_risk_confirmation_required:
     "Permanent deletion needs storage-risk confirmation. Refresh this page and review the confirmation before retrying.",
@@ -152,9 +182,16 @@ const ERROR_MESSAGES = {
   // Printers
   printer_not_found: "This printer no longer exists.",
   printer_offline: "The printer is offline.",
+  operator_release_required: "Release the printer bed before you retry this print.",
   dispatch_outcome_unknown: "Print outcome unknown. Check the printer before resolving this job.",
   revision_unavailable: "This revision is no longer available. Choose another revision.",
   dispatch_interrupted_before_start: "The transfer expired before printing started. Try again.",
+  start_unanswered:
+    "The printer has not answered the start command yet. Check the printer. If no answer arrives within 30 minutes, choose “Resolve print outcome” in the queue’s Recent view.",
+  queue_job_not_resolvable:
+    "This job has already changed state. Refresh the queue before trying again.",
+  printer_still_active:
+    "The printer still reports an active print. Wait for it to finish or cancel it before closing this job.",
   feed_assignment_required: "Assign a feed for each filament.",
   feed_assignment_incomplete: "Assign a feed for each filament.",
   feed_slot_empty: "An assigned feed is empty.",
@@ -164,7 +201,13 @@ const ERROR_MESSAGES = {
   feed_unit_missing: "An assigned AMS unit is missing.",
   feed_state_unknown: "Current feed information is unavailable.",
   feed_mapping_unsupported: "Feed assignment is unavailable for this printer or AMS.",
+  enqueue_request_conflict:
+    "This request was already used for another job. Check the queue before adding it again.",
   printer_not_ready: "The printer is not ready. Check its live status.",
+  printer_busy:
+    "This printer is busy with a print or needs attention. Finish or clear that before starting another.",
+  printer_did_not_answer:
+    "The printer did not answer, so nothing was started. Check its connection, then try again.",
   printer_not_idle: "Wait until the printer is idle to use this control.",
   axis_not_homed: "Home this axis before moving it.",
   move_out_of_bounds: "The move would go outside the printer's travel limits.",
@@ -178,6 +221,7 @@ const ERROR_MESSAGES = {
     "The printer finished measuring, but the new grid could not be read. Refresh the bed mesh.",
   part_cooling_fan_unavailable: "The printer did not report a controllable part cooling fan.",
   operation_not_supported_for_provider: "This action is unavailable for the printer integration.",
+  provider_invalid_response: "The provider sent an invalid response. Try again later.",
   provider_transport_error:
     "Could not connect to the printer. Check its address and network connection, then retry.",
   printer_permission_denied: "Your role does not allow this printer action.",
@@ -218,6 +262,8 @@ const ERROR_MESSAGES = {
   url_dns_resolution_failed: "Couldn't resolve that host.",
   url_target_not_public: "inbox.error.privateAddress",
   staging_expired: "inbox.error.stagingExpired",
+  pending_import_grouping_failed: "inbox.error.grouping",
+  multipart_part_limit: "inbox.error.partLimit",
   pending_import_data_unreadable: "inbox.error.dataUnreadable",
   resolve_failed: "inbox.error.resolve",
   browser_device_name_in_use: "inbox.error.browserName",
@@ -274,6 +320,8 @@ const ERROR_MESSAGES = {
     "The archive limits changed since this review. Upload the archive again to review it.",
   document_import_result_missing:
     "A saved guide was removed. Review or restore it before retrying.",
+  document_request_conflict:
+    "This request already created a document. Check your documents before saving again.",
   document_import_intent_mismatch:
     "A saved guide was moved or assigned elsewhere. Review that change before retrying.",
   multipart_model_slug_exists:
@@ -286,11 +334,11 @@ const ERROR_MESSAGES = {
     "The selected cover is missing from the archive. Prepare and review the archive again.",
   // Collection import
   collection_import_failed:
-    "None of the collection's models could be imported. Check that the source is reachable, and for MakerWorld that the account is connected under Settings → Imports.",
+    "None of the collection's models could be imported. Check that the source is reachable. For MakerWorld, open each model and save it with the browser extension.",
   collection_resolve_failed:
     "Couldn't read that collection. Check the URL, or try importing models individually.",
   makerworld_collection_resolve_failed:
-    "Couldn't read that MakerWorld collection. Connect MakerWorld under Settings → Imports, or import models individually.",
+    "Couldn't read that MakerWorld collection. Open each model and save it with the browser extension.",
   printables_collection_resolve_failed:
     "Couldn't read that Printables collection. Check the URL, or import models individually.",
   // Taxonomy
@@ -300,6 +348,8 @@ const ERROR_MESSAGES = {
     "A collection with that name is already in this folder. Choose another name or destination.",
   collection_name_in_trash:
     "A collection in the Trash still holds that name in this folder. Restore or permanently delete it in Settings → Trash, or choose another name or destination.",
+  root_collection_admin_required:
+    "Only an administrator can use the Library root. If the item's folder is in the Trash, restore the folder first. Otherwise, choose a folder you can edit.",
   collection_has_children: "This collection still has subfolders. Move or delete them first.",
   collection_has_models:
     "This collection still contains models or multipart sets. Move or delete them first.",
@@ -315,6 +365,9 @@ const ERROR_MESSAGES = {
     "A subfolder of this collection would clash with another collection at the destination. Choose another name or destination.",
   collection_busy: "Another change to this folder is in progress. Try again.",
   tag_not_found: "Tag not found.",
+  tag_delete_forbidden:
+    "Only someone who can edit everything that uses this tag can delete it. Ask an administrator.",
+  tag_create_forbidden: "You need edit access to at least one collection to create a tag.",
   // Setup
   already_configured: "This vault has already been set up.",
   users_already_exist: "A user account already exists in this vault.",
@@ -327,6 +380,12 @@ const ERROR_MESSAGES = {
   backup_filename_invalid: "settings.backupFilenameInvalid",
   backup_archive_invalid: "settings.backupArchiveInvalid",
   backup_manifest_invalid: "settings.backupArchiveInvalid",
+  backup_member_missing: "settings.backupArchiveInvalid",
+  backup_member_size_mismatch: "settings.backupArchiveInvalid",
+  backup_member_hash_mismatch: "settings.backupArchiveInvalid",
+  backup_telemetry_invalid: "settings.backupArchiveInvalid",
+  backup_restore_key_outside_storage: "settings.backupOtherLocation",
+  backup_storage_namespace_mismatch: "settings.backupOtherLocation",
   backup_already_exists: "settings.backupAlreadyExists",
   backup_destination_required: "Select at least one available destination for this backup.",
   backup_all_destinations_failed:
@@ -357,11 +416,15 @@ const ERROR_MESSAGES = {
   project_conversion_unavailable:
     "This PrintStash server was built without the slicer project converter. Download the original instead.",
   backup_retry_cancelled: "The retry was cancelled before it published a copy.",
+  backup_deletion_evidence_missing: "maintenance.backupDeletionEvidenceMissing",
+  backup_deletion_target_unavailable: "maintenance.backupDeletionTargetUnavailable",
+  backup_deletion_pending: "maintenance.backupDeletionPending",
   backup_remote_delete_unverified:
     "This remote backup changed or couldn't be verified, so it was not deleted.",
   // General
   duplicate_slug: "An item with that name already exists.",
   network_unreachable: "Couldn't reach the server. Check that PrintStash is running and try again.",
+  emergency_stop_unanswered: "No answer arrived in time.",
   browser_error: "Something went wrong in this browser tab. Reload the page and try again.",
   unknown: "This request could not be completed. Try again.",
   insight_changed: "This insight changed. Reload the evidence before confirming.",
@@ -369,6 +432,8 @@ const ERROR_MESSAGES = {
   insight_maintenance_exists: "This insight already has a maintenance window.",
   maintenance_window_invalid: "Choose a future start and an end after it.",
   server_error: "The server had a problem. Try again in a moment.",
+  mcp_address_invalid:
+    "Use an address that starts with https:// and has nothing after the host name.",
 } satisfies Record<string, string>;
 
 /** A server detail code the vault ships copy for. */

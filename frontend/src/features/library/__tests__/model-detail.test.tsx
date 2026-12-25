@@ -12,7 +12,13 @@ import {
 import type { ModelPrintJobRead } from "@/types";
 import { clearLogin } from "@/lib/auth-store";
 import { queryKeys } from "@/lib/query-client";
-import { aMetadata, aModel, aRevision } from "@/test-support/factories";
+import {
+  aCardRevision,
+  aMetadata,
+  aModel,
+  aModelPrintJob,
+  aRevision,
+} from "@/test-support/factories";
 import { json, renderApp } from "@/test-support/render";
 
 const model = aModel({ id: 1, name: "Current", edit_version: 4 });
@@ -226,6 +232,22 @@ describe("useModelPrintJobs", () => {
 
     expect(await screen.findByText("100")).toBeVisible();
     expect(view.client.getQueryData(modelPrintJobsOptions(1).queryKey)).toEqual([job]);
+  });
+
+  it("marks the card's outcomes out of date when a print is confirmed", async () => {
+    let publish!: (job: ModelPrintJobRead) => Promise<void>;
+    const view = renderApp(<HistoryProbe ready={(value) => (publish = value)} />, {
+      routes: { "GET /api/v1/models/1/print-jobs": json([]) },
+      seed: [
+        [queryKeys.cardRevision(1), aCardRevision()],
+        [queryKeys.cardRevision(2), aCardRevision({ model_id: 2 })],
+      ],
+    });
+
+    await act(async () => publish(aModelPrintJob({ id: 100 })));
+
+    expect(view.client.getQueryState(queryKeys.cardRevision(1))?.isInvalidated).toBe(true);
+    expect(view.client.getQueryState(queryKeys.cardRevision(2))?.isInvalidated).toBe(false);
   });
 });
 

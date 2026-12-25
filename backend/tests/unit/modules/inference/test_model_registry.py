@@ -1,13 +1,35 @@
 """The curated catalog pins each export: weights, tokenizer, pooling, limits and the guided default."""
 
+import json
+import shutil
+from pathlib import Path
+
 import pytest
+from printstash_core.inference import EmbeddingError
 from pydantic import ValidationError
 
+from app.modules.inference import model_registry
 from app.modules.inference.manifest import SparseModelManifest
 from app.modules.inference.model_registry import entries, require
 
 
 class TestModelRegistry:
+    def test_rejects_an_image_only_export_in_the_clip_slot(self, tmp_path, monkeypatch):
+        registry = shutil.copytree(
+            Path(model_registry.__file__).parent / "registry", tmp_path / "registry"
+        )
+        path = registry / "clip-vit-base-patch32-fp32.json"
+        data = json.loads(path.read_bytes())
+        data["family"] = "dino"
+        del data["text"]
+        path.write_text(json.dumps(data))
+        monkeypatch.setattr(
+            model_registry, "__file__", str(tmp_path / "model_registry.py")
+        )
+
+        with pytest.raises(EmbeddingError, match="embedding_registry_invalid"):
+            entries.__wrapped__()
+
     def test_pins_the_small_english_text_export(self):
         entry = require("all-minilm-l6-v2")
         assert entry.repository == "sentence-transformers/all-MiniLM-L6-v2"

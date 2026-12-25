@@ -71,7 +71,7 @@ def regenerations(
         else kind_wide
     )
     result: dict[DerivativeKind, datetime] = {}
-    for kind, requested_at in session.execute(requests).tuples():
+    for kind, requested_at in session.execute(requests):
         requested = ensure_utc(requested_at)
         if kind not in result or requested > result[kind]:
             result[kind] = requested
@@ -349,6 +349,9 @@ def begin_group(
 
     The lock also serializes regeneration. The same generation that made an
     output eligible must be the one its publication will check.
+
+    Replaying a Job after process death fences its stranded token, even while
+    that attempt still counts as recent.
     """
     assert file.id is not None
     recipes = group(definition).recipes_for(file.file_type)
@@ -357,11 +360,8 @@ def begin_group(
     attempts = {}
     for kind, recipe in recipes.items():
         row = current.get(kind)
-        # Replaying the exact preview Job after process death must fence its
-        # stranded token even if that attempt still counts as recent.
         replay = (
-            definition is JobKind.DERIVATIVES_PREVIEWS
-            and execution is not None
+            execution is not None
             and row is not None
             and row.state is DerivativeState.RUNNING
         )
@@ -755,6 +755,9 @@ def read(
         for g in groups_for(file)
         for kind in g.kinds
     }
+    final_failures = {
+        kind: g.final_failures for g in groups_for(file) for kind in g.kinds
+    }
     reads: list[DerivativeRead] = []
     for kind, recipe in sorted(recipes_for(file).items()):
         row = current.get(kind)
@@ -796,7 +799,8 @@ def read(
                 failure_reason=row.failure_reason,
                 updated_at=row.updated_at,
                 retryable=enabled[kind]
-                and row.state in {DerivativeState.FAILED, DerivativeState.CANCELLED},
+                and row.state in {DerivativeState.FAILED, DerivativeState.CANCELLED}
+                and row.failure_reason not in final_failures[kind],
             )
         )
     return reads

@@ -1,4 +1,5 @@
 import { NO_PREVIEWS } from "@/types/previews";
+import type { CardRevision } from "@/types/library-browse";
 import type { SlicerProfileRead } from "@/types/slicer-profiles";
 import type { ComputeStatus } from "@/types/system";
 import type { GcPlan } from "@/lib/api/gc";
@@ -6,6 +7,7 @@ import type { TrashedCollectionRead, TrashedModelRead, TrashedMultipartModelRead
 import type { VolumeMeasurement } from "@/types/models";
 import type { ArtifactCacheRead } from "@/lib/api/artifact-cache";
 import type { MeshWorkersRead } from "@/lib/api/mesh-workers";
+import type { LibrarySelectionPage } from "@/types/library-browse";
 /**
  * Builders for API-shaped objects — the frontend's arrange step.
  *
@@ -83,7 +85,7 @@ export function printerAccess(override?: Partial<PrinterAccess>): PrinterAccess 
 }
 
 /**
- * Every capability enabled, at `stable` support.
+ * Every capability enabled.
  *
  * The UI disables controls from this block, so a test asserting a control is
  * *absent* has to turn the matching capability off rather than trust a default —
@@ -102,7 +104,6 @@ export function printerCapabilities(override?: Partial<PrinterCapabilities>): Pr
     can_send_gcode: true,
     can_measure_consumption: true,
     can_import_history: true,
-    support_level: "stable",
     support_notes: [],
     unsupported_actions: [],
     accepted_print_formats: ["gcode_text"],
@@ -115,7 +116,6 @@ export function aPrinterDiagnostics(override?: Partial<PrinterDiagnostics>): Pri
   return {
     printer_id: 4,
     provider: "moonraker",
-    support_level: "stable",
     capabilities: printerCapabilities(),
     unsupported_actions: [],
     notes: [],
@@ -266,6 +266,8 @@ export function aCollection(override?: Partial<CollectionRead>): CollectionRead 
     effective_role: "admin",
     tags: [],
     has_readme: false,
+    edit_epoch: "a".repeat(32),
+    edit_version: 1,
     ...override,
   };
 }
@@ -371,6 +373,32 @@ export function aModelListItem(override?: Partial<ModelListItem>): ModelListItem
   };
 }
 
+/** What the select-all read answers for the same items a listing shows as cards. */
+export function aLibrarySelectionPage(
+  models: Pick<ModelListItem, "id" | "name" | "edit_version" | "collection" | "tags">[],
+  override?: Partial<LibrarySelectionPage>,
+): LibrarySelectionPage {
+  const tags = [...new Set(models.flatMap((model) => model.tags))];
+  const paths = [...new Set(models.flatMap((model) => model.collection ?? []))];
+  return {
+    edit_epoch: anEditingBase().edit_epoch,
+    models: models.map((model) => ({
+      id: model.id,
+      name: model.name,
+      edit_version: model.edit_version,
+      collection_id: model.collection === null ? null : paths.indexOf(model.collection) + 1,
+      tag_ids: model.tags.map((tag) => tags.indexOf(tag) + 1),
+    })),
+    multipart: [],
+    collections: paths.map((path, index) => ({ id: index + 1, path })),
+    tags: tags.map((name, index) => ({ id: index + 1, name })),
+    next_cursor: null,
+    total: models.length + (override?.multipart?.length ?? 0),
+    authorization_revision: "a1",
+    ...override,
+  };
+}
+
 /** A local model detail with no revisions until a test selects one explicitly. */
 export function aModel(
   override?: Partial<import("@/types").ModelRead>,
@@ -424,6 +452,21 @@ export function aRevision(
     uploaded_at: FROZEN_NOW,
     metadata: null,
     tags: [],
+    ...override,
+  };
+}
+
+/** The G-code revision a Library card shows, as an administrator reads it. */
+export function aCardRevision(override?: Partial<CardRevision>): CardRevision {
+  return {
+    model_id: 1,
+    file_id: 1,
+    original_filename: "leg.gcode",
+    revision_number: 1,
+    revision_label: null,
+    revision_status: null,
+    is_recommended: false,
+    outcomes: [],
     ...override,
   };
 }
@@ -1038,6 +1081,7 @@ export function aPrinterFile(
 ): import("@/types").PrinterFileRead {
   return {
     id: 50,
+    delete_etag: '"printer-file-50"',
     printer_id: 4,
     printer_name: "Voron",
     file_id: 20,

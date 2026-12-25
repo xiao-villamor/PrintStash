@@ -13,10 +13,9 @@ from typing import Iterator, cast
 from fastapi import Depends, HTTPException, Request
 from sqlmodel import Session
 
-from app.api.session_cookie import extract_access_token
 from app.core.browser_device_auth import (
-    require_browser_import_user,
     require_user_or_browser_import_user,
+    verify_browser_device,
 )
 from app.core.security import (
     ApiKeyOperation,
@@ -25,10 +24,12 @@ from app.core.security import (
     oauth2_scheme,
     require_key_operation,
 )
+from app.core.session_cookie import extract_access_token
 from app.core.time import utcnow
 from app.db.models import ApiKey, User
 from app.db.session import get_session_factory
 from app.modules.identity import auth
+from app.modules.identity.mcp_upload import UploadCredential
 
 
 @dataclass(frozen=True)
@@ -106,6 +107,17 @@ def require_command_writer(
     return actor
 
 
+def upload_ticket_actor(grant: UploadCredential) -> CommandActor:
+    return require_command_writer(
+        {
+            "sub": grant.sub,
+            "auth_version": grant.auth_version,
+            "exp": grant.exp,
+            "scope": "write",
+        }
+    )
+
+
 def require_capture_actor(
     request: Request, credential: str | None = Depends(oauth2_scheme)
 ) -> CommandActor:
@@ -123,17 +135,14 @@ def require_capture_actor(
         else:
             assert credential is not None
             authority = BrowserAuthority(credential)
-        actor = CommandActor(user.id, user.auth_version, authority)
-        # Canonical paired-device authentication records last_used_at.
-        session.commit()
-        return actor
+        return CommandActor(user.id, user.auth_version, authority)
 
 
 @contextmanager
 def command_session(actor: CommandActor) -> Iterator[tuple[Session, User]]:
     with get_session_factory().scoped_session() as session:
         if isinstance(actor.authority, BrowserAuthority):
-            user = require_browser_import_user(actor.authority.credential, session)
+            _, user = verify_browser_device(actor.authority.credential, session)
             if user.id != actor.user_id:
                 raise HTTPException(
                     status_code=401, detail="invalid_browser_credential"

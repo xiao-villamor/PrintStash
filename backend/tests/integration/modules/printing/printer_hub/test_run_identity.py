@@ -18,16 +18,21 @@ from __future__ import annotations
 import asyncio
 from datetime import UTC, datetime
 
+import pytest
+from printstash_core.printers.moonraker_runs import RunTracker
 from sqlmodel import Session, col, select
 
+from app.core.time import utcnow
 from app.db.models import (
     Printer,
+    PrinterDispatchLease,
     PrinterHistorySync,
     PrinterProvider,
     PrintJob,
     PrintJobState,
 )
 from app.db.session import get_session_factory
+from app.modules.printing import dispatch_leases
 from app.modules.printing.printer_hub import PrinterHub
 from tests.factories import a_gcode_artifact, build_print_job, build_printer
 
@@ -57,6 +62,39 @@ def _naive(epoch: float) -> datetime:
     return datetime.fromtimestamp(epoch, tz=UTC).replace(tzinfo=None)
 
 
+def _confirmed(session: Session, printer: Printer, requested: float) -> PrintJob:
+    """A job whose start the printer accepted and has not reported since."""
+    at = _naive(requested)
+    return build_print_job(
+        session,
+        a_gcode_artifact(session, "Cube"),
+        printer=printer,
+        state=PrintJobState.STARTED,
+        source="vault",
+        remote_filename=FILE,
+        started_at=at,
+        start_requested_at=at,
+        start_confirmed_at=at,
+    )
+
+
+def _admitted(session: Session, printer: Printer) -> PrintJob:
+    """A job whose start was sent a moment ago and is still unanswered."""
+    job = build_print_job(
+        session,
+        a_gcode_artifact(session, "Cube"),
+        printer=printer,
+        state=PrintJobState.UPLOADING,
+        source="vault",
+        remote_filename=FILE,
+        start_requested_at=utcnow(),
+    )
+    assert printer.id is not None and job.id is not None
+    assert dispatch_leases.acquire(session, printer.id, job.id)
+    session.commit()
+    return job
+
+
 class TestRunId:
     def test_a_reprint_finished_unseen_is_its_own_attempt(
         self, db_session: Session, hub: PrinterHub
@@ -65,8 +103,6 @@ class TestRunId:
         _tick(hub, printer, "printing", run_id="41")
         _tick(hub, printer, "complete", run_id="41")
 
-        # PrintStash was stopped while the printer ran the file again; the
-        # first report it sees is the finished reprint.
         _tick(hub, printer, "complete", run_id="42")
 
         jobs = _recorded_attempts(printer)
@@ -102,7 +138,6 @@ class TestRunId:
             remote_filename=FILE,
         )
 
-        # The printer still shows the last run until the new one starts.
         _tick(hub, printer, "complete", run_id="41")
 
         db_session.refresh(dispatched)
@@ -157,6 +192,189 @@ class TestRunStart:
 
         assert len(_recorded_attempts(printer)) == 1
 
+    @pytest.mark.parametrize(
+        "provider", [PrinterProvider.MOONRAKER, PrinterProvider.BAMBU_LAN]
+    )
+    def test_a_run_older_than_the_command_does_not_close_the_new_dispatch(
+        self, db_session: Session, hub: PrinterHub, provider: PrinterProvider
+    ) -> None:
+        """No row carries the older run: it was resolved by hand or restored away."""
+        printer = build_printer(db_session, provider=provider)
+        dispatched = _confirmed(db_session, printer, START + 3600)
+
+        _tick(hub, printer, "complete", run_id="00000A", run_started_at=START)
+
+        db_session.refresh(dispatched)
+        assert dispatched.state is PrintJobState.STARTED
+        assert dispatched.finished_at is None
+
+    @pytest.mark.parametrize(
+        ("age", "state"),
+        [
+            pytest.param(16, PrintJobState.STARTED, id="older"),
+            pytest.param(15, PrintJobState.COMPLETED, id="within-clock-skew"),
+            pytest.param(-3600, PrintJobState.COMPLETED, id="fast-clock"),
+            pytest.param(None, PrintJobState.COMPLETED, id="no-start-reported"),
+        ],
+    )
+    def test_an_outcome_closes_a_dispatch_unless_its_run_is_clearly_older(
+        self,
+        db_session: Session,
+        hub: PrinterHub,
+        age: int | None,
+        state: PrintJobState,
+    ) -> None:
+        printer = build_printer(db_session)
+        dispatched = _confirmed(db_session, printer, START)
+        started = {} if age is None else {"run_started_at": START - age}
+
+        _tick(hub, printer, "complete", **started)
+
+        db_session.refresh(dispatched)
+        assert dispatched.state is state
+
+    @pytest.mark.parametrize(
+        "provider", [PrinterProvider.MOONRAKER, PrinterProvider.BAMBU_LAN]
+    )
+    def test_a_print_watched_on_a_printer_with_a_slow_clock_is_recorded(
+        self, db_session: Session, hub: PrinterHub, provider: PrinterProvider
+    ) -> None:
+        printer = build_printer(db_session, provider=provider)
+        dispatched = _confirmed(db_session, printer, START + 6 * 3600)
+
+        _tick(hub, printer, "printing", run_started_at=START)
+        _tick(PrinterHub(), printer, "complete", run_started_at=START)
+
+        db_session.refresh(dispatched)
+        assert dispatched.state is PrintJobState.COMPLETED
+        assert len(_recorded_attempts(printer)) == 1
+
+    def test_a_print_nobody_watched_on_a_slow_clock_keeps_its_outcome(
+        self, db_session: Session, hub: PrinterHub
+    ) -> None:
+        """Nothing tells it from an older run, so it is recorded beside the job."""
+        printer = build_printer(db_session)
+        dispatched = _confirmed(db_session, printer, START + 6 * 3600)
+
+        _tick(hub, printer, "complete", run_id="00000A", run_started_at=START)
+
+        assert [
+            (job.id == dispatched.id, job.source, job.state)
+            for job in _recorded_attempts(printer)
+        ] == [
+            (True, "vault", PrintJobState.STARTED),
+            (False, "external", PrintJobState.COMPLETED),
+        ]
+
+    def test_a_slow_clock_does_not_split_a_print_seen_before_its_answer(
+        self, db_session: Session, hub: PrinterHub
+    ) -> None:
+        """Moonraker often announces the run before it answers the start."""
+        printer = build_printer(db_session)
+        pending = _admitted(db_session, printer)
+        assert pending.id is not None and pending.start_requested_at is not None
+        run = {"run_id": "00000A", "run_started_at": START}
+
+        _tick(hub, printer, "printing", **run)
+        assert dispatch_leases.confirm_start(
+            db_session, pending.id, pending.start_requested_at
+        )
+        db_session.commit()
+        _tick(hub, printer, "printing", **run)
+        _tick(hub, printer, "complete", **run)
+
+        [job] = _recorded_attempts(printer)
+        assert (job.id, job.state) == (pending.id, PrintJobState.COMPLETED)
+
+    def test_an_older_print_is_recorded_once_the_new_start_is_refused(
+        self, db_session: Session, hub: PrinterHub
+    ) -> None:
+        printer = build_printer(db_session)
+        pending = _admitted(db_session, printer)
+        run = {"run_id": "00000A", "run_started_at": START}
+        _tick(hub, printer, "printing", **run)
+
+        assert dispatch_leases.fail(
+            db_session,
+            dispatch_leases.DispatchAttempt.of(pending),
+            "provider_command_rejected",
+        )
+        db_session.commit()
+        _tick(hub, printer, "printing", **run)
+
+        assert [(job.source, job.state) for job in _recorded_attempts(printer)] == [
+            ("vault", PrintJobState.FAILED),
+            ("external", PrintJobState.PRINTING),
+        ]
+
+    def test_a_run_older_than_the_command_does_not_free_the_printer(
+        self, db_session: Session, hub: PrinterHub
+    ) -> None:
+        """The command is admitted and unanswered, so its reservation must stay."""
+        printer = build_printer(db_session)
+        pending = _admitted(db_session, printer)
+
+        _tick(hub, printer, "printing", run_id="00000A", run_started_at=START)
+
+        assert db_session.exec(select(PrinterDispatchLease.job_id)).all() == [
+            pending.id
+        ]
+        db_session.refresh(pending)
+        assert pending.state is PrintJobState.UPLOADING
+
+
+class TestAnnouncedRun:
+    """Moonraker can announce a print before its status leaves the last one."""
+
+    def test_a_reprint_at_the_printer_keeps_its_own_measurements(
+        self, db_session: Session, hub: PrinterHub
+    ) -> None:
+        printer = build_printer(db_session, provider=PrinterProvider.MOONRAKER)
+        tracker = RunTracker()
+        shown: dict[str, object] = {"filename": FILE}
+
+        def report(**changes: object) -> None:
+            tracker.observe_status({"print_stats": {**shown, **changes}})
+            shown.update(changes, **(tracker.changed() or {}))
+            _tick(hub, printer, str(shown.pop("state")), **shown)
+            shown["state"] = changes.get("state")
+
+        def announce(run_id: str, start: float, status: str) -> None:
+            tracker.observe_history_job(
+                {
+                    "job_id": run_id,
+                    "filename": FILE,
+                    "start_time": start,
+                    "status": status,
+                }
+            )
+            run = tracker.changed()
+            if run is not None:
+                shown.update(run)
+                state = shown.pop("state")
+                _tick(hub, printer, str(state), **shown)
+                shown["state"] = state
+
+        report(state="printing", total_duration=1.0)
+        announce("00001", START, "in_progress")
+        report(state="complete", total_duration=100.0, filament_used=1000.0)
+        announce("00001", START, "completed")
+
+        announce("00002", START + 130, "in_progress")
+        assert len(_recorded_attempts(printer)) == 1
+        report(state="printing", total_duration=1.0, filament_used=0.0)
+        assert _recorded_attempts(printer)[-1].state is PrintJobState.PRINTING
+        report(state="cancelled", total_duration=50.0, filament_used=400.0)
+        announce("00002", START + 130, "cancelled")
+
+        assert [
+            (job.provider_job_id, job.state, job.actual_duration_s)
+            for job in _recorded_attempts(printer)
+        ] == [
+            ("00001", PrintJobState.COMPLETED, 100),
+            ("00002", PrintJobState.CANCELLED, 50),
+        ]
+
 
 def _sync_request(printer: Printer) -> PrinterHistorySync | None:
     with get_session_factory().session() as session:
@@ -197,7 +415,6 @@ class TestHistoryRequests:
         assert first is not None
         assert _sync_request(printer).requested_at == first.requested_at  # type: ignore[union-attr]
 
-        # Losing the connection means the next one reads again.
         asyncio.run(hub._provider_offline(printer.id, "lost"))
         asyncio.run(hub._request_history_after_connect(printer.id))
         assert _sync_request(printer).requested_at > first.requested_at  # type: ignore[union-attr,operator]

@@ -26,7 +26,7 @@ Downgrade keeps one recommended Revision per Model (the active version's, else
 the newest) before restoring the per-Model index, then drops the history.
 
 Revision ID: 6095e19284ad
-Revises: b261c83808ab
+Revises: a96a05c3abcb
 Create Date: 2026-12-17 10:45:54.994197
 """
 
@@ -37,7 +37,7 @@ import sqlalchemy as sa
 from alembic import context, op
 
 revision: str = "6095e19284ad"
-down_revision: Union[str, Sequence[str], None] = "b261c83808ab"
+down_revision: Union[str, Sequence[str], None] = "a96a05c3abcb"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

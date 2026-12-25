@@ -1,0 +1,113 @@
+.printer-settings-layout {
+  display: grid;
+  align-items: start;
+  gap: 16px;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.printer-settings-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+}
+
+.printer-settings-nav button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 34px;
+  padding: 0 12px;
+  border-radius: var(--radius);
+  color: var(--muted-foreground);
+  font-size: 0.8125rem;
+  font-weight: 500;
+  text-align: left;
+}
+
+.printer-settings-nav button:hover {
+  background: var(--accent);
+  color: var(--foreground);
+}
+
+.printer-settings-nav button:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--ring);
+}
+
+.printer-settings-card {
+  scroll-margin-top: 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-popover);
+  background: var(--card);
+}
+
+.printer-settings-card > header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--border);
+}
+
+.printer-settings-card > .printer-settings-fields {
+  padding: 18px 20px;
+}
+
+.printer-settings-bar {
+  position: sticky;
+  bottom: 16px;
+  z-index: 10;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-popover);
+  background: var(--card);
+  box-shadow: 0 4px 16px color-mix(in srgb, var(--foreground) 10%, transparent);
+}
+
+.printer-settings-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  gap: 12px 18px;
+}
+
+.printer-settings-fields > :not(.printer-settings-field),
+.printer-settings-field:has(textarea) {
+  grid-column: 1 / -1;
+}
+
+@container page (min-width: 1024px) {
+  .printer-settings-layout {
+    grid-template-columns: 200px minmax(0, 1fr);
+  }
+
+  .printer-settings-nav {
+    position: sticky;
+    top: 16px;
+    flex-direction: column;
+  }
+}
+
+@container page (min-width: 1280px) {
+  .printer-settings-fields {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .printer-settings-fields > label:not(.printer-settings-field) {
+    grid-column: span 1;
+  }
+}
+
+@container page (max-width: 639px) {
+  .printer-settings-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

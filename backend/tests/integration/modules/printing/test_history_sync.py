@@ -12,7 +12,7 @@ printing) is deferred without failing the Job or retrying in a tight loop.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -337,3 +337,39 @@ class TestStep:
             "complete": True,
             "error": None,
         }
+
+
+class TestRunOutsideHistory:
+    """A print the user removed neither returns nor stops the history read."""
+
+    @pytest.mark.parametrize("removal", ["purged", "deleted"])
+    def test_later_runs_are_still_recorded(
+        self, db_session: Session, printer: Printer, removal: str
+    ) -> None:
+        removed, later = (
+            replace(
+                _run(utcnow() - timedelta(hours=hours), filename=name), run_id=run_id
+            )
+            for hours, name, run_id in (
+                (5, "cube.gcode", "00000A"),
+                (2, "next.gcode", "00000B"),
+            )
+        )
+        sync = _requested(db_session, printer)
+        _sync(db_session, printer, _History([removed]))
+        [job] = _attempts(db_session, printer)
+        if removal == "purged":
+            db_session.delete(job)
+        else:
+            job.deleted_at = utcnow()
+            db_session.add(job)
+        sync = db_session.get_one(PrinterHistorySync, printer.id)
+        sync.cursor = None
+        db_session.add(sync)
+        db_session.commit()
+
+        report = _sync(db_session, printer, _History([removed, later]))
+
+        assert (report.error, report.imported) == (None, 1)
+        live = [row for row in _attempts(db_session, printer) if not row.deleted_at]
+        assert [row.remote_filename for row in live] == ["next.gcode"]

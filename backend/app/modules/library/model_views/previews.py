@@ -11,6 +11,7 @@ from functools import lru_cache
 from typing import NamedTuple
 
 from sqlalchemy import JSON, BindParameter, Select, and_, bindparam, func, type_coerce
+from sqlalchemy import select as sa_select
 from sqlmodel import Session, col, select
 
 from app.core.errors import ErrorKind, OperationError
@@ -30,7 +31,6 @@ from app.db.scopes import live
 from app.modules.derivatives import policy
 from app.modules.derivatives.kinds import MESH_TYPES, PREVIEWS_RECIPE
 from app.modules.derivatives.sliced_reads import meshless_archive_rows
-from app.modules.library.model_views.thumbnails import CoverSource
 from app.modules.media.mesh_contracts import ThumbnailStrategy
 from app.modules.media.preview_contracts import (
     PreviewImageKind,
@@ -41,6 +41,7 @@ from app.modules.media.preview_contracts import (
 )
 from app.modules.media.sliced_archive import ArchiveImage
 from app.modules.media.sliced_gcode import is_sliced_filename
+from app.modules.media.thumbnail_urls import CoverSource
 from app.schemas.previews import (
     REASONED_STATES,
     ArchiveImageRead,
@@ -127,7 +128,7 @@ def _preview_queries(dialect: str) -> _PreviewQueries:
         func.json_array_elements if dialect == "postgresql" else func.json_each
     )(bindparam("requested_previews", type_=JSON)).table_valued("value")
     request = type_coerce(elements.c.value, JSON)
-    requested = select(
+    requested = sa_select(
         request["model_id"].as_integer().label("model_id"),
         request["cover_filename"].as_string().label("cover_filename"),
         request["thumbnail_file_id"].as_integer().label("thumbnail_file_id"),
@@ -154,12 +155,12 @@ def _preview_queries(dialect: str) -> _PreviewQueries:
         .scalar_subquery()
     )
     sources = (
-        select(
+        sa_select(
             requested,
             col(ModelCover.sha256).label("cover_digest"),
             col(ArtifactDerivative.output_json).label("thumbnail_output"),
-            File.file_type,
-            File.original_filename,
+            col(File.file_type),
+            col(File.original_filename),
             selected.c.id.label("mesh_id"),
             selected.c.sha256.label("mesh_sha256"),
             archives.c.file_id.label("archive_id"),
@@ -330,7 +331,7 @@ def summaries(
     if root is None:
         for source, image in session.execute(
             queries.source_images, {"preview_model_ids": model_ids}
-        ).tuples():
+        ):
             version = hashlib.sha256(
                 f"{image.storage_key}:{image.updated_at.isoformat()}".encode()
             ).hexdigest()[:16]

@@ -266,6 +266,28 @@ class TestExpenseCatalog:
         assert [version["version"] for version in history["items"]] == [1, 2]
         assert history["items"][0]["line"]["amount"] == "14.000000"
 
+    @pytest.mark.parametrize(
+        "scopes",
+        [["piece", "shipment"], ["attempt", "piece", "lot", "shipment", "period"]],
+    )
+    def test_catalog_history_preserves_template_classification(
+        self, client: TestClient, auth_headers: dict[str, str], scopes: list[str]
+    ) -> None:
+        template = TEMPLATE | {"scopes": scopes[::-1]}
+        created = client.post(
+            ITEMS, json=template, headers=command(auth_headers, "lease")
+        )
+        assert created.status_code == 201, created.text
+
+        history = client.get(
+            f"{ITEMS}/{created.json()['id']}/versions", headers=auth_headers
+        )
+
+        assert history.status_code == 200, history.text
+        [revision] = history.json()["items"]
+        assert revision["line"]["category"] == "overhead"
+        assert revision["scopes"] == scopes
+
     def test_catalog_replays_original_receipt(
         self,
         client: TestClient,

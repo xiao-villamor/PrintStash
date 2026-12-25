@@ -63,6 +63,10 @@ export const toast = {
     sonner.error(msg, { duration: 6000 });
   },
 
+  persistentError(message: string): void {
+    sonner.error(message, { duration: Infinity });
+  },
+
   /** Confirm the operation without adding duplicate messages to the stack. */
   success(message: string): void {
     sonner.success(message, { id: `confirmation:${message}`, duration: 2500 });

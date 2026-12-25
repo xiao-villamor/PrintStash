@@ -18,9 +18,8 @@ _BEFORE_CANONICAL_3MF = "0de006785c54"
 
 
 class TestOrmWritable:
-    def test_lets_current_factories_write_an_older_schema(self, tmp_path):
-        url = f"sqlite:///{tmp_path / 'vault.db'}"
-        command.upgrade(_alembic_config(url), _BEFORE_CANONICAL_3MF)
+    def test_lets_current_factories_write_an_older_schema(self, sqlite_at_revision):
+        url = sqlite_at_revision(_BEFORE_CANONICAL_3MF)
         engine = create_engine(url)
         try:
             with orm_writable(engine), Session(engine) as session:
@@ -30,9 +29,8 @@ class TestOrmWritable:
         finally:
             engine.dispose()
 
-    def test_returns_the_older_schema_unchanged(self, tmp_path):
-        url = f"sqlite:///{tmp_path / 'vault.db'}"
-        command.upgrade(_alembic_config(url), _BEFORE_CANONICAL_3MF)
+    def test_returns_the_older_schema_unchanged(self, sqlite_at_revision):
+        url = sqlite_at_revision(_BEFORE_CANONICAL_3MF)
         engine = create_engine(url)
         try:
             before = {c["name"] for c in inspect(engine).get_columns("files")}
@@ -45,10 +43,9 @@ class TestOrmWritable:
         finally:
             engine.dispose()
 
-    def test_leaves_the_migration_free_to_add_its_column(self, tmp_path):
-        url = f"sqlite:///{tmp_path / 'vault.db'}"
+    def test_leaves_the_migration_free_to_add_its_column(self, sqlite_at_revision):
+        url = sqlite_at_revision(_BEFORE_CANONICAL_3MF)
         config = _alembic_config(url)
-        command.upgrade(config, _BEFORE_CANONICAL_3MF)
         engine = create_engine(url)
         try:
             with orm_writable(engine), Session(engine) as session:

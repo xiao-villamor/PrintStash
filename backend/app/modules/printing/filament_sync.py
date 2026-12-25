@@ -27,7 +27,7 @@ from sqlmodel import Session, select
 from app.core.logging import get_logger
 from app.core.time import utcnow
 from app.db.models import FilamentProfile
-from app.modules.administration import runtime_config
+from app.db.setup_state import spoolman_enabled
 from app.modules.printing.spoolman import (
     SpoolmanError,
     SpoolmanFailure,
@@ -102,7 +102,7 @@ async def sync_from_spoolman(session: Session) -> SyncResult:
     Raises :class:`SpoolmanError` when disabled or unreachable so the caller can
     surface a clear message; never partially commits a single filament.
     """
-    if not runtime_config.spoolman_enabled(session):
+    if not spoolman_enabled(session):
         raise SpoolmanError("Spoolman is not enabled", code=SpoolmanFailure.DISABLED)
 
     client = get_spoolman_client(session)

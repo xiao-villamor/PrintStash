@@ -5,24 +5,19 @@ from sqlmodel import Session, col, select
 from app.db.models import Collection, Model, User
 from app.db.scopes import live
 from app.modules.library.model_views.access import accessible_live_model_ids_stmt
+from app.modules.storage.collection_images import cover_filename as image_filename
 from app.schemas.collection_covers import (
     AutomaticCover,
     CollectionCover,
-    ImageCover,
     ModelsCover,
     custom_cover_adapter,
 )
 
+__all__ = ["eligible_model_ids", "image_filename", "image_url", "read_cover"]
+
 
 def image_url(collection_id: int, filename: str) -> str:
     return f"/api/v1/collections/{collection_id}/images/{filename}"
-
-
-def image_filename(collection: Collection) -> str | None:
-    if collection.cover_selection is None:
-        return None
-    selection = custom_cover_adapter.validate_python(collection.cover_selection)
-    return selection.filename if isinstance(selection, ImageCover) else None
 
 
 def eligible_model_ids(

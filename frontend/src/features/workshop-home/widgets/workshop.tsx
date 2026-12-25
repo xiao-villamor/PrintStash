@@ -2,14 +2,7 @@
  * What the workshop is doing: what needs a look, the month's prints, and
  * which models and printers carried them.
  */
-import {
-  Box,
-  ChartColumn,
-  CircleCheck,
-  Printer,
-  TriangleAlert,
-  type LucideIcon,
-} from "lucide-react";
+import { Box, ChartColumn, CircleCheck, Printer, type LucideIcon } from "lucide-react";
 import { RankingList, type RankedItem } from "@/components/statistics/ranking-list";
 import { SummaryStrip, type SummaryItem } from "@/components/statistics/summary-strip";
 import { formatCurrency } from "@/lib/currency";
@@ -19,7 +12,8 @@ import type { PrintStatisticsRead } from "@/types";
 import type { WorkshopIncident } from "@/types/fleet-overview";
 import { Note, Panel, PanelLink, ReadError } from "../panel";
 import { useWorkshopFleet, useWorkshopPrintSummary, useWorkshopReads } from "../reads";
-import { RowLink, WidgetLoading } from "./row-link";
+import { useStorageNotice } from "../use-storage-notice";
+import { AttentionRow, RowLink, WidgetLoading } from "./row-link";
 
 const incidentText = {
   dispatch_outcome_unknown: "workshop.dispatchUnknown",
@@ -39,21 +33,23 @@ const incidentPriority = {
 
 const ATTENTION_LIMIT = 12;
 
-/** Printer incidents first, by urgency, then the imports waiting for a decision. */
+/** Blocked uploads, then printer incidents by urgency, then the imports waiting for a decision. */
 export function AttentionWidget() {
   const { t } = useI18n();
   const fleet = useWorkshopFleet(true, { joining: true });
   const { inbox } = useWorkshopReads();
+  const storage = useStorageNotice();
   // The page asked on this visit; the widget reads that answer once it is in.
   const fleetLoading = fleet.isPending && !fleet.isError;
   const inboxLoading = !inbox.isError && !inbox.isFetchedAfterMount;
   const inboxItems = inbox.isError || inboxLoading ? [] : (inbox.data ?? []);
+  const room = ATTENTION_LIMIT - (storage.notice ? 1 : 0);
   const incidents = [...(fleet.isError || fleetLoading ? [] : (fleet.data?.attention ?? []))]
     .sort((a, b) => incidentPriority[a.kind] - incidentPriority[b.kind])
-    .slice(0, ATTENTION_LIMIT - (inboxItems.length ? 1 : 0));
-  const imports = inboxItems.slice(0, ATTENTION_LIMIT - incidents.length);
-  const count = incidents.length + imports.length;
-  const settled = !fleetLoading && !inboxLoading;
+    .slice(0, room - (inboxItems.length ? 1 : 0));
+  const imports = inboxItems.slice(0, room - incidents.length);
+  const count = ATTENTION_LIMIT - room + incidents.length + imports.length;
+  const settled = !fleetLoading && !inboxLoading && storage.settled;
   return (
     <Panel title={t("workshop.attention")} status={count > 0 ? formatNumber(count) : undefined}>
       {fleet.isError && (
@@ -62,9 +58,26 @@ export function AttentionWidget() {
       {inbox.isError && (
         <ReadError message={t("workshop.inboxUnavailable")} retry={() => void inbox.refetch()} />
       )}
+      {storage.failed && (
+        <ReadError message={t("storageWrites.unavailable")} retry={storage.retry} />
+      )}
       {!settled && count === 0 && <WidgetLoading />}
       {count > 0 ? (
         <ul className="divide-y divide-border">
+          {storage.notice && (
+            <li>
+              {storage.notice.href ? (
+                <RowLink
+                  href={storage.notice.href}
+                  title={storage.notice.title}
+                  caption={storage.notice.help}
+                  attention
+                />
+              ) : (
+                <AttentionRow title={storage.notice.title} caption={storage.notice.help} />
+              )}
+            </li>
+          )}
           {incidents.map((incident) => {
             const { kind, job, printer, updated_at } = incident;
             const canFocus = kind !== "paused" && kind !== "error" && job?.model;
@@ -88,13 +101,7 @@ export function AttentionWidget() {
                     attention
                   />
                 ) : (
-                  <div className="flex items-center gap-3 px-4 py-2 text-sm">
-                    <TriangleAlert aria-hidden className="size-4 shrink-0 text-warning" />
-                    <div className="min-w-0">
-                      <p>{title}</p>
-                      <p className="text-xs text-muted-foreground">{caption}</p>
-                    </div>
-                  </div>
+                  <AttentionRow title={title} caption={caption} />
                 )}
               </li>
             );
@@ -116,7 +123,8 @@ export function AttentionWidget() {
       ) : (
         settled &&
         !fleet.isError &&
-        !inbox.isError && <Note icon={CircleCheck}>{t("workshop.nothingNeedsYou")}</Note>
+        !inbox.isError &&
+        !storage.failed && <Note icon={CircleCheck}>{t("workshop.nothingNeedsYou")}</Note>
       )}
     </Panel>
   );

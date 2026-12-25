@@ -43,7 +43,11 @@ from app.db.models import (
     PrintJob,
     PrintJobState,
 )
-from app.db.models.production_attempts import ProductionAttempt
+from app.db.models.production_attempts import (
+    ProductionAttempt,
+    ProductionAttemptSource,
+)
+from app.db.models.types import PROVIDER_JOB_DISAPPEARED
 from app.db.scopes import live
 from app.db.session import get_session_factory
 from app.db.transactions import begin_write
@@ -63,6 +67,18 @@ from app.modules.printing import (
 from app.modules.printing import filament as filament_svc
 from app.modules.printing.costing import cost_profiles
 from app.modules.printing.print_spools import ReportedSpool, SpoolSnapshot
+from app.modules.printing.printer_reports import (
+    CLOCK_TOLERANCE,
+    ReportedRun,
+    epoch_instant,
+)
+from app.modules.printing.start_evidence import (
+    CLOCK_ERROR_LIMIT,
+    RunAge,
+    last_run_before,
+    proves_own_run,
+    recorded_run_age,
+)
 from app.modules.printing.unattributed import ensure_unattributed_artifact
 from app.schemas.models import ImportedPrintJobRead
 
@@ -73,7 +89,7 @@ _STATES = {
 }
 # Live tracking closes an attempt whose print vanished from the printer's
 # status as failed with this error; the printer's history knows better.
-_DISAPPEARED = "provider_job_disappeared"
+_DISAPPEARED = PROVIDER_JOB_DISAPPEARED
 _OPERATIONAL_FAILURES = frozenset(
     {
         _DISAPPEARED,
@@ -83,17 +99,12 @@ _OPERATIONAL_FAILURES = frozenset(
     }
 )
 
-# A printer runs one job at a time. A run PrintStash measured live (dispatch
-# or live tracking, on its own clock) is the recorded attempt whose time span
-# contains the run's midpoint. The tolerance absorbs printer/server clock
-# skew and observation delay; it stays well below a print's length so a
-# reprint started right after a run is not taken for it.
-CLOCK_TOLERANCE = timedelta(seconds=15)
 # Two records of the printer's own start time for one run must agree.
 _SAME_INSTANT = timedelta(seconds=1)
 # A provider's run ID matches a recorded attempt only when the start the
 # attempt recorded, if any, agrees: Moonraker reuses IDs after deletions.
 _ID_START_TOLERANCE = timedelta(seconds=2)
+_LOST_START_WINDOW = dispatch_leases.START_OBSERVATION_MAX_AGE + CLOCK_TOLERANCE
 
 
 def _reported_spools(run: ProviderRun) -> tuple[ReportedSpool, ...]:
@@ -175,8 +186,74 @@ def _id_match(run: _Run, job: PrintJob | ProductionAttempt) -> bool:
     )
 
 
+def _can_own_unseen_run(job: PrintJob) -> bool:
+    """Whether a start still lacks its run: it is open, lost, or closed as printed."""
+    return (
+        job.finished_at is None
+        or job.state is PrintJobState.COMPLETED
+        or job.error in (_DISAPPEARED, dispatch_leases.OUTCOME_UNKNOWN)
+    )
+
+
+def _distance_from_last_run(run: _Run, job: PrintJob) -> float:
+    """How long after the run before ``job`` this one began, on one clock."""
+    before = last_run_before(job)
+    began = epoch_instant(before.started_at) if before is not None else None
+    return (run.started_at - (began or datetime.min)).total_seconds()
+
+
+def _distance_from_command(run: _Run, job: PrintJob) -> float | None:
+    """Match a start nobody saw printing to a run that spans the time after it.
+
+    It compares two clocks, so it holds only while they differ by less than half
+    the print. A job closed as printed also bounds the run from above.
+    """
+    requested = job.start_requested_at
+    if requested is None or job.started_at is not None:
+        return None
+    closed = job.finished_at if job.state is PrintJobState.COMPLETED else None
+    if run.midpoint < requested - CLOCK_TOLERANCE or (
+        closed is not None and run.midpoint > closed + CLOCK_TOLERANCE
+    ):
+        return None
+    return abs((requested - run.started_at).total_seconds())
+
+
+def _ended_before(run: _Run, start: datetime) -> bool:
+    return run.finished_at is not None and run.finished_at < start
+
+
+def _distance_from_start(run: _Run, job: PrintJob) -> float | None:
+    """Match a run to the start that produced it, by the printer's own evidence.
+
+    An answer that is still pending is not guessed: without that evidence only
+    clocks are left, and closing the job by them would free a printer that may
+    be printing. Once the answer is lost, they must agree within a minute, and a
+    run that ended before the command is never its result.
+    """
+    age = recorded_run_age(job, ReportedRun(run.run.run_id, run.started_at))
+    if age.another or not _can_own_unseen_run(job):
+        return None
+    if age is RunAge.NEW:
+        return _distance_from_last_run(run, job)
+    requested = job.start_requested_at
+    if requested is None or job.state is PrintJobState.UPLOADING:
+        return None
+    if job.error == dispatch_leases.OUTCOME_UNKNOWN:
+        if _ended_before(run, requested):
+            return None
+        distance = abs(requested - run.started_at)
+        return distance.total_seconds() if distance <= _LOST_START_WINDOW else None
+    return _distance_from_command(run, job)
+
+
 def _measured_match(run: _Run, job: PrintJob | ProductionAttempt) -> float | None:
-    """Distance between a run and an attempt PrintStash timed, if they match."""
+    """Distance between a run and an attempt PrintStash timed, if they match.
+
+    A printer runs one job at a time, so a run PrintStash measured live, on its
+    own clock, is the recorded attempt whose time span contains the run's
+    midpoint.
+    """
     if _ids_disagree(run.run, job):
         return None
     if job.provider_started_at is not None:
@@ -187,19 +264,27 @@ def _measured_match(run: _Run, job: PrintJob | ProductionAttempt) -> float | Non
             return None
         distance = abs(job.started_at - run.started_at)
         return distance.total_seconds() if distance <= _SAME_INSTANT else None
+    if isinstance(job, PrintJob):
+        if (distance := _distance_from_start(run, job)) is not None:
+            return distance
+        if job.state is PrintJobState.UPLOADING or (
+            recorded_run_age(job, ReportedRun(run.run.run_id, run.started_at)).another
+        ):
+            return None
     if isinstance(job, PrintJob) and job.error == dispatch_leases.OUTCOME_UNKNOWN:
         # A dispatch timestamp can correlate a run in history, but is never
         # itself recorded as the physical start. The provider supplies that.
-        distance = abs(
-            _naive(job.dispatch_claimed_at or job.created_at) - run.started_at
-        )
+        dispatched = _naive(job.dispatch_claimed_at or job.created_at)
+        if _ended_before(run, _naive(job.start_requested_at or dispatched)):
+            return None
+        distance = abs(dispatched - run.started_at)
         return distance.total_seconds() if distance <= CLOCK_TOLERANCE else None
     if (
         isinstance(job, PrintJob)
         and job.source == "vault"
         and job.state in production_attempts.TERMINAL
         and job.started_at is None
-        and job.error != "provider_job_disappeared"
+        and job.error != _DISAPPEARED
     ):
         return None
     start = job.started_at
@@ -242,9 +327,7 @@ def _matches_observed_terminal(run: _Run, job: PrintJob) -> bool:
 def _selected_dispatch_match(
     run: _Run, job: PrintJob, *, observed_at: datetime
 ) -> float | None:
-    if job.state in (PrintJobState.QUEUED, PrintJobState.UPLOADING) or _ids_disagree(
-        run.run, job
-    ):
+    if job.state is PrintJobState.QUEUED or _ids_disagree(run.run, job):
         return None
     if job.provider_started_at is not None:
         if run.started_at != job.provider_started_at:
@@ -254,13 +337,18 @@ def _selected_dispatch_match(
     requested_at = job.start_requested_at
     if (
         requested_at is None
-        or job.start_confirmed_at is None
         or run.run.run_id is None
         or run.run.filename != job.remote_filename
+    ):
+        return None
+    reported = ReportedRun(run.run.run_id, run.started_at)
+    if recorded_run_age(job, reported) is RunAge.NEW and _can_own_unseen_run(job):
+        return _distance_from_last_run(run, job)
+    if (
+        job.start_confirmed_at is None
+        or job.state is PrintJobState.UPLOADING
         or not (_history_can_finish(job) or _matches_observed_terminal(run, job))
-        or not dispatch_leases.start_matches_request(
-            job, run.started_at, before=observed_at
-        )
+        or not proves_own_run(job, reported, before=observed_at)
     ):
         return None
     # History may arrive long after dispatch. Only the printer's start time
@@ -341,6 +429,7 @@ def _pair_recorded_attempts(
             if isinstance(job, PrintJob)
             and (type(job), job.id) not in claimed
             and job.id not in selected_dispatches
+            and job.state is not PrintJobState.UPLOADING
             and (
                 job.source == "manual"
                 or not (job.started_at or job.finished_at or job.dispatch_claimed_at)
@@ -468,6 +557,7 @@ def _complete_recorded(
     )
     if unresolved:
         assert job.id is not None
+        vanished = job.error == _DISAPPEARED
         if run.state is PrintJobState.FAILED:
             failure_categories.set_failure_category(
                 session,
@@ -485,6 +575,8 @@ def _complete_recorded(
         if run.state is PrintJobState.FAILED and job.dispatch_claimed_at is not None:
             job.retryable = True
         dispatch_leases.release(session, job.id)
+        if not (vanished and dispatch_leases.bed_used_since(session, job)):
+            dispatch_leases.hold_bed(job, printer)
         if job.state is PrintJobState.COMPLETED:
             job.progress = 1.0
         elif printer.provider is PrinterProvider.MOONRAKER:
@@ -529,15 +621,13 @@ def import_runs(
     printer = session.get(Printer, printer_id)
     if printer is None:
         raise LookupError(f"printer {printer_id} not found")
-    # The sentinel Model is created on first use in its own commit, so it is
-    # resolved before this import takes the writer.
-    sentinel = (
-        ensure_unattributed_artifact(session) if model_id is None and runs else None
-    )
     # Serialize imports for this printer before reading its recorded
     # attempts: the writer lock on SQLite, the printer row on PostgreSQL.
     begin_write(session, immediate=True)
     production_attempts.lock_printer(session, printer_id)
+    sentinel = (
+        ensure_unattributed_artifact(session) if model_id is None and runs else None
+    )
     sentinel_model_id = (
         sentinel[1]
         if sentinel is not None
@@ -598,6 +688,10 @@ def import_runs(
                     or_(
                         col(PrintJob.finished_at).is_(None),
                         col(PrintJob.finished_at) >= oldest - CLOCK_TOLERANCE,
+                        col(PrintJob.provider_started_at)
+                        >= oldest - _ID_START_TOLERANCE,
+                        (col(PrintJob.start_requested_at) >= oldest - CLOCK_ERROR_LIMIT)
+                        & col(PrintJob.provider_started_at).is_(None),
                     )
                 )
                 .where(
@@ -628,6 +722,7 @@ def import_runs(
                     ProductionAttempt.printer_id == printer_id,
                     or_(
                         ~col(ProductionAttempt.is_current),
+                        production_attempts.finished_outside_history(),
                         (col(ProductionAttempt.source) == "manual")
                         & col(ProductionAttempt.provider_started_at).is_not(None),
                     ),
@@ -678,9 +773,17 @@ def import_runs(
         recorded_job = pairs.get(run.index)
         report = _reported_spools(reported)
         if isinstance(recorded_job, ProductionAttempt):
+            was_completed = recorded_job.state is PrintJobState.COMPLETED
             updated = production_attempts.reconcile_history(
                 recorded_job, reported, run.state, report
             )
+            if (
+                recorded_job.source is ProductionAttemptSource.VAULT
+                and recorded_job.state is PrintJobState.COMPLETED
+                and not was_completed
+                and recorded_job.file_id is not None
+            ):
+                newly_completed_file_ids.add(recorded_job.file_id)
             if updated and recorded_job.id is not None:
                 changed_attempts.add(recorded_job.id)
             results[run.index] = RunImport(
@@ -701,7 +804,14 @@ def import_runs(
                 and recorded_job.error
                 not in (dispatch_leases.OUTCOME_UNKNOWN, _DISAPPEARED)
             )
+            was_completed = recorded_job.state is PrintJobState.COMPLETED
             updated = _complete_recorded(session, recorded_job, run, printer)
+            if (
+                recorded_job.source == "vault"
+                and recorded_job.state is PrintJobState.COMPLETED
+                and not was_completed
+            ):
+                newly_completed_file_ids.add(recorded_job.file_id)
             attach = (
                 recorded_job.model_id == sentinel_model_id
                 and run.file_id is not None
@@ -714,8 +824,6 @@ def import_runs(
                 assert run.file_id is not None and run.model_id is not None
                 recorded_job.file_id = run.file_id
                 recorded_job.model_id = run.model_id
-                if recorded_job.state is PrintJobState.COMPLETED:
-                    newly_completed_file_ids.add(run.file_id)
             recorded_runs[recorded_job.id] = (recorded_job, reported, end_observed)
             if (
                 recorded_job.spool_selection_target is not None
@@ -772,8 +880,6 @@ def import_runs(
             job.filament_g_effective, job.cost = print_results.completion_cost(
                 job, md, profiles
             )
-            if run.file_id is not None:
-                newly_completed_file_ids.add(run.file_id)
         new_jobs.append((job, reported))
         results[run.index] = RunImport(reported, run.file_id, imported=True)
 
@@ -808,15 +914,7 @@ def import_runs(
     session.commit()
 
     if newly_completed_file_ids and auto_mark_known_good_enabled(session):
-        begin_write(session, immediate=True)
-        promoted = session.exec(
-            select(File)
-            .where(col(File.id).in_(newly_completed_file_ids))
-            .with_for_update()
-        ).all()
-        for file in promoted:
-            print_results.promote_if_eligible(file)
-        session.commit()
+        print_results.mark_known_good(session, newly_completed_file_ids)
 
     if any(result.imported or result.updated for result in results.values()):
         nudge_projection()

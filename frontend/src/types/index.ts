@@ -65,6 +65,7 @@ export type {
   DerivativeRead,
   FilePlate,
   FilePlates,
+  PlatePlacementIssue,
   PlateRegion,
   WorkLane,
   WorkDefinition,
@@ -98,6 +99,7 @@ export type {
   CollectionCreate,
   TagCreate,
   CollectionLookupRead,
+  CollectionReadmeRead,
   CollectionNodeRead,
   CollectionPage,
   CollectionCover,
@@ -121,6 +123,7 @@ export type {
   StorageHealthRead,
   StorageRootRole,
   StorageRootEnrollmentRead,
+  StorageWriteState,
 } from "./config";
 
 export type {
@@ -144,6 +147,7 @@ export type {
   CompatibilityVerdict,
   PrinterRole,
   PrinterAccess,
+  CameraRole,
   PrinterPermissionRead,
   PrinterRead,
   PrinterFileRead,
@@ -176,6 +180,12 @@ export type {
 } from "./printers";
 
 export type {
+  CollectionGrantCreate,
+  CollectionGrantPage,
+  CollectionGrantRead,
+  UserAccessCounts,
+  UserAccessOverview,
+  UserPrinterAccess,
   AuthProvidersRead,
   ApiKeyAccess,
   ApiKeyOptions,
@@ -287,10 +297,6 @@ export type {
   BrowserDevicePatch,
   BrowserDeviceRead,
   BrowserPairingCreateRead,
-  CaptureProvider,
-  CultsConnectRequest,
-  OAuthAuthorizeRead,
-  ProviderConnectionRead,
-} from "./provider-connections";
+} from "./browser-pairings";
 
 export type { TrashedMultipartModelRead, MultipartTrashPurgeRead } from "./multipart-models";

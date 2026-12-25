@@ -41,6 +41,7 @@ from app.db.models import (
     User,
 )
 from app.db.projections import content_changed
+from app.db.scopes import live
 from app.db.transactions import begin_write, rollback_on_failure
 from app.modules.administration import audit
 from app.modules.identity import rbac
@@ -389,7 +390,7 @@ def versions_with_live_gcode(session: Session, model_id: int) -> set[int]:
 
 def _editable_model(session: Session, actor: User, model_id: int) -> Model:
     model = session.exec(
-        select(Model).where(Model.id == model_id, col(Model.deleted_at).is_(None))
+        select(Model).where(Model.id == model_id, live(Model))
     ).first()
     if model is None:
         raise OperationError("model_not_found", kind=ErrorKind.NOT_FOUND)

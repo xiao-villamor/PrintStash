@@ -8,7 +8,6 @@ its read configuration.
 from __future__ import annotations
 
 import json
-from datetime import datetime
 from enum import StrEnum
 from typing import Annotated, Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -24,9 +23,11 @@ from app.modules.analytics.metric_catalog import (
     CalendarGrain,
     MetricFilter,
     MetricKind,
+    SortDirection,
 )
 from app.schemas.cost_reports import MAX_DAYS
 from app.schemas.expenses import CurrencyCode
+from app.schemas.instants import UtcInstant
 
 # The Overview renders every panel at once, so it stays small. A dashboard
 # pages its panels on screen, so only one page reads at a time and it can
@@ -87,11 +88,6 @@ CATALOG_PANEL_METRICS = frozenset(MetricKind) - _DEDICATED
 class ListSort(StrEnum):
     VALUE = "value"
     NAME = "name"
-
-
-class SortDirection(StrEnum):
-    ASCENDING = "asc"
-    DESCENDING = "desc"
 
 
 class _PanelLayout(BaseModel):
@@ -239,7 +235,9 @@ class DashboardCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     name: DashboardName
-    panels: list[DashboardPanel] = Field(default_factory=list, max_length=MAX_DASHBOARD_PANELS)
+    panels: list[DashboardPanel] = Field(
+        default_factory=list, max_length=MAX_DASHBOARD_PANELS
+    )
 
     @model_validator(mode="after")
     def _panels_distinct(self) -> DashboardCreate:
@@ -251,7 +249,9 @@ class DashboardUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     name: DashboardName | None = None
-    panels: list[DashboardPanel] | None = Field(default=None, max_length=MAX_DASHBOARD_PANELS)
+    panels: list[DashboardPanel] | None = Field(
+        default=None, max_length=MAX_DASHBOARD_PANELS
+    )
 
     @model_validator(mode="after")
     def _panels_distinct(self) -> DashboardUpdate:
@@ -264,8 +264,8 @@ class DashboardRead(BaseModel):
     id: int
     name: str
     panels: list[DashboardPanel]
-    created_at: datetime
-    updated_at: datetime
+    created_at: UtcInstant
+    updated_at: UtcInstant
 
 
 class OverviewRead(BaseModel):

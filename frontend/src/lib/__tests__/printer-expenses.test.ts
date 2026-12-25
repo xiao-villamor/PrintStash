@@ -2,6 +2,7 @@
  * Published print measurements supply defaults only for configured costs.
  * A custom value, including zero, takes precedence over the catalog.
  */
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import {
   averagePrintPower,

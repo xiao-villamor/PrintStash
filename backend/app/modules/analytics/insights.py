@@ -6,6 +6,7 @@ from pathlib import Path
 
 from sqlalchemy import and_, or_
 from sqlmodel import Session, col, select
+from sqlmodel.sql.expression import Select
 
 from app.core.time import ensure_utc, utcnow
 from app.db.models import (
@@ -151,17 +152,6 @@ def reconcile_duration(
         ] = row
     for evidence in findings:
         subject = evidence.subject
-        values = dict(
-            direction=evidence.direction,
-            n=evidence.n,
-            flagged=evidence.flagged,
-            reference_n=evidence.reference_n,
-            reference_flagged=evidence.reference_flagged,
-            duration_factor=evidence.duration_factor,
-            q_value=evidence.q_value,
-            daily_evidence=encode_daily_evidence(evidence.daily_evidence),
-            observed_through=through,
-        )
         row = existing.pop(subject, None)
         if row is None:
             row = InsightFinding(
@@ -170,16 +160,24 @@ def reconcile_duration(
                 filament_profile_id=subject.filament_profile_id,
                 slicer_name=subject.slicer_name,
                 opened_at=through,
-                **values,
+                observed_through=through,
             )
-            session.add(row)
         else:
             if row.resolved_at is None and row.direction is not evidence.direction:
                 close_episode(session, row, through)
             if row.resolved_at is not None:
                 row.opened_at = through
                 row.resolved_at = None
-            row.sqlmodel_update(values)
+        row.direction = evidence.direction
+        row.n = evidence.n
+        row.flagged = evidence.flagged
+        row.reference_n = evidence.reference_n
+        row.reference_flagged = evidence.reference_flagged
+        row.duration_factor = evidence.duration_factor
+        row.q_value = evidence.q_value
+        row.daily_evidence = encode_daily_evidence(evidence.daily_evidence)
+        row.observed_through = through
+        session.add(row)
 
     for row in existing.values():
         if row.resolved_at is None:
@@ -215,13 +213,13 @@ def active_duration_findings(
     filament_profile_id: int | None = None,
 ) -> list[DurationInsight]:
     query = (
-        select(
+        Select[InsightFinding, str, str, int | None, bool | None, float | None](
             InsightFinding,
-            Printer.name,
-            FilamentProfile.name,
-            FilamentProfile.spoolman_filament_id,
-            InsightFeedback.helpful,
-            DurationCorrection.factor,
+            col(Printer.name),
+            col(FilamentProfile.name),
+            col(FilamentProfile.spoolman_filament_id),
+            col(InsightFeedback.helpful),
+            col(DurationCorrection.factor),
         )
         .join(Printer, col(Printer.id) == col(InsightFinding.printer_id))
         .join(
@@ -231,9 +229,9 @@ def active_duration_findings(
         .outerjoin(
             InsightFeedback,
             and_(
-                InsightFeedback.finding_id == InsightFinding.id,
-                InsightFeedback.opened_at == InsightFinding.opened_at,
-                InsightFeedback.user_id == user_id,
+                col(InsightFeedback.finding_id) == col(InsightFinding.id),
+                col(InsightFeedback.opened_at) == col(InsightFinding.opened_at),
+                col(InsightFeedback.user_id) == user_id,
             ),
         )
         .outerjoin(

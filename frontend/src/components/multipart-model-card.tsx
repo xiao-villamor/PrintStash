@@ -4,6 +4,7 @@ import type { LibraryEntry } from "@/features/library/navigation-state";
 import { LibraryItemLink } from "@/features/library/navigation";
 import { useMultipartPublication } from "@/features/library/multipart";
 import { useLibraryStar } from "@/features/library/mutations";
+import { isUnknownOutcome, writeFailure } from "@/lib/errors";
 import { uiText } from "@/lib/locale";
 import { useUiLocale, useI18n } from "@/lib/i18n";
 import { LibraryCardSelection } from "@/components/library-card-selection";
@@ -65,7 +66,12 @@ export function MultipartModelCard({
     try {
       await starMutation.mutateAsync({ kind: "multipart", id: item.id, starred: !starred });
     } catch (cause) {
-      if (isCurrent()) toast.error(multipartError(cause, t, "multipart.favoriteError"));
+      if (isCurrent())
+        toast.error(
+          isUnknownOutcome(cause)
+            ? writeFailure(cause)
+            : multipartError(cause, t, "multipart.favoriteError"),
+        );
     }
   }
 

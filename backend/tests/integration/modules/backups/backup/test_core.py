@@ -21,7 +21,7 @@ import sqlite3
 import tarfile
 import threading
 import time
-from datetime import timedelta
+from datetime import datetime, timedelta
 from functools import partial
 from pathlib import Path
 from typing import Callable, Iterator
@@ -43,6 +43,7 @@ import app.modules.backups.backup.recovery as backup_recovery
 import app.modules.backups.backup.restore as backup_restore
 import app.modules.backups.backup.restore_blobs as backup_restore_blobs
 import app.modules.backups.backup.restore_journal as backup_restore_journal
+import app.modules.backups.backup.restore_phases as backup_restore_phases
 import app.modules.backups.backup.snapshot as backup_snapshot
 import app.modules.backups.backup.targets as backup_targets
 import app.modules.backups.backup.verification as backup_verification
@@ -51,9 +52,11 @@ import app.modules.storage.storage_backend.local as storage_local
 import app.modules.storage.storage_ownership as backup_ownership
 import app.runtime.maintenance as backup_maintenance
 from app.core.config import _overlay
+from app.core.time import utcnow
 from app.db.models import (
     SENTINEL_FILE_HASH,
     SENTINEL_MODEL_HASH,
+    CapacityReservation,
     Document,
     DocumentKind,
     File,
@@ -64,8 +67,10 @@ from app.db.models import (
     RestoreMarker,
     StorageDeleteIntent,
     StorageObjectState,
+    SystemConfig,
 )
 from app.modules.backups import backup_destination
+from app.modules.backups.backup import restore_staging as backup_restore_staging
 from app.modules.identity.auth import create_access_token
 from app.modules.storage.storage_backend.runtime import get_backend
 from tests.containers import S3_ACCESS_KEY, S3_SECRET_KEY, s3_endpoint
@@ -77,6 +82,7 @@ from tests.factories import (
     build_print_job,
     build_printer,
     build_provenance_source,
+    build_system_config,
     build_user,
     store_owned_bytes,
 )
@@ -521,20 +527,33 @@ def _auth_headers(env: BackupEnv) -> dict[str, str]:
 
 
 # ---------------------------------------------------------------------------
-# Narrow branch closures: S3 key helper, size-mismatch abort, list_backups
-# merge/dedup, and the "member present but unreadable" edge cases in
-# _read_manifest / _restore_key_map / restore_backup (all local-only, no
-# S3 endpoint needed).
-# ---------------------------------------------------------------------------
-
-
-# ---------------------------------------------------------------------------
 # S3 backup destination (independent from vault storage) — needs a real endpoint
 # ---------------------------------------------------------------------------
 
 # The `s3` marker tells conftest.py these need a real endpoint; it starts one
 # container per run and stops the session if Docker is not available.
 requires_s3 = pytest.mark.s3
+
+
+@pytest.fixture
+def restore_receipts(
+    backup_env: BackupEnv,
+) -> tuple[OwnedStorageObject, OwnedStorageObject]:
+    with backup_env.new_session() as session:
+        archive = build_owned_storage_object(
+            session,
+            key="archive.tar.gz",
+            object_kind="backup",
+            created_at=datetime(2025, 1, 2, 3, 4, 5, 123400),
+        )
+        session.expunge(archive)
+        cache = build_owned_storage_object(
+            session,
+            key="cache.tar.gz",
+            object_kind="backup-cloud-cache",
+            committed_at=datetime(2025, 1, 2, 4, 5, 7),
+        )
+    return archive, cache
 
 
 @pytest.fixture
@@ -583,9 +602,7 @@ def backup_s3_env(backup_env: BackupEnv) -> Iterator[BackupEnv]:
 class TestBackupS3Key:
     def test_backup_s3_key_prefixes_archive_name(self):
         assert (
-            backup_targets._backup_s3_key(
-                "printstash-backup-20240101-000000-abc123.tar.gz"
-            )
+            backup_targets.s3_key("printstash-backup-20240101-000000-abc123.tar.gz")
             == "printstash-backups/printstash-backup-20240101-000000-abc123.tar.gz"
         )
 
@@ -616,7 +633,7 @@ class TestFindBlobs:
         Path(key).unlink()
 
         with pytest.raises(FileNotFoundError):
-            backup_snapshot._find_blobs()
+            backup_creation._find_blobs()
 
 
 class TestCreateBackup:
@@ -645,6 +662,26 @@ class TestCreateBackup:
         assert "manifest.json" in names
         # Two blobs captured under files/.
         assert sum(1 for n in names if n.startswith("files/") and n != "files/") == 2
+
+    def test_a_file_lost_after_the_census_fails_the_backup(
+        self, backup_env: BackupEnv, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _, key = seed_model_with_blob(
+            backup_env, name="Widget", content=b"solid widget\n"
+        )
+        census = backup_creation._find_blobs
+
+        def lose_it_after(session: Session | None = None):
+            found = census(session)
+            Path(key).unlink()
+            return found
+
+        monkeypatch.setattr(backup_creation, "_find_blobs", lose_it_after)
+
+        with pytest.raises(FileNotFoundError):
+            backup_creation.create_backup()
+
+        assert list(backup_env.backup_dir.glob("*.tar.gz")) == []
 
     def test_backs_up_a_model_whose_superseded_thumbnail_is_absent(
         self, backup_env: BackupEnv
@@ -716,7 +753,7 @@ class TestCreateBackup:
         def _boom(*args, **kwargs):
             raise OSError("vanished")
 
-        monkeypatch.setattr(backup_snapshot, "_add_file_to_tar", _boom)
+        monkeypatch.setattr(backup_creation, "_add_file_to_tar", _boom)
 
         with caplog.at_level("ERROR"), pytest.raises(OSError, match="vanished"):
             backup_creation.create_backup()
@@ -738,12 +775,12 @@ class TestCreateBackup:
             backup_env, name="Widget", content=b"solid widget\n"
         )
 
-        real_find_blobs = backup_snapshot._find_blobs
+        real_find_blobs = backup_creation._find_blobs
 
         def _wrong_size(session: Session | None = None):
             return [(k, size + 999) for k, size in real_find_blobs(session)]
 
-        monkeypatch.setattr(backup_snapshot, "_find_blobs", _wrong_size)
+        monkeypatch.setattr(backup_creation, "_find_blobs", _wrong_size)
 
         with (
             caplog.at_level("ERROR"),
@@ -767,7 +804,7 @@ class TestCreateBackup:
         _, key = seed_model_with_blob(
             backup_env, name="Changing Content", content=original
         )
-        real_add = backup_snapshot._add_file_to_tar
+        real_add = backup_creation._add_file_to_tar
 
         def replace_before_stream(
             archive: tarfile.TarFile, source_key: str, member: str
@@ -775,7 +812,7 @@ class TestCreateBackup:
             Path(source_key).write_bytes(replacement)
             return real_add(archive, source_key, member)
 
-        monkeypatch.setattr(backup_snapshot, "_add_file_to_tar", replace_before_stream)
+        monkeypatch.setattr(backup_creation, "_add_file_to_tar", replace_before_stream)
 
         with pytest.raises(RuntimeError, match="backup_blob_hash_changed"):
             backup_creation.create_backup()
@@ -968,7 +1005,7 @@ class TestCreateBackup:
 
         assert store.uploaded == Path(meta.path).read_bytes()
         assert store.upload_observations == [
-            (f"{backup_contracts._BACKUP_S3_PREFIX}{Path(meta.path).name}", True)
+            (f"{backup_targets._KEY_PREFIX}{Path(meta.path).name}", True)
         ]
         with backup_env.new_session() as session:
             rows = session.exec(
@@ -1100,7 +1137,7 @@ class TestValidateCreatedArchivePayload:
         before = archive.read_bytes()
 
         with pytest.raises(error_type, match=error):
-            backup_snapshot._validate_created_archive_payload(archive)
+            backup_archive_format.validate_created_archive(archive)
 
         assert archive.read_bytes() == before
 
@@ -1466,8 +1503,6 @@ class TestReadManifest:
             info.type = tarfile.DIRTYPE
             tar.addfile(info)
 
-        # _read_manifest opens the path itself (gzip + streaming read), so wrap
-        # a gzip copy of the plain tar above for it to consume.
         import gzip
         import shutil
 
@@ -1475,7 +1510,7 @@ class TestReadManifest:
         with open(archive, "rb") as src, gzip.open(gz_archive, "wb") as dst:
             shutil.copyfileobj(src, dst)
 
-        assert backup_archive_format._read_manifest(gz_archive) is None
+        assert backup_archive_format.describe_archive(gz_archive) is None
 
     def test_read_manifest_returns_none_when_no_manifest_member_present(
         self, tmp_path: Path
@@ -1494,7 +1529,7 @@ class TestReadManifest:
             info.size = len(data)
             tar.addfile(info, io.BytesIO(data))
 
-        assert backup_archive_format._read_manifest(gz_archive) is None
+        assert backup_archive_format.describe_archive(gz_archive) is None
 
     def test_read_manifest_returns_none_when_manifest_member_unreadable(
         self, tmp_path: Path
@@ -1510,7 +1545,7 @@ class TestReadManifest:
             info.type = tarfile.DIRTYPE
             tar.addfile(info)
 
-        assert backup_archive_format._read_manifest(archive) is None
+        assert backup_archive_format.describe_archive(archive) is None
 
     def test_read_manifest_returns_none_when_manifest_member_absent(
         self, tmp_path: Path
@@ -1528,7 +1563,7 @@ class TestReadManifest:
             info.size = len(data)
             tar.addfile(info, io.BytesIO(data))
 
-        assert backup_archive_format._read_manifest(archive) is None
+        assert backup_archive_format.describe_archive(archive) is None
 
 
 class TestGetBackupArchivePath:
@@ -1724,7 +1759,7 @@ class TestVerifyBackupOwnership:
             backup_destination, "destination_for_ownership", lambda _row: destination
         )
         monkeypatch.setattr(
-            backup_downloads, "_download_backup_to_local", lambda _meta: cache
+            backup_downloads, "download_backup_to_local", lambda _meta: cache
         )
         monkeypatch.setattr(
             backup_verification, "verify_backup", lambda *_args, **_kwargs: verification
@@ -1861,7 +1896,7 @@ class TestVerifyBackupOwnership:
         def fail(_meta: backup_contracts.BackupMeta) -> Path:
             raise failure
 
-        monkeypatch.setattr(backup_downloads, "_download_backup_to_local", fail)
+        monkeypatch.setattr(backup_downloads, "download_backup_to_local", fail)
 
         result = backup_verification.verify_backup_ownership(row.id)
 
@@ -1886,7 +1921,7 @@ class TestVerifyBackupOwnership:
         verification = self._verification(valid=True)
         cleaned: list[Path] = []
         monkeypatch.setattr(
-            backup_downloads, "_download_backup_to_local", lambda _meta: cache
+            backup_downloads, "download_backup_to_local", lambda _meta: cache
         )
         monkeypatch.setattr(
             backup_verification, "verify_backup", lambda *_args, **_kwargs: verification
@@ -2015,7 +2050,7 @@ class TestDeleteBackup:
             backup_catalogue, "get_backup", lambda *_args, **_kwargs: meta
         )
         monkeypatch.setattr(
-            backup_downloads, "_require_backup_archive_owned", lambda _meta: row
+            backup_downloads, "require_backup_archive_owned", lambda _meta: row
         )
         monkeypatch.setattr(
             backup_destination, "destination_for_ownership", lambda _row: Destination()
@@ -2043,7 +2078,7 @@ class TestDeleteBackup:
         monkeypatch.setattr(
             backup_catalogue, "get_backup", lambda *_args, **_kwargs: meta
         )
-        monkeypatch.setattr(backup_targets, "_get_backup_s3_target", lambda: None)
+        monkeypatch.setattr(backup_targets, "configured_s3_target", lambda: None)
 
         with pytest.raises(
             backup_contracts.BackupOwnershipError,
@@ -2145,7 +2180,7 @@ class TestDeleteBackup:
             VersioningConfiguration={"Status": "Enabled"},
         )
         meta = backup_creation.create_backup()
-        key = backup_targets._backup_s3_key(Path(meta.path).name)
+        key = backup_targets.s3_key(Path(meta.path).name)
         assert s3.head_object(Bucket=backup_targets.settings.backup_s3_bucket, Key=key)
 
         cloud = next(
@@ -2186,7 +2221,7 @@ class TestDeleteBackup:
             caplog.at_level("WARNING", logger="app.modules.backups.backup.downloads"),
             pytest.raises(backup_contracts.BackupOwnershipError),
         ):
-            backup_downloads._require_backup_archive_owned(meta)
+            backup_downloads.require_backup_archive_owned(meta)
 
         [record] = [
             r
@@ -2224,7 +2259,7 @@ class TestDeleteBackup:
             path=key,
             location="s3",
         )
-        target = backup_targets._BackupS3Target(
+        target = backup_targets.BackupS3Target(
             client=object(),
             bucket="vault",
             signature="test",
@@ -2234,13 +2269,13 @@ class TestDeleteBackup:
         def unreachable(_target: object, _candidate: object) -> dict[str, object]:
             raise ConnectionError("https://user:secret@s3.example/vault")
 
-        monkeypatch.setattr(backup_targets, "_s3_head_owned", unreachable)
+        monkeypatch.setattr(backup_targets.BackupS3Target, "head_owned", unreachable)
 
         with (
             caplog.at_level("WARNING", logger="app.modules.backups.backup.downloads"),
             pytest.raises(backup_contracts.BackupOwnershipError),
         ):
-            backup_downloads._require_backup_archive_owned(meta, target=target)
+            backup_downloads.require_backup_archive_owned(meta, target=target)
 
         [record] = [
             r
@@ -2315,11 +2350,11 @@ class TestDownloadBackupToLocal:
         monkeypatch.setattr(backup_targets, "_get_backup_s3", lambda: Store())
         monkeypatch.setattr(
             backup_downloads,
-            "_require_backup_archive_owned",
+            "require_backup_archive_owned",
             lambda *_args, **_kwargs: owned,
         )
 
-        downloaded = backup_downloads._download_backup_to_local(meta)
+        downloaded = backup_downloads.download_backup_to_local(meta)
 
         assert downloaded.is_file()
         assert downloaded.read_bytes() == payload
@@ -2340,7 +2375,7 @@ class TestDownloadBackupToLocal:
             location="local",
         )
         with pytest.raises(FileNotFoundError):
-            backup_downloads._download_backup_to_local(meta)
+            backup_downloads.download_backup_to_local(meta)
 
 
 class TestBackupCacheRecovery:
@@ -2390,7 +2425,7 @@ class TestBackupCacheRecovery:
         monkeypatch.setattr(backup_targets, "_get_backup_s3", lambda: store)
         monkeypatch.setattr(
             backup_downloads,
-            "_require_backup_archive_owned",
+            "require_backup_archive_owned",
             lambda *_args, **_kwargs: remote,
         )
 
@@ -2718,7 +2753,7 @@ class TestBackupCacheRecovery:
         journal = backup_env.backup_dir / ".restore-corrupt.journal"
         journal.write_text("not-json\n", encoding="utf-8")
 
-        assert backup_caches._cache_path_pinned_by_restore_journal("unrelated") is False
+        assert backup_restore_journal.pins_cache("unrelated") is False
 
     def test_ownership_queries_keep_provider_namespaces_separate(
         self, backup_env: BackupEnv
@@ -2747,7 +2782,7 @@ class TestBackupCacheRecovery:
             namespace="first/printstash-backups/",
             provider_ref="first-provider",
         ) == {first_key}
-        rows = backup_catalogue._backup_ownership_rows(
+        rows = backup_catalogue.s3_ownership_rows(
             key="printstash-backups/shared.tar.gz", bucket="first"
         )
         assert [row.provider_ref for row in rows] == ["first-provider"]
@@ -2798,7 +2833,7 @@ class TestBackupCacheRecovery:
         monkeypatch.setattr(backup_targets, "_get_backup_s3", lambda: store)
         monkeypatch.setattr(
             backup_downloads,
-            "_require_backup_archive_owned",
+            "require_backup_archive_owned",
             lambda *_args, **_kwargs: remote,
         )
         real_append = backup_restore_journal._append_restore_journal
@@ -2918,10 +2953,10 @@ class TestBackupCacheRecovery:
             )
             monkeypatch.setattr(
                 backup_downloads,
-                "_require_backup_archive_owned",
+                "require_backup_archive_owned",
                 lambda *_args, r=remote, **_kwargs: r,
             )
-            paths.append(backup_downloads._download_backup_to_local(meta))
+            paths.append(backup_downloads.download_backup_to_local(meta))
         assert paths[0] != paths[1]
         assert all(
             path.parent == backup_env.backup_dir / ".cloud-cache" for path in paths
@@ -2977,7 +3012,7 @@ class TestBackupCacheRecovery:
         )
         monkeypatch.setattr(
             backup_downloads,
-            "_require_backup_archive_owned",
+            "require_backup_archive_owned",
             lambda *_args, **_kwargs: remote,
         )
 
@@ -2985,7 +3020,7 @@ class TestBackupCacheRecovery:
             backup_contracts.BackupOwnershipError,
             match="backup_cache_ownership_unverified",
         ):
-            backup_downloads._download_backup_to_local(meta)
+            backup_downloads.download_backup_to_local(meta)
 
         assert cache_path.read_bytes() == payload
         with backup_env.new_session() as session:
@@ -3049,7 +3084,11 @@ class TestDownloadBackupEndpoints:
 
         restore = client.post(f"/api/v1/backups/{backup_id}/restore", headers=headers)
         assert restore.status_code == 200, restore.text
-        assert restore.json() == {"backup_id": backup_id, "restored_files": 1}
+        assert restore.json() == {
+            "backup_id": backup_id,
+            "restored_files": 1,
+            "lost_credentials": [],
+        }
 
         assert "Endpoint Widget" in _read_model_names(backup_env)
         assert Path(key).read_bytes() == content
@@ -3138,7 +3177,7 @@ class TestRestoreKeyMap:
     def test_restore_key_map_empty_when_manifest_member_unreadable(
         self, tmp_path: Path
     ):
-        """Same "member present but not a regular file" case as _read_manifest,
+        """Same "member present but not a regular file" case as describe_archive,
         but for the restore-side key map."""
         import tarfile
 
@@ -3281,7 +3320,7 @@ class TestStageRestoreArchive:
                 )
             ).one()
             row.size_bytes = stat.st_size
-            row.sha256 = backup_archive_format._sha256_path(archive)
+            row.sha256 = backup_archive_format.sha256_path(archive)
             row.etag = f'"{stat.st_mtime_ns:x}-{stat.st_size:x}"'
             row.device = stat.st_dev
             row.inode = stat.st_ino
@@ -3293,7 +3332,7 @@ class TestStageRestoreArchive:
         # database is created without Alembic's historical index backfills.
         # Keep this test focused on v1 archive compatibility; migration parity
         # is covered by the released-revision migration fixtures.
-        monkeypatch.setattr(backup_restore, "run_migrations", lambda _url: None)
+        monkeypatch.setattr(backup_restore_phases, "run_migrations", lambda _url: None)
 
         backup_restore.restore_backup(meta.id)
 
@@ -3423,6 +3462,79 @@ class TestStageRestoreArchive:
 
 
 class TestRestoreDatabase:
+    @pytest.mark.filterwarnings(
+        r"error::DeprecationWarning:app\.modules\.backups\.backup\.restore_blobs"
+    )
+    def test_restore_preserves_sqlite_receipt_timestamps(
+        self,
+        backup_env: BackupEnv,
+        restore_receipts: tuple[OwnedStorageObject, OwnedStorageObject],
+    ) -> None:
+        archive, cache = restore_receipts
+        archive.committed_at = datetime.fromisoformat("2025-01-02T03:04:06+00:00")
+        cache.created_at = datetime.fromisoformat("2025-01-02T04:05:06.000001+05:30")
+
+        backup_restore_blobs.bind_restored_database(
+            backup_env.db_file, [], archive_ownership=archive, cache_ownership=cache
+        )
+
+        with backup_env.new_session() as session:
+            rows = (
+                session.connection()
+                .exec_driver_sql(
+                    "SELECT key, created_at, committed_at FROM owned_storage_objects "
+                    "WHERE state = 'committed' ORDER BY key"
+                )
+                .all()
+            )
+        assert rows == [
+            (
+                "archive.tar.gz",
+                "2025-01-02 03:04:05.123400",
+                "2025-01-02 03:04:06+00:00",
+            ),
+            ("cache.tar.gz", "2025-01-02 04:05:06.000001+05:30", "2025-01-02 04:05:07"),
+        ]
+
+    def test_restore_binds_receipts_to_current_storage_identity(
+        self,
+        backup_env: BackupEnv,
+        restore_receipts: tuple[OwnedStorageObject, OwnedStorageObject],
+    ) -> None:
+        archive, cache = restore_receipts
+        with backup_env.new_session() as session:
+            build_system_config(session, storage_identity="b" * 64)
+
+        backup_restore_blobs.bind_restored_database(
+            backup_env.db_file, [], archive_ownership=archive, cache_ownership=cache
+        )
+
+        with backup_env.new_session() as session:
+            config = session.exec(select(SystemConfig)).one()
+            assert config.storage_identity == _overlay["storage_identity"]
+
+    def test_invalid_cache_receipt_rolls_back_archive_replacement(
+        self,
+        backup_env: BackupEnv,
+        restore_receipts: tuple[OwnedStorageObject, OwnedStorageObject],
+    ) -> None:
+        archive, cache = restore_receipts
+        cache.publication_generation = ""
+
+        with pytest.raises(
+            sqlite3.IntegrityError, match="publication_generation_present"
+        ):
+            backup_restore_blobs.bind_restored_database(
+                backup_env.db_file, [], archive_ownership=archive, cache_ownership=cache
+            )
+
+        with backup_env.new_session() as session:
+            rows = session.exec(select(OwnedStorageObject)).all()
+            assert {(row.id, row.state) for row in rows} == {
+                (archive.id, StorageObjectState.COMMITTED),
+                (cache.id, StorageObjectState.COMMITTED),
+            }
+
     def test_sync_restored_ownership_preserves_exact_provider_identity(
         self, backup_env: BackupEnv
     ) -> None:
@@ -3446,7 +3558,7 @@ class TestRestoreDatabase:
             ctime_ns=3,
         )
         applied = [
-            backup_contracts._AppliedBlob(
+            backup_restore_journal.AppliedBlob(
                 key=key,
                 receipt=receipt,
                 sha256=hashlib.sha256(b"restored").hexdigest(),
@@ -3536,6 +3648,7 @@ class TestRestoreDatabase:
             archive_row = next(row for row in rows if row.key == archive.key)
             assert archive_row.provider_ref == archive.provider_ref
             assert archive_row.object_kind == "backup"
+            assert archive_row.committed_at is None
 
     def test_start_only_journal_does_not_promote_a_matching_stale_marker(
         self, backup_env: BackupEnv, monkeypatch: pytest.MonkeyPatch
@@ -3577,7 +3690,7 @@ class TestRestoreDatabase:
         )
         assert backup_recovery.inspect_restore_recovery() is True
         assert backup_maintenance.restore_in_progress() is True
-        state = backup_restore_journal._load_restore_journal(journal)
+        state = backup_restore_journal.load_restore_journal(journal)
         assert state.database_swap_intent is False
         assert state.database_active is False
 
@@ -3614,6 +3727,58 @@ class TestRestoreDatabase:
         journal = backup_env.backup_dir / f".restore-{meta.id}.journal"
         assert not journal.exists()
         assert Path(key).read_bytes() == b"inactive-marker"
+
+    def test_a_swap_intent_that_omits_an_archived_file_is_not_resumed(
+        self, backup_env: BackupEnv, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The swap comes after every file, so the journal must prove each of them."""
+        _, kept_key = seed_model_with_blob(backup_env, name="Kept", content=b"kept")
+        _, omitted_key = seed_model_with_blob(
+            backup_env, name="Omitted", content=b"omitted"
+        )
+        meta = backup_creation.create_backup()
+        Path(kept_key).unlink()
+        Path(omitted_key).unlink()
+        real_append = backup_restore_journal._append_restore_journal
+
+        def interrupt_at_swap(path: Path, event: dict[str, object]) -> None:
+            real_append(path, event)
+            if event.get("event") == "database_swap_intent":
+                raise KeyboardInterrupt
+
+        with monkeypatch.context() as interrupted:
+            interrupted.setattr(
+                backup_restore_journal, "_append_restore_journal", interrupt_at_swap
+            )
+            with pytest.raises(KeyboardInterrupt):
+                backup_restore.restore_backup(meta.id)
+        journal = backup_env.backup_dir / f".restore-{meta.id}.journal"
+        records = [json.loads(line) for line in journal.read_text().splitlines()]
+        journal.write_text(
+            "".join(
+                json.dumps(record, sort_keys=True) + "\n"
+                for record in records
+                if record.get("key") != omitted_key
+            )
+        )
+        before_journal = journal.read_bytes()
+        state = backup_restore_journal.load_restore_journal(journal)
+        assert state.database_swap_intent
+        assert set(state.published) == {kept_key}
+
+        try:
+            with pytest.raises(
+                backup_maintenance.RestoreConflictError,
+                match="restore_journal_invalid",
+            ):
+                backup_restore.restore_backup(meta.id)
+
+            assert backup_maintenance.restore_in_progress()
+            assert journal.read_bytes() == before_journal
+            assert Path(kept_key).read_bytes() == b"kept"
+            assert Path(omitted_key).read_bytes() == b"omitted"
+        finally:
+            backup_maintenance.end_restore_maintenance()
 
     def test_active_marker_ack_is_durable_before_terminal_completion(
         self, backup_env: BackupEnv, monkeypatch: pytest.MonkeyPatch
@@ -3686,18 +3851,18 @@ class TestRestoreDatabase:
         )
         meta = backup_creation.create_backup()
         Path(key).unlink()
-        real_remove = backup_restore_journal._remove_restore_journal
+        real_remove = backup_restore_journal.remove_restore_journal
 
         def leave_terminal_journal(path: Path) -> None:
             raise KeyboardInterrupt
 
         monkeypatch.setattr(
-            backup_restore_journal, "_remove_restore_journal", leave_terminal_journal
+            backup_restore_journal, "remove_restore_journal", leave_terminal_journal
         )
         with pytest.raises(KeyboardInterrupt):
             backup_restore.restore_backup(meta.id)
         monkeypatch.setattr(
-            backup_restore_journal, "_remove_restore_journal", real_remove
+            backup_restore_journal, "remove_restore_journal", real_remove
         )
 
         journal = backup_env.backup_dir / f".restore-{meta.id}.journal"
@@ -3740,6 +3905,7 @@ class TestRestoreDatabase:
         self,
         backup_env: BackupEnv,
         monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
         mutation: str,
     ) -> None:
         _, key = seed_model_with_blob(
@@ -3776,6 +3942,7 @@ class TestRestoreDatabase:
         ):
             backup_restore.restore_backup(meta.id)
 
+        assert f"{key} is missing or changed" in caplog.text
         assert journal.read_bytes() == before_journal
         assert (Path(key).read_bytes() if Path(key).exists() else None) == before_bytes
         backup_maintenance.end_restore_maintenance()
@@ -3927,7 +4094,11 @@ class TestRestoreDatabase:
 
         result = backup_restore.restore_backup(meta.id)
 
-        assert result == {"backup_id": meta.id, "restored_files": 1}
+        assert result == {
+            "backup_id": meta.id,
+            "restored_files": 1,
+            "lost_credentials": [],
+        }
         assert Path(key).read_bytes() == content
 
     def test_restore_rejects_identical_archive_at_a_replaced_inode(
@@ -4048,7 +4219,11 @@ class TestRestoreDatabase:
 
         result = backup_restore.restore_backup(meta.id)
 
-        assert result == {"backup_id": meta.id, "restored_files": 1}
+        assert result == {
+            "backup_id": meta.id,
+            "restored_files": 1,
+            "lost_credentials": [],
+        }
         assert _read_model_names(backup_env) == ["Matching Widget"]
         assert Path(key).read_bytes() == content
 
@@ -4082,7 +4257,7 @@ class TestRestoreDatabase:
         def _boom(*args, **kwargs):
             raise RuntimeError("simulated failure mid-restore")
 
-        monkeypatch.setattr(backup_downloads, "_download_backup_to_local", _boom)
+        monkeypatch.setattr(backup_downloads, "download_backup_to_local", _boom)
 
         with pytest.raises(RuntimeError):
             backup_restore.restore_backup(meta.id)
@@ -4195,42 +4370,76 @@ class TestRestoreDatabase:
         staged = backup_env.root / "staged-duplicate.bin"
         staged.write_bytes(content)
         key = str(backup_env.data_dir / "duplicate-destination.bin")
-        blob = backup_contracts._StagedBlob(
+        blob = backup_restore_staging.StagedBlob(
             key=key,
             path=staged,
             size=len(content),
             sha256="0" * 64,
             namespace=get_backend().namespace_for(key),
         )
+        journal = backup_env.root / ".restore-duplicate.journal"
+        journal_state = backup_restore_journal.prepare_restore_journal(
+            journal, backup_id="duplicate", archive_sha256="0" * 64, blobs=[blob, blob]
+        )
 
         with pytest.raises(
             backup_maintenance.RestoreConflictError,
             match="restore_duplicate_destination",
         ):
-            backup_restore_blobs._apply_staged_blobs(
-                [blob, blob], backup_env.root / "rollback"
+            backup_restore_blobs.apply_staged_blobs(
+                [blob, blob],
+                journal_path=journal,
+                journal_state=journal_state,
             )
 
         assert not Path(key).exists()
 
-    def test_restore_rolls_back_blob_when_database_restore_fails(
-        self, backup_env: BackupEnv, monkeypatch: pytest.MonkeyPatch
+    @pytest.mark.parametrize("failure", ["swap", "announcement-not-synced"])
+    def test_restore_waits_for_a_retry_when_database_restore_fails(
+        self, backup_env: BackupEnv, monkeypatch: pytest.MonkeyPatch, failure: str
     ) -> None:
+        """Once the journal announces the swap, only a retry may settle it."""
+        content = b"database-failure"
         _, key = seed_model_with_blob(
-            backup_env, name="Database Failure", content=b"database-failure"
+            backup_env, name="Database Failure", content=content
         )
         meta = backup_creation.create_backup()
         Path(key).unlink()
-        monkeypatch.setattr(
-            backup_snapshot,
-            "_restore_database_from_path",
-            lambda _path: (_ for _ in ()).throw(OSError("database failed")),
-        )
+        seed_model_with_blob(backup_env, name="Added since", content=b"live")
+        journal = backup_env.backup_dir / f".restore-{meta.id}.journal"
+        append = backup_restore_journal._append_restore_journal
 
-        with pytest.raises(OSError, match="database failed"):
-            backup_restore.restore_backup(meta.id)
+        def no_room(_database: Path) -> None:
+            raise OSError("database or disk is full")
 
-        assert not Path(key).exists()
+        def not_synced(path: Path, entry: dict[str, object]) -> None:
+            append(path, entry)
+            if entry["event"] == "database_swap_intent":
+                raise OSError("database or disk is full")
+
+        with monkeypatch.context() as full:
+            if failure == "swap":
+                full.setattr(backup_snapshot, "restore_database_from_path", no_room)
+            else:
+                full.setattr(
+                    backup_restore_journal, "_append_restore_journal", not_synced
+                )
+            with pytest.raises(OSError, match="disk is full"):
+                backup_restore.restore_backup(meta.id)
+
+        assert backup_maintenance.restore_in_progress()
+        assert Path(key).read_bytes() == content
+        assert sorted(_read_model_names(backup_env)) == [
+            "Added since",
+            "Database Failure",
+        ]
+
+        backup_restore.restore_backup(meta.id)
+
+        assert not backup_maintenance.restore_in_progress()
+        assert _read_model_names(backup_env) == ["Database Failure"]
+        assert Path(key).read_bytes() == content
+        assert not journal.exists()
 
     def test_restore_finishes_forward_when_database_swap_reports_after_commit(
         self, backup_env: BackupEnv, monkeypatch: pytest.MonkeyPatch
@@ -4241,14 +4450,14 @@ class TestRestoreDatabase:
         )
         meta = backup_creation.create_backup()
         Path(key).unlink()
-        real_restore = backup_snapshot._restore_database_from_path
+        real_restore = backup_snapshot.restore_database_from_path
 
         def swap_then_raise(path: Path) -> None:
             real_restore(path)
             raise OSError("acknowledgement lost")
 
         monkeypatch.setattr(
-            backup_snapshot, "_restore_database_from_path", swap_then_raise
+            backup_snapshot, "restore_database_from_path", swap_then_raise
         )
 
         result = backup_restore.restore_backup(meta.id)
@@ -4320,7 +4529,7 @@ class TestRestoreDatabase:
         Path(key).unlink()
         monkeypatch.setattr(
             backup_snapshot,
-            "_restore_database_from_path",
+            "restore_database_from_path",
             lambda _path: (_ for _ in ()).throw(OSError("swap uncertain")),
         )
         monkeypatch.setattr(
@@ -4337,6 +4546,9 @@ class TestRestoreDatabase:
                 backup_restore.restore_backup(meta.id)
             assert backup_maintenance.restore_in_progress() is True
             assert Path(key).exists() is True
+            with backup_env.new_session() as session:
+                reserved = session.exec(select(CapacityReservation.operation_id)).all()
+            assert reserved == [f"restore:{meta.id}"]
         finally:
             backup_maintenance.end_restore_maintenance()
 
@@ -4348,7 +4560,7 @@ class TestRestoreDatabase:
         )
         meta = backup_creation.create_backup()
         Path(key).unlink()
-        real_apply = backup_restore_blobs._apply_staged_blobs
+        real_apply = backup_restore_blobs.apply_staged_blobs
 
         def mutate_after_apply(*args, **kwargs):
             result = real_apply(*args, **kwargs)
@@ -4356,7 +4568,7 @@ class TestRestoreDatabase:
             return result
 
         monkeypatch.setattr(
-            backup_restore_blobs, "_apply_staged_blobs", mutate_after_apply
+            backup_restore_blobs, "apply_staged_blobs", mutate_after_apply
         )
 
         with pytest.raises(
@@ -5225,7 +5437,7 @@ class TestPurgeOldBackups:
             / "printstash-backup-20200101-000000-badc0ffeeb00.tar.gz"
         )
         manifest = {
-            "version": backup_contracts.MANIFEST_VERSION,
+            "version": backup_archive_format.MANIFEST_VERSION,
             "created_at": "not-a-real-timestamp",
             "app_version": "0.0.0",
             "storage_backend": "local",
@@ -5322,6 +5534,32 @@ class TestPurgeOldBackups:
             ("unverifiable", "first-source"),
             ("deletable", "second-source"),
         ]
+
+    def test_retention_zero_keeps_a_backup_of_any_age(
+        self, backup_env: BackupEnv, monkeypatch: pytest.MonkeyPatch
+    ):
+        monkeypatch.setattr(
+            backup_creation, "utcnow", lambda: utcnow() - timedelta(days=60)
+        )
+        old = backup_creation.create_backup()
+
+        removed = backup_deletion.purge_old_backups(retain_days=0)
+
+        assert removed == 0
+        assert old.id in {meta.id for meta in backup_catalogue.list_backups()}
+
+    def test_purge_keeps_a_backup_one_day_inside_its_retention(
+        self, backup_env: BackupEnv, monkeypatch: pytest.MonkeyPatch
+    ):
+        monkeypatch.setattr(
+            backup_creation, "utcnow", lambda: utcnow() - timedelta(days=44)
+        )
+        kept = backup_creation.create_backup()
+
+        removed = backup_deletion.purge_old_backups(retain_days=45)
+
+        assert removed == 0
+        assert kept.id in {meta.id for meta in backup_catalogue.list_backups()}
 
 
 class TestDocument:
@@ -5434,7 +5672,7 @@ class TestRaises:
         def _boom(*args, **kwargs):
             raise RuntimeError("simulated failure mid-restore")
 
-        monkeypatch.setattr(backup_downloads, "_download_backup_to_local", _boom)
+        monkeypatch.setattr(backup_downloads, "download_backup_to_local", _boom)
 
         with pytest.raises(RuntimeError):
             backup_restore.restore_backup(meta.id)
@@ -5553,11 +5791,11 @@ class TestDiscoverUnownedS3Backups:
         seed_model_with_blob(backup_env, name="S3 discovery", content=b"discovery")
         meta = backup_creation.create_backup()
         payload = Path(meta.path).read_bytes()
-        key = f"{backup_contracts._LEGACY_BACKUP_S3_PREFIX}{Path(meta.path).name}"
+        key = f"{backup_targets._LEGACY_KEY_PREFIX}{Path(meta.path).name}"
         store = _BackupObjectStore(payload, "unused")
 
         def pages(**kwargs: object) -> list[dict[str, object]]:
-            if kwargs["Prefix"] == backup_contracts._LEGACY_BACKUP_S3_PREFIX:
+            if kwargs["Prefix"] == backup_targets._LEGACY_KEY_PREFIX:
                 return [{"Contents": [{"Key": key, "Size": len(payload)}]}]
             return [{"Contents": []}]
 
@@ -5573,12 +5811,12 @@ class TestDiscoverUnownedS3Backups:
         assert candidate["backup_id"] == meta.id
         assert candidate["size_bytes"] == len(payload)
         assert candidate["namespace"] == (
-            f"archive-bucket/{backup_contracts._LEGACY_BACKUP_S3_PREFIX}"
+            f"archive-bucket/{backup_targets._LEGACY_KEY_PREFIX}"
         )
         assert candidate["archive_sha256"] == hashlib.sha256(payload).hexdigest()
         assert candidate["source_ref"] == backup_targets.source_reference(
             location="s3",
-            namespace=f"archive-bucket/{backup_contracts._LEGACY_BACKUP_S3_PREFIX}",
+            namespace=f"archive-bucket/{backup_targets._LEGACY_KEY_PREFIX}",
             path=key,
             provider_ref=backup_targets._backup_provider_ref(
                 backup_targets._backup_s3_config()
@@ -5595,18 +5833,18 @@ class TestDiscoverUnownedS3Backups:
         )
         meta = backup_creation.create_backup()
         payload = Path(meta.path).read_bytes()
-        key = f"{backup_contracts._BACKUP_S3_PREFIX}{Path(meta.path).name}"
+        key = f"{backup_targets._KEY_PREFIX}{Path(meta.path).name}"
         store = _BackupObjectStore(payload, "unused")
 
         def pages(**kwargs: object) -> list[dict[str, object]]:
-            if kwargs["Prefix"] == backup_contracts._BACKUP_S3_PREFIX:
+            if kwargs["Prefix"] == backup_targets._KEY_PREFIX:
                 return [{"Contents": [{"Key": key, "Size": len(payload)}]}]
             return [{"Contents": []}]
 
         store.paginate = pages  # type: ignore[method-assign]
         monkeypatch.setitem(_overlay, "backup_s3_bucket", "archive-bucket")
         monkeypatch.setattr(backup_targets, "_get_backup_s3", lambda: store)
-        namespace = f"archive-bucket/{backup_contracts._BACKUP_S3_PREFIX}"
+        namespace = f"archive-bucket/{backup_targets._KEY_PREFIX}"
         with backup_env.new_session() as session:
             session.add(
                 OwnedStorageObject(
@@ -5648,7 +5886,7 @@ class TestAdoptS3Backup:
         seed_model_with_blob(backup_env, name="S3 ref mismatch", content=b"adoption")
         meta = backup_creation.create_backup()
         payload = Path(meta.path).read_bytes()
-        key = f"{backup_contracts._LEGACY_BACKUP_S3_PREFIX}{Path(meta.path).name}"
+        key = f"{backup_targets._LEGACY_KEY_PREFIX}{Path(meta.path).name}"
         monkeypatch.setitem(_overlay, "backup_s3_bucket", "archive-bucket")
         monkeypatch.setattr(
             backup_targets,
@@ -5671,15 +5909,15 @@ class TestAdoptS3Backup:
         seed_model_with_blob(backup_env, name="S3 digest mismatch", content=b"adoption")
         meta = backup_creation.create_backup()
         payload = Path(meta.path).read_bytes()
-        key = f"{backup_contracts._BACKUP_S3_PREFIX}{Path(meta.path).name}"
+        key = f"{backup_targets._KEY_PREFIX}{Path(meta.path).name}"
         store = _BackupObjectStore(payload, "unused")
         monkeypatch.setitem(_overlay, "backup_s3_bucket", "archive-bucket")
         monkeypatch.setattr(backup_targets, "_get_backup_s3", lambda: store)
-        target = backup_targets._get_backup_s3_target()
+        target = backup_targets.configured_s3_target()
         assert target is not None
         source_ref = backup_targets.source_reference(
             location="s3",
-            namespace=f"archive-bucket/{backup_contracts._BACKUP_S3_PREFIX}",
+            namespace=f"archive-bucket/{backup_targets._KEY_PREFIX}",
             path=key,
             provider_ref=target.provider_ref,
         )
@@ -5699,7 +5937,7 @@ class TestAdoptS3Backup:
         seed_model_with_blob(backup_env, name="S3 replacement", content=b"adoption")
         meta = backup_creation.create_backup()
         payload = Path(meta.path).read_bytes()
-        key = f"{backup_contracts._BACKUP_S3_PREFIX}{Path(meta.path).name}"
+        key = f"{backup_targets._KEY_PREFIX}{Path(meta.path).name}"
 
         class ReplacedObjectStore(_BackupObjectStore):
             def get_object(self, **kwargs: object) -> dict[str, object]:
@@ -5710,11 +5948,11 @@ class TestAdoptS3Backup:
         store = ReplacedObjectStore(payload, "unused")
         monkeypatch.setitem(_overlay, "backup_s3_bucket", "archive-bucket")
         monkeypatch.setattr(backup_targets, "_get_backup_s3", lambda: store)
-        target = backup_targets._get_backup_s3_target()
+        target = backup_targets.configured_s3_target()
         assert target is not None
         source_ref = backup_targets.source_reference(
             location="s3",
-            namespace=f"archive-bucket/{backup_contracts._BACKUP_S3_PREFIX}",
+            namespace=f"archive-bucket/{backup_targets._KEY_PREFIX}",
             path=key,
             provider_ref=target.provider_ref,
         )
@@ -5746,7 +5984,7 @@ class TestAdoptS3Backup:
         seed_model_with_blob(backup_env, name="S3 invalid archive", content=b"adoption")
         meta = backup_creation.create_backup()
         payload = Path(meta.path).read_bytes()
-        key = f"{backup_contracts._BACKUP_S3_PREFIX}{Path(meta.path).name}"
+        key = f"{backup_targets._KEY_PREFIX}{Path(meta.path).name}"
         store = _BackupObjectStore(payload, "unused")
         monkeypatch.setitem(_overlay, "backup_s3_bucket", "archive-bucket")
         monkeypatch.setattr(backup_targets, "_get_backup_s3", lambda: store)
@@ -5755,11 +5993,11 @@ class TestAdoptS3Backup:
             "_validate_archive_for_adoption",
             lambda _path: (_ for _ in ()).throw(RuntimeError(validation_error)),
         )
-        target = backup_targets._get_backup_s3_target()
+        target = backup_targets.configured_s3_target()
         assert target is not None
         source_ref = backup_targets.source_reference(
             location="s3",
-            namespace=f"archive-bucket/{backup_contracts._BACKUP_S3_PREFIX}",
+            namespace=f"archive-bucket/{backup_targets._KEY_PREFIX}",
             path=key,
             provider_ref=target.provider_ref,
         )
@@ -5779,15 +6017,15 @@ class TestAdoptS3Backup:
         seed_model_with_blob(backup_env, name="S3 adoption", content=b"adoption")
         meta = backup_creation.create_backup()
         payload = Path(meta.path).read_bytes()
-        key = f"{backup_contracts._BACKUP_S3_PREFIX}{Path(meta.path).name}"
+        key = f"{backup_targets._KEY_PREFIX}{Path(meta.path).name}"
         store = _BackupObjectStore(payload, "unused")
         monkeypatch.setitem(_overlay, "backup_s3_bucket", "archive-bucket")
         monkeypatch.setattr(backup_targets, "_get_backup_s3", lambda: store)
-        target = backup_targets._get_backup_s3_target()
+        target = backup_targets.configured_s3_target()
         assert target is not None
         source_ref = backup_targets.source_reference(
             location="s3",
-            namespace=f"archive-bucket/{backup_contracts._BACKUP_S3_PREFIX}",
+            namespace=f"archive-bucket/{backup_targets._KEY_PREFIX}",
             path=key,
             provider_ref=target.provider_ref,
         )
@@ -5810,9 +6048,7 @@ class TestAdoptS3Backup:
                 )
             ).one()
             assert row.state is StorageObjectState.COMMITTED
-            assert (
-                row.namespace == f"archive-bucket/{backup_contracts._BACKUP_S3_PREFIX}"
-            )
+            assert row.namespace == f"archive-bucket/{backup_targets._KEY_PREFIX}"
             assert row.size_bytes == len(payload)
             assert row.sha256 == digest
             assert row.etag == '"archive-etag"'
@@ -5828,13 +6064,13 @@ class TestAdoptS3Backup:
         )
         meta = backup_creation.create_backup()
         payload = Path(meta.path).read_bytes()
-        key = f"{backup_contracts._BACKUP_S3_PREFIX}{Path(meta.path).name}"
+        key = f"{backup_targets._KEY_PREFIX}{Path(meta.path).name}"
         store = _BackupObjectStore(payload, "unused")
         monkeypatch.setitem(_overlay, "backup_s3_bucket", "archive-bucket")
         monkeypatch.setattr(backup_targets, "_get_backup_s3", lambda: store)
-        target = backup_targets._get_backup_s3_target()
+        target = backup_targets.configured_s3_target()
         assert target is not None
-        namespace = f"archive-bucket/{backup_contracts._BACKUP_S3_PREFIX}"
+        namespace = f"archive-bucket/{backup_targets._KEY_PREFIX}"
         with backup_env.new_session() as session:
             session.add(
                 OwnedStorageObject(
@@ -6230,7 +6466,7 @@ class TestReconcileBackupPublications:
             row.backend = "backup-s3"
             row.namespace = "bucket/printstash-backups"
             row.key = "printstash-backups/reconcile-remote.tar.gz"
-            target = backup_targets._get_backup_s3_target()
+            target = backup_targets.configured_s3_target()
             assert target is not None
             row.provider_ref = target.provider_ref
             row.state = StorageObjectState.PENDING
@@ -6273,7 +6509,7 @@ class TestReconcileBackupPublications:
             row.backend = "backup-s3"
             row.namespace = "bucket/printstash-backups"
             row.key = "printstash-backups/reconcile-mismatch.tar.gz"
-            target = backup_targets._get_backup_s3_target()
+            target = backup_targets.configured_s3_target()
             assert target is not None
             row.provider_ref = target.provider_ref
             row.state = StorageObjectState.PENDING
@@ -6315,7 +6551,7 @@ class TestReconcileBackupPublications:
             row.backend = "backup-s3"
             row.namespace = "bucket/printstash-backups"
             row.key = "printstash-backups/reconcile-digest.tar.gz"
-            target = backup_targets._get_backup_s3_target()
+            target = backup_targets.configured_s3_target()
             assert target is not None
             row.provider_ref = target.provider_ref
             row.state = StorageObjectState.PENDING
@@ -6357,7 +6593,7 @@ class TestReconcileBackupPublications:
             row.backend = "backup-s3"
             row.namespace = "bucket/printstash-backups"
             row.key = "printstash-backups/reconcile-retry.tar.gz"
-            target = backup_targets._get_backup_s3_target()
+            target = backup_targets.configured_s3_target()
             assert target is not None
             row.provider_ref = target.provider_ref
             row.state = StorageObjectState.PENDING
@@ -6387,18 +6623,18 @@ class TestListS3Backups:
         seed_model_with_blob(backup_env, name="Cloud listing", content=b"listing")
         meta = backup_creation.create_backup()
         payload = Path(meta.path).read_bytes()
-        key = f"{backup_contracts._BACKUP_S3_PREFIX}{Path(meta.path).name}"
+        key = f"{backup_targets._KEY_PREFIX}{Path(meta.path).name}"
         store = _BackupObjectStore(payload, "unused")
 
         def pages(**kwargs: object) -> list[dict[str, object]]:
             store.prefixes_seen.append(str(kwargs["Prefix"]))
-            if kwargs["Prefix"] == backup_contracts._BACKUP_S3_PREFIX:
+            if kwargs["Prefix"] == backup_targets._KEY_PREFIX:
                 return [
                     {
                         "Contents": [
                             {"Key": key, "Size": len(payload)},
                             {
-                                "Key": f"{backup_contracts._BACKUP_S3_PREFIX}unowned.tar.gz",
+                                "Key": f"{backup_targets._KEY_PREFIX}unowned.tar.gz",
                                 "Size": 1,
                             },
                         ]
@@ -6417,9 +6653,9 @@ class TestListS3Backups:
                 )
             ).one()
             row.backend = "backup-s3"
-            row.namespace = f"{backup_targets.settings.backup_s3_bucket}/{backup_contracts._BACKUP_S3_PREFIX}"
+            row.namespace = f"{backup_targets.settings.backup_s3_bucket}/{backup_targets._KEY_PREFIX}"
             row.key = key
-            target = backup_targets._get_backup_s3_target()
+            target = backup_targets.configured_s3_target()
             assert target is not None
             row.provider_ref = target.provider_ref
             store.token = str(row.token)
@@ -6434,8 +6670,8 @@ class TestListS3Backups:
         assert listed[0].location == "s3"
         assert listed[0].size_bytes == len(payload)
         assert set(store.prefixes_seen) == {
-            backup_contracts._BACKUP_S3_PREFIX,
-            backup_contracts._LEGACY_BACKUP_S3_PREFIX,
+            backup_targets._KEY_PREFIX,
+            backup_targets._LEGACY_KEY_PREFIX,
         }
 
     def test_foreign_receipt_does_not_hide_current_provider_archive(
@@ -6446,20 +6682,20 @@ class TestListS3Backups:
         )
         meta = backup_creation.create_backup()
         payload = Path(meta.path).read_bytes()
-        key = f"{backup_contracts._BACKUP_S3_PREFIX}{Path(meta.path).name}"
+        key = f"{backup_targets._KEY_PREFIX}{Path(meta.path).name}"
         store = _BackupObjectStore(payload, "current-token")
 
         def pages(**kwargs: object) -> list[dict[str, object]]:
-            if kwargs["Prefix"] == backup_contracts._BACKUP_S3_PREFIX:
+            if kwargs["Prefix"] == backup_targets._KEY_PREFIX:
                 return [{"Contents": [{"Key": key, "Size": len(payload)}]}]
             return [{"Contents": []}]
 
         store.paginate = pages  # type: ignore[method-assign]
         monkeypatch.setattr(backup_targets, "_get_backup_s3", lambda: store)
         monkeypatch.setitem(_overlay, "backup_s3_bucket", "archive-bucket")
-        target = backup_targets._get_backup_s3_target()
+        target = backup_targets.configured_s3_target()
         assert target is not None
-        namespace = f"archive-bucket/{backup_contracts._BACKUP_S3_PREFIX}"
+        namespace = f"archive-bucket/{backup_targets._KEY_PREFIX}"
         digest = hashlib.sha256(payload).hexdigest()
         with backup_env.new_session() as session:
             foreign = session.exec(
@@ -6510,7 +6746,7 @@ class TestListS3Backups:
         )
         meta = backup_creation.create_backup()
         payload = Path(meta.path).read_bytes()
-        key = f"{backup_contracts._BACKUP_S3_PREFIX}{Path(meta.path).name}"
+        key = f"{backup_targets._KEY_PREFIX}{Path(meta.path).name}"
 
         class TrackingBody(io.BytesIO):
             bytes_read = 0
@@ -6537,7 +6773,7 @@ class TestListS3Backups:
         store = TrackingStore(payload, "listing-token")
 
         def pages(**kwargs: object) -> list[dict[str, object]]:
-            if kwargs["Prefix"] == backup_contracts._BACKUP_S3_PREFIX:
+            if kwargs["Prefix"] == backup_targets._KEY_PREFIX:
                 return [{"Contents": [{"Key": key, "Size": len(payload)}]}]
             return [{"Contents": []}]
 
@@ -6552,7 +6788,7 @@ class TestListS3Backups:
                 )
             ).one()
             row.backend = "backup-s3"
-            row.namespace = f"archive-bucket/{backup_contracts._BACKUP_S3_PREFIX}"
+            row.namespace = f"archive-bucket/{backup_targets._KEY_PREFIX}"
             row.key = key
             row.token = "listing-token"
             row.etag = '"archive-etag"'

@@ -1,10 +1,12 @@
 import { useRef, useState, type ComponentProps } from "react";
 import { SlidersHorizontal } from "lucide-react";
 import { LibraryFilterPicker } from "@/components/library-filter-picker";
+import { filterResults } from "@/components/library-filter-results-loader";
 import { Button } from "@/components/ui/button";
 import { Drawer } from "@/components/ui/drawer";
 import { DropdownMenu } from "@/components/ui/dropdown-menu";
 import { useI18n } from "@/lib/i18n";
+import { warmImport } from "@/lib/lazy-component";
 import { useMediaQuery } from "@/lib/use-media-query";
 
 /** Opening the picker is local to the toolbar. Applied filters still belong to the Library. */
@@ -15,7 +17,6 @@ export function LibraryFilterControl({
   ...picker
 }: {
   className: string;
-  activeCount: number;
   onOpen: () => void;
 } & Omit<ComponentProps<typeof LibraryFilterPicker>, "onClose" | "inDrawer">) {
   const { t } = useI18n();
@@ -26,6 +27,7 @@ export function LibraryFilterControl({
     setOpen(false);
     trigger.current?.focus({ preventScroll: true });
   }
+  const warm = () => warmImport(filterResults.load);
   const button = (
     <Button
       ref={trigger}
@@ -33,6 +35,8 @@ export function LibraryFilterControl({
       variant="ghost"
       size="xs"
       data-menu-trigger
+      onPointerEnter={warm}
+      onFocus={warm}
       onClick={() => {
         if (!open) onOpen();
         setOpen(!open);
@@ -50,7 +54,9 @@ export function LibraryFilterControl({
       )}
     </Button>
   );
-  const content = <LibraryFilterPicker {...picker} inDrawer={compact} onClose={close} />;
+  const content = (
+    <LibraryFilterPicker {...picker} activeCount={activeCount} inDrawer={compact} onClose={close} />
+  );
 
   if (compact) {
     return (

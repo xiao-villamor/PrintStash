@@ -57,6 +57,7 @@ frontend/packages/*/coverage/
 
 # Internal/private planning docs
 reports/
+/.pr-media/
 docs/feature-inventory.md
 docs/internal/
 docs/*-internal.md
@@ -65,11 +66,32 @@ docs/*-internal.md
 **/*-plan.md
 **/*-plans.md
 
-# AI assistant tooling. `.agents/` is the source of truth and is tracked in full:
-# it holds the shared skills every assistant reads. The per-tool entry points are
-# tracked symlinks into it — `.claude/skills` -> `.agents/skills` and
-# `CLAUDE.md` -> `AGENTS.md` — so a fresh clone works for each tool with no
-# second copy to keep in sync. Everything else here stays local.
+# Track only PrintStash skills. The lockfile restores upstream skills locally.
+/.agents/skills/*
+!/.agents/skills/backend-engineering/
+!/.agents/skills/capture-engineering/
+!/.agents/skills/codebase-architecture/
+!/.agents/skills/coordinate-printstash/
+!/.agents/skills/create-printstash-release/
+!/.agents/skills/create-tests/
+!/.agents/skills/delete-comment/
+!/.agents/skills/deliver-printstash/
+!/.agents/skills/frontend-backend-integration/
+!/.agents/skills/frontend-engineering/
+!/.agents/skills/grill-printstash/
+!/.agents/skills/implement-printstash/
+!/.agents/skills/implementation-principles/
+!/.agents/skills/pickup-printstash/
+!/.agents/skills/printstash/
+!/.agents/skills/printstash-design/
+!/.agents/skills/review-printstash/
+!/.agents/skills/run-tests/
+!/.agents/skills/settle-printstash/
+!/.agents/skills/to-printstash-ticket/
+!/.agents/skills/ui-capture/
+!/.agents/skills/verify-workflow/
+
+# Keep the Claude compatibility symlinks, with tool settings local.
 .codex/
 .mcp.json
 .claude/*
@@ -80,6 +102,7 @@ skills-lock.json
 frontend/test-results/
 frontend/playwright-report/
 frontend/tests/e2e-real/.data/
+frontend/tests/e2e-real/.harness/
 frontend/tests/e2e-real/.storage-data/
 frontend/tests/e2e-real/.delivery-data/
 frontend/tests/e2e-real/.mcp-oauth/
@@ -103,6 +126,31 @@ screenshots/gif-frames/
 # Keep private work in reports/. Never force-add it or expand this list for it.
 /docs/**
 !/docs/README.md
+!/docs/adr/
+!/docs/adr/0001-browser-preferences.md
+!/docs/adr/0002-display-values.md
+!/docs/adr/0003-print-dispatch.md
+!/docs/adr/0004-printer-observations.md
+!/docs/adr/0005-backup-manifests.md
+!/docs/adr/0006-live-connection-access.md
+!/docs/adr/0007-restored-access.md
+!/docs/adr/0008-restored-secrets.md
+!/docs/adr/0009-plate-placement.md
+!/docs/adr/0010-statistics-plots.md
+!/docs/adr/0011-container-images.md
+!/docs/adr/0012-analytics-write-log.md
+!/docs/adr/0013-library-filter-queries.md
+!/docs/adr/0014-past-print-settlement.md
+!/docs/adr/0015-library-card-reads.md
+!/docs/adr/0016-name-spelling-lookup.md
+!/docs/adr/0018-metric-rankings.md
+!/docs/adr/0019-library-page-order.md
+!/docs/adr/0020-library-selection-read.md
+!/docs/adr/0021-upload-connection-loss.md
+!/docs/adr/0022-compressed-api-reads.md
+!/docs/adr/0023-search-access-by-key.md
+!/docs/adr/0024-setup-state.md
+!/docs/adr/0025-revision-choice.md
 !/docs/agents/
 !/docs/agents/domain.md
 !/docs/agents/issue-tracker.md

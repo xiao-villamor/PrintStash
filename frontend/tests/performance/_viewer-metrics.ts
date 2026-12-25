@@ -166,19 +166,27 @@ export async function frameIntervals(page: Page, gesture: () => Promise<void>) {
   return samples;
 }
 
-export async function orbit(page: Page, canvas: Locator) {
+export async function dragToOrbit(page: Page, canvas: Locator) {
   await canvas.scrollIntoViewIfNeeded();
   const box = await canvas.boundingBox();
   if (!box) throw new Error("Missing viewer canvas");
   const x = box.x + box.width / 2;
   const y = box.y + box.height / 2;
-  const before = await canvas.screenshot();
   await page.mouse.move(x, y);
   await page.mouse.down();
   const intervals = await frameIntervals(page, () =>
     page.mouse.move(x + 120, y + 48, { steps: 12 }),
   );
   await page.mouse.up();
-  await expect.poll(async () => (await canvas.screenshot()).equals(before)).toBe(false);
+  return intervals;
+}
+
+export async function orbit(page: Page, canvas: Locator) {
+  const before = await canvas.screenshot();
+  const intervals = await dragToOrbit(page, canvas);
+  // The gesture spans multiple frames. Compare the first post-drag capture
+  // directly. On software WebGL the capture itself can outlast a poll.
+  const after = await canvas.screenshot();
+  expect(after.equals(before), "Orbit should change the rendered view").toBe(false);
   return intervals;
 }

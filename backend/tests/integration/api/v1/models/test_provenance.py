@@ -19,6 +19,7 @@ from __future__ import annotations
 import asyncio
 import io
 import uuid
+from datetime import timedelta
 from typing import Any
 
 import httpx
@@ -43,7 +44,12 @@ from app.db.models import (
 from app.db.session import get_session_factory, override_session_factory
 from app.modules.media.source_cover_processing import process_source_cover_upload
 from app.modules.storage.storage_backend.runtime import get_backend
-from tests.factories import build_collection, build_model, grant_collection_role
+from tests.factories import (
+    build_collection,
+    build_cover_lease,
+    build_model,
+    grant_collection_role,
+)
 from tests.fakes.thread_sessions import ThreadBoundSessionFactory
 
 SECRET_IN_SNAPSHOT = "must-not-be-returned"
@@ -124,6 +130,24 @@ def uploaded_cover(
         files={"file": ("cover.png", _png(), "image/png")},
     )
     assert response.status_code == 200, response.text
+    return cover_url
+
+
+@pytest.fixture
+def unfinished_cover(
+    db_session: Session, source: ModelProvenanceSource, cover_url: str
+) -> str:
+    """A cover whose image write failed partway: a row and a lease over partial bytes."""
+    backend = get_backend()
+    cover = ModelSourceCover(
+        provenance_source_id=source.id,
+        storage_key=backend.source_cover_key(uuid.uuid4().hex),
+        size_bytes=4,
+    )
+    db_session.add(cover)
+    db_session.flush()
+    backend.create_bytes(b"part", cover.storage_key)
+    build_cover_lease(db_session, cover)
     return cover_url
 
 
@@ -258,6 +282,43 @@ class TestVersionedProvenance:
 
 
 class TestGetModelProvenance:
+    @pytest.mark.usefixtures("no_planner_statistics")
+    @pytest.mark.parametrize(
+        "analyzed", [False, True], ids=["without-statistics", "after-analyze"]
+    )
+    def test_orders_capture_summaries_by_newest_time_then_highest_id(
+        self,
+        client,
+        auth_headers,
+        db_session,
+        make_model,
+        make_provenance_source,
+        make_capture,
+        analyzed,
+    ):
+        model = make_model()
+        source = make_provenance_source(model)
+        make_capture(make_provenance_source(model))
+        latest = utcnow()
+        first = make_capture(source, captured_at=latest)
+        second = make_capture(source, captured_at=latest)
+        older = make_capture(source, captured_at=latest - timedelta(days=1))
+        if analyzed:
+            db_session.connection().exec_driver_sql("ANALYZE provenance_captures")
+        db_session.commit()
+
+        response = client.get(
+            f"/api/v1/models/{model.id}/provenance", headers=auth_headers
+        )
+
+        assert response.status_code == 200, response.text
+        captures = _source_read(response.json(), source.id)["captures"]
+        assert [capture["id"] for capture in captures] == [
+            second.id,
+            first.id,
+            older.id,
+        ]
+
     def test_returns_the_source_it_captured_from(
         self,
         client: TestClient,
@@ -574,6 +635,28 @@ class TestPutModelSourceCover:
         )
 
         assert response.json()["content_type"] == "image/webp"
+
+    def test_replaces_a_cover_that_never_finished_writing(
+        self,
+        client: TestClient,
+        db_session: Session,
+        unfinished_cover: str,
+        auth_headers,
+    ) -> None:
+        db_session.rollback()
+
+        response = client.put(
+            unfinished_cover,
+            headers=auth_headers,
+            files={"file": ("cover.png", _png("crimson"), "image/png")},
+        )
+
+        assert response.status_code == 200, response.text
+        served = client.get(f"{unfinished_cover}/content", headers=auth_headers)
+        assert (
+            served.content
+            == process_source_cover_upload(_png("crimson"), "image/png").data
+        )
 
     def test_replaces_a_cover_that_is_already_there(
         self, client: TestClient, db_session: Session, uploaded_cover: str, auth_headers

@@ -53,8 +53,8 @@
     --tierra-green-700: #3d704c;
     --tierra-terracotta-500: #ba6f51;
     --tierra-terracotta-600: #9d523d;
-    --tierra-red-700: #a03f3d;
-    --tierra-red-800: #8c3433;
+    --tierra-red-700: #953836;
+    --tierra-red-800: #7f2f2e;
   }
 
   :root,
@@ -766,7 +766,49 @@
   scrollbar-color: var(--border) transparent;
 }
 
+@keyframes chart-draw {
+  from {
+    clip-path: inset(-8px 100% -8px -8px);
+  }
+  to {
+    clip-path: inset(-8px);
+  }
+}
+@keyframes chart-rise {
+  from {
+    transform: scaleY(0);
+  }
+}
+@keyframes chart-grow {
+  from {
+    transform: scaleX(0);
+  }
+}
+@keyframes chart-sweep {
+  from {
+    stroke-dasharray: 0 999;
+  }
+}
+
 @layer utilities {
+  .chart-draw {
+    animation: chart-draw var(--duration-slow) var(--ease-library-enter) backwards;
+  }
+  .chart-rise {
+    animation: chart-rise var(--duration-slow) var(--ease-library-enter) backwards;
+    transform-box: fill-box;
+    transform-origin: bottom;
+  }
+  .chart-grow {
+    animation: chart-grow var(--duration-slow) var(--ease-library-enter) backwards;
+  }
+  .chart-sweep {
+    animation: chart-sweep var(--duration-slow) var(--ease-library-enter) backwards;
+  }
+  .chart-note {
+    animation: fade-in var(--duration-press) var(--ease-out) var(--duration-press) backwards;
+  }
+
   .animate-theme-icon {
     animation: theme-icon-in var(--duration-fast) var(--ease-out);
   }
@@ -812,6 +854,11 @@
 
 /* Reduced motion: keep opacity feedback, drop all movement. */
 @media (prefers-reduced-motion: reduce) {
+  .chart-draw,
+  .chart-rise,
+  .chart-grow,
+  .chart-sweep,
+  .chart-note,
   .animate-card-in,
   .slide-in-left,
   .slide-up,

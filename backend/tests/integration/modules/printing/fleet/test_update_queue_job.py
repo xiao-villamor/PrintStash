@@ -13,6 +13,8 @@ with no author is an unattributable one.
 `printer_id_required` is a validation the update has to repeat rather than
 inherit: switching an existing job to manual routing without naming a printer
 leaves it queued for nothing in particular, which reads as a stuck job.
+
+Editing a job a restore left on hold prepares it; it does not release it.
 """
 
 from __future__ import annotations
@@ -22,15 +24,18 @@ from sqlmodel import Session
 
 from app.db.models import (
     CompatibilityPolicy,
+    FeedHoldReason,
     File,
     JobPriority,
     Printer,
     PrinterStatus,
+    PrintJobFeedAssignment,
     PrintJobState,
+    RestoreHoldReason,
     RoutingStrategy,
     User,
 )
-from app.modules.printing import fleet
+from app.modules.printing import fleet, restored_jobs
 from app.schemas.fleet import QueueJobCreate, QueueJobUpdate
 from tests.factories import build_printer
 from tests.integration.modules.printing.fleet.conftest import (
@@ -204,3 +209,85 @@ class TestUpdateQueueJob:
                 ),
                 operator,
             )
+
+
+class TestRestoredJob:
+    @pytest.mark.parametrize(
+        "change",
+        [
+            {"priority": JobPriority.RUSH},
+            {"strategy": RoutingStrategy.LEAST_BUSY},
+            {"feed_assignment": []},
+        ],
+        ids=["priority", "route", "feeds"],
+    )
+    def test_keeps_the_restore_hold_through_an_edit(
+        self,
+        db_session: Session,
+        operator: User,
+        artifact: File,
+        grouped_printer: Printer,
+        change: dict[str, object],
+    ) -> None:
+        job = _queue(db_session, artifact, grouped_printer, operator)
+        assert job.id is not None and operator.id is not None
+        db_session.add(
+            PrintJobFeedAssignment(
+                job_id=job.id,
+                filament_index=0,
+                slot_key="ams:0:0",
+                expected_material="PLA",
+                expected_color="#FF0000",
+                assigned_by=operator.id,
+            )
+        )
+        job.hold_reason = RestoreHoldReason.RESTORED
+        db_session.add(job)
+        db_session.commit()
+
+        changed = fleet.update_queue_job(
+            db_session, job.id, QueueJobUpdate(**change), operator
+        )
+
+        assert changed.hold_reason is RestoreHoldReason.RESTORED
+
+    @pytest.mark.parametrize(
+        ("change", "after_release"),
+        [
+            ({"strategy": RoutingStrategy.LEAST_BUSY}, FeedHoldReason.REQUIRED),
+            ({"feed_assignment": []}, None),
+        ],
+        ids=["route", "feeds"],
+    )
+    def test_release_applies_the_filament_hold_the_edit_would_have_set(
+        self,
+        db_session: Session,
+        operator: User,
+        artifact: File,
+        grouped_printer: Printer,
+        change: dict[str, object],
+        after_release: FeedHoldReason | None,
+    ) -> None:
+        job = _queue(db_session, artifact, grouped_printer, operator)
+        assert job.id is not None and operator.id is not None
+        db_session.add(
+            PrintJobFeedAssignment(
+                job_id=job.id,
+                filament_index=0,
+                slot_key="ams:0:0",
+                expected_material="PLA",
+                expected_color="#FF0000",
+                assigned_by=operator.id,
+            )
+        )
+        job.hold_reason = FeedHoldReason.SLOT_EMPTY
+        db_session.add(job)
+        db_session.commit()
+        restored_jobs.hold_all(db_session)
+        db_session.commit()
+        db_session.expire_all()
+
+        fleet.update_queue_job(db_session, job.id, QueueJobUpdate(**change), operator)
+        released = fleet.operator_decision(db_session, job.id, "release", operator)
+
+        assert released.hold_reason is after_release

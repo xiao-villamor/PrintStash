@@ -1,4 +1,5 @@
 /* Shared forms enforce catalogue requirements and keep omitted secrets out of edits. */
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import {
   providerDefaults,

@@ -26,9 +26,12 @@ from app.modules.work.sources import (
     ScheduleSource,
     clear_idle,
     fixed,
+    idle_mark,
     idle_window,
     mark_idle,
+    park_unless_woken,
     scheduled,
+    wake,
     when_configured,
 )
 
@@ -230,6 +233,73 @@ class TestIdle:
             WorkPriority.INTERACTIVE,
             9,
         )
+
+
+class TestWake:
+    def test_a_committed_wake_ends_the_park(self, db_session: Session) -> None:
+        mark_idle(DRAIN, seconds=30)
+
+        wake(db_session, DRAIN)
+        db_session.commit()
+
+        window = idle_window(db_session, DRAIN)
+        assert window is not None
+        assert window[1] <= utcnow()
+
+    def test_a_rolled_back_wake_keeps_the_park(self, db_session: Session) -> None:
+        now = utcnow()
+        mark_idle(DRAIN, seconds=30, now=now)
+
+        wake(db_session, DRAIN)
+        db_session.rollback()
+
+        db_session.expire_all()
+        assert idle_window(db_session, DRAIN) == (now, now + timedelta(seconds=30))
+
+    def test_waking_a_source_that_never_ran_records_nothing(
+        self, db_session: Session
+    ) -> None:
+        wake(db_session, DRAIN)
+        db_session.commit()
+
+        assert db_session.get(ReconcileCursor, DRAIN) is None
+
+
+class TestParkUnlessWoken:
+    @pytest.mark.parametrize("parked_before", [False, True])
+    def test_parks_a_source_nothing_woke(
+        self, db_session: Session, parked_before: bool
+    ) -> None:
+        if parked_before:
+            mark_idle(DRAIN, seconds=0)
+        mark = idle_mark(DRAIN)
+
+        assert park_unless_woken(DRAIN, seconds=30, mark=mark)
+
+        db_session.expire_all()
+        window = idle_window(db_session, DRAIN)
+        assert window is not None
+        assert window[1] - window[0] == timedelta(seconds=30)
+
+    @pytest.mark.parametrize("parked_before", [False, True])
+    def test_leaves_a_source_woken_since_the_mark_awake(
+        self, db_session: Session, parked_before: bool
+    ) -> None:
+        if parked_before:
+            mark_idle(DRAIN, seconds=30)
+        else:
+            db_session.add(ReconcileCursor(source=DRAIN))
+            db_session.commit()
+        mark = idle_mark(DRAIN)
+        wake(db_session, DRAIN)
+        db_session.commit()
+
+        assert not park_unless_woken(DRAIN, seconds=30, mark=mark)
+
+        db_session.expire_all()
+        window = idle_window(db_session, DRAIN)
+        assert window is not None
+        assert window[1] <= utcnow()
 
 
 class TestCursorInvariants:

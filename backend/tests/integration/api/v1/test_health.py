@@ -301,7 +301,7 @@ class TestHealthDetails:
 
         assert body["metrics"] == body["components"]["database"]["counts"]
 
-    def test_reports_provider_support_levels(
+    def test_reports_provider_capabilities(
         self, client: TestClient, auth_headers: dict[str, str]
     ) -> None:
         body = client.get("/api/v1/health/details", headers=auth_headers).json()
@@ -312,7 +312,7 @@ class TestHealthDetails:
         }
         assert set(summaries) == {p.value for p in PrinterProvider}
         for provider, summary in summaries.items():
-            assert summary["support_level"], f"{provider} has no support level"
+            assert summary["capabilities"]["can_live_status"], provider
             assert "unsupported_actions" in summary, provider
 
     def test_flips_to_degraded_when_a_component_fails(
@@ -347,6 +347,22 @@ class TestHealthDetails:
             "an optional integration must not degrade the service"
         )
         assert body["components"]["spoolman"]["reachable"] is False
+
+    def test_stays_ok_when_the_stored_spoolman_address_is_malformed(
+        self, client: TestClient, auth_headers: dict[str, str], spoolman_enabled
+    ) -> None:
+        spoolman_enabled(base_url="http://spoolman.local:79l2")
+
+        body = client.get("/api/v1/health/details", headers=auth_headers).json()
+
+        assert body["status"] == "ok"
+        assert body["components"]["spoolman"] == {
+            "ok": True,
+            "enabled": True,
+            "configured": True,
+            "reachable": False,
+            "error": "InvalidURL",
+        }
 
     def test_rejects_an_unauthenticated_caller(self, client: TestClient) -> None:
         assert client.get("/api/v1/health/details").status_code == 401
@@ -444,6 +460,15 @@ class TestArtifactUploadProbe:
             error_code="artifact_upload_cleanup_unproven",
         )
 
+        make_artifact_upload(
+            owner, state=ArtifactUploadState.CREATED, updated_at=utcnow()
+        )
+        make_artifact_upload(
+            owner,
+            state=ArtifactUploadState.FAILED,
+            updated_at=utcnow() - timedelta(hours=1),
+        )
+
         out = health_mod._artifact_uploads_probe()
 
         assert out == {
@@ -464,13 +489,14 @@ class TestProviderProbe:
         self, db_session: Session
     ) -> None:
         db_session.add(_printer("Ender"))
+        db_session.add(_printer("Other", status=PrinterStatus.OFFLINE))
         db_session.commit()
 
         out = health_mod._provider_probe()
 
         assert out["ok"] is True
-        assert out["configured"][PrinterProvider.MOONRAKER.value] == 1
-        assert out["status_counts"][PrinterStatus.READY.value] == 1
+        assert out["configured"] == {PrinterProvider.MOONRAKER.value: 2}
+        assert out["status_counts"] == {"ready": 1, "offline": 1}
 
     def test_ignores_a_trashed_printer(self, db_session: Session) -> None:
         db_session.add(_printer("Trashed", deleted_at=utcnow()))
@@ -491,10 +517,12 @@ class TestFleetSchedulerProbe:
         db_session.refresh(printer)
         gcode = db_session.exec(select(File).where(File.model_id == model.id)).one()
         build_print_job(db_session, gcode, printer=printer)
+        build_print_job(db_session, gcode, printer=printer, state=PrintJobState.FAILED)
 
         out = health_mod._fleet_scheduler_probe()
 
         assert out["counts"][PrintJobState.QUEUED.value] == 1
+        assert out["counts"][PrintJobState.FAILED.value] == 1
 
     def test_zero_fills_every_state(self, db_session: Session) -> None:
         out = health_mod._fleet_scheduler_probe()

@@ -1,12 +1,14 @@
 """Scheduled telemetry persists provider samples in the configured ledger."""
 
 import asyncio
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock, Mock
 
+import httpx
 import pytest
 from printstash_core.printers import Capability
 from printstash_core.printers.models import ProviderCapabilities, ProviderError
+from pycentauri.models import Status
 from pydantic import SecretStr
 from sqlalchemy import event
 from sqlalchemy.exc import OperationalError
@@ -26,10 +28,20 @@ from app.db.models import (
 from app.modules.administration.runtime_config import get_config
 from app.modules.analytics import telemetry_jobs
 from app.modules.analytics.duckdb_projection import connect
+from app.modules.analytics.series import SeriesName, read_series
 from app.modules.analytics.telemetry import append_duckdb, from_snapshot
+from app.modules.printing.elegoo_centauri import ElegooCentauriClient
+from app.modules.printing.octoprint import OctoPrintClient
+from app.modules.printing.printer_provider import (
+    BambuLanProvider,
+    ElegooCentauriProvider,
+    OctoPrintProvider,
+)
 from app.modules.work import nudge
 from app.modules.work.contracts import JobOutcome, PassSubmission
 from app.modules.work.service import dispatch
+from tests.fakes.mock_bambu import make_mqtt_factory
+from tests.fakes.print_sim import PrintSim
 
 
 @pytest.fixture
@@ -62,6 +74,155 @@ def _recovery(at, *, attempt=2, cadence=TelemetryInterval.SECONDS_30.value):
     ctx = Mock(subject_key=_subject(at, cadence=cadence), attempt=attempt)
     ctx.cancelled.return_value = False
     return ctx
+
+
+def _bambu(chamber):
+    report = {"gcode_state": "RUNNING", "nozzle_temper": 215, "bed_temper": 60}
+    if chamber is not None:
+        report["chamber_temper"] = chamber
+    factory, _ = make_mqtt_factory(
+        PrintSim(total_mm=1000, total_seconds=10, print_seconds=1),
+        pushall_report={"print": report},
+    )
+    return BambuLanProvider(
+        "printer.invalid", "TEST-SERIAL", "test-code", mqtt_client_factory=factory
+    )
+
+
+def _centauri(chamber):
+    report = {"TempOfNozzle": 215, "TempOfHotbed": 60, "PrintInfo": {"Status": 13}}
+    if chamber is not None:
+        report["TempOfBox"] = chamber
+    connection = AsyncMock()
+    connection.status.return_value = Status.from_payload(report)
+    client = ElegooCentauriClient(
+        "printer.invalid",
+        model="elegoo_centauri_carbon",
+        connector=AsyncMock(return_value=connection),
+    )
+    return ElegooCentauriProvider(client)
+
+
+class TestSamplePrinters:
+    @pytest.mark.asyncio
+    @pytest.mark.critical
+    @pytest.mark.parametrize("provider", ["bambu", "centauri"])
+    async def test_preserves_chamber_temperature_in_history(
+        self, provider, make_printer, telemetry_path, monkeypatch
+    ):
+        build = {"bambu": _bambu, "centauri": _centauri}[provider]
+        printer = make_printer()
+        start = datetime(2026, 1, 1, tzinfo=UTC)
+        interval = TelemetryInterval.SECONDS_30
+        clock = Mock()
+        monkeypatch.setattr(telemetry_jobs, "utcnow", clock)
+        end = start
+        for reading in (32.5, 0, None):
+            at = end
+            end = at + timedelta(seconds=interval.seconds)
+            clock.return_value = at
+            samples = await telemetry_jobs.sample_printers(
+                [printer], {}, at, Mock(return_value=build(reading)), expires_at=end
+            )
+            append_duckdb(telemetry_path, samples, None, interval=interval, at=at)
+
+        history = read_series(
+            printer.id,
+            (SeriesName.NOZZLE, SeriesName.BED, SeriesName.CHAMBER),
+            start,
+            end,
+            "UTC",
+            None,
+            interval=interval,
+        )
+        assert history.series[SeriesName.NOZZLE].avg == [215, 215, 215]
+        assert history.series[SeriesName.BED].avg == [60, 60, 60]
+        gauge = history.series[SeriesName.CHAMBER]
+        assert gauge.avg == gauge.min == gauge.max == [32.5, 0, None]
+        assert gauge.n == [1, 1, 0]
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("completion", "expected"),
+        [("bad", None), ("NaN", None), (None, None), (0, 0), ("25", 0.25)],
+    )
+    async def test_keeps_the_fleet_sample_when_progress_is_unusable(
+        self, completion, expected, make_printer, telemetry_path, monkeypatch
+    ):
+        def respond(request):
+            if request.url.path == "/api/printer":
+                return httpx.Response(
+                    200,
+                    json={
+                        "state": {"flags": {"printing": True}},
+                        "temperature": {"tool0": {"actual": 205}},
+                    },
+                )
+            assert request.url.path == "/api/job"
+            return httpx.Response(200, json={"progress": {"completion": completion}})
+
+        first, second = make_printer(), make_printer()
+        providers = {
+            first.id: OctoPrintProvider(
+                OctoPrintClient(
+                    "http://printer.invalid",
+                    api_key="test-code",
+                    transport=httpx.MockTransport(respond),
+                )
+            ),
+            second.id: _bambu(32.5),
+        }
+        start = datetime(2026, 1, 1, tzinfo=UTC)
+        end = start + timedelta(seconds=30)
+        interval = TelemetryInterval.SECONDS_30
+        monkeypatch.setattr(telemetry_jobs, "utcnow", lambda: start)
+        samples = await telemetry_jobs.sample_printers(
+            [first, second],
+            {},
+            start,
+            lambda printer: providers[printer.id],
+            expires_at=end,
+        )
+        by_id = {sample.printer_id: sample for sample in samples}
+        assert by_id[first.id].state == "printing"
+        assert by_id[first.id].nozzle_c == 205
+        assert by_id[second.id].chamber_c == 32.5
+        append_duckdb(telemetry_path, samples, None, interval=interval, at=start)
+        history = read_series(
+            first.id, (SeriesName.PROGRESS,), start, end, "UTC", None, interval=interval
+        )
+        progress = history.series[SeriesName.PROGRESS]
+        assert progress.last == [expected]
+        assert progress.n == [int(expected is not None)]
+
+    @pytest.mark.asyncio
+    async def test_isolates_a_rejected_centauri_status(self, make_printer, monkeypatch):
+        async def malformed_status():
+            return Status.from_payload({"PrintInfo": {"Progress": "bad"}})
+
+        connection = AsyncMock()
+        connection.status.side_effect = malformed_status
+        client = ElegooCentauriClient(
+            "printer.invalid",
+            model="elegoo_centauri_carbon",
+            connector=AsyncMock(return_value=connection),
+        )
+        first, second = make_printer(), make_printer()
+        providers = {first.id: ElegooCentauriProvider(client), second.id: _bambu(32.5)}
+        start = datetime(2026, 1, 1, tzinfo=UTC)
+        monkeypatch.setattr(telemetry_jobs, "utcnow", lambda: start)
+        samples = await telemetry_jobs.sample_printers(
+            [first, second],
+            {},
+            start,
+            lambda printer: providers[printer.id],
+            expires_at=start + timedelta(seconds=30),
+        )
+        by_id = {sample.printer_id: sample for sample in samples}
+        assert by_id[first.id].state == "offline"
+        assert by_id[first.id].progress is None
+        assert by_id[second.id].chamber_c == 32.5
+        connection.close.assert_awaited_once()
 
 
 class TestRecoveredTelemetry:
@@ -645,7 +806,7 @@ class TestTelemetrySchedule:
 
         with connect(telemetry_path) as engine:
             assert engine.execute(
-                "SELECT printer_id FROM printer_telemetry"
+                "SELECT DISTINCT printer_id FROM printer_telemetry"
             ).fetchall() == [(printer.id,)]
         assert not any(
             isinstance(queued.submission, PassSubmission)

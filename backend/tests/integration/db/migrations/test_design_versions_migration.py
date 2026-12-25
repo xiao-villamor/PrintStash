@@ -24,7 +24,7 @@ from app.db.url import normalize_database_url
 from tests.containers import fresh_postgres_database
 from tests.factories.migration_rows import seed_schema_row
 
-PREVIOUS = "b261c83808ab"
+PREVIOUS = "a96a05c3abcb"
 REVISION = "6095e19284ad"
 
 # (model id, label) for each shape a library can be in before the upgrade.

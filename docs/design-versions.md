@@ -183,7 +183,6 @@ Error codes:
 | `design_source_conflict` (409) | The file belongs to another Model |
 | `design_version_required` (400) | The Model has several versions; name one for the Revision |
 | `design_version_geometry_required` (400) | A new version needs geometry, not G-code |
-| `recommended_revision_required` (409) | Mark another Revision instead of clearing the recommendation |
 | `orca_source_version_ambiguous` (409) | Two versions hold a source file with that name |
 
 ## Decisions

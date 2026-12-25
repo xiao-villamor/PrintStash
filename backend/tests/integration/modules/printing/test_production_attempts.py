@@ -17,7 +17,7 @@ from app.db.models import (
     RoutingStrategy,
 )
 from app.db.models.production_attempts import AttemptEnergySource, ProductionAttempt
-from app.modules.printing import dispatch_leases, fleet, job_import
+from app.modules.printing import dispatch_leases, fleet, job_import, production_attempts
 from app.modules.printing.printer_hub import PrinterHub
 from app.schemas.fleet import QueueJobCreate
 from tests.factories.protocols import (
@@ -27,6 +27,7 @@ from tests.factories.protocols import (
     MakePrintJob,
     MakeUser,
 )
+from tests.fakes.sqlite_work import query_plans, sqlite_work
 
 START = datetime(2026, 1, 1, 12, tzinfo=UTC)
 END = START + timedelta(minutes=15)
@@ -40,6 +41,46 @@ def _attempts(session: Session) -> list[ProductionAttempt]:
 
 
 class TestProductionAttempts:
+    @pytest.mark.usefixtures("no_planner_statistics")
+    @pytest.mark.parametrize("legacy", [False, True])
+    def test_bounds_retired_run_lookups_by_identity(
+        self, db_session, make_printer, make_print_job, a_gcode_artifact, legacy
+    ):
+        printer = make_printer()
+        job = make_print_job(
+            a_gcode_artifact(),
+            printer=printer,
+            remote_filename="cube.gcode",
+            state=PrintJobState.FAILED,
+            started_at=START.replace(tzinfo=None),
+            finished_at=END.replace(tzinfo=None),
+            provider_started_at=START.replace(tzinfo=None),
+        )
+        provider = None if legacy else printer.provider
+        printer_id = printer.id
+        for index in range(500):
+            attempt = production_attempts.historical_attempt(job, provider)
+            attempt.ordinal = index + 1
+            attempt.provider_job_id = f"run-{index}"
+            attempt.is_current = False
+            db_session.add(attempt)
+        db_session.commit()
+
+        with query_plans(db_session) as plans, sqlite_work(db_session) as work:
+            for run_id, expected in (("run-499", True), ("other", False)):
+                assert (
+                    production_attempts.replays_retired_run(
+                        db_session,
+                        printer_id,
+                        "cube.gcode",
+                        run_id,
+                        START,
+                        terminal=True,
+                    )
+                    is expected
+                )
+        assert work.instructions < 1500, (work.instructions, plans)
+
     def test_retry_clears_previous_execution(
         self,
         db_session: Session,
@@ -217,7 +258,11 @@ class TestProductionAttempts:
         job = make_print_job(artifact, printer=printer, state=PrintJobState.UPLOADING)
         assert job.id is not None and printer.id is not None
         assert dispatch_leases.acquire(db_session, printer.id, job.id)
-        assert dispatch_leases.fail(db_session, job.id, dispatch_leases.OUTCOME_UNKNOWN)
+        assert dispatch_leases.fail(
+            db_session,
+            dispatch_leases.DispatchAttempt.of(job),
+            dispatch_leases.OUTCOME_UNKNOWN,
+        )
         db_session.commit()
 
         assert _attempts(db_session) == []
@@ -254,7 +299,11 @@ class TestProductionAttempts:
         )
         assert job.id is not None
         assert dispatch_leases.acquire(db_session, printer.id, job.id)
-        assert dispatch_leases.fail(db_session, job.id, dispatch_leases.OUTCOME_UNKNOWN)
+        assert dispatch_leases.fail(
+            db_session,
+            dispatch_leases.DispatchAttempt.of(job),
+            dispatch_leases.OUTCOME_UNKNOWN,
+        )
         db_session.commit()
 
         job_import.import_runs(
@@ -407,7 +456,10 @@ class TestProductionAttempts:
         )
         assert job.id is not None
         assert dispatch_leases.fail(
-            db_session, job.id, "connection_refused", queued=True
+            db_session,
+            dispatch_leases.DispatchAttempt.of(job),
+            "connection_refused",
+            queued=True,
         )
         db_session.commit()
 
@@ -415,6 +467,7 @@ class TestProductionAttempts:
 
         assert _attempts(db_session) == []
 
+    @pytest.mark.usefixtures("moonraker_that_has_not_printed")
     def test_acknowledged_remote_start_records_attempt(
         self,
         db_session: Session,

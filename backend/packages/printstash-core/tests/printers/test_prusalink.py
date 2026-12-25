@@ -109,6 +109,26 @@ def recording(seen: list[tuple[str, str]], **by_path: Any) -> Any:
     return handler
 
 
+def failing(fault: type[httpx.RequestError]) -> Any:
+    def reply() -> httpx.Response:
+        raise fault("private upstream detail")
+
+    return reply
+
+
+def commanding(reply: Any) -> Any:
+    """Answers the reads every command starts with, then replies to the command."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/v1/job":
+            return httpx.Response(200, json={"id": 7})
+        if request.method == "GET":
+            return httpx.Response(204)
+        return reply()
+
+    return handler
+
+
 def recording_raw(seen: list[str], **by_path: Any) -> Any:
     """Records the *encoded* path, which is what actually goes on the wire.
 
@@ -191,7 +211,7 @@ class TestRequest:
 
     @pytest.mark.asyncio
     async def test_returns_an_ok_marker_for_an_empty_body(self) -> None:
-        client = make_client(lambda _request: httpx.Response(200, content=b""))
+        client = make_client(commanding(lambda: httpx.Response(200, content=b"")))
 
         assert await client.delete_file("cube.gcode") == {"ok": True}
 
@@ -255,6 +275,31 @@ class TestRequest:
 
         # A timeout is retryable in a way that a 4xx is not.
         assert error.value.code == "provider_timeout"
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "address",
+        [
+            "http://printer.local:71z5",
+            "http://printer.local:65536",
+            "http://xn--/",
+        ],
+    )
+    async def test_a_malformed_address_is_an_undelivered_provider_error(
+        self, address: str
+    ) -> None:
+        def handler(_request: httpx.Request) -> httpx.Response:
+            raise AssertionError("no request can be addressed")
+
+        client = PrusaLinkClient(
+            PrusaLinkConfig(address, "api_key", api_key=API_KEY),
+            transport=httpx.MockTransport(handler),
+        )
+
+        with pytest.raises(PrusaLinkError) as failure:
+            await client.start("cube.gcode")
+
+        assert failure.value.code == "provider_transport_error"
 
     @pytest.mark.asyncio
     async def test_wraps_a_connection_failure(self) -> None:
@@ -436,16 +481,32 @@ class TestNormalizeStatus:
             ("COMPLETE", "complete"),
             ("STOPPED", "cancelled"),
             ("CANCELLED", "cancelled"),
-            ("ERROR", "error"),
-            ("ATTENTION", "error"),
+            ("ERROR", "attention"),
+            ("ATTENTION", "attention"),
         ],
     )
     def test_translates_every_prusalink_state(self, raw: str, normalized: str) -> None:
         status = PrusaLinkClient._normalize_status({"printer": {"state": raw}}, {})
 
-        # `ATTENTION` is the filament-runout state; treating it as anything but
-        # an error would leave the job apparently printing with no filament.
         assert status["print_stats"]["state"] == normalized
+
+    @pytest.mark.parametrize(
+        ("raw", "normalized"),
+        [
+            ("PRINTING", "printing"),
+            ("PAUSED", "paused"),
+            ("ATTENTION", "paused"),
+            ("ERROR", "attention"),
+        ],
+    )
+    def test_translates_the_state_of_a_job(self, raw: str, normalized: str) -> None:
+        """A job in attention waits for a person, and Prusa's firmware calls it paused."""
+        status = PrusaLinkClient._normalize_status(
+            {"printer": {"state": raw}}, {**PRINTING_JOB, "state": raw}
+        )
+
+        assert status["print_stats"]["state"] == normalized
+        assert status["print_stats"]["filename"] == "cube.gcode"
 
     @pytest.mark.parametrize(
         ("job_id", "run_id"),
@@ -515,7 +576,22 @@ class TestNormalizeStatus:
         assert status["virtual_sdcard"] == {"progress": 0.6}
 
     @pytest.mark.parametrize(
-        ("reported", "progress"), [(-10, 0.0), (140, 1.0), (None, 0.0), ("n/a", 0.0)]
+        "value", [None, "n/a", "NaN", "-inf", float("inf"), True, 10**400]
+    )
+    def test_omits_unusable_progress(self, value: object) -> None:
+        status = PrusaLinkClient._normalize_status({}, {"progress": value})
+
+        assert status["virtual_sdcard"] == {"progress": None}
+
+    def test_preserves_zero_before_alternate_progress(self) -> None:
+        status = PrusaLinkClient._normalize_status(
+            {}, {"progress": 0, "progress_percent": 60}
+        )
+
+        assert status["virtual_sdcard"] == {"progress": 0.0}
+
+    @pytest.mark.parametrize(
+        ("reported", "progress"), [(-10, 0.0), (140, 1.0), (0, 0.0), ("25", 0.25)]
     )
     def test_clamps_progress_into_the_unit_range(
         self, reported: object, progress: float
@@ -651,15 +727,17 @@ class TestListFiles:
         ]
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("status", [404, 204])
     async def test_falls_back_to_local_when_storage_discovery_is_unavailable(
         self,
+        status: int,
     ) -> None:
         seen: list[tuple[str, str]] = []
 
         def handler(request: httpx.Request) -> httpx.Response:
             seen.append((request.method, request.url.path))
             if request.url.path == "/api/v1/storage":
-                return httpx.Response(404)
+                return httpx.Response(status)
             return httpx.Response(200, json={"children": []})
 
         assert await make_client(handler).list_files() == []
@@ -686,6 +764,54 @@ class TestListFiles:
             await client.list_files()
 
         assert error.value.code == "provider_storage_unavailable"
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("operation", ["list", "delete", "start", "upload"])
+    @pytest.mark.parametrize(
+        ("status", "document"),
+        [
+            (206, {"storage_list": [{"available": True, "path": "/usb"}]}),
+            (302, {"storage_list": [{"available": True, "path": "/usb"}]}),
+            (200, {"error": "private-detail"}),
+            (200, {"ok": False}),
+            (200, {"success": False}),
+            (200, {}),
+            (200, []),
+            (200, None),
+            (200, {"children": []}),
+            (
+                200,
+                {
+                    "error": "busy",
+                    "storage_list": [{"available": True, "path": "/usb"}],
+                },
+            ),
+        ],
+    )
+    async def test_rejects_unconfirmed_storage_before_file_access(
+        self, operation: str, status: int, document: object, tmp_path: Path
+    ) -> None:
+        seen: list[tuple[str, str]] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            seen.append((request.method, request.url.path))
+            if request.url.path == "/api/v1/storage":
+                return httpx.Response(status, json=document)
+            return httpx.Response(200, json={"children": []})
+
+        client = make_client(handler)
+        with pytest.raises(PrusaLinkError) as error:
+            if operation == "list":
+                await client.list_files()
+            elif operation == "delete":
+                await client.delete_file("cube.gcode")
+            elif operation == "upload":
+                await client.upload(tmp_path / "not-read.gcode", "cube.gcode")
+            else:
+                await client.start("cube.gcode")
+
+        assert error.value.code == "provider_invalid_response"
+        assert seen == [("GET", "/api/v1/storage")]
 
     @pytest.mark.asyncio
     async def test_reports_a_malformed_storage_listing(self) -> None:
@@ -791,6 +917,7 @@ class TestListFiles:
 
         assert await client.list_files() == [
             {
+                "storage_root": "local",
                 "path": "cube.gcode",
                 "filename": "cube.gcode",
                 "size": 2048,
@@ -821,6 +948,39 @@ class TestListFiles:
         assert (await client.list_files())[0]["filename"] == "cube.gcode"
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("display_name", [None, ""])
+    async def test_uses_the_short_name_without_a_display_label(
+        self, display_name: str | None
+    ) -> None:
+        body = {"files": [{"name": "CUBE~1.GCO", "display_name": display_name}]}
+        client = make_client(responding(**{"/api/v1/files/local/": body}))
+
+        assert (await client.list_files())[0]["filename"] == "CUBE~1.GCO"
+
+    @pytest.mark.asyncio
+    async def test_ignores_firmware_beside_print_files(self) -> None:
+        body = {
+            "children": [
+                {"name": "update.bbf", "type": "FIRMWARE"},
+                {
+                    "name": "GEAR~1.BGC",
+                    "display_name": "gear.bgcode",
+                    "type": "PRINT_FILE",
+                },
+            ]
+        }
+        client = make_client(responding(**{"/api/v1/files/local/": body}))
+
+        assert [row["path"] for row in await client.list_files()] == ["GEAR~1.BGC"]
+
+    @pytest.mark.asyncio
+    async def test_keeps_a_zero_modification_timestamp(self) -> None:
+        body = {"files": [{"path": "part.gcode", "m_timestamp": 0, "modified": 123}]}
+        client = make_client(responding(**{"/api/v1/files/local/": body}))
+
+        assert (await client.list_files())[0]["modified"] == 0
+
+    @pytest.mark.asyncio
     async def test_reads_a_listing_under_a_files_key(self) -> None:
         client = make_client(
             responding(
@@ -835,15 +995,48 @@ class TestListFiles:
         assert [item["path"] for item in await client.list_files()] == ["cube.gcode"]
 
     @pytest.mark.asyncio
-    async def test_returns_nothing_for_an_empty_listing(self) -> None:
-        client = make_client(responding(**{"/api/v1/files/local/": {"children": []}}))
+    @pytest.mark.parametrize("body", [[], {"files": []}, {"children": []}])
+    async def test_returns_nothing_for_an_empty_listing(self, body: object) -> None:
+        client = make_client(responding(**{"/api/v1/files/local/": body}))
 
         assert await client.list_files() == []
 
     @pytest.mark.asyncio
+    async def test_preserves_provider_paths_in_nested_listings(self) -> None:
+        body = {
+            "type": "FOLDER",
+            "children": [
+                {"type": "folder", "name": "empty", "children": []},
+                {
+                    "type": "FOLDER",
+                    "name": "models",
+                    "children": [
+                        {
+                            "type": "FOLDER",
+                            "name": "parts",
+                            "children": [
+                                {"display_name": "gear.bgcode"},
+                                {
+                                    "path": "other/CUBE~1.GCO",
+                                    "display_name": "cube.gcode",
+                                },
+                            ],
+                        }
+                    ],
+                },
+            ],
+        }
+        client = make_client(responding(**{"/api/v1/files/local/": body}))
+
+        assert [row["path"] for row in await client.list_files()] == [
+            "models/parts/gear.bgcode",
+            "other/CUBE~1.GCO",
+        ]
+
+    @pytest.mark.asyncio
     async def test_reads_a_listing_returned_as_a_bare_array(self) -> None:
         client = make_client(
-            lambda _request: httpx.Response(200, json=[{"name": "a.gcode"}])
+            responding(**{"/api/v1/files/local/": [{"name": "a.gcode"}]})
         )
 
         # A plugin or a proxy in front of the printer can answer with an array.
@@ -853,38 +1046,81 @@ class TestListFiles:
         assert [item["path"] for item in await client.list_files()] == ["a.gcode"]
 
     @pytest.mark.asyncio
-    async def test_returns_nothing_when_the_listing_is_the_wrong_shape(self) -> None:
-        client = make_client(
-            responding(**{"/api/v1/files/local/": {"children": "unavailable"}})
-        )
+    @pytest.mark.parametrize(
+        "body",
+        [
+            None,
+            "unavailable",
+            {},
+            {"children": "unavailable"},
+            {"files": None},
+            {"error": {}, "children": []},
+            {"success": False, "children": []},
+            {"ok": False, "files": [{"name": "cube.gcode"}]},
+            {"children": [], "files": [{"name": "cube.gcode"}]},
+            {"type": "PRINT_FILE", "children": []},
+        ],
+    )
+    async def test_rejects_an_unconfirmed_listing(self, body: object) -> None:
+        client = make_client(responding(**{"/api/v1/files/local/": body}))
 
-        assert await client.list_files() == []
+        with pytest.raises(PrusaLinkError) as error:
+            await client.list_files()
+
+        assert error.value.code == "provider_invalid_response"
 
     @pytest.mark.asyncio
-    async def test_skips_an_entry_that_is_not_a_mapping(self) -> None:
-        client = make_client(
-            responding(**{"/api/v1/files/local/": {"children": ["cube.gcode"]}})
-        )
+    @pytest.mark.parametrize("status", [204, 206, 302])
+    async def test_requires_a_complete_file_response(self, status: int) -> None:
+        def handler(request: httpx.Request) -> httpx.Response:
+            if request.url.path == "/api/v1/storage":
+                return httpx.Response(404)
+            return httpx.Response(status, json={"children": []})
 
-        assert await client.list_files() == []
+        with pytest.raises(PrusaLinkError) as error:
+            await make_client(handler).list_files()
+
+        assert error.value.code == "provider_invalid_response"
 
     @pytest.mark.asyncio
-    async def test_skips_a_folder_whose_children_are_the_wrong_shape(self) -> None:
-        client = make_client(
-            responding(
-                **{
-                    "/api/v1/files/local/": {
-                        "children": [
-                            {"name": "sub", "type": "FOLDER", "children": "broken"}
-                        ]
-                    }
-                }
-            )
-        )
+    @pytest.mark.parametrize(
+        "item",
+        [
+            "cube.gcode",
+            None,
+            {},
+            {"name": "  "},
+            {"name": 1},
+            {"name": False, "display_name": "cube.gcode"},
+            {"path": [], "name": "cube.gcode"},
+            {"path": None, "name": "cube.gcode"},
+            {"type": None, "name": "cube.gcode"},
+            {"type": " ", "name": "cube.gcode"},
+            {"name": "sub", "type": "FOLDER", "files": [{"name": "lost.gcode"}]},
+            {"name": "sub", "type": "FOLDER", "children": [], "ok": False},
+            {"path": " / "},
+            {"name": "bad\0.gcode"},
+            {"display_name": {}},
+            {"name": "sub", "type": ["FOLDER"]},
+            {"name": "cube.gcode", "children": [{"name": "lost.gcode"}]},
+            {"name": "sub", "type": "FOLDER"},
+            {"name": "sub", "type": "FOLDER", "children": "broken"},
+            {"name": "sub", "type": "FOLDER", "children": None},
+            {"type": "FOLDER", "children": [{"name": "lost.gcode"}]},
+            {"name": "sub", "type": "FOLDER", "children": [{"name": "a.gcode"}, {}]},
+            {"name": "sub", "type": "FOLDER", "children": [], "error": "failed"},
+        ],
+    )
+    async def test_rejects_the_whole_listing_for_a_bad_entry(
+        self, item: object
+    ) -> None:
+        body = {"children": [{"name": "valid.gcode"}, item]}
+        client = make_client(responding(**{"/api/v1/files/local/": body}))
 
-        # A folder is never itself a printable file, so it must not be listed
-        # as one when its contents cannot be read.
-        assert await client.list_files() == []
+        with pytest.raises(PrusaLinkError) as error:
+            await client.list_files()
+
+        assert error.value.code == "provider_invalid_response"
 
 
 class TestUpload:
@@ -985,8 +1221,10 @@ class TestUpload:
         received: list[tuple[httpx.Headers, bytes]] = []
 
         def handler(request: httpx.Request) -> httpx.Response:
-            if request.method == "PUT":
-                received.append((request.headers, request.content))
+            if request.url.path == "/api/v1/storage":
+                return httpx.Response(404)
+            assert request.method == "PUT"
+            received.append((request.headers, request.content))
             return httpx.Response(201)
 
         await make_client(handler).upload(source, "jobs/plate.bgcode")
@@ -1002,7 +1240,7 @@ class TestUpload:
         source = tmp_path / "cube.gcode"
         source.write_bytes(b"G28\n")
         client = make_client(
-            lambda _request: httpx.Response(201, json={"name": "cube.gcode"})
+            commanding(lambda: httpx.Response(201, json={"name": "cube.gcode"}))
         )
 
         assert await client.upload(source, "cube.gcode") == {"name": "cube.gcode"}
@@ -1082,6 +1320,164 @@ class TestStart:
             ("GET", "/api/v1/storage"),
             ("POST", "/api/v1/files/usb/cube.gcode"),
         ]
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("reply", "code"),
+        [
+            pytest.param(
+                httpx.Response(400), "provider_transport_error", id="bad-request"
+            ),
+            pytest.param(
+                httpx.Response(401), "provider_authentication_failed", id="unauthorized"
+            ),
+            pytest.param(
+                httpx.Response(403), "provider_authentication_failed", id="forbidden"
+            ),
+            pytest.param(
+                httpx.Response(404), "provider_endpoint_not_supported", id="not-found"
+            ),
+            pytest.param(
+                httpx.Response(409), "provider_transport_error", id="conflict"
+            ),
+        ],
+    )
+    async def test_preserves_an_explicit_start_refusal(
+        self, reply: httpx.Response, code: str
+    ) -> None:
+        with pytest.raises(PrusaLinkError) as failure:
+            await make_client(commanding(lambda: reply)).start("cube.gcode")
+
+        assert failure.value.code == code
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "reply",
+        [
+            pytest.param(httpx.Response(302), id="empty-redirect"),
+            pytest.param(httpx.Response(303, json={}), id="json-redirect"),
+            pytest.param(httpx.Response(307, text="Moved"), id="text-redirect"),
+            pytest.param(httpx.Response(500), id="server-error"),
+            pytest.param(httpx.Response(502), id="bad-gateway"),
+            pytest.param(httpx.Response(503), id="unavailable"),
+            pytest.param(httpx.Response(504), id="gateway-timeout"),
+            pytest.param(httpx.Response(200, text="<html>Proxy</html>"), id="html"),
+            pytest.param(httpx.Response(200, text='{"result":'), id="truncated-json"),
+        ],
+    )
+    async def test_an_unreadable_start_reply_is_uncertain(
+        self, reply: httpx.Response
+    ) -> None:
+        with pytest.raises(PrusaLinkError) as failure:
+            await make_client(commanding(lambda: reply)).start("cube.gcode")
+
+        assert failure.value.code == "dispatch_outcome_unknown"
+        assert str(failure.value) == "dispatch_outcome_unknown"
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("fault", "code"),
+        [
+            (httpx.ConnectError, "provider_transport_error"),
+            (httpx.ConnectTimeout, "provider_timeout"),
+            (httpx.PoolTimeout, "provider_timeout"),
+            (httpx.ProxyError, "provider_transport_error"),
+            (httpx.UnsupportedProtocol, "provider_transport_error"),
+            (httpx.LocalProtocolError, "provider_transport_error"),
+        ],
+        ids=lambda value: value if isinstance(value, str) else value.__name__,
+    )
+    async def test_preserves_failures_before_start_delivery(
+        self, fault: type[httpx.RequestError], code: str
+    ) -> None:
+        with pytest.raises(PrusaLinkError) as failure:
+            await make_client(commanding(failing(fault))).start("cube.gcode")
+
+        assert failure.value.code == code
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "fault",
+        [
+            httpx.ReadTimeout,
+            httpx.WriteTimeout,
+            httpx.ReadError,
+            httpx.WriteError,
+            httpx.CloseError,
+            httpx.RemoteProtocolError,
+            httpx.DecodingError,
+        ],
+        ids=lambda fault: fault.__name__,
+    )
+    async def test_lost_start_receipt_is_uncertain(
+        self, fault: type[httpx.RequestError]
+    ) -> None:
+        with pytest.raises(PrusaLinkError) as failure:
+            await make_client(commanding(failing(fault))).start("cube.gcode")
+
+        assert failure.value.code == "dispatch_outcome_unknown"
+        assert str(failure.value) == "dispatch_outcome_unknown"
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "command", ["pause", "resume", "cancel", "delete_file", "upload"]
+    )
+    async def test_a_lost_reply_to_another_command_keeps_its_own_code(
+        self, tmp_path: Path, command: str
+    ) -> None:
+        source = tmp_path / "cube.gcode"
+        source.write_bytes(b"G28\n")
+        client = make_client(commanding(failing(httpx.ReadTimeout)))
+        calls = {
+            "pause": client.pause,
+            "resume": client.resume,
+            "cancel": client.cancel,
+            "delete_file": lambda: client.delete_file("cube.gcode"),
+            "upload": lambda: client.upload(source, "cube.gcode"),
+        }
+
+        with pytest.raises(PrusaLinkError) as failure:
+            await calls[command]()
+
+        assert failure.value.code == "provider_timeout"
+
+    @pytest.mark.asyncio
+    async def test_a_lost_storage_lookup_never_reaches_the_start(self) -> None:
+        seen: list[str] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            seen.append(request.method)
+            raise httpx.ReadTimeout("private upstream detail")
+
+        async def guard() -> None:
+            seen.append("GUARD")
+
+        with pytest.raises(PrusaLinkError) as failure:
+            await make_client(handler).start("cube.gcode", before_publish=guard)
+
+        assert failure.value.code == "provider_timeout"
+        assert seen == ["GET"]
+
+    @pytest.mark.asyncio
+    async def test_a_reply_lost_after_the_digest_challenge_is_uncertain(self) -> None:
+        authorized: list[bool] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            if request.method == "GET":
+                return httpx.Response(204)
+            authorized.append("Authorization" in request.headers)
+            if authorized[-1]:
+                raise httpx.ReadError("private upstream detail")
+            return httpx.Response(
+                401,
+                headers={"WWW-Authenticate": 'Digest realm="Prusa", nonce="abc"'},
+            )
+
+        with pytest.raises(PrusaLinkError) as failure:
+            await make_client(handler, auth_mode="digest").start("cube.gcode")
+
+        assert authorized == [False, True]
+        assert failure.value.code == "dispatch_outcome_unknown"
 
 
 class TestActiveJobId:
@@ -1257,9 +1653,6 @@ class TestSubscribeSnapshots:
 
 
 class TestCapabilities:
-    def test_declares_itself_beta(self) -> None:
-        assert PRUSALINK_CAPABILITIES.support_level == "beta"
-
     def test_satisfies_the_neutral_printer_protocol(self) -> None:
         client = PrusaLinkFactory().build(
             PrusaLinkConfig("http://prusa.local", "api_key", api_key=API_KEY)

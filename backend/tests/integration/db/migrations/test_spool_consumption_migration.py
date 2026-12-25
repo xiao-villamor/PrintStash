@@ -128,25 +128,32 @@ class TestSpoolConsumptionMigration:
                         )
                         session.commit()
                     else:
-                        upgraded_upload = session.get_one(PrintJob, lease_job_id)
-                        assert upgraded_upload.start_requested_at is None
-                        assert upgraded_upload.start_confirmed_at is None
+                        assert session.execute(
+                            select(
+                                PrintJob.start_requested_at, PrintJob.start_confirmed_at
+                            ).where(PrintJob.id == lease_job_id)
+                        ).one() == (None, None)
                         assert (
-                            session.get_one(PrintJob, queued_id).spool_selection_target
+                            session.execute(
+                                select(PrintJob.spool_selection_target).where(
+                                    PrintJob.id == queued_id
+                                )
+                            ).scalar_one()
                             is None
                         )
                         assert session.exec(select(SpoolConsumptionReceipt)).all() == []
-                        before = session.get_one(
-                            SystemConfig, 1
-                        ).spoolman_target_version
+                        before = session.execute(
+                            select(SystemConfig.spoolman_target_version)
+                        ).scalar_one()
                         session.execute(
                             text(
                                 "UPDATE system_config SET spoolman_base_url='http://current.invalid'"
                             )
                         )
-                        session.expire_all()
                         assert (
-                            session.get_one(SystemConfig, 1).spoolman_target_version
+                            session.execute(
+                                select(SystemConfig.spoolman_target_version)
+                            ).scalar_one()
                             == before + 1
                         )
                         session.commit()

@@ -47,14 +47,8 @@ from app.runtime.native_admission import AdmissionTooLarge
 
 from . import policy, records
 from . import preview_publication as publication
-from .producers import (
-    Outcome,
-    _announced,
-    _begin,
-    _fail,
-    _skip_meshless,
-    _sliced_archive,
-)
+from .producers.facts import sliced_archive
+from .producers.runs import Outcome, announced, begin, fail, skip_meshless
 
 
 def _derive(
@@ -63,7 +57,7 @@ def _derive(
     execution: JobExecution | None = None,
     progress: Callable[[int, int], None] | None = None,
 ) -> Outcome:
-    begun = _begin(file_id, JobKind.DERIVATIVES_PREVIEWS, execution=execution)
+    begun = begin(file_id, JobKind.DERIVATIVES_PREVIEWS, execution=execution)
     if begun is None or DerivativeKind.PREVIEWS not in begun[1]:
         return Outcome({})
     file, attempts = begun
@@ -75,7 +69,7 @@ def _derive(
     width = GALLERY_WIDTH
     # VAULT_MESH_MAX_LOAD_MB: the same source-size ceiling as every mesh path.
     if file.size_bytes > settings.mesh_max_load_mb * 1024 * 1024:
-        _fail(attempt, "resource_limit", deterministic=True)
+        fail(attempt, "resource_limit", deterministic=True)
         return Outcome({DerivativeKind.PREVIEWS: DerivativeState.FAILED})
     started = time.monotonic()
     buffered = bytearray()
@@ -123,9 +117,9 @@ def _derive(
             (source,) = sources
             if (
                 file.file_type is FileType.THREE_MF
-                and _sliced_archive(source) is not None
+                and sliced_archive(source) is not None
             ):
-                return Outcome({DerivativeKind.PREVIEWS: _skip_meshless(attempt)})
+                return Outcome({DerivativeKind.PREVIEWS: skip_meshless(attempt)})
             with mesh_isolation.prepared_worker_result(
                 "app.modules.media.preview_worker",
                 {
@@ -184,4 +178,4 @@ def derive(
     execution: JobExecution | None = None,
     progress: Callable[[int, int], None] | None = None,
 ) -> Outcome:
-    return _announced(partial(_derive, progress=progress))(file_id, execution=execution)
+    return announced(partial(_derive, progress=progress))(file_id, execution=execution)

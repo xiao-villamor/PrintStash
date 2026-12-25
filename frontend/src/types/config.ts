@@ -230,8 +230,12 @@ export interface VaultConfigUpdate extends Partial<PreviewAppearance> {
 
 export type StorageTier = "verified" | "guarded" | "unguarded";
 
+/** Whether new files are accepted, and what has to happen if not; mirrors `StorageWriteState`. */
+export type StorageWriteState = "ready" | "roots_unconfirmed" | "restart_pending" | "blocked";
+
 export interface StorageHealthRead {
   ok: boolean;
+  write_state?: StorageWriteState;
   backend?: string | null;
   provider?: string | null;
   data_dir?: string | null;
@@ -493,4 +497,21 @@ export interface SourceArchivePage {
   items: SourceArchive[];
   /** Archives in the folder, across every page. */
   total: number;
+}
+
+export interface OidcCheckRequest {
+  issuer_url: string;
+  allow_insecure_http: boolean;
+}
+
+/** What PrintStash found at a sign-in provider's public configuration. */
+export type OidcCheckOutcome =
+  | "ready"
+  | "invalid_issuer"
+  | "unreachable"
+  | "issuer_mismatch"
+  | "invalid_configuration";
+
+export interface OidcCheckRead {
+  outcome: OidcCheckOutcome;
 }

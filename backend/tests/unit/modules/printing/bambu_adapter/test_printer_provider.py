@@ -26,6 +26,7 @@ import json
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import httpx
 import pytest
 from paho.mqtt import client as mqtt
 from paho.mqtt.packettypes import PacketTypes
@@ -57,26 +58,23 @@ class TestCapabilities:
         caps = capabilities_for_provider(PrinterProvider.MOONRAKER)
         assert caps.can_upload is True
         assert caps.can_pause is True
-        assert caps.support_level == "stable"
 
     def test_bambu_capabilities(self):
         caps = capabilities_for_provider(PrinterProvider.BAMBU_LAN)
         assert caps.can_upload is True
         assert caps.can_start is True
         assert caps.can_pause is True
-        assert caps.support_level == "beta"
         assert caps.can_list_files
 
-    def test_prusalink_declares_its_beta_capability_set(self):
+    def test_prusalink_declares_its_capability_set(self):
         caps = PrusaLinkProvider.capabilities
         assert caps.can_upload is True
         assert caps.can_start is True
         assert caps.can_list_files is True
         assert caps.can_send_gcode is False
         assert caps.can_measure_consumption is False
-        assert caps.support_level == "beta"
 
-    def test_centauri_declares_its_beta_capability_set(self):
+    def test_centauri_declares_its_capability_set(self):
         caps = ElegooCentauriProvider.capabilities
         assert caps.can_live_status is True
         assert caps.can_start is True
@@ -84,16 +82,14 @@ class TestCapabilities:
         assert caps.can_upload is True
         assert caps.can_list_files is False
         assert caps.can_send_gcode is False
-        assert caps.support_level == "beta"
 
-    def test_octoprint_declares_its_beta_capability_set(self):
+    def test_octoprint_declares_its_capability_set(self):
         caps = OctoPrintProvider.capabilities
         assert caps.can_upload is True
         assert caps.can_start is True
         assert caps.can_list_files is True
         assert caps.can_send_gcode is False
         assert caps.can_measure_consumption is False
-        assert caps.support_level == "beta"
 
 
 class TestDetectPrinterModel:
@@ -311,12 +307,12 @@ class TestBambuLanProvider:
         # Every translated state must resolve to a concrete (non-UNKNOWN)
         # PrinterStatus, proving the provider and hub vocabularies agree.
         from app.db.models import PrinterStatus
-        from app.modules.printing.printer_hub import _derive_printer_status
+        from app.modules.printing.printer_reports import derive_printer_status
 
         provider = BambuLanProvider("192.168.1.50", "SN123", "acc")
         for bambu_state in ("RUNNING", "PAUSE", "FINISH", "FAILED", "IDLE"):
             snap = provider._normalize_status({"print": {"gcode_state": bambu_state}})
-            _, vault_status = _derive_printer_status(snap)
+            _, vault_status = derive_printer_status(snap)
             assert vault_status != PrinterStatus.UNKNOWN, bambu_state
 
     def test_start_sends_cached_gcode_command(self):
@@ -737,27 +733,31 @@ class TestBambuLanProvider:
 
 
 class TestMoonrakerProviderListFiles:
+    async def _list(self, status: int, payload: object):
+        def respond(request: httpx.Request) -> httpx.Response:
+            assert request.method == "GET"
+            assert request.url.raw_path == b"/server/files/list?root=gcodes"
+            return httpx.Response(status, json=payload)
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+            with patch(
+                "app.modules.printing.moonraker.get_http_client", return_value=http
+            ):
+                provider = MoonrakerProvider("http://printer.invalid:7125")
+                return await provider.list_files()
+
     def test_list_files_returns_result_list(self):
-        provider = MoonrakerProvider("http://10.0.0.1:7125")
-        with patch.object(
-            provider.client,
-            "list_gcode_files",
-            new_callable=AsyncMock,
-            return_value={"result": [{"path": "a.gcode"}]},
-        ):
-            files = asyncio.run(provider.list_files())
+        files = asyncio.run(self._list(200, {"result": [{"path": "a.gcode"}]}))
         assert files == [{"path": "a.gcode"}]
 
-    def test_list_files_tolerates_non_list_result(self):
-        provider = MoonrakerProvider("http://10.0.0.1:7125")
-        with patch.object(
-            provider.client,
-            "list_gcode_files",
-            new_callable=AsyncMock,
-            return_value={"result": {"unexpected": "shape"}},
-        ):
-            files = asyncio.run(provider.list_files())
-        assert files == []
+    @pytest.mark.parametrize(
+        ("status", "payload"),
+        [(200, {"result": {"unexpected": "shape"}}), (206, {"result": []})],
+    )
+    def test_rejects_an_invalid_file_list_before_sync(self, status, payload):
+        with pytest.raises(ProviderError) as failure:
+            asyncio.run(self._list(status, payload))
+        assert failure.value.code == "provider_invalid_response"
 
 
 class TestBaseProviderDefaults:

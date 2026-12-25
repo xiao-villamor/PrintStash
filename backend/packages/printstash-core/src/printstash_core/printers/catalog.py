@@ -57,16 +57,16 @@ class ProviderDefinition:
 
 def _capabilities(
     *supported: Capability,
-    support_level: str = "stable",
     support_notes: tuple[str, ...] = (),
     requires_ready_before_send: bool = False,
+    refuses_start_over_print: bool = False,
     accepted_print_formats: tuple[PrintArtifactFormat, ...] = (),
 ) -> ProviderCapabilities:
     return ProviderCapabilities(
         supported=frozenset(supported),
-        support_level=support_level,
         support_notes=support_notes,
         requires_ready_before_send=requires_ready_before_send,
+        refuses_start_over_print=refuses_start_over_print,
         accepted_print_formats=frozenset(accepted_print_formats),
     )
 
@@ -101,9 +101,7 @@ PROVIDER_DEFINITIONS: Mapping[ProviderId, ProviderDefinition] = MappingProxyType
                 Capability.UPLOAD,
                 Capability.LIST_FILES,
                 Capability.MATERIAL_STATE,
-                support_level="beta",
                 support_notes=(
-                    "Bambu LAN upload and explicit start are beta features.",
                     "File deletion, raw G-code controls, and measured filament consumption are unavailable.",
                 ),
                 requires_ready_before_send=True,
@@ -123,15 +121,14 @@ PROVIDER_DEFINITIONS: Mapping[ProviderId, ProviderDefinition] = MappingProxyType
                 Capability.LIST_FILES,
                 Capability.DELETE_FILE,
                 Capability.SERVER_INFO,
-                support_level="beta",
                 support_notes=(
-                    "PrusaLink local FDM support is beta pending broader hardware validation.",
                     "Raw G-code controls and measured filament consumption are unavailable.",
                 ),
                 accepted_print_formats=(
                     PrintArtifactFormat.GCODE_TEXT,
                     PrintArtifactFormat.BGCODE_BINARY,
                 ),
+                refuses_start_over_print=True,
             ),
             config_fields=(
                 ConfigField("base_url", ConfigValueKind.URL),
@@ -154,13 +151,12 @@ PROVIDER_DEFINITIONS: Mapping[ProviderId, ProviderDefinition] = MappingProxyType
                 Capability.DELETE_FILE,
                 Capability.SERVER_INFO,
                 Capability.PRINT_HISTORY,
-                support_level="beta",
                 support_notes=(
-                    "OctoPrint support is beta pending broader hardware validation.",
                     "Raw G-code controls and measured filament consumption are unavailable.",
                     "Print history keeps only the latest run of each file, and counts a "
                     "cancel as a failure.",
                 ),
+                refuses_start_over_print=True,
                 accepted_print_formats=(PrintArtifactFormat.GCODE_TEXT,),
             ),
             config_fields=(
@@ -175,7 +171,6 @@ PROVIDER_DEFINITIONS: Mapping[ProviderId, ProviderDefinition] = MappingProxyType
                 Capability.SERVER_INFO,
                 Capability.UPLOAD,
                 Capability.PRINT_HISTORY,
-                support_level="beta",
                 support_notes=(
                     "Centauri Carbon uses local SDCP; Carbon 2 uses local authenticated MQTT.",
                     "Upload runs over plain HTTP, independent of the SDCP/MQTT control channel.",
@@ -219,33 +214,33 @@ SETUP_OPTIONS: tuple[SetupOption, ...] = (
     SetupOption(
         kind="prusalink",
         provider_id=ProviderId.PRUSALINK,
-        label="PrusaLink (beta)",
+        label="PrusaLink",
         description="Local Prusa FDM connection.",
     ),
     SetupOption(
         kind="octoprint",
         provider_id=ProviderId.OCTOPRINT,
-        label="OctoPrint (beta)",
+        label="OctoPrint",
         description="Local OctoPrint/OctoPi instance using an API key.",
     ),
     SetupOption(
         kind="elegoo_centauri_carbon",
         provider_id=ProviderId.ELEGOO_CENTAURI,
         variant="elegoo_centauri_carbon",
-        label="Elegoo Centauri Carbon (beta)",
-        description="Local SDCP monitoring and controls; file upload is not available.",
+        label="Elegoo Centauri Carbon",
+        description="Local SDCP monitoring, controls and file upload.",
     ),
     SetupOption(
         kind="elegoo_centauri_carbon_2",
         provider_id=ProviderId.ELEGOO_CENTAURI,
         variant="elegoo_centauri_carbon_2",
-        label="Elegoo Centauri Carbon 2 (beta)",
+        label="Elegoo Centauri Carbon 2",
         description="Local MQTT monitoring and controls; enable LAN Only on printer first.",
     ),
     SetupOption(
         kind="bambu_lan",
         provider_id=ProviderId.BAMBU_LAN,
-        label="Bambu LAN (beta)",
+        label="Bambu LAN",
         description="Local-network connection using serial and access code.",
     ),
 )
@@ -263,11 +258,11 @@ def catalog_document() -> dict[str, Any]:
                 for capability in Capability
                 if definition.capabilities.supports(capability)
             ],
-            "supportLevel": definition.capabilities.support_level,
             "supportNotes": list(definition.capabilities.support_notes),
             "requiresReadyBeforeSend": (
                 definition.capabilities.requires_ready_before_send
             ),
+            "refusesStartOverPrint": definition.capabilities.refuses_start_over_print,
             "acceptedPrintFormats": [
                 artifact_format.value
                 for artifact_format in PrintArtifactFormat

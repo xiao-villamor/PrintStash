@@ -162,9 +162,8 @@ class TestIngestIntoExternalLibrary:
         assert f is not None
         assert f.external_library_id == lib.id
         # Physically written under the library root, mirrored into the collection path.
-        assert f.path.startswith(str(nas))
-        assert Path(f.path).exists()
-        assert "cool/widgets" in f.path.replace("\\", "/")
+        assert Path(f.path) == nas / "cool/widgets/written.gcode"
+        assert Path(f.path).read_bytes() == FIXTURE_GCODE.read_bytes()
         assert not staged.exists()  # staged upload was moved, not left behind
 
         # A subsequent scan recognises the written file as unchanged.
@@ -187,6 +186,7 @@ class TestIngestIntoExternalLibrary:
         )
         external_library.scan_library(lib.id)
         model = db_session.get(Model, external_files(db_session)[0].model_id)
+        assert model is not None
 
         staged = stage("bracket-v2.gcode", gcode_bytes("v2"))
         rev = add_gcode_revision_to_model(
@@ -203,8 +203,9 @@ class TestIngestIntoExternalLibrary:
 
         assert rev.is_external is True
         assert rev.external_library_id == lib.id
-        assert rev.path.startswith(str(nas))
-        assert Path(rev.path).exists()
+        assert rev.model_id == model.id
+        assert Path(rev.path) == nas / "bracket-v2.gcode"
+        assert Path(rev.path).read_bytes() == gcode_bytes("v2")
         assert not staged.exists()  # staged upload moved onto the NAS, not copied
 
         # The next scan recognises the written-back revision as already-indexed.
@@ -275,8 +276,9 @@ class TestIngestIntoExternalLibrary:
         assert precious.read_bytes() == b"; HAND-PLACED USER FILE - do not touch\n"
         # New upload written beside it under a non-clobbering name.
         f = external_files(db_session, live_only=False)[0]
-        assert Path(f.path).name == "part-2.gcode"
-        assert Path(f.path).exists()
+        assert f.external_library_id == lib.id
+        assert Path(f.path) == nas / "part-2.gcode"
+        assert Path(f.path).read_bytes() == gcode_bytes("upload")
 
     def test_feature_disabled_keeps_uploads_in_vault(
         self, tmp_path: Path, db_session: Session
@@ -301,6 +303,59 @@ class TestIngestIntoExternalLibrary:
         assert f is not None
         assert f.is_external is False
         assert f.path.startswith(str(_overlay["data_dir"]))
+        assert f.external_library_id is None
+        assert Path(f.path).read_bytes() == FIXTURE_GCODE.read_bytes()
+        assert not (nas / "vaulted.gcode").exists()
+
+    def test_upload_without_a_destination_uses_the_vault(
+        self, tmp_path: Path, db_session: Session
+    ) -> None:
+        use_local_storage(tmp_path)
+        enable_feature(db_session)
+        staged = stage("local.gcode", gcode_bytes("local"))
+        _upload(db_session, staged, filename="local.gcode", name="Local")
+
+        row = db_session.exec(
+            select(File).where(File.original_filename == "local.gcode")
+        ).one()
+        assert not row.is_external
+        assert row.external_library_id is None
+        assert Path(row.path).is_relative_to(_overlay["data_dir"])
+        assert Path(row.path).read_bytes() == gcode_bytes("local")
+
+    def test_revision_of_a_read_only_model_uses_the_vault(
+        self, tmp_path: Path, db_session: Session, make_external_library
+    ) -> None:
+        use_local_storage(tmp_path)
+        enable_feature(db_session)
+        nas = tmp_path / "nas"
+        original = drop_gcode(nas, "part.gcode", marker="original")
+        library = make_external_library(nas)
+        external_library.scan_library(library.id)
+        (indexed,) = external_files(db_session)
+        assert indexed.model is not None
+
+        revision = add_gcode_revision_to_model(
+            session=db_session,
+            model=indexed.model,
+            staged_path=stage("new.gcode", gcode_bytes("new")),
+            original_filename="new.gcode",
+            revision_label=None,
+            revision_status=None,
+            revision_notes=None,
+            is_recommended=False,
+        )
+
+        assert revision.model_id == indexed.model_id
+        assert not revision.is_external
+        assert revision.external_library_id is None
+        assert Path(revision.path).is_relative_to(_overlay["data_dir"])
+        assert Path(revision.path).read_bytes() == gcode_bytes("new")
+        assert not (nas / "new.gcode").exists()
+        db_session.refresh(indexed)
+        assert indexed.external_library_id == library.id
+        assert Path(indexed.path) == original
+        assert original.read_bytes() == gcode_bytes("original")
 
     def test_an_upload_into_a_read_only_source_is_refused(
         self, tmp_path: Path, db_session: Session

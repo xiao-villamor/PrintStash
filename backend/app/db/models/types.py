@@ -88,7 +88,14 @@ class FeedHoldReason(StrEnum):
     UNSUPPORTED = "feed_mapping_unsupported"
 
 
+class RestoreHoldReason(StrEnum):
+    """A restored queue entry may already have printed after its backup."""
+
+    RESTORED = "restored_from_backup"
+
+
 DISPATCH_OUTCOME_UNKNOWN = "dispatch_outcome_unknown"
+PROVIDER_JOB_DISAPPEARED = "provider_job_disappeared"
 
 
 class DispatchResolution(StrEnum):
@@ -169,6 +176,19 @@ class InboxSourceKind(str, Enum):
 class InboxImportIntent(str, Enum):
     REVIEW = "review"
     IMPORT = "import"
+
+
+class InboxGrouping(str, Enum):
+    """What the files of one Pending Import become in the library.
+
+    ``MULTIPART`` reads the print profiles of a design as alternatives of one Part.
+    ``PARTS`` makes each profile a Part too, for a design whose profiles are the
+    different pieces it needs.
+    """
+
+    SEPARATE = "separate"
+    MULTIPART = "multipart"
+    PARTS = "parts"
 
 
 class InboxReviewReason(str, Enum):

@@ -33,10 +33,9 @@ from .access import _apply_model_access
 # ---------------------------------------------------------------------------
 
 
-def _apply_structured_filters(stmt, filters: ModelFilters):
-    artifact_filters = any(
+def _reads_artifact_rows(filters: ModelFilters) -> bool:
+    return any(
         (
-            filters.file_type,
             filters.material_type,
             filters.slicer_name,
             filters.printer_model,
@@ -45,15 +44,20 @@ def _apply_structured_filters(stmt, filters: ModelFilters):
             filters.uploaded_before,
         )
     )
-    if artifact_filters:
+
+
+def _apply_structured_filters(stmt, filters: ModelFilters):
+    if _reads_artifact_rows(filters):
         artifact_ids = select(File.model_id).where(live(File))
         metadata_filters = any(
             (filters.material_type, filters.slicer_name, filters.printer_model)
         )
         if metadata_filters:
-            artifact_ids = artifact_ids.join(Metadata, Metadata.file_id == File.id)
+            artifact_ids = artifact_ids.join(Metadata, col(Metadata.file_id) == File.id)
         if filters.file_type:
-            artifact_ids = artifact_ids.where(File.file_type.in_(filters.file_type))  # type: ignore[union-attr]
+            artifact_ids = artifact_ids.where(
+                col(File.file_type).in_(filters.file_type)
+            )
         if len(set(filters.storage)) == 1:
             artifact_ids = artifact_ids.where(
                 File.is_external == (filters.storage[0] == "external")
@@ -84,7 +88,14 @@ def _apply_structured_filters(stmt, filters: ModelFilters):
                     value.lower() for value in filters.printer_model
                 )
             )
-        stmt = stmt.where(Model.id.in_(artifact_ids))  # type: ignore[union-attr]
+        stmt = stmt.where(col(Model.id).in_(artifact_ids))
+    elif filters.file_type:
+        of_type = select(File.id).where(
+            File.model_id == Model.id,
+            live(File),
+            col(File.file_type).in_(filters.file_type),
+        )
+        stmt = stmt.where(of_type.correlate(Model).exists())
 
     if filters.revision_status:
         # Readiness is the active Design Version's: a Revision of another
@@ -102,8 +113,7 @@ def _apply_structured_filters(stmt, filters: ModelFilters):
         )
 
     if filters.untagged:
-        tagged = library_search.effective_tag_pairs().subquery()
-        stmt = stmt.where(Model.id.not_in(select(tagged.c.model_id)))
+        stmt = stmt.where(library_search.untagged())
 
     ranges = (
         (col(Metadata.bbox_x_mm), filters.extent_x),
@@ -113,7 +123,7 @@ def _apply_structured_filters(stmt, filters: ModelFilters):
     if any(bounds is not None for _, bounds in ranges):
         measured = (
             select(File.id)
-            .join(Metadata, Metadata.file_id == File.id)
+            .join(Metadata, col(Metadata.file_id) == File.id)
             .where(
                 File.model_id == Model.id,
                 live(File),
@@ -122,7 +132,7 @@ def _apply_structured_filters(stmt, filters: ModelFilters):
                 col(Metadata.bbox_z_mm).is_not(None),
                 col(File.file_type).in_(MESH_TYPES),
             )
-            .order_by(File.version.desc())
+            .order_by(col(File.version).desc())
             .correlate(Model)
             .limit(1)
             .scalar_subquery()
@@ -136,12 +146,7 @@ def _apply_structured_filters(stmt, filters: ModelFilters):
                     match = match.where(column <= bounds.max_mm)
         stmt = stmt.where(match.exists())
 
-    matching_jobs = (
-        select(PrintJob.id)
-        .where(PrintJob.model_id == Model.id, *print_job_predicates(filters))
-        .exists()
-    )
-    has_history = bool(filters.print_outcome) or any(
+    printed_in_range = any(
         value is not None
         for value in (
             filters.printed_after,
@@ -158,8 +163,19 @@ def _apply_structured_filters(stmt, filters: ModelFilters):
             .exists()
         )
         stmt = stmt.where(~any_job)
-    if filters.printed is True or has_history:
-        stmt = stmt.where(matching_jobs)
+    if filters.print_outcome:
+        stmt = stmt.where(
+            col(Model.id).in_(
+                select(PrintJob.model_id).where(*print_job_predicates(filters))
+            )
+        )
+    elif filters.printed is True or printed_in_range:
+        matching_job = (
+            select(PrintJob.id)
+            .where(PrintJob.model_id == Model.id, *print_job_predicates(filters))
+            .exists()
+        )
+        stmt = stmt.where(matching_job)
 
     return stmt
 
@@ -168,22 +184,50 @@ def print_job_predicates(filters: ModelFilters):
     """Date, outcome and real duration describe the same live PrintJob."""
     predicates = [live(PrintJob)]
     if filters.print_outcome:
-        predicates.append(PrintJob.state.in_(filters.print_outcome))
+        predicates.append(col(PrintJob.state).in_(filters.print_outcome))
     if filters.printed_after is not None:
-        predicates.append(PrintJob.finished_at >= filters.printed_after)
+        predicates.append(col(PrintJob.finished_at) >= filters.printed_after)
     if filters.printed_before is not None:
-        predicates.append(PrintJob.finished_at < filters.printed_before)
+        predicates.append(col(PrintJob.finished_at) < filters.printed_before)
     if filters.print_duration_min_s is not None:
-        predicates.append(PrintJob.actual_duration_s >= filters.print_duration_min_s)
+        predicates.append(
+            col(PrintJob.actual_duration_s) >= filters.print_duration_min_s
+        )
     if filters.print_duration_max_s is not None:
-        predicates.append(PrintJob.actual_duration_s < filters.print_duration_max_s)
+        predicates.append(
+            col(PrintJob.actual_duration_s) < filters.print_duration_max_s
+        )
     return predicates
+
+
+def names_its_models(filters: ModelFilters) -> bool:
+    """Whether a filter lists the matching ids, so rows are looked up by them."""
+    return bool(
+        filters.favorites
+        or filters.tag
+        or filters.printer_id is not None
+        or filters.printer_presence == "any"
+        or _reads_artifact_rows(filters)
+    )
+
+
+def _not_the_sentinel(filters: ModelFilters):
+    """Exclude the placeholder Model without steering the read to a slower index.
+
+    Testing the hash of a row looked up by id is free. It would keep any other
+    view from being answered by an index, because no card index holds the hash.
+    """
+    if names_its_models(filters):
+        return Model.hash != SENTINEL_MODEL_HASH
+    return col(Model.id).not_in(
+        select(Model.id).where(Model.hash == SENTINEL_MODEL_HASH)
+    )
 
 
 def filtered_with_rank(
     session: Session, user: User, filters: ModelFilters, *, visible=None
 ):
-    stmt = select(Model).where(live(Model), Model.hash != SENTINEL_MODEL_HASH)
+    stmt = select(Model).where(live(Model), _not_the_sentinel(filters))
     stmt = _apply_model_access(stmt, session, user, visible=visible)
     if filters.has_similar_candidates is not None:
         from .extensions import has_open_candidates
@@ -192,7 +236,7 @@ def filtered_with_rank(
         stmt = stmt.where(predicate if filters.has_similar_candidates else ~predicate)
     if filters.favorites:
         stmt = stmt.where(
-            Model.id.in_(  # type: ignore[union-attr]
+            col(Model.id).in_(
                 select(ModelStar.model_id).where(ModelStar.user_id == user.id)
             )
         )
@@ -200,21 +244,22 @@ def filtered_with_rank(
         if filters.collection:
             cat_path = filters.collection.strip().strip("/").lower()
             stmt = stmt.where(
-                Model.collection_id.in_(  # type: ignore[union-attr]
-                    select(Collection.id).where(Collection.path == cat_path)
-                )
+                col(Model.collection_id)
+                == select(Collection.id)
+                .where(Collection.path == cat_path)
+                .scalar_subquery()
             )
         else:
-            stmt = stmt.where(Model.collection_id.is_(None))  # type: ignore[union-attr]
+            stmt = stmt.where(col(Model.collection_id).is_(None))
     elif filters.collection:
         cat_path = filters.collection.strip().strip("/").lower()
         matching = select(Collection.id).where(
             (Collection.path == cat_path) | (Collection.path.startswith(cat_path + "/"))
         )
-        stmt = stmt.where(Model.collection_id.in_(matching))  # type: ignore[union-attr]
+        stmt = stmt.where(col(Model.collection_id).in_(matching))
     matches = (
         ranked_model_matches(
-            session, filters.q, stmt.with_only_columns(Model.id).correlate(None)
+            session, filters.q, stmt.with_only_columns(col(Model.id)).correlate(None)
         )
         if filters.q and filters.q.strip()
         else None
@@ -228,25 +273,25 @@ def filtered_with_rank(
     stmt = _apply_structured_filters(stmt, filters)
     present_model_ids = (
         select(File.model_id)
-        .join(PrinterFile, PrinterFile.file_id == File.id)
-        .join(Printer, Printer.id == PrinterFile.printer_id)
+        .join(PrinterFile, col(PrinterFile.file_id) == File.id)
+        .join(Printer, col(Printer.id) == PrinterFile.printer_id)
         .where(
             File.file_type == FileType.GCODE,
             live(File),
             live(Printer),
-            PrinterFile.missing_since.is_(None),  # type: ignore[union-attr]
+            col(PrinterFile.missing_since).is_(None),
         )
     )
     if filters.printer_id is not None:
         stmt = stmt.where(
-            Model.id.in_(
+            col(Model.id).in_(
                 present_model_ids.where(PrinterFile.printer_id == filters.printer_id)
-            )  # type: ignore[union-attr]
+            )
         )
     elif filters.printer_presence == "any":
-        stmt = stmt.where(Model.id.in_(present_model_ids))  # type: ignore[union-attr]
+        stmt = stmt.where(col(Model.id).in_(present_model_ids))
     elif filters.printer_presence == "none":
-        stmt = stmt.where(Model.id.not_in(present_model_ids))  # type: ignore[attr-defined]
+        stmt = stmt.where(col(Model.id).not_in(present_model_ids))
     rank = (
         select(matches.c.score)
         .where(matches.c.model_id == Model.id)

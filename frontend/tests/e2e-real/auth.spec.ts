@@ -9,7 +9,7 @@
  */
 import { test, expect, ADMIN } from "./helpers";
 import { brandMarkFold, brandMarkOutline } from "../../src/components/brand-geometry";
-import { collapseNavigationSidebar } from "./util";
+import { collapseNavigationSidebar, createApiKey, revokeApiKey } from "./util";
 
 test.describe("authentication", () => {
   test.describe("without a browser session", () => {
@@ -25,11 +25,11 @@ test.describe("authentication", () => {
         const brand = page.getByRole("banner");
         await expect(brand.locator(`path[d="${brandMarkOutline}"]`)).toHaveCSS(
           "fill",
-          theme === "light" ? "rgb(20, 25, 35)" : "rgb(241, 244, 250)",
+          theme === "light" ? "rgb(23, 23, 23)" : "rgb(250, 250, 250)",
         );
         await expect(brand.locator(`path[d="${brandMarkFold}"]`)).toHaveCSS(
           "fill",
-          theme === "light" ? "rgb(79, 83, 91)" : "rgb(183, 187, 193)",
+          theme === "light" ? "rgb(82, 82, 82)" : "rgb(161, 161, 161)",
         );
         const form = page.getByRole("main").locator("form");
         const artwork = page.locator(".auth-split-art");
@@ -51,23 +51,23 @@ test.describe("authentication", () => {
       const bed = artwork.locator("polygon");
       const outline = artwork.locator('path[fill-rule="evenodd"]').last().locator("..");
       const toggle = page.getByRole("button", { name: "Toggle theme" });
-      await expect(artwork).toHaveCSS("background-color", "rgb(37, 44, 55)");
+      await expect(artwork).toHaveCSS("background-color", "rgb(38, 38, 38)");
       await expect(bed).toHaveCSS("fill", "none");
       await toggle.click();
-      await expect(artwork).toHaveCSS("background-color", "rgb(19, 23, 30)");
+      await expect(artwork).toHaveCSS("background-color", "rgb(23, 23, 23)");
       await expect(bed).toHaveCSS("fill", "none");
-      await expect(outline).toHaveCSS("stroke", "rgb(237, 241, 247)");
+      await expect(outline).toHaveCSS("stroke", "rgb(250, 250, 250)");
       await toggle.click();
-      await expect(artwork).toHaveCSS("background-color", "rgb(37, 44, 55)");
+      await expect(artwork).toHaveCSS("background-color", "rgb(38, 38, 38)");
       await expect(bed).toHaveCSS("fill", "none");
-      await expect(outline).toHaveCSS("stroke", "rgb(237, 241, 247)");
+      await expect(outline).toHaveCSS("stroke", "rgb(250, 250, 250)");
     });
 
     test("the build plate grid stays visible in dark mode", async ({ page }) => {
       await page.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" });
       await page.goto("/login");
       const grid = page.locator(".auth-split-art polygon + path");
-      await expect(grid).toHaveCSS("stroke", "color(srgb 0.639216 0.678431 0.737255 / 0.24)");
+      await expect(grid).toHaveCSS("stroke", "color(srgb 0.631373 0.631373 0.631373 / 0.24)");
     });
 
     test("the favicon follows the saved theme", async ({ page }) => {
@@ -130,15 +130,7 @@ test.describe("authentication", () => {
 
   test("a username + API key authenticates, and stops once revoked", async ({ page }) => {
     const keyName = `e2e-apikey-${Date.now()}`;
-    await page.goto("/settings");
-    await page.getByRole("button", { name: "Users & Access" }).click();
-
-    await page.getByLabel("Key name").fill(keyName);
-    await page.getByRole("button", { name: "Generate" }).click();
-    // The panel always contains documentation <code> elements. Wait for and
-    // select the generated credential itself instead of racing those static
-    // nodes while React renders the API response.
-    const secret = (await page.locator("code").filter({ hasText: /^psk_/ }).innerText()).trim();
+    const secret = await createApiKey(page, keyName);
     expect(secret.length).toBeGreaterThan(10);
 
     // The key exchanges for a JWT at /auth/login (proxied through the frontend).
@@ -149,13 +141,7 @@ test.describe("authentication", () => {
     expect((await ok.json()).access_token).toBeTruthy();
 
     // Revoke it, and the same key is rejected.
-    const keyRow = page.getByRole("group", { name: `API key: ${keyName}`, exact: true });
-    await keyRow.getByRole("button", { name: "Revoke API key", exact: true }).click();
-    await page
-      .getByRole("dialog", { name: "Revoke this API key?" })
-      .getByRole("button", { name: "Revoke API key", exact: true })
-      .click();
-    await expect(page.getByText(keyName)).toHaveCount(0);
+    await revokeApiKey(page, keyName);
     const denied = await page.request.post("/api/v1/auth/login", {
       data: { username: ADMIN.username, api_key: secret },
     });

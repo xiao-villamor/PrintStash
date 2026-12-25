@@ -1,9 +1,12 @@
 /** Enforce migrated ownership through resolved dependencies, including type and lazy edges. */
+import { execFileSync, spawnSync } from "node:child_process";
 import { resolve, join } from "node:path";
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { copyFileSync, mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { RuleTester } from "oxlint/plugins-dev";
 import { afterEach, describe, expect, it } from "vitest";
 import {
+  workerGlobals,
   inspectDependencies,
   readDependencyProject,
   MIGRATION_EXCEPTIONS,
@@ -456,6 +459,49 @@ describe("inspectDependencies", () => {
     expect(result.diagnostics).toEqual([{ code: "computed", from: "src/a.ts", line: 2, message }]);
   });
 
+  it.each([
+    'import.meta.glob<MessageCatalog>("./*.json", { import: "default" })',
+    'import.meta.glob(["./*.svg", `./images/*.png`], { eager: true })',
+  ])("allows resource globs: %s", (source) => {
+    const result = inspect({ "src/locales/registry.ts": source });
+
+    expect(result.edges).toEqual([]);
+    expect(result.diagnostics).toEqual([]);
+  });
+
+  it("ignores glob on an ordinary meta object", () => {
+    const result = inspect({
+      "src/a.ts": 'function load(meta: Loader) { return meta.glob("./features/books/*.ts"); }',
+    });
+
+    expect(result.diagnostics).toEqual([]);
+  });
+
+  it.each([
+    'import.meta.glob("./features/books/*.ts")',
+    'import.meta.glob<Book>("./**/*.tsx", { eager: true })',
+    'import.meta.glob(["./*.json", "./*.js"])',
+    'import.meta.glob(["./*.json", ...patterns])',
+    'import.meta.glob("./**/*")',
+    'import.meta.glob("./*.{ts,json}")',
+    "import.meta.glob(pattern)",
+    "import.meta.glob(`./${name}/*.json`)",
+    "import.meta.glob([])",
+    "import.meta.glob()",
+  ])("requires explicit modules for unverified globs: %s", (source) => {
+    const result = edge("src/a.ts", "src/features/books/private.ts", `\n${source}`);
+
+    expect(result.edges).toEqual([]);
+    expect(result.diagnostics).toEqual([
+      {
+        code: "computed",
+        from: "src/a.ts",
+        line: 2,
+        message: "Cannot verify import.meta.glob dependencies. Import modules explicitly.",
+      },
+    ]);
+  });
+
   it.each(["./missing", "@/missing"])("rejects unresolved first-party imports: %s", (specifier) => {
     const result = inspect({ "src/a.ts": `import "${specifier}";` });
 
@@ -878,20 +924,94 @@ describe("inspectDependencies", () => {
       expect(result.diagnostics).toEqual([]);
     });
 
-    it("leaves direct DOM globals without an import outside the graph", () => {
+    it("selects the import-free worker for global checks", () => {
       const result = inspect({
         [client]: spawn,
         [worker]: "export const ramp = getComputedStyle(window.document.documentElement);",
       });
 
-      expect(result.diagnostics).toEqual([]);
+      expect(result.workerFiles).toEqual(new Set([worker]));
+    });
+
+    it("selects only runtime dependencies for worker global checks", () => {
+      const result = inspect({
+        [client]: `document.title; ${spawn}`,
+        [worker]: 'import "./parser"; import type { Reply } from "./protocol";',
+        "src/lib/parser.ts": 'export { title } from "./helper";',
+        "src/lib/helper.ts": "export const title = document.title;",
+        "src/lib/protocol.ts": "export type Reply = string; window.close();",
+      });
+
+      expect(result.workerFiles).toEqual(
+        new Set([worker, "src/lib/parser.ts", "src/lib/helper.ts"]),
+      );
     });
   });
 
-  it("enforces the production repository graph", () => {
-    const result = inspectDependencies(readDependencyProject(resolve(__dirname, "../..")));
+  const production = readDependencyProject(resolve(__dirname, "../.."));
+  const result = inspectDependencies(production);
 
+  it("enforces the production repository graph", () => {
     expect(result.diagnostics).toEqual([]);
+  });
+
+  new RuleTester().run("worker-globals", workerGlobals, {
+    valid: [
+      ...Array.from(result.workerFiles, (filename) => ({
+        name: filename,
+        filename,
+        code: production.files.get(filename)!,
+      })),
+      ...[
+        "type Doc = typeof document; type Win = typeof window;",
+        "function render(window: string) { const document = window; return { document }; }",
+        "const options = { window: 2 }; options.window;",
+        "if (typeof window !== 'undefined') window.close();",
+        "if (typeof window === 'object') document.title;",
+        "function title() { if (typeof document === 'undefined') { return; } return document.title; }",
+        '"undefined" !== typeof document && document.title;',
+        'if (typeof globalThis.document !== "undefined") globalThis.document.title;',
+        "function local(globalThis: {document: string}) { return globalThis.document; }",
+        "typeof document === 'undefined' || document.title;",
+        "typeof document === 'undefined' ? null : document.title;",
+        "typeof window !== 'undefined' && window.location;",
+        "function title() { if (typeof document === 'undefined') return; return document.title; }",
+      ].map((code) => ({ filename: "portable.ts", code })),
+    ],
+    invalid: [
+      {
+        filename: "worker.ts",
+        code: "export const ramp = getComputedStyle(window.document.documentElement);",
+        name: "window",
+      },
+      { filename: "helper.ts", code: "export const title = document.title;", name: "document" },
+      {
+        filename: "scope.ts",
+        code: "function f(window: string) { return window; } window.close();",
+        name: "window",
+      },
+      {
+        filename: "hoisted.ts",
+        code: 'function run(){ read(); if(typeof window==="undefined") return; function read(){ document.title; } }',
+        name: "document",
+      },
+      { filename: "global.ts", code: "globalThis.document.title;", name: "document" },
+      { filename: "computed.ts", code: 'globalThis["window"].close();', name: "window" },
+      {
+        filename: "local-guard.ts",
+        code: "function f(window: string) { if (typeof window !== 'undefined') document.title; }",
+        name: "document",
+      },
+      {
+        filename: "guard.ts",
+        code: "if (typeof document === 'undefined') document.title;",
+        name: "document",
+      },
+    ].map(({ filename, code, name }) => ({
+      filename,
+      code,
+      errors: [{ message: `Workers cannot read ${name}`, line: 1 }],
+    })),
   });
 });
 
@@ -914,5 +1034,96 @@ describe("readDependencyProject", () => {
     expect(() => readDependencyProject(root)).toThrow(
       "Workspace patterns changed; update the dependency boundary source roots",
     );
+  });
+});
+
+// The import graph cannot see globals. Exercise the production compiler settings
+// separately from the tests' Vite, Vitest and DOM ambient declarations.
+describe("domain without browser globals", () => {
+  const frontend = resolve(__dirname, "../..");
+
+  function checkDomain(source: string) {
+    const root = mkdtempSync(join(tmpdir(), "printstash-domain-"));
+    try {
+      mkdirSync(join(root, "packages/domain/src/nested"), { recursive: true });
+      mkdirSync(join(root, "scripts"));
+      mkdirSync(join(root, "src/lib"), { recursive: true });
+      for (const file of [
+        "tsconfig.json",
+        "packages/domain/tsconfig.json",
+        "scripts/tsconfig.domain.json",
+      ]) {
+        copyFileSync(join(frontend, file), join(root, file));
+      }
+      writeFileSync(
+        join(root, "src/lib/adapter.ts"),
+        'localStorage.setItem("key", document.title);',
+      );
+      writeFileSync(join(root, "packages/domain/src/nested/rule.ts"), source);
+      return spawnSync(
+        process.execPath,
+        [
+          join(frontend, "node_modules/typescript/bin/tsc"),
+          "-p",
+          "scripts/tsconfig.domain.json",
+          "--pretty",
+          "false",
+        ],
+        { cwd: root, encoding: "utf8" },
+      );
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  }
+
+  it.each([
+    "window.localStorage.getItem('key')",
+    "document.title = 'title'",
+    "localStorage.setItem('key', 'value')",
+    "globalThis.window.localStorage.clear()",
+    "globalThis.document.title",
+    "globalThis.localStorage.setItem('key', 'value')",
+    "globalThis['localStorage'].getItem('key')",
+    "const { document } = globalThis",
+  ])("rejects direct browser access through %s", (source) => {
+    const result = checkDomain(source);
+    expect(result.status).not.toBe(0);
+    expect(result.stdout).toContain("packages/domain/src/nested/rule.ts(1,");
+  });
+
+  it("accepts injected names alongside browser access in an app adapter", () => {
+    const result = checkDomain(`
+      export function format(window: number, document: string, localStorage: { locale: string }) {
+        return document + new Intl.NumberFormat(localStorage.locale).format(window);
+      }
+    `);
+    expect(result).toMatchObject({ status: 0, stdout: "", stderr: "" });
+  });
+
+  it("decodes saved choices from the real domain exports in Node without web storage", () => {
+    const output = execFileSync(
+      process.execPath,
+      [
+        "--no-experimental-webstorage",
+        "--input-type=module",
+        "-e",
+        `
+          import { parseCardMetrics } from "@printstash/domain/card-metrics";
+          import { parseMetadataPreferences } from "@printstash/domain/metadata-preferences";
+          console.log(JSON.stringify({
+            browserGlobals: ["window", "document", "localStorage"].filter(name => name in globalThis),
+            metrics: parseCardMetrics('["material","slicer","file_count"]'),
+            walls: parseMetadataPreferences('{"walls":false}').walls,
+          }));
+        `,
+      ],
+      { cwd: frontend, encoding: "utf8" },
+    );
+
+    expect(JSON.parse(output)).toEqual({
+      browserGlobals: [],
+      metrics: ["material", "slicer", "file_count"],
+      walls: false,
+    });
   });
 });

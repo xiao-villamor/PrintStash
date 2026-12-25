@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from sqlmodel import Session
 
 from app.api.admission import RequestLimit
@@ -276,11 +276,14 @@ def create_model_share(
 )
 def list_model_shares(
     model_id: int,
+    limit: int = Query(share.DEFAULT_SHARE_LIMIT, ge=1, le=200),
+    before_id: int | None = Query(None, ge=1, le=2**63 - 1),
     current_user: User = Depends(require_user),
     session: Session = Depends(get_session),
 ) -> list[ShareLinkRead]:
     _require_model(session, current_user, model_id, CollectionRole.VIEW)
-    return [share.to_read(link) for link in share.list_shares(session, model_id)]
+    links = share.list_shares(session, model_id, limit=limit, before_id=before_id)
+    return [share.to_read(link) for link in links]
 
 
 @admin_router.delete(

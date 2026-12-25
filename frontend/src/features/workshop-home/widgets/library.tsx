@@ -3,6 +3,7 @@
  * largest collections and the imports waiting for review. Every read counts
  * only what the viewer can see.
  */
+import { useChartEntrance } from "@/lib/use-chart-entrance";
 import { useQuery } from "@tanstack/react-query";
 import { FolderClosed, HardDrive, Inbox, TriangleAlert } from "lucide-react";
 import { RankingList, type RankedItem } from "@/components/statistics/ranking-list";
@@ -117,6 +118,8 @@ function LibraryCount({
  */
 function WeekColumns({ weeks }: { weeks: LibraryGrowth["weeks"] }) {
   const { t, locale } = useI18n();
+  const columns = useChartEntrance("chart-rise");
+  const counts = useChartEntrance("chart-note");
   const top = Math.max(1, ...weeks.map((week) => week.added));
   const peak = weeks.findIndex((week) => week.added === top);
   const day = new Intl.DateTimeFormat(locale, { month: "short", day: "numeric", timeZone: "UTC" });
@@ -142,14 +145,20 @@ function WeekColumns({ weeks }: { weeks: LibraryGrowth["weeks"] }) {
                     ? "h-0.5 bg-muted"
                     : index === weeks.length - 1
                       ? "bg-chart-1"
-                      : "bg-chart-1/60",
+                      : "bg-chart-1 opacity-80",
+                  columns.className,
                 )}
+                onAnimationEnd={columns.onAnimationEnd}
                 style={week.added > 0 ? { height: `${(week.added / top) * 100}%` } : undefined}
               />
               {labelled && (
                 <span
                   aria-hidden
-                  className="absolute inset-x-0 text-center font-mono text-2xs text-muted-foreground tabular-nums"
+                  className={cn(
+                    "absolute inset-x-0 text-center font-mono text-2xs text-muted-foreground tabular-nums",
+                    counts.className,
+                  )}
+                  onAnimationEnd={counts.onAnimationEnd}
                   style={{ bottom: `calc(${(week.added / top) * 100}% + 2px)` }}
                 >
                   {formatNumber(week.added)}

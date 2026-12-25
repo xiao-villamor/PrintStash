@@ -11,12 +11,13 @@ the lease age are settled as ``dispatch_outcome_unknown`` (never retried
 automatically: the printer may already be printing it).
 
 A drain that finds nothing it can route (every printer busy) parks the source
-briefly instead of resubmitting itself; a printer becoming free, or new work
-being queued, wakes it immediately.
+briefly instead of resubmitting itself; new work being queued, or a printer
+losing the job it was running, wakes it immediately.
 """
 
 from __future__ import annotations
 
+import time
 from datetime import datetime
 
 from sqlmodel import Session, col, select
@@ -34,7 +35,14 @@ from app.modules.printing.dispatch_leases import stranded_attempts
 from app.modules.printing.spool_reservations import held_jobs
 from app.modules.work.async_steps import run_async
 from app.modules.work.contracts import JobContext, JobDefinition, Step, WorkItem
-from app.modules.work.sources import clear_idle, idle_window, mark_idle
+from app.modules.work.sources import (
+    clear_idle,
+    idle_mark,
+    idle_window,
+    park_unless_woken,
+    wake,
+)
+from app.modules.work.submission import nudge_after_commit
 
 DISPATCH_DEFINITION = "printing.dispatch"
 SUBJECT = "fleet/queue"
@@ -53,14 +61,9 @@ def bind_provider_builder(builder) -> None:
 def provider_builder():
     if _provider_builder is not None:
         return _provider_builder
-    from functools import partial
+    from app.modules.printing.printer_provider import build_provider_registry
 
-    from app.modules.printing.printer_provider import (
-        build_provider_registry,
-        get_provider_client,
-    )
-
-    return partial(get_provider_client, registry=build_provider_registry())
+    return build_provider_registry()
 
 
 def wake_dispatch() -> None:
@@ -69,6 +72,17 @@ def wake_dispatch() -> None:
 
     clear_idle(JobKind.PRINTING_DISPATCH)
     nudge(JobKind.PRINTING_DISPATCH)
+
+
+def wake_dispatch_after_commit(session: Session) -> None:
+    """Release waiting work together with the change that makes it routable.
+
+    The wake is part of the caller's transaction: rolling back leaves the
+    dispatcher parked. Which job may start, and where, is still the drain's
+    decision.
+    """
+    wake(session, JobKind.PRINTING_DISPATCH)
+    nudge_after_commit(session, JobKind.PRINTING_DISPATCH)
 
 
 class DispatchSource:
@@ -100,18 +114,25 @@ class DispatchSource:
 
 
 def _drain(ctx: JobContext) -> None:
+    """Send what can be sent, and rest only once nothing is left to try.
+
+    A slice whose time ran out, for example in an upload to a printer that then
+    refused the start, has not looked at the jobs for the other printers.
+    """
     from app.modules.printing.printer_jobs import (
         drain_dispatch_queue,
         reconcile_stranded_dispatches,
         scheduler_status,
     )
 
+    mark = idle_mark(JobKind.PRINTING_DISPATCH)
     stranded = reconcile_stranded_dispatches()
+    slice_ends = time.monotonic() + SLICE_SECONDS
     dispatched = run_async(
         drain_dispatch_queue(provider_builder(), budget_seconds=SLICE_SECONDS)
     )
-    if dispatched == 0:
-        mark_idle(JobKind.PRINTING_DISPATCH, seconds=IDLE_SECONDS)
+    if dispatched == 0 and time.monotonic() < slice_ends:
+        park_unless_woken(JobKind.PRINTING_DISPATCH, seconds=IDLE_SECONDS, mark=mark)
     else:
         clear_idle(JobKind.PRINTING_DISPATCH)
     ctx.update(

@@ -804,11 +804,11 @@ test.describe("with the tablet tree open", () => {
   });
 
   test("fits settings fields beside the tablet tree", async ({ page }) => {
-    await openWithTabletTree(page, "/settings?section=access");
-    const permissions = page.getByLabel("Permissions", { exact: true });
-    await permissions.scrollIntoViewIfNeeded();
-    await expect(permissions).toBeInViewport({ ratio: 1 });
-    expect(await permissions.evaluate((el) => el.clientWidth)).toBeGreaterThan(160);
+    await openWithTabletTree(page, "/settings?section=sso");
+    const issuer = page.getByLabel("Issuer URL", { exact: true });
+    await issuer.scrollIntoViewIfNeeded();
+    await expect(issuer).toBeInViewport({ ratio: 1 });
+    expect(await issuer.evaluate((el) => el.clientWidth)).toBeGreaterThan(160);
   });
 
   test("stacks the image prompt beside an expanded tablet tree", async ({ page }) => {
@@ -835,11 +835,11 @@ test.describe("with the tablet tree open", () => {
   test("keeps rebuild actions with their labels on tablets", async ({ page }) => {
     await openWithTabletTree(page, "/settings?section=work");
     await page.getByRole("tab", { name: "All work types" }).click();
-    const rebuild = page.getByRole("listitem").filter({ hasText: "Regenerate all" }).first();
+    const rebuild = page.getByRole("listitem").filter({ hasText: "Create all again" }).first();
     await expect(rebuild).toBeVisible();
     const label = rebuild.locator("span").first();
     expect(await label.evaluate((el) => el.clientWidth)).toBeGreaterThan(120);
-    const action = rebuild.getByRole("button", { name: "Regenerate all" });
+    const action = rebuild.getByRole("button", { name: "Create all again" });
     await action.scrollIntoViewIfNeeded();
     await expect(action).toBeInViewport({ ratio: 1 });
   });

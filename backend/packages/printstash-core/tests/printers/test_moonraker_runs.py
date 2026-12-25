@@ -315,6 +315,18 @@ class TestReportedSpools:
         assert report.spool_ids == tuple(range(1, MAX_RUN_SPOOLS + 1))
 
 
+NEXT_RUN = {"run_id": "00000B", "run_started_at": 1_700_001_000.0}
+
+
+def _next_job() -> dict:
+    return _job(
+        job_id="00000B",
+        status="in_progress",
+        start_time=1_700_001_000.0,
+        end_time=None,
+    )
+
+
 class TestRunTracker:
     @staticmethod
     def _tracker(state: str, filename: str = "cube.gcode") -> RunTracker:
@@ -371,6 +383,80 @@ class TestRunTracker:
             "run_id": "00000B",
             "run_started_at": 1_700_001_000.0,
         }
+
+    def test_a_run_announced_before_its_status_waits_for_it(self) -> None:
+        tracker = self._tracker("complete")
+        tracker.observe_history_job(_job(status="completed"))
+        tracker.changed()
+
+        tracker.observe_history_job(_next_job())
+
+        assert tracker.changed() is None
+        tracker.observe_status({"print_stats": {"state": "printing"}})
+        assert tracker.changed() == NEXT_RUN
+
+    def test_a_late_end_still_names_the_run_that_ended(self) -> None:
+        tracker = self._tracker("printing")
+        tracker.observe_history_job(_job(status="in_progress", end_time=None))
+        tracker.changed()
+        tracker.observe_history_job(_job(status="completed"))
+        tracker.changed()
+
+        tracker.observe_history_job(_next_job())
+        assert tracker.changed() is None
+        tracker.observe_status({"print_stats": {"state": "complete"}})
+
+        assert tracker.changed() == {
+            "run_id": "00000A",
+            "run_started_at": 1_700_000_000.5,
+        }
+
+    def test_a_reprint_whose_start_no_report_showed_takes_its_run(self) -> None:
+        tracker = self._tracker("printing")
+        tracker.observe_status({"print_stats": {"total_duration": 90.0}})
+        tracker.observe_history_job(_job(status="in_progress", end_time=None))
+        tracker.changed()
+        tracker.observe_history_job(_next_job())
+        assert tracker.changed() is None
+
+        tracker.observe_status({"print_stats": {"total_duration": 0.5}})
+
+        assert tracker.changed() == NEXT_RUN
+
+    def test_an_ended_run_keeps_its_name_until_history_closes_it(self) -> None:
+        tracker = self._tracker("printing")
+        tracker.observe_history_job(_job(status="in_progress", end_time=None))
+        tracker.changed()
+
+        tracker.observe_status({"print_stats": {"state": "cancelled"}})
+
+        assert tracker.changed() is None
+
+    def test_the_first_look_leaves_an_ended_print_unnamed_by_the_next(self) -> None:
+        tracker = self._tracker("complete")
+
+        tracker.observe_history_job(_next_job())
+
+        assert tracker.changed() is None
+
+    def test_an_older_job_does_not_hide_the_run_announced_after_it(self) -> None:
+        tracker = self._tracker("printing")
+        tracker.observe_history_job(_job(status="completed"))
+
+        tracker.observe_history_job(_next_job())
+
+        assert tracker.changed() == NEXT_RUN
+
+    def test_a_status_that_goes_back_does_not_lose_the_ended_run(self) -> None:
+        tracker = self._tracker("complete")
+        tracker.observe_history_job(_job(status="completed"))
+        named = tracker.changed()
+        tracker.observe_status({"print_stats": {"state": "printing"}})
+        tracker.changed()
+
+        tracker.observe_status({"print_stats": {"state": "complete"}})
+
+        assert tracker.changed() == named
 
     def test_standby_names_no_run(self) -> None:
         tracker = self._tracker("standby")

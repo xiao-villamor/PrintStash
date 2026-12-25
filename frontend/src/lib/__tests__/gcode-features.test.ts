@@ -1,4 +1,5 @@
 /** Each slicer's feature names land in the one set the G-code viewer colours. */
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { bedCentre, parseGcode } from "../gcode";
 import { TEST_HEIGHT_RAMP } from "@/test-support/toolpath";

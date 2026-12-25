@@ -20,17 +20,32 @@ purging a Model and restoring it through Settings, then compares the recovered
 Artifact bytes. Historical release archives are checked separately by the
 [backup compatibility script](../../../scripts/check-backup-compatibility.sh).
 
-`playwright.real.config.ts` boots the application plus its printer emulator:
+`playwright.real.config.ts` chooses three free loopback ports for the API,
+Vite and the Moonraker/Spoolman emulator. You can pin them with
+`PLAYWRIGHT_REAL_API_PORT`, `PLAYWRIGHT_REAL_PORT` and
+`PLAYWRIGHT_MOCK_PRINTER_PORT`. Occupied ports stop the run.
 
-- `scripts/start-backend.sh` — wipes state, runs Alembic, launches uvicorn on
-  `:8410` against a temp DB under `.data/` (gitignored).
-- Vite on `:3310` with `VITE_API_URL` pointed at that backend.
-- The standalone Moonraker/Spoolman emulator used by fleet scenarios.
+`scripts/start-backend.sh` creates a private directory, runs Alembic and
+starts uvicorn. Restarts within a run keep the database. Shutdown removes
+the directory only while it still belongs to that run. Use a checkout
+without `backend/.env`. Leave `PLAYWRIGHT_REAL_DATA_DIR` unset or supply
+a new absolute path under an existing parent without symlinks.
+
+To start, reset, inspect and clean a disposable installation from a command or a spec,
+use the [installation harness](harness/README.md).
+
+To look for unknown defects with random but repeatable journeys, use the
+[explorer](explorer/README.md).
 
 The former Model Overview caption editor flow is replaced by the hash display;
 caption conflict handling remains covered by the caption API and component suites.
 
 `model-hashes.spec.ts` verifies the uploaded file SHA-256, runs real geometry analysis, and checks the compact hash controls in desktop and mobile Overview layouts, including complete file and geometric SHA-256 values copied to the clipboard.
+
+`interrupted-work.spec.ts` starts its own installation for each test and kills its
+backend with SIGKILL while an upload, a thumbnail or a G-code reading is under way. The
+page stays open, and must show the finished result without a reload. It also repeats an
+upload whose answer was lost, and checks that one Model with the original bytes remains.
 
 `account.spec.ts` verifies password confirmation, password visibility, optional email,
 account deletion across reloads, and the API key receipt.
@@ -50,6 +65,34 @@ selects a spool. The test reads the saved plan back from the new attempt.
 and uses a loopback inventory with 100 g on the selected spool. It verifies
 the shortage, replacement, persisted hold and explicit release with the
 emulated printer in drain mode. The inventory records any unexpected write.
+
+`printing/` holds the journeys where the printer or a second page misleads
+PrintStash. Each one starts its own installation and emulator:
+`pnpm test:e2e:printing`. `uncertain-start.spec.ts` loses the reply to a start,
+before or after the printer began. The printer's history settles it, or an operator
+does when the printer keeps none.
+`withdrawn-revision.spec.ts` withdraws or replaces a Revision that another page
+has selected. `queue-material.spec.ts` runs three plates with material short for
+one. `late-reports.spec.ts` delays, repeats and swaps status reports, and cuts the
+printer's power. `emergency-stop.spec.ts` cuts the page off from the printer, then from the
+server, and confirms an emergency stop that has to say it was not sent. They compare the page and the API with the exact commands and
+bytes that the emulator received.
+
+### Journeys of the PR gate
+
+`pnpm test:e2e:pr` and `pnpm test:e2e:pr:journeys` run the tests tagged `@pr-smoke`.
+Deep CI runs all the others. Tag a journey of `printing/` or `sessions/` by its risk,
+the product of three marks:
+
+| Mark                                               | 3                              | 2              | 1               | 0              |
+| -------------------------------------------------- | ------------------------------ | -------------- | --------------- | -------------- |
+| What it protects                                   | saved data, or the wrong print | a permission   | anything else   |                |
+| Commits in 90 days to the product files it crosses | 150 or more                    | 75 to 149      | fewer           |                |
+| What cheaper tests prove                           |                                | not this break | each half apart | the same break |
+
+A journey with a zero stays out, because a cheaper test already stops the change.
+Take the rest from the highest down while the browser job ends within eight minutes.
+Of two journeys that catch the same break, tag the shorter one.
 
 `spoolman-consumption.spec.ts` starts a dedicated loopback emulator on an
 OS-assigned port. It applies the deduction once and drops the success
@@ -136,6 +179,142 @@ On failure, rerun the same command. If Playwright recorded a trace, the
 failure line gives its path under `reports/library-roundtrip-*/trace.zip`.
 Keep traces private. A failed run or a `--grep` filter matching no tests
 returns a nonzero exit code.
+
+## Sessions and accounts
+
+```bash
+pnpm test:e2e:sessions
+```
+
+One [installation](harness/README.md) serves every journey, and each journey has accounts,
+Models and printers of its own. An [administrator](sessions/administrator.ts) arranges them
+through the public API and judges the result there. Its audit log names the author of each
+change, so a write stored in the wrong account's name is found whatever the page shows. The
+browser's actions are small [steps](sessions/steps.ts) that other suites can combine.
+
+- [Account switch](sessions/account-switch.spec.ts) changes account while an upload, an
+  edit, a queued print or an unsaved draft is pending, in the same tab or in another one.
+- [Session end](sessions/session-end.spec.ts) expires or revokes a session during an edit.
+  Its last test is an expected failure: a typed draft is lost and nothing says so.
+- [Withdrawn access](sessions/withdrawn-access.spec.ts) removes a grant while its Model,
+  Collection or printer is open.
+- [Reconnection](sessions/reconnection.spec.ts) stops the web server or the backend under an
+  open page, and loses the answer of a write that the server stored.
+
+`holdAnswer` lets a request reach the server and keeps its answer from the page. `holdReads`
+keeps the page from learning of a change, so that its next write meets the refusal.
+Each journey signs in from a client address of its own, because one address may only sign in
+ten times a minute. A page waits up to 30 seconds between two attempts to reconnect, which is
+why the reconnection journeys may take longer than the others.
+
+## Two installations
+
+```bash
+pnpm test:e2e:installations
+```
+
+Each test starts the installations it needs with the [harness](harness/README.md)
+and removes them afterwards. The [site fixture](installations/fixtures.ts) gives
+each one its own secrets and signs in through the login form. A launch has its own
+two-minute deadline and does not consume the test's.
+
+A local backup only returns to the absolute vault path it came from, so the
+installations of a test share a `vault` path, which needs Linux user and mount
+namespaces and util-linux. Use a checkout without `backend/.env`.
+
+- [Restore](installations/restore.spec.ts) downloads a backup from Settings,
+  uploads and restores it in the other installation and restarts the backend.
+  It compares the description, revisions and Artifact bytes, and then adds a
+  Model to show that the restored storage accepts writes. A second test
+  compares the printer telemetry history. A third checks that a session of the
+  replaced installation is refused, before the restart and after it. The secrets
+  come from the environment there, so only the restore itself can end it.
+- [Refused archives](installations/rejected-archives.spec.ts) uploads damaged
+  archives and one from another vault path. The receiver must give a reason,
+  record nothing and keep its own Library. The files under `backups`, `files`,
+  `staging` and `thumbs` must stay the same on disk. The intact archive must
+  still upload under the same name.
+- [Restored queue](installations/restored-queue.spec.ts) restores a print that
+  was still queued. The printer is off while the source queues it. The Moonraker
+  emulator logs every request, so the test can
+  require no commands until an operator releases the print. It watches a ready
+  printer for more than one dispatch cycle before the restart, and again after.
+  A restored printer reconnects on a restart or when an operator saves it, so
+  the test saves it for the first watch.
+
+A failed test keeps the state of every service and its whole log. The
+`installations` job of the pull request workflow runs this suite, and `PR gate`
+requires it.
+
+## Observer
+
+```bash
+pnpm test:e2e:observer
+```
+
+The [observer](observer/README.md) judges the product from outside after each user action.
+It compares its own model of what the user did with the API, the printer emulator, the page
+and the page loaded again, and records browser errors without credentials. The
+[journey](observer/library.spec.ts) starts its own installation with the harness, performs a
+Library and printing journey through Chromium and requires the observer to agree after
+every action. [Browser evidence](observer/browser.spec.ts) needs no installation. The suite
+runs separately from the PR suite and Deep CI.
+
+## Seeded Library exploration
+
+Run from a trusted checkout on Linux with user, PID and network namespaces,
+util-linux, iproute2, the backend dev environment and Playwright Chromium.
+Install dependencies beforehand. Use a checkout without local backend or
+Vite environment files. Each run starts a real API, temporary account,
+SQLite store and desktop Chromium inside a loopback-only network. Both
+journeys run separately from the PR suite and Deep CI.
+
+```bash
+pnpm test:e2e:explore:list
+pnpm test:e2e:explore 158
+pnpm test:e2e:explore 158 --minimal
+pnpm test:e2e:explore print 7
+pnpm test:e2e:explore print 7 --minimal
+```
+
+Replay with the same unsigned 32-bit seed to keep the actions and latency.
+For a post-delivery check, use the first eight hex digits of the delivered
+SHA as a decimal seed.
+
+- [Library](./exploration/library.spec.ts) varies history, reloads and
+  browse latency. Its minimal path opens a filtered New collection link,
+  cancels it and reloads. It checks focus, URL, collection, filter, dialog
+  dismissal and unexpected domain writes.
+- [Send to printer](./exploration/print-preparation.spec.ts) opens the
+  inspector, selects another Revision and plate, then refreshes and
+  replaces or withdraws a Revision. It checks cancellation, reopens and
+  activates Send twice. Only an upload to the local emulator with
+  `start_print: false` is allowed. The test checks the destination, exact
+  bytes and a single delivery. It signals reconnection in the isolated
+  browser. The minimal path drops optional steps.
+
+The [runner](../../scripts/library-explore.ts) exits with 0 for a pass,
+1 for a failed product check and 2 for invalid usage, an environment
+problem or an unclassified result. An inconclusive run names its cause in
+one line and gives a command to try next. It never prints process output.
+
+- `browser-missing`: Playwright has no Chromium executable.
+- `isolation-unavailable`: the sandbox could not leave only loopback, so
+  nothing else started.
+- `server-unavailable`: the application or the printer emulator did not
+  start, or stopped answering during the journey.
+- `browser-closed`: Chromium stopped during the journey.
+- `interrupted`: the run was stopped with a signal.
+- `unclassified`: anything else.
+
+A failed check still needs confirmation.
+On a clean checkout the runner repeats the minimal journey three times
+with fresh data and retries disabled. The same check must fail at the
+same step each time before it writes a private draft under
+`reports/library-exploration/` keyed by commit. The draft includes the
+seed and actions without page text or traces. Running with `--minimal`
+skips automatic confirmation. Check the cause and look for duplicates
+before proposing a change. The runner never publishes or merges changes.
 
 ## Model-detail review
 
@@ -376,9 +555,9 @@ sends no further setup probe.
   operating cost defaults, and reloading custom overrides. Two editors per
   preset kind also recover a conflict while preserving the other editor's notes.
 
-- `provider-connections.spec.ts`: issue a pairing code, claim without an account session, resolve competing browser-name drafts through explicit review, then confirm revocation.
+- `browser-pairings.spec.ts`: issue a pairing code, claim it without an account session while the dialog waits, resolve competing browser-name drafts through explicit review, then disconnect the browser.
 
-- `collections.spec.ts`: ancestor heading/bulk renames through browser Back, reload and persisted Recent, retaining the Model and downloadable Artifact.
+- `collections.spec.ts`: ancestor heading/bulk renames through browser Back, reload and persisted Recent, retaining the Model and downloadable Artifact. Two tabs edit the same description and the same name: the later save is refused, its draft stays, and only a reviewed save replaces the first one.
 - `saved-views.spec.ts`: keyboard save and rename starts in the named field, replaces the selected name, and persists after reload.
 
 - `uploads.spec.ts`: repeated identical STL uploads report the existing Model, retain the destination after reload, and link to the unchanged Model and downloadable bytes.

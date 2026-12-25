@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import json
 from collections.abc import Awaitable, Callable
+from dataclasses import asdict
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -17,7 +18,7 @@ from uuid import uuid4
 
 import httpx
 import pytest
-from printstash_core.printers import ProviderRun, RunOutcome
+from printstash_core.printers import LastRun, ProviderRun, RunOutcome
 from sqlalchemy import event
 from sqlmodel import Session, create_engine, select
 
@@ -57,6 +58,8 @@ from app.modules.printing import (
     fleet,
     job_import,
     print_spools,
+    printer_hub,
+    run_reconciliation,
     spool_consumption,
     spool_consumption_admin,
     spool_reservations,
@@ -74,6 +77,7 @@ from tests.factories import (
     build_printer,
     build_user,
 )
+from tests.integration.modules.printing._hub_sessions import run_session
 
 REMOTE = "cube.gcode"
 SPOOLMAN = "http://spoolman.invalid"
@@ -285,6 +289,12 @@ def usage_db(threaded_hub_db: None) -> None:
         runtime_config.set_spoolman_write_enabled(session, True)
 
 
+def _set_hub_clock(monkeypatch: pytest.MonkeyPatch, now: datetime) -> None:
+    """Pin the time a frame is received and the time it is reconciled."""
+    monkeypatch.setattr(printer_hub, "utcnow", lambda: now)
+    monkeypatch.setattr(run_reconciliation, "utcnow", lambda: now)
+
+
 def _record_dispatch(
     session: Session,
     host: str,
@@ -348,7 +358,7 @@ def _finish(
                 printer.moonraker_url, before_finish, frames
             ),
         )
-        await asyncio.wait_for(hub._run_printer(printer_id, asyncio.Event()), timeout=5)
+        await run_session(hub, printer_id)
 
     asyncio.run(run())
     with get_session_factory().session() as session:
@@ -372,7 +382,7 @@ def _drive_usage(
                 printer.moonraker_url, frames=frames
             ),
         )
-        await asyncio.wait_for(hub._run_printer(printer_id, asyncio.Event()), timeout=5)
+        await run_session(hub, printer_id)
 
     asyncio.run(run())
 
@@ -691,11 +701,9 @@ class TestSpoolConsumption:
                     ready_to_finish=barrier.wait,
                 ),
             )
-            async with asyncio.timeout(10):
-                await asyncio.gather(
-                    hub._run_printer(first, asyncio.Event()),
-                    hub._run_printer(second, asyncio.Event()),
-                )
+            async with asyncio.TaskGroup() as sessions:
+                sessions.create_task(run_session(hub, first))
+                sessions.create_task(run_session(hub, second))
 
         asyncio.run(run())
         assert len(spoolman_wire.decrements) == 1
@@ -1084,8 +1092,6 @@ class TestSpoolConsumption:
             "dispatch_outcome_unknown" if claimed else "interrupted_before_dispatch"
         )
         assert receipt["can_reconcile"] is False
-        # The worker may see a duplicate finish on its next connection, but
-        # reconnect bootstrap cannot establish a fresh start for this attempt.
         _finish(printer_id, job_id, frames=[_frame("complete", 1000.0)])
         assert spoolman_wire.decrements == []
 
@@ -1143,9 +1149,7 @@ class TestSpoolConsumption:
             hub = PrinterHub(
                 provider_builder=lambda printer: _Moonraker(printer.moonraker_url)
             )
-            await asyncio.wait_for(
-                hub._run_printer(printer_id, asyncio.Event()), timeout=5
-            )
+            await run_session(hub, printer_id)
 
         asyncio.run(run())
 
@@ -1249,9 +1253,7 @@ class TestSpoolConsumption:
                     frames=[_frame("printing"), final],
                 ),
             )
-            await asyncio.wait_for(
-                hub._run_printer(printer_id, asyncio.Event()), timeout=5
-            )
+            await run_session(hub, printer_id)
 
         asyncio.run(run())
 
@@ -1322,6 +1324,8 @@ class TestSpoolConsumption:
         db_session,
         spoolman_wire,
     ) -> None:
+        """A running print keeps its receipt; once the printer has lost it, a purge takes both."""
+        refused: list[PrintJobState] = []
         printer_id, job_id = _record_dispatch(db_session, NON_NATIVE, 1)
 
         def purge_during_print() -> None:
@@ -1334,12 +1338,17 @@ class TestSpoolConsumption:
                 file = session.get_one(File, job.file_id)
                 file.deleted_at = utcnow().replace(tzinfo=None)
                 session.flush()
-                trash.hard_delete_file(
-                    session,
-                    file,
-                    ownership_preflighted=True,
-                    prepared_deletions=[],
-                )
+                state = job.state
+                try:
+                    trash.hard_delete_file(
+                        session,
+                        file,
+                        ownership_preflighted=True,
+                        prepared_deletions=[],
+                    )
+                except trash.StockPurgeConflictError:
+                    refused.append(state)
+                    raise
                 session.commit()
 
         async def run() -> None:
@@ -1349,12 +1358,11 @@ class TestSpoolConsumption:
                     before_finish=purge_during_print,
                 ),
             )
-            await asyncio.wait_for(
-                hub._run_printer(printer_id, asyncio.Event()), timeout=5
-            )
+            await run_session(hub, printer_id, connections=2)
 
         asyncio.run(run())
 
+        assert refused == [PrintJobState.PRINTING]
         with get_session_factory().session() as session:
             assert session.exec(select(SpoolConsumptionReceipt)).all() == []
         assert spoolman_wire.decrements == []
@@ -1366,8 +1374,6 @@ class TestSpoolConsumption:
 
         class AlreadyPrinting(_Moonraker):
             async def subscribe_status(self, on_status, *, stop_event=None):
-                # The initial query saw standby, but the live stream missed
-                # the transition. Only an observed start permits a debit.
                 assert stop_event is not None
                 await on_status(_frame("printing"))
                 await on_status(_frame("complete", 1000.0))
@@ -1377,9 +1383,7 @@ class TestSpoolConsumption:
             hub = PrinterHub(
                 provider_builder=lambda printer: AlreadyPrinting(printer.moonraker_url)
             )
-            await asyncio.wait_for(
-                hub._run_printer(printer_id, asyncio.Event()), timeout=5
-            )
+            await run_session(hub, printer_id)
 
         asyncio.run(run())
         db_session.expire_all()
@@ -1420,9 +1424,7 @@ class TestSpoolConsumption:
                     printer.moonraker_url
                 ),
             )
-            await asyncio.wait_for(
-                hub._run_printer(printer_id, asyncio.Event()), timeout=5
-            )
+            await run_session(hub, printer_id, connections=2)
 
         asyncio.run(run())
 
@@ -1688,7 +1690,6 @@ class TestSpoolConsumption:
                     SpoolReservationFence,
                     (receipt.spool_selection_target, receipt.spool_id),
                 )
-                # Terminal staging and the separately committed claim both fence.
                 assert fence.invalidated >= 2
 
         spoolman_wire.before_put = during_send
@@ -1839,7 +1840,10 @@ class TestSpoolConsumption:
         old_request = _stage_start_intent(job_id)
         with get_session_factory().scoped_session() as session:
             assert dispatch_leases.fail(
-                session, job_id, "printer_not_ready", definitely_not_started=True
+                session,
+                dispatch_leases.DispatchAttempt.of(job),
+                "printer_not_ready",
+                definitely_not_started=True,
             )
             session.commit()
         db_session.refresh(job)
@@ -1873,9 +1877,7 @@ class TestSpoolConsumption:
 
         def advance_clock() -> None:
             current_time = utcnow() + timedelta(minutes=10)
-            monkeypatch.setattr(
-                "app.modules.printing.printer_hub.utcnow", lambda: current_time
-            )
+            _set_hub_clock(monkeypatch, current_time)
 
         assert _finish(printer_id, job_id, advance_clock, frames=[active, complete]) > 0
 
@@ -1921,9 +1923,7 @@ class TestSpoolConsumption:
                     }
                 )
                 future = utcnow() + timedelta(minutes=10)
-                monkeypatch.setattr(
-                    "app.modules.printing.printer_hub.utcnow", lambda: future
-                )
+                _set_hub_clock(monkeypatch, future)
                 for state in ("printing", "paused", "printing", terminal):
                     await on_status(
                         {"print_stats": {"state": state, "filament_used": 1000}}
@@ -1938,9 +1938,7 @@ class TestSpoolConsumption:
                     printer.moonraker_url
                 )
             )
-            await asyncio.wait_for(
-                hub._run_printer(printer_id, asyncio.Event()), timeout=3
-            )
+            await run_session(hub, printer_id)
 
         asyncio.run(run())
         assert states == [
@@ -2023,7 +2021,9 @@ class TestSpoolConsumption:
         )
 
         with get_session_factory().scoped_session() as session:
-            assert dispatch_leases.fail(session, job_id, "printer_not_ready")
+            assert dispatch_leases.fail(
+                session, dispatch_leases.DispatchAttempt.of(job), "printer_not_ready"
+            )
             session.commit()
         db_session.refresh(job)
         assert job.state is PrintJobState.FAILED
@@ -2090,9 +2090,7 @@ class TestSpoolConsumption:
                             session.commit()
                     if reconnect != "recent":
                         future = utcnow() + timedelta(minutes=10)
-                        monkeypatch.setattr(
-                            "app.modules.printing.printer_hub.utcnow", lambda: future
-                        )
+                        _set_hub_clock(monkeypatch, future)
                     self.streams += 1
                 else:
                     await on_status(returned)
@@ -2104,9 +2102,7 @@ class TestSpoolConsumption:
         async def run() -> None:
             provider = ReconnectWithoutHistory(f"http://{NON_NATIVE}")
             hub = PrinterHub(provider_builder=lambda printer: provider)
-            await asyncio.wait_for(
-                hub._run_printer(printer_id, asyncio.Event()), timeout=3
-            )
+            await run_session(hub, printer_id, connections=2)
 
         asyncio.run(run())
         db_session.expire_all()
@@ -2188,7 +2184,7 @@ class TestSpoolConsumption:
     ) -> None:
         printer_id, job_id = _record_dispatch(db_session, NON_NATIVE, 1)
         future = utcnow() + timedelta(minutes=10)
-        monkeypatch.setattr("app.modules.printing.printer_hub.utcnow", lambda: future)
+        _set_hub_clock(monkeypatch, future)
         report = _frame("complete", 1000)
         report["print_stats"]["state"] = terminal
 
@@ -2206,9 +2202,7 @@ class TestSpoolConsumption:
                     printer.moonraker_url
                 )
             )
-            await asyncio.wait_for(
-                hub._run_printer(printer_id, asyncio.Event()), timeout=3
-            )
+            await run_session(hub, printer_id)
 
         asyncio.run(run())
         db_session.expire_all()
@@ -2305,6 +2299,40 @@ class TestSpoolConsumption:
             )
             assert spoolman_wire.decrements == []
 
+    def test_a_run_after_the_known_one_closes_an_unanswered_start(
+        self, usage_db, db_session, spoolman_wire
+    ) -> None:
+        """The printer proved it is the start's own run, on a clock five seconds slow.
+
+        Without the answer the print still draws nothing from the spool.
+        """
+        printer_id, job_id = _record_dispatch(db_session, NON_NATIVE, 1)
+        job = db_session.get_one(PrintJob, job_id)
+        started = utcnow() - timedelta(seconds=5)
+        job.state = PrintJobState.UPLOADING
+        job.start_requested_at = None
+        job.start_confirmed_at = None
+        assert dispatch_leases.acquire(db_session, printer_id, job_id)
+        db_session.commit()
+        _stage_start_intent(job_id)
+        db_session.refresh(job)
+        epoch = started.replace(tzinfo=UTC).timestamp()
+        job.last_run_before_start = asdict(
+            LastRun("complete", REMOTE, run_id="000001", started_at=epoch - 3600)
+        )
+        db_session.commit()
+
+        frames = [_frame("printing", 100), _frame("complete", 1000)]
+        for frame in frames:
+            frame["print_stats"]["run_started_at"] = epoch
+        _drive_usage(printer_id, frames)
+
+        assert db_session.exec(select(PrintJob.id)).all() == [job_id]
+        db_session.refresh(job)
+        assert job.state is PrintJobState.COMPLETED
+        assert job.provider_started_at == started.replace(tzinfo=None)
+        assert spoolman_wire.decrements == []
+
     def test_external_same_file_cannot_take_a_queued_attempt(
         self,
         usage_db,
@@ -2388,13 +2416,18 @@ class TestSpoolConsumption:
                 provider_builder=lambda printer: DelayedProbe(printer.moonraker_url)
             )
             await hub.attach(printer_id, observe)
-            task = asyncio.create_task(hub._run_printer(printer_id, asyncio.Event()))
+            session = asyncio.create_task(run_session(hub, printer_id))
+            probing = asyncio.create_task(entered.wait())
             try:
-                await asyncio.wait_for(entered.wait(), timeout=3)
+                await asyncio.wait(
+                    {session, probing}, return_when=asyncio.FIRST_COMPLETED
+                )
+                assert probing.done(), "the session ended without its ownership probe"
                 assert phase in observed
             finally:
+                probing.cancel()
                 release.set()
-                await asyncio.wait_for(task, timeout=3)
+                await session
 
         asyncio.run(run())
 

@@ -529,7 +529,7 @@ class StepRunner(Protocol):
     recorded answer and the body takes the same path on recovery.
     """
 
-    def run(self, name: str, fn: Callable[[], Any], retry: RetryPolicy) -> Any: ...
+    def run[R](self, name: str, fn: Callable[[], R], retry: RetryPolicy) -> R: ...
 
     def sleep(self, seconds: float) -> None:
         """A durable wait between steps; an engine resumes it after a restart."""

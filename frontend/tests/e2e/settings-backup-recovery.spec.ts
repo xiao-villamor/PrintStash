@@ -53,9 +53,6 @@ test.describe("Backup upload recovery", () => {
         exact: true,
       });
       await expect(upload).toBeEnabled();
-      await expect(
-        page.getByText(definition.messages["settings.backupUploadDescription"], { exact: true }),
-      ).toBeVisible();
       for (const [code, key] of failures) {
         await upload.setInputFiles({
           name: `printstash-backup-${code}.tar.gz`,
@@ -70,7 +67,11 @@ test.describe("Backup upload recovery", () => {
         mimeType: "application/gzip",
         buffer: Buffer.from("corrected archive"),
       });
-      await expect(page.getByText(backup.backup_id, { exact: true })).toBeVisible();
+      await expect(
+        page
+          .getByRole("table", { name: definition.messages["Your backups"], exact: true })
+          .getByRole("button", { name: definition.messages["Restore"], exact: true }),
+      ).toBeVisible();
       expect(uploads).toBe(4);
       expect(errors).toEqual([]);
     });

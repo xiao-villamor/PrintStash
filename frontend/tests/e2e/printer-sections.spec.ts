@@ -25,7 +25,6 @@ test.describe("Bambu workspace", () => {
             ...data.capabilities,
             can_list_files: false,
             can_send_gcode: false,
-            support_level: "beta",
           },
         },
       });
@@ -66,7 +65,6 @@ test.describe("Bambu workspace", () => {
         json: {
           printer_id: 3,
           provider: "bambu_lan",
-          support_level: "beta",
           ok: false,
           checks: [
             { name: "Provider connection", ok: true, detail: "LAN host reachable" },

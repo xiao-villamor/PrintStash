@@ -22,7 +22,7 @@ export * from "@/lib/api/storage-connections";
 export * from "@/lib/api/inbox";
 export * from "@/lib/api/jobs";
 export * from "@/lib/api/provenance";
-export * from "@/lib/api/provider-connections";
+export * from "@/lib/api/browser-pairings";
 export * from "@/lib/api/maintenance";
 export * from "@/lib/api/design-versions";
 export * from "@/lib/api/models";

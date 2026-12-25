@@ -24,6 +24,8 @@ from sqlmodel import Session
 
 from app.db.models import ExternalLibrary, ExternalLibraryScanStatus
 from app.modules.sources import external_library
+from app.modules.sources.external_library import mounted_scan
+from app.modules.sources.external_library.pinned_tree import walk_pinned
 from tests._env import use_local_storage
 from tests.factories import build_external_library
 from tests.integration.modules.sources.external_library._helpers import (
@@ -148,7 +150,7 @@ class TestReadOnlyScan:
         external_library.scan_library(library.id)
         indexed = {row.id for row in external_files(db_session)}
         drop_gcode(nas, "new.gcode", marker="new")
-        walk = external_library._walk_pinned
+        walk = walk_pinned
 
         def walk_then_remount(*args, **kwargs):  # type: ignore[no-untyped-def]
             snapshot = walk(*args, **kwargs)
@@ -159,7 +161,7 @@ class TestReadOnlyScan:
             drop_gcode(nas, "other.gcode", marker="other")
             return snapshot
 
-        monkeypatch.setattr(external_library, "_walk_pinned", walk_then_remount)
+        monkeypatch.setattr(mounted_scan, "walk_pinned", walk_then_remount)
 
         summary = external_library.scan_library(library.id)
 
@@ -377,7 +379,7 @@ class TestReadOnlyIdentity:
         outside = tmp_path / "outside"
         drop_gcode(outside, "bracket.gcode", marker="bracket")
         library = build_external_library(db_session, nas, writeback_enabled=False)
-        walk = external_library._walk_pinned
+        walk = walk_pinned
 
         def walk_then_swap(*args, **kwargs):  # type: ignore[no-untyped-def]
             snapshot = walk(*args, **kwargs)
@@ -385,7 +387,7 @@ class TestReadOnlyIdentity:
             (nas / "parts").symlink_to(outside, target_is_directory=True)
             return snapshot
 
-        monkeypatch.setattr(external_library, "_walk_pinned", walk_then_swap)
+        monkeypatch.setattr(mounted_scan, "walk_pinned", walk_then_swap)
 
         summary = external_library.scan_library(library.id)
 
@@ -399,7 +401,7 @@ class TestReadOnlyIdentity:
             drop_gcode(nas / f"folder-{index}" / "inner", "part.gcode", marker="x")
         before = len(os.listdir("/proc/self/fd"))
 
-        snapshot = external_library._walk_pinned(nas)
+        snapshot = walk_pinned(nas)
         try:
             during = len(os.listdir("/proc/self/fd"))
         finally:

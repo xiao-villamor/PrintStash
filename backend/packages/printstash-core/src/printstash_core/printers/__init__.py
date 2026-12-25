@@ -17,7 +17,7 @@ from .contracts import (
     ProviderFactory,
     SnapshotCallback,
 )
-from .history import HistoryPage, ProviderRun, RunOutcome, RunSpools
+from .history import HistoryPage, LastRun, ProviderRun, RunOutcome, RunSpools
 from .models import (
     BambuConfig,
     Capability,
@@ -36,6 +36,7 @@ from .models import (
     ProviderError,
     ProviderId,
     PrusaLinkConfig,
+    StartRefusal,
     TemperatureSnapshot,
     ToolSnapshot,
     TuningControl,
@@ -51,6 +52,7 @@ __all__ = [
     "ElegooCentauriConfig",
     "GcodeMoveSnapshot",
     "HistoryPage",
+    "LastRun",
     "MachineControlClient",
     "MachineControlError",
     "MoonrakerConfig",
@@ -69,6 +71,7 @@ __all__ = [
     "ProviderError",
     "ProviderFactory",
     "ProviderId",
+    "StartRefusal",
     "ProviderRegistry",
     "ProviderRun",
     "PrusaLinkConfig",

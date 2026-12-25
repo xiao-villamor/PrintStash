@@ -49,6 +49,26 @@ def caption_setup(
 
 
 class TestCaptions:
+    @pytest.mark.parametrize("kind", list(SubjectType), ids=lambda kind: kind.value)
+    def test_links_edits_to_their_subject(self, db_session, make_user, request, kind):
+        actor = make_user(superuser=True)
+        owner = request.getfixturevalue(f"make_{kind.value}")()
+        subject = SearchSubject(kind, owner.id)
+
+        captions.patch(
+            db_session, actor, subject, CaptionPatch(action="edit", text="  Lid  ")
+        )
+
+        db_session.expire_all()
+        row = captions.lookup(db_session, subject)
+        assert row.text == "Lid"
+        assert getattr(row, f"{kind.value}_id") == owner.id
+        assert all(
+            getattr(row, f"{other.value}_id") is None
+            for other in SubjectType
+            if other != kind
+        )
+
     def test_fails_queued_captions_whose_source_was_trashed(
         self, db_session, caption_setup
     ):

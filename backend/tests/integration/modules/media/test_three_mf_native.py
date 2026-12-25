@@ -107,6 +107,7 @@ except GeometryError as exc:
         capture_output=True,
         text=True,
         check=True,
+        timeout=120,
         cwd=BACKEND_DIR,
         env={**os.environ, "OPENBLAS_NUM_THREADS": "1", "OMP_NUM_THREADS": "1"},
     )

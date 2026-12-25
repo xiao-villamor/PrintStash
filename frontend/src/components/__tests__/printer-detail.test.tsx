@@ -23,7 +23,7 @@ import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { clearLogin, storeLogin, retirePrivateSessionScope } from "@/lib/auth-store";
+import { clearLogin, isLoggedIn, retirePrivateSessionScope, storeLogin } from "@/lib/auth-store";
 import { PrinterDetailPage } from "@/components/printer-detail";
 import {
   aPrinter,
@@ -34,9 +34,12 @@ import {
   printerCapabilities,
 } from "@/test-support/factories";
 import { json, memberSession, renderApp, type RenderAppOptions } from "@/test-support/render";
+import { printerKeys } from "@/features/printers/queries";
 import { queryClient } from "@/lib/query-client";
+import { printerArtwork } from "@/lib/orca-printer-images";
 import { writePrinterCardImagePreference } from "@/lib/printer-card-display";
 import { setEventSocketFactory, type EventSocket } from "@/lib/events";
+import type { CameraCatalog } from "@/lib/api/printer-cameras";
 import type { MoonrakerConfigRead, PrinterRead, PrinterSnapshot } from "@/types";
 
 /**
@@ -207,10 +210,7 @@ describe("PrinterDetailPage", () => {
       writePrinterCardImagePreference(true);
       renderPrinter({ printer: aPrinter({ id: 4, model_name: "Unknown custom printer" }) });
       const machine = await screen.findByRole("region", { name: "Machine" });
-      expect(machine.querySelector("img")).toHaveAttribute(
-        "src",
-        "/images/printers/generic-fdm.png",
-      );
+      expect(machine.querySelector("img")).toHaveAttribute("src", printerArtwork(null).imageUrl);
 
       act(() => writePrinterCardImagePreference(false));
       expect(machine.querySelector("img")).toBeNull();
@@ -226,23 +226,22 @@ describe("PrinterDetailPage", () => {
       ).toBeVisible();
     });
 
-    it("puts the full beta notice in diagnostics", async () => {
+    it("lists the provider's limits in diagnostics only", async () => {
       const user = userEvent.setup();
-      const note = "Upload and explicit start are beta features.";
+      const note =
+        "File deletion, raw G-code controls, and measured filament consumption are unavailable.";
       renderPrinter({
         printer: aPrinter({
           id: 4,
           provider: "bambu_lan",
           capabilities: printerCapabilities({
-            support_level: "beta",
             support_notes: [note],
             can_send_gcode: false,
           }),
         }),
       });
 
-      expect(await screen.findByText("Beta", { exact: true })).toBeVisible();
-      await user.click(screen.getByRole("tab", { name: "Settings" }));
+      await user.click(await screen.findByRole("tab", { name: "Settings" }));
       expect(screen.queryByText(note)).not.toBeInTheDocument();
       await user.click(screen.getByRole("tab", { name: "Diagnostics" }));
       expect(
@@ -1423,6 +1422,153 @@ describe("PrinterDetailPage", () => {
       await act(async () => measurement.resolve(json({ detail: "bed_measurement_unknown" }, 502)));
     });
 
+    const ENDPOINT = "/api/v1/printers/4/emergency_stop";
+    const NOT_CONFIRMED = "Emergency stop not confirmed. The printer may still be running.";
+
+    function stops(app: ReturnType<typeof renderPrinter>) {
+      return app.requestsWithMethod("POST").filter((call) => call.url === ENDPOINT);
+    }
+
+    async function ask(user: ReturnType<typeof userEvent.setup>) {
+      await user.click(screen.getByRole("button", { name: "Emergency stop" }));
+      return screen.findByRole("dialog", { name: "Emergency stop printer?" });
+    }
+
+    async function confirm(user: ReturnType<typeof userEvent.setup>) {
+      const dialog = await ask(user);
+      await user.click(within(dialog).getByRole("button", { name: "Emergency stop" }));
+      return dialog;
+    }
+
+    async function dropConnection() {
+      await waitFor(() => expect(FakeSocket.latest?.onclose).not.toBeNull());
+      act(() => FakeSocket.latest?.onclose?.());
+    }
+
+    it("sends a stop confirmed after the live connection is lost", async () => {
+      const user = userEvent.setup();
+      const app = renderPrinter({ routes: { [`POST ${ENDPOINT}`]: json({ ok: true }) } });
+      await pushSnapshot(READY);
+      const dialog = await ask(user);
+      await dropConnection();
+
+      await user.click(within(dialog).getByRole("button", { name: "Emergency stop" }));
+
+      expect(await screen.findByText("Emergency stop command sent")).toBeVisible();
+      expect(stops(app)).toHaveLength(1);
+    });
+
+    it("sends a stop before the printer has reported anything", async () => {
+      const user = userEvent.setup();
+      const app = renderPrinter({ routes: { [`POST ${ENDPOINT}`]: json({ ok: true }) } });
+
+      await confirm(user);
+
+      expect(await screen.findByText("Emergency stop command sent")).toBeVisible();
+      expect(stops(app)).toHaveLength(1);
+    });
+
+    it("says that the stop is on its way", async () => {
+      const user = userEvent.setup();
+      const answer = Promise.withResolvers<Response>();
+      renderPrinter({ routes: { [`POST ${ENDPOINT}`]: () => answer.promise } });
+
+      const dialog = await confirm(user);
+
+      expect(await within(dialog).findByRole("status")).toHaveTextContent("Sending command…");
+      await act(async () => answer.resolve(json({ ok: true })));
+    });
+
+    it.each([
+      ["the printer does not answer", () => json({ detail: "provider_error" }, 502)],
+      ["the server cannot be reached", () => Promise.reject(new TypeError("Failed to fetch"))],
+      ["the session has expired", () => json({ detail: "not_authenticated" }, 401)],
+    ])("keeps the failed stop on screen when %s", async (_case, answer) => {
+      const user = userEvent.setup();
+      renderPrinter({ routes: { [`POST ${ENDPOINT}`]: answer } });
+      await pushSnapshot(READY);
+
+      const dialog = await confirm(user);
+      expect(await within(dialog).findByRole("alert")).toHaveTextContent(NOT_CONFIRMED);
+      await pushSnapshot(PRINTING);
+
+      expect(within(dialog).getByRole("alert")).toHaveTextContent(NOT_CONFIRMED);
+    });
+
+    it("never repeats a failed stop by itself", async () => {
+      const user = userEvent.setup();
+      const app = renderPrinter({
+        routes: { [`POST ${ENDPOINT}`]: json({ detail: "provider_error" }, 502) },
+      });
+      const dialog = await confirm(user);
+      await within(dialog).findByRole("alert");
+
+      await dropConnection();
+      await user.click(within(dialog).getAllByRole("button", { name: "Close" })[0]!);
+
+      await waitFor(() => expect(dialog).not.toBeInTheDocument());
+      expect(screen.queryByText(NOT_CONFIRMED)).not.toBeInTheDocument();
+      expect(stops(app)).toHaveLength(1);
+    });
+
+    it("sends the stop again when the operator retries", async () => {
+      const user = userEvent.setup();
+      const app = renderPrinter({
+        routes: { [`POST ${ENDPOINT}`]: json({ detail: "provider_error" }, 502) },
+      });
+      const dialog = await confirm(user);
+      await within(dialog).findByRole("alert");
+      app.route({ [`POST ${ENDPOINT}`]: json({ ok: true }) });
+
+      await user.click(within(dialog).getByRole("button", { name: "Retry" }));
+
+      expect(await screen.findByText("Emergency stop command sent")).toBeVisible();
+      await waitFor(() => expect(dialog).not.toBeInTheDocument());
+      expect(stops(app)).toHaveLength(2);
+    });
+
+    it("signs the operator out only after an expired session's failure is closed", async () => {
+      const user = userEvent.setup();
+      renderPrinter({ routes: { [`POST ${ENDPOINT}`]: json({ detail: "x" }, 401) } });
+      const dialog = await confirm(user);
+      await within(dialog).findByRole("alert");
+      expect(isLoggedIn()).toBe(true);
+
+      await user.click(within(dialog).getAllByRole("button", { name: "Close" })[0]!);
+
+      expect(isLoggedIn()).toBe(false);
+    });
+
+    it("keeps the failed stop on screen when the printer is taken away meanwhile", async () => {
+      const user = userEvent.setup();
+      const answer = Promise.withResolvers<Response>();
+      const app = renderPrinter({ routes: { [`POST ${ENDPOINT}`]: () => answer.promise } });
+      const dialog = await confirm(user);
+      app.route({ "GET /api/v1/printers/4": json({ detail: "forbidden" }, 403) });
+      await act(async () => queryClient.invalidateQueries({ queryKey: ["printers", 4] }));
+      await waitFor(() =>
+        expect(screen.queryByRole("heading", { name: "Voron" })).not.toBeInTheDocument(),
+      );
+
+      await act(async () => answer.resolve(json({ detail: "forbidden" }, 403)));
+
+      expect(await within(dialog).findByText(NOT_CONFIRMED)).toBeVisible();
+    });
+
+    it("reports a failed stop to an operator who left the page", async () => {
+      const user = userEvent.setup();
+      const answer = Promise.withResolvers<Response>();
+      const app = renderPrinter({ routes: { [`POST ${ENDPOINT}`]: () => answer.promise } });
+      await confirm(user);
+      await waitFor(() => expect(stops(app)).toHaveLength(1));
+
+      app.rerender(<p>Another page</p>);
+      await act(async () => answer.resolve(json({ detail: "provider_error" }, 502)));
+
+      expect(await screen.findByText(NOT_CONFIRMED)).toBeVisible();
+      expect(screen.getByRole("button", { name: "Close" })).toBeVisible();
+    });
+
     it("halts the printer once confirmed", async () => {
       const user = userEvent.setup();
       const { requestsWithMethod } = renderPrinter({
@@ -1504,6 +1650,79 @@ describe("PrinterDetailPage", () => {
       );
     });
 
+    it.each([
+      ["paused", "A print is paused on this printer. Finish or cancel it before starting another."],
+      ["printing", "This printer is printing. Wait for it to finish before starting another."],
+    ] as const)("says why it offers no start while a print is %s", async (status, reason) => {
+      const user = userEvent.setup();
+      renderPrinter({
+        printer: aPrinter({ id: 4, name: "Voron", status }),
+        routes: {
+          "GET /api/v1/printers/4/files": json([aPrinterFile()]),
+        },
+      });
+      await openFiles(user);
+
+      const start = await screen.findByRole("button", { name: "Start" });
+      expect(start).toBeDisabled();
+      expect(start).toHaveAccessibleDescription(reason);
+      expect(screen.getByText(reason)).toBeVisible();
+    });
+
+    it("follows the live state of the printer over its stored status", async () => {
+      const user = userEvent.setup();
+      renderPrinter({
+        printer: aPrinter({ id: 4, name: "Voron", status: "ready" }),
+        routes: { "GET /api/v1/printers/4/files": json([aPrinterFile()]) },
+      });
+      await openFiles(user);
+      const start = await screen.findByRole("button", { name: "Start" });
+
+      await pushSnapshot({ print_stats: { state: "paused" } });
+      expect(start).toBeDisabled();
+      await pushSnapshot({ print_stats: { state: "complete" } });
+      expect(start).toBeEnabled();
+    });
+
+    it.each(["attention", "busy", "cancelling"])(
+      "offers no start while the printer reports %s",
+      async (state) => {
+        const user = userEvent.setup();
+        renderPrinter({
+          printer: aPrinter({ id: 4, name: "Voron", status: "ready" }),
+          routes: { "GET /api/v1/printers/4/files": json([aPrinterFile()]) },
+        });
+        await openFiles(user);
+
+        await pushSnapshot({ print_stats: { state } });
+
+        const start = await screen.findByRole("button", { name: "Start" });
+        expect(start).toBeDisabled();
+        expect(start).toHaveAccessibleDescription(
+          "This printer is busy or needs attention. Check it before starting a print.",
+        );
+      },
+    );
+
+    it("tells that the printer is occupied when it refuses a start", async () => {
+      const user = userEvent.setup();
+      renderPrinter({
+        routes: {
+          "GET /api/v1/printers/4/files": json([aPrinterFile()]),
+          "POST /api/v1/printers/4/start": json({ detail: "printer_busy" }, 409),
+        },
+      });
+      await openFiles(user);
+
+      await user.click(await screen.findByRole("button", { name: "Start" }));
+
+      expect(
+        await screen.findByText(
+          "This printer is busy with a print or needs attention. Finish or clear that before starting another.",
+        ),
+      ).toBeVisible();
+    });
+
     it("will not let a viewer start anything", async () => {
       const user = userEvent.setup();
       renderPrinter({
@@ -1540,6 +1759,41 @@ describe("PrinterDetailPage", () => {
       await user.click(await screen.findByRole("button", { name: /Delete/ }));
 
       expect(requestsWithMethod("DELETE")).toHaveLength(0);
+    });
+
+    it("keeps the original delete tag when inventory reuses the file ID", async () => {
+      const user = userEvent.setup();
+      const original = aPrinterFile({ delete_etag: '"original"' });
+      const replacement = aPrinterFile({
+        remote_filename: "replacement.gcode",
+        delete_etag: '"new"',
+      });
+      const tags: (string | null)[] = [];
+      const app = renderPrinter({
+        routes: {
+          "GET /api/v1/printers/4/files": json([original]),
+          "DELETE /api/v1/printers/4/files/50": (_, init) => {
+            const tag = new Headers(init?.headers).get("If-Match");
+            tags.push(tag);
+            return tag === original.delete_etag ? json({ detail: "file_changed" }, 412) : json([]);
+          },
+        },
+      });
+      await openFiles(user);
+      const table = await screen.findByRole("table", { name: "Printer files" });
+      await user.click(await screen.findByRole("button", { name: "Delete" }));
+      const dialog = await screen.findByRole("dialog", { name: "Delete printer file?" });
+
+      act(() => {
+        app.client.setQueryData(printerKeys.files(4), [replacement]);
+      });
+      await within(table).findByText("replacement.gcode");
+      expect(dialog).toHaveTextContent("bracket.gcode");
+      await user.click(within(dialog).getByRole("button", { name: "Delete" }));
+
+      await waitFor(() => expect(dialog).not.toBeInTheDocument());
+      expect(tags).toEqual(['"original"']);
+      expect(within(table).getByText("replacement.gcode")).toBeVisible();
     });
 
     it("deletes the file once confirmed", async () => {
@@ -1672,10 +1926,7 @@ describe("PrinterDetailPage", () => {
         printer: aPrinter({ id: 4, provider: "bambu_lan", model_name: "Bambu Lab P1S" }),
       });
       const machine = await screen.findByRole("region", { name: "Machine" });
-      expect(machine.querySelector("img")).toHaveAttribute(
-        "src",
-        "/images/printers/generic-fdm.png",
-      );
+      expect(machine.querySelector("img")).toHaveAttribute("src", printerArtwork(null).imageUrl);
     });
 
     it("hides the Machine portrait when artwork is turned off", async () => {
@@ -1695,7 +1946,7 @@ describe("PrinterDetailPage", () => {
       expect(image).toHaveAttribute("src", expect.stringContaining("Bambu%20Lab%20P1S_cover.png"));
       if (!image) throw new Error("No Machine portrait");
       fireEvent.error(image);
-      expect(image).toHaveAttribute("src", "/images/printers/generic-fdm.png");
+      expect(image).toHaveAttribute("src", printerArtwork(null).imageUrl);
     });
 
     it("saves the details the operator changed", async () => {
@@ -2189,6 +2440,24 @@ describe("PrinterDetailPage", () => {
       expect(await screen.findAllByText(/bracket\.gcode/)).not.toHaveLength(0);
     });
 
+    it("clears an unavailable percentage without losing a real zero", async () => {
+      renderPrinter();
+      const job = within(await screen.findByRole("region", { name: "Current job" }));
+      await pushSnapshot({
+        print_stats: { state: "printing", filename: "bracket.gcode" },
+        virtual_sdcard: { progress: 0.8 },
+      });
+      const progress = job.getByText("Progress").parentElement;
+      expect(progress).toHaveTextContent("80%");
+      await pushUpdate({ print_stats: { print_duration: 20 } });
+      expect(progress).toHaveTextContent("80%");
+      await pushUpdate({ virtual_sdcard: { progress: null } });
+      expect(progress).toHaveTextContent("—");
+      expect(job.queryByText("80%")).not.toBeInTheDocument();
+      await pushUpdate({ virtual_sdcard: { progress: 0 } });
+      expect(progress).toHaveTextContent("0%");
+    });
+
     it("distinguishes elapsed time from print time across sparse Klipper reports", async () => {
       renderPrinter();
       const job = within(await screen.findByRole("region", { name: "Current job" }));
@@ -2383,6 +2652,11 @@ describe("PrinterDetailPage", () => {
       await pushUpdate({ print_stats: { external_current_layer: 8 } });
 
       expect(within(job).getByText("8 / 120")).toBeVisible();
+
+      await pushUpdate({ print_stats: { external_current_layer: 0, external_total_layers: null } });
+
+      expect(within(job).queryByText("8 / 120")).not.toBeInTheDocument();
+      expect(within(job).queryByText("0 / 120")).not.toBeInTheDocument();
     });
 
     it("drops the previous Bambu job metrics when a new print starts", async () => {
@@ -2692,14 +2966,21 @@ describe("PrinterDetailPage", () => {
       // presses it again.
       const user = userEvent.setup();
       renderPrinter({
-        routes: { "POST /api/v1/printers/4/pause": json({ detail: "printer_busy" }, 409) },
+        routes: {
+          "POST /api/v1/printers/4/pause": json(
+            { detail: "operation_not_supported_for_provider" },
+            409,
+          ),
+        },
       });
       await screen.findByText("Voron");
       await pushSnapshot(PRINTING);
 
       await user.click(await screen.findByRole("button", { name: /Pause/ }));
 
-      expect(await screen.findByText("Printer busy.")).toBeInTheDocument();
+      expect(
+        await screen.findByText("This action is unavailable for the printer integration."),
+      ).toBeInTheDocument();
     });
   });
 });
@@ -2823,6 +3104,76 @@ describe("printer page connection lifetimes", () => {
     expect(
       page.requestsWithMethod("POST").filter(({ url }) => url.includes("ws-ticket")),
     ).toHaveLength(1);
+    page.unmount();
+  });
+
+  function frame(message: { type: string; data?: PrinterSnapshot }) {
+    act(() => FakeSocket.latest?.onmessage?.({ data: JSON.stringify(message) }));
+  }
+
+  it("takes a silent connection for a lost one", async () => {
+    const page = renderPrinter();
+    await settle();
+    frame({ type: "snapshot", data: PRINTING });
+    frame({ type: "alive" });
+    await act(async () => vi.advanceTimersByTimeAsync(14_000));
+    expect(screen.getByRole("button", { name: "Pause" })).toBeEnabled();
+
+    await act(async () => vi.advanceTimersByTimeAsync(1_000));
+
+    expect(screen.queryByRole("button", { name: "Pause" })).not.toBeInTheDocument();
+    expect(screen.getAllByText(/Reconnecting…/)).not.toHaveLength(0);
+    await act(async () => vi.advanceTimersByTimeAsync(3_000));
+    expect(FakeSocket.instances).toHaveLength(2);
+    page.unmount();
+  });
+
+  it("keeps a quiet printer live while the server says it is there", async () => {
+    const page = renderPrinter();
+    await settle();
+    frame({ type: "snapshot", data: PRINTING });
+    for (let beat = 0; beat < 12; beat += 1) {
+      frame({ type: "alive" });
+      await act(async () => vi.advanceTimersByTimeAsync(5_000));
+    }
+
+    expect(screen.getByRole("button", { name: "Pause" })).toBeEnabled();
+    expect(FakeSocket.instances).toHaveLength(1);
+    page.unmount();
+  });
+
+  it("drops the last state when the browser goes offline", async () => {
+    const page = renderPrinter();
+    await settle();
+    frame({ type: "snapshot", data: PRINTING });
+
+    act(() => void window.dispatchEvent(new Event("offline")));
+
+    expect(screen.queryByRole("button", { name: "Pause" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Emergency stop" })).toBeEnabled();
+    act(() => void window.dispatchEvent(new Event("online")));
+    page.unmount();
+  });
+
+  it("gives up waiting for an emergency stop that nobody answers", async () => {
+    const page = renderPrinter({
+      routes: {
+        "POST /api/v1/printers/4/emergency_stop": (_url, init) =>
+          new Promise((_resolve, reject) => {
+            init?.signal?.addEventListener("abort", () => reject(init.signal?.reason));
+          }),
+      },
+    });
+    await settle();
+    fireEvent.click(screen.getByRole("button", { name: "Emergency stop" }));
+    const dialog = screen.getByRole("dialog", { name: "Emergency stop printer?" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Emergency stop" }));
+
+    await act(async () => vi.advanceTimersByTimeAsync(9_000));
+    expect(within(dialog).queryByRole("alert")).not.toBeInTheDocument();
+    await act(async () => vi.advanceTimersByTimeAsync(1_000));
+
+    expect(within(dialog).getByRole("alert")).toHaveTextContent("No answer arrived in time.");
     page.unmount();
   });
 
@@ -3257,5 +3608,654 @@ describe("PrinterDetailPage HTTP ownership", () => {
       ).toHaveLength(2),
     );
     await act(async () => pending.resolve(json([])));
+  });
+});
+
+describe("PrinterDetailPage state lifetimes", () => {
+  const NEXT_PRINTER = aPrinter({ id: 8, name: "Prusa" });
+
+  async function openNextPrinter(app: ReturnType<typeof renderPrinter>) {
+    const previous = FakeSocket.latest;
+    app.route({
+      "GET /api/v1/printers/8": json(NEXT_PRINTER),
+      "GET /api/v1/printers/8/cameras": cameraAccessDenied,
+      "GET /api/v1/printers/8/jobs": json([]),
+      "GET /api/v1/printers/8/files": json([aPrinterFile({ id: 81, printer_id: 8 })]),
+      "GET /api/v1/printers/8/console": json([]),
+      "GET /api/v1/printers/8/macros": json([]),
+      "GET /api/v1/printers/8/heater-history": json(EMPTY_HEATER_HISTORY),
+      "GET /api/v1/printers/8/bed-mesh": json({ state: "unconfigured" }),
+      "GET /api/v1/printers/8/material-state": json({ slots: [], tools: [] }),
+      "POST /api/v1/printers/8/ws-ticket": json({ ticket: "next", expires_in: 60 }),
+    });
+    app.rerender(<PrinterDetailPage printerId={8} initialPrinter={NEXT_PRINTER} />);
+    await screen.findByRole("heading", { name: "Prusa" });
+    await waitFor(() => expect(FakeSocket.latest).not.toBe(previous));
+  }
+
+  function commands(app: ReturnType<typeof renderPrinter>) {
+    return app
+      .requestsWithMethod("POST")
+      .map((call) => call.url)
+      .filter((url) => !url.endsWith("/ws-ticket"));
+  }
+
+  async function goOffline() {
+    await waitFor(() => expect(FakeSocket.latest?.onmessage).not.toBeNull());
+    act(() => FakeSocket.latest?.onmessage?.({ data: JSON.stringify({ type: "offline" }) }));
+  }
+
+  async function draftName(user: ReturnType<typeof userEvent.setup>) {
+    await user.click(await screen.findByRole("tab", { name: "Settings" }));
+    const name = await screen.findByRole("textbox", { name: "Name" });
+    await user.clear(name);
+    await user.type(name, "Unsaved machine");
+    return name;
+  }
+
+  it("opens with one ordered set of reads", async () => {
+    const app = renderPrinter();
+    await waitFor(() => expect(app.requests()).toHaveLength(8));
+    await pushSnapshot({ extruder: { temperature: 22 } });
+    expect(app.requests().map((call) => `${call.method} ${call.url}`)).toEqual([
+      "GET /api/v1/printers/4/bed-mesh",
+      "GET /api/v1/printers/4",
+      "GET /api/v1/printers/4/jobs?limit=50",
+      "GET /api/v1/printers/4/files",
+      "GET /api/v1/printers/4/heater-history",
+      "GET /api/v1/printers/4/cameras",
+      "GET /api/v1/printers/4/material-state",
+      "POST /api/v1/printers/4/ws-ticket",
+      "GET /api/v1/printers/4/bed-mesh/measurement",
+      "GET /api/v1/printers/4/console",
+      "GET /api/v1/printers/4/macros",
+    ]);
+  });
+
+  it("reads only the bed again on returning to the status tab", async () => {
+    const user = userEvent.setup();
+    const app = renderPrinter();
+    await waitFor(() => expect(app.requests()).toHaveLength(8));
+    await user.click(screen.getByRole("tab", { name: "Files" }));
+    await screen.findByRole("button", { name: "Sync printer files" });
+    expect(app.requests()).toHaveLength(8);
+
+    await user.click(screen.getByRole("tab", { name: "Status" }));
+
+    await waitFor(() => expect(app.requests()).toHaveLength(9));
+    expect(app.requests().at(-1)?.url).toBe("/api/v1/printers/4/bed-mesh");
+    expect(FakeSocket.instances).toHaveLength(1);
+  });
+
+  it("sends one pause for a double press", async () => {
+    const user = userEvent.setup();
+    const pending = Promise.withResolvers<Response>();
+    const app = renderPrinter({
+      routes: { "POST /api/v1/printers/4/pause": () => pending.promise },
+    });
+    await pushSnapshot(PRINTING);
+
+    await user.dblClick(screen.getByRole("button", { name: "Pause" }));
+
+    await waitFor(() => expect(commands(app)).toEqual(["/api/v1/printers/4/pause"]));
+    await act(async () => pending.resolve(json({ ok: true })));
+    expect(commands(app)).toHaveLength(1);
+  });
+
+  it("sends one pause for two presses within one frame", async () => {
+    const pending = Promise.withResolvers<Response>();
+    const app = renderPrinter({
+      routes: { "POST /api/v1/printers/4/pause": () => pending.promise },
+    });
+    await pushSnapshot(PRINTING);
+    const pause = screen.getByRole("button", { name: "Pause" });
+
+    act(() => {
+      fireEvent.click(pause);
+      fireEvent.click(pause);
+    });
+
+    await waitFor(() => expect(commands(app)).toEqual(["/api/v1/printers/4/pause"]));
+    await act(async () => pending.resolve(json({ ok: true })));
+    expect(commands(app)).toHaveLength(1);
+  });
+
+  it("holds the lock on commands while another tab is open", async () => {
+    const user = userEvent.setup();
+    const pending = Promise.withResolvers<Response>();
+    renderPrinter({ routes: { "POST /api/v1/printers/4/pause": () => pending.promise } });
+    await pushSnapshot(PRINTING);
+    await user.click(screen.getByRole("button", { name: "Pause" }));
+
+    await user.click(screen.getByRole("tab", { name: "Files" }));
+    await user.click(screen.getByRole("tab", { name: "Status" }));
+
+    expect(screen.getByRole("button", { name: "Pause" })).toBeDisabled();
+    await act(async () => pending.resolve(json({ ok: true })));
+    expect(await screen.findByText("Pause command sent")).toBeInTheDocument();
+  });
+
+  it("keeps a command receipt while another tab is open", async () => {
+    const user = userEvent.setup();
+    renderPrinter({ routes: { "POST /api/v1/printers/4/pause": json({ ok: true }) } });
+    await pushSnapshot(PRINTING);
+    await user.click(screen.getByRole("button", { name: "Pause" }));
+    await screen.findByText("Pause command sent");
+
+    await user.click(screen.getByRole("tab", { name: "Files" }));
+    await user.click(screen.getByRole("tab", { name: "Status" }));
+
+    expect(screen.getByText("Pause command sent")).toBeInTheDocument();
+  });
+
+  it("leaves an unanswered command behind when the printer changes", async () => {
+    const user = userEvent.setup();
+    const pending = Promise.withResolvers<Response>();
+    const app = renderPrinter({
+      routes: { "POST /api/v1/printers/4/pause": () => pending.promise },
+    });
+    await pushSnapshot(PRINTING);
+    await user.click(screen.getByRole("button", { name: "Pause" }));
+    await waitFor(() => expect(commands(app)).toHaveLength(1));
+
+    await openNextPrinter(app);
+    await pushSnapshot(PRINTING);
+    expect(screen.getByRole("button", { name: "Pause" })).toBeEnabled();
+    await act(async () => pending.resolve(json({ detail: "printer_busy" }, 409)));
+
+    expect(screen.queryByText("Printer busy.")).not.toBeInTheDocument();
+    expect(commands(app)).toEqual(["/api/v1/printers/4/pause"]);
+  });
+
+  it("addresses the next command to the printer now on screen", async () => {
+    const user = userEvent.setup();
+    const app = renderPrinter({
+      routes: { "POST /api/v1/printers/8/pause": json({ ok: true }) },
+    });
+    await pushSnapshot(PRINTING);
+    await openNextPrinter(app);
+    await pushSnapshot(PRINTING);
+
+    await user.click(screen.getByRole("button", { name: "Pause" }));
+
+    await screen.findByText("Pause command sent");
+    expect(commands(app)).toEqual(["/api/v1/printers/8/pause"]);
+  });
+
+  it("stops a preheat halfway when the printer changes", async () => {
+    const user = userEvent.setup();
+    const hotend = Promise.withResolvers<Response>();
+    const app = renderPrinter({
+      routes: { "POST /api/v1/printers/4/temperature": () => hotend.promise },
+    });
+    await pushSnapshot(READY);
+    await user.click(screen.getByRole("radio", { name: "PLA 200 / 60 °C" }));
+    await user.click(screen.getByRole("button", { name: "Preheat" }));
+    await waitFor(() => expect(commands(app)).toHaveLength(1));
+
+    await openNextPrinter(app);
+    await act(async () => hotend.resolve(json({ ok: true })));
+
+    expect(commands(app)).toEqual(["/api/v1/printers/4/temperature"]);
+  });
+
+  it("drops an open cancel confirmation when the printer changes", async () => {
+    const user = userEvent.setup();
+    const app = renderPrinter();
+    await pushSnapshot(PRINTING);
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    await screen.findByRole("dialog", { name: "Cancel this print?" });
+
+    await openNextPrinter(app);
+
+    expect(screen.queryByRole("dialog", { name: "Cancel this print?" })).not.toBeInTheDocument();
+    expect(commands(app)).toEqual([]);
+  });
+
+  it("drops an open delete confirmation when the printer changes", async () => {
+    const user = userEvent.setup();
+    const app = renderPrinter({
+      routes: { "GET /api/v1/printers/4/files": json([aPrinterFile()]) },
+    });
+    await user.click(await screen.findByRole("tab", { name: "Files" }));
+    await user.click(await screen.findByRole("button", { name: /Delete/ }));
+    await screen.findByRole("dialog", { name: "Delete printer file?" });
+
+    await openNextPrinter(app);
+
+    expect(screen.queryByRole("dialog", { name: "Delete printer file?" })).not.toBeInTheDocument();
+    expect(app.requestsWithMethod("DELETE")).toHaveLength(0);
+  });
+
+  it("sends a confirmed emergency stop once the printer has gone offline", async () => {
+    const user = userEvent.setup();
+    const app = renderPrinter({
+      routes: { "POST /api/v1/printers/4/emergency_stop": json({ ok: true }) },
+    });
+    await pushSnapshot(READY);
+    await user.click(screen.getByRole("button", { name: "Emergency stop" }));
+    const dialog = await screen.findByRole("dialog", { name: "Emergency stop printer?" });
+    await goOffline();
+
+    await user.click(within(dialog).getByRole("button", { name: "Emergency stop" }));
+
+    expect(await screen.findByText("Emergency stop command sent")).toBeVisible();
+    expect(commands(app)).toEqual(["/api/v1/printers/4/emergency_stop"]);
+  });
+
+  it("shows the server's refusal of a stop by a user who lost control", async () => {
+    const user = userEvent.setup();
+    const app = renderPrinter({
+      routes: {
+        "POST /api/v1/printers/4/emergency_stop": json({ detail: "printer_forbidden" }, 403),
+      },
+    });
+    await pushSnapshot(READY);
+    await user.click(screen.getByRole("button", { name: "Emergency stop" }));
+    const dialog = await screen.findByRole("dialog", { name: "Emergency stop printer?" });
+    await act(async () =>
+      queryClient.setQueryData(["printers", 4], (printer: PrinterRead | undefined) =>
+        printer ? { ...printer, access: printerAccess({ can_control: false }) } : printer,
+      ),
+    );
+
+    await user.click(within(dialog).getByRole("button", { name: "Emergency stop" }));
+
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(
+      "Emergency stop not confirmed.",
+    );
+    expect(commands(app)).toEqual(["/api/v1/printers/4/emergency_stop"]);
+  });
+
+  it("disables print controls once the printer has gone offline", async () => {
+    renderPrinter({ printer: aPrinter({ id: 4, name: "Voron" }) });
+    await pushSnapshot(PRINTING);
+    expect(screen.getByRole("button", { name: "Pause" })).toBeEnabled();
+
+    await goOffline();
+
+    expect(screen.queryByRole("button", { name: "Pause" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Emergency stop" })).toBeEnabled();
+  });
+
+  describe("once the live connection is lost", () => {
+    const FILE_ROUTES = { "GET /api/v1/printers/4/files": json([aPrinterFile()]) };
+    const LOSSES = [
+      ["drops", "Waiting for live printer status.", () => FakeSocket.latest?.onclose?.()],
+      [
+        "reports the printer offline",
+        "Printer is offline. Check its address and connection before sending commands.",
+        () => FakeSocket.latest?.onmessage?.({ data: JSON.stringify({ type: "offline" }) }),
+      ],
+    ] as const;
+
+    it.each(LOSSES)("offers no start when it %s", async (_case, reason, lose) => {
+      const user = userEvent.setup();
+      renderPrinter({ routes: FILE_ROUTES });
+      await pushSnapshot(READY);
+      await user.click(screen.getByRole("tab", { name: "Files" }));
+      const start = await screen.findByRole("button", { name: "Start" });
+      expect(start).toBeEnabled();
+
+      act(() => lose());
+
+      expect(start).toBeDisabled();
+      expect(start).toHaveAccessibleDescription(reason);
+    });
+
+    it.each(LOSSES)("offers no file deletion when it %s", async (_case, _reason, lose) => {
+      const user = userEvent.setup();
+      renderPrinter({ routes: FILE_ROUTES });
+      await pushSnapshot(READY);
+      await user.click(screen.getByRole("tab", { name: "Files" }));
+      const remove = await screen.findByRole("button", { name: "Delete" });
+      expect(remove).toBeEnabled();
+
+      act(() => lose());
+
+      expect(remove).toBeDisabled();
+    });
+
+    it("holds an open file deletion", async () => {
+      const user = userEvent.setup();
+      renderPrinter({ routes: FILE_ROUTES });
+      await pushSnapshot(READY);
+      await user.click(screen.getByRole("tab", { name: "Files" }));
+      await user.click(await screen.findByRole("button", { name: "Delete" }));
+      const dialog = await screen.findByRole("dialog", { name: "Delete printer file?" });
+
+      act(() => FakeSocket.latest?.onclose?.());
+
+      expect(within(dialog).getByRole("button", { name: "Delete" })).toBeDisabled();
+      expect(within(dialog).getByText("Waiting for live printer status.")).toBeVisible();
+    });
+
+    it("holds an open print cancellation", async () => {
+      const user = userEvent.setup();
+      renderPrinter();
+      await pushSnapshot(PRINTING);
+      await user.click(screen.getByRole("button", { name: "Cancel" }));
+      const dialog = await screen.findByRole("dialog", { name: "Cancel this print?" });
+
+      act(() => FakeSocket.latest?.onclose?.());
+
+      expect(within(dialog).getByRole("button", { name: "Cancel print" })).toBeDisabled();
+      expect(within(dialog).getByText("Waiting for live printer status.")).toBeVisible();
+    });
+
+    it("offers the file controls again on the next report", async () => {
+      const user = userEvent.setup();
+      renderPrinter({ routes: FILE_ROUTES });
+      await pushSnapshot(READY);
+      await user.click(screen.getByRole("tab", { name: "Files" }));
+      const start = await screen.findByRole("button", { name: "Start" });
+      act(() => FakeSocket.latest?.onmessage?.({ data: JSON.stringify({ type: "offline" }) }));
+      expect(start).toBeDisabled();
+
+      await pushSnapshot(READY);
+
+      expect(start).toBeEnabled();
+    });
+
+    it("forgets the last state while access to the printer is withdrawn", async () => {
+      const app = renderPrinter();
+      await pushSnapshot(PRINTING);
+      app.route({ "GET /api/v1/printers/4": json({ detail: "forbidden" }, 403) });
+      await act(async () => queryClient.invalidateQueries({ queryKey: ["printers", 4] }));
+      const retry = await screen.findByRole("button", { name: "Retry" });
+      app.route({
+        "GET /api/v1/printers/4": json(aPrinter({ id: 4, name: "Voron" })),
+        "POST /api/v1/printers/4/ws-ticket": json({ detail: "forbidden" }, 403),
+      });
+
+      await userEvent.click(retry);
+
+      expect(await screen.findByText(/WS error/)).toBeVisible();
+      expect(screen.queryByRole("button", { name: "Pause" })).not.toBeInTheDocument();
+    });
+  });
+
+  it("keeps a settings draft through live frames", async () => {
+    const user = userEvent.setup();
+    renderPrinter();
+    const name = await draftName(user);
+
+    await pushSnapshot(PRINTING);
+    await goOffline();
+
+    expect(name).toHaveValue("Unsaved machine");
+  });
+
+  it("keeps a settings draft while another tab is open", async () => {
+    const user = userEvent.setup();
+    renderPrinter();
+    const name = await draftName(user);
+
+    await user.click(screen.getByRole("tab", { name: "Status" }));
+    expect(name).not.toBeVisible();
+    await user.click(screen.getByRole("tab", { name: "Settings" }));
+
+    expect(screen.getByRole("textbox", { name: "Name" })).toBe(name);
+    expect(name).toHaveValue("Unsaved machine");
+  });
+
+  it("drops a settings draft when the printer changes", async () => {
+    const user = userEvent.setup();
+    const app = renderPrinter();
+    await draftName(user);
+
+    await openNextPrinter(app);
+
+    expect(await screen.findByRole("textbox", { name: "Name" })).toHaveValue("Prusa");
+    expect(app.requestsWithMethod("PATCH")).toHaveLength(0);
+  });
+
+  it("drops a settings draft when the account changes", async () => {
+    const user = userEvent.setup();
+    renderPrinter();
+    await draftName(user);
+
+    act(() => {
+      clearLogin();
+      storeLogin("", { id: 9, username: "next", email: null, is_superuser: true });
+    });
+
+    await waitFor(() => expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("Voron"));
+  });
+
+  it("drops a command receipt when the account changes", async () => {
+    const user = userEvent.setup();
+    const pending = Promise.withResolvers<Response>();
+    renderPrinter({ routes: { "POST /api/v1/printers/4/pause": () => pending.promise } });
+    await pushSnapshot(PRINTING);
+    await user.click(screen.getByRole("button", { name: "Pause" }));
+    const previous = FakeSocket.latest;
+
+    act(() => {
+      clearLogin();
+      storeLogin("", { id: 9, username: "next", email: null, is_superuser: true });
+    });
+    await waitFor(() => expect(FakeSocket.latest).not.toBe(previous));
+    await pushSnapshot(PRINTING);
+    await act(async () => pending.resolve(json({ ok: true })));
+
+    expect(screen.getByRole("button", { name: "Pause" })).toBeEnabled();
+    expect(screen.queryByText("Pause command sent")).not.toBeInTheDocument();
+  });
+
+  it("drops an open cancel confirmation when the account changes", async () => {
+    const user = userEvent.setup();
+    renderPrinter();
+    await pushSnapshot(PRINTING);
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    await screen.findByRole("dialog");
+    const previous = FakeSocket.latest;
+
+    act(() => {
+      clearLogin();
+      storeLogin("", { id: 9, username: "next", email: null, is_superuser: true });
+    });
+    await waitFor(() => expect(FakeSocket.latest).not.toBe(previous));
+    await pushSnapshot(PRINTING);
+
+    expect(screen.getByRole("button", { name: "Pause" })).toBeEnabled();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("clears a refused live connection notice when the files are synced", async () => {
+    const user = userEvent.setup();
+    renderPrinter({
+      routes: {
+        "POST /api/v1/printers/4/ws-ticket": json({ detail: "forbidden" }, 403),
+        "POST /api/v1/printers/4/files/sync": json([]),
+      },
+    });
+    await screen.findByText(/WS error/);
+    await user.click(screen.getByRole("tab", { name: "Files" }));
+
+    await user.click(screen.getByRole("button", { name: "Sync printer files" }));
+
+    await waitFor(() => expect(screen.queryByText(/WS error/)).not.toBeInTheDocument());
+  });
+
+  describe("camera access", () => {
+    function cameras(override: Partial<CameraCatalog> = {}): CameraCatalog {
+      return {
+        printer_name: "Voron",
+        role: "view",
+        can_configure_source: false,
+        gateway_configured: false,
+        sources_enabled: true,
+        cameras: [
+          {
+            id: "bed",
+            name: "Bed camera",
+            kind: "http_snapshot",
+            enabled: true,
+            is_primary: true,
+            has_credential: false,
+            can_live: false,
+            transcode: "none",
+            hardware: "none",
+            updated_at: "2026-12-10T00:00:00Z",
+          },
+        ],
+        ...override,
+      };
+    }
+    const unansweredSnapshot = {
+      "GET /api/v1/printers/4/cameras/bed/snapshot": () => new Promise<never>(() => {}),
+    };
+    const withoutPrinter = {
+      ...unansweredSnapshot,
+      "GET /api/v1/printers/4": json({ detail: "printer_permission_denied" }, 403),
+    };
+
+    it("offers the cameras tab once a camera is enabled", async () => {
+      renderPrinter({
+        routes: { ...unansweredSnapshot, "GET /api/v1/printers/4/cameras": json(cameras()) },
+      });
+      expect(await screen.findByRole("tab", { name: "Cameras" })).toBeVisible();
+    });
+
+    it("opens the status tab for a cameras bookmark without an enabled camera", async () => {
+      renderPrinter({
+        at: "/?tab=cameras",
+        routes: {
+          "GET /api/v1/printers/4/cameras": json(
+            cameras({
+              cameras: cameras().cameras.map((camera) => ({ ...camera, enabled: false })),
+            }),
+          ),
+        },
+      });
+      await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+      expect(await screen.findByRole("tab", { name: "Status" })).toHaveAttribute(
+        "aria-selected",
+        "true",
+      );
+      expect(screen.queryByRole("tab", { name: "Cameras" })).not.toBeInTheDocument();
+    });
+
+    it("shows only the cameras to someone without the printer", async () => {
+      renderPrinter({
+        routes: { ...withoutPrinter, "GET /api/v1/printers/4/cameras": json(cameras()) },
+      });
+      await waitFor(() =>
+        expect(screen.queryByRole("tab", { name: "Status" })).not.toBeInTheDocument(),
+      );
+      expect(screen.getByRole("heading", { name: "Voron" })).toBeVisible();
+      expect(screen.getByText("Bed camera")).toBeVisible();
+      expect(screen.queryByRole("tab", { name: "Camera settings" })).not.toBeInTheDocument();
+    });
+
+    it("opens camera settings from its bookmark for a manager without the printer", async () => {
+      renderPrinter({
+        at: "/?settings=cameras",
+        routes: {
+          ...withoutPrinter,
+          "GET /api/v1/printers/4/cameras": json(cameras({ role: "manage" })),
+        },
+      });
+      expect(await screen.findByRole("tab", { name: "Camera settings" })).toHaveAttribute(
+        "aria-selected",
+        "true",
+      );
+    });
+
+    it("keeps the printer's own settings from someone who only manages its cameras", async () => {
+      renderPrinter({
+        at: "/?tab=settings",
+        printer: aPrinter({ id: 4, name: "Voron", access: printerAccess({ can_admin: false }) }),
+        routes: {
+          ...unansweredSnapshot,
+          "GET /api/v1/printers/4/cameras": json(cameras({ role: "manage" })),
+        },
+      });
+      expect(await screen.findByRole("tab", { name: "Settings" })).toHaveAttribute(
+        "aria-selected",
+        "true",
+      );
+      expect(screen.queryByRole("textbox", { name: "Name" })).not.toBeInTheDocument();
+    });
+  });
+
+  describe("choosing feeds for a Bambu project", () => {
+    const BAMBU = aPrinter({ id: 4, name: "Voron", provider: "bambu_lan" });
+
+    async function openStartDialog(user: ReturnType<typeof userEvent.setup>) {
+      const app = renderPrinter({
+        printer: BAMBU,
+        routes: {
+          "GET /api/v1/printers/4/files": json([
+            aPrinterFile({
+              original_filename: "plate.gcode.3mf",
+              remote_filename: "plate.gcode.3mf",
+              matched_by: "upload_history",
+              plate_index: 1,
+            }),
+          ]),
+          "GET /api/v1/files/20/gcode-plates": json({
+            plates: [1],
+            identities: [],
+            plate_metadata: [],
+          }),
+          "POST /api/v1/printers/4/start": json({ id: 30 }),
+        },
+      });
+      await user.click(await screen.findByRole("tab", { name: "Files" }));
+      await user.click(await screen.findByRole("button", { name: "Start" }));
+      return {
+        app,
+        dialog: await screen.findByRole("dialog", { name: "Start printer file" }),
+      };
+    }
+
+    it("asks before starting a sliced project", async () => {
+      const { app, dialog } = await openStartDialog(userEvent.setup());
+      expect(within(dialog).getByText("plate.gcode.3mf")).toBeVisible();
+      expect(commands(app)).toEqual([]);
+    });
+
+    it("keeps the question open through live frames", async () => {
+      const { dialog } = await openStartDialog(userEvent.setup());
+      await pushSnapshot({ print_stats: { state: "standby" } });
+      expect(dialog).toBeInTheDocument();
+    });
+
+    it("starts the confirmed project on this printer", async () => {
+      const user = userEvent.setup();
+      const { app, dialog } = await openStartDialog(user);
+      const start = within(dialog).getByRole("button", { name: "Start" });
+      await waitFor(() => expect(start).toBeEnabled());
+
+      await user.click(start);
+
+      await waitFor(() => expect(dialog).not.toBeInTheDocument());
+      expect(commands(app)).toEqual(["/api/v1/printers/4/start"]);
+      expect(screen.getByRole("tab", { name: "Status" })).toHaveAttribute("aria-selected", "true");
+    });
+
+    it("stops offering the start when a print begins behind the question", async () => {
+      const { app, dialog } = await openStartDialog(userEvent.setup());
+      const start = within(dialog).getByRole("button", { name: "Start" });
+      await waitFor(() => expect(start).toBeEnabled());
+
+      await pushSnapshot({ print_stats: { state: "printing" } });
+
+      expect(start).toBeDisabled();
+      expect(start).toHaveAccessibleDescription(
+        "This printer is printing. Wait for it to finish before starting another.",
+      );
+      expect(commands(app)).toEqual([]);
+    });
+
+    it("starts nothing once the question is dismissed", async () => {
+      const user = userEvent.setup();
+      const { app, dialog } = await openStartDialog(user);
+      await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+      await waitFor(() => expect(dialog).not.toBeInTheDocument());
+      expect(commands(app)).toEqual([]);
+    });
   });
 });

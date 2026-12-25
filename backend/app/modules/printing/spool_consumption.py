@@ -46,7 +46,6 @@ from app.db.models.spool_consumption import (
 from app.db.session import SessionFactory
 from app.db.transactions import begin_write
 from app.modules.printing import (
-    dispatch_leases,
     print_results,
     print_spools,
     production_attempts,
@@ -54,10 +53,12 @@ from app.modules.printing import (
     spool_reservations,
     spoolman_editing,
 )
+from app.modules.printing.printer_reports import ReportedRun
 from app.modules.printing.spoolman import (
     SpoolmanClient,
     SpoolmanError,
 )
+from app.modules.printing.start_evidence import confirmed_start_owns_run
 
 logger = get_logger(__name__)
 
@@ -88,6 +89,10 @@ class RunIdentity:
             and self.run_id == job.provider_job_id
             and self.started_at == job.provider_started_at
         )
+
+    @property
+    def reported(self) -> ReportedRun:
+        return ReportedRun(self.run_id, self.started_at)
 
     def physical_key(self, instance_id: UUID) -> str:
         # The controller namespace survives local aliases, deleted printer rows,
@@ -447,9 +452,7 @@ def stage_completion(
         or measured is None
         or observed is None
         or measured.used_mm != observed.used_mm
-        or not dispatch_leases.confirmed_start_matches_run(
-            job, start.identity.started_at
-        )
+        or not confirmed_start_owns_run(job, start.identity.reported)
     ):
         reason = Reason.ATTEMPT_UNVERIFIED
     else:
@@ -576,8 +579,8 @@ def _claim(
                 or _positive_weight(job) != receipt.grams
                 or job.filament_used_mm != completion.measured.used_mm
                 or not completion.measured.start.identity.matches(job)
-                or not dispatch_leases.confirmed_start_matches_run(
-                    job, completion.measured.start.identity.started_at
+                or not confirmed_start_owns_run(
+                    job, completion.measured.start.identity.reported
                 )
             )
         ):

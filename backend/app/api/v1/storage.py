@@ -3,7 +3,7 @@
 import json
 from uuid import uuid4
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, ConfigDict, Field
 from sqlmodel import Session
 
@@ -13,6 +13,7 @@ from app.core.time import utcnow
 from app.db.models import StorageFailureDomainDeclaration, User
 from app.db.session import get_session, get_session_factory
 from app.modules.storage.capacity import CapacityManager
+from app.modules.storage.storage_backend.contracts import StorageWriteState
 from app.modules.storage.storage_identity import identity_evidence, provider_domain
 from app.modules.storage.storage_inventory import InventoryReport, StorageInventory
 from app.modules.storage.storage_providers import StorageProvider, provider_catalogue
@@ -28,6 +29,28 @@ router = APIRouter(prefix="/storage", tags=["storage"])
 def list_storage_providers() -> list[StorageProvider]:
     """Return metadata only; credentials and configured values are never exposed."""
     return provider_catalogue()
+
+
+class StorageWriteStateRead(BaseModel):
+    """What the storage layer allows; paths and causes stay with administrators.
+
+    Maintenance is not part of it: a restore refuses uploads while this is
+    ``ready``.
+    """
+
+    state: StorageWriteState
+
+
+@router.get(
+    "/write-state",
+    dependencies=[Depends(require_user)],
+    summary="Read whether the storage layer accepts new files",
+)
+def read_write_state(response: Response) -> StorageWriteStateRead:
+    from app.modules.storage.storage_backend.runtime import get_backend
+
+    response.headers["Cache-Control"] = "no-store"
+    return StorageWriteStateRead(state=get_backend().write_state())
 
 
 def _configured_targets():
@@ -158,7 +181,7 @@ def cleanup_storage_staging(
     session: Session = Depends(get_session),
     actor: User = Depends(require_superuser),
 ):
-    from app.modules.storage.storage_inventory import cleanup_expired_staging
+    from app.modules.ingestion.staging_cleanup import cleanup_expired_staging
 
     return cleanup_expired_staging(session, actor)
 

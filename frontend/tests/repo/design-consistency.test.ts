@@ -2,6 +2,7 @@
  * UI consistency guards from the 2026-11 UI/UX audit. Each rule is a
  * DESIGN.md rule that drifted; reading the source keeps it from drifting again.
  */
+// @vitest-environment node
 
 import fs from "node:fs";
 import path from "node:path";
@@ -237,6 +238,10 @@ describe("design consistency", () => {
       ).toEqual([]);
     });
 
+    it("fades a chart colour by opacity, since its token takes no alpha step", () => {
+      expect(hits(/-chart-(?:\d|neutral)[\w-]*\/\d/, () => false)).toEqual([]);
+    });
+
     it("reads Tierra primitives only in the stylesheet that defines the roles", () => {
       expect(hits(/--tierra-/, (file) => file.endsWith("globals.css"))).toEqual([]);
     });
@@ -300,6 +305,12 @@ describe("design consistency", () => {
       it(`keeps primary-coloured text readable in the ${name} theme`, () => {
         expect(ratio(rgb(css, "--primary"), rgb(css, "--background"))).toBeGreaterThanOrEqual(4.5);
         expect(ratio(rgb(css, "--primary"), rgb(css, "--card"))).toBeGreaterThanOrEqual(4.5);
+      });
+
+      it(`keeps the label of a destructive confirmation high-contrast in the ${name} theme`, () => {
+        const label = rgb(css, "--destructive-action-foreground");
+        expect(ratio(label, rgb(css, "--destructive-action"))).toBeGreaterThanOrEqual(7);
+        expect(ratio(label, rgb(css, "--destructive-action-hover"))).toBeGreaterThanOrEqual(7);
       });
 
       it(`keeps the switch thumb visible on either track in the ${name} theme`, () => {

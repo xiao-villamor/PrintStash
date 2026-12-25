@@ -15,6 +15,7 @@ import sys
 import pytest
 
 from app.modules.media import worker_template
+from tests._bounds import within
 from tests.paths import BACKEND_DIR
 
 
@@ -38,11 +39,36 @@ def _template(code: str | None = None):
     return process, owner
 
 
+def _job(owner: socket.socket) -> tuple[socket.socket, int]:
+    """Request one job; return its connection and the pipe end that releases it."""
+    job, handed = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
+    read_end, write_end = os.pipe()
+    request = b'{"arguments": [], "environment": {}, "descriptors": []}'
+    job.settimeout(30)
+    job.sendall(worker_template.LENGTH.pack(len(request)) + request)
+    socket.send_fds(owner, [worker_template.JOB], [handed.fileno(), read_end])
+    handed.close()
+    os.close(read_end)
+    return job, write_end
+
+
+def _announcement(process: subprocess.Popen) -> bytes:
+    assert process.stdout is not None
+    return within(60, "the template to announce itself", process.stdout.readline)
+
+
+def _read_once_released(read_end: int) -> bytes:
+    """What the pipe held once every copy of its write end was closed."""
+    return within(
+        30, "the template to close its descriptor", lambda: os.read(read_end, 16)
+    )
+
+
 class TestServe:
     def test_announces_its_virtual_size_when_ready(self) -> None:
         process, owner = _template()
 
-        line = process.stdout.readline()
+        line = _announcement(process)
 
         owner.close()
         process.wait(timeout=30)
@@ -62,7 +88,7 @@ class TestServe:
             "sys.exit(worker_template.main(sys.argv[1:]))\n"
         )
 
-        line = process.stdout.readline()
+        line = _announcement(process)
 
         owner.close()
         process.wait(timeout=30)
@@ -71,7 +97,7 @@ class TestServe:
 
     def test_exits_when_its_owner_goes_away(self) -> None:
         process, owner = _template()
-        process.stdout.readline()
+        _announcement(process)
 
         owner.close()
 
@@ -95,7 +121,7 @@ class TestServe:
 
     def test_ignores_a_message_that_is_not_a_job(self) -> None:
         process, owner = _template()
-        process.stdout.readline()
+        _announcement(process)
 
         owner.send(b"hey")
         owner.close()
@@ -103,19 +129,66 @@ class TestServe:
         assert process.wait(timeout=30) == 0
         process.stdout.close()
 
+    def test_keeps_nothing_handed_over_with_a_message_that_is_not_a_job(self) -> None:
+        process, owner = _template()
+        _announcement(process)
+        read_end, write_end = os.pipe()
+
+        socket.send_fds(owner, [b"hey"], [write_end])
+        os.close(write_end)
+
+        released = _read_once_released(read_end)
+        still_serving = process.poll() is None
+        os.close(read_end)
+        owner.close()
+        process.wait(timeout=30)
+        process.stdout.close()
+        assert (released, still_serving) == (b"", True)
+
+    def test_keeps_serving_when_a_finished_job_has_no_listener(self) -> None:
+        process, owner = _template(
+            "import os, sys\n"
+            "from app.modules.media import worker_template as template\n"
+            "def work(request, handed):\n"
+            "    os.read(handed[0], 1)\n"
+            "    os._exit(0)\n"
+            "template._become_worker = work\n"
+            "raise SystemExit(template.serve(int(sys.argv[1])))\n"
+        )
+        _announcement(process)
+        abandoned, release = _job(owner)
+        abandoned.recv(worker_template.PID.size)
+
+        abandoned.close()
+        os.close(release)
+
+        job, release = _job(owner)
+        started = job.recv(worker_template.PID.size)
+        os.close(release)
+        status = job.recv(worker_template.STATUS.size)
+        job.close()
+        owner.close()
+        process.wait(timeout=30)
+        process.stdout.close()
+        assert (len(started), status) == (
+            worker_template.PID.size,
+            worker_template.STATUS.pack(0),
+        )
+
     def test_forks_nothing_for_a_malformed_request(self) -> None:
         process, owner = _template()
-        process.stdout.readline()
+        _announcement(process)
         job, handed = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
         read_end, write_end = os.pipe()
         socket.send_fds(owner, [worker_template.JOB], [handed.fileno(), write_end])
         handed.close()
         os.close(write_end)
+        job.settimeout(30)
 
         job.sendall(worker_template.LENGTH.pack(2) + b"[]")
 
         refused = job.recv(worker_template.PID.size)
-        output = os.read(read_end, 16)
+        output = _read_once_released(read_end)
         job.close()
         os.close(read_end)
         owner.close()

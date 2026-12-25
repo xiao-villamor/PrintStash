@@ -246,6 +246,7 @@ export function Series({
                   }}
                 />
                 <Area
+                  className="chart-draw"
                   type="linear"
                   dataKey="y"
                   stroke={SERIES}

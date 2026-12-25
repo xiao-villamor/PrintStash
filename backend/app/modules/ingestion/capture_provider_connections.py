@@ -9,6 +9,7 @@ from __future__ import annotations
 import re
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass, field
+from datetime import datetime
 from ipaddress import ip_address
 from typing import Any, Protocol
 from urllib.parse import urlsplit, urlunsplit
@@ -100,6 +101,9 @@ class ProviderModelMetadata:
     files: tuple[ProviderFileMetadata, ...] = ()
     tags: tuple[str, ...] = ()
     identity: ProviderIdentity | None = None
+    connection_updated_at: datetime | None = field(
+        default=None, kw_only=True, repr=False
+    )
 
     def __post_init__(self) -> None:
         # Keep the legacy ``model_id`` field readable for existing consumers,

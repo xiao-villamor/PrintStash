@@ -48,6 +48,22 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+describe("toast.persistentError", () => {
+  it("stays until it is closed", async () => {
+    renderApp(<p>the page</p>);
+    act(() => toast.persistentError("The printer may still be running."));
+    await screen.findByText("The printer may still be running.");
+    await act(async () => vi.advanceTimersByTimeAsync(3_600_000));
+    expect(screen.getByText("The printer may still be running.")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+
+    await waitFor(() =>
+      expect(screen.queryByText("The printer may still be running.")).not.toBeInTheDocument(),
+    );
+  });
+});
+
 describe("toast.error", () => {
   describe("a message the app wrote", () => {
     it("shows it as written", async () => {

@@ -1,4 +1,5 @@
 /** The shared chart grammar sizes value axes for their labels and colours outcomes alike. */
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 
 import { bucketHoldsNow } from "@/components/statistics/chart-format";

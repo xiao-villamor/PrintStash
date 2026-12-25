@@ -63,3 +63,23 @@ class TestCanonicalPassage:
         second = make_search_passage(subject, recipe_version=2)
 
         assert db_session.exec(statement).all() == [second.id]
+
+    def test_selects_current_recipe_per_visibility_segment(
+        self, db_session, make_model, make_search_passage
+    ):
+        from printstash_core.search.passages import access_identity
+
+        subject = SearchSubject(SubjectType.MODEL, make_model("Bracket").id)
+        dependency = SearchSubject(SubjectType.MODEL, make_model("Mount").id)
+        key, dependencies = access_identity((dependency,))
+        base = make_search_passage(subject, recipe_version=1)
+        segment = {
+            "visibility_segment_key": key,
+            "access_dependencies_json": dependencies,
+        }
+        make_search_passage(subject, recipe_version=1, **segment)
+        current = make_search_passage(subject, recipe_version=2, **segment)
+
+        ids = db_session.exec(select(SearchPassage.id).where(canonical_passage()))
+
+        assert set(ids) == {base.id, current.id}

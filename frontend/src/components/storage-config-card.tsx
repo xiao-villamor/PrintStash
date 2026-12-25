@@ -1,7 +1,7 @@
 "use client";
 
 import { SETTINGS_BUTTON, SETTINGS_BUTTON_PRIMARY } from "@/components/settings-controls";
-import { SettingsCard } from "@/components/settings-card";
+import { SettingsCard, SettingsNotice } from "@/components/settings-card";
 import { knownUiText, uiText, type MessageKey } from "@/lib/locale";
 import { useUiLocale } from "@/lib/i18n";
 
@@ -38,6 +38,7 @@ import { useAuth } from "@/lib/auth-context";
 import { useI18n } from "@/lib/i18n";
 import { toast } from "@/lib/toast";
 import { Localized } from "@/components/ui/localized";
+import "./storage-config-card.css";
 import {
   defaultProviderValues,
   StorageProviderPicker,
@@ -273,7 +274,7 @@ export function StorageConfigCard({
       <Localized>
         <SettingsCard
           title={t("settings.currentStorage")}
-          description={t("Where PrintStash keeps your Vault files.")}
+          description={t("Where PrintStash keeps your files.")}
         >
           <div role="status" aria-label={t("settings.currentStorage")} className="space-y-4 py-4">
             <Skeleton className="h-5 w-48" />
@@ -294,13 +295,16 @@ export function StorageConfigCard({
     ["data", cfg?.data_dir],
     ["thumb", cfg?.thumb_dir],
   ];
-  const enrollableRoots = rootCandidates.filter(
+  const markerMissing = rootCandidates.filter(
     ([role, path]) => path && rootBindings[role] === "binding_missing",
   );
+  const blocked = storageHealth?.write_state === "blocked";
+  const enrollableRoots = blocked ? [] : markerMissing;
   const invalidRoots = rootCandidates.filter(
     ([role, path]) =>
       path && ["binding_mismatch", "binding_invalid", "missing"].includes(rootBindings[role] ?? ""),
   );
+  if (blocked) invalidRoots.push(...markerMissing);
 
   const currentProvider = providers.find((provider) => provider.id === providerId);
   const locationFields = currentProvider
@@ -344,7 +348,7 @@ export function StorageConfigCard({
     <Localized>
       <SettingsCard
         title={t("settings.currentStorage")}
-        description={t("Where PrintStash keeps your Vault files.")}
+        description={t("Where PrintStash keeps your files.")}
       >
         <div className="space-y-4 py-2">
           {readError && enabled && (
@@ -489,6 +493,11 @@ export function StorageConfigCard({
                 </p>
               </div>
             </div>
+          )}
+          {storageHealth?.write_state === "restart_pending" && (
+            <SettingsNotice tone="warning" role="status" title={t("storageWrites.restartTitle")}>
+              <p>{t("storageWrites.restart")}</p>
+            </SettingsNotice>
           )}
           <ImportCopyWarning storageHealth={storageHealth} />
           {invalidRoots.length > 0 && (

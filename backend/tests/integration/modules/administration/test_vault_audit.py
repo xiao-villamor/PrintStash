@@ -6,19 +6,25 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-from datetime import timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import pytest
-from sqlmodel import Session
+from botocore.exceptions import ClientError
+from sqlalchemy import event
+from sqlalchemy.exc import OperationalError
+from sqlmodel import Session, select
 
 import app.modules.backups.backup.catalogue as backup_catalogue
 import app.modules.backups.backup.contracts as backup_contracts
+import app.modules.backups.backup.creation as backup_creation
+import app.modules.backups.backup.downloads as backup_downloads
 import app.modules.backups.backup.targets as backup_targets
 import app.modules.backups.backup.verification as backup_verification
 from app.core.errors import ErrorKind, OperationError
 from app.core.time import utcnow
 from app.db.models import (
+    AuditLog,
     Collection,
     Document,
     DocumentKind,
@@ -31,6 +37,7 @@ from app.db.models import (
     JobState,
     Model,
     MultipartModel,
+    OwnedStorageObject,
     User,
     VaultAuditFinding,
     VaultAuditFindingState,
@@ -40,6 +47,8 @@ from app.db.models import (
     VaultAuditSeverity,
 )
 from app.modules.administration import vault_audit
+from app.modules.backups.backup_destination import BackupDestinationError
+from app.modules.library.commands import update_file_revision
 from app.modules.storage.storage_backend.runtime import get_backend
 from app.modules.storage.storage_utils import (
     OwnedBlob,
@@ -47,6 +56,7 @@ from app.modules.storage.storage_utils import (
     all_owned_blob_keys,
     ownership_snapshot,
 )
+from app.schemas.models import FileRevisionUpdate
 from tests.factories import (
     build_collection,
     build_design_version,
@@ -58,6 +68,8 @@ from tests.factories import (
     detached_collection,
     detached_file,
 )
+from tests.integration._backup_damage import DAMAGE, own_damaged_copy
+from tests.integration._backup_harness import BackupEnv, seed_model_with_blob
 
 
 def _make_user(session: Session, username: str, *, admin: bool = True) -> User:
@@ -654,6 +666,24 @@ class TestReadRun:
             1,
             0,
         )
+
+    def test_orders_findings_by_descending_severity_then_ascending_id(
+        self, db_session: Session, make_user, make_audit_run, make_audit_finding
+    ) -> None:
+        run = make_audit_run(make_user())
+        critical = make_audit_finding(run, severity=VaultAuditSeverity.CRITICAL)
+        first = make_audit_finding(run)
+        info = make_audit_finding(run, severity=VaultAuditSeverity.INFO)
+        second = make_audit_finding(run)
+
+        result = vault_audit.read_run(db_session, run)
+
+        assert [finding.id for finding in result.findings] == [
+            first.id,
+            second.id,
+            info.id,
+            critical.id,
+        ]
 
     def test_counts_the_same_way_without_the_findings(
         self, db_session: Session
@@ -1594,6 +1624,169 @@ class TestCheckBackups:
             "backup_corrupt",
         }
 
+    @pytest.mark.parametrize("trigger", ["manual", "scheduled"])
+    def test_a_damaged_backup_does_not_hide_the_ones_after_it(
+        self, backup_env: BackupEnv, trigger: str
+    ) -> None:
+        seed_model_with_blob(backup_env, name="Audited", content=b"solid audited")
+        copies = [Path(backup_creation.create_backup().path) for _ in range(3)]
+        for archive, damage in (
+            (copies[0], DAMAGE["invalid-deflate"]),
+            (copies[2], DAMAGE["bad-crc"]),
+        ):
+            own_damaged_copy(backup_env, archive, damage(archive.read_bytes()))
+        with backup_env.new_session() as session:
+            user = _make_user(session, "audit-owner")
+            run = _make_run(session, user, VaultAuditMode.FULL)
+            run.trigger = trigger
+            session.add(run)
+            session.commit()
+            run_id = run.id
+
+        vault_audit.execute_run(run_id)
+
+        with backup_env.new_session() as session:
+            finished = session.get(VaultAuditRun, run_id)
+            audited = {
+                row.id: Path(row.key)
+                for row in session.exec(select(OwnedStorageObject)).all()
+            }
+            findings = session.exec(
+                select(VaultAuditFinding).where(
+                    VaultAuditFinding.run_id == run_id,
+                    VaultAuditFinding.resource_type == "backup",
+                )
+            ).all()
+            damaged = [
+                audited[json.loads(finding.details_json)["ownership_id"]]
+                for finding in findings
+            ]
+        assert finished.state == VaultAuditRunState.COMPLETED
+        assert sorted(damaged) == sorted([copies[0], copies[2]])
+
+    @pytest.mark.parametrize("trigger", ["manual", "scheduled"])
+    @pytest.mark.parametrize(
+        "failure",
+        [
+            RuntimeError("backup is in S3 but no S3 client is available"),
+            BackupDestinationError("backup_remote_read_failed"),
+            ClientError({"Error": {"Code": "500"}}, "GetObject"),
+        ],
+        ids=["no-client", "opendal-read", "s3-get"],
+    )
+    def test_an_unreachable_backup_does_not_hide_the_ones_after_it(
+        self,
+        backup_env: BackupEnv,
+        monkeypatch: pytest.MonkeyPatch,
+        trigger: str,
+        failure: Exception,
+    ) -> None:
+        with backup_env.new_session() as session:
+            unreachable = build_owned_storage_object(
+                session,
+                backend="backup-s3",
+                key="printstash-backups/printstash-backup-20240101-000000-abc123.tar.gz",
+                object_kind="backup",
+            ).id
+        seed_model_with_blob(backup_env, name="Audited", content=b"solid audited")
+        archive = Path(backup_creation.create_backup().path)
+        own_damaged_copy(backup_env, archive, DAMAGE["bad-crc"](archive.read_bytes()))
+
+        def refuse(_meta, **_options):
+            raise failure
+
+        monkeypatch.setattr(backup_downloads, "download_backup_to_local", refuse)
+        with backup_env.new_session() as session:
+            run = _make_run(
+                session, _make_user(session, "audit-owner"), VaultAuditMode.FULL
+            )
+            run.trigger = trigger
+            session.add(run)
+            session.commit()
+            run_id = run.id
+
+        vault_audit.execute_run(run_id)
+
+        with backup_env.new_session() as session:
+            finished = session.get(VaultAuditRun, run_id)
+            findings = [
+                (finding.code, json.loads(finding.details_json)["ownership_id"])
+                for finding in session.exec(
+                    select(VaultAuditFinding).where(
+                        VaultAuditFinding.run_id == run_id,
+                        VaultAuditFinding.resource_type == "backup",
+                    )
+                ).all()
+            ]
+        assert finished.state == VaultAuditRunState.COMPLETED
+        assert findings[0] == ("backup_storage_inaccessible", unreachable)
+        assert len(findings) == 2
+
+    def test_a_cancelled_download_is_not_a_finding(
+        self, backup_env: BackupEnv, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        with backup_env.new_session() as session:
+            build_owned_storage_object(
+                session,
+                backend="backup-s3",
+                key="printstash-backups/printstash-backup-20240101-000000-abc123.tar.gz",
+                object_kind="backup",
+            )
+            run = _make_run(
+                session, _make_user(session, "audit-owner"), VaultAuditMode.FULL
+            )
+            run.trigger = "scheduled"
+            session.add(run)
+            session.commit()
+            run_id = run.id
+
+        def cancel_midway(_meta, *, progress, **_options):
+            with backup_env.new_session() as session:
+                session.get_one(VaultAuditRun, run_id).cancel_requested = True
+                session.commit()
+            try:
+                progress(1)
+            except Exception as exc:
+                raise BackupDestinationError("backup_remote_read_failed") from exc
+
+        monkeypatch.setattr(backup_downloads, "download_backup_to_local", cancel_midway)
+
+        with backup_env.new_session() as session:
+            run = session.get_one(VaultAuditRun, run_id)
+            vault_audit._check_backups(session, run)
+            session.commit()
+
+            assert run.state == VaultAuditRunState.CANCELLED
+            assert session.exec(select(VaultAuditFinding)).all() == []
+
+    @pytest.mark.parametrize(
+        "failure",
+        [
+            OperationError("capacity_unavailable", kind=ErrorKind.UNAVAILABLE),
+            OperationalError("SELECT 1", {}, Exception("database is locked")),
+        ],
+        ids=["capacity", "database"],
+    )
+    def test_a_failure_of_the_audit_itself_is_not_a_finding(
+        self,
+        backup_env: BackupEnv,
+        monkeypatch: pytest.MonkeyPatch,
+        failure: Exception,
+    ) -> None:
+        backup_creation.create_backup()
+
+        def refuse(_ownership_id, **_options):
+            raise failure
+
+        monkeypatch.setattr(backup_verification, "verify_backup_ownership", refuse)
+
+        with backup_env.new_session() as session:
+            run = _make_run(
+                session, _make_user(session, "audit-owner"), VaultAuditMode.FULL
+            )
+            with pytest.raises(type(failure)):
+                vault_audit._check_backups(session, run)
+
     def test_check_backups_stops_when_cancelled(
         self, db_session: Session, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -1634,7 +1827,138 @@ class TestIgnoreFinding:
         assert vault_audit.ignore_finding(db_session, 999999, 1) is None
 
 
+@pytest.fixture
+def missing_choice(
+    make_user, make_model, make_file, make_audit_run, make_audit_finding
+):
+    actor = make_user(superuser=True)
+    model = make_model()
+    older = make_file(model, file_type=FileType.GCODE)
+    newer = make_file(model, file_type=FileType.GCODE)
+    finding = make_audit_finding(
+        make_audit_run(actor),
+        code="recommended_revision_missing",
+        resource_type="model",
+        resource_identifier=model.name,
+        repair_action="restore_recommended_revision",
+        details_json=json.dumps({"model_id": model.id}),
+    )
+    return actor.id, model.id, older.id, newer.id, finding.id
+
+
+def _repair_actors(session, finding_id):
+    return session.exec(
+        select(AuditLog.actor_id).where(
+            AuditLog.action == "audit.repair",
+            AuditLog.resource_type == "vault_audit_finding",
+            AuditLog.resource_id == finding_id,
+        )
+    ).all()
+
+
 class TestRestoreRecommended:
+    @pytest.mark.usefixtures("threaded_hub_db")
+    def test_refused_repair_releases_the_writer(self, db_session, missing_choice):
+        actor_id, model_id, _, _, finding_id = missing_choice
+        model = db_session.get(Model, model_id)
+        model.deleted_at = utcnow()
+        db_session.commit()
+
+        result = vault_audit.repair_finding(db_session, finding_id, actor_id)
+
+        assert result.state == VaultAuditFindingState.OPEN
+        with Session(db_session.get_bind()) as writer:
+            connection = writer.connection()
+            connection.exec_driver_sql("PRAGMA busy_timeout=0")
+            connection.exec_driver_sql("BEGIN IMMEDIATE")
+            assert _repair_actors(writer, finding_id) == []
+
+    @pytest.mark.parametrize("preload", [False, True])
+    def test_keeps_the_choice_made_after_the_audit(
+        self, db_session, missing_choice, preload
+    ):
+        actor_id, model_id, older, newer, finding_id = missing_choice
+        if preload:
+            stale = db_session.get(File, older)
+            assert not stale.is_recommended
+        with Session(db_session.get_bind()) as editor:
+            update_file_revision(
+                model_id,
+                older,
+                FileRevisionUpdate(is_recommended=True),
+                editor.get(User, actor_id),
+                editor,
+            )
+
+        result = vault_audit.repair_finding(db_session, finding_id, actor_id)
+
+        assert result.state == VaultAuditFindingState.RESOLVED
+        with Session(db_session.get_bind()) as check:
+            assert check.get(File, older).is_recommended
+            assert not check.get(File, newer).is_recommended
+            assert _repair_actors(check, finding_id) == [actor_id]
+
+    @pytest.mark.parametrize("stage", ["before_flush", "before_commit"])
+    def test_retries_after_audit_write_failure(self, db_session, missing_choice, stage):
+        actor_id, _, older, newer, finding_id = missing_choice
+
+        def reject_audit(session, *_):
+            if stage == "before_commit":
+                session.flush()
+                assert _repair_actors(session, finding_id) == [actor_id]
+            elif not any(
+                isinstance(row, AuditLog) and row.action == "audit.repair"
+                for row in session.new
+            ):
+                return
+            raise RuntimeError("audit write refused")
+
+        event.listen(db_session, stage, reject_audit)
+        try:
+            with pytest.raises(RuntimeError, match="audit write refused"):
+                vault_audit.repair_finding(db_session, finding_id, actor_id)
+        finally:
+            event.remove(db_session, stage, reject_audit)
+
+        with Session(db_session.get_bind()) as check:
+            row = check.get(VaultAuditFinding, finding_id)
+            assert row.state == VaultAuditFindingState.OPEN
+            assert row.resolved_by is row.resolved_at is None
+            assert not check.get(File, older).is_recommended
+            assert not check.get(File, newer).is_recommended
+            assert _repair_actors(check, finding_id) == []
+
+        vault_audit.repair_finding(db_session, finding_id, actor_id)
+        with Session(db_session.get_bind()) as check:
+            assert check.get(VaultAuditFinding, finding_id).resolved_by == actor_id
+            assert not check.get(File, older).is_recommended
+            assert check.get(File, newer).is_recommended
+            assert _repair_actors(check, finding_id) == [actor_id]
+
+    def test_does_not_repeat_a_preloaded_repair(self, db_session, missing_choice):
+        actor_id, _, _, _, finding_id = missing_choice
+        preloaded = db_session.get(VaultAuditFinding, finding_id)
+        with Session(db_session.get_bind()) as other:
+            vault_audit.repair_finding(other, finding_id, actor_id)
+        assert preloaded.state == VaultAuditFindingState.OPEN
+
+        result = vault_audit.repair_finding(db_session, finding_id, actor_id)
+
+        assert result.state == VaultAuditFindingState.RESOLVED
+        assert _repair_actors(db_session, finding_id) == [actor_id]
+
+    def test_leaves_a_trashed_model_alone(self, db_session, missing_choice):
+        actor_id, model_id, _, newer, finding_id = missing_choice
+        model = db_session.get(Model, model_id)
+        model.deleted_at = utcnow()
+        db_session.commit()
+
+        result = vault_audit.repair_finding(db_session, finding_id, actor_id)
+
+        assert result.state == VaultAuditFindingState.OPEN
+        assert not db_session.get(File, newer).is_recommended
+        assert _repair_actors(db_session, finding_id) == []
+
     def test_repair_finding_restore_recommended_revision(
         self, db_session: Session
     ) -> None:
@@ -1764,7 +2088,8 @@ class TestRestoreRecommended:
         self, db_session: Session
     ) -> None:
         model = _make_model(db_session, "restore-empty")
-        assert vault_audit._restore_recommended(db_session, model.id) is False
+        owner = _make_user(db_session, "empty-repair-owner")
+        assert vault_audit._restore_recommended(db_session, model.id, owner.id) is False
 
 
 class TestReparseMetadata:
@@ -1882,6 +2207,67 @@ class TestReparseMetadata:
         result = vault_audit._reparse_metadata(db_session, file_row.id)
 
         assert result is True
+
+
+class TestCheckBlockedBackupDeletions:
+    @pytest.mark.parametrize("mode", list(VaultAuditMode), ids=lambda m: m.value)
+    def test_every_audit_offers_to_retry_a_mistaken_block(
+        self, db_session, make_user, make_blocked_backup_deletion, mode
+    ):
+        intent = make_blocked_backup_deletion()
+        run, _created = vault_audit.create_run(db_session, make_user().id, mode)
+
+        vault_audit.execute_run(run.id)
+
+        db_session.expire_all()
+        [finding] = db_session.exec(
+            select(VaultAuditFinding).where(
+                VaultAuditFinding.code == "backup_deletion_blocked"
+            )
+        ).all()
+        assert finding.repair_action == "retry_backup_deletion"
+        assert finding.resource_identifier == intent.key.rsplit("/", 1)[-1]
+        assert json.loads(finding.details_json)["deletion_intent_id"] == intent.id
+
+    def test_the_finding_identifies_the_copy(
+        self, db_session, make_user, make_blocked_backup_deletion
+    ):
+        make_blocked_backup_deletion(authorized_at=datetime(2026, 1, 2, 3, 4, 5))
+        run, _created = vault_audit.create_run(
+            db_session, make_user().id, VaultAuditMode.QUICK
+        )
+
+        vault_audit.execute_run(run.id)
+
+        db_session.expire_all()
+        [finding] = db_session.exec(
+            select(VaultAuditFinding).where(
+                VaultAuditFinding.code == "backup_deletion_blocked"
+            )
+        ).all()
+        details = json.loads(finding.details_json)
+        assert details["destination"] == "bucket"
+        assert details["location"] == "bucket/printstash-backups"
+        assert details["version_id"] == "retired-version"
+        assert details["authorized_at"] == "2026-01-02T03:04:05+00:00"
+
+    def test_a_block_without_evidence_offers_no_repair(
+        self, db_session, make_user, make_blocked_backup_deletion
+    ):
+        make_blocked_backup_deletion(version_id=None)
+        run, _created = vault_audit.create_run(
+            db_session, make_user().id, VaultAuditMode.QUICK
+        )
+
+        vault_audit.execute_run(run.id)
+
+        db_session.expire_all()
+        [finding] = db_session.exec(
+            select(VaultAuditFinding).where(
+                VaultAuditFinding.code == "backup_deletion_blocked"
+            )
+        ).all()
+        assert finding.repair_action is None
 
 
 class TestRepairFinding:

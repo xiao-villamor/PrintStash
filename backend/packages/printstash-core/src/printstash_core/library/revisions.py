@@ -35,6 +35,37 @@ class RevisionState:
     thumbnail_file_id: int | None
     files: tuple[RevisionSnapshot, ...]
 
+    def promotion_after(self, file_id: int, design_version_id: int) -> int | None:
+        """The Revision that takes the version's recommendation once *file_id* goes.
+
+        Only G-code of the same Design Version is considered.
+        """
+        newest: RevisionSnapshot | None = None
+        for file in self.files:
+            if (
+                file.id == file_id
+                or file.file_type != "gcode"
+                or file.design_version_id != design_version_id
+            ):
+                continue
+            if file.is_recommended:
+                return None
+            if newest is None or file.version > newest.version:
+                newest = file
+        return newest.id if newest is not None else None
+
+    def deletion(self, file_id: int) -> RevisionDeletion:
+        target = next((file for file in self.files if file.id == file_id), None)
+        if target is None:
+            raise RevisionError("file_not_found")
+        if target.file_type != "gcode":
+            raise RevisionError("revision_not_supported")
+        return RevisionDeletion(
+            file_id=file_id,
+            promote_file_id=self.promotion_after(file_id, target.design_version_id),
+            clear_thumbnail=self.thumbnail_file_id == file_id,
+        )
+
 
 @dataclass(frozen=True)
 class RevisionDeletion:
@@ -75,33 +106,7 @@ def delete_revision(
     version keeps exactly one recommended Revision while it has live G-code.
     """
     with uow:
-        state = uow.load(model_id)
-        target = next((file for file in state.files if file.id == file_id), None)
-        if target is None:
-            raise RevisionError("file_not_found")
-        if target.file_type != "gcode":
-            raise RevisionError("revision_not_supported")
-
-        replacement = (
-            max(
-                (
-                    file
-                    for file in state.files
-                    if file.id != file_id
-                    and file.file_type == "gcode"
-                    and file.design_version_id == target.design_version_id
-                ),
-                key=lambda file: file.version,
-                default=None,
-            )
-            if target.is_recommended
-            else None
-        )
-        deletion = RevisionDeletion(
-            file_id=file_id,
-            promote_file_id=replacement.id if replacement is not None else None,
-            clear_thumbnail=state.thumbnail_file_id == file_id,
-        )
+        deletion = uow.load(model_id).deletion(file_id)
         uow.apply(deletion)
         uow.commit()
         return deletion

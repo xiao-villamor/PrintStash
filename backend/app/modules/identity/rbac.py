@@ -4,7 +4,17 @@ from __future__ import annotations
 
 from typing import Iterable, cast
 
-from sqlalchemy import Select, func, literal, or_, true
+from sqlalchemy import (
+    ColumnElement,
+    NotNullable,
+    Select,
+    SQLColumnExpression,
+    func,
+    literal,
+    or_,
+    true,
+)
+from sqlalchemy import select as sa_select
 from sqlalchemy.dialects.postgresql import insert as postgres_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import aliased
@@ -13,8 +23,16 @@ from sqlmodel.sql.expression import SelectOfScalar
 
 from app.core.errors import ErrorKind, OperationError
 from app.core.time import utcnow
-from app.db.models import Collection, CollectionPermission, CollectionRole, User
-from app.db.scopes import live
+from app.db.models import (
+    SENTINEL_MODEL_HASH,
+    Collection,
+    CollectionPermission,
+    CollectionRole,
+    Model,
+    MultipartModel,
+    User,
+)
+from app.db.scopes import live, trashed
 from app.db.transactions import begin_write, rollback_on_failure
 
 ROLE_ORDER = {
@@ -71,12 +89,12 @@ def trashed_collection_roles(
             select(
                 Collection.id,
                 Collection.path,
-                CollectionPermission.role,
+                col(CollectionPermission.role),
                 CollectionPermission.include_descendants,
             )
             .join(
                 CollectionPermission,
-                CollectionPermission.collection_id == Collection.id,
+                col(CollectionPermission.collection_id) == Collection.id,
             )
             .where(
                 CollectionPermission.user_id == user.id,
@@ -96,6 +114,38 @@ def trashed_collection_roles(
     return roles
 
 
+def trashed_collection_ids_stmt(
+    user: User, minimum: CollectionRole
+) -> SelectOfScalar[int]:
+    """SQL scope of the trashed collections *user* would hold *minimum* over.
+
+    The set form of ``trashed_collection_roles`` for an ordinary account: a
+    grant on the collection itself, or a recursive one on a live ancestor.
+    """
+    granted = aliased(Collection)
+    grant = (
+        select(CollectionPermission.collection_id)
+        .join(granted, col(granted.id) == CollectionPermission.collection_id)
+        .where(
+            CollectionPermission.user_id == user.id,
+            col(CollectionPermission.role).in_(
+                [role for role in CollectionRole if role_allows(role, minimum)]
+            ),
+            or_(
+                col(granted.id) == Collection.id,
+                live(granted)
+                & col(CollectionPermission.include_descendants)
+                & (
+                    func.substr(Collection.path, 1, func.length(granted.path) + 1)
+                    == col(granted.path) + "/"
+                ),
+            ),
+        )
+        .exists()
+    )
+    return select(NotNullable(col(Collection.id))).where(trashed(Collection), grant)
+
+
 def require_collection_role(
     session: Session,
     user: User,
@@ -103,9 +153,27 @@ def require_collection_role(
     minimum: CollectionRole,
 ) -> CollectionRole:
     role = effective_collection_role(session, user, collection_id)
-    if role_allows(role, minimum):
+    if role is not None and role_allows(role, minimum):
         return role
     raise OperationError("collection_permission_denied", kind=ErrorKind.FORBIDDEN)
+
+
+def require_multipart_model(
+    session: Session,
+    user: User,
+    aggregate_id: int,
+    minimum: CollectionRole,
+    *,
+    include_trashed: bool = False,
+) -> MultipartModel:
+    statement = select(MultipartModel).where(MultipartModel.id == aggregate_id)
+    if not include_trashed:
+        statement = statement.where(live(MultipartModel))
+    aggregate = session.exec(statement).first()
+    if aggregate is None:
+        raise OperationError("multipart_model_not_found", kind=ErrorKind.NOT_FOUND)
+    require_collection_role(session, user, aggregate.collection_id, minimum)
+    return aggregate
 
 
 def accessible_collection_ids_stmt(
@@ -124,7 +192,7 @@ def accessible_collection_ids_stmt(
     one query. Only grants marked recursive contribute descendants.
     """
     if user.is_superuser:
-        return select(Collection.id).where(live(Collection))
+        return select(NotNullable(col(Collection.id))).where(live(Collection))
 
     reachable = (
         select(
@@ -132,7 +200,7 @@ def accessible_collection_ids_stmt(
             CollectionPermission.include_descendants,
             Collection.path,
         )
-        .join(Collection, Collection.id == CollectionPermission.collection_id)
+        .join(Collection, col(Collection.id) == CollectionPermission.collection_id)
         .where(
             CollectionPermission.user_id == user.id,
             col(CollectionPermission.role).in_(
@@ -151,9 +219,69 @@ def accessible_collection_ids_stmt(
             == reachable.c.path + "/",
         )
     )
-    return select(Collection.id).where(
+    return select(NotNullable(col(Collection.id))).where(
         live(Collection), col(Collection.id).in_(select(reachable.c.collection_id))
     )
+
+
+def in_live_folder(folder: SQLColumnExpression[int | None]) -> ColumnElement[bool]:
+    """Whether column ``folder`` names the root or a folder outside the Trash.
+
+    Each row looks its own folder up. Listing every live folder to test a page
+    against costs more than reading the page.
+    """
+    reached = aliased(Collection)
+    return or_(
+        folder.is_(None),
+        select(col(reached.id))
+        .where(col(reached.id) == folder, live(reached))
+        .exists(),
+    )
+
+
+def among_live_folders(folder: SQLColumnExpression[int | None]) -> ColumnElement[bool]:
+    """The answer of ``in_live_folder``, for a read that checks most of the library.
+
+    One list serves every row, and PostgreSQL can share the rows among workers.
+    """
+    return or_(
+        folder.is_(None), folder.in_(select(col(Collection.id)).where(live(Collection)))
+    )
+
+
+def live_folder_scope(
+    folder: SQLColumnExpression[int | None], user: User, visible: SelectOfScalar[int]
+) -> ColumnElement[bool]:
+    """Restrict column ``folder`` to live folders *user* reaches.
+
+    ``visible`` is that reader's ``accessible_collection_ids_stmt``. Only an
+    administrator also reaches the root.
+    """
+    return in_live_folder(folder) if user.is_superuser else folder.in_(visible)
+
+
+def apply_model_access[T](
+    stmt: SelectOfScalar[T],
+    session: Session,
+    user: User,
+    *,
+    visible: SelectOfScalar[int] | None = None,
+) -> SelectOfScalar[T]:
+    """Restrict a Model query to readable collections, preserving its live/trash scope."""
+    if user.is_superuser:
+        return stmt
+    if visible is None:
+        visible = accessible_collection_ids_stmt(session, user, CollectionRole.VIEW)
+    return stmt.where(col(Model.collection_id).in_(visible))
+
+
+def accessible_live_model_ids_stmt(session: Session, user: User) -> SelectOfScalar[int]:
+    """Keep live Model visibility in SQL so large reads never bind a list of IDs."""
+    # Only unsaved Models can lack their primary key.
+    stmt = select(NotNullable(col(Model.id))).where(
+        live(Model), Model.hash != SENTINEL_MODEL_HASH
+    )
+    return apply_model_access(stmt, session, user)
 
 
 def accessible_candidate_collection_ids_stmt(
@@ -209,7 +337,7 @@ def grant_all_collection_trees(
 ) -> None:
     """Upsert one recursive grant per live collection tree in one write."""
     parent = aliased(Collection)
-    table = CollectionPermission.__table__
+    table = CollectionPermission.metadata.tables["collection_permissions"]
     insert = (
         postgres_insert
         if session.get_bind().dialect.name == "postgresql"
@@ -217,17 +345,18 @@ def grant_all_collection_trees(
     )
     now = utcnow()
     roots = (
-        select(
+        sa_select(
             literal(user_id),
-            Collection.id,
+            col(Collection.id),
             literal(role, type_=table.c.role.type),
             true(),
             literal(now),
             literal(now),
         )
-        .outerjoin(parent, parent.id == Collection.parent_id)
+        .outerjoin(parent, col(parent.id) == Collection.parent_id)
         .where(
-            live(Collection), or_(parent.id.is_(None), parent.deleted_at.is_not(None))
+            live(Collection),
+            or_(col(parent.id).is_(None), trashed(parent)),
         )
     )
     statement = insert(table).from_select(
@@ -257,6 +386,50 @@ def grant_all_collection_trees(
                 ),
             )
         )
+        session.commit()
+
+
+def grant_collections(
+    session: Session,
+    user_id: int,
+    collection_ids: Iterable[int],
+    role: CollectionRole,
+    *,
+    include_descendants: bool,
+) -> None:
+    """Give one person the same access to several live collections, or to none."""
+    wanted = set(collection_ids)
+    with rollback_on_failure(session):
+        begin_write(session)
+        found = set(
+            session.exec(
+                select(col(Collection.id)).where(
+                    live(Collection), col(Collection.id).in_(wanted)
+                )
+            ).all()
+        )
+        if found != wanted:
+            raise OperationError("collection_not_found", kind=ErrorKind.NOT_FOUND)
+        existing = {
+            grant.collection_id: grant
+            for grant in session.exec(
+                select(CollectionPermission).where(
+                    CollectionPermission.user_id == user_id,
+                    col(CollectionPermission.collection_id).in_(wanted),
+                )
+            ).all()
+        }
+        for collection_id in sorted(wanted):
+            grant = existing.get(collection_id)
+            if grant is None:
+                grant = CollectionPermission(
+                    user_id=user_id, collection_id=collection_id, role=role
+                )
+            else:
+                grant.role = role
+                grant.updated_at = utcnow()
+            grant.include_descendants = include_descendants
+            session.add(grant)
         session.commit()
 
 
@@ -299,8 +472,8 @@ def effective_roles_for_collections(
         return out
 
     paths = session.exec(
-        select(Collection.id, Collection.path).where(
-            Collection.id.in_(ids),  # type: ignore[union-attr]
+        select(NotNullable(col(Collection.id)), Collection.path).where(
+            col(Collection.id).in_(ids),
             live(Collection),
         )
     ).all()
@@ -331,12 +504,12 @@ def effective_roles_for_paths(
         for path, role, include_descendants in session.exec(
             select(
                 Collection.path,
-                CollectionPermission.role,
+                col(CollectionPermission.role),
                 CollectionPermission.include_descendants,
             )
             .join(
                 CollectionPermission,
-                CollectionPermission.collection_id == Collection.id,
+                col(CollectionPermission.collection_id) == Collection.id,
             )
             .where(CollectionPermission.user_id == user.id, live(Collection))
         )
@@ -370,8 +543,8 @@ def effective_roles_for_user_collection_pairs(
     target_paths = {
         int(collection_id): path
         for collection_id, path in session.exec(
-            select(Collection.id, Collection.path).where(
-                Collection.id.in_(collections),  # type: ignore[union-attr]
+            select(NotNullable(col(Collection.id)), Collection.path).where(
+                col(Collection.id).in_(collections),
                 live(Collection),
             )
         ).all()
@@ -381,7 +554,7 @@ def effective_roles_for_user_collection_pairs(
         select(
             CollectionPermission.user_id,
             Collection.path,
-            CollectionPermission.role,
+            col(CollectionPermission.role),
             CollectionPermission.include_descendants,
         )
         .join(Collection, Collection.id == CollectionPermission.collection_id)  # type: ignore[arg-type]

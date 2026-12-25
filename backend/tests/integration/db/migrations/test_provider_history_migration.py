@@ -7,8 +7,7 @@ triggers other tables hold on it and the partial indexes the Printers summary
 reads, each with its ``WHERE`` clause.
 """
 
-from pathlib import Path
-
+import pytest
 from sqlalchemy import Engine, text
 from sqlmodel import create_engine
 
@@ -46,9 +45,9 @@ def _print_job_indexes(engine: Engine) -> set[tuple[str, str | None]]:
         }
 
 
-def _recorded_vault(tmp_path: Path) -> str:
-    url = f"sqlite:///{tmp_path / 'history.sqlite'}"
-    command.upgrade(_alembic_config(url), PREVIOUS)
+@pytest.fixture
+def recorded_vault(sqlite_at_revision) -> str:
+    url = sqlite_at_revision(PREVIOUS)
     engine = _engine(url)
     try:
         with engine.begin() as connection:
@@ -82,8 +81,8 @@ def _recorded_vault(tmp_path: Path) -> str:
 
 
 class TestProviderHistoryMigration:
-    def test_upgrade_keeps_recorded_attempts(self, tmp_path: Path) -> None:
-        url = _recorded_vault(tmp_path)
+    def test_upgrade_keeps_recorded_attempts(self, recorded_vault: str) -> None:
+        url = recorded_vault
 
         command.upgrade(_alembic_config(url), REVISION)
 
@@ -104,8 +103,8 @@ class TestProviderHistoryMigration:
         assert tuple(row) == ("completed", "41", None, None)
         assert syncs == 0
 
-    def test_upgrade_keeps_every_print_job_index(self, tmp_path: Path) -> None:
-        url = _recorded_vault(tmp_path)
+    def test_upgrade_keeps_every_print_job_index(self, recorded_vault: str) -> None:
+        url = recorded_vault
         engine = _engine(url)
         before = _print_job_indexes(engine)
         engine.dispose()
@@ -120,9 +119,9 @@ class TestProviderHistoryMigration:
         assert before <= after
 
     def test_downgrade_restores_the_previous_schema_intact(
-        self, tmp_path: Path
+        self, recorded_vault: str
     ) -> None:
-        url = _recorded_vault(tmp_path)
+        url = recorded_vault
         engine = _engine(url)
         before = _triggers(engine)
         indexes = _print_job_indexes(engine)

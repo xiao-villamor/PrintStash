@@ -1,8 +1,8 @@
 /* global document */
 
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { spawn, spawnSync } from "node:child_process";
-import { mkdir, readFile, rm } from "node:fs/promises";
+import { access, mkdir, readFile, rm } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -12,8 +12,8 @@ const scriptDir = dirname(fileURLToPath(import.meta.url));
 const frontendDir = resolve(scriptDir, "..");
 const repoDir = resolve(frontendDir, "..");
 const outputDir = join(repoDir, "screenshots");
-const frameRoot = "/tmp/printstash-readme-frames";
-const dataRoot = "/tmp/printstash-readme-data";
+const frameRoot = `/tmp/printstash-readme-frames-${randomUUID()}`;
+const dataRoot = `/tmp/printstash-readme-data-${randomUUID()}`;
 const apiPort = 8510;
 const webPort = 3410;
 const apiBase = `http://127.0.0.1:${apiPort}`;
@@ -39,11 +39,13 @@ function stop(child) {
   }
 }
 
-async function waitFor(url, timeoutMs = 120_000) {
+async function waitFor(url, child, timeoutMs = 120_000) {
   const deadline = Date.now() + timeoutMs;
   let lastError;
   while (Date.now() < deadline) {
+    if (child.exitCode !== null || child.signalCode !== null) throw new Error("Launcher exited");
     try {
+      if (url.startsWith(apiBase)) await access(dataRoot);
       const response = await fetch(url);
       if (response.ok) return;
       lastError = new Error(`${response.status} ${await response.text()}`);
@@ -694,31 +696,34 @@ async function captureMedia(page, seed) {
 
 async function main() {
   await mkdir(outputDir, { recursive: true });
-  await rm(frameRoot, { recursive: true, force: true });
+  await mkdir(frameRoot, { mode: 0o700 });
   const backend = start("bash", ["tests/e2e-real/scripts/start-backend.sh"], {
     cwd: frontendDir,
     env: {
       ...process.env,
       PLAYWRIGHT_REAL_API_PORT: String(apiPort),
+      PLAYWRIGHT_REAL_PORT: String(webPort),
+      PLAYWRIGHT_REAL_EXTRA_PORTS: "",
       PLAYWRIGHT_REAL_DATA_DIR: dataRoot,
       VAULT_SETUP_MODE: "trusted_network",
     },
   });
-  const vite = start(
-    "pnpm",
-    ["exec", "vite", "--port", String(webPort), "--strictPort", "--host", "127.0.0.1"],
-    {
-      cwd: frontendDir,
-      env: { ...process.env, VITE_API_URL: apiBase },
-    },
-  );
   backend.stderr.on("data", (chunk) => process.stderr.write(`[backend] ${chunk}`));
-  vite.stderr.on("data", (chunk) => process.stderr.write(`[vite] ${chunk}`));
 
   let browser;
+  let vite;
   try {
-    await waitFor(`${apiBase}/api/v1/health`);
-    await waitFor(webBase);
+    await waitFor(`${apiBase}/api/v1/health`, backend);
+    vite = start(
+      "pnpm",
+      ["exec", "vite", "--port", String(webPort), "--strictPort", "--host", "127.0.0.1"],
+      {
+        cwd: frontendDir,
+        env: { ...process.env, VITE_API_URL: apiBase },
+      },
+    );
+    vite.stderr.on("data", (chunk) => process.stderr.write(`[vite] ${chunk}`));
+    await waitFor(webBase, vite);
     const user = await setup();
     const seed = await seedData();
     browser = await chromium.launch({ headless: true });

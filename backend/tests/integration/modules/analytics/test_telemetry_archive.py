@@ -42,7 +42,8 @@ class TestTelemetryArchive:
             '"state":"printing","print_job_id":73,"nozzle_c":210.5,"bed_c":60.0,'
             '"chamber_c":null,"progress":25.0,"fan":0.0,"speed":100.0}\n'
         )
-        validate_ledger(archive, 1)
+        with archive.open("rb") as rows:
+            validate_ledger(rows, 1)
 
         restore_ledger(archive)
 
@@ -88,9 +89,9 @@ class TestTelemetryArchive:
         assert not archive.exists()
 
     def test_does_not_create_a_database_when_restoring_an_absent_ledger(
-        self, archive_database, tmp_path
+        self, archive_database
     ):
-        restore_ledger(tmp_path / "missing.jsonl")
+        restore_ledger(None)
 
         assert not archive_database.exists()
 
@@ -117,6 +118,7 @@ class TestTelemetryArchive:
         )
         archive = tmp_path / "ledger.jsonl"
         manifest = export_ledger(archive)
+        assert manifest is not None
         assert manifest["rows"] == 1
         row = archive.read_text()
         count = 1
@@ -132,5 +134,64 @@ class TestTelemetryArchive:
             case "count":
                 count = 2
 
-        with pytest.raises(RuntimeError, match="backup_telemetry_invalid"):
-            validate_ledger(archive, count)
+        with (
+            archive.open("rb") as rows,
+            pytest.raises(RuntimeError, match="backup_telemetry_invalid"),
+        ):
+            validate_ledger(rows, count)
+
+    @pytest.mark.parametrize("with_ledger", [True, False])
+    def test_replacement_resets_legacy_retention(
+        self, archive_database, tmp_path, with_ledger
+    ):
+        archive = tmp_path / "ledger.jsonl"
+        point = datetime(2026, 1, 1, tzinfo=UTC)
+        if with_ledger:
+            append_duckdb(
+                archive_database,
+                [from_snapshot(1, point, None, None)],
+                90,
+                interval=TelemetryInterval.SECONDS_5,
+            )
+            export_ledger(archive)
+        append_duckdb(
+            archive_database,
+            [from_snapshot(2, point.replace(year=2027), None, None)],
+            90,
+            interval=TelemetryInterval.SECONDS_5,
+        )
+        with connect(archive_database) as engine:
+            engine.execute("ALTER TABLE printer_telemetry_retention DROP COLUMN days")
+
+        restore_ledger(archive if with_ledger else None)
+
+        with connect(archive_database) as engine:
+            assert (
+                engine.execute(
+                    "SELECT pruned_at, days FROM printer_telemetry_retention"
+                ).fetchall()
+                == []
+            )
+            assert engine.execute(
+                "SELECT printer_id FROM printer_telemetry"
+            ).fetchall() == ([(1,)] if with_ledger else [])
+
+    def test_missing_archive_rolls_back_replacement(self, archive_database, tmp_path):
+        point = datetime(2026, 1, 1, tzinfo=UTC)
+        append_duckdb(
+            archive_database,
+            [from_snapshot(2, point, None, None)],
+            90,
+            interval=TelemetryInterval.SECONDS_5,
+        )
+
+        with pytest.raises(FileNotFoundError):
+            restore_ledger(tmp_path / "lost.jsonl")
+
+        with connect(archive_database) as engine:
+            assert engine.execute(
+                "SELECT printer_id FROM printer_telemetry"
+            ).fetchall() == [(2,)]
+            assert engine.execute(
+                "SELECT pruned_at, days FROM printer_telemetry_retention"
+            ).fetchall() == [(point.replace(tzinfo=None), 90)]

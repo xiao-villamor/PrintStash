@@ -20,6 +20,7 @@ from app.db.models import (
 )
 from app.db.projections import content_changed
 from app.db.scopes import live
+from app.modules.identity import rbac
 from app.modules.library import (
     document_uploads,
     multipart_covers,
@@ -108,7 +109,7 @@ def finalize(
         collection_id = collection.id
         receipt = _receipt(session, ctx)
         if receipt.get("multipart_model_id") is not None:
-            aggregate = multipart_models.require(
+            aggregate = rbac.require_multipart_model(
                 session, user, receipt["multipart_model_id"], CollectionRole.EDIT
             )
             return _finish_cover(

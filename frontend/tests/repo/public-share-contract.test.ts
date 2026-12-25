@@ -23,7 +23,12 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, expectTypeOf, it } from "vitest";
 
-import type { getSharedModel } from "@/lib/api/share";
+import type {
+  createModelShare,
+  getSharedModel,
+  listModelShares,
+  revokeShare,
+} from "@/lib/api/share";
 import type { PublicFileRead, PublicModelRead } from "@/types";
 
 const CONTRACT_PATH = path.resolve(
@@ -31,12 +36,14 @@ const CONTRACT_PATH = path.resolve(
   "../../../backend/tests/fixtures/openapi_contract.json",
 );
 const SHARED_MODEL_ROUTE = "/api/v1/share/{token}";
+const MODEL_SHARES_ROUTE = "/api/v1/models/{model_id}/shares";
 
 type Scalar = "string" | "integer" | "number" | "boolean";
 type Value =
   | { readonly type: Scalar }
   | { readonly ref: string }
   | { readonly items: string }
+  | { readonly scalarItems: Scalar }
   | { readonly oneOf: readonly string[] };
 type Field = Value & { readonly required: boolean; readonly nullable: boolean };
 
@@ -147,8 +154,12 @@ function refName(schema: JsonSchema): string {
 function describeValue(schema: JsonSchema): Value {
   if (schema.$ref !== undefined) return { ref: refName(schema) };
   if (schema.oneOf !== undefined) return { oneOf: schema.oneOf.map(refName) };
-  if (schema.type === "array" && schema.items !== undefined)
+  if (schema.type === "array" && schema.items !== undefined) {
+    if (schema.items.type !== undefined && isScalar(schema.items.type)) {
+      return { scalarItems: schema.items.type };
+    }
     return { items: refName(schema.items) };
+  }
   if (schema.type !== undefined && isScalar(schema.type)) return { type: schema.type };
   throw new Error(`unsupported schema ${JSON.stringify(schema)}`);
 }
@@ -193,13 +204,15 @@ type Named<N, R> = N extends keyof R ? R[N] : unknown;
 
 type ValueType<F, R> = F extends { readonly ref: infer N }
   ? Named<N, R>
-  : F extends { readonly items: infer N }
-    ? Named<N, R>[]
-    : F extends { readonly oneOf: readonly (infer N)[] }
-      ? Named<N, R>
-      : F extends { readonly type: infer S }
-        ? ScalarType<S>
-        : never;
+  : F extends { readonly scalarItems: infer S }
+    ? ScalarType<S>[]
+    : F extends { readonly items: infer N }
+      ? Named<N, R>[]
+      : F extends { readonly oneOf: readonly (infer N)[] }
+        ? Named<N, R>
+        : F extends { readonly type: infer S }
+          ? ScalarType<S>
+          : never;
 
 type FieldType<F, R> = F extends { readonly nullable: true }
   ? ValueType<F, R> | null
@@ -255,6 +268,52 @@ function dropProperty(schema: JsonSchema, field: string): void {
   delete schema.properties?.[field];
   schema.required = schema.required?.filter((name) => name !== field);
 }
+
+describe("share link management", () => {
+  const link = {
+    id: { required: true, nullable: false, type: "integer" },
+    model_id: { required: true, nullable: false, type: "integer" },
+    expires_at: { required: true, nullable: false, type: "string" },
+    revoked_at: { required: false, nullable: true, type: "string" },
+    allow_download: { required: true, nullable: false, type: "boolean" },
+    revision_file_ids: { required: false, nullable: true, scalarItems: "integer" },
+    design_version_id: { required: false, nullable: true, type: "integer" },
+    access_count: { required: true, nullable: false, type: "integer" },
+    created_at: { required: true, nullable: false, type: "string" },
+    is_active: { required: true, nullable: false, type: "boolean" },
+  } as const satisfies Record<string, Field>;
+  const created = {
+    ...link,
+    token: { required: true, nullable: false, type: "string" },
+    url: { required: true, nullable: false, type: "string" },
+  } as const satisfies Record<string, Field>;
+  type ReadLink = ContractOf<typeof link, never>;
+
+  it("only exposes the token in the creation response", () => {
+    const operation = snapshot.paths[MODEL_SHARES_ROUTE].post;
+    expect(operation.responses["200"].content?.["application/json"].schema).toEqual({
+      $ref: "#/components/schemas/ShareLinkCreated",
+    });
+    expect(describeObject(component(snapshot, "ShareLinkCreated"))).toEqual(created);
+    expectTypeOf<Awaited<ReturnType<typeof createModelShare>>>().toEqualTypeOf<
+      ContractOf<typeof created, never>
+    >();
+  });
+
+  it("reads every link the server can list or revoke", () => {
+    const list = snapshot.paths[MODEL_SHARES_ROUTE].get;
+    const revoke = snapshot.paths["/api/v1/shares/{share_id}"].delete;
+    const ref = { $ref: "#/components/schemas/ShareLinkRead" };
+    expect(list.responses["200"].content?.["application/json"].schema).toMatchObject({
+      type: "array",
+      items: ref,
+    });
+    expect(revoke.responses["200"].content?.["application/json"].schema).toEqual(ref);
+    expect(describeObject(component(snapshot, "ShareLinkRead"))).toEqual(link);
+    expectTypeOf<Awaited<ReturnType<typeof listModelShares>>>().toEqualTypeOf<ReadLink[]>();
+    expectTypeOf<Awaited<ReturnType<typeof revokeShare>>>().toEqualTypeOf<ReadLink>();
+  });
+});
 
 describe("the published shared-model contract", () => {
   it("names the public projection as the route's response", () => {

@@ -132,23 +132,41 @@ export type WorkChange = (
   | { kind: "retry"; jobId: string }
   | { kind: "cancel-queued"; definition: WorkDefinition["name"] }
   | { kind: "regenerate"; derivative: DerivativeKind; mode: "missing" | "all" }
+  | {
+      kind: "regenerate-in-order";
+      derivatives: readonly ["thumbnail"] | readonly ["previews", "thumbnail"];
+    }
 ) & { signal?: AbortSignal };
 
 export type WorkOutcome =
   | { kind: "cancel-queued"; cancelled: number }
-  | { kind: "lane" | "policy" | "cancel-job" | "retry" | "regenerate" };
+  | { kind: "lane" | "policy" | "cancel-job" | "retry" | "regenerate" | "regenerate-in-order" };
 
 /** Reconcile acknowledgements after retiring reads that predate the write. */
-export function useWorkMutation(api = workApi) {
+export function useWorkMutation(api = workApi, networkMode: "always" | "online" = "online") {
   const client = useQueryClient();
   return useMutation({
     retry: false,
+    networkMode,
     mutationFn: (change: WorkChange) =>
       withSessionRequest(async (request) => {
         let keys: readonly (readonly string[])[] = [workKeys.overview, workKeys.jobs];
         let publish = () => {};
         let outcome: WorkOutcome;
         const options = { signal: request.signal };
+        const reconcile = async () => {
+          request.assertCurrent();
+          await Promise.all(
+            keys.map((queryKey) => client.cancelQueries({ queryKey, exact: true })),
+          );
+          request.assertCurrent();
+          publish();
+          request.assertCurrent();
+          await Promise.all(
+            keys.map((queryKey) => client.invalidateQueries({ queryKey, exact: true })),
+          );
+          request.assertCurrent();
+        };
         switch (change.kind) {
           case "lane": {
             const saved = await api.setLane(change.lane, change.concurrency, options);
@@ -198,16 +216,23 @@ export function useWorkMutation(api = workApi) {
             await api.regenerate(change.derivative, change.mode, options);
             outcome = { kind: "regenerate" };
             break;
+          case "regenerate-in-order": {
+            const [first, ...rest] = change.derivatives;
+            await api.regenerate(first, "all", options);
+            try {
+              for (const derivative of rest) {
+                request.assertCurrent();
+                await api.regenerate(derivative, "all", options);
+              }
+            } catch (error) {
+              if (!request.signal.aborted) await reconcile();
+              throw error;
+            }
+            outcome = { kind: "regenerate-in-order" };
+            break;
+          }
         }
-        request.assertCurrent();
-        await Promise.all(keys.map((queryKey) => client.cancelQueries({ queryKey, exact: true })));
-        request.assertCurrent();
-        publish();
-        request.assertCurrent();
-        await Promise.all(
-          keys.map((queryKey) => client.invalidateQueries({ queryKey, exact: true })),
-        );
-        request.assertCurrent();
+        await reconcile();
         return outcome;
       }, change.signal),
   });

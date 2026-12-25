@@ -10,6 +10,7 @@ from copy import deepcopy
 
 from jsonschema import Draft202012Validator
 from jsonschema.exceptions import SchemaError, ValidationError
+from jsonschema.protocols import Validator
 from printstash_core.inference import EmbeddingError
 from printstash_core.inference.chat import ChatInput, ChatResult
 from printstash_core.inference.context import InferenceContext
@@ -18,7 +19,7 @@ from app.modules.inference.endpoint import EndpointConfig
 from app.modules.inference.transport import EndpointError, post_json
 
 
-def _validator(schema: dict) -> Draft202012Validator:
+def _validator(schema: dict) -> Validator:
     """Only bounded, closed inline schemas: never retrieve a model-supplied URL."""
     try:
         if len(json.dumps(schema, allow_nan=False)) > 32768:
@@ -63,7 +64,7 @@ def _validator(schema: dict) -> Draft202012Validator:
     return Draft202012Validator(deepcopy(schema))
 
 
-def _parse(body: dict, dialect: str, validator: Draft202012Validator) -> dict:
+def _parse(body: dict, dialect: str, validator: Validator) -> dict:
     def constant(_value):
         raise ValueError()
 
@@ -233,7 +234,7 @@ class RemoteChatProvider:
                     raise
                 # One repair, same deadline/token cap, no raw invalid completion
                 # fed back as instructions or copied into diagnostics.
-                payload["messages"] = messages + [
+                repair_messages = messages + [
                     {
                         "role": "user",
                         "content": "The previous output was invalid. Return one JSON object conforming exactly to the schema, with no additional properties or surrounding text.",
@@ -241,7 +242,10 @@ class RemoteChatProvider:
                 ]
                 value = _parse(
                     post_json(
-                        self.endpoint, "chat/completions", payload, context=context
+                        self.endpoint,
+                        "chat/completions",
+                        {**payload, "messages": repair_messages},
+                        context=context,
                     ),
                     dialect,
                     validator,
@@ -260,7 +264,7 @@ class RemoteChatProvider:
     def _responses(
         self,
         request: ChatInput,
-        validator: Draft202012Validator,
+        validator: Validator,
         context: InferenceContext,
     ) -> ChatResult:
         content = [{"type": "input_text", "text": request.text}] + [

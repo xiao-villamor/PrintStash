@@ -7,11 +7,13 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 import pytest
+import pytest_asyncio
 from printstash_core.imports import CaptureManifestV2, ResolvedAsset
 from sqlmodel import select
 
 from app.db.models import (
     ArtifactProvenanceLink,
+    BrowserDevice,
     File,
     GeometryFingerprint,
     InboxItem,
@@ -21,7 +23,8 @@ from app.db.models import (
 )
 from app.db.session import SessionFactory
 from app.modules.identity.auth import create_api_key
-from app.modules.ingestion import import_resolvers, inbox, scratch_windows
+from app.modules.ingestion import import_resolvers, importer, scratch_windows
+from app.modules.ingestion.inbox import resolution
 from app.modules.storage.storage_backend.runtime import get_backend
 from tests.e2e._jobs import settle
 from tests.paths import FIXTURES_DIR, TESTDATA_DIR
@@ -328,13 +331,13 @@ class TestBrowserCapture:
     ) -> None:
         """The public capture endpoint persists V2 review data without egress."""
         owner = e2e_db.exec(select(User).where(User.username == "e2e-admin")).one()
-        monkeypatch.setattr(inbox.importer, "validate_public_url", lambda _url: None)
+        monkeypatch.setattr(importer, "validate_public_url", lambda _url: None)
 
         async def _fixture_capture(_url: str) -> CaptureManifestV2:
             return _captured_manifest()
 
         monkeypatch.setattr(
-            inbox.import_resolvers, "resolve_capture_manifest", _fixture_capture
+            import_resolvers, "resolve_capture_manifest", _fixture_capture
         )
         captured = await api.post(
             "/api/v1/inbox",
@@ -371,7 +374,7 @@ class TestBrowserCapture:
                 ],
             }
         )
-        monkeypatch.setattr(inbox.importer, "validate_public_url", lambda _url: None)
+        monkeypatch.setattr(importer, "validate_public_url", lambda _url: None)
 
         async def _fixture_capture(_url: str) -> CaptureManifestV2:
             return manifest
@@ -403,12 +406,12 @@ class TestBrowserCapture:
             return target, "benchy.gcode"
 
         monkeypatch.setattr(
-            inbox.import_resolvers, "resolve_capture_manifest", _fixture_capture
+            import_resolvers, "resolve_capture_manifest", _fixture_capture
         )
         monkeypatch.setattr(
-            inbox.import_resolvers, "resolve_selected_assets", _fixture_resolved
+            import_resolvers, "resolve_selected_assets", _fixture_resolved
         )
-        monkeypatch.setattr(inbox.importer, "download_to_staging", _fixture_download)
+        monkeypatch.setattr(importer, "download_to_staging", _fixture_download)
 
         async def capture_and_import() -> dict:
             captured = await api.post(
@@ -491,7 +494,7 @@ class TestBrowserCapture:
                 "selected_ids": ["good", "bad"],
             }
         )
-        monkeypatch.setattr(inbox.importer, "validate_public_url", lambda _url: None)
+        monkeypatch.setattr(importer, "validate_public_url", lambda _url: None)
         resolution_calls: list[list[str]] = []
 
         async def _fixture_capture(_url: str) -> CaptureManifestV2:
@@ -533,7 +536,7 @@ class TestBrowserCapture:
             window.seal(staged_path)
             return staged_path, f"{file_id}.gcode"
 
-        original_commit = inbox.importer.commit_staged_artifact
+        original_commit = importer.commit_staged_artifact
         fail_bad = True
 
         def _one_bad_file(staged, **kwargs):
@@ -544,13 +547,13 @@ class TestBrowserCapture:
             return original_commit(staged, **kwargs)
 
         monkeypatch.setattr(
-            inbox.import_resolvers, "resolve_capture_manifest", _fixture_capture
+            import_resolvers, "resolve_capture_manifest", _fixture_capture
         )
         monkeypatch.setattr(
-            inbox.import_resolvers, "resolve_selected_assets", _fixture_resolved
+            import_resolvers, "resolve_selected_assets", _fixture_resolved
         )
-        monkeypatch.setattr(inbox.importer, "download_to_staging", _fixture_download)
-        monkeypatch.setattr(inbox.importer, "commit_staged_artifact", _one_bad_file)
+        monkeypatch.setattr(importer, "download_to_staging", _fixture_download)
+        monkeypatch.setattr(importer, "commit_staged_artifact", _one_bad_file)
 
         captured = await api.post(
             "/api/v1/inbox",
@@ -658,7 +661,7 @@ class TestBrowserCapture:
 
         # Capture durability is the extension boundary. Source resolution has its
         # own real-egress E2E coverage and is deliberately deferred here.
-        monkeypatch.setattr(inbox.importer, "validate_public_url", lambda _url: None)
+        monkeypatch.setattr(importer, "validate_public_url", lambda _url: None)
 
         async def _defer_resolution(
             _item_id: int,
@@ -671,7 +674,7 @@ class TestBrowserCapture:
                 row = session.get(InboxItem, _item_id)
                 assert row is not None and row.job_id == owner.job_id
 
-        monkeypatch.setattr(inbox, "resolve", _defer_resolution)
+        monkeypatch.setattr(resolution, "resolve", _defer_resolution)
 
         login = await api.post(
             "/api/v1/auth/login",
@@ -767,6 +770,136 @@ class TestBrowserCapture:
         assert captured.status_code == 400
         assert captured.json()["detail"] == "makerworld_model_page_required"
         assert e2e_db.exec(select(InboxItem)).all() == []
+
+
+class TestGroupedCapture:
+    """The extension's checkboxes: one publication, one Multipart Model."""
+
+    @staticmethod
+    async def _import(
+        api, headers: dict[str, str], meshes: dict[str, bytes], **payload
+    ) -> dict:
+        """Send the files as the extension does and return the set they made."""
+        from tests.factories.capture import DEFAULT_SOURCE_URL, capture_source
+
+        started = await api.post(
+            "/api/v1/inbox/capture-sessions",
+            headers=headers,
+            json={
+                "request_key": "grouped-e2e",
+                "source_url": DEFAULT_SOURCE_URL,
+                "capture_source": capture_source(),
+                "on_ready": "import",
+                "files": [
+                    {"id": name, "name": name, "file_type": "stl"} for name in meshes
+                ],
+                **payload,
+            },
+        )
+        assert started.status_code == 201, started.text
+        item_id = started.json()["item"]["id"]
+        for name, body in meshes.items():
+            declared = await api.post(
+                f"/api/v1/inbox/{item_id}/capture-files",
+                headers=headers,
+                json={
+                    "id": name,
+                    "filename": name,
+                    "media_type": "model/stl",
+                    "size_bytes": len(body),
+                    "sha256": hashlib.sha256(body).hexdigest(),
+                },
+            )
+            assert declared.status_code == 201, declared.text
+            uploaded = await api.put(
+                f"/api/v1/inbox/capture-upload-slots/{declared.json()['id']}",
+                headers={**headers, "Content-Type": "model/stl"},
+                content=body,
+            )
+            assert uploaded.status_code == 200, uploaded.text
+        finalized = await api.post(
+            f"/api/v1/inbox/{item_id}/capture-upload-finalize", headers=headers
+        )
+        assert finalized.status_code == 200, finalized.text
+        settle()
+
+        status = (
+            await api.get(f"/api/v1/inbox/{item_id}/capture-status", headers=headers)
+        ).json()
+        assert (status["state"], status["completion"]) == ("completed", "complete")
+        made = await api.get(
+            f"/api/v1/multipart-models/{status['resulting_multipart_model_id']}",
+            headers=headers,
+        )
+        assert made.status_code == 200, made.text
+        return made.json()
+
+    @pytest.mark.asyncio
+    async def test_imports_a_publication_as_one_multipart_model(
+        self, api, superuser_headers, e2e_db
+    ):
+        capabilities = await api.get(
+            "/api/v1/inbox/capture-capabilities", headers=superuser_headers
+        )
+        assert capabilities.json()["grouping"] is True
+        meshes = {
+            "boat_hull.stl": (TESTDATA_DIR / "benchy/3dbenchy.stl").read_bytes(),
+            "display_cube.stl": (TESTDATA_DIR / "Calibration Cube.stl").read_bytes(),
+        }
+
+        made = await self._import(
+            api,
+            superuser_headers,
+            meshes,
+            title="Boat on a cube",
+            grouping="multipart",
+        )
+
+        assert (made["name"], [part["name"] for part in made["parts"]]) == (
+            "Boat on a cube",
+            ["boat hull", "display cube"],
+        )
+        for part, body in zip(made["parts"], meshes.values(), strict=True):
+            model = await api.get(
+                f"/api/v1/models/{part['models'][0]['id']}", headers=superuser_headers
+            )
+            file_id = model.json()["files"][0]["id"]
+            download = await api.get(
+                f"/api/v1/files/{file_id}/download", headers=superuser_headers
+            )
+            assert download.content == body
+
+    @pytest.mark.parametrize(
+        ("grouping", "parts"),
+        [
+            ("multipart", {"Clicker toy": 2}),
+            ("parts", {"Keycaps": 1, "Clicker base": 1}),
+        ],
+        ids=["alternatives", "different-pieces"],
+    )
+    @pytest.mark.asyncio
+    async def test_imports_print_profiles_as_the_user_describes_them(
+        self, api, superuser_headers, e2e_db, grouping: str, parts: dict[str, int]
+    ):
+        meshes = {
+            "Keycaps.stl": (TESTDATA_DIR / "Calibration Cube.stl").read_bytes(),
+            "Clicker base.stl": (TESTDATA_DIR / "benchy/3dbenchy.stl").read_bytes(),
+        }
+
+        made = await self._import(
+            api,
+            superuser_headers,
+            meshes,
+            title="Clicker toy",
+            grouping=grouping,
+            schema_version=3,
+            profiles={
+                name: {"id": name, "name": name, "origin": "provider"}
+                for name in meshes
+            },
+        )
+
+        assert {part["name"]: len(part["models"]) for part in made["parts"]} == parts
 
 
 class TestBrowserGalleryCapture:
@@ -959,3 +1092,130 @@ class TestCaptureOnStorageWithoutFileIdentity:
             select(StorageDeleteIntent).where(StorageDeleteIntent.key == storage_key)
         ).all()
         assert (intent.authorization_mode, intent.status) == ("guarded", "completed")
+
+
+class TestPairedBrowserUpload:
+    """The extension's own credential, which has a use time to record.
+
+    A signed-in session writes nothing while it authenticates. A paired browser
+    does, and SQLite lets one connection write at a time: a use time left
+    uncommitted locks out the staging reservation the same request makes next.
+    """
+
+    @pytest_asyncio.fixture
+    async def paired_headers(self, api, superuser_headers) -> dict[str, str]:
+        started = await api.post("/api/v1/browser-pairings", headers=superuser_headers)
+        claimed = await api.post(
+            "/api/v1/browser-pairings/claim",
+            json={"code": started.json()["code"], "name": "Workshop browser"},
+        )
+        assert claimed.status_code == 200, claimed.text
+        return {"Authorization": f"Bearer {claimed.json()['credential']}"}
+
+    async def _upload(self, api, headers: dict[str, str]):
+        return await api.post(
+            "/api/v1/inbox/browser-upload",
+            headers=headers,
+            data={"source_url": "https://makerworld.com/en/models/1234-widget"},
+            files={"file": ("widget.3mf", b"paired-package", "model/3mf")},
+        )
+
+    @pytest.mark.asyncio
+    async def test_paired_browser_sends_a_file_for_review(
+        self, api, paired_headers, e2e_db
+    ) -> None:
+        sent = await self._upload(api, paired_headers)
+
+        assert sent.status_code == 201, sent.text
+        assert sent.json()["state"] == "review"
+        row = e2e_db.exec(select(InboxItem)).one()
+        assert row.staging_key is not None
+        assert Path(row.staging_key).read_bytes() == b"paired-package"
+
+    @pytest.mark.asyncio
+    async def test_upload_records_when_the_paired_browser_was_used(
+        self, api, paired_headers, e2e_db
+    ) -> None:
+        assert e2e_db.exec(select(BrowserDevice)).one().last_used_at is None
+
+        await self._upload(api, paired_headers)
+
+        e2e_db.expire_all()
+        assert e2e_db.exec(select(BrowserDevice)).one().last_used_at is not None
+
+    @pytest.mark.asyncio
+    async def test_refuses_a_file_from_a_revoked_browser(
+        self, api, paired_headers, superuser_headers, e2e_db
+    ) -> None:
+        device_id = e2e_db.exec(select(BrowserDevice)).one().id
+        revoked = await api.delete(
+            f"/api/v1/browser-pairings/{device_id}", headers=superuser_headers
+        )
+        assert revoked.status_code == 204, revoked.text
+
+        sent = await self._upload(api, paired_headers)
+
+        assert (sent.status_code, sent.json()["detail"]) == (
+            401,
+            "invalid_browser_credential",
+        )
+        assert e2e_db.exec(select(InboxItem)).all() == []
+
+    @pytest.fixture
+    def declared_file(self) -> bytes:
+        return b"solid paired\nendsolid paired\n"
+
+    @pytest_asyncio.fixture
+    async def paired_slot(self, api, paired_headers, declared_file: bytes) -> str:
+        """The route of an upload slot the paired browser reserved."""
+        from tests.factories.capture import capture_source
+
+        url = "https://www.printables.com/model/1234-paired"
+        captured = await api.post(
+            "/api/v1/inbox/capture-upload-slots",
+            headers=paired_headers,
+            json={
+                "source_url": url,
+                "capture_source": capture_source(
+                    provider="printables", canonical_url=url, source_item_id="1234"
+                ),
+                "files": [
+                    {
+                        "id": "file-0",
+                        "filename": "paired.stl",
+                        "media_type": "model/stl",
+                        "size_bytes": len(declared_file),
+                        "sha256": hashlib.sha256(declared_file).hexdigest(),
+                    }
+                ],
+            },
+        )
+        assert captured.status_code == 201, captured.text
+        slot_id = captured.json()["slots"][0]["id"]
+        return f"/api/v1/inbox/capture-upload-slots/{slot_id}"
+
+    @pytest.mark.asyncio
+    async def test_paired_browser_fills_a_slot_in_one_request(
+        self, api, paired_headers, paired_slot: str, declared_file: bytes
+    ) -> None:
+        sent = await api.put(
+            paired_slot,
+            headers={**paired_headers, "content-type": "model/stl"},
+            content=declared_file,
+        )
+
+        assert (sent.status_code, sent.json()["state"]) == (200, "uploaded")
+
+    @pytest.mark.asyncio
+    async def test_paired_browser_fills_a_slot_in_parts(
+        self, api, paired_headers, paired_slot: str, declared_file: bytes
+    ) -> None:
+        for offset, part in ((0, declared_file[:10]), (10, declared_file[10:])):
+            stored = await api.put(
+                f"{paired_slot}/parts/{offset}", headers=paired_headers, content=part
+            )
+            assert stored.status_code == 200, stored.text
+
+        sent = await api.post(f"{paired_slot}/complete", headers=paired_headers)
+
+        assert (sent.status_code, sent.json()["state"]) == (200, "uploaded")

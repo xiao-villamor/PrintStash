@@ -40,6 +40,23 @@ class TestViewerColor:
 
         assert viewer_color(project(model)) == bytes.fromhex("12AB34")
 
+    def test_rejects_mixed_triangle_colors_despite_uniform_slicer_palette(
+        self, project
+    ):
+        model = """<model xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">
+          <resources>
+            <basematerials id="1">
+              <base displaycolor="#12AB34"/><base displaycolor="#ABCDEF"/>
+            </basematerials>
+            <object id="2" pid="1" pindex="0">
+              <mesh><triangles><triangle p2="1"/></triangles></mesh>
+            </object>
+          </resources>
+          <build><item objectid="2"/></build>
+        </model>"""
+
+        assert viewer_color(project(model, palette=["#12AB34"])) is None
+
     def test_uses_slicer_palette_for_cross_part_components(self, project):
         model = """<model xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02"
               xmlns:p="http://schemas.microsoft.com/3dmanufacturing/production/2015/06">

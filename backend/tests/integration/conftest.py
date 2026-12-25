@@ -23,8 +23,10 @@ from functools import partial
 from typing import Any, Callable
 
 import pytest
+from printstash_core.printers import LastRun
 from sqlmodel import Session
 
+from app.modules.printing.printer_provider import MoonrakerProvider
 from tests import factories
 from tests._guards import block_real_network  # noqa: F401 — autouse
 from tests.factories.protocols import (
@@ -37,6 +39,7 @@ from tests.factories.protocols import (
     MakeCaptureSlot,
     MakeCollection,
     MakeCover,
+    MakeCoverLease,
     MakeDerivative,
     MakeDerivativeGroupRegeneration,
     MakeDerivativeRegeneration,
@@ -299,6 +302,12 @@ def make_cover(db_session: Session) -> MakeCover:
     return _bound(factories.build_cover, db_session)
 
 
+@pytest.fixture
+def make_cover_lease(db_session: Session) -> MakeCoverLease:
+    """The lease of a cover an earlier release never finished publishing."""
+    return _bound(factories.build_cover_lease, db_session)
+
+
 # --------------------------------------------------------------------------- #
 # Capture pipeline
 # --------------------------------------------------------------------------- #
@@ -357,6 +366,12 @@ def make_storage_publication_locator(
 def make_owned_storage_object(db_session: Session) -> MakeOwnedStorageObject:
     """An ownership ledger row with an explicit proof state and identity."""
     return _bound(factories.build_owned_storage_object, db_session)
+
+
+@pytest.fixture
+def make_blocked_backup_deletion(db_session: Session) -> Any:
+    """A remote backup deletion an earlier release stopped by mistake."""
+    return _bound(factories.build_blocked_backup_deletion, db_session)
 
 
 @pytest.fixture
@@ -529,6 +544,7 @@ __all__ = [
     "MakeCaptureSlot",
     "MakeCollection",
     "MakeCover",
+    "MakeCoverLease",
     "MakeDocument",
     "MakeExternalLibrary",
     "MakeFile",
@@ -576,6 +592,7 @@ __all__ = [
     "make_capture_slot",
     "make_collection",
     "make_cover",
+    "make_cover_lease",
     "make_document",
     "make_external_library",
     "make_file",
@@ -838,13 +855,18 @@ def make_notification_delivery(db_session: Session) -> MakeNotificationDelivery:
 
 
 def _drop_planner_statistics(session: Session) -> None:
+    """Delete the statistics and make the connection read its schema again.
+
+    ``ANALYZE sqlite_schema`` is not enough: older releases, 3.46 for one, forget
+    the index statistics but keep the row count they estimated for each table.
+    """
     connection = session.connection()
     if connection.exec_driver_sql(
         "SELECT 1 FROM sqlite_schema WHERE name = 'sqlite_stat1'"
     ).first():
         connection.exec_driver_sql("DELETE FROM sqlite_stat1")
-        # The planner keeps the statistics it loaded until told to reload them.
-        connection.exec_driver_sql("ANALYZE sqlite_schema")
+        session.commit()
+        session.connection().exec_driver_sql("PRAGMA writable_schema=RESET")
     session.commit()
 
 
@@ -858,3 +880,25 @@ def no_planner_statistics(db_session: Session) -> Iterator[None]:
     _drop_planner_statistics(db_session)
     yield
     _drop_planner_statistics(db_session)
+
+
+@pytest.fixture
+def bound_similarity() -> Iterator[None]:
+    """Let library filters see Similar Models, as the composed application does."""
+    from app.modules.library.model_views import extensions
+    from app.modules.similarity import projections
+
+    previous = extensions._annotations
+    extensions.bind_annotations(projections)
+    yield
+    extensions.bind_annotations(previous)
+
+
+@pytest.fixture
+def moonraker_that_has_not_printed(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Answer the question asked before each start, as a new printer would."""
+
+    async def last_run(_provider: MoonrakerProvider) -> LastRun:
+        return LastRun(state="standby", filename=None, history_empty=True)
+
+    monkeypatch.setattr(MoonrakerProvider, "last_run", last_run)

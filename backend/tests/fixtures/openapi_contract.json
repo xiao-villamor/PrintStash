@@ -2597,6 +2597,32 @@
         "title": "AutomaticCover",
         "type": "object"
       },
+      "BatchConflict": {
+        "additionalProperties": false,
+        "properties": {
+          "detail": {
+            "anyOf": [
+              {
+                "enum": [
+                  "material_mismatch_confirmation_required",
+                  "enqueue_request_conflict"
+                ],
+                "type": "string"
+              },
+              {
+                "pattern": "^feed_.+",
+                "type": "string"
+              }
+            ],
+            "title": "Detail"
+          }
+        },
+        "required": [
+          "detail"
+        ],
+        "title": "BatchConflict",
+        "type": "object"
+      },
       "BatchCreate": {
         "additionalProperties": false,
         "properties": {
@@ -2998,6 +3024,7 @@
           "file": {
             "contentMediaType": "application/octet-stream",
             "description": "The .gcode revision file",
+            "format": "binary",
             "title": "File",
             "type": "string"
           },
@@ -3064,6 +3091,7 @@
           },
           "file": {
             "contentMediaType": "application/octet-stream",
+            "format": "binary",
             "title": "File",
             "type": "string"
           },
@@ -3097,6 +3125,7 @@
         "properties": {
           "file": {
             "contentMediaType": "application/octet-stream",
+            "format": "binary",
             "title": "File",
             "type": "string"
           }
@@ -3124,6 +3153,7 @@
           "file": {
             "contentMediaType": "application/octet-stream",
             "description": "A .stl, .3mf, .obj, .glb, .gltf, .ply, .3dm, .fbx, .step, .stp, .dxf, .ctb, or .goo file",
+            "format": "binary",
             "title": "File",
             "type": "string"
           },
@@ -3187,6 +3217,7 @@
           "file": {
             "contentMediaType": "application/octet-stream",
             "description": "The .gcode file",
+            "format": "binary",
             "title": "File",
             "type": "string"
           },
@@ -3319,6 +3350,7 @@
           "file": {
             "contentMediaType": "application/octet-stream",
             "description": "A .zip, .7z, .rar, .tar, .tar.gz or .tgz archive",
+            "format": "binary",
             "title": "File",
             "type": "string"
           }
@@ -3333,6 +3365,7 @@
         "properties": {
           "file": {
             "contentMediaType": "application/octet-stream",
+            "format": "binary",
             "title": "File",
             "type": "string"
           }
@@ -3347,6 +3380,7 @@
         "properties": {
           "file": {
             "contentMediaType": "application/octet-stream",
+            "format": "binary",
             "title": "File",
             "type": "string"
           }
@@ -3361,6 +3395,7 @@
         "properties": {
           "file": {
             "contentMediaType": "application/octet-stream",
+            "format": "binary",
             "title": "File",
             "type": "string"
           }
@@ -3375,6 +3410,7 @@
         "properties": {
           "file": {
             "contentMediaType": "application/octet-stream",
+            "format": "binary",
             "title": "File",
             "type": "string"
           }
@@ -3390,6 +3426,7 @@
           "file": {
             "contentMediaType": "application/octet-stream",
             "description": "A PNG/JPEG/GIF/WebP image",
+            "format": "binary",
             "title": "File",
             "type": "string"
           }
@@ -3415,6 +3452,7 @@
           },
           "file": {
             "contentMediaType": "application/octet-stream",
+            "format": "binary",
             "title": "File",
             "type": "string"
           },
@@ -3463,6 +3501,7 @@
         "properties": {
           "file": {
             "contentMediaType": "application/octet-stream",
+            "format": "binary",
             "title": "File",
             "type": "string"
           }
@@ -3471,6 +3510,96 @@
           "file"
         ],
         "title": "Body_upload_document_image_api_v1_documents__document_id__images_post",
+        "type": "object"
+      },
+      "BrowseCardRevision": {
+        "properties": {
+          "file_id": {
+            "title": "File Id",
+            "type": "integer"
+          },
+          "is_recommended": {
+            "title": "Is Recommended",
+            "type": "boolean"
+          },
+          "model_id": {
+            "title": "Model Id",
+            "type": "integer"
+          },
+          "original_filename": {
+            "title": "Original Filename",
+            "type": "string"
+          },
+          "outcomes": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/CardPrintOutcome"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Every live print of this revision, latest group first; null for readers without access to print history.",
+            "title": "Outcomes"
+          },
+          "revision_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revision Label"
+          },
+          "revision_number": {
+            "exclusiveMinimum": 0.0,
+            "title": "Revision Number",
+            "type": "integer"
+          },
+          "revision_status": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FileRevisionStatus"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "model_id",
+          "file_id",
+          "original_filename",
+          "revision_number",
+          "revision_label",
+          "revision_status",
+          "is_recommended",
+          "outcomes"
+        ],
+        "title": "BrowseCardRevision",
+        "type": "object"
+      },
+      "BrowseCardRevisionsRead": {
+        "properties": {
+          "items": {
+            "description": "One entry per requested Model with a readable G-code revision; any other Model is left out.",
+            "items": {
+              "$ref": "#/components/schemas/BrowseCardRevision"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "BrowseCardRevisionsRead",
         "type": "object"
       },
       "BrowseKind": {
@@ -3616,6 +3745,174 @@
           "geometry_revision"
         ],
         "title": "BrowseRevisionRead",
+        "type": "object"
+      },
+      "BrowseSelectionCollection": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "path"
+        ],
+        "title": "BrowseSelectionCollection",
+        "type": "object"
+      },
+      "BrowseSelectionModel": {
+        "properties": {
+          "collection_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Collection Id"
+          },
+          "edit_version": {
+            "title": "Edit Version",
+            "type": "integer"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "tag_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Tag Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "edit_version",
+          "collection_id",
+          "tag_ids"
+        ],
+        "title": "BrowseSelectionModel",
+        "type": "object"
+      },
+      "BrowseSelectionMultipart": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "BrowseSelectionMultipart",
+        "type": "object"
+      },
+      "BrowseSelectionPage": {
+        "description": "What a batch action needs of each listed item; labels are sent once.",
+        "properties": {
+          "authorization_revision": {
+            "title": "Authorization Revision",
+            "type": "string"
+          },
+          "collections": {
+            "items": {
+              "$ref": "#/components/schemas/BrowseSelectionCollection"
+            },
+            "title": "Collections",
+            "type": "array"
+          },
+          "edit_epoch": {
+            "description": "Editing history every edit_version is in.",
+            "title": "Edit Epoch",
+            "type": "string"
+          },
+          "models": {
+            "items": {
+              "$ref": "#/components/schemas/BrowseSelectionModel"
+            },
+            "title": "Models",
+            "type": "array"
+          },
+          "multipart": {
+            "items": {
+              "$ref": "#/components/schemas/BrowseSelectionMultipart"
+            },
+            "title": "Multipart",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          },
+          "tags": {
+            "items": {
+              "$ref": "#/components/schemas/BrowseSelectionTag"
+            },
+            "title": "Tags",
+            "type": "array"
+          },
+          "total": {
+            "description": "Items the whole view lists.",
+            "minimum": 0.0,
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "edit_epoch",
+          "models",
+          "multipart",
+          "collections",
+          "tags",
+          "next_cursor",
+          "total",
+          "authorization_revision"
+        ],
+        "title": "BrowseSelectionPage",
+        "type": "object"
+      },
+      "BrowseSelectionTag": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "BrowseSelectionTag",
         "type": "object"
       },
       "BrowseThumbnail": {
@@ -5472,6 +5769,11 @@
             "title": "Capture Preferences",
             "type": "boolean"
           },
+          "grouping": {
+            "default": true,
+            "title": "Grouping",
+            "type": "boolean"
+          },
           "idempotent_requests": {
             "title": "Idempotent Requests",
             "type": "boolean"
@@ -5946,6 +6248,16 @@
             ],
             "title": "Gallery"
           },
+          "grouping": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/InboxGrouping"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "import_again": {
             "default": false,
             "title": "Import Again",
@@ -6107,6 +6419,17 @@
       },
       "CaptureSourceStatusRead": {
         "properties": {
+          "collection_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Collection Name"
+          },
           "completion": {
             "anyOf": [
               {
@@ -6121,6 +6444,10 @@
             "title": "Id",
             "type": "integer"
           },
+          "imported_models": {
+            "title": "Imported Models",
+            "type": "integer"
+          },
           "resulting_model_id": {
             "anyOf": [
               {
@@ -6131,6 +6458,17 @@
               }
             ],
             "title": "Resulting Model Id"
+          },
+          "resulting_multipart_model_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resulting Multipart Model Id"
           },
           "state": {
             "$ref": "#/components/schemas/InboxItemState"
@@ -6145,7 +6483,9 @@
           "id",
           "state",
           "completion",
-          "updated_at"
+          "updated_at",
+          "collection_name",
+          "imported_models"
         ],
         "title": "CaptureSourceStatusRead",
         "type": "object"
@@ -6188,6 +6528,14 @@
             "title": "Id",
             "type": "integer"
           },
+          "imported_files": {
+            "title": "Imported Files",
+            "type": "integer"
+          },
+          "imported_models": {
+            "title": "Imported Models",
+            "type": "integer"
+          },
           "resulting_model_id": {
             "anyOf": [
               {
@@ -6198,6 +6546,17 @@
               }
             ],
             "title": "Resulting Model Id"
+          },
+          "resulting_multipart_model_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resulting Multipart Model Id"
           },
           "review_reason": {
             "anyOf": [
@@ -6219,8 +6578,11 @@
           "review_reason",
           "error_code",
           "resulting_model_id",
+          "resulting_multipart_model_id",
           "collection_name",
-          "completion"
+          "completion",
+          "imported_files",
+          "imported_models"
         ],
         "title": "CaptureStatusRead",
         "type": "object"
@@ -6503,6 +6865,29 @@
           "process"
         ],
         "title": "CapturedSettingsRead",
+        "type": "object"
+      },
+      "CardPrintOutcome": {
+        "properties": {
+          "count": {
+            "exclusiveMinimum": 0.0,
+            "title": "Count",
+            "type": "integer"
+          },
+          "printer_name": {
+            "title": "Printer Name",
+            "type": "string"
+          },
+          "state": {
+            "$ref": "#/components/schemas/PrintJobState"
+          }
+        },
+        "required": [
+          "state",
+          "printer_name",
+          "count"
+        ],
+        "title": "CardPrintOutcome",
         "type": "object"
       },
       "CatalogExpenseCopy": {
@@ -7236,6 +7621,101 @@
         "title": "CollectionCreate",
         "type": "object"
       },
+      "CollectionGrantCreate": {
+        "additionalProperties": false,
+        "properties": {
+          "collection_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "maxItems": 500,
+            "minItems": 1,
+            "title": "Collection Ids",
+            "type": "array"
+          },
+          "include_descendants": {
+            "default": true,
+            "title": "Include Descendants",
+            "type": "boolean"
+          },
+          "role": {
+            "$ref": "#/components/schemas/CollectionRole"
+          }
+        },
+        "required": [
+          "role",
+          "collection_ids"
+        ],
+        "title": "CollectionGrantCreate",
+        "type": "object"
+      },
+      "CollectionGrantPage": {
+        "description": "A page of one person's collections; ``next_cursor`` is ``None`` at the end.",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/CollectionGrantRead"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "title": "CollectionGrantPage",
+        "type": "object"
+      },
+      "CollectionGrantRead": {
+        "description": "A collection shared directly with one person, and how much it opens.",
+        "properties": {
+          "collection_id": {
+            "title": "Collection Id",
+            "type": "integer"
+          },
+          "display_path": {
+            "title": "Display Path",
+            "type": "string"
+          },
+          "include_descendants": {
+            "title": "Include Descendants",
+            "type": "boolean"
+          },
+          "model_count": {
+            "title": "Model Count",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "role": {
+            "$ref": "#/components/schemas/CollectionRole"
+          }
+        },
+        "required": [
+          "collection_id",
+          "name",
+          "display_path",
+          "role",
+          "include_descendants",
+          "model_count"
+        ],
+        "title": "CollectionGrantRead",
+        "type": "object"
+      },
       "CollectionImageUpload": {
         "properties": {
           "url": {
@@ -7316,6 +7796,16 @@
             "title": "Display Path",
             "type": "string"
           },
+          "edit_epoch": {
+            "pattern": "^[0-9a-f]{32}$",
+            "title": "Edit Epoch",
+            "type": "string"
+          },
+          "edit_version": {
+            "exclusiveMinimum": 0.0,
+            "title": "Edit Version",
+            "type": "integer"
+          },
           "effective_role": {
             "anyOf": [
               {
@@ -7378,6 +7868,8 @@
           }
         },
         "required": [
+          "edit_epoch",
+          "edit_version",
           "id",
           "name",
           "slug",
@@ -7520,6 +8012,16 @@
       },
       "CollectionRead": {
         "properties": {
+          "edit_epoch": {
+            "pattern": "^[0-9a-f]{32}$",
+            "title": "Edit Epoch",
+            "type": "string"
+          },
+          "edit_version": {
+            "exclusiveMinimum": 0.0,
+            "title": "Edit Version",
+            "type": "integer"
+          },
           "effective_role": {
             "anyOf": [
               {
@@ -7582,6 +8084,8 @@
           }
         },
         "required": [
+          "edit_epoch",
+          "edit_version",
           "id",
           "name",
           "slug",
@@ -7592,6 +8096,16 @@
       },
       "CollectionReadmeRead": {
         "properties": {
+          "edit_epoch": {
+            "pattern": "^[0-9a-f]{32}$",
+            "title": "Edit Epoch",
+            "type": "string"
+          },
+          "edit_version": {
+            "exclusiveMinimum": 0.0,
+            "title": "Edit Version",
+            "type": "integer"
+          },
           "readme": {
             "anyOf": [
               {
@@ -7604,6 +8118,10 @@
             "title": "Readme"
           }
         },
+        "required": [
+          "edit_epoch",
+          "edit_version"
+        ],
         "title": "CollectionReadmeRead",
         "type": "object"
       },
@@ -12888,7 +13406,14 @@
             "type": "integer"
           },
           "region": {
-            "$ref": "#/components/schemas/PlateRegionRead"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PlateRegionRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -12902,8 +13427,18 @@
         "type": "object"
       },
       "FilePlatesRead": {
-        "description": "The plates derivative of one 3MF Artifact.\n\n``plates`` is the layout once the derivative is ``ready``; in every other\nstate the layout is unknown (``pending``, ``failed``…) or absent\n(``skipped``: the package is not a slicer project) and the list is empty.",
+        "description": "The plates derivative of one 3MF Artifact.\n\n``plates`` is the layout once the derivative is ``ready``; in every other\nstate the layout is unknown (``pending``, ``failed``…) or absent\n(``skipped``: the package is not a slicer project) and the list is empty.\n``placement_issue`` says why ready plates have no region.",
         "properties": {
+          "placement_issue": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PlatePlacementIssue"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "plates": {
             "items": {
               "$ref": "#/components/schemas/FilePlateRead"
@@ -12917,6 +13452,7 @@
         },
         "required": [
           "state",
+          "placement_issue",
           "plates"
         ],
         "title": "FilePlatesRead",
@@ -15002,17 +15538,49 @@
         "type": "string"
       },
       "HTTPValidationError": {
-        "properties": {
-          "detail": {
-            "items": {
-              "$ref": "#/components/schemas/ValidationError"
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "detail": {
+                "const": "request_validation_failed",
+                "type": "string"
+              },
+              "errors": {
+                "items": {
+                  "$ref": "#/components/schemas/ValidationError"
+                },
+                "minItems": 1,
+                "type": "array"
+              }
             },
-            "title": "Detail",
-            "type": "array"
+            "required": [
+              "detail",
+              "errors"
+            ],
+            "type": "object"
+          },
+          {
+            "not": {
+              "required": [
+                "errors"
+              ]
+            },
+            "properties": {
+              "detail": {
+                "not": {
+                  "const": "request_validation_failed"
+                },
+                "pattern": "\\S",
+                "type": "string"
+              }
+            },
+            "required": [
+              "detail"
+            ],
+            "type": "object"
           }
-        },
-        "title": "HTTPValidationError",
-        "type": "object"
+        ]
       },
       "HeaviestModelRead": {
         "description": "A Model and the bytes its live files take.",
@@ -15453,6 +16021,16 @@
         "title": "InboxBatchRequest",
         "type": "object"
       },
+      "InboxGrouping": {
+        "description": "What the files of one Pending Import become in the library.\n\n``MULTIPART`` reads the print profiles of a design as alternatives of one Part.\n``PARTS`` makes each profile a Part too, for a design whose profiles are the\ndifferent pieces it needs.",
+        "enum": [
+          "separate",
+          "multipart",
+          "parts"
+        ],
+        "title": "InboxGrouping",
+        "type": "string"
+      },
       "InboxImportIntent": {
         "enum": [
           "review",
@@ -15621,6 +16199,9 @@
             ],
             "title": "Error Code"
           },
+          "grouping": {
+            "$ref": "#/components/schemas/InboxGrouping"
+          },
           "id": {
             "title": "Id",
             "type": "integer"
@@ -15674,6 +16255,17 @@
               }
             ],
             "title": "Resulting Model Id"
+          },
+          "resulting_multipart_model_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resulting Multipart Model Id"
           },
           "results": {
             "items": {
@@ -15758,6 +16350,7 @@
           "source_kind",
           "state",
           "on_ready",
+          "grouping",
           "retryable",
           "attempt_count",
           "created_at",
@@ -15887,6 +16480,16 @@
               }
             ],
             "title": "Collection Id"
+          },
+          "grouping": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/InboxGrouping"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "selected_ids": {
             "anyOf": [
@@ -19746,17 +20349,10 @@
         "additionalProperties": false,
         "properties": {
           "category": {
-            "anyOf": [
-              {
-                "maxLength": 64,
-                "minLength": 1,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Category"
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Category",
+            "type": "string"
           },
           "counter_unit": {
             "anyOf": [
@@ -19782,29 +20378,15 @@
             "title": "Counter Value"
           },
           "note": {
-            "anyOf": [
-              {
-                "maxLength": 4096,
-                "minLength": 1,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Note"
+            "maxLength": 4096,
+            "minLength": 1,
+            "title": "Note",
+            "type": "string"
           },
           "performed_at": {
-            "anyOf": [
-              {
-                "format": "date-time",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Performed At"
+            "format": "date-time",
+            "title": "Performed At",
+            "type": "string"
           }
         },
         "title": "MaintenanceLogUpdate",
@@ -21208,6 +21790,80 @@
         "title": "MaterialsPanel",
         "type": "object"
       },
+      "McpAccessOff": {
+        "additionalProperties": false,
+        "properties": {
+          "enabled": {
+            "const": false,
+            "title": "Enabled",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "enabled"
+        ],
+        "title": "McpAccessOff",
+        "type": "object"
+      },
+      "McpAccessOn": {
+        "additionalProperties": false,
+        "properties": {
+          "address": {
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Address",
+            "type": "string"
+          },
+          "enabled": {
+            "const": true,
+            "title": "Enabled",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "enabled",
+          "address"
+        ],
+        "title": "McpAccessOn",
+        "type": "object"
+      },
+      "McpAccessRead": {
+        "properties": {
+          "address": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Address"
+          },
+          "edit_epoch": {
+            "pattern": "^[0-9a-f]{32}$",
+            "title": "Edit Epoch",
+            "type": "string"
+          },
+          "edit_version": {
+            "exclusiveMinimum": 0.0,
+            "title": "Edit Version",
+            "type": "integer"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "edit_epoch",
+          "edit_version",
+          "enabled",
+          "address"
+        ],
+        "title": "McpAccessRead",
+        "type": "object"
+      },
       "MeasuredVolumeRead": {
         "additionalProperties": false,
         "properties": {
@@ -21907,6 +22563,16 @@
           "projection": {
             "$ref": "#/components/schemas/MetricProjectionObservation"
           },
+          "ranking": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RankingTotals"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "rows": {
             "items": {
               "$ref": "#/components/schemas/MetricRow"
@@ -22589,6 +23255,25 @@
         "title": "ModelBatchMove",
         "type": "object"
       },
+      "ModelBatchRestore": {
+        "additionalProperties": false,
+        "properties": {
+          "model_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "maxItems": 500,
+            "minItems": 1,
+            "title": "Model Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "model_ids"
+        ],
+        "title": "ModelBatchRestore",
+        "type": "object"
+      },
       "ModelBatchResult": {
         "properties": {
           "failed": {
@@ -22866,7 +23551,7 @@
           "collection": {
             "anyOf": [
               {
-                "maxLength": 512,
+                "maxLength": 2048,
                 "type": "string"
               },
               {
@@ -25337,6 +26022,7 @@
             "anyOf": [
               {
                 "items": {
+                  "exclusiveMinimum": 0.0,
                   "type": "integer"
                 },
                 "maxItems": 100,
@@ -25670,6 +26356,50 @@
           "authorization_url"
         ],
         "title": "OAuthAuthorizeRead",
+        "type": "object"
+      },
+      "OIDCCheckOutcome": {
+        "enum": [
+          "ready",
+          "invalid_issuer",
+          "unreachable",
+          "issuer_mismatch",
+          "invalid_configuration"
+        ],
+        "title": "OIDCCheckOutcome",
+        "type": "string"
+      },
+      "OIDCCheckRead": {
+        "properties": {
+          "outcome": {
+            "$ref": "#/components/schemas/OIDCCheckOutcome"
+          }
+        },
+        "required": [
+          "outcome"
+        ],
+        "title": "OIDCCheckRead",
+        "type": "object"
+      },
+      "OIDCCheckRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "allow_insecure_http": {
+            "title": "Allow Insecure Http",
+            "type": "boolean"
+          },
+          "issuer_url": {
+            "maxLength": 512,
+            "minLength": 1,
+            "title": "Issuer Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "issuer_url",
+          "allow_insecure_http"
+        ],
+        "title": "OIDCCheckRequest",
         "type": "object"
       },
       "ObservationRead": {
@@ -26268,6 +26998,16 @@
             "title": "Display Path",
             "type": "string"
           },
+          "edit_epoch": {
+            "pattern": "^[0-9a-f]{32}$",
+            "title": "Edit Epoch",
+            "type": "string"
+          },
+          "edit_version": {
+            "exclusiveMinimum": 0.0,
+            "title": "Edit Version",
+            "type": "integer"
+          },
           "effective_role": {
             "anyOf": [
               {
@@ -26338,6 +27078,8 @@
           }
         },
         "required": [
+          "edit_epoch",
+          "edit_version",
           "id",
           "name",
           "slug",
@@ -26751,7 +27493,7 @@
           "collection": {
             "anyOf": [
               {
-                "maxLength": 512,
+                "maxLength": 2048,
                 "type": "string"
               },
               {
@@ -27964,6 +28706,15 @@
         "title": "PlateFilamentRead",
         "type": "object"
       },
+      "PlatePlacementIssue": {
+        "description": "Why readable plates have no rectangle of the build.",
+        "enum": [
+          "plate_bed_unknown",
+          "plate_layout_mismatch"
+        ],
+        "title": "PlatePlacementIssue",
+        "type": "string"
+      },
       "PlateRegionRead": {
         "description": "A plate's rectangle of the build, in the package's millimetres.",
         "properties": {
@@ -28404,6 +29155,41 @@
         "title": "PricingTemplateRead",
         "type": "object"
       },
+      "PricingTemplateUpdate": {
+        "additionalProperties": false,
+        "description": "New values, and the values the editor started from.",
+        "properties": {
+          "expected": {
+            "$ref": "#/components/schemas/PricingTemplateCreate"
+          },
+          "margin_percent": {
+            "maximum": 99.99,
+            "minimum": 0.0,
+            "title": "Margin Percent",
+            "type": "number"
+          },
+          "name": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "tax_percent": {
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Tax Percent",
+            "type": "number"
+          }
+        },
+        "required": [
+          "margin_percent",
+          "tax_percent",
+          "name",
+          "expected"
+        ],
+        "title": "PricingTemplateUpdate",
+        "type": "object"
+      },
       "PrintArtifactFormat": {
         "description": "Stored print formats a provider can accept without conversion.",
         "enum": [
@@ -28800,7 +29586,6 @@
             "title": "Artifact Capture Error Message"
           },
           "artifact_evidence": {
-            "default": "vault",
             "title": "Artifact Evidence",
             "type": "string"
           },
@@ -28847,7 +29632,6 @@
             "type": "string"
           },
           "dispatch_attempts": {
-            "default": 0,
             "title": "Dispatch Attempts",
             "type": "integer"
           },
@@ -29145,7 +29929,6 @@
             "title": "Provider Job Id"
           },
           "queue_position": {
-            "default": 0,
             "title": "Queue Position",
             "type": "integer"
           },
@@ -29178,16 +29961,13 @@
             "title": "Requested By"
           },
           "retryable": {
-            "default": false,
             "title": "Retryable",
             "type": "boolean"
           },
           "routing_strategy": {
-            "$ref": "#/components/schemas/RoutingStrategy",
-            "default": "manual"
+            "$ref": "#/components/schemas/RoutingStrategy"
           },
           "source": {
-            "default": "vault",
             "title": "Source",
             "type": "string"
           },
@@ -29263,11 +30043,39 @@
         },
         "required": [
           "id",
+          "printer_id",
           "file_id",
           "model_id",
           "remote_filename",
           "state",
           "progress",
+          "source",
+          "external_display_name",
+          "external_task_id",
+          "external_subtask_id",
+          "external_project_id",
+          "external_profile_id",
+          "external_gcode_file",
+          "external_plate_index",
+          "plate_index",
+          "external_current_layer",
+          "external_total_layers",
+          "external_nozzle_diameter",
+          "artifact_evidence",
+          "artifact_capture_error",
+          "error",
+          "routing_strategy",
+          "queue_position",
+          "provider_job_id",
+          "blocked_reason",
+          "dispatch_claimed_at",
+          "dispatch_attempts",
+          "retryable",
+          "requested_by",
+          "spool_id",
+          "spool_name",
+          "started_at",
+          "finished_at",
           "created_at",
           "updated_at"
         ],
@@ -30105,11 +30913,6 @@
             "title": "Can Upload",
             "type": "boolean"
           },
-          "support_level": {
-            "default": "stable",
-            "title": "Support Level",
-            "type": "string"
-          },
           "support_notes": {
             "items": {
               "type": "string"
@@ -30660,6 +31463,11 @@
             "title": "Created At",
             "type": "string"
           },
+          "delete_etag": {
+            "description": "Send this exact value in If-Match to delete the observed file.",
+            "title": "Delete Etag",
+            "type": "string"
+          },
           "file_id": {
             "anyOf": [
               {
@@ -30801,6 +31609,7 @@
         },
         "required": [
           "id",
+          "delete_etag",
           "printer_id",
           "remote_filename",
           "matched_by",
@@ -34077,6 +34886,65 @@
         "title": "QueueShortage",
         "type": "object"
       },
+      "RankingSort": {
+        "description": "What a ranking orders its groups by: their name or one of its measures.",
+        "enum": [
+          "name",
+          "completed",
+          "failed",
+          "cancelled",
+          "print_hours",
+          "filament_kg",
+          "total_cost",
+          "revisions"
+        ],
+        "title": "RankingSort",
+        "type": "string"
+      },
+      "RankingTotals": {
+        "description": "The whole ranking a cut was taken from.\n\n*total* and *largest* describe the measure the metric ranks by, whatever\ncolumn ordered the cut. A metric that only names its groups has neither.",
+        "properties": {
+          "groups": {
+            "title": "Groups",
+            "type": "integer"
+          },
+          "largest": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Largest"
+          },
+          "total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total"
+          }
+        },
+        "required": [
+          "groups",
+          "total",
+          "largest"
+        ],
+        "title": "RankingTotals",
+        "type": "object"
+      },
       "Rate": {
         "description": "Return components in domain units, with no quotient for zero denominator.",
         "properties": {
@@ -34529,6 +35397,76 @@
         ],
         "title": "RecordedHeaterSample",
         "type": "object"
+      },
+      "RedactedValidationError": {
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "detail": {
+                "const": "request_validation_failed",
+                "type": "string"
+              },
+              "errors": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "loc": {
+                      "items": {
+                        "anyOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "integer"
+                          }
+                        ]
+                      },
+                      "title": "Location",
+                      "type": "array"
+                    },
+                    "type": {
+                      "title": "Error Type",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "loc",
+                    "type"
+                  ],
+                  "type": "object"
+                },
+                "minItems": 1,
+                "type": "array"
+              }
+            },
+            "required": [
+              "detail",
+              "errors"
+            ],
+            "type": "object"
+          },
+          {
+            "not": {
+              "required": [
+                "errors"
+              ]
+            },
+            "properties": {
+              "detail": {
+                "not": {
+                  "const": "request_validation_failed"
+                },
+                "pattern": "\\S",
+                "type": "string"
+              }
+            },
+            "required": [
+              "detail"
+            ],
+            "type": "object"
+          }
+        ]
       },
       "RefreshRequest": {
         "additionalProperties": false,
@@ -35894,7 +36832,7 @@
           "collection": {
             "anyOf": [
               {
-                "maxLength": 512,
+                "maxLength": 2048,
                 "type": "string"
               },
               {
@@ -36762,6 +37700,97 @@
         "title": "SearchStatus",
         "type": "object"
       },
+      "SemanticNeighbor": {
+        "properties": {
+          "evidence_kind": {
+            "const": "semantic",
+            "title": "Evidence Kind",
+            "type": "string"
+          },
+          "model": {
+            "$ref": "#/components/schemas/SimilarityModelRef"
+          },
+          "score": {
+            "title": "Score",
+            "type": "number"
+          }
+        },
+        "required": [
+          "model",
+          "score",
+          "evidence_kind"
+        ],
+        "title": "SemanticNeighbor",
+        "type": "object"
+      },
+      "SemanticNeighbors": {
+        "properties": {
+          "evidence_kind": {
+            "const": "semantic",
+            "title": "Evidence Kind",
+            "type": "string"
+          },
+          "index_state": {
+            "enum": [
+              "ready",
+              "empty",
+              "missing_model_vectors"
+            ],
+            "title": "Index State",
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/SemanticNeighbor"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "scanned": {
+            "title": "Scanned",
+            "type": "integer"
+          },
+          "space_id": {
+            "title": "Space Id",
+            "type": "integer"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "items",
+          "evidence_kind",
+          "space_id",
+          "index_state",
+          "scanned",
+          "truncated"
+        ],
+        "title": "SemanticNeighbors",
+        "type": "object"
+      },
+      "SendDomainError": {
+        "additionalProperties": false,
+        "properties": {
+          "detail": {
+            "enum": [
+              "integer_out_of_range",
+              "spool_id_invalid",
+              "spool_plan_mixes_whole_print_and_tools",
+              "spool_plan_duplicate_tool",
+              "spool_plan_unknown_tool"
+            ],
+            "title": "Detail",
+            "type": "string"
+          }
+        },
+        "required": [
+          "detail"
+        ],
+        "title": "SendDomainError",
+        "type": "object"
+      },
       "SendToPrinter": {
         "additionalProperties": false,
         "properties": {
@@ -36889,6 +37918,63 @@
           "file_id"
         ],
         "title": "SendToPrinter",
+        "type": "object"
+      },
+      "SendValidationError": {
+        "additionalProperties": false,
+        "properties": {
+          "detail": {
+            "const": "request_validation_failed",
+            "title": "Detail",
+            "type": "string"
+          },
+          "errors": {
+            "items": {
+              "$ref": "#/components/schemas/SendValidationIssue"
+            },
+            "minItems": 1,
+            "title": "Errors",
+            "type": "array"
+          }
+        },
+        "required": [
+          "detail",
+          "errors"
+        ],
+        "title": "SendValidationError",
+        "type": "object"
+      },
+      "SendValidationIssue": {
+        "properties": {
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "title": "Loc",
+            "type": "array"
+          },
+          "msg": {
+            "title": "Msg",
+            "type": "string"
+          },
+          "type": {
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "loc",
+          "type",
+          "msg"
+        ],
+        "title": "SendValidationIssue",
         "type": "object"
       },
       "SensorRead": {
@@ -39560,6 +40646,191 @@
         "title": "SimilarityCandidateRead",
         "type": "object"
       },
+      "SimilarityCapabilities": {
+        "properties": {
+          "embedding_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Embedding Reason"
+          },
+          "local_embeddings": {
+            "title": "Local Embeddings",
+            "type": "boolean"
+          },
+          "multipart_resolution": {
+            "title": "Multipart Resolution",
+            "type": "boolean"
+          },
+          "step": {
+            "title": "Step",
+            "type": "boolean"
+          },
+          "text_to_shape": {
+            "title": "Text To Shape",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "multipart_resolution",
+          "step",
+          "local_embeddings",
+          "text_to_shape",
+          "embedding_reason"
+        ],
+        "title": "SimilarityCapabilities",
+        "type": "object"
+      },
+      "SimilarityCheckpoint": {
+        "additionalProperties": true,
+        "description": "Run progress. Other keys are resume positions, not a stable contract.",
+        "properties": {
+          "embedding_failure_code": {
+            "title": "Embedding Failure Code",
+            "type": "string"
+          }
+        },
+        "title": "SimilarityCheckpoint",
+        "type": "object"
+      },
+      "SimilarityCounters": {
+        "additionalProperties": true,
+        "description": "Work counted so far. A phase that has not reported omits its counters.",
+        "properties": {
+          "artifacts_processed": {
+            "title": "Artifacts Processed",
+            "type": "integer"
+          },
+          "cached": {
+            "title": "Cached",
+            "type": "integer"
+          },
+          "candidates": {
+            "title": "Candidates",
+            "type": "integer"
+          },
+          "embedded": {
+            "title": "Embedded",
+            "type": "integer"
+          },
+          "embedding_cached": {
+            "title": "Embedding Cached",
+            "type": "integer"
+          },
+          "embedding_failed": {
+            "title": "Embedding Failed",
+            "type": "integer"
+          },
+          "embedding_stale": {
+            "title": "Embedding Stale",
+            "type": "integer"
+          },
+          "failed": {
+            "title": "Failed",
+            "type": "integer"
+          },
+          "implied_by_whole": {
+            "title": "Implied By Whole",
+            "type": "integer"
+          },
+          "observations": {
+            "title": "Observations",
+            "type": "integer"
+          },
+          "partial": {
+            "title": "Partial",
+            "type": "integer"
+          },
+          "ready": {
+            "title": "Ready",
+            "type": "integer"
+          },
+          "rejected_by_cloud": {
+            "title": "Rejected By Cloud",
+            "type": "integer"
+          },
+          "shortlisted": {
+            "title": "Shortlisted",
+            "type": "integer"
+          },
+          "skipped_by_budget": {
+            "title": "Skipped By Budget",
+            "type": "integer"
+          },
+          "stale": {
+            "title": "Stale",
+            "type": "integer"
+          },
+          "unsupported": {
+            "title": "Unsupported",
+            "type": "integer"
+          },
+          "verification_cached": {
+            "title": "Verification Cached",
+            "type": "integer"
+          },
+          "verification_failed": {
+            "title": "Verification Failed",
+            "type": "integer"
+          },
+          "verified": {
+            "title": "Verified",
+            "type": "integer"
+          }
+        },
+        "title": "SimilarityCounters",
+        "type": "object"
+      },
+      "SimilarityDecisionResult": {
+        "properties": {
+          "candidate": {
+            "$ref": "#/components/schemas/SimilarityCandidateDetail"
+          },
+          "decision_id": {
+            "title": "Decision Id",
+            "type": "integer"
+          },
+          "resolution_kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "evidence_only",
+                  "multipart"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolution Kind"
+          },
+          "target_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Id"
+          }
+        },
+        "required": [
+          "decision_id",
+          "resolution_kind",
+          "target_id",
+          "candidate"
+        ],
+        "title": "SimilarityDecisionResult",
+        "type": "object"
+      },
       "SimilarityEvidence": {
         "additionalProperties": true,
         "properties": {
@@ -39877,6 +41148,372 @@
         "title": "SimilarityPart",
         "type": "object"
       },
+      "SimilarityQueryResult": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/SimilarityCandidateRead"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          },
+          "run": {
+            "$ref": "#/components/schemas/SimilarityRunRead"
+          }
+        },
+        "required": [
+          "items",
+          "next_cursor",
+          "run"
+        ],
+        "title": "SimilarityQueryResult",
+        "type": "object"
+      },
+      "SimilarityRunPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/SimilarityRunRead"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "title": "SimilarityRunPage",
+        "type": "object"
+      },
+      "SimilarityRunRead": {
+        "properties": {
+          "actor_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actor Id"
+          },
+          "algorithm_version": {
+            "title": "Algorithm Version",
+            "type": "string"
+          },
+          "cancel_requested": {
+            "title": "Cancel Requested",
+            "type": "boolean"
+          },
+          "checkpoint": {
+            "$ref": "#/components/schemas/SimilarityCheckpoint"
+          },
+          "counters": {
+            "$ref": "#/components/schemas/SimilarityCounters"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "cutoff": {
+            "format": "date-time",
+            "title": "Cutoff",
+            "type": "string"
+          },
+          "failure_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failure Code"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "peak_rss_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Peak Rss Bytes"
+          },
+          "phase": {
+            "enum": [
+              "fingerprint",
+              "embeddings",
+              "candidates"
+            ],
+            "title": "Phase",
+            "type": "string"
+          },
+          "scope": {
+            "enum": [
+              "library",
+              "collections",
+              "models",
+              "sources"
+            ],
+            "title": "Scope",
+            "type": "string"
+          },
+          "scope_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Scope Ids",
+            "type": "array"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "state": {
+            "enum": [
+              "queued",
+              "running",
+              "cancelling",
+              "cancelled",
+              "completed",
+              "failed"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "trigger": {
+            "enum": [
+              "manual",
+              "schedule",
+              "ingest"
+            ],
+            "title": "Trigger",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "actor_id",
+          "scope",
+          "scope_ids",
+          "algorithm_version",
+          "state",
+          "phase",
+          "checkpoint",
+          "counters",
+          "cutoff",
+          "cancel_requested",
+          "failure_code",
+          "trigger",
+          "peak_rss_bytes",
+          "created_at",
+          "started_at",
+          "finished_at"
+        ],
+        "title": "SimilarityRunRead",
+        "type": "object"
+      },
+      "SimilaritySelectionPreview": {
+        "description": "Reviewable pairs per class. A class without any pair is omitted.",
+        "properties": {
+          "by_class": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "propertyNames": {
+              "enum": [
+                "identical_geometry",
+                "rescaled",
+                "mirrored",
+                "rescaled_mirrored",
+                "remeshed",
+                "repaired",
+                "similar_shape",
+                "component_of",
+                "plate_of"
+              ]
+            },
+            "title": "By Class",
+            "type": "object"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total",
+          "by_class"
+        ],
+        "title": "SimilaritySelectionPreview",
+        "type": "object"
+      },
+      "SimilaritySelectionRead": {
+        "properties": {
+          "class_overrides": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "propertyNames": {
+              "enum": [
+                "identical_geometry",
+                "rescaled",
+                "mirrored",
+                "rescaled_mirrored",
+                "remeshed",
+                "repaired",
+                "similar_shape",
+                "component_of",
+                "plate_of"
+              ]
+            },
+            "title": "Class Overrides",
+            "type": "object"
+          },
+          "minimum_confidence": {
+            "title": "Minimum Confidence",
+            "type": "number"
+          }
+        },
+        "required": [
+          "minimum_confidence",
+          "class_overrides"
+        ],
+        "title": "SimilaritySelectionRead",
+        "type": "object"
+      },
+      "SimilaritySettingsRead": {
+        "properties": {
+          "class_overrides": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "propertyNames": {
+              "enum": [
+                "identical_geometry",
+                "rescaled",
+                "mirrored",
+                "rescaled_mirrored",
+                "remeshed",
+                "repaired",
+                "similar_shape",
+                "component_of",
+                "plate_of"
+              ]
+            },
+            "title": "Class Overrides",
+            "type": "object"
+          },
+          "embeddings_enabled": {
+            "title": "Embeddings Enabled",
+            "type": "boolean"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "fingerprint_on_ingest": {
+            "title": "Fingerprint On Ingest",
+            "type": "boolean"
+          },
+          "max_candidates": {
+            "title": "Max Candidates",
+            "type": "integer"
+          },
+          "minimum_confidence": {
+            "title": "Minimum Confidence",
+            "type": "number"
+          },
+          "page_size": {
+            "title": "Page Size",
+            "type": "integer"
+          },
+          "sample_points": {
+            "title": "Sample Points",
+            "type": "integer"
+          },
+          "schedule_hours": {
+            "title": "Schedule Hours",
+            "type": "integer"
+          },
+          "triangle_cap": {
+            "title": "Triangle Cap",
+            "type": "integer"
+          },
+          "voxel_resolution": {
+            "const": 64,
+            "title": "Voxel Resolution",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "minimum_confidence",
+          "class_overrides",
+          "enabled",
+          "fingerprint_on_ingest",
+          "triangle_cap",
+          "sample_points",
+          "voxel_resolution",
+          "max_candidates",
+          "page_size",
+          "schedule_hours",
+          "embeddings_enabled"
+        ],
+        "title": "SimilaritySettingsRead",
+        "type": "object"
+      },
       "SimilaritySource": {
         "properties": {
           "component_index": {
@@ -39941,6 +41578,54 @@
           "watertight"
         ],
         "title": "SimilaritySource",
+        "type": "object"
+      },
+      "SimilarityStatusRead": {
+        "description": "Installation state. Only an administrator receives ``settings``.",
+        "properties": {
+          "algorithm_version": {
+            "title": "Algorithm Version",
+            "type": "string"
+          },
+          "capabilities": {
+            "$ref": "#/components/schemas/SimilarityCapabilities"
+          },
+          "embeddings_enabled": {
+            "title": "Embeddings Enabled",
+            "type": "boolean"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "pending_fingerprints": {
+            "title": "Pending Fingerprints",
+            "type": "integer"
+          },
+          "selection": {
+            "$ref": "#/components/schemas/SimilaritySelectionRead"
+          },
+          "settings": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SimilaritySettingsRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "enabled",
+          "embeddings_enabled",
+          "algorithm_version",
+          "capabilities",
+          "pending_fingerprints",
+          "selection",
+          "settings"
+        ],
+        "title": "SimilarityStatusRead",
         "type": "object"
       },
       "SlicedGeometry": {
@@ -41701,6 +43386,30 @@
         "title": "StorageUsageRead",
         "type": "object"
       },
+      "StorageWriteState": {
+        "description": "Whether this storage accepts new files, and what has to happen if not.",
+        "enum": [
+          "ready",
+          "roots_unconfirmed",
+          "restart_pending",
+          "blocked"
+        ],
+        "title": "StorageWriteState",
+        "type": "string"
+      },
+      "StorageWriteStateRead": {
+        "description": "What the storage layer allows; paths and causes stay with administrators.\n\nMaintenance is not part of it: a restore refuses uploads while this is\n``ready``.",
+        "properties": {
+          "state": {
+            "$ref": "#/components/schemas/StorageWriteState"
+          }
+        },
+        "required": [
+          "state"
+        ],
+        "title": "StorageWriteStateRead",
+        "type": "object"
+      },
       "SubjectType": {
         "enum": [
           "model",
@@ -43282,6 +44991,51 @@
         "title": "UseAvailability",
         "type": "object"
       },
+      "UserAccessCounts": {
+        "description": "How much one person was given; an administrator opens everything besides.",
+        "properties": {
+          "collections": {
+            "title": "Collections",
+            "type": "integer"
+          },
+          "printers": {
+            "title": "Printers",
+            "type": "integer"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "user_id",
+          "collections",
+          "printers"
+        ],
+        "title": "UserAccessCounts",
+        "type": "object"
+      },
+      "UserAccessOverview": {
+        "properties": {
+          "printer_count": {
+            "title": "Printer Count",
+            "type": "integer"
+          },
+          "users": {
+            "items": {
+              "$ref": "#/components/schemas/UserAccessCounts"
+            },
+            "title": "Users",
+            "type": "array"
+          }
+        },
+        "required": [
+          "printer_count",
+          "users"
+        ],
+        "title": "UserAccessOverview",
+        "type": "object"
+      },
       "UserCreate": {
         "additionalProperties": false,
         "properties": {
@@ -43331,6 +45085,59 @@
           "password"
         ],
         "title": "UserPasswordUpdate",
+        "type": "object"
+      },
+      "UserPrinterAccess": {
+        "description": "One printer as one person sees it; ``None`` is no grant at all.",
+        "properties": {
+          "camera_role": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CameraRole"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "group": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "printer_id": {
+            "title": "Printer Id",
+            "type": "integer"
+          },
+          "role": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PrinterRole"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "printer_id",
+          "name",
+          "group",
+          "role",
+          "camera_role"
+        ],
+        "title": "UserPrinterAccess",
         "type": "object"
       },
       "UserRead": {
@@ -45729,6 +47536,32 @@
         ]
       }
     },
+    "/api/v1/admin/user-access": {
+      "get": {
+        "operationId": "read_user_access_api_v1_admin_user_access_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserAccessOverview"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Count what each account was given",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
     "/api/v1/admin/users": {
       "get": {
         "operationId": "list_users_api_v1_admin_users_get",
@@ -45908,6 +47741,130 @@
         ]
       }
     },
+    "/api/v1/admin/users/{user_id}/collections": {
+      "get": {
+        "operationId": "list_user_collections_api_v1_admin_users__user_id__collections_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "title": "User Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 2048,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CollectionGrantPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "List the collections shared with one account",
+        "tags": [
+          "admin"
+        ]
+      },
+      "post": {
+        "operationId": "grant_user_collections_api_v1_admin_users__user_id__collections_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "title": "User Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CollectionGrantCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Share several collections with one account",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
     "/api/v1/admin/users/{user_id}/password": {
       "post": {
         "operationId": "reset_user_password_api_v1_admin_users__user_id__password_post",
@@ -45960,6 +47917,57 @@
           }
         ],
         "summary": "Reset User Password",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/v1/admin/users/{user_id}/printers": {
+      "get": {
+        "operationId": "list_user_printers_api_v1_admin_users__user_id__printers_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "title": "User Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/UserPrinterAccess"
+                  },
+                  "title": "Response List User Printers Api V1 Admin Users  User Id  Printers Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "List every printer with one account's access to it",
         "tags": [
           "admin"
         ]
@@ -46223,12 +48231,7 @@
           }
         ],
         "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            },
+          "204": {
             "description": "Successful Response"
           },
           "422": {
@@ -47260,6 +49263,62 @@
                 }
               ],
               "title": "Slicer Name"
+            }
+          },
+          {
+            "description": "Return only the first groups of a metric with one group per Model or collection, sorted before the cut. `ranking` then describes every group. Omit it to read them all.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 100,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Return only the first groups of a metric with one group per Model or collection, sorted before the cut. `ranking` then describes every group. Omit it to read them all.",
+              "title": "Limit"
+            }
+          },
+          {
+            "description": "With `limit`: a name or measure. Defaults to the metric's.",
+            "in": "query",
+            "name": "sort_by",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/RankingSort"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "With `limit`: a name or measure. Defaults to the metric's.",
+              "title": "Sort By"
+            }
+          },
+          {
+            "description": "With `limit`: names start at A, measures at the largest.",
+            "in": "query",
+            "name": "direction",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/SortDirection"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "With `limit`: names start at A, measures at the largest.",
+              "title": "Direction"
             }
           }
         ],
@@ -48807,12 +50866,7 @@
           }
         ],
         "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            },
+          "302": {
             "description": "Successful Response"
           },
           "422": {
@@ -48836,12 +50890,7 @@
       "get": {
         "operationId": "oidc_login_api_v1_auth_oidc_login_get",
         "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            },
+          "302": {
             "description": "Successful Response"
           }
         },
@@ -50585,6 +52634,42 @@
               "title": "Collection Id",
               "type": "integer"
             }
+          },
+          {
+            "description": "Strong aggregate ETag from the detail response.",
+            "in": "header",
+            "name": "if-match",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Strong aggregate ETag from the detail response.",
+              "title": "If-Match"
+            }
+          },
+          {
+            "description": "conditional-v1 requires If-Match. Omission retains unprotected legacy compatibility.",
+            "in": "header",
+            "name": "X-PrintStash-Edit-Contract",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "conditional-v1 requires If-Match. Omission retains unprotected legacy compatibility.",
+              "title": "X-Printstash-Edit-Contract"
+            }
           }
         ],
         "requestBody": {
@@ -50705,6 +52790,42 @@
             "schema": {
               "title": "Collection Id",
               "type": "integer"
+            }
+          },
+          {
+            "description": "Strong aggregate ETag from the detail response.",
+            "in": "header",
+            "name": "if-match",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Strong aggregate ETag from the detail response.",
+              "title": "If-Match"
+            }
+          },
+          {
+            "description": "conditional-v1 requires If-Match. Omission retains unprotected legacy compatibility.",
+            "in": "header",
+            "name": "X-PrintStash-Edit-Contract",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "conditional-v1 requires If-Match. Omission retains unprotected legacy compatibility.",
+              "title": "X-Printstash-Edit-Contract"
             }
           }
         ],
@@ -51179,6 +53300,42 @@
               "title": "Collection Id",
               "type": "integer"
             }
+          },
+          {
+            "description": "Strong aggregate ETag from the detail response.",
+            "in": "header",
+            "name": "if-match",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Strong aggregate ETag from the detail response.",
+              "title": "If-Match"
+            }
+          },
+          {
+            "description": "conditional-v1 requires If-Match. Omission retains unprotected legacy compatibility.",
+            "in": "header",
+            "name": "X-PrintStash-Edit-Contract",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "conditional-v1 requires If-Match. Omission retains unprotected legacy compatibility.",
+              "title": "X-Printstash-Edit-Contract"
+            }
           }
         ],
         "requestBody": {
@@ -51276,6 +53433,42 @@
             "schema": {
               "title": "Collection Id",
               "type": "integer"
+            }
+          },
+          {
+            "description": "Strong aggregate ETag from the detail response.",
+            "in": "header",
+            "name": "if-match",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Strong aggregate ETag from the detail response.",
+              "title": "If-Match"
+            }
+          },
+          {
+            "description": "conditional-v1 requires If-Match. Omission retains unprotected legacy compatibility.",
+            "in": "header",
+            "name": "X-PrintStash-Edit-Contract",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "conditional-v1 requires If-Match. Omission retains unprotected legacy compatibility.",
+              "title": "X-Printstash-Edit-Contract"
             }
           }
         ],
@@ -51573,7 +53766,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/RedactedValidationError"
                 }
               }
             },
@@ -51619,7 +53812,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/RedactedValidationError"
                 }
               }
             },
@@ -51670,7 +53863,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/RedactedValidationError"
                 }
               }
             },
@@ -51744,7 +53937,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/RedactedValidationError"
                 }
               }
             },
@@ -51790,7 +53983,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/RedactedValidationError"
                 }
               }
             },
@@ -51837,7 +54030,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/RedactedValidationError"
                 }
               }
             },
@@ -51894,7 +54087,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/RedactedValidationError"
                 }
               }
             },
@@ -51951,7 +54144,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/RedactedValidationError"
                 }
               }
             },
@@ -52008,7 +54201,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/RedactedValidationError"
                 }
               }
             },
@@ -52459,6 +54652,122 @@
         ]
       }
     },
+    "/api/v1/config/mcp/access": {
+      "get": {
+        "operationId": "read_mcp_access_api_v1_config_mcp_access_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/McpAccessRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Read whether assistants can connect and the saved address",
+        "tags": [
+          "config"
+        ]
+      },
+      "put": {
+        "operationId": "update_mcp_access_api_v1_config_mcp_access_put",
+        "parameters": [
+          {
+            "description": "Strong aggregate ETag from the detail response.",
+            "in": "header",
+            "name": "if-match",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Strong aggregate ETag from the detail response.",
+              "title": "If-Match"
+            }
+          },
+          {
+            "description": "conditional-v1 requires If-Match. Omission retains unprotected legacy compatibility.",
+            "in": "header",
+            "name": "X-PrintStash-Edit-Contract",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "conditional-v1 requires If-Match. Omission retains unprotected legacy compatibility.",
+              "title": "X-Printstash-Edit-Contract"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/McpAccessOn"
+                  },
+                  {
+                    "$ref": "#/components/schemas/McpAccessOff"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/McpAccessRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Let assistants connect at an address, or turn them off",
+        "tags": [
+          "config"
+        ]
+      }
+    },
     "/api/v1/config/mesh-workers": {
       "delete": {
         "operationId": "reset_mesh_workers_api_v1_config_mesh_workers_delete",
@@ -52634,6 +54943,52 @@
           }
         ],
         "summary": "Update Mesh Workers",
+        "tags": [
+          "config"
+        ]
+      }
+    },
+    "/api/v1/config/oidc/check": {
+      "post": {
+        "operationId": "check_oidc_provider_api_v1_config_oidc_check_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OIDCCheckRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OIDCCheckRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Read a sign-in provider's public configuration without saving it",
         "tags": [
           "config"
         ]
@@ -53893,6 +56248,25 @@
       },
       "post": {
         "operationId": "create_document_api_v1_documents_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -54484,7 +56858,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/RedactedValidationError"
                 }
               }
             },
@@ -54528,7 +56902,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/RedactedValidationError"
                 }
               }
             },
@@ -54575,7 +56949,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/RedactedValidationError"
                 }
               }
             },
@@ -54630,7 +57004,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/RedactedValidationError"
                 }
               }
             },
@@ -54687,7 +57061,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/RedactedValidationError"
                 }
               }
             },
@@ -54744,7 +57118,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/RedactedValidationError"
                 }
               }
             },
@@ -54815,7 +57189,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/RedactedValidationError"
                 }
               }
             },
@@ -56068,7 +58442,7 @@
     },
     "/api/v1/files/{file_id}/plates": {
       "get": {
-        "description": "Each plate's number, name, object count, preview and rectangle of the build, as Bambu Studio and its forks lay a project's plates out. The list is empty until the `plates` derivative is `ready`; `skipped` means the package is not a slicer project.",
+        "description": "Each plate's number, name, object count, preview and rectangle of the build, as Bambu Studio and its forks lay a project's plates out. The list is empty until the `plates` derivative is `ready`; `skipped` means the package is not a slicer project. When `placement_issue` is set the plates could not be tied to the build: every `region` is null and the names and previews are only what the slicer saved.",
         "operationId": "file_plates_api_v1_files__file_id__plates_get",
         "parameters": [
           {
@@ -56879,6 +59253,25 @@
     "/api/v1/fleet/batches": {
       "post": {
         "operationId": "create_batch_api_v1_fleet_batches_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -56899,6 +59292,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BatchConflict"
+                }
+              }
+            },
+            "description": "Conflict"
           },
           "422": {
             "content": {
@@ -62112,6 +64515,53 @@
         ]
       }
     },
+    "/api/v1/models/batch/restore": {
+      "post": {
+        "description": "Restores each given model under the rules of a single restore. A model that is missing, held by a purge or bound for a collection the caller may not edit is reported in `failed`, and the others are still restored. A model that is already live counts as restored and is left unchanged, so the request can be repeated.",
+        "operationId": "batch_restore_models_api_v1_models_batch_restore_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ModelBatchRestore"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelBatchResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Restore several models from the trash",
+        "tags": [
+          "models"
+        ]
+      }
+    },
     "/api/v1/models/batch/revision-labels": {
       "patch": {
         "operationId": "batch_set_revision_labels_api_v1_models_batch_revision_labels_patch",
@@ -62234,7 +64684,7 @@
             "schema": {
               "anyOf": [
                 {
-                  "maxLength": 512,
+                  "maxLength": 2048,
                   "type": "string"
                 },
                 {
@@ -62717,6 +65167,59 @@
         ]
       }
     },
+    "/api/v1/models/browse/card-revisions": {
+      "get": {
+        "operationId": "browse_card_revisions_api_v1_models_browse_card_revisions_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "model_id",
+            "required": true,
+            "schema": {
+              "items": {
+                "exclusiveMinimum": 0,
+                "type": "integer"
+              },
+              "maxItems": 100,
+              "minItems": 1,
+              "title": "Model Id",
+              "type": "array"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BrowseCardRevisionsRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Read the G-code revision each displayed card shows, with its print outcomes",
+        "tags": [
+          "models"
+        ]
+      }
+    },
     "/api/v1/models/browse/collection-preview": {
       "get": {
         "operationId": "collection_preview_api_v1_models_browse_collection_preview_get",
@@ -62787,6 +65290,500 @@
           }
         ],
         "summary": "Check library catalog and authorization revisions",
+        "tags": [
+          "models"
+        ]
+      }
+    },
+    "/api/v1/models/browse/selection": {
+      "get": {
+        "operationId": "browse_selection_api_v1_models_browse_selection_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "collection",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 2048,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Collection"
+            }
+          },
+          {
+            "in": "query",
+            "name": "direct",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Direct",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "tag",
+            "required": false,
+            "schema": {
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 64,
+              "title": "Tag",
+              "type": "array"
+            }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 512,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Q"
+            }
+          },
+          {
+            "in": "query",
+            "name": "printer_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "exclusiveMinimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Printer Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "printer_presence",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "any",
+                    "none"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Printer Presence"
+            }
+          },
+          {
+            "in": "query",
+            "name": "favorites",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Favorites",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "file_type",
+            "required": false,
+            "schema": {
+              "items": {
+                "$ref": "#/components/schemas/FileType"
+              },
+              "title": "File Type",
+              "type": "array"
+            }
+          },
+          {
+            "in": "query",
+            "name": "material_type",
+            "required": false,
+            "schema": {
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 64,
+              "title": "Material Type",
+              "type": "array"
+            }
+          },
+          {
+            "in": "query",
+            "name": "slicer_name",
+            "required": false,
+            "schema": {
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 64,
+              "title": "Slicer Name",
+              "type": "array"
+            }
+          },
+          {
+            "in": "query",
+            "name": "printer_model",
+            "required": false,
+            "schema": {
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 64,
+              "title": "Printer Model",
+              "type": "array"
+            }
+          },
+          {
+            "in": "query",
+            "name": "revision_status",
+            "required": false,
+            "schema": {
+              "items": {
+                "$ref": "#/components/schemas/FileRevisionStatus"
+              },
+              "title": "Revision Status",
+              "type": "array"
+            }
+          },
+          {
+            "in": "query",
+            "name": "printed",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Printed"
+            }
+          },
+          {
+            "in": "query",
+            "name": "print_outcome",
+            "required": false,
+            "schema": {
+              "items": {
+                "$ref": "#/components/schemas/PrintJobState"
+              },
+              "title": "Print Outcome",
+              "type": "array"
+            }
+          },
+          {
+            "in": "query",
+            "name": "storage",
+            "required": false,
+            "schema": {
+              "items": {
+                "enum": [
+                  "vault",
+                  "external"
+                ],
+                "type": "string"
+              },
+              "title": "Storage",
+              "type": "array"
+            }
+          },
+          {
+            "in": "query",
+            "name": "uploaded_after",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Uploaded After"
+            }
+          },
+          {
+            "in": "query",
+            "name": "uploaded_before",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Uploaded Before"
+            }
+          },
+          {
+            "description": "Inclusive finished_at lower bound; UTC when no offset is supplied.",
+            "in": "query",
+            "name": "printed_after",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Inclusive finished_at lower bound; UTC when no offset is supplied.",
+              "title": "Printed After"
+            }
+          },
+          {
+            "description": "Exclusive finished_at upper bound.",
+            "in": "query",
+            "name": "printed_before",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Exclusive finished_at upper bound.",
+              "title": "Printed Before"
+            }
+          },
+          {
+            "description": "Inclusive actual PrintJob duration; null durations do not match.",
+            "in": "query",
+            "name": "print_duration_min_s",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 2147483647,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Inclusive actual PrintJob duration; null durations do not match.",
+              "title": "Print Duration Min S"
+            }
+          },
+          {
+            "description": "Exclusive actual PrintJob duration: under three hours is 10800.",
+            "in": "query",
+            "name": "print_duration_max_s",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 2147483647,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Exclusive actual PrintJob duration: under three hours is 10800.",
+              "title": "Print Duration Max S"
+            }
+          },
+          {
+            "in": "query",
+            "name": "has_similar_candidates",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Has Similar Candidates"
+            }
+          },
+          {
+            "in": "query",
+            "name": "untagged",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Untagged",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "extent_x",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/ModelDimensionRange"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Extent X"
+            }
+          },
+          {
+            "in": "query",
+            "name": "extent_y",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/ModelDimensionRange"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Extent Y"
+            }
+          },
+          {
+            "in": "query",
+            "name": "extent_z",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/ModelDimensionRange"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Extent Z"
+            }
+          },
+          {
+            "description": "Expand an empty direct listing to its subtree in the same read.",
+            "in": "query",
+            "name": "auto_scope",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Expand an empty direct listing to its subtree in the same read.",
+              "title": "Auto Scope",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "view",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/LibraryView",
+              "default": "all"
+            }
+          },
+          {
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/ModelSort",
+              "default": "date-desc"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 10000,
+              "maximum": 10000,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 4096,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BrowseSelectionPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Batch-action facts of every item a library view lists",
         "tags": [
           "models"
         ]
@@ -66131,7 +69128,7 @@
         ]
       },
       "patch": {
-        "description": "Updates G-code revision fields for a file under a model. Only G-code files are supported. Marking a file recommended clears the marker from the other G-code files of its Design Version. The marker is never simply removed: unmarking the recommended Revision returns 409 recommended_revision_required; mark another Revision instead.",
+        "description": "Updates G-code revision fields for a file under a model. Only G-code files are supported. Marking a file recommended clears the marker from the other G-code files of its Design Version. The marker only moves: is_recommended false leaves it where it is.",
         "operationId": "update_file_revision_api_v1_models__model_id__files__file_id__revision_patch",
         "parameters": [
           {
@@ -66264,7 +69261,7 @@
     },
     "/api/v1/models/{model_id}/gcode-revisions": {
       "post": {
-        "description": "Uploads a new sliced G-code artifact directly onto the target model. Manual revisions default to needs_test unless another status is provided.",
+        "description": "Uploads a new sliced G-code artifact directly onto the target model. Manual revisions default to needs_test unless another status is provided. A library API key or a connected assistant can only add a needs_test revision and cannot mark it recommended.",
         "operationId": "add_gcode_revision_api_v1_models__model_id__gcode_revisions_post",
         "parameters": [
           {
@@ -66584,7 +69581,18 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/HTTPValidationError"
+                    },
+                    {
+                      "const": {
+                        "detail": {
+                          "code": "printer_required"
+                        }
+                      }
+                    }
+                  ]
                 }
               }
             },
@@ -67329,6 +70337,36 @@
               "title": "Model Id",
               "type": "integer"
             }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "before_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 9223372036854775807,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Before Id"
+            }
           }
         ],
         "responses": {
@@ -67472,7 +70510,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/SimilarityCandidatePage"
+                }
               }
             },
             "description": "Successful Response"
@@ -67595,7 +70635,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/SimilarityQueryResult"
+                }
               }
             },
             "description": "Successful Response"
@@ -69868,7 +72910,7 @@
             "schema": {
               "anyOf": [
                 {
-                  "maxLength": 512,
+                  "maxLength": 2048,
                   "type": "string"
                 },
                 {
@@ -70392,7 +73434,7 @@
             "schema": {
               "anyOf": [
                 {
-                  "maxLength": 512,
+                  "maxLength": 2048,
                   "type": "string"
                 },
                 {
@@ -70962,7 +74004,7 @@
             "schema": {
               "anyOf": [
                 {
-                  "maxLength": 512,
+                  "maxLength": 2048,
                   "type": "string"
                 },
                 {
@@ -71619,6 +74661,62 @@
           }
         ],
         "summary": "Delete Template",
+        "tags": [
+          "pricing-templates"
+        ]
+      },
+      "put": {
+        "description": "Replace a template, unless someone else changed it since it was read.",
+        "operationId": "update_template_api_v1_pricing_templates__template_id__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "template_id",
+            "required": true,
+            "schema": {
+              "title": "Template Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PricingTemplateUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PricingTemplateRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Update Template",
         "tags": [
           "pricing-templates"
         ]
@@ -72592,7 +75690,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/RedactedValidationError"
                 }
               }
             },
@@ -72647,7 +75745,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/RedactedValidationError"
                 }
               }
             },
@@ -72698,7 +75796,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/RedactedValidationError"
                 }
               }
             },
@@ -72748,7 +75846,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/RedactedValidationError"
                 }
               }
             },
@@ -72798,7 +75896,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/RedactedValidationError"
                 }
               }
             },
@@ -72863,7 +75961,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/RedactedValidationError"
                 }
               }
             },
@@ -72913,7 +76011,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/RedactedValidationError"
                 }
               }
             },
@@ -72963,7 +76061,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/RedactedValidationError"
                 }
               }
             },
@@ -73013,7 +76111,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/RedactedValidationError"
                 }
               }
             },
@@ -73268,7 +76366,16 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/HTTPValidationError"
+                    },
+                    {
+                      "const": {
+                        "detail": "request_validation_failed"
+                      }
+                    }
+                  ]
                 }
               }
             },
@@ -73434,7 +76541,7 @@
     },
     "/api/v1/printers/{printer_id}/diagnostics": {
       "get": {
-        "description": "Returns provider support level, configured capabilities, and live configuration/connectivity checks without exposing stored secrets. Bambu LAN is reported as beta/status-control-only until upload/send support is implemented.",
+        "description": "Returns the provider's capabilities, unsupported actions and notes, and live configuration/connectivity checks without exposing stored secrets.",
         "operationId": "printer_diagnostics_api_v1_printers__printer_id__diagnostics_get",
         "parameters": [
           {
@@ -74207,6 +77314,15 @@
               "title": "Printer File Id",
               "type": "integer"
             }
+          },
+          {
+            "description": "Exact delete_etag from the selected printer file.",
+            "in": "header",
+            "name": "If-Match",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -74224,6 +77340,9 @@
             },
             "description": "Successful Response"
           },
+          "412": {
+            "description": "The selected file has changed. Refresh the selection."
+          },
           "422": {
             "content": {
               "application/json": {
@@ -74233,6 +77352,9 @@
               }
             },
             "description": "Validation Error"
+          },
+          "428": {
+            "description": "The If-Match header is required."
           }
         },
         "security": [
@@ -74963,11 +78085,19 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/SendDomainError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/SendValidationError"
+                    }
+                  ],
+                  "title": "Response 422 Send To Printer Api V1 Printers  Printer Id  Send Post"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Unprocessable Content"
           }
         },
         "security": [
@@ -78619,7 +81749,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/SimilarityDecisionResult"
+                }
               }
             },
             "description": "Successful Response"
@@ -78685,7 +81817,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/SimilarityRunPage"
+                }
               }
             },
             "description": "Successful Response"
@@ -78727,7 +81861,9 @@
           "202": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/SimilarityRunRead"
+                }
               }
             },
             "description": "Successful Response"
@@ -78774,7 +81910,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/SimilarityRunRead"
+                }
               }
             },
             "description": "Successful Response"
@@ -78821,7 +81959,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/SimilarityRunRead"
+                }
               }
             },
             "description": "Successful Response"
@@ -78865,7 +82005,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/SemanticNeighbors"
+                }
               }
             },
             "description": "Successful Response"
@@ -78909,7 +82051,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/SimilaritySelectionPreview"
+                }
               }
             },
             "description": "Successful Response"
@@ -78955,7 +82099,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/SimilaritySettingsRead"
+                }
               }
             },
             "description": "Successful Response"
@@ -78989,7 +82135,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/SimilarityStatusRead"
+                }
               }
             },
             "description": "Successful Response"
@@ -81599,6 +84747,32 @@
         ]
       }
     },
+    "/api/v1/storage/write-state": {
+      "get": {
+        "operationId": "read_write_state_api_v1_storage_write_state_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StorageWriteStateRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Read whether the storage layer accepts new files",
+        "tags": [
+          "storage"
+        ]
+      }
+    },
     "/api/v1/subjects/{subject_type}/{subject_id}/caption": {
       "get": {
         "operationId": "read_caption_api_v1_subjects__subject_type___subject_id__caption_get",
@@ -81616,6 +84790,7 @@
             "name": "subject_id",
             "required": true,
             "schema": {
+              "maximum": 9223372036854775807,
               "minimum": 1,
               "title": "Subject Id",
               "type": "integer"
@@ -81670,6 +84845,7 @@
             "name": "subject_id",
             "required": true,
             "schema": {
+              "maximum": 9223372036854775807,
               "minimum": 1,
               "title": "Subject Id",
               "type": "integer"

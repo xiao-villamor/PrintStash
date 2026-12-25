@@ -34,6 +34,8 @@ const CAUSES = {
   invalid_3mf: "file",
   project_profile_malformed: "file",
   project_profile_limits: "too_large",
+  plate_layout_malformed: "file",
+  plate_layout_limits: "too_large",
   tessellation_failed: "file",
   resource_limit: "too_large",
   scene_resource_limit: "too_large",

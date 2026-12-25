@@ -16,6 +16,14 @@ pull request that does not link an accepted issue, without review. -->
 
 - 
 
+## Visual changes
+
+<!-- For a change people can see: a before/after PNG pair for a layout or
+state, a GIF of up to 15 seconds for an interaction or motion. Drag files
+here, or follow .agents/skills/deliver-printstash/references/visual-evidence.md.
+Use synthetic data only: published images are public and permanent.
+Otherwise write "None" and why. -->
+
 ## Testing
 
 - [ ] `cd backend && ./scripts/test.sh full` green, or not needed
@@ -54,7 +62,7 @@ Format: .agents/skills/create-tests/references/testing.md -->
 
 - [ ] Every new test file opens with a contract header saying what it defends
 - [ ] Every new test asserts **one** behaviour — no name contains "and"
-- [ ] No `skip`/`xfail`/`.skip` without an issue URL, and no commented-out tests
+- [ ] Python tests use neither `skip` nor `xfail`. Any frontend `.skip` links to an issue. No commented-out tests.
 - [ ] Every new endpoint has a 401 row and, if it is role-gated, a 403 row
 
 ### Fixtures and factories

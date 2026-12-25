@@ -135,6 +135,32 @@ class ProviderRun:
 
 
 @dataclass(frozen=True)
+class LastRun:
+    """The newest run a printer knew of when it was asked.
+
+    Asked just before a start is sent, it tells the run that start produces
+    from the one before it, on the printer's own evidence. ``state`` and
+    ``filename`` are what the printer showed at that moment, and ``run_id`` and
+    ``started_at`` (epoch seconds on its clock) name the run when the provider
+    has them. ``history_empty`` says that the printer keeps a history and has
+    recorded no run yet, which a run without an identity does not say.
+    """
+
+    state: str | None
+    filename: str | None
+    run_id: str | None = None
+    started_at: float | None = None
+    history_empty: bool = False
+
+    def __post_init__(self) -> None:
+        _finite_or_none(self.started_at, "start")
+        if self.history_empty and (
+            self.run_id is not None or self.started_at is not None
+        ):
+            raise ValueError("an empty history names no run")
+
+
+@dataclass(frozen=True)
 class HistoryPage:
     """Runs that started after ``since``, oldest first.
 

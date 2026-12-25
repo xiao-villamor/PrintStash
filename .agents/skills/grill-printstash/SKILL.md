@@ -6,10 +6,8 @@ description: >
 
 # Grill PrintStash
 
-Compose [grill-with-docs](../grill-with-docs/SKILL.md) with its
-[grilling](../grilling/SKILL.md) and [domain-modeling](../domain-modeling/SKILL.md)
-references. Use their interview and vocabulary discipline with these local
-sources and settlement rules.
+Use `grill-with-docs`, `grilling` and `domain-modeling` with the local
+sources and settlement rules below.
 
 1. **Ground the questions.** Read the issue or plan and
    [domain guidance](../../../docs/agents/domain.md), then inspect code and
@@ -39,7 +37,7 @@ choosing how the UI reports the result or how a retry behaves.
 
 Use established PrintStash terms and resolve a real naming ambiguity in
 `CONTEXT.md`. Explore a runnable state or layout with
-[prototype](../prototype/SKILL.md) when prose cannot settle the decision.
+`prototype` when prose cannot settle the decision.
 Bring the result back as evidence for the relevant card.
 
 ## Decision write-back

@@ -6,10 +6,12 @@ import { uiText } from "@/lib/locale";
 import { useUiLocale } from "@/lib/i18n";
 
 import { useId, useRef, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import type { DragEvent as ReactDragEvent, FormEvent } from "react";
 import { FileCode2, Upload, X } from "lucide-react";
 
 import { addGcodeRevision } from "@/lib/api";
+import { libraryWrite, savedEntry } from "@/lib/library-changes";
 import { createTask, updateTask } from "@/lib/task-center";
 import { toast } from "@/lib/toast";
 import { formatBytes } from "@/lib/format";
@@ -42,6 +44,7 @@ export function AddGcodeRevisionModal({
   onUploaded: (model: ModelRead) => void;
 }) {
   useUiLocale();
+  const client = useQueryClient();
   const formId = useId();
   const [file, setFile] = useState<File | null>(null);
   const [label, setLabel] = useState("");
@@ -96,7 +99,11 @@ export function AddGcodeRevisionModal({
         status: "running",
         progress: 70,
       });
-      onUploaded(await addGcodeRevision(modelId, form));
+      onUploaded(
+        await libraryWrite(client, savedEntry(client, "model"), () =>
+          addGcodeRevision(modelId, form),
+        ),
+      );
       updateTask(taskId, {
         detail: uiMessage("Revision uploaded"),
         status: "completed",

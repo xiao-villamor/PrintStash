@@ -10,9 +10,9 @@ the dashboard never holds your password or a full-account key.
    the Models the key's owner can view. For a subset of the library, create a
    dedicated non-administrator account and grant it **View** on the chosen
    collections. An administrator's key counts the whole library.
-2. Sign in as that account and open **Settings → Users & Access → API keys**.
-3. Enter a key name such as `Dashboard`, set **Permissions** to
-   **Read library**, and optionally set an expiry date. Select **Generate**.
+2. Sign in as that account and open **Settings → API & assistants**.
+3. Select **Create key** and enter a name such as `Dashboard`. Keep
+   **Read library**, choose when the key expires and select **Create key**.
 4. Copy the key, which starts with `psm_`. PrintStash shows it only once.
 
 A **Read library** key can read the library but cannot upload, edit, sign in,

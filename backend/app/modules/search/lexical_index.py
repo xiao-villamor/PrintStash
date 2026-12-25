@@ -71,11 +71,11 @@ def _record_length(session: Session, old: int, new: int) -> str:
         )
         .returning(col(SearchLexicalState.native_phase))
     )
-    phase = session.execute(change).scalar_one_or_none()
+    phase = session.exec(change).scalar_one_or_none()
     if phase is None:
         # The first document races with other writers to create the singleton.
         state(session)
-        phase = session.execute(change).scalar_one()
+        phase = session.exec(change).scalar_one()
     return phase
 
 
@@ -89,10 +89,12 @@ def _mark_broken(session: Session) -> None:
 
 def _fts_exists(session: Session) -> bool:
     return (
-        session.execute(
+        session.connection()
+        .execute(
             text("SELECT 1 FROM sqlite_master WHERE type='table' AND name=:name"),
             {"name": FTS_NAME},
-        ).first()
+        )
+        .first()
         is not None
     )
 
@@ -100,24 +102,25 @@ def _fts_exists(session: Session) -> bool:
 def _fts_replace(
     session: Session, id: int, old: LexicalFields | None, new: LexicalFields | None
 ) -> None:
+    connection = session.connection()
     # docsize is an exact shadow belonging to our registered FTS table. It
     # distinguishes indexed rows from rows only present in external content
     # while the bounded initial build is still in progress.
     if (
         old is not None
-        and session.execute(
+        and connection.execute(
             text("SELECT 1 FROM search_passages_fts_docsize WHERE id=:id"), {"id": id}
         ).first()
         is not None
     ):
-        session.execute(
+        connection.execute(
             text(
                 "INSERT INTO search_passages_fts(search_passages_fts,rowid,title,tags_text,text) VALUES ('delete',:id,:title,:tags,:text)"
             ),
             {"id": id, "title": old.title, "tags": old.tags, "text": old.text},
         )
     if new is not None:
-        session.execute(
+        connection.execute(
             text(
                 "INSERT INTO search_passages_fts(rowid,title,tags_text,text) VALUES (:id,:title,:tags,:text)"
             ),
@@ -230,8 +233,9 @@ def rebuild_partition(session: Session, *, limit: int = 64) -> int:
     try:
         with session.begin_nested():
             if current.native_phase in {"absent", "broken"} or not _fts_exists(session):
-                session.execute(text("DROP TABLE IF EXISTS search_passages_fts"))
-                session.execute(
+                connection = session.connection()
+                connection.execute(text("DROP TABLE IF EXISTS search_passages_fts"))
+                connection.execute(
                     text(
                         "CREATE VIRTUAL TABLE search_passages_fts USING fts5(title,tags_text,text,content='search_passages',content_rowid='id',tokenize='unicode61 remove_diacritics 0')"
                     )
@@ -243,8 +247,10 @@ def rebuild_partition(session: Session, *, limit: int = 64) -> int:
                 return 0
             rows = session.exec(
                 select(SearchPassage)
-                .where(SearchPassage.id > current.native_after_id, canonical_passage())
-                .order_by(SearchPassage.id)
+                .where(
+                    col(SearchPassage.id) > current.native_after_id, canonical_passage()
+                )
+                .order_by(col(SearchPassage.id))
                 .limit(limit)
             ).all()
             for row in rows:
@@ -252,7 +258,9 @@ def rebuild_partition(session: Session, *, limit: int = 64) -> int:
                 fields = snapshot(row)
                 _fts_replace(session, row.id, fields, fields)
             if rows:
-                current.native_after_id = int(rows[-1].id)
+                last_id = rows[-1].id
+                assert last_id is not None
+                current.native_after_id = last_id
             if len(rows) < limit:
                 current.native_phase = "ready"
             session.add(current)
@@ -274,7 +282,9 @@ def capability(session: Session) -> str:
     # savepoint keeps an optional adapter failure out of the caller transaction.
     try:
         with session.begin_nested():
-            session.execute(text("SELECT rowid FROM search_passages_fts LIMIT 0"))
+            session.connection().execute(
+                text("SELECT rowid FROM search_passages_fts LIMIT 0")
+            )
     except DBAPIError:
         return "ranked_like"
     return "fts5"
@@ -293,7 +303,7 @@ def canonical_passage():
             newer.subject_type == SearchPassage.subject_type,
             newer.subject_id == SearchPassage.subject_id,
             newer.visibility_segment_key == SearchPassage.visibility_segment_key,
-            newer.recipe_version.in_((1, 2)),
+            col(newer.recipe_version).in_((1, 2)),
             newer.recipe_version > SearchPassage.recipe_version,
         )
         .correlate(SearchPassage)

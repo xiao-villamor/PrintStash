@@ -12,7 +12,7 @@ proposed durable wording against current code and decisions.
 
 | Discovery | Owning home |
 | --- | --- |
-| Domain term or relationship | [CONTEXT.md](../../../CONTEXT.md), with [domain-modeling](../domain-modeling/SKILL.md) |
+| Domain term or relationship | [CONTEXT.md](../../../CONTEXT.md), with `domain-modeling` |
 | Product or operator behavior | The owning maintained guide from [docs/README.md](../../../docs/README.md) |
 | Architectural trade-off | The existing decision record or owning architecture guide. Use [domain guidance](../../../docs/agents/domain.md) for a new record. |
 | Always-applicable scoped rule | The narrowest applicable `AGENTS.md` |
@@ -20,7 +20,7 @@ proposed durable wording against current code and decisions.
 
 Prefer correcting the paragraph the change invalidated. Check
 [skills-lock.json](../../../skills-lock.json) before targeting skills and use
-[writing-for-agents](../writing-for-agents/SKILL.md) for local guidance edits.
+`writing-for-agents` for local guidance edits.
 File upstream proposals separately. Confirm new material decisions and new
 public docs before writing. Existing authorization covers already agreed
 changes.
@@ -33,10 +33,11 @@ describes the behavior delivered. Leave each durable rule in one owning home.
 1. **Harvest one fact per note.** Separate a domain term, product claim,
    implementation map, convention, rationale, procedure, and pitfall even
    when they came from one change. Keep evidence with each note.
-2. **Keep what changes future work.** Retain a durable fact a later session
-   needs or a rule that changes an observable decision. Leave historical
-   conversation, benchmarks, and incident details in the private work
-   record. Record a specific trigger and response for a recurring pitfall.
+2. **Keep what changes future work.** Retain a rule that changes an
+   observable decision, or a fact that will still be true in six months.
+   For a version, count, or job list, name the file that owns it. Leave
+   history, benchmarks, and incident details in the private work record.
+   Record a specific trigger and response for a recurring pitfall.
 3. **Find the existing owner.** Inspect the current scope guidance, skill
    descriptions, glossary, and maintained guides. Replace stale wording
    at its source and link from consumers. If two rules claim the same
@@ -50,6 +51,20 @@ describes the behavior delivered. Leave each durable rule in one owning home.
    follows current code, the procedure refers to real commands, and the
    term has a single canonical definition. Check a skill trigger against
    representative tasks and nearby cases it should leave to other skills.
+
+## Turn a repeated error into a control
+
+The second time the same class of error costs work, settle it with a control
+instead of another sentence. Take the first that fits:
+
+1. **Structure:** an interface, layout or pin that makes the error impossible.
+2. **Type:** the checker rejects it.
+3. **Check:** a lint rule or ratchet inside an existing PR gate job. Extend the
+   tool that owns the subject, and compare with the base commit when debt exists.
+4. **Test:** a regression at the seam that failed.
+
+The control is done when it is red on the real past case, green on `main`, and
+its message names the fix. Write prose only for what none of the four can see.
 
 ## Drift to check before delivery
 

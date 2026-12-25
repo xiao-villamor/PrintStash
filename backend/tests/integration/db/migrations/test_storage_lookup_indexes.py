@@ -123,10 +123,11 @@ class TestStorageLookupIndexes:
     def test_interrupted_change_is_atomic(self, tmp_path, upgrade):
         path = tmp_path / "interrupted.db"
         url = f"sqlite:///{path}"
-        run_migrations(url)
         config = _alembic_config(url)
         if upgrade:
-            command.downgrade(config, _BEFORE)
+            command.upgrade(config, _BEFORE)
+        else:
+            run_migrations(url)
         engine = create_engine(url)
 
         def stop_after_index(connection, cursor, statement, params, context, many):

@@ -16,7 +16,8 @@ from app.modules.analytics.generation import needs_rebuild
 from app.modules.analytics.insight_catalog import MIN_QUEUE_FAILURES
 from app.modules.analytics.outbox import pending_query
 from app.modules.analytics.outcomes import PrintCombination
-from app.modules.media.sliced_gcode import is_container, plate_metadata
+from app.modules.derivatives.sliced_reads import plate_metadata
+from app.modules.media.sliced_gcode import is_container
 from app.schemas.plates import GcodePlateMetadata
 
 

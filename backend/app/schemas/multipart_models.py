@@ -2,14 +2,14 @@
 
 from __future__ import annotations
 
-from datetime import datetime
-from typing import Optional
+from typing import Annotated, Optional
 
 from pydantic import AnyHttpUrl, BaseModel, ConfigDict, Field
 
 from app.db.models import CollectionRole
 from app.schemas.documents import DocumentListItem
 from app.schemas.editing import EditingBase
+from app.schemas.instants import UtcInstant
 from app.schemas.models import TrashPurgeRead
 
 
@@ -33,7 +33,7 @@ class MultipartModelListItem(EditingBase):
     tags: list[str] = Field(default_factory=list)
     starred: bool = False
     effective_role: Optional[CollectionRole] = None
-    updated_at: datetime
+    updated_at: UtcInstant
 
 
 class MultipartGuideCreate(BaseModel):
@@ -87,7 +87,7 @@ class MultipartPartRead(BaseModel):
 
 
 class MultipartModelRead(MultipartModelListItem):
-    created_at: datetime
+    created_at: UtcInstant
     parts: list[MultipartPartRead] = Field(default_factory=list)
     guides: list[DocumentListItem] = Field(default_factory=list)
 
@@ -103,7 +103,9 @@ class MultipartPartWrite(BaseModel):
     # Kept as a read/write compatibility bridge for API clients from the first
     # 0.13 preview. New clients must send ``choices`` so an existing choice's
     # identity can be retained when it is not currently readable.
-    model_ids: list[int] | None = Field(default=None, min_length=1, max_length=100)
+    model_ids: list[Annotated[int, Field(gt=0)]] | None = Field(
+        default=None, min_length=1, max_length=100
+    )
 
 
 class MultipartChoiceWrite(BaseModel):
@@ -137,8 +139,8 @@ class TrashedMultipartModelRead(BaseModel):
     slug: str
     collection: str | None
     part_count: int
-    deleted_at: datetime
-    expires_at: datetime | None
+    deleted_at: UtcInstant
+    expires_at: UtcInstant | None
 
 
 class MultipartTrashPurgeRead(TrashPurgeRead):

@@ -222,6 +222,7 @@ class TestFromLegacyPayload:
         # Chamber and other auxiliary sensors are named per printer, so the
         # section key is data rather than a known field.
         assert snapshot.temperatures["temperature_sensor chamber"].temperature == 31.0
+        assert snapshot.chamber is snapshot.temperatures["temperature_sensor chamber"]
 
     def test_drops_a_position_containing_something_that_is_not_a_number(self) -> None:
         snapshot = PrinterSnapshot.from_legacy_payload(
@@ -292,6 +293,41 @@ class TestFromLegacyPayload:
         # Without a slot key there is nothing for the ledger to join on, and a
         # placeholder key would merge two unrelated trays.
         assert snapshot.material_slots == ()
+
+    def test_preserves_material_order_among_incomplete_reports(self) -> None:
+        status = {
+            "material_slots": (
+                {"slot_key": "b", "label": "B", "state": "empty", "remain_percent": 0},
+                {"slot_key": "missing-state", "label": "Unknown"},
+                {
+                    "slot_key": "a",
+                    "label": "A",
+                    "state": "loaded",
+                    "external_spool_id": 41,
+                    "tool_key": "t1",
+                },
+            ),
+            "material_tools": (
+                {"tool_key": "t1", "label": "Right", "nozzle_diameter_mm": 0.6},
+                None,
+                {"tool_key": "t0", "label": "Left", "nozzle_diameter_mm": True},
+            ),
+        }
+        snapshot = PrinterSnapshot.from_legacy_payload({"result": {"status": status}})
+
+        assert snapshot.material_slots == (
+            MaterialSlotSnapshot("b", "B", "empty", remain_percent=0),
+            MaterialSlotSnapshot(
+                "a", "A", "loaded", external_spool_id=41, tool_key="t1"
+            ),
+        )
+        assert snapshot.material_tools == (
+            ToolSnapshot("t1", "Right", 0.6),
+            ToolSnapshot("t0", "Left"),
+        )
+        assert snapshot.to_legacy_payload()["result"]["status"] == {
+            name: list(items) for name, items in status.items()
+        }
 
     def test_types_the_material_tools_a_provider_reported(self) -> None:
         snapshot = PrinterSnapshot.from_legacy_payload(
@@ -511,6 +547,36 @@ class TestTemperatureSnapshot:
 
 
 class TestMachineTelemetry:
+    @pytest.mark.parametrize(
+        "value, expected",
+        [
+            (0, 0),
+            ("4", 4),
+            (2**31 - 1, 2**31 - 1),
+            ("1.0000000000000000000001", None),
+            ("bad", None),
+            (object(), None),
+            (True, None),
+            (2**31, None),
+            (-1, None),
+            (0.25, None),
+            (float("inf"), None),
+        ],
+    )
+    def test_preserves_only_exact_print_counters(self, value, expected):
+        snapshot = PrinterSnapshot.from_legacy_payload(
+            {
+                "print_stats": {
+                    "external_plate_index": value,
+                    "external_current_layer": 0,
+                    "external_total_layers": value,
+                }
+            }
+        )
+        assert snapshot.print.external_plate_index == expected
+        assert snapshot.print.external_current_layer == 0
+        assert snapshot.print.external_total_layers == expected
+
     def test_normalizes_reported_control_telemetry_without_losing_false_or_zero(self):
         status = {
             "toolhead": {

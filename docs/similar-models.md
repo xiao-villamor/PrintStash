@@ -68,8 +68,10 @@ support. Scheduled analysis keeps those cached results to avoid retry loops.
 Complete fingerprints are reused. Exact comparisons can also reuse their stored
 proof after both source digests and the verification recipe are checked. A pair
 that was compared without any match is not compared again for the same files and
-settings, whichever side shortlisted it. When two whole files are already proven
-identical, rescaled or mirrored, their individual parts are not compared.
+settings, whichever side shortlisted it. PrintStash skips comparing individual parts only
+when an exact proof covers those two whole files with at least the requested
+number of samples. A match between other files on the same Models does not
+cover this pair.
 
 Each complete fingerprint also keeps a compact cloud of surface samples. Before a
 pair is verified, the two clouds are aligned; a pair whose clouds stay clearly

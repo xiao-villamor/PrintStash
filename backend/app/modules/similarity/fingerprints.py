@@ -15,6 +15,7 @@ from sqlmodel import Session, and_, col, or_, select
 from app.core.time import ensure_utc, utcnow
 from app.db.models import ExternalLibraryTombstone, File, GeometryFingerprint, Model
 from app.db.scopes import live
+from app.db.stored_ids import stored_id
 from app.modules.ingestion.extensions import (
     MeshFingerprintDeferred,
     MeshFingerprintPublication,
@@ -79,7 +80,7 @@ def current_source(session: Session, file_id: int, source_hash: str) -> bool:
     return (
         session.exec(
             select(File.id)
-            .join(Model, Model.id == File.model_id)
+            .join(Model, col(Model.id) == File.model_id)
             .where(
                 File.id == file_id,
                 File.sha256 == source_hash,
@@ -93,8 +94,9 @@ def current_source(session: Session, file_id: int, source_hash: str) -> bool:
 def _row(
     session: Session, file: File, component_index: int, algorithm_version: str
 ) -> GeometryFingerprint:
+    file_id = stored_id(file)
     query = select(GeometryFingerprint).where(
-        GeometryFingerprint.file_id == file.id,
+        GeometryFingerprint.file_id == file_id,
         GeometryFingerprint.source_sha256 == file.sha256,
         GeometryFingerprint.component_index == component_index,
         GeometryFingerprint.algorithm_version == algorithm_version,
@@ -105,7 +107,7 @@ def _row(
     try:
         with session.begin_nested():
             created = GeometryFingerprint(
-                file_id=file.id,
+                file_id=file_id,
                 source_sha256=file.sha256,
                 component_index=component_index,
                 algorithm_version=algorithm_version,
@@ -134,7 +136,7 @@ def claim_in_transaction(
     changed = session.connection().execute(
         update(GeometryFingerprint)
         .where(
-            GeometryFingerprint.id == row.id,
+            col(GeometryFingerprint.id) == row.id,
             or_(
                 col(GeometryFingerprint.state).in_(states),
                 # Fingerprinted before surface clouds existed: compute it once.
@@ -171,8 +173,8 @@ def release(session: Session, fingerprint_id: int, token: str) -> None:
     session.connection().execute(
         update(GeometryFingerprint)
         .where(
-            GeometryFingerprint.id == fingerprint_id,
-            GeometryFingerprint.lease_token == token,
+            col(GeometryFingerprint.id) == fingerprint_id,
+            col(GeometryFingerprint.lease_token) == token,
         )
         .values(lease_token=None, lease_expires_at=None, updated_at=utcnow())
     )
@@ -195,7 +197,7 @@ def publish_in_transaction(
     now = utcnow()
     source = (
         select(File.id)
-        .join(Model, Model.id == File.model_id)
+        .join(Model, col(Model.id) == File.model_id)
         .where(
             File.id == file.id,
             File.sha256 == file.sha256,
@@ -206,11 +208,11 @@ def publish_in_transaction(
     fenced = session.connection().execute(
         update(GeometryFingerprint)
         .where(
-            GeometryFingerprint.id == fingerprint_id,
-            GeometryFingerprint.file_id == file.id,
-            GeometryFingerprint.source_sha256 == file.sha256,
-            GeometryFingerprint.algorithm_version == result.algorithm_version,
-            GeometryFingerprint.lease_token == token,
+            col(GeometryFingerprint.id) == fingerprint_id,
+            col(GeometryFingerprint.file_id) == file.id,
+            col(GeometryFingerprint.source_sha256) == file.sha256,
+            col(GeometryFingerprint.algorithm_version) == result.algorithm_version,
+            col(GeometryFingerprint.lease_token) == token,
             col(GeometryFingerprint.lease_expires_at) > now,
             source,
         )

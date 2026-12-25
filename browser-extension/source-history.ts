@@ -61,9 +61,17 @@ type CaptureState = (typeof states)[number];
 export interface PreviousCapture {
   id: number;
   resulting_model_id?: number;
+  resulting_multipart_model_id?: number;
+  collection_name?: string;
+  imported_models?: number;
+  updated_at?: string;
   state: CaptureState;
   completion: "complete" | "partial" | null;
 }
+function isLibraryId(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value > 0;
+}
+
 export async function previousCaptures(
   vault: string,
   authorization: string,
@@ -97,11 +105,20 @@ export async function previousCaptures(
       throw new Error("Invalid capture history.");
     return {
       id: item.id,
-      ...("resulting_model_id" in item &&
-      typeof item.resulting_model_id === "number" &&
-      Number.isSafeInteger(item.resulting_model_id) &&
-      item.resulting_model_id > 0
+      ...("resulting_model_id" in item && isLibraryId(item.resulting_model_id)
         ? { resulting_model_id: item.resulting_model_id }
+        : {}),
+      ...("resulting_multipart_model_id" in item && isLibraryId(item.resulting_multipart_model_id)
+        ? { resulting_multipart_model_id: item.resulting_multipart_model_id }
+        : {}),
+      ...("collection_name" in item && typeof item.collection_name === "string"
+        ? { collection_name: item.collection_name }
+        : {}),
+      ...("imported_models" in item && isLibraryId(item.imported_models)
+        ? { imported_models: item.imported_models }
+        : {}),
+      ...("updated_at" in item && typeof item.updated_at === "string"
+        ? { updated_at: item.updated_at }
         : {}),
       state: item.state as CaptureState,
       completion: item.completion as PreviousCapture["completion"],
@@ -162,21 +179,23 @@ export async function rememberCapture(
     await storage.set({ [RECENT_KEY]: [capture, ...others].slice(0, RECENT_LIMIT) });
 }
 
-/** A partial result can have a Model while other files still need review. */
+/**
+ * Where a finished capture opens: its Multipart Model, or else its Model. A partial
+ * result can have either while other files still need review.
+ */
 export function captureHistoryUrl(
   vault: string,
   item: Pick<PreviousCapture, "id" | "state" | "completion"> & {
     resulting_model_id?: number | null;
+    resulting_multipart_model_id?: number | null;
   },
 ): string {
-  const model = item.resulting_model_id;
-  return item.state === "completed" &&
-    item.completion !== "partial" &&
-    model &&
-    Number.isSafeInteger(model) &&
-    model > 0
-    ? `${vault}/models/${model}`
-    : captureReviewUrl(vault, item);
+  if (item.state === "completed" && item.completion !== "partial") {
+    if (isLibraryId(item.resulting_multipart_model_id))
+      return `${vault}/multipart-models/${item.resulting_multipart_model_id}`;
+    if (isLibraryId(item.resulting_model_id)) return `${vault}/models/${item.resulting_model_id}`;
+  }
+  return captureReviewUrl(vault, item);
 }
 
 export function captureHistoryLabel(item: Pick<PreviousCapture, "state" | "completion">): string {

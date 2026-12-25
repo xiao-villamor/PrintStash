@@ -1,0 +1,14 @@
+{
+  "extends": "../packages/domain/tsconfig.json",
+  "compilerOptions": {
+    "lib": ["ESNext"],
+    "types": [],
+    "checkJs": true
+  },
+  "include": ["../packages/domain/src"],
+  "exclude": [
+    "../packages/domain/src/**/__tests__/**",
+    "../packages/domain/src/**/*.test.*",
+    "../packages/domain/src/**/*.spec.*"
+  ]
+}

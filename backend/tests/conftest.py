@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import atexit
+import logging
 import os
 import re
 import shutil
+import sys
 import tempfile
 from pathlib import Path
 from types import ModuleType
@@ -15,9 +17,13 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import event
-from sqlalchemy.engine import Engine
+from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.pool import NullPool, StaticPool
 from sqlmodel import Session, SQLModel, create_engine, select
+
+from tests._storage_root import owned_storage_root
+
+_COLLECTION_OUTPUT = sys.stdout
 
 # Settings() (app.core.config) reads VAULT_* env vars once at import time, so
 # the suite's data root must land before that import. Every app path derives
@@ -25,15 +31,7 @@ from sqlmodel import Session, SQLModel, create_engine, select
 # per-directory override would otherwise point tests at real data. Without it
 # the frozen default is the container path /data, which a non-root process
 # can't create. `_data/` is gitignored, so this needs no cleanup.
-_xdist_worker = os.environ.get("PYTEST_XDIST_WORKER")
-_xdist_run_uid = os.environ.get("PYTEST_XDIST_TESTRUNUID")
-_TEST_STORAGE_ROOT = Path(__file__).parent / "_data"
-if _xdist_worker:
-    # xdist workers run independent app/DB state, so their filesystem state
-    # must be independent too. Include the run UID as well as the worker name:
-    # two concurrent pytest sessions both have a gw0, gw1, etc.
-    _xdist_namespace = f"{_xdist_run_uid or 'xdist'}-{_xdist_worker}"
-    _TEST_STORAGE_ROOT /= _xdist_namespace
+_TEST_STORAGE_ROOT = owned_storage_root(Path(__file__).parent / "_data", os.environ)
 os.environ["VAULT_DATA_ROOT"] = str(_TEST_STORAGE_ROOT)
 for _override in (
     "VAULT_DATA_DIR",
@@ -57,11 +55,29 @@ from app.db.session import (  # noqa: E402
     override_session_factory,
 )
 from app.modules.printing.printer_hub import PrinterHub  # noqa: E402
-from tests import _column_lengths, containers  # noqa: E402
+from tests import (  # noqa: E402
+    _column_lengths,
+    _password_cost,
+    _sqlite_durability,
+    containers,
+)
+from tests._bounds import (  # noqa: E402
+    bounded_websocket_receive as bounded_websocket_receive,
+)
+from tests._bounds import (  # noqa: E402
+    pytest_runtest_teardown as pytest_runtest_teardown,
+)
+from tests._scratch_capacity import preflight_scratch  # noqa: E402
 from tests._statements import StatementLog  # noqa: E402
+from tests._workers import (  # noqa: E402
+    pytest_xdist_auto_num_workers as pytest_xdist_auto_num_workers,
+)
+from tests._writer_collisions import COLLISIONS  # noqa: E402
 from tests.fixtures.native_extension import (  # noqa: E402
     native_extension_dir as native_extension_dir,
 )
+
+pytest_plugins = ("tests._critical",)
 
 _TIER_MARKERS = {"contract": "contract", "e2e": "e2e"}
 _RESOURCE_DIRS = {"postgres": "postgres"}
@@ -161,6 +177,16 @@ def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
     containers.shutdown_containers()
 
 
+def pytest_unconfigure() -> None:
+    """Keep shutdown diagnostics on the live stream when pytest retires capture."""
+    for handler in logging.getLogger().handlers:
+        if (
+            isinstance(handler, logging.StreamHandler)
+            and handler.stream is _COLLECTION_OUTPUT
+        ):
+            handler.stream = sys.stdout
+
+
 # The dev shell exports a short VAULT_JWT_SECRET (e.g. "dev-jwt-secret", 14 bytes),
 # which PyJWT flags with InsecureKeyLengthWarning on every token encode/decode —
 # hundreds of them across the auth-heavy suite. Force a >=32-byte secret for the
@@ -175,6 +201,9 @@ TEST_DATA_DIR.mkdir(exist_ok=True)
 # SQLite ignores VARCHAR lengths and PostgreSQL enforces them (#633). Every
 # SQLite engine in the run refuses a write PostgreSQL would reject.
 _column_lengths.install()
+_sqlite_durability.install()
+_password_cost.install()
+COLLISIONS.install()
 
 TEST_DB_URL = "sqlite:///:memory:"
 _test_engine = create_engine(
@@ -211,10 +240,7 @@ _test_factory = SQLiteSessionFactory(_test_engine)
 # under the full suite's much higher, non-threaded concurrency.
 _threaded_db_dir = Path(tempfile.mkdtemp(prefix="printstash-threaded-test-"))
 atexit.register(shutil.rmtree, _threaded_db_dir, ignore_errors=True)
-_threaded_db_name = (
-    f"printstash_threaded_test_{_xdist_run_uid or 'serial'}_{_xdist_worker or 'main'}"
-)
-THREADED_DB_URL = f"sqlite:///{_threaded_db_dir / _threaded_db_name}.sqlite"
+THREADED_DB_URL = f"sqlite:///{_threaded_db_dir / 'printstash_threaded_test'}.sqlite"
 _threaded_engine = create_engine(
     THREADED_DB_URL,
     connect_args={"check_same_thread": False},
@@ -230,8 +256,11 @@ def _init_test_db(engine: Engine) -> None:
     SQLModel.metadata.create_all(engine)
 
 
-_init_test_db(_test_engine)
-_init_test_db(_threaded_engine)
+@pytest.hookimpl(tryfirst=True)
+def pytest_configure(config: pytest.Config) -> None:
+    preflight_scratch(config)
+    _init_test_db(_test_engine)
+    _init_test_db(_threaded_engine)
 
 
 def _all_table_names() -> list[str]:
@@ -251,6 +280,20 @@ def _all_table_names() -> list[str]:
     # dependency order to delete in, which is why `_truncate_all` suspends
     # enforcement for the wipe instead of trying to order around it.
     return list(SQLModel.metadata.tables)
+
+
+def _tables_with_rows(connection: Connection) -> list[str]:
+    """The tables a test left something in: a handful, out of almost two hundred.
+
+    One question costs less than one ``DELETE`` per table, and every test asks it.
+    The reset repeats it: a deleted row fires the same triggers as a real purge, and
+    some of them write to a table already emptied.
+    """
+    probes = " UNION ALL ".join(
+        f"SELECT '{table}' WHERE EXISTS (SELECT 1 FROM {table})"
+        for table in _all_table_names()
+    )
+    return list(connection.exec_driver_sql(probes).scalars())
 
 
 def _truncate_all(engine: Engine = _test_engine) -> None:
@@ -281,11 +324,9 @@ def _truncate_all(engine: Engine = _test_engine) -> None:
             for name in managed_names(conn):
                 if re.fullmatch(r"(?:vec|code)_gen_[1-9][0-9]*", name):
                     conn.exec_driver_sql(f"DROP TABLE {name}")
-            # Deleting PrintJobs fires the same capture trigger as a real purge.
-            for table in sorted(
-                _all_table_names(), key=lambda name: name == "analytics_changes"
-            ):
-                conn.exec_driver_sql(f"DELETE FROM {table}")
+            while used := _tables_with_rows(conn):
+                for table in used:
+                    conn.exec_driver_sql(f"DELETE FROM {table}")
         finally:
             conn.exec_driver_sql("PRAGMA foreign_keys=ON")
     # Re-create sentinel rows.
@@ -312,8 +353,7 @@ def _ensure_test_sentinels(engine: Engine = _test_engine) -> None:
                 name="__external__", slug="__external__", hash=SENTINEL_MODEL_HASH
             )
             session.add(sm)
-            session.commit()
-            session.refresh(sm)
+            session.flush()
         sf = session.exec(select(File).where(File.sha256 == SENTINEL_FILE_HASH)).first()
         if sf is None:
             sf = File(
@@ -327,7 +367,7 @@ def _ensure_test_sentinels(engine: Engine = _test_engine) -> None:
                 sha256=SENTINEL_FILE_HASH,
             )
             session.add(sf)
-            session.commit()
+        session.commit()
 
 
 def _reset_test_storage() -> None:
@@ -506,6 +546,17 @@ def work_engine(work_catalog, monkeypatch: pytest.MonkeyPatch) -> Iterator[Any]:
 
 
 @pytest.fixture(autouse=True)
+def _refuse_writer_collisions() -> Iterator[None]:
+    """Fail a test whose application code would lock itself out of SQLite.
+
+    See ``tests/_writer_collisions.py`` for what counts and for the calls still
+    known to collide.
+    """
+    with COLLISIONS.refused():
+        yield
+
+
+@pytest.fixture(autouse=True)
 def _isolate_cwd(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Run each test from a throwaway dir.
 
@@ -562,6 +613,24 @@ def storage_without_file_identity(
         yield backend
     finally:
         bind_backend(previous)
+
+
+@pytest.fixture
+def inherited_group_access(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Create every new directory the way an inheriting NFSv4 ACL does.
+
+    On a TrueNAS dataset with `aclmode=passthrough`, an inheritable `group@`
+    entry on the parent makes `mkdir(path, 0o700)` produce mode 0770: the
+    requested mode cannot remove what the ACL grants (#836). `chmod` still
+    applies, which is the behavior PrintStash relies on to make it private.
+    """
+    real_mkdir = os.mkdir
+
+    def mkdir(path, mode=0o777, *, dir_fd=None):
+        real_mkdir(path, mode, dir_fd=dir_fd)
+        os.chmod(path, 0o770, dir_fd=dir_fd)
+
+    monkeypatch.setattr(os, "mkdir", mkdir)
 
 
 @pytest.fixture

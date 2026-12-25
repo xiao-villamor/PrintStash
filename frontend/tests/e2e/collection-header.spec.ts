@@ -187,6 +187,40 @@ test.describe("Collection header preview", () => {
     await expect(page.getByRole("button", { name: "Remove tag outdoor" })).toHaveCount(0);
   });
 
+  test("leaves the list where it is while a tag is added", async ({ page }) => {
+    await page.goto("/?c=maraio");
+    const toolbar = page.locator(".library-model-toolbar");
+    const opener = page.getByRole("button", { name: "Add tag", exact: true });
+    await expect(opener).toBeVisible();
+    const top = async () => (await toolbar.boundingBox())!.y;
+    const before = await top();
+    await opener.click();
+    await expect(page.getByText(/^Enter to add/)).toBeVisible();
+    expect(await top()).toBe(before);
+    await page.getByRole("textbox", { name: "New tag" }).press("Escape");
+    await expect(page.getByRole("textbox", { name: "New tag" })).toHaveCount(0);
+    expect(await top()).toBe(before);
+  });
+
+  test("keeps the first click below a tag row that wraps", async ({ page }) => {
+    const tags = Array.from({ length: 6 }, (_, index) => `workshop-shelf-${index}`);
+    await page.request.put("/api/v1/collections/1/tags", { data: { tags } });
+    await page.goto("/?c=maraio");
+    const toolbar = page.locator(".library-model-toolbar");
+    const describe = page.getByRole("button", { name: "Add a description", exact: true });
+    await page.getByRole("button", { name: "Add tag", exact: true }).click();
+    await expect(page.getByText(/^Enter to add/)).toBeVisible();
+    const open = (await toolbar.boundingBox())!.y;
+    await describe.hover();
+    await page.mouse.down();
+    await expect(page.getByRole("textbox", { name: "New tag" })).not.toBeFocused();
+    expect((await toolbar.boundingBox())!.y).toBe(open);
+    await page.mouse.up();
+    await expect(page.getByRole("dialog", { name: "Description" })).toBeVisible();
+    await expect(page.getByRole("textbox", { name: "New tag" })).toHaveCount(0);
+    expect((await toolbar.boundingBox())!.y).toBeLessThan(open);
+  });
+
   test("keeps a duplicate draft available for correction", async ({ page }) => {
     await page.request.put("/api/v1/collections/1/tags", { data: { tags: ["functional"] } });
     await page.goto("/?c=maraio");
@@ -212,7 +246,7 @@ test.describe("Collection header preview", () => {
       exact: true,
     });
     await expect(description).toBeVisible();
-    await expect(description.locator("svg")).toHaveCount(0);
+    await expect(description.locator("svg")).toBeHidden();
     await expect(description).toHaveCSS("font-size", "12px");
     const bounds = await description.boundingBox();
     const metaBounds = await meta.boundingBox();

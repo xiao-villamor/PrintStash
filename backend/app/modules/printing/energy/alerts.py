@@ -30,11 +30,11 @@ from app.db.models.production_attempts import ACTIVE, ProductionAttempt
 from app.db.scopes import live
 from app.db.transactions import begin_write, read_snapshot, rollback_on_failure
 from app.modules.printing.energy import ErrorCode, attribution
-from app.modules.printing.energy.bindings import _printer
+from app.modules.printing.energy.bindings import require_printer
 from app.modules.printing.energy.connections import require_admin
-from app.modules.printing.energy.evidence import _binding, _reading
+from app.modules.printing.energy.observations import binding_from_row, reading_from_row
 from app.modules.printing.energy.tariff_schedule import calendar_for, revision_at
-from app.modules.printing.energy.tariffs import _expand_rates
+from app.modules.printing.energy.tariffs import calendar_rates
 from app.modules.printing.expenses.money import Money
 from app.schemas.energy_alerts import (
     AlertsRead,
@@ -140,7 +140,7 @@ def _project(
 
 def read(session: Session, printer_id: int) -> AlertsRead:
     with read_snapshot(session):
-        _printer(session, printer_id)
+        require_printer(session, printer_id)
         stored = {row.kind: row for row in session.exec(_rule_query(printer_id))}
         cost = stored.get(EnergyAlertKind.COST_DEVIATION)
         references = (
@@ -213,7 +213,7 @@ def configure(
     with rollback_on_failure(session):
         actor_id = require_admin(session, actor)
         # Lock the printer even for a first opt-in, when no rule row exists.
-        _printer(session, printer_id, lock=True)
+        require_printer(session, printer_id, lock=True)
         settings = payload.settings
         rule = session.exec(
             _rule_query(printer_id)
@@ -362,8 +362,10 @@ def _segments(
     if len(rows) > _MAX_READINGS:
         return ()
     try:
-        channel = _binding(binding)
-        result = attribution.attribute_energy([channel], map(_reading, rows), ())
+        channel = binding_from_row(binding)
+        result = attribution.attribute_energy(
+            [channel], map(reading_from_row, rows), ()
+        )
     except ValueError:
         return ()
     max_gap = timedelta(
@@ -476,7 +478,7 @@ def _cost(
         )
         if reference is None or reference.effective_at > window.start:
             return Verdict.UNKNOWN
-        rates = _expand_rates(calendar_for(revision, config), window)
+        rates = calendar_rates(calendar_for(revision, config), window)
     except ValueError, OverflowError, ZoneInfoNotFoundError:
         return Verdict.UNKNOWN
 

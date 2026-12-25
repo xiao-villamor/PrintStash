@@ -1,4 +1,5 @@
 /** A panel header's choices always land on a panel shape the server accepts. */
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 
 import type { BusinessMetricRow } from "@/lib/api/analytics";

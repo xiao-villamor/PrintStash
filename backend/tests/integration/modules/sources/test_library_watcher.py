@@ -317,7 +317,7 @@ class TestComputeDesired:
         )
 
         monkeypatch.setattr(
-            "app.modules.sources.external_library.detect_fs_kind",
+            "app.modules.sources.library_watcher.detect_fs_kind",
             lambda _path: "network",
         )
 
@@ -341,7 +341,7 @@ class TestComputeDesired:
         db_session.commit()
 
         monkeypatch.setattr(
-            "app.modules.sources.external_library.detect_fs_kind",
+            "app.modules.sources.library_watcher.detect_fs_kind",
             lambda _path: "network",
         )
 

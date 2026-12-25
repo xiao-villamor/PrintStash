@@ -2,39 +2,13 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync } from "node:fs";
-import { createServer, type Server } from "node:net";
+import { selectPorts } from "./playwright-installation.ts";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { JSONReport, JSONReportTestStep } from "@playwright/test/reporter";
 
 const frontend = join(import.meta.dirname, "..");
 const scenario = "Library roundtrip";
-
-// Bind together so the OS cannot pick the same port twice. CI mode also makes
-// Playwright refuse reuse if another process wins the race after release.
-async function ports() {
-  const sockets: Server[] = [];
-  const selected: Record<string, string> = {};
-  try {
-    for (const key of [
-      "PLAYWRIGHT_REAL_PORT",
-      "PLAYWRIGHT_REAL_API_PORT",
-      "PLAYWRIGHT_MOCK_PRINTER_PORT",
-    ]) {
-      const socket = createServer();
-      sockets.push(socket);
-      socket.listen(Number(process.env[key] ?? 0), "127.0.0.1");
-      await once(socket, "listening");
-      const address = socket.address();
-      // oxlint-disable-next-line anti-slop/no-runtime-typeof -- Node returns a string for named pipes. Only TCP addresses have a port.
-      if (!address || typeof address === "string") throw new Error("Missing TCP port");
-      selected[key] = String(address.port);
-    }
-    return selected;
-  } finally {
-    for (const socket of sockets) socket.close();
-  }
-}
 
 // Only static test.step titles and source lines are safe to print. Playwright
 // errors can contain request headers, response bodies and page snapshots.
@@ -52,13 +26,14 @@ export function diagnosis(message: string, steps: JSONReportTestStep[] = []) {
 async function run() {
   const args = process.argv.slice(2);
   if (args.length && (args.length !== 2 || args[0] !== "--grep")) throw new Error("usage");
-  const selected = await ports();
+  const selected = await selectPorts(process.env);
   // The backend reads .env even after start-backend unsets shell overrides.
   if (existsSync(join(frontend, "../backend/.env"))) throw new Error("backend/.env");
   const reports = join(frontend, "../reports");
   mkdirSync(reports, { recursive: true });
   const root = mkdtempSync(join(reports, "library-roundtrip-"));
   const work = join(root, "work");
+  mkdirSync(work);
   const report = join(work, "report.json");
   const trace = join(root, "trace.zip");
   try {

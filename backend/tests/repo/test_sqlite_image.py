@@ -106,10 +106,13 @@ class TestSQLiteImage:
         )
 
     def test_builder_targets_the_runtime_debian_release(self) -> None:
-        images = re.findall(
-            r"^FROM (\S+) AS (sqlite-builder|base)$", _dockerfile(), re.M
-        )
-
-        assert {image for image, _stage_name in images} == {
-            "python:3.14.10-slim-trixie"
+        images = {
+            stage: image
+            for image, stage in re.findall(
+                r"^FROM (\S+) AS (\S+)$", _dockerfile(), re.M
+            )
         }
+
+        assert images["sqlite-builder"] == "python-builder"
+        assert images["python-builder"].partition("@")[0] == images["base"]
+        assert images["base"] == "python:3.14.10-slim-trixie"

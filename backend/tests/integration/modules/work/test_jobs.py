@@ -20,6 +20,7 @@ tail, and retention never removes a Job that still owns staged bytes.
 
 from __future__ import annotations
 
+import hashlib
 import json
 from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
@@ -32,6 +33,7 @@ from app.core.config import _overlay, settings
 from app.core.metrics import jobs_terminal, stuck_jobs
 from app.core.time import ensure_utc, utcnow
 from app.db.models import Job, JobKind, JobState, StagingLease, User, WorkPriority
+from app.modules.ingestion.staging_leases import create_job_lease
 from app.modules.work.contracts import JobOutcome
 from app.modules.work.jobs import ActiveJobExists, JobStore
 from tests.factories import build_user
@@ -466,6 +468,45 @@ class TestFinish:
         assert row.finished_at is not None
         assert ensure_utc(row.started_at) <= ensure_utc(row.finished_at)
 
+    @pytest.mark.parametrize("operation", ["finish", "settle"])
+    def test_a_rolled_back_failure_is_not_counted(
+        self, store, make_job, operation
+    ) -> None:
+        from sqlalchemy import event
+
+        job = make_job(kind=JobKind.SOURCES_SCAN, state=JobState.RUNNING, attempts=1)
+        counter = jobs_terminal.labels(kind=job.kind, result="failed")
+        before = counter._value.get()
+        changes = []
+        store.subscribe(changes.append)
+
+        def refuse_commit(session):
+            if not session.in_nested_transaction():
+                raise RuntimeError("commit refused")
+
+        event.listen(Session, "before_commit", refuse_commit)
+        try:
+            with pytest.raises(RuntimeError, match="commit refused"):
+                if operation == "finish":
+                    store.finish(job.id, JobOutcome.FAILED, error="scan failed")
+                else:
+                    store.settle(
+                        job.id,
+                        1,
+                        JobOutcome.FAILED,
+                        execution_epoch=job.execution_epoch,
+                        error="scan failed",
+                        on_failure=lambda *_: None,
+                    )
+        finally:
+            event.remove(Session, "before_commit", refuse_commit)
+
+        status = store.get(job.id)
+        assert status is not None
+        assert status.state == JobState.RUNNING
+        assert changes == []
+        assert counter._value.get() == before
+
     def test_records_the_terminal_outcome_metric(
         self, store: JobStore, make_job
     ) -> None:
@@ -477,13 +518,16 @@ class TestFinish:
 
         assert counter._value.get() == before + 1
 
+    @pytest.mark.parametrize(
+        "fields", [{}, {"error": ""}, {"error": "   "}, {"error": "\t\n\u00a0"}]
+    )
     def test_a_failure_must_say_why(
-        self, store: JobStore, make_job, db_session: Session
+        self, store: JobStore, make_job, db_session: Session, fields
     ) -> None:
         job = make_job(state=JobState.RUNNING)
 
         with pytest.raises(ValueError, match="failed_job_requires_error"):
-            store.finish(job.id, JobOutcome.FAILED)
+            store.finish(job.id, JobOutcome.FAILED, **fields)
 
         assert _row(db_session, job.id).state == JobState.RUNNING
 
@@ -616,6 +660,45 @@ class TestListForUser:
 
         assert [job.job_id for job in listed] == [done[3].id, done[2].id]
 
+    def test_staging_summaries_recheck_identity_after_replacement(
+        self,
+        store: JobStore,
+        owner: User,
+        db_session: Session,
+        make_ingest_request,
+        tmp_path,
+    ) -> None:
+        request = make_ingest_request(owner, state=JobState.FAILED)
+        path = tmp_path / "input.stl"
+        data = b"staged"
+        path.write_bytes(data)
+        create_job_lease(
+            db_session,
+            job_id=request.job_id,
+            owner_user_id=request.owner_user_id,
+            path=path,
+            size_bytes=len(data),
+            sha256=hashlib.sha256(data).hexdigest(),
+        )
+        db_session.commit()
+        replacement = tmp_path / "replacement.stl"
+        replacement.write_bytes(data)
+
+        [original] = store.list_for_user(request.owner_user_id)
+        before = store.get(request.job_id)
+        replacement.replace(path)
+        [replaced] = store.list_for_user(request.owner_user_id)
+        after = store.get(request.job_id)
+
+        assert original.staging is not None
+        assert original.staging.discard_available
+        assert original.staging.retained_bytes == len(data)
+        assert before is not None and before.staging == original.staging
+        assert replaced.staging == original.staging.model_copy(
+            update={"discard_available": False}
+        )
+        assert after is not None and after.staging == replaced.staging
+
     def test_tied_tail_summaries_cover_exactly_the_listed_jobs(
         self, store: JobStore, owner: User, make_job
     ) -> None:
@@ -633,7 +716,7 @@ class TestListForUser:
             summarized.append(set(session.exec(selected).all()))
 
         with patch(
-            "app.modules.ingestion.staging_views.attach_summaries", side_effect=capture
+            "app.modules.work.staging_views.attach_summaries", side_effect=capture
         ):
             listed = store.list_for_user(owner.id, terminal_limit=2)  # type: ignore[arg-type]
 
@@ -689,70 +772,6 @@ class TestListForUser:
         assert [item.job_id for item in listed].count(job.id) == 1
 
 
-class TestFailed:
-    def test_lists_only_failed_jobs_newest_first(
-        self, store: JobStore, make_job
-    ) -> None:
-        now = utcnow()
-        older = make_job(state=JobState.FAILED, updated_at=now - timedelta(minutes=1))
-        newer = make_job(state=JobState.FAILED, updated_at=now)
-        make_job(state=JobState.COMPLETED)
-
-        assert [job.job_id for job in store.failed()] == [newer.id, older.id]
-
-    def test_tied_failures_break_by_job_id_at_the_limit(
-        self, store: JobStore, make_job
-    ) -> None:
-        tied = utcnow()
-        # Ascending ids, so insertion order cannot pass for the tiebreak.
-        failed = [
-            make_job(state=JobState.FAILED, updated_at=tied, id=f"job-failed-{index}")
-            for index in range(4)
-        ]
-
-        listed = store.failed(limit=2)
-
-        assert [job.job_id for job in listed] == [failed[3].id, failed[2].id]
-
-    def test_is_bounded(self, store: JobStore, make_job) -> None:
-        for _ in range(3):
-            make_job(state=JobState.FAILED)
-
-        assert len(store.failed(limit=2)) == 2
-
-    def test_resolves_a_failed_derivative_to_its_artifact(
-        self, store: JobStore, make_job, make_model, make_file
-    ) -> None:
-        model = make_model("Planning jig")
-        artifact = make_file(model, filename="jig.stl")
-        make_job(
-            kind=JobKind.DERIVATIVES_MESH,
-            state=JobState.FAILED,
-            subject=f"file/{artifact.id}",
-        )
-
-        (failure,) = store.failed()
-
-        assert failure.artifact is not None
-        assert failure.artifact.model_id == model.id
-        assert failure.artifact.model_name == "Planning jig"
-        assert failure.artifact.filename == "jig.stl"
-
-    def test_keeps_malformed_derivative_subjects_in_the_failure_list(
-        self, store: JobStore, make_job
-    ) -> None:
-        job = make_job(
-            kind=JobKind.DERIVATIVES_MESH,
-            state=JobState.FAILED,
-            subject="invalid-legacy-subject",
-        )
-
-        (failure,) = store.failed()
-
-        assert failure.job_id == job.id
-        assert failure.artifact is None
-
-
 class TestCounts:
     def test_counts_jobs_per_definition_state(self, store: JobStore, make_job) -> None:
         make_job(kind=JobKind.SOURCES_SCAN)
@@ -760,7 +779,8 @@ class TestCounts:
         make_job(kind=JobKind.SOURCES_SCAN, state=JobState.FAILED)
         make_job(kind=JobKind.BACKUPS_CREATE, state=JobState.RUNNING)
 
-        assert store.counts_by_definition() == {
+        activity = store.activity_by_definition()
+        assert {kind: item.counts for kind, item in activity.items()} == {
             "sources.scan": {"queued": 1, "failed": 2},
             "backups.create": {"running": 1},
         }
@@ -1143,6 +1163,35 @@ class TestSettleAttempt:
 
 
 class TestSettle:
+    @pytest.mark.parametrize(
+        "options, retryable", [({}, True), ({"retryable": False}, False)]
+    )
+    def test_failure_hook_receives_the_stored_safe_reason(
+        self, store, make_job, options, retryable
+    ) -> None:
+        job = make_job(kind=JobKind.SOURCES_SCAN, state=JobState.RUNNING, attempts=1)
+        reasons = []
+        counter = jobs_terminal.labels(kind=job.kind, result="failed")
+        before = counter._value.get()
+
+        for _ in range(2):
+            store.settle(
+                job.id,
+                1,
+                JobOutcome.FAILED,
+                execution_epoch=job.execution_epoch,
+                error="  scan\n /private/file token=secret  ",
+                on_failure=lambda _session, _subject, reason: reasons.append(reason),
+                **options,
+            )
+
+        status = store.get(job.id)
+        assert status is not None
+        assert status.error == "scan [path] token=[redacted]"
+        assert status.retryable is retryable
+        assert reasons == [status.error]
+        assert counter._value.get() == before + 1
+
     def test_reports_the_write_that_ended_the_job(self, make_job) -> None:
         job = make_job(kind=JobKind.SOURCES_SCAN, state=JobState.RUNNING, attempts=1)
 
@@ -1294,17 +1343,38 @@ class TestSettle:
 
         assert settlement is None
 
-    def test_a_failure_without_a_reason_is_refused(self, make_job) -> None:
+    @pytest.mark.parametrize("error", [None, "", "   ", "\t\n\u00a0"])
+    def test_a_failure_without_a_reason_is_refused(
+        self, store, make_job, error
+    ) -> None:
         job = make_job(kind=JobKind.SOURCES_SCAN, state=JobState.RUNNING, attempts=1)
+        calls = []
+        store.subscribe(calls.append)
+        counter = jobs_terminal.labels(kind=job.kind, result="failed")
+        before = counter._value.get()
 
         with pytest.raises(ValueError, match="failed_job_requires_error"):
-            JobStore().settle(
+            store.settle(
                 job.id,
                 1,
                 JobOutcome.FAILED,
                 execution_epoch=job.execution_epoch,
-                on_failure=lambda *_: None,
+                error=error,
+                earlier=[{"error": "old failure"}],
+                on_failure=lambda *args: calls.append(args),
+                on_settled=lambda *args: calls.append(args),
+                on_transition=calls.append,
             )
+
+        assert calls == []
+        assert counter._value.get() == before
+        status = store.get(job.id)
+        assert status is not None
+        assert (status.state, status.error, status.finished_at) == (
+            JobState.RUNNING,
+            None,
+            None,
+        )
 
 
 class TestReconcileSettledAttempt:
@@ -1453,6 +1523,27 @@ def _captured_plans(session, queries, prefix):
 
 
 class TestActiveJobQueryPlans:
+    def test_create_uses_active_subject_index_before_analyze(
+        self, store, db_session, emitted_job_queries, no_planner_statistics
+    ):
+        from tests.factories.ops import build_job_history
+
+        kind = JobKind.DERIVATIVES_GCODE
+        build_job_history(db_session, count=1000, kind=kind, subject="file/1")
+
+        with emitted_job_queries() as queries:
+            store.create(
+                definition=kind,
+                subject_key="file/1",
+                owner_user_id=None,
+                session=db_session,
+            )
+
+        [plan] = _captured_plans(db_session, queries, "select jobs.id")
+        assert any(
+            "SEARCH jobs USING INDEX uq_jobs_active_subject" in step for step in plan
+        ), plan
+
     @pytest.mark.parametrize("active_history_plan", [1000, 10000], indirect=True)
     def test_source_anti_join_uses_active_history_boundary(
         self, db_session, active_history_plan, emitted_job_queries

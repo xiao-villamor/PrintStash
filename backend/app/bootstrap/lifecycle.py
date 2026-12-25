@@ -26,10 +26,10 @@ from app.core.topology import (
     shared_runtime,
 )
 from app.db.session import get_session_factory, init_db
+from app.db.setup_state import is_configured
 from app.modules.administration.audit import (
     install_audit_listeners,
 )
-from app.modules.administration.config_repository import is_configured
 from app.modules.administration.runtime_config import (
     apply_environment_storage_provider,
     apply_overlay,
@@ -37,10 +37,7 @@ from app.modules.administration.runtime_config import (
 )
 from app.modules.backups.backup.recovery import inspect_restore_recovery
 from app.modules.printing.printer_hub import PrinterHub
-from app.modules.printing.printer_provider import (
-    build_provider_registry,
-    get_provider_client,
-)
+from app.modules.printing.printer_provider import build_provider_registry
 from app.modules.sources.library_watcher import LibraryWatcher
 from app.modules.storage.storage_backend.contracts import (
     StorageBackend,
@@ -169,7 +166,7 @@ def _compose_storage_backend(
     storage_backend.report_capability_warnings()
     bound = bind_backend(storage_backend)
     if recover_publications and storage_backend.backend_name != "unavailable":
-        from app.modules.ingestion.inbox import reconcile_storage_publications
+        from app.modules.ingestion.inbox.recovery import reconcile_storage_publications
 
         recovered = reconcile_storage_publications()
         if recovered:
@@ -184,7 +181,7 @@ def _prepare_storage_for_startup(
     backend = _compose_storage_backend(
         recover_publications=recover_publications, recovery_only=recovery_only
     )
-    from app.modules.ingestion.inbox import reconcile_interrupted_items
+    from app.modules.ingestion.inbox.recovery import reconcile_interrupted_items
 
     if recover_publications and backend.backend_name != "unavailable":
         interrupted_imports = reconcile_interrupted_items()
@@ -485,6 +482,16 @@ async def lifespan(app: FastAPI):
             yield
 
 
+def _close_analytics() -> None:
+    from app.modules.analytics.configuration import configured_analytics
+
+    if configured_analytics() is None:
+        return
+    from app.modules.analytics.duckdb_projection import close_analytics_database
+
+    close_analytics_database()
+
+
 @asynccontextmanager
 async def _serve(app: FastAPI, prepared: PreparedProcess):
     logger.info("starting %s v%s", settings.app_name, settings.app_version)
@@ -493,18 +500,17 @@ async def _serve(app: FastAPI, prepared: PreparedProcess):
     previous_search = bind_search()
     printer_provider_registry = build_provider_registry()
     app.state.printer_provider_registry = printer_provider_registry
-    provider_builder = partial(get_provider_client, registry=printer_provider_registry)
     from app.modules.printing.jobs import bind_provider_builder
     from app.runtime.realtime import build_event_bus
 
-    bind_provider_builder(provider_builder)
+    bind_provider_builder(printer_provider_registry)
     bus = build_event_bus()
     app.state.event_bus = bus
     await bus.start()
     hub = PrinterHub(
         bus,
         session_factory=get_session_factory(),
-        provider_builder=provider_builder,
+        provider_builder=printer_provider_registry,
     )
     app.state.printer_hub = hub
     watcher = LibraryWatcher()
@@ -543,6 +549,7 @@ async def _serve(app: FastAPI, prepared: PreparedProcess):
         if warmup is not None:
             await asyncio.to_thread(warmup.stop)
         await asyncio.to_thread(stop_work)
+        await asyncio.to_thread(_close_analytics)
         await bus.stop()
         await _close_outbound_clients()
         logger.info("shutting down")

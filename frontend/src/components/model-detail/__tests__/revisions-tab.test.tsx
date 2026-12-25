@@ -314,6 +314,20 @@ describe("RevisionsTab", () => {
       expect(await screen.findAllByText(/part_0\.2mm\.gcode/)).not.toHaveLength(0);
     });
 
+    it.each([
+      ["running", "Reading file…"],
+      ["ready", "Not in the file"],
+    ])("explains a missing estimate when the reading is %s", async (state, text) => {
+      renderRevisions({
+        revisions: [aRevision()],
+        routes: {
+          "GET /api/v1/files/20/derivatives": json([{ kind: "metadata", state }]),
+        },
+      });
+
+      expect(await screen.findAllByText(text)).toHaveLength(2);
+    });
+
     it("shows technical details on demand for the selected revision", async () => {
       const user = userEvent.setup();
       renderRevisions({
@@ -367,6 +381,27 @@ describe("RevisionsTab", () => {
 
       expect(await screen.findByPlaceholderText("Revision label")).toBeInTheDocument();
     });
+
+    it.each([true, false])(
+      "leaves the recommendation out of an ordinary edit (recommended: %s)",
+      async (recommended) => {
+        const user = userEvent.setup();
+        const view = renderRevisions({
+          revisions: [aRevision({ is_recommended: recommended })],
+          routes: { "PATCH /api/v1/models/1/files/20/revision": json(aModel()) },
+        });
+        await user.click(await screen.findByRole("button", { name: "Edit revision" }));
+        const keep = screen.getByRole("radio", { name: "Keep current recommendation" });
+        expect(keep).toBeChecked();
+        await user.click(screen.getByRole("radio", { name: "Failed" }));
+        await user.click(screen.getByRole("button", { name: "Save Revision" }));
+
+        await waitFor(() => expect(view.onModel).toHaveBeenCalledOnce());
+        const patch = JSON.parse(view.requestsWithMethod("PATCH")[0].body ?? "{}");
+        expect(patch.revision_status).toBe("failed");
+        expect(patch).not.toHaveProperty("is_recommended");
+      },
+    );
 
     it("PATCHes what the user typed", async () => {
       // The status is how a failed slice is recorded, so sending back the value

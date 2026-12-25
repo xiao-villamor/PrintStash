@@ -11,6 +11,7 @@ from printstash_core.inference.units import unit_component as unit_component
 from printstash_core.inference.units import unit_key as unit_key
 from printstash_core.inference.vectors import NeighborResult
 from sqlalchemy import literal
+from sqlalchemy import select as sa_select
 from sqlmodel import Session, col, select
 
 from app.db.models import File, Model, PassageVector, SimilarityRun, User
@@ -51,18 +52,18 @@ def publish(
         .exists()
     )
     source = (
-        select(
+        sa_select(
             literal("model").label("subject_type"),
-            File.model_id.label("subject_id"),
-            File.model_id,
-            File.id.label("file_id"),
+            col(File.model_id).label("subject_id"),
+            col(File.model_id),
+            col(File.id).label("file_id"),
             literal(None).label("passage_id"),
         )
         .select_from(File)
-        .join(Model, Model.id == File.model_id)
+        .join(Model, col(Model.id) == File.model_id)
         .where(
-            File.id == file_id,
-            File.sha256 == input_hash,
+            col(File.id) == file_id,
+            col(File.sha256) == input_hash,
             *live_source_predicates(),
             editable_models(session, actor),
             owner,
@@ -83,6 +84,23 @@ def publish(
     return changed
 
 
+def editable_vectors(session: Session, actor: User):
+    """Match both seed and neighbor vectors to the Artifact's current Model."""
+    return (
+        select(PassageVector)
+        .join(File, col(File.id) == PassageVector.file_id)
+        .join(Model, col(Model.id) == PassageVector.model_id)
+        .where(
+            PassageVector.subject_type == "model",
+            PassageVector.subject_id == Model.id,
+            PassageVector.input_hash == File.sha256,
+            File.model_id == Model.id,
+            *live_source_predicates(),
+            editable_models(session, actor),
+        )
+    )
+
+
 def query(
     session: Session,
     actor: User,
@@ -94,19 +112,7 @@ def query(
     max_scan: int = 100_000,
     exclude_model_id: int | None = None,
 ) -> NeighborResult:
-    allowed = (
-        select(PassageVector.id)
-        .join(File, File.id == PassageVector.file_id)
-        .join(Model, Model.id == PassageVector.model_id)
-        .where(
-            PassageVector.subject_type == "model",
-            PassageVector.subject_id == Model.id,
-            PassageVector.input_hash == File.sha256,
-            File.model_id == Model.id,
-            *live_source_predicates(),
-            editable_models(session, actor),
-        )
-    )
+    allowed = editable_vectors(session, actor).with_only_columns(col(PassageVector.id))
     if exclude_model_id is not None:
         allowed = allowed.where(Model.id != exclude_model_id)
     return vector_store.query(

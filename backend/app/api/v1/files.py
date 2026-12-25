@@ -45,24 +45,20 @@ from app.db.scopes import live
 from app.db.session import get_session
 from app.db.transactions import begin_write, read_snapshot, rollback_on_failure
 from app.modules.administration import runtime_config
-from app.modules.derivatives.sliced_reads import meshless_archives
+from app.modules.derivatives.sliced_reads import meshless_archives, plate_metadata
 from app.modules.identity import auth, rbac
 from app.modules.library import edit_preconditions
-from app.modules.library.model_views.thumbnails import thumbnail_version
 from app.modules.media import thumbnail
 from app.modules.media.preview_contracts import PreviewImageKind
 from app.modules.media.sliced_archive import read_archive_image
-from app.modules.media.sliced_gcode import (
-    is_container,
-    plate_filament_rows,
-    plate_metadata,
-)
+from app.modules.media.sliced_gcode import is_container, plate_filament_rows
 from app.modules.media.three_mf_preview import (
     EmbeddedGcodeError,
     list_embedded_gcode_plates,
     read_embedded_gcode_path,
 )
 from app.modules.media.three_mf_profile import ProjectSlicer
+from app.modules.media.thumbnail_urls import thumbnail_version
 from app.modules.printing.expenses import budgets
 from app.modules.printing.production_costing import piece_costs
 from app.modules.storage.artifact_content import (
@@ -117,7 +113,7 @@ def _accessible_file(session: Session, file_id: int, user: User) -> File:
     # relationship or rich Model projection. Read it with the Artifact once.
     row = session.exec(
         select(File, Model.collection_id)
-        .join(Model, Model.id == File.model_id)
+        .join(Model, col(Model.id) == col(File.model_id))
         .where(File.id == file_id, live(File), live(Model))
     ).one_or_none()
     if row is None:
@@ -160,7 +156,9 @@ def _serve_download(
     # (which has no login session) can fetch the file. See `slicer_download_url`.
     if current_user is not None:
         f = _accessible_file(session, file_id, current_user)
-    elif slicer_token and auth.verify_file_download_token(slicer_token, file_id):
+    elif slicer_token and auth.verify_file_download_token(
+        session, slicer_token, file_id
+    ):
         f = _live_file(session, file_id)
     else:
         raise HTTPException(status_code=401, detail="not_authenticated")
@@ -549,7 +547,9 @@ def file_project_profile(
         "Each plate's number, name, object count, preview and rectangle of the "
         "build, as Bambu Studio and its forks lay a project's plates out. The "
         "list is empty until the `plates` derivative is `ready`; `skipped` means "
-        "the package is not a slicer project."
+        "the package is not a slicer project. When `placement_issue` is set the "
+        "plates could not be tied to the build: every `region` is null and the "
+        "names and previews are only what the slicer saved."
     ),
 )
 def file_plates(
@@ -653,7 +653,7 @@ def slicer_project_conversion_download(
 ):
     from app.api.project_conversion_response import slicer_conversion_response
 
-    if not auth.verify_file_download_token(slicer_token, file_id):
+    if not auth.verify_file_download_token(session, slicer_token, file_id):
         raise HTTPException(status_code=401, detail="not_authenticated")
     return slicer_conversion_response(
         session, _live_file(session, file_id), request, slicer_token
@@ -967,7 +967,10 @@ def retry_file_derivative(
     for group in groups_for(file):
         if kind in group.kinds:
             policy.require_enabled(session, group.definition)
-    if not records.reset(session, file, {kind: recipes[kind]}):
+    retryable = any(
+        read.kind is kind and read.retryable for read in records.read(session, file)
+    )
+    if not retryable or not records.reset(session, file, {kind: recipes[kind]}):
         raise HTTPException(status_code=409, detail="derivative_not_retryable")
     session.commit()
     for definition in definitions_for_kind(kind):

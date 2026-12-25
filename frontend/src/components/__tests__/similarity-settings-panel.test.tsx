@@ -30,6 +30,7 @@ function renderSettings(options: RenderAppOptions & { view?: SimilaritySettingsV
   });
 }
 afterEach(() => {
+  vi.unstubAllEnvs();
   vi.unstubAllGlobals();
   resetTasksForNewSetup();
 });
@@ -116,6 +117,21 @@ describe("SimilaritySettingsPanel", () => {
     expect(summary.querySelector("time")).toHaveAttribute("datetime", "2026-01-01T12:00:00Z");
     expect(screen.getByText("Completed", { exact: true })).toBeVisible();
   });
+  it("reads an analysis time without an offset as UTC", async () => {
+    vi.stubEnv("TZ", "America/Los_Angeles");
+    renderSettings({
+      view: "history",
+      routes: {
+        "GET /api/v1/similarity/runs": json({
+          items: [aSimilarityRun({ state: "completed", created_at: "2026-12-24T03:38:55" })],
+          next_cursor: null,
+        }),
+      },
+    });
+
+    expect(await screen.findByText("Dec 23, 2026, 7:38 PM")).toBeVisible();
+  });
+
   it("publishes acknowledged cancellation before a failed history refresh", async () => {
     let cancelled = false;
     renderSettings({
@@ -281,7 +297,6 @@ describe("SimilaritySettingsPanel", () => {
       "GET /api/v1/similarity/status": json(
         similarityStatus({
           settings: similaritySettings({ triangle_cap: 180000 }),
-          capabilities: { multipart_resolution: true, step: false, local_embeddings: false },
         }),
       ),
     });

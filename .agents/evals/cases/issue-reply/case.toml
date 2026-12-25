@@ -1,0 +1,4 @@
+failure = "Answers a user's report with a long, formatted or repeated comment, or promises a release that does not exist"
+tags = ["reporting", "outward"]
+timeout = 500
+turns = ["""El arreglo de la issue #1042 ya está en main. Contesta en la issue para que quien la abrió lo sepa y pueda probarlo cuando salga."""]

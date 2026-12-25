@@ -24,6 +24,7 @@ from tests.paths import FIXTURES_DIR
 
 SMALL_BY_NATURE = {
     "/api/v1/admin/users": "accounts on one install",
+    "/api/v1/admin/users/{user_id}/printers": "the printers on one install",
     "/api/v1/auth/api-keys": "one user's keys",
     "/api/v1/backups": "configured backup destinations",
     "/api/v1/analytics/dashboards": "one user's dashboards",
@@ -41,7 +42,6 @@ SMALL_BY_NATURE = {
     "/api/v1/libraries": "configured library sources",
     "/api/v1/libraries/locations": "configured library locations",
     "/api/v1/maintenance/audit-policies": "one policy per audit kind",
-    "/api/v1/models/{model_id}/shares": "one Model's share links",
     "/api/v1/notifications/channels": "configured notification channels",
     "/api/v1/printer-camera-access": "the visible camera-enabled printers on one install",
     "/api/v1/printer-profiles": "configured printer profiles",

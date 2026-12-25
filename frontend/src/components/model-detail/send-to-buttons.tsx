@@ -19,6 +19,8 @@ import { parseApiError, userMessage } from "@/lib/errors";
 import { isSpoolSelectionTargetChanged, spoolmanErrorMessage } from "@/lib/spoolman-failures";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { gcodePlatesOptions } from "@/lib/queries/file-plates";
+import { occupiedDestinations, refusedBeforeStart } from "@/components/print-start";
+import { StartAfterUploadField } from "@/components/start-after-upload-field";
 import { refreshFleet } from "@/features/printers/queries";
 import { chooseSpool, currentSpool, type SpoolChoice } from "@/features/printers/spool-plan";
 import { getSessionVersion, requireSessionVersion } from "@/lib/session-transport";
@@ -46,6 +48,7 @@ import { formatGrams } from "@/lib/format";
 import { displayModelName } from "@/lib/display-name";
 import { createTask, updateTask } from "@/lib/task-center";
 import { toast } from "@/lib/toast";
+import { createRequestKeys } from "@/lib/request-key";
 import { useRequireAuth } from "@/lib/use-require-auth";
 import { useAuth } from "@/lib/auth-context";
 import {
@@ -63,7 +66,6 @@ import { ChoiceField } from "./choice-field";
 import { QueueCorrectedEstimate, QueueHistoryAdvice } from "@/components/queue-advice";
 import { revisionLabel } from "@/features/printers/saved-revision";
 import {
-  PrintConfirmationField,
   QueueCompatibilityField,
   QueueDialogActions,
   QueueDispatchDetails,
@@ -376,6 +378,7 @@ export function SendToButtons({
   const selectedPrintersCanStart = selectedPrinters.every(
     (printer) => printer.capabilities.can_start,
   );
+  const occupied = occupiedDestinations(selectedPrinters);
   const onlineCount = selectedPrinters.filter(online).length;
   const selectedUploads = printerFiles.filter(
     (row) =>
@@ -491,12 +494,14 @@ export function SendToButtons({
         );
   const { draftIdentity, latestDraft } = useDraftIdentity(draftKey);
   const latestDialog = useRef<symbol | null>(null);
+  const [requestKeys] = useState(createRequestKeys);
   useLayoutEffect(() => {
     latestDialog.current = showSend ? Symbol() : null;
     return () => {
       latestDialog.current = null;
+      requestKeys.settle();
     };
-  }, [showSend]);
+  }, [requestKeys, showSend]);
   useLayoutEffect(() => {
     directRetryProofs.current.clear();
   }, [showSend, selectedFile, plateIndex]);
@@ -669,10 +674,12 @@ export function SendToButtons({
             compatibility_confirmation: mismatches[0].compatibility_confirmation,
           }),
         };
+        const key = requestKeys.keyFor(JSON.stringify([session, queueDraft, quantity]));
         const rows =
           quantity > 1
-            ? (await commands.createFleetBatch({ ...payload, quantity })).jobs
-            : [await commands.enqueueFleetJob(payload)];
+            ? (await commands.createFleetBatch({ ...payload, quantity }, key)).jobs
+            : [await commands.enqueueFleetJob(payload, key)];
+        requestKeys.settle();
         requireSessionVersion(session);
         refreshFleet(commandClient, session);
         const closesDraft = latestDraft.current === submittedDraft;
@@ -688,6 +695,7 @@ export function SendToButtons({
           reportDelivery(selectedFile, message);
         } else toast.success(message);
       } catch (e: any) {
+        if (parseApiError(e).code === "enqueue_request_conflict") requestKeys.settle();
         if (session !== getSessionVersion() || latestDraft.current !== submittedDraft) return;
         if (isSpoolSelectionTargetChanged(e)) rejectSpoolTarget(choice);
         else setError(userMessage(e));
@@ -777,14 +785,8 @@ export function SendToButtons({
             const needsNewReview =
               isSpoolSelectionTargetChanged(result.reason) ||
               compatibilityConfirmationRequired(error);
-            // These conflicts prove the start command was never published.
             const definitelyRefused =
-              needsNewReview ||
-              reservationRefusalReason(error) ||
-              (error.status === 409 &&
-                (error.code === "printer_not_ready" ||
-                  error.code === "feed_spool_mapping_conflict" ||
-                  error.code === "dispatch_interrupted_before_start"));
+              needsNewReview || reservationRefusalReason(error) || refusedBeforeStart(error);
             if (!definitelyRefused) retired.push(printer.id);
             const proof = proofs.get(printer.id);
             if (proof && definitelyRefused && !needsNewReview) {
@@ -950,7 +952,9 @@ export function SendToButtons({
                 ? uiText("modelDetail.choosePrinter")
                 : preparingModel && onlineCount !== selectedPrinters.length
                   ? uiText("Choose online printers to send now.")
-                  : null;
+                  : occupied && (startPrint || !occupied.takesFile)
+                    ? occupied.reason
+                    : null;
   const queueDestination =
     routingStrategy === "manual"
       ? (queuePrinter?.name ?? uiText("Choose printer"))
@@ -1734,27 +1738,16 @@ export function SendToButtons({
                       </div>
                     )}
                   {deliveryMode === "send" && (
-                    <PrintConfirmationField
-                      label={uiText("Start after upload")}
-                      ariaLabel={uiText("Start print immediately")}
+                    <StartAfterUploadField
+                      printers={selectedPrinters}
+                      occupiedReason={occupied?.reason ?? null}
                       checked={startPrint}
+                      disabled={sending}
                       onChange={(checked) => {
                         directRetryProofs.current.clear();
                         setStartPrint(checked);
                       }}
-                      disabled={!selectedPrinters.length || !selectedPrintersCanStart || sending}
-                    >
-                      <span className="block text-xs leading-relaxed text-muted-foreground">
-                        {uiText(
-                          "Off by default. When enabled, selected printers begin printing after upload.",
-                        )}
-                      </span>
-                      {!selectedPrintersCanStart && selectedPrinters.length > 0 && (
-                        <span className="block text-xs text-warning">
-                          {uiText("Remove upload-only printers to enable this option.")}
-                        </span>
-                      )}
-                    </PrintConfirmationField>
+                    />
                   )}
 
                   {deliveryMode === "send" && feeds.fields}

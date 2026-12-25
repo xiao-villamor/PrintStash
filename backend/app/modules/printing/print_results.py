@@ -7,10 +7,11 @@ revision to ``known_good`` after a successful print.
 
 from __future__ import annotations
 
+from collections.abc import Collection
 from dataclasses import dataclass
 from math import isfinite
 
-from sqlmodel import Session, select
+from sqlmodel import Session, col, select
 
 import app.modules.printing.costing as models_costing
 from app.core.logging import get_logger
@@ -21,7 +22,9 @@ from app.db.models import (
     Metadata,
     PrintJob,
 )
+from app.db.transactions import begin_write
 from app.modules.printing import filament as filament_svc
+from app.modules.work import events
 
 logger = get_logger(__name__)
 
@@ -132,16 +135,36 @@ def promote_if_eligible(file: File) -> bool:
     return True
 
 
-def mark_known_good_if_eligible(session: Session, file_id: int) -> bool:
-    """Promote a revision to known_good after a successful print.
+def mark_known_good(session: Session, file_ids: Collection[int]) -> set[int]:
+    """Promote revisions to known_good after successful prints; return the changed.
 
-    Only promotes when the status is unset or ``needs_test`` — a human's
-    ``failed``/``archived`` verdict is never overridden. Returns True if it
-    changed the status. The caller is responsible for the feature toggle.
+    Only promotes when the status is unset or ``needs_test``: a human's
+    ``failed``/``archived`` verdict is never overridden. Commits, then tells the
+    open pages of each Model. The caller is responsible for the feature toggle.
     """
-    f = session.get(File, file_id)
-    if f is None or not promote_if_eligible(f):
-        return False
+    begin_write(session, immediate=True)
+    files = session.exec(
+        select(File)
+        .where(col(File.id).in_(file_ids))
+        .order_by(col(File.id))
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    ).all()
+    promoted = {
+        file.id: file.model_id
+        for file in files
+        if file.id is not None and promote_if_eligible(file)
+    }
     session.commit()
-    logger.info("auto-marked file %s known_good after successful print", file_id)
-    return True
+    for model_id in sorted(set(promoted.values())):
+        events.model_changed(model_id)
+    if promoted:
+        logger.info(
+            "auto-marked files %s known_good after a successful print", sorted(promoted)
+        )
+    return set(promoted)
+
+
+def mark_known_good_if_eligible(session: Session, file_id: int) -> bool:
+    """Promote one revision by the rule of :func:`mark_known_good`."""
+    return bool(mark_known_good(session, {file_id}))

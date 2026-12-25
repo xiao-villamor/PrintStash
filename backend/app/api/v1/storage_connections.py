@@ -207,6 +207,26 @@ def probe_connection(
     }
 
 
+def _stored_target(
+    kind: LibrarySourceKind,
+    configuration: dict[str, object],
+    secrets: dict[str, str],
+    *,
+    entered: dict[str, str],
+) -> dict[str, object]:
+    """Where the stored profile points.
+
+    The entered secrets complete it only if a restore took the ones it needs. A profile
+    that signs in with a mounted key file stores none, and is complete already.
+    """
+    try:
+        return connection_target_signature(kind, configuration, secrets)
+    except StorageConnectionConfigError, ValueError:
+        if secrets:
+            raise
+        return connection_target_signature(kind, configuration, entered)
+
+
 @router.patch("/{connection_id}", response_model=StorageConnectionRead)
 @allow_mcp_administration
 def update_connection(
@@ -261,15 +281,17 @@ def update_connection(
             {**old_secrets, **(body.secrets or {})},
         )
         try:
-            changed = connection_target_signature(
-                row.kind, old_configuration, old_secrets
+            changed = _stored_target(
+                row.kind, old_configuration, old_secrets, entered=secrets
             ) != connection_target_signature(row.kind, configuration, secrets)
         except StorageConnectionConfigError, ValueError:
             # An invalid historical profile cannot prove that an edit retains its
             # target. It can still be repaired when no dependent data exists.
             changed = True
-        if connection_transport(row.kind).secrets_select_account and (
-            secrets != old_secrets
+        if (
+            connection_transport(row.kind).secrets_select_account
+            and old_secrets
+            and secrets != old_secrets
         ):
             # Refresh credentials can select another account. Until the
             # account identity is proven, an existing dependency prevents that
@@ -329,19 +351,26 @@ def _has_library_references(row: StorageConnection, session: Session) -> bool:
 
 
 def _has_backup_objects(row: StorageConnection, session: Session) -> bool:
+    """Whether a receipt still depends on this profile.
+
+    The exact target cannot be resolved without its transport, which the lite
+    image omits. Any receipt of the same kind then counts as a dependency.
+    """
     if not row.purpose.allows(StorageConnectionPurpose.BACKUP):
         return False
-    destination = destination_from_connection(row, require_enabled=False)
-    return (
-        session.exec(
-            select(OwnedStorageObject.id).where(
-                OwnedStorageObject.backend == destination.backend.backend_name,
-                OwnedStorageObject.namespace == destination.namespace,
-                OwnedStorageObject.provider_ref == destination.provider_ref,
-            )
-        ).first()
-        is not None
-    )
+    try:
+        destination = destination_from_connection(row, require_enabled=False)
+    except BackupDestinationError, StorageConfigurationError, ValueError:
+        receipts = select(OwnedStorageObject.id).where(
+            OwnedStorageObject.backend == f"backup-opendal-{row.kind.value}"
+        )
+    else:
+        receipts = select(OwnedStorageObject.id).where(
+            OwnedStorageObject.backend == destination.backend.backend_name,
+            OwnedStorageObject.namespace == destination.namespace,
+            OwnedStorageObject.provider_ref == destination.provider_ref,
+        )
+    return session.exec(receipts).first() is not None
 
 
 def _assert_removed_uses_are_free(
@@ -380,16 +409,4 @@ def _has_target_dependencies(row: StorageConnection, session: Session) -> bool:
         is not None
     ):
         return True
-    try:
-        return _has_backup_objects(row, session)
-    except BackupDestinationError, StorageConfigurationError, ValueError:
-        # Older receipts may predate run history, while an unavailable transport
-        # prevents resolving their locator. Retain the target conservatively.
-        return (
-            session.exec(
-                select(OwnedStorageObject.id).where(
-                    OwnedStorageObject.backend == f"backup-opendal-{row.kind.value}"
-                )
-            ).first()
-            is not None
-        )
+    return _has_backup_objects(row, session)

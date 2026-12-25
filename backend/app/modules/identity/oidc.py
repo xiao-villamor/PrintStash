@@ -7,9 +7,11 @@ import hashlib
 import re
 import secrets
 from dataclasses import dataclass
+from enum import StrEnum
 from typing import Any
 from urllib.parse import urlencode, urlparse
 
+import httpx
 import jwt
 from jwt import InvalidTokenError
 from sqlmodel import Session, select
@@ -25,6 +27,22 @@ class OIDCError(RuntimeError):
         self.code = code
         super().__init__(code)
 
+
+class OIDCCheckOutcome(StrEnum):
+    READY = "ready"
+    INVALID_ISSUER = "invalid_issuer"
+    UNREACHABLE = "unreachable"
+    ISSUER_MISMATCH = "issuer_mismatch"
+    INVALID_CONFIGURATION = "invalid_configuration"
+
+
+_CHECK_OUTCOMES = {
+    "oidc_invalid_issuer": OIDCCheckOutcome.INVALID_ISSUER,
+    "oidc_discovery_failed": OIDCCheckOutcome.UNREACHABLE,
+    "oidc_issuer_mismatch": OIDCCheckOutcome.ISSUER_MISMATCH,
+    "oidc_invalid_response": OIDCCheckOutcome.INVALID_CONFIGURATION,
+    "oidc_invalid_discovery": OIDCCheckOutcome.INVALID_CONFIGURATION,
+}
 
 _ALLOWED_ID_TOKEN_ALGORITHMS = {
     "RS256",
@@ -54,15 +72,39 @@ def provider_status() -> dict[str, str | bool]:
     return {"enabled": enabled(), "display_name": settings.oidc_display_name}
 
 
-def _issuer() -> str:
-    issuer = settings.oidc_issuer_url.rstrip("/")
-    parsed = urlparse(issuer)
-    allowed = parsed.scheme == "https" or (
-        settings.oidc_allow_insecure_http and parsed.scheme == "http"
+@dataclass(frozen=True)
+class OIDCProvider:
+    """The address to trust, saved or still being tried out by an administrator."""
+
+    issuer_url: str
+    allow_insecure_http: bool
+
+    def allows(self, url: str) -> bool:
+        try:
+            parsed = urlparse(url)
+        except ValueError:
+            return False
+        secure = parsed.scheme == "https" or (
+            self.allow_insecure_http and parsed.scheme == "http"
+        )
+        return secure and bool(parsed.netloc)
+
+    def issuer(self) -> str:
+        issuer = self.issuer_url.strip().rstrip("/")
+        if not self.allows(issuer):
+            raise OIDCError("oidc_invalid_issuer")
+        return issuer
+
+
+def _configured_provider() -> OIDCProvider:
+    return OIDCProvider(
+        issuer_url=settings.oidc_issuer_url,
+        allow_insecure_http=settings.oidc_allow_insecure_http,
     )
-    if not allowed or not parsed.netloc:
-        raise OIDCError("oidc_invalid_issuer")
-    return issuer
+
+
+def _issuer() -> str:
+    return _configured_provider().issuer()
 
 
 async def _get_json(url: str) -> dict[str, Any]:
@@ -81,7 +123,10 @@ async def _post_token(
     basic_auth: tuple[str, str] | None = None,
 ) -> dict[str, Any]:
     response = await get_http_client().post(
-        url, data=payload, auth=basic_auth, timeout=10.0
+        url,
+        data=payload,
+        auth=httpx.USE_CLIENT_DEFAULT if basic_auth is None else basic_auth,
+        timeout=10.0,
     )
     response.raise_for_status()
     value = response.json()
@@ -90,26 +135,34 @@ async def _post_token(
     return value
 
 
-async def _discovery() -> dict[str, Any]:
-    issuer = _issuer()
+async def _discovery(provider: OIDCProvider | None = None) -> dict[str, Any]:
+    """Published endpoints a sign-in could use, from the saved provider by default."""
+    if provider is None:
+        provider = _configured_provider()
+    issuer = provider.issuer()
     try:
         document = await _get_json(f"{issuer}/.well-known/openid-configuration")
     except OIDCError:
         raise
     except Exception as exc:
         raise OIDCError("oidc_discovery_failed") from exc
-    if document.get("issuer", "").rstrip("/") != issuer:
+    published = document.get("issuer")
+    if not isinstance(published, str) or published.rstrip("/") != issuer:
         raise OIDCError("oidc_issuer_mismatch")
     for key in ("authorization_endpoint", "token_endpoint", "jwks_uri"):
         endpoint = document.get(key)
-        parsed = urlparse(endpoint) if isinstance(endpoint, str) else None
-        allowed = parsed and (
-            parsed.scheme == "https"
-            or (settings.oidc_allow_insecure_http and parsed.scheme == "http")
-        )
-        if not allowed or not parsed.netloc:
+        if not isinstance(endpoint, str) or not provider.allows(endpoint):
             raise OIDCError("oidc_invalid_discovery")
     return document
+
+
+async def check(provider: OIDCProvider) -> OIDCCheckOutcome:
+    """Whether *provider* publishes a configuration a sign-in could use."""
+    try:
+        await _discovery(provider)
+    except OIDCError as exc:
+        return _CHECK_OUTCOMES[exc.code]
+    return OIDCCheckOutcome.READY
 
 
 def callback_uri(request_uri: str) -> str:

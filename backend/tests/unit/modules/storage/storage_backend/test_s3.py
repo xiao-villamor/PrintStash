@@ -11,8 +11,9 @@ import hashlib
 from dataclasses import replace
 from io import BytesIO
 from pathlib import Path
-from typing import Iterator
+from typing import Callable, Generator, Iterator
 
+import botocore.exceptions
 import pytest
 
 import app.modules.storage.storage_backend.s3 as storage_s3
@@ -92,19 +93,6 @@ class TestPartRanges:
     def test_refuses_an_object_beyond_the_multipart_limit(self) -> None:
         with pytest.raises(ValueError, match="s3_object_too_large"):
             storage_s3._part_ranges(10_000 * 5 * 1024 * MIB + 1, 8 * MIB)
-
-
-class TestFileBackedSize:
-    def test_measures_what_is_left_of_a_file(self, tmp_path: Path) -> None:
-        staged = tmp_path / "staged.bin"
-        staged.write_bytes(b"0123456789")
-        with staged.open("rb") as handle:
-            handle.seek(4)
-
-            assert storage_s3._file_backed_size(handle) == 6
-
-    def test_has_no_size_for_an_in_memory_stream(self) -> None:
-        assert storage_s3._file_backed_size(BytesIO(b"payload")) is None
 
 
 class TestS3Reclaim:
@@ -659,6 +647,7 @@ def _memory_s3_backend(
             "s3_root": "vault-data",
             "s3_addressing_style": "auto",
             "storage_provider": "s3",
+            "storage_provider_error": "",
             "s3_multipart_threshold_mb": 10,
             "s3_presigned_url_expire_seconds": 60,
         },
@@ -686,6 +675,7 @@ class TestS3ClientConfiguration:
                 "s3_root": "vault-data",
                 "s3_addressing_style": "virtual",
                 "storage_provider": "s3_self_hosted",
+                "storage_provider_error": "",
             },
         )()
         monkeypatch.setattr(storage_s3, "settings", configured)
@@ -827,6 +817,24 @@ class TestS3CompatibilityCoverage:
             backend.multipart_model_cover_key(7, "cover.webp")
             == "vault-data/multipart-covers/7/cover.webp"
         )
+
+    def test_publishes_a_source_that_only_reads(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        backend, client = _memory_s3_backend(monkeypatch)
+        key = "vault-data/files/model/v1/part.stl"
+
+        class ReadOnlySource:
+            def __init__(self) -> None:
+                self._body = BytesIO(b"payload")
+
+            def read(self, size: int = -1, /) -> bytes:
+                return self._body.read(size)
+
+        receipt = backend.create_stream(ReadOnlySource(), key)
+
+        assert receipt.size == 7
+        assert client.objects[key][0] == b"payload"
 
     def test_round_trips_objects(self, monkeypatch: pytest.MonkeyPatch) -> None:
         backend, client = _memory_s3_backend(monkeypatch)
@@ -1424,4 +1432,170 @@ class TestDownloadLifecycle:
                 backend.download_to_path("vault-data/source.stl", destination)
         else:
             backend.download_to_path("vault-data/source.stl", destination)
+        assert body.closed is True
+
+
+class _FailingReadClient(_MemoryS3Client):
+    """A store that answers every object read with one prepared failure."""
+
+    def __init__(self, failure: Exception) -> None:
+        super().__init__()
+        self.failure = failure
+
+    def head_object(self, **_kwargs: str) -> dict[str, object]:
+        raise self.failure
+
+    def get_object(self, **_kwargs: str) -> dict[str, BytesIO]:
+        raise self.failure
+
+
+class _ReadTimeoutBody(BytesIO):
+    """A body whose connection drops after its first bytes arrived."""
+
+    def read(self, size: int | None = -1) -> bytes:
+        if self.tell():
+            raise botocore.exceptions.ReadTimeoutError(endpoint_url="https://s3.test")
+        return super().read(size)
+
+
+_READ_KEY = "vault-data/files/part.stl"
+_TRANSLATING_READS: dict[str, Callable[[S3StorageBackend], object]] = {
+    "stat_size": lambda backend: backend.stat_size(_READ_KEY),
+    "stream_chunks": lambda backend: list(backend.stream_chunks(_READ_KEY)),
+    "stream_range": lambda backend: backend.stream_range(_READ_KEY, 0, 3),
+}
+_READS: dict[str, Callable[[S3StorageBackend], object]] = {
+    **_TRANSLATING_READS,
+    "exists": lambda backend: backend.exists(_READ_KEY),
+    "object_info": lambda backend: backend.object_info(_READ_KEY),
+    "read_bytes": lambda backend: backend.read_bytes(_READ_KEY),
+}
+
+
+class TestReadFailures:
+    """Only a store that says the object is gone may be reported as absence."""
+
+    @pytest.mark.parametrize("code", ["404", "NoSuchKey", "NotFound"])
+    @pytest.mark.parametrize("read", _TRANSLATING_READS)
+    def test_reports_a_missing_object_as_file_not_found(
+        self, read: str, code: str
+    ) -> None:
+        failure = botocore.exceptions.ClientError({"Error": {"Code": code}}, "Read")
+        backend = _bare_s3_backend(_FailingReadClient(failure))
+
+        with pytest.raises(FileNotFoundError) as raised:
+            _TRANSLATING_READS[read](backend)
+
+        assert raised.value.args == (_READ_KEY,)
+        assert raised.value.__cause__ is failure
+
+    @pytest.mark.parametrize(
+        "failure",
+        [
+            pytest.param(
+                botocore.exceptions.ClientError(
+                    {
+                        "Error": {"Code": "InvalidAccessKeyId"},
+                        "ResponseMetadata": {"HTTPStatusCode": 403},
+                    },
+                    "Read",
+                ),
+                id="rejected-credentials",
+            ),
+            pytest.param(
+                botocore.exceptions.ClientError({}, "Read"),
+                id="response-without-error",
+            ),
+            pytest.param(
+                botocore.exceptions.NoCredentialsError(),
+                id="no-response-credentials",
+            ),
+            pytest.param(
+                botocore.exceptions.EndpointConnectionError(
+                    endpoint_url="https://s3.test"
+                ),
+                id="no-response-transport",
+            ),
+        ],
+    )
+    @pytest.mark.parametrize("read", _READS)
+    def test_preserves_a_failure_that_is_not_absence(
+        self, read: str, failure: Exception
+    ) -> None:
+        backend = _bare_s3_backend(_FailingReadClient(failure))
+
+        with pytest.raises(type(failure)) as raised:
+            _READS[read](backend)
+
+        assert raised.value is failure
+
+
+class TestReadLifecycle:
+    @staticmethod
+    def _backend(
+        monkeypatch: pytest.MonkeyPatch, body: BytesIO, **headers: object
+    ) -> S3StorageBackend:
+        backend, client = _memory_s3_backend(monkeypatch)
+        monkeypatch.setattr(
+            client, "get_object", lambda **_kwargs: {"Body": body, **headers}
+        )
+        return backend
+
+    def test_releases_a_fully_streamed_body(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        body = BytesIO(b"payload")
+
+        chunks = list(
+            self._backend(monkeypatch, body).stream_chunks(_READ_KEY, chunk_size=4)
+        )
+
+        assert chunks == [b"payl", b"oad"]
+        assert body.closed is True
+
+    def test_releases_a_body_the_consumer_abandons(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        body = BytesIO(b"payload")
+        stream = self._backend(monkeypatch, body).stream_chunks(_READ_KEY, chunk_size=4)
+
+        assert next(stream) == b"payl"
+        assert isinstance(stream, Generator)
+        stream.close()
+
+        assert body.closed is True
+
+    def test_releases_a_body_whose_connection_drops(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        body = _ReadTimeoutBody(b"payload")
+        stream = self._backend(monkeypatch, body).stream_chunks(_READ_KEY, chunk_size=4)
+
+        with pytest.raises(botocore.exceptions.ReadTimeoutError):
+            list(stream)
+
+        assert body.closed is True
+
+    def test_streams_exactly_the_requested_range(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        body = BytesIO(b"yloa")
+        backend = self._backend(
+            monkeypatch, body, ContentRange="bytes 2-5/7", ContentLength=4
+        )
+
+        assert b"".join(backend.stream_range(_READ_KEY, 2, 5)) == b"yloa"
+        assert body.closed is True
+
+    def test_releases_the_body_of_a_range_the_store_ignored(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from app.core.errors import OperationError
+
+        body = BytesIO(b"payload")
+        backend = self._backend(monkeypatch, body, ContentLength=7)
+
+        with pytest.raises(OperationError, match="storage_range_mismatch"):
+            backend.stream_range(_READ_KEY, 2, 5)
+
         assert body.closed is True

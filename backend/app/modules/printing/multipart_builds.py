@@ -16,6 +16,7 @@ from sqlmodel import Session, col, select
 from app.core.config import settings
 from app.core.errors import ErrorKind, OperationError
 from app.core.time import utcnow
+from app.db.affected import affected
 from app.db.models import (
     CollectionRole,
     File,
@@ -35,8 +36,11 @@ from app.db.models import (
 )
 from app.db.scopes import live
 from app.modules.identity import printer_rbac, rbac
-from app.modules.library import multipart_models
-from app.modules.printing import fleet, print_spools
+from app.modules.printing import fleet, plate_reading, print_spools
+from app.modules.printing.printer_provider import (
+    CapabilityLookup,
+    capabilities_for_provider,
+)
 from app.schemas.fleet import BatchCreate
 from app.schemas.multipart_builds import (
     BuildAttemptRead,
@@ -65,15 +69,16 @@ def require(
 def _claim(session: Session, build: MultipartBuild, version: int) -> None:
     if build.archived_at is not None:
         raise OperationError("build_archived", kind=ErrorKind.CONFLICT)
-    changed = session.execute(
+    changed = affected(
+        session,
         update(MultipartBuild)
         .where(
-            MultipartBuild.id == build.id,
-            MultipartBuild.version == version,
+            col(MultipartBuild.id) == build.id,
+            col(MultipartBuild.version) == version,
         )
-        .values(version=version + 1, updated_at=utcnow())
+        .values(version=version + 1, updated_at=utcnow()),
     )
-    if changed.rowcount != 1:
+    if changed != 1:
         raise OperationError("build_version_conflict", kind=ErrorKind.CONFLICT)
     session.refresh(build)
 
@@ -115,7 +120,7 @@ def _parts(session: Session, build: MultipartBuild) -> list[MultipartBuildPart]:
         session.exec(
             select(MultipartBuildPart)
             .where(MultipartBuildPart.build_id == build.id)
-            .order_by(MultipartBuildPart.sort_order, MultipartBuildPart.id)
+            .order_by(col(MultipartBuildPart.sort_order), col(MultipartBuildPart.id))
         ).all()
     )
 
@@ -128,7 +133,7 @@ def read_part(session: Session, user: User, part: MultipartBuildPart) -> BuildPa
     for attempt in session.exec(
         select(MultipartBuildAttempt)
         .where(MultipartBuildAttempt.part_id == part.id)
-        .order_by(MultipartBuildAttempt.id)
+        .order_by(col(MultipartBuildAttempt.id))
     ).all():
         job = session.get(PrintJob, attempt.job_id) if attempt.job_id else None
         state = job.state.value if job is not None else "unavailable"
@@ -142,6 +147,7 @@ def read_part(session: Session, user: User, part: MultipartBuildPart) -> BuildPa
         readable = _revision(
             session, _model(session, user, attempt.model_id), attempt.revision_id
         )
+        assert attempt.id is not None
         attempts.append(
             BuildAttemptRead(
                 id=attempt.id,
@@ -169,6 +175,7 @@ def read_part(session: Session, user: User, part: MultipartBuildPart) -> BuildPa
             )
         )
     missing = max(part.required_units - valid, 0)
+    assert part.id is not None
     return BuildPartRead(
         id=part.id,
         name=part.name,
@@ -190,6 +197,7 @@ def read_part(session: Session, user: User, part: MultipartBuildPart) -> BuildPa
 
 def read(session: Session, user: User, build: MultipartBuild) -> BuildRead:
     parts = [read_part(session, user, part) for part in _parts(session, build)]
+    assert build.id is not None
     return BuildRead(
         effective_role=rbac.effective_collection_role(
             session, user, build.collection_id
@@ -208,13 +216,13 @@ def read(session: Session, user: User, build: MultipartBuild) -> BuildRead:
 
 
 def create(session: Session, user: User, payload: BuildCreate) -> MultipartBuild:
-    composition = multipart_models.require(
+    composition = rbac.require_multipart_model(
         session, user, payload.multipart_model_id, CollectionRole.EDIT
     )
     parts = session.exec(
         select(MultipartPart)
         .where(MultipartPart.multipart_model_id == composition.id)
-        .order_by(MultipartPart.sort_order)
+        .order_by(col(MultipartPart.sort_order))
     ).all()
     if not parts:
         raise OperationError("build_composition_empty", kind=ErrorKind.INVALID)
@@ -230,12 +238,13 @@ def create(session: Session, user: User, payload: BuildCreate) -> MultipartBuild
         raise OperationError("build_name_empty", kind=ErrorKind.INVALID)
     session.add(build)
     session.flush()
+    assert build.id is not None
     for part in parts:
         choices = []
         for choice in session.exec(
             select(MultipartModelChoice)
             .where(MultipartModelChoice.multipart_part_id == part.id)
-            .order_by(MultipartModelChoice.sort_order)
+            .order_by(col(MultipartModelChoice.sort_order))
         ).all():
             member = _model(session, user, choice.model_id)
             choices.append(
@@ -262,7 +271,7 @@ def create(session: Session, user: User, payload: BuildCreate) -> MultipartBuild
                     File.is_recommended,
                     live(File),
                 )
-                .order_by(File.id)
+                .order_by(col(File.id))
             ).first()
             if selected_id
             else None
@@ -359,7 +368,7 @@ def _enqueue_target(
     part = _part(session, build, part_id)
     model = _model(session, user, part.selected_model_id)
     revision = _revision(session, model, part.revision_id)
-    if revision is None:
+    if model is None or revision is None:
         raise OperationError("build_revision_required", kind=ErrorKind.CONFLICT)
     rbac.require_model_collection_role(
         session, user, model.collection_id, CollectionRole.EDIT
@@ -399,6 +408,20 @@ async def observe_enqueue_stock(
     )
 
 
+async def read_enqueue_plate(
+    session: Session,
+    user: User,
+    build: MultipartBuild,
+    part_id: int,
+    payload: BuildQueue,
+) -> plate_reading.PlateReading | None:
+    _, revision = _enqueue_target(session, user, build, part_id, payload)
+    assert revision.id is not None
+    return await plate_reading.read_plate(
+        session, file_id=revision.id, plate_index=None
+    )
+
+
 def enqueue(
     session: Session,
     user: User,
@@ -407,6 +430,8 @@ def enqueue(
     payload: BuildQueue,
     *,
     stock: fleet.StockAdmission | None = None,
+    capabilities: CapabilityLookup = capabilities_for_provider,
+    plate: plate_reading.PlateReading | None = None,
 ) -> list[PrintJob]:
     part, revision = _enqueue_target(session, user, build, part_id, payload)
     routing = payload.routing
@@ -421,14 +446,18 @@ def enqueue(
         raise OperationError(
             "build_excess_confirmation_required", kind=ErrorKind.CONFLICT
         )
+    assert part.id is not None and revision.id is not None
     _, jobs = fleet.create_batch(
         session,
         BatchCreate(file_id=revision.id, quantity=count, **routing.model_dump()),
         user,
         commit=False,
+        capabilities=capabilities,
         stock=stock,
+        plate=plate,
     )
     for job in jobs:
+        assert job.id is not None
         session.add(
             MultipartBuildAttempt(
                 part_id=part.id,
@@ -467,13 +496,14 @@ def confirm(
     # version for a repeated confirmation. Read the receipt only after the lock.
     session.execute(
         update(MultipartBuild)
-        .where(MultipartBuild.id == build.id)
+        .where(col(MultipartBuild.id) == build.id)
         .values(version=MultipartBuild.version)
     )
     session.refresh(build)
     attempt = session.get(MultipartBuildAttempt, attempt_id)
     if attempt is None:
         raise OperationError("build_attempt_not_found", kind=ErrorKind.NOT_FOUND)
+    assert attempt.id is not None
     _part(session, build, attempt.part_id)
     receipt_query = select(MultipartBuildConfirmation).where(
         MultipartBuildConfirmation.attempt_id == attempt.id,
@@ -490,11 +520,12 @@ def confirm(
         raise OperationError("dispatch_outcome_unknown", kind=ErrorKind.CONFLICT)
     if job and job.state not in TERMINAL:
         raise OperationError("build_job_not_finished", kind=ErrorKind.CONFLICT)
-    changed = session.execute(
+    changed = affected(
+        session,
         update(MultipartBuildAttempt)
         .where(
-            MultipartBuildAttempt.id == attempt.id,
-            MultipartBuildAttempt.version == payload.version,
+            col(MultipartBuildAttempt.id) == attempt.id,
+            col(MultipartBuildAttempt.version) == payload.version,
         )
         .values(
             valid_units=payload.valid_units,
@@ -502,9 +533,9 @@ def confirm(
             confirmed_at=utcnow(),
             confirmed_by=user.id,
             updated_at=utcnow(),
-        )
+        ),
     )
-    if changed.rowcount != 1:
+    if changed != 1:
         if _receipt_matches(session.exec(receipt_query).first(), payload):
             return build
         raise OperationError("build_result_version_conflict", kind=ErrorKind.CONFLICT)
@@ -518,7 +549,7 @@ def confirm(
     )
     session.execute(
         update(MultipartBuild)
-        .where(MultipartBuild.id == build.id)
+        .where(col(MultipartBuild.id) == build.id)
         .values(version=MultipartBuild.version + 1, updated_at=utcnow())
     )
     session.commit()
@@ -542,6 +573,7 @@ def duplicate(
     )
     session.add(copy)
     session.flush()
+    assert copy.id is not None
     for part in _parts(session, original):
         session.add(
             MultipartBuildPart(
@@ -559,19 +591,20 @@ def duplicate(
 def archive(
     session: Session, build: MultipartBuild, version: int, archived: bool
 ) -> MultipartBuild:
-    changed = session.execute(
+    changed = affected(
+        session,
         update(MultipartBuild)
         .where(
-            MultipartBuild.id == build.id,
-            MultipartBuild.version == version,
+            col(MultipartBuild.id) == build.id,
+            col(MultipartBuild.version) == version,
         )
         .values(
             version=version + 1,
             archived_at=utcnow() if archived else None,
             updated_at=utcnow(),
-        )
+        ),
     )
-    if changed.rowcount != 1:
+    if changed != 1:
         raise OperationError("build_version_conflict", kind=ErrorKind.CONFLICT)
     session.commit()
     session.refresh(build)

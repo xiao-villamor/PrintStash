@@ -10,7 +10,7 @@ import zipfile
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, TypedDict
 
 from app.core.native_settings import settings
 from app.modules.media import three_mf_package as package
@@ -44,11 +44,19 @@ class ArchiveImage:
         return PreviewImageKind.SLICER_RENDER
 
 
+type _Metadata = dict[str, int | float | str | None]
+
+
+class _PlateMetadata(TypedDict):
+    number: int
+    metadata: _Metadata
+
+
 @dataclass(frozen=True)
 class SlicedArchive:
     geometry: SlicedGeometry
-    metadata: dict[str, Any]
-    plate_metadata: list[dict[str, Any]]
+    metadata: _Metadata
+    plate_metadata: list[_PlateMetadata]
     images: tuple[ArchiveImage, ...]
 
 
@@ -85,6 +93,14 @@ def _number(value: str | None) -> float | None:
     return (
         number if number is not None and math.isfinite(number) and number >= 0 else None
     )
+
+
+def _estimated_seconds(prediction: str | None) -> int | None:
+    duration = _number(prediction)
+    if duration is None:
+        return None
+    seconds = round(duration)
+    return seconds if seconds < 2**31 else None
 
 
 def _pixel_area(
@@ -182,23 +198,22 @@ def inspect_sliced_archive(path: Path) -> SlicedArchive | None:
             ):
                 return None
         sliced = _xml(archive, "Metadata/slice_info.config")
-        fields = {}
+        fields: dict[str, dict[str, str]] = {}
         if sliced is not None:
             for plate in sliced.findall("plate"):
                 values = _fields(plate)
                 if values and (index := values.get("index")) is not None:
                     fields[index] = values
-        metadata = []
+        metadata: list[_PlateMetadata] = []
         for plate in plates:
             values = fields.get(str(plate), {})
-            duration = _number(values.get("prediction"))
             metadata.append(
                 {
                     "number": plate,
                     "metadata": {
-                        "estimated_time_s": round(duration)
-                        if duration is not None and duration < 2**31
-                        else None,
+                        "estimated_time_s": _estimated_seconds(
+                            values.get("prediction")
+                        ),
                         "filament_weight_g": _number(values.get("weight")),
                         "printer_model": values.get("printer_model_id"),
                         "nozzle_diameter_mm": _number(values.get("nozzle_diameters")),

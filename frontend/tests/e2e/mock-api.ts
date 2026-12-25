@@ -1,6 +1,11 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { aVaultConfig, aPrinter, aRevision } from "../../src/test-support/factories";
+import {
+  aLibrarySelectionPage,
+  aVaultConfig,
+  aPrinter,
+  aRevision,
+} from "../../src/test-support/factories";
 import { NO_PREVIEWS } from "../../src/types/previews";
 import type { VaultConfigUpdate, PrinterUpdate } from "../../src/types";
 import { aCaption } from "../../src/test-support/captions";
@@ -9,6 +14,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { Duplex } from "node:stream";
 import type { SubjectCaption } from "../../src/types/captions";
 import type { SearchStatus } from "../../src/types/search";
+import type { CardPrintOutcome } from "../../src/types/library-browse";
 import type {
   ModelProvenancePatch,
   ModelProvenanceRead,
@@ -22,7 +28,10 @@ import type {
 } from "../../src/types/models";
 
 const now = "2026-06-04T00:24:22.000000";
-const collectionEdits = new Map<number, { tags: string[]; readme: string | null }>();
+const collectionEdits = new Map<
+  number,
+  { tags: string[]; readme: string | null; edit_version: number }
+>();
 
 function mockCollection(id: number, name: string, path: string, modelCount: number) {
   return {
@@ -35,6 +44,8 @@ function mockCollection(id: number, name: string, path: string, modelCount: numb
     effective_role: "admin",
     tags: collectionEdits.get(id)?.tags ?? [],
     has_readme: Boolean(collectionEdits.get(id)?.readme),
+    edit_epoch: "a".repeat(32),
+    edit_version: collectionEdits.get(id)?.edit_version ?? 1,
   };
 }
 
@@ -206,7 +217,6 @@ const initialPrinter = aPrinter({
     can_send_gcode: true,
     can_measure_consumption: true,
     can_import_history: true,
-    support_level: "stable",
     support_notes: [],
     unsupported_actions: [],
     accepted_print_formats: ["gcode_text"],
@@ -270,7 +280,6 @@ const printerProfiles = [
 const printerDiagnostics = {
   printer_id: printer.id,
   provider: printer.provider,
-  support_level: "stable",
   capabilities: {
     can_start: true,
     can_pause: true,
@@ -831,9 +840,9 @@ function storageProviders() {
       id: "local",
       label: "This machine",
       category: "this_machine",
-      description: "Local filesystem directories.",
+      description: "Folders on this server.",
       expected_tier: "verified",
-      expected_tier_note: "Verified on local filesystems with working hardlinks.",
+      expected_tier_note: "PrintStash can confirm that every file it saves here is complete.",
       consequences: [],
       documentation_url: "/docs/storage-providers.md#local",
       available: true,
@@ -1063,17 +1072,18 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
     sendJson(res, []);
     return;
   }
-  if (url.pathname === "/api/v1/provider-connections") {
-    sendJson(res, [
-      { provider: "myminifactory", connected: false, updated_at: null },
-      { provider: "cults", connected: false, updated_at: null },
-    ]);
+  if (url.pathname === "/api/v1/admin/user-access") {
+    sendJson(res, { printer_count: 0, users: [] });
     return;
   }
   if (url.pathname === "/api/v1/browser-pairings") {
     if (req.method === "POST") {
       drainRequest(req, () =>
-        sendJson(res, { code: "PAIR-1234", expires_at: "2026-06-04T00:34:22.000000" }, 201),
+        sendJson(
+          res,
+          { code: "PAIR-1234", expires_at: new Date(Date.now() + 600_000).toISOString() },
+          201,
+        ),
       );
       return;
     }
@@ -1278,9 +1288,14 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
       sendJson(res, { detail: "collection_not_found" }, 404);
       return;
     }
-    const current = collectionEdits.get(id) ?? { tags: [], readme: null };
+    const current = collectionEdits.get(id) ?? { tags: [], readme: null, edit_version: 1 };
+    const saved = { edit_epoch: row.edit_epoch, edit_version: current.edit_version + 1 };
     if (req.method === "GET" && collectionEdit[2] === "readme") {
-      sendJson(res, { readme: current.readme });
+      sendJson(res, {
+        readme: current.readme,
+        edit_epoch: row.edit_epoch,
+        edit_version: current.edit_version,
+      });
       return;
     }
     if (req.method !== "PUT") {
@@ -1294,12 +1309,12 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
     req.on("end", () => {
       if (collectionEdit[2] === "tags") {
         const update: { tags: string[] } = JSON.parse(body);
-        collectionEdits.set(id, { ...current, tags: update.tags });
-        sendJson(res, { ...row, tags: update.tags });
+        collectionEdits.set(id, { ...current, ...saved, tags: update.tags });
+        sendJson(res, { ...row, ...saved, tags: update.tags });
       } else {
         const update: { readme: string | null } = JSON.parse(body);
-        collectionEdits.set(id, { ...current, readme: update.readme });
-        sendJson(res, { readme: update.readme });
+        collectionEdits.set(id, { ...current, ...saved, readme: update.readme });
+        sendJson(res, { readme: update.readme, ...saved });
       }
     });
     return;
@@ -1678,6 +1693,34 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
     });
     return;
   }
+  if (url.pathname === "/api/v1/models/browse/card-revisions") {
+    const file = model.files.find((item) => item.file_type === "gcode");
+    const asked = url.searchParams.getAll("model_id").map(Number).includes(model.id);
+    const outcomes: CardPrintOutcome[] = [
+      ...manualPrintRecords
+        .filter((record) => record.file_id === file?.id)
+        .map(({ state: result, printer_name }) => ({ state: result, printer_name, count: 1 })),
+      { state: "completed", printer_name: printer.name, count: 2 },
+    ];
+    sendJson(res, {
+      items:
+        asked && file
+          ? [
+              {
+                model_id: model.id,
+                file_id: file.id,
+                original_filename: file.original_filename,
+                revision_number: 1,
+                revision_label: file.revision_label ?? null,
+                revision_status: file.revision_status,
+                is_recommended: file.is_recommended,
+                outcomes,
+              },
+            ]
+          : [],
+    });
+    return;
+  }
   if (url.pathname === "/api/v1/source-archives") {
     // No mocked Library source lists archive files.
     sendJson(res, { items: [], total: 0 });
@@ -1700,6 +1743,11 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
         .map((model) => ({ kind: "model", id: model.id, thumbnail_url: model.thumbnail_url })),
       authorization_revision: "a1",
     });
+    return;
+  }
+  if (url.pathname === "/api/v1/models/browse/selection") {
+    const listed = url.searchParams.get("view") === "multipart" ? [] : modelList;
+    sendJson(res, aLibrarySelectionPage(listed));
     return;
   }
   if (url.pathname === "/api/v1/models/browse") {
@@ -2558,8 +2606,21 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
     });
     return;
   }
+  if (url.pathname === "/api/v1/storage-connections" && req.method === "GET") {
+    sendJson(res, []);
+    return;
+  }
   if (url.pathname === "/api/v1/config/mcp" && req.method === "GET") {
     sendJson(res, { url: null });
+    return;
+  }
+  if (url.pathname === "/api/v1/config/mcp/access" && req.method === "GET") {
+    sendJson(res, {
+      enabled: false,
+      address: null,
+      edit_epoch: "a".repeat(32),
+      edit_version: 1,
+    });
     return;
   }
 

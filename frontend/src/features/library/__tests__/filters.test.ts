@@ -3,6 +3,7 @@
  * examples exercise URL normalization and capability projection directly so
  * malformed bookmarks cannot invent constraints or leak printer-only state.
  */
+// @vitest-environment node
 import { afterEach, describe, expect, it } from "vitest";
 import {
   narrowsLibrary,

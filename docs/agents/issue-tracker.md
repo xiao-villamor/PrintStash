@@ -6,7 +6,7 @@ the upstream tracker. Read issue bodies, comments, labels, assignees, and
 dependencies before treating a ticket as ready. Verify collaborator access
 before editing an issue.
 
-- Read with `gh issue view <number> --comments -R xiao-villamor/PrintStash`.
+- Read with `gh issue view <number> --json title,state,body,labels,assignees,comments -R xiao-villamor/PrintStash`.
 - Search with `gh issue list --search '<terms>' -R xiao-villamor/PrintStash`.
 - For authorized creation or editing, pass the reviewed text as a body file.
   Use the existing [triage labels](triage-labels.md). Preserve unrelated fields

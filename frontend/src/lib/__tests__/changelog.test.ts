@@ -12,6 +12,7 @@
  * entry" check above reads the file positionally, so an unsorted changelog makes
  * it assert against the wrong release.
  */
+// @vitest-environment node
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";

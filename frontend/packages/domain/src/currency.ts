@@ -1,5 +1,3 @@
-/** Currency helpers shared by settings and every cost display. */
-
 export interface CurrencyOption {
   code: string;
   label: string;

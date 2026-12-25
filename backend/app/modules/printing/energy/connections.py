@@ -4,7 +4,7 @@ from datetime import timedelta
 from typing import Literal
 from uuid import UUID
 
-from sqlalchemy import delete, update
+from sqlalchemy import delete, insert, update
 from sqlmodel import Session, col, select
 
 from app.core.errors import ErrorKind, OperationError
@@ -19,6 +19,7 @@ from app.db.models.energy import (
     EnergyWork,
     Quantity,
 )
+from app.db.scopes import live
 from app.db.transactions import begin_write
 from app.modules.work import service
 from app.modules.work.submission import nudge_after_commit
@@ -44,7 +45,7 @@ def require_admin(session: Session, actor: User) -> int:
             User.id == actor.id,
             User.is_superuser,
             User.is_active,
-            col(User.deleted_at).is_(None),
+            live(User),
         )
         .with_for_update()
     ).first()
@@ -109,7 +110,7 @@ def create(session: Session, actor: User, payload: ConnectionCreate) -> Connecti
 
 
 def _withdraw(session: Session, connection_id: int) -> None:
-    session.execute(
+    session.exec(
         update(EnergyBinding)
         .where(
             col(EnergyBinding.connection_id) == connection_id,
@@ -117,7 +118,7 @@ def _withdraw(session: Session, connection_id: int) -> None:
         )
         .values(ended_at=utcnow(), health=EnergyHealth.PAUSED)
     )
-    session.execute(
+    session.exec(
         update(EnergyWork)
         .where(
             col(EnergyWork.connection_id) == connection_id,
@@ -141,7 +142,7 @@ def change(
         row.health = EnergyHealth.PAUSED if action == "pause" else EnergyHealth.RETIRED
         if action == "retire":
             # A restore without a key must still be able to erase an unreadable secret.
-            session.execute(
+            session.exec(
                 delete(EnergyCredential).where(
                     col(EnergyCredential.connection_id) == connection_id
                 )
@@ -152,6 +153,27 @@ def change(
     result = ConnectionRead.model_validate(row)
     session.commit()
     return result
+
+
+def _replace_credential(
+    session: Session, connection_id: int, values: dict[str, str | None]
+) -> None:
+    """Rotate a credential, or enter one that a restore had to drop.
+
+    Never loads the stored row: a lost key must not prevent its replacement.
+    """
+    rotated = session.connection().execute(
+        update(EnergyCredential)
+        .where(col(EnergyCredential.connection_id) == connection_id)
+        .values(**values)
+    )
+    if rotated.rowcount:
+        return
+    if values.get("endpoint") is None:
+        raise OperationError(
+            "energy_credentials_unavailable", kind=ErrorKind.UNPROCESSABLE
+        )
+    session.exec(insert(EnergyCredential).values(connection_id=connection_id, **values))
 
 
 def edit(
@@ -184,11 +206,7 @@ def edit(
             values["endpoint"] = payload.endpoint
             row.allow_http = payload.allow_http
             row.last_success = None
-        session.execute(
-            update(EnergyCredential)
-            .where(col(EnergyCredential.connection_id) == connection_id)
-            .values(**values)
-        )
+        _replace_credential(session, connection_id, values)
         row.error_code = None
         if row.health != EnergyHealth.PAUSED:
             row.health = EnergyHealth.DRAFT
@@ -199,12 +217,12 @@ def edit(
             EnergyBinding.connection_id == connection_id,
             col(EnergyBinding.ended_at).is_(None),
         )
-        session.execute(
+        session.exec(
             update(EnergyBinding)
             .where(col(EnergyBinding.id).in_(active))
             .values(connection_version=row.version)
         )
-        session.execute(
+        session.exec(
             update(EnergyWork)
             .where(col(EnergyWork.binding_id).in_(active))
             .values(connection_version=row.version, lease_id=None, due_at=utcnow())

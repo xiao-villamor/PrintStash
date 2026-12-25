@@ -14,7 +14,8 @@ from datetime import timedelta
 from types import SimpleNamespace
 
 import pytest
-from sqlmodel import Session
+from sqlalchemy.orm.attributes import set_committed_value
+from sqlmodel import Session, select
 
 import app.modules.backups.backup.catalogue as backup_catalogue
 import app.modules.backups.backup.contracts as backup_contracts
@@ -22,6 +23,7 @@ import app.modules.backups.backup.targets as backup_targets
 import app.modules.backups.backup.verification as backup_verification
 import app.runtime.maintenance as backup_maintenance
 from app.core.config import _overlay
+from app.core.errors import ErrorKind, OperationError
 from app.core.time import utcnow
 from app.db.models import (
     Collection,
@@ -35,10 +37,15 @@ from app.db.models import (
     RestoreMarker,
 )
 from app.modules.backups import gc_planner
-from app.modules.storage.storage_backend.contracts import StorageTier
+from app.modules.backups.backup_catalogue import BackupIdentityConflictError
+from app.modules.storage.storage_backend.contracts import (
+    StorageConfigurationError,
+    StorageTier,
+)
 from app.modules.storage.storage_backend.s3 import S3StorageBackend
 from app.modules.storage.storage_deletion import enqueue_owned_key
 from app.modules.storage.storage_identity import independent_evidence, s3_target
+from tests._statements import StatementLog
 from tests.factories import (
     build_collection,
     build_failure_domain_declaration,
@@ -50,6 +57,7 @@ from tests.factories import (
     detached_file,
     store_owned_bytes,
 )
+from tests.factories.library_scale import build_library_at_scale
 
 
 def _expired_model(session: Session, slug: str) -> Model:
@@ -134,25 +142,87 @@ class TestCreateGcPlan:
         assert db_session.get(Model, candidate.id) is not None
 
     def test_automatic_batch_is_capped_to_one_percent_of_the_library(
-        self, db_session: Session
-    ) -> None:
-        admin = build_user(db_session, "gc-limit-admin", superuser=True)
-        for index in range(200):
-            row = build_model(
-                db_session,
-                name=f"gc-limit-{index}",
-                slug=f"gc-limit-{index}",
-            )
-            if index < 10:
-                row.deleted_at = utcnow() - timedelta(days=31)
-                db_session.add(row)
-        db_session.commit()
+        self, db_session, make_model, make_document, make_file
+    ):
+        expired = utcnow() - timedelta(days=31)
+        make_model(trashed=expired + timedelta(hours=1))
+        first = make_model(trashed=expired)
+        tied = make_model(trashed=expired)
+        make_file(tied, trashed=expired - timedelta(days=1))
+        make_document(model_id=tied.id, deleted_at=expired - timedelta(days=1))
+        standalone = make_document(deleted_at=expired)
+        build_library_at_scale(db_session, collections=1, models=197)
 
-        run = gc_planner.create_plan(
-            db_session, retention_days=30, requested_by=admin.id
-        )
+        run = gc_planner.create_plan(db_session, retention_days=30, requested_by=None)
 
+        assert run.candidate_pool_count == 4
         assert run.resource_count == 2
+        assert [
+            (item.resource_kind, item.resource_id)
+            for item in gc_planner._items(db_session, run.id)
+        ] == [("document", standalone.id), ("model", first.id)]
+
+    def test_bounds_model_reads_to_the_preview(self, db_session, make_model, make_file):
+        expired = utcnow() - timedelta(days=31)
+        first = make_model(trashed=expired)
+        make_file(first, size_bytes=123)
+        with StatementLog().recording() as small:
+            initial = gc_planner.create_plan(
+                db_session, retention_days=30, requested_by=None
+            )
+        gc_planner.abort_plan(db_session, initial.id)
+        tail = [make_model(trashed=expired) for _ in range(9)]
+
+        with StatementLog().recording() as large:
+            run = gc_planner.create_plan(
+                db_session, retention_days=30, requested_by=None
+            )
+
+        assert run.candidate_pool_count == 1 + len(tail)
+        assert (run.resource_count, run.key_count, run.size_bytes) == (1, 4, 123)
+        assert large.count == small.count
+        assert large.max_bound_parameters == small.max_bound_parameters
+
+    @pytest.mark.parametrize(
+        ("file_count", "file_size", "expected_totals"),
+        [
+            (24, 1, (3, 100, 25)),
+            (25, 1, (1, 4, 1)),
+            (1, 2**30 - 1, (3, 8, 2**30)),
+            (1, 2**30, (1, 4, 1)),
+        ],
+    )
+    def test_stops_at_the_first_model_over_budget(
+        self, db_session, make_model, make_file, file_count, file_size, expected_totals
+    ):
+        expired = utcnow() - timedelta(days=31)
+        make_file(make_model(trashed=expired), size_bytes=1)
+        second = make_model(trashed=expired)
+        _files = [make_file(second, size_bytes=file_size) for _ in range(file_count)]
+        make_model(trashed=expired)
+        build_library_at_scale(db_session, collections=1, models=297)
+
+        run = gc_planner.create_plan(db_session, retention_days=30, requested_by=None)
+
+        assert run.candidate_pool_count == 3
+        assert (run.resource_count, run.key_count, run.size_bytes) == expected_totals
+
+    def test_reaches_a_model_after_a_deferred_collection(
+        self, db_session, make_collection, make_model, make_file
+    ):
+        expired = utcnow() - timedelta(days=32)
+        parent = make_collection(trashed=expired - timedelta(days=1))
+        make_collection(parent=parent, trashed=expired + timedelta(days=1))
+        model = make_model(trashed=expired)
+        make_file(model, size_bytes=42)
+
+        run = gc_planner.create_plan(db_session, retention_days=30, requested_by=None)
+
+        assert run.candidate_pool_count == 3
+        assert [
+            (item.resource_kind, item.resource_id, item.key_count, item.size_bytes)
+            for item in gc_planner._items(db_session, run.id)
+        ] == [("model", model.id, 4, 42)]
 
     def test_refuses_a_second_active_plan(self, db_session: Session) -> None:
         admin = build_user(db_session, "gc-single-plan-admin", superuser=True)
@@ -161,6 +231,20 @@ class TestCreateGcPlan:
 
         with pytest.raises(gc_planner.GcSafetyError, match="gc_plan_active"):
             gc_planner.create_plan(db_session, retention_days=30, requested_by=admin.id)
+
+    @pytest.mark.parametrize("earlier_days", [29, 32])
+    def test_refuses_a_row_this_session_read_before_it_was_trashed(
+        self, db_session, make_model, earlier_days
+    ):
+        make_model(trashed=utcnow() - timedelta(days=earlier_days))
+        model = make_model(trashed=utcnow() - timedelta(days=31))
+        set_committed_value(model, "deleted_at", None)
+
+        with pytest.raises(gc_planner.GcSafetyError) as raised:
+            gc_planner.create_plan(db_session, retention_days=30, requested_by=None)
+
+        assert str(raised.value) == "gc_candidate_changed"
+        assert db_session.exec(select(GcRun)).all() == []
 
     def test_candidate_metrics_include_the_chosen_cover(
         self, db_session, make_model, make_model_cover
@@ -324,6 +408,15 @@ class TestCreateGcPlan:
             for item in gc_planner._items(db_session, run.id)
         ] == [("collection", child.id)]
 
+    def test_leaves_out_a_model_one_day_inside_its_retention(
+        self, db_session: Session
+    ) -> None:
+        build_model(db_session, "gc-inside", deleted_at=utcnow() - timedelta(days=44))
+
+        run = gc_planner.create_plan(db_session, retention_days=45, requested_by=None)
+
+        assert run.resource_count == 0
+
 
 class TestApproveGcPlan:
     def test_rechecks_a_candidate_restored_during_backup_verification(
@@ -372,7 +465,7 @@ class TestApproveGcPlan:
         )
         assert active.capabilities.tier is StorageTier.VERIFIED
         monkeypatch.setattr(gc_planner, "get_backend", lambda: active)
-        target = backup_targets._BackupS3Target(
+        target = backup_targets.BackupS3Target(
             None,
             backup_bucket,
             "signature",
@@ -401,7 +494,7 @@ class TestApproveGcPlan:
             source_ref="backup-profile-source",
             namespace="backup-prefix",
         )
-        monkeypatch.setattr(backup_targets, "_get_backup_s3_target", lambda: target)
+        monkeypatch.setattr(backup_targets, "configured_s3_target", lambda: target)
         monkeypatch.setattr(backup_catalogue, "list_backup_sources", lambda: [meta])
         monkeypatch.setattr(
             backup_verification,
@@ -446,11 +539,11 @@ class TestApproveGcPlan:
             backup_catalogue, "list_backup_sources", lambda: [candidate]
         )
         target = (
-            backup_targets._BackupS3Target(None, "backups", "signature", "2" * 64)
+            backup_targets.BackupS3Target(None, "backups", "signature", "2" * 64)
             if configured
             else None
         )
-        monkeypatch.setattr(backup_targets, "_get_backup_s3_target", lambda: target)
+        monkeypatch.setattr(backup_targets, "configured_s3_target", lambda: target)
         monkeypatch.setattr(
             backup_verification,
             "verify_backup",
@@ -516,8 +609,8 @@ class TestApproveGcPlan:
         monkeypatch.setattr(backup_catalogue, "list_backup_sources", lambda: candidates)
         monkeypatch.setattr(
             backup_targets,
-            "_get_backup_s3_target",
-            lambda: backup_targets._BackupS3Target(
+            "configured_s3_target",
+            lambda: backup_targets.BackupS3Target(
                 None, "backups", "signature", valid_ref, ""
             ),
         )
@@ -575,6 +668,65 @@ class TestApproveGcPlan:
         )
 
         assert gc_planner.find_backup_witness() is None
+
+    @pytest.mark.parametrize(
+        "failure",
+        [
+            OperationError("backup_source_unavailable", kind=ErrorKind.UNAVAILABLE),
+            FileNotFoundError("unreadable"),
+            BackupIdentityConflictError("backup_identity_conflict"),
+            StorageConfigurationError("storage_connection_invalid"),
+        ],
+        ids=["unavailable", "gone", "ambiguous", "misconfigured"],
+    )
+    def test_an_unreadable_backup_does_not_hide_a_readable_one(
+        self, monkeypatch: pytest.MonkeyPatch, failure: Exception
+    ) -> None:
+        candidates = [
+            backup_contracts.BackupMeta(
+                id=backup_id,
+                created_at=utcnow().isoformat(),
+                path=f"{backup_id}.tar.gz",
+                location="s3",
+                provider_ref="2" * 64,
+                size_bytes=1,
+                storage_backend="local",
+                file_count=1,
+                app_version="0.13.0",
+                archive_sha256="a" * 64,
+                source_ref=backup_id,
+                namespace="backups",
+            )
+            for backup_id in ("unreadable", "readable")
+        ]
+        monkeypatch.setattr(gc_planner, "_active_provider_ref", lambda: "1" * 64)
+        monkeypatch.setattr(backup_catalogue, "list_backup_sources", lambda: candidates)
+        monkeypatch.setattr(
+            backup_targets,
+            "configured_s3_target",
+            lambda: backup_targets.BackupS3Target(
+                None, "backups", "signature", "2" * 64, ""
+            ),
+        )
+
+        def verify(backup_id: str, *, source_ref: str):
+            if backup_id == "unreadable":
+                raise failure
+            return backup_contracts.BackupVerification(
+                backup_id=backup_id,
+                valid=True,
+                app_compatible=True,
+                manifest_version="3",
+                checked_members=1,
+                findings=[],
+            )
+
+        monkeypatch.setattr(backup_verification, "verify_backup", verify)
+
+        witness = gc_planner.find_backup_witness()
+
+        assert witness is not None
+        assert witness.backup_id == "readable"
 
     @pytest.mark.parametrize(
         ("mutation", "error"),
@@ -719,6 +871,17 @@ class TestApproveGcPlan:
         with pytest.raises(gc_planner.GcSafetyError, match="gc_provider_changed"):
             gc_planner.approve_plan(db_session, run.id, run.digest, admin.id)
 
+    def test_approval_quarantines_for_the_configured_days(
+        self, db_session: Session, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setitem(_overlay, "gc_quarantine_days", 9)
+
+        _, run = _approved_run(db_session, monkeypatch, slug="gc-quarantine-length")
+
+        assert run.approved_at is not None
+        assert run.quarantine_until is not None
+        assert run.quarantine_until - run.approved_at == timedelta(days=9)
+
 
 class TestFinalizeGcPlan:
     def test_rechecks_a_candidate_restored_during_backup_reverification(
@@ -757,6 +920,7 @@ class TestFinalizeGcPlan:
             "target",
             "archive",
             "compatibility",
+            "unreadable",
             "active-tier",
         ],
     )
@@ -765,7 +929,7 @@ class TestFinalizeGcPlan:
     ) -> None:
         admin = build_user(db_session, "gc-domain-admin", superuser=True)
         candidate = _expired_model(db_session, f"gc-domain-{mutation}")
-        target = backup_targets._BackupS3Target(
+        target = backup_targets.BackupS3Target(
             None, "backups", "signature", "e" * 64, "https://offsite.example.test"
         )
         assert target.storage_target is not None
@@ -789,7 +953,7 @@ class TestFinalizeGcPlan:
         verification = backup_contracts.BackupVerification(
             "backup", True, True, "3", 1, []
         )
-        monkeypatch.setattr(backup_targets, "_get_backup_s3_target", lambda: target)
+        monkeypatch.setattr(backup_targets, "configured_s3_target", lambda: target)
         monkeypatch.setattr(backup_catalogue, "list_backup_sources", lambda: [meta])
         monkeypatch.setattr(
             backup_verification, "verify_backup", lambda *_args, **_kwargs: verification
@@ -813,6 +977,14 @@ class TestFinalizeGcPlan:
             meta.archive_sha256 = "c" * 64
         elif mutation == "compatibility":
             verification.app_compatible = False
+        elif mutation == "unreadable":
+
+            def unreadable(*_args, **_kwargs):
+                raise OperationError(
+                    "backup_source_unavailable", kind=ErrorKind.UNAVAILABLE
+                )
+
+            monkeypatch.setattr(backup_verification, "verify_backup", unreadable)
         else:
             backend = gc_planner.get_backend()
             monkeypatch.setattr(
@@ -1124,8 +1296,8 @@ class TestBackupReverification:
         monkeypatch.setattr(backup_catalogue, "list_backup_sources", lambda: [meta])
         monkeypatch.setattr(
             backup_targets,
-            "_get_backup_s3_target",
-            lambda: backup_targets._BackupS3Target(
+            "configured_s3_target",
+            lambda: backup_targets.BackupS3Target(
                 None, "backups", "signature", "e" * 64, ""
             ),
         )
@@ -1777,23 +1949,21 @@ class TestScheduledGcPublicationRecovery:
 
 class TestModelGcPlan:
     def test_model_gc_candidate_includes_document_storage_once(
-        self,
-        db_session: Session,
-    ) -> None:
-        model = _expired_model(db_session, "model-with-document")
-        document = Document(
+        self, db_session, make_model, make_document
+    ):
+        expired = utcnow() - timedelta(days=31)
+        model = make_model(trashed=expired)
+        make_document(
             model_id=model.id,
-            name="Guide",
             kind=DocumentKind.PDF,
-            filename="guide.pdf",
             size_bytes=123,
-            deleted_at=model.deleted_at,
+            deleted_at=expired,
         )
-        db_session.add(document)
-        db_session.commit()
 
-        candidates = gc_planner._candidate_pool(db_session, utcnow())
+        run = gc_planner.create_plan(db_session, retention_days=30, requested_by=None)
+
+        assert run.candidate_pool_count == 1
         assert [
-            (row.kind, row.resource_id, row.key_count, row.size_bytes)
-            for row in candidates
+            (item.resource_kind, item.resource_id, item.key_count, item.size_bytes)
+            for item in gc_planner._items(db_session, run.id)
         ] == [("model", model.id, 1, 123)]

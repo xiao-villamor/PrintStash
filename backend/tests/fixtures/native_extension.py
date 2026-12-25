@@ -1,8 +1,9 @@
 """Build ``printstash_native`` (``backend/rust``) for tests that exercise it.
 
-The image installs the module; a test run builds the same crate with cargo,
-once per worker, so the native path is verified wherever the suite runs. A
-missing toolchain is an error naming it, never a skip.
+The image installs the module; a test run builds the same crate with cargo, or
+takes the one ``tests/native_build.py`` kept from the same sources, so the native
+path is verified wherever the suite runs. A missing toolchain is an error naming
+it, never a skip.
 """
 
 from __future__ import annotations
@@ -18,27 +19,19 @@ from pathlib import Path
 import pytest
 
 from app.modules.media import native_entry, native_render
+from tests import native_build
 from tests.paths import BACKEND_DIR
 
 CRATE = BACKEND_DIR / "rust"
 
 
-def _cargo() -> str:
-    found = shutil.which("cargo") or str(Path.home() / ".cargo" / "bin" / "cargo")
-    if not Path(found).is_file():
-        pytest.fail(
-            "cargo is required to build printstash_native from backend/rust for the "
-            "native render tests; install the Rust toolchain (rustup.rs)."
-        )
-    return found
-
-
-@pytest.fixture(scope="session")
-def native_extension_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    """A directory holding a freshly built ``printstash_native.abi3.so``."""
+def _build() -> Path:
     target = Path(os.environ.get("CARGO_TARGET_DIR", CRATE / "target"))
     build = subprocess.run(
-        [_cargo(), "build", "--locked", "--release", "--features", "python", "--lib"],
+        [
+            native_build.tool("cargo"),
+            *("build", "--locked", "--release", "--features", "python", "--lib"),
+        ],
         cwd=CRATE,
         env={
             **os.environ,
@@ -52,11 +45,17 @@ def native_extension_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
     )
     if build.returncode != 0:
         pytest.fail(f"building printstash_native failed:\n{build.stderr[-4000:]}")
-    directory = tmp_path_factory.mktemp("native-extension")
-    shutil.copy(
-        target / "release" / "libprintstash_native.so",
-        directory / "printstash_native.abi3.so",
+    return target / "release" / "libprintstash_native.so"
+
+
+@pytest.fixture(scope="session")
+def native_extension_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """A directory holding ``printstash_native.abi3.so`` built from this checkout."""
+    module = native_build.kept(
+        native_build.cache_directory(), native_build.current_key(), _build
     )
+    directory = tmp_path_factory.mktemp("native-extension")
+    shutil.copy(module, directory / "printstash_native.abi3.so")
     return directory
 
 

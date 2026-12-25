@@ -1,16 +1,19 @@
 """Local semantic search exposes only current, editable vectors in one native Space."""
 
+import struct
+
 import pytest
 
 from app.core.config import _overlay
 from app.core.errors import OperationError
-from app.db.models import IndexGeneration
+from app.db.models import CollectionRole, IndexGeneration
 from app.db.session import get_session_factory
 from app.modules.inference.local import configured_provider
 from app.modules.similarity import configuration
 from app.modules.similarity import semantic_search as search
 from app.modules.similarity import vector_sources as store
 from tests.factories.embeddings import local_embedding_assets
+from tests.fakes.sqlite_work import sqlite_work
 
 
 @pytest.fixture
@@ -63,6 +66,127 @@ class TestSemanticSearch:
             for row in result["items"]
         ] == [(second.id, 1.0, "semantic")]
         assert result["scanned"] == 1
+
+    def test_uses_first_current_whole_vector(
+        self, db_session, provider, make_model, make_file, make_passage_vector
+    ):
+        native, actor = provider
+        generation = db_session.get(
+            IndexGeneration, store.initialize(get_session_factory(), native)
+        )
+        source, neighbor = make_model(), make_model()
+        other = struct.pack("<3f", 0, 1, 0)
+        make_passage_vector(
+            generation, make_file(source), component_index=1, vector_blob=other
+        )
+        make_passage_vector(
+            generation, make_file(source), input_hash="f" * 64, vector_blob=other
+        )
+        make_passage_vector(generation, make_file(source))
+        make_passage_vector(generation, make_file(source), vector_blob=other)
+        make_passage_vector(generation, make_file(neighbor))
+
+        result = search.search(
+            db_session,
+            get_session_factory(),
+            actor,
+            search.SearchRequest(model_id=source.id),
+        )
+
+        assert [(item["model"]["id"], item["score"]) for item in result["items"]] == [
+            (neighbor.id, 1.0)
+        ]
+
+    def test_bounds_inherited_editor_lookup_to_accessible_collections(
+        self,
+        db_session,
+        provider,
+        make_user,
+        make_collection,
+        grant_role,
+        make_model,
+        make_file,
+        make_passage_vector,
+        sql_statements,
+    ):
+        native, _ = provider
+        generation = db_session.get(
+            IndexGeneration, store.initialize(get_session_factory(), native)
+        )
+        editor = make_user()
+        parent = make_collection("Workshop")
+        child = make_collection("Tools", parent=parent)
+        grant_role(editor, parent, CollectionRole.EDIT)
+        source = make_model(collection=child)
+        neighbor = make_model(collection=child)
+        hidden = make_model(collection=make_collection("Other"))
+        for index in range(3):
+            make_passage_vector(
+                generation,
+                make_file(source),
+                input_hash=str(index + 1) * 64,
+                vector_blob=struct.pack("<3f", 0, 1, 0),
+            )
+        make_passage_vector(generation, make_file(source))
+        make_passage_vector(generation, make_file(hidden))
+        make_passage_vector(generation, make_file(neighbor))
+        request = search.SearchRequest(model_id=source.id)
+        expected = [(neighbor.id, 1.0)]
+
+        def measure():
+            db_session.commit()
+            db_session.expire_all()
+            with sql_statements.recording(), sqlite_work(db_session) as work:
+                page = search.search(db_session, get_session_factory(), editor, request)
+            assert page["scanned"] == 1
+            assert [
+                (row["model"]["id"], row["score"]) for row in page["items"]
+            ] == expected
+            return (
+                sql_statements.count,
+                sql_statements.max_bound_parameters,
+                work.instructions,
+            )
+
+        queries, binds, steps = measure()
+        for index in range(1000):
+            make_collection(f"Unrelated {index}")
+        larger_queries, larger_binds, larger_steps = measure()
+        assert larger_queries == queries
+        assert larger_binds == binds
+        assert 0 < larger_steps <= max(1000, 2 * steps)
+
+    @pytest.mark.parametrize("stale", ["file_owner", "subject_id", "subject_type"])
+    def test_ignores_vectors_for_a_different_subject(
+        self, db_session, provider, make_model, make_file, make_passage_vector, stale
+    ):
+        native, actor = provider
+        generation = db_session.get(
+            IndexGeneration, store.initialize(get_session_factory(), native)
+        )
+        source, other = make_model(), make_model()
+        artifact = make_file(source)
+        vector = make_passage_vector(generation, artifact)
+        make_passage_vector(generation, make_file(make_model()))
+        if stale == "file_owner":
+            artifact.model_id = other.id
+        elif stale == "subject_id":
+            vector.subject_id = other.id
+        else:
+            vector.subject_type = "document"
+        db_session.commit()
+        db_session.expire_all()
+
+        result = search.search(
+            db_session,
+            get_session_factory(),
+            actor,
+            search.SearchRequest(model_id=source.id),
+        )
+
+        assert result["index_state"] == "missing_model_vectors"
+        assert result["items"] == []
+        assert result["scanned"] == 0
 
     def test_reports_missing_model_vectors(self, db_session, indexed, make_model):
         _, actor, _, _ = indexed

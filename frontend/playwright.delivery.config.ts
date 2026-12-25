@@ -1,14 +1,12 @@
 import { defineConfig } from "@playwright/test";
 import { DESKTOP_CHROMIUM } from "./tests/playwright-desktop";
-import { resolve } from "node:path";
+import { backendShutdown, freshDataRoot } from "./scripts/playwright-installation";
 
 const port = Number(process.env.PLAYWRIGHT_DELIVERY_PORT ?? 3335);
 const apiPort = Number(process.env.PLAYWRIGHT_DELIVERY_API_PORT ?? 8435);
 const origin = `http://127.0.0.1:${port}`;
 const apiBase = `http://127.0.0.1:${apiPort}`;
-const dataRoot = resolve(
-  process.env.PLAYWRIGHT_DELIVERY_DATA_DIR ?? "tests/e2e-real/.delivery-data",
-);
+const dataRoot = process.env.PLAYWRIGHT_DELIVERY_DATA_DIR ?? freshDataRoot();
 process.env.PLAYWRIGHT_DELIVERY_DATA_DIR = dataRoot;
 
 export default defineConfig({
@@ -29,12 +27,14 @@ export default defineConfig({
   },
   webServer: [
     {
-      command: "bash tests/e2e-real/scripts/start-delivery-backend.sh",
+      command: "exec bash tests/e2e-real/scripts/start-delivery-backend.sh",
+      gracefulShutdown: backendShutdown,
       url: `${apiBase}/api/v1/health`,
       reuseExistingServer: false,
       timeout: 240_000,
       env: {
         PLAYWRIGHT_DELIVERY_DATA_DIR: dataRoot,
+        PLAYWRIGHT_DELIVERY_PORT: String(port),
         PLAYWRIGHT_DELIVERY_API_PORT: String(apiPort),
         PLAYWRIGHT_DELIVERY_ORIGIN: origin,
       },

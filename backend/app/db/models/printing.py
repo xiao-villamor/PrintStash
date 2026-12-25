@@ -41,6 +41,7 @@ from .types import (
     PrinterStatus,
     PrintJobState,
     PrintSpoolRole,
+    RestoreHoldReason,
     RoutingStrategy,
 )
 
@@ -388,7 +389,8 @@ LIVE_UNKNOWN_DISPATCH_PREDICATE = text(
 class PrintJob(SQLModel, table=True):
     __tablename__ = "print_jobs"
     __table_args__ = (
-        enum_check("hold_reason", FeedHoldReason),
+        enum_check("hold_reason", (FeedHoldReason, RestoreHoldReason)),
+        enum_check("hold_reason_before_restore", FeedHoldReason),
         Index("ix_print_jobs_printer_history", "printer_id", "created_at"),
         Index("ix_print_jobs_model_history", "model_id", "created_at"),
         Index(
@@ -526,13 +528,25 @@ class PrintJob(SQLModel, table=True):
     provider_job_id: Optional[str] = Field(default=None, max_length=255, index=True)
     provider_started_at: Optional[NaiveDatetime] = None
     blocked_reason: Optional[str] = Field(default=None, max_length=255)
-    hold_reason: FeedHoldReason | None = Field(
+    hold_reason: FeedHoldReason | RestoreHoldReason | None = Field(
+        default=None,
+        sa_column=Column(EnumText((FeedHoldReason, RestoreHoldReason)), nullable=True),
+    )
+    hold_reason_before_restore: FeedHoldReason | None = Field(
         default=None, sa_column=Column(EnumText(FeedHoldReason), nullable=True)
     )
     dispatch_claimed_at: Optional[NaiveDatetime] = Field(default=None, index=True)
     # Durable command boundary survives lease release and worker reconnects.
     start_requested_at: NaiveDatetime | None = None
     start_confirmed_at: NaiveDatetime | None = None
+    last_run_before_start: dict | None = Field(
+        default=None,
+        sa_column=Column(JSON(none_as_null=True), nullable=True),
+        description=(
+            "The newest run the printer knew of just before this start was sent "
+            "(printstash_core.printers.LastRun); null when it did not say."
+        ),
+    )
     dispatch_attempts: int = Field(
         default=0, sa_column=Column(Integer, nullable=False, server_default="0")
     )
@@ -825,6 +839,13 @@ class PrinterFile(SQLModel, table=True):
     missing_since: Optional[NaiveDatetime] = Field(default=None, index=True)
     created_at: NaiveDatetime = Field(default_factory=utcnow)
     updated_at: NaiveDatetime = Field(default_factory=utcnow)
+
+    @property
+    def name_on_storage(self) -> str:
+        """A storage-qualified path includes the discovered mount as its first segment."""
+        if self.remote_filename.startswith("/"):
+            return self.remote_filename.split("/", 2)[2]
+        return self.remote_filename
 
 
 class MultipartBuild(SQLModel, table=True):

@@ -9,6 +9,8 @@
  */
 import { test, expect, authBundleFor, authedContext } from "./helpers";
 import {
+  createUser,
+  grantCollection,
   openModelPage,
   createCollectionViaVault,
   ingestModelFixture,
@@ -99,6 +101,31 @@ test.describe("batch actions", () => {
     await expect(purgeButtons).toHaveCount(0);
   });
 
+  test("undo of a batch delete brings both models back in one request", async ({ page }) => {
+    const stamp = Date.now();
+    const col = `e2e-batch-undelete-${stamp}`;
+    const names = [`e2e-batch-undelete-a-${stamp}`, `e2e-batch-undelete-b-${stamp}`];
+    await createCollectionViaVault(page, col);
+    for (const name of names) await ingestModelFixture(page, name, "gcode", { collection: col });
+    await page.goto(`/?c=${col}`);
+    await modelCard(page, names[0]).hover();
+    await page.getByRole("checkbox", { name: `Select ${names[0]}`, exact: true }).click();
+    await page.getByRole("button", { name: /Select all on screen \(2\)/ }).click();
+    await page.getByRole("button", { name: "Delete", exact: true }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "Delete", exact: true }).click();
+    for (const name of names) await expect(modelCard(page, name)).toHaveCount(0);
+    const restores: string[] = [];
+    page.on("request", (request) => {
+      if (request.url().endsWith("/restore")) restores.push(new URL(request.url()).pathname);
+    });
+
+    await page.getByRole("button", { name: "Undo" }).click();
+
+    await expect(page.getByText("Models restored")).toBeVisible();
+    for (const name of names) await expect(modelCard(page, name)).toBeVisible();
+    expect(restores).toEqual(["/api/v1/models/batch/restore"]);
+  });
+
   test("bulk-move a collection's models to another folder, then undo", async ({ page }) => {
     const stamp = Date.now();
     const source = `e2e-batch-move-src-${stamp}`;
@@ -134,6 +161,46 @@ test.describe("batch actions", () => {
     await expect(modelCard(page, model)).toHaveCount(0);
     await page.locator("aside").getByRole("treeitem", { name: source, exact: true }).click();
     await expect(modelCard(page, model)).toBeVisible();
+  });
+
+  test("selects every match in one read, moves all but one, then undoes", async ({ page }) => {
+    const stamp = Date.now();
+    const source = `e2e-matching-src-${stamp}`;
+    const dest = `e2e-matching-dst-${stamp}`;
+    const names = ["a", "b", "c"].map((part) => `e2e-matching-${part}-${stamp}`);
+    const [kept, ...moved] = names;
+
+    await createCollectionViaVault(page, source);
+    await createCollectionViaVault(page, dest);
+    for (const name of names) await uploadModel(page, name, { collection: source });
+
+    await page.goto(`/?c=${source}`);
+    for (const name of names) await expect(modelCard(page, name)).toBeVisible();
+    await modelCard(page, kept!).hover();
+    const keptChoice = page.getByRole("checkbox", { name: `Select ${kept}`, exact: true });
+    await keptChoice.click();
+    const reads: string[] = [];
+    page.on("request", (request) => {
+      if (request.url().includes("/models/browse")) reads.push(new URL(request.url()).pathname);
+    });
+    await page.getByRole("button", { name: "Select all matching items" }).click();
+    await expect(page.getByText("3 selected").first()).toBeVisible();
+    expect(reads.filter((path) => !path.endsWith("/revision"))).toEqual([
+      "/api/v1/models/browse/selection",
+    ]);
+    await keptChoice.click();
+    await expect(page.getByText("2 selected").first()).toBeVisible();
+
+    await page.getByRole("button", { name: "Move", exact: true }).click();
+    const moveDialog = page.getByRole("dialog", { name: /^Move \d+ item/ });
+    await moveDialog.getByPlaceholder("Find destination").fill(dest);
+    await moveDialog.getByRole("option", { name: new RegExp(`^${dest} `) }).click();
+    await moveDialog.getByRole("button", { name: "Move here" }).click();
+    for (const name of moved) await expect(modelCard(page, name)).toHaveCount(0);
+    await expect(modelCard(page, kept!)).toBeVisible();
+
+    await page.getByRole("button", { name: "Undo" }).click();
+    for (const name of names) await expect(modelCard(page, name)).toBeVisible();
   });
 
   test("bulk-apply a revision label across selected G-code revisions", async ({ page }) => {
@@ -184,41 +251,8 @@ test.describe("batch actions", () => {
     await createCollectionViaVault(page, col);
     await ingestModelFixture(page, model, "gcode", { collection: col });
 
-    await page.goto("/settings");
-    await page.getByRole("button", { name: "Users & Access" }).click();
-    await page.getByRole("button", { name: "Create user", exact: true }).click();
-    await page.getByLabel("Username").fill(viewer);
-    await page.getByLabel("Initial password").fill(password);
-    await page.getByLabel("Confirm password", { exact: true }).fill(password);
-    await page.getByRole("button", { name: "Create", exact: true }).click();
-    await expect(page.getByRole("paragraph").filter({ hasText: viewer })).toBeVisible();
-
-    await page.goto("/settings?section=access");
-    const accessCard = page.getByRole("group", { name: "Collection access" });
-    await accessCard
-      .getByRole("combobox")
-      .filter({ has: page.getByRole("option", { name: "Select user" }) })
-      .selectOption({ label: viewer });
-    await accessCard.getByRole("button", { name: "Select collection" }).click();
-    await page
-      .getByRole("dialog", { name: "Collection access", exact: true })
-      .getByPlaceholder("Find destination")
-      .fill(col);
-    await page
-      .getByRole("dialog", { name: "Collection access", exact: true })
-      .getByRole("option", { name: new RegExp(`^${col} `) })
-      .click();
-    await accessCard
-      .getByRole("combobox")
-      .filter({ has: page.getByRole("option", { name: "Admin", exact: true }) })
-      .selectOption({ label: "View" });
-    await Promise.all([
-      page.waitForResponse(
-        (r) =>
-          /\/collections\/\d+\/permissions\/\d+/.test(r.url()) && r.request().method() === "PUT",
-      ),
-      accessCard.getByRole("button", { name: "Grant" }).click(),
-    ]);
+    await createUser(page, { username: viewer, password });
+    await grantCollection(page, col, viewer, "View");
 
     const bundle = await authBundleFor(viewer, password);
     const { context, page: viewerPage } = await authedContext(browser, bundle);

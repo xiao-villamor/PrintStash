@@ -34,14 +34,17 @@ def rollback_on_failure(session: Session) -> Iterator[None]:
 
 
 def begin_write(session: Session, *, immediate: bool = False) -> None:
-    # sqlite3's legacy mode starts transactions for ordinary DML, but not for
-    # WITH ... INSERT or SAVEPOINT. SQLAlchemy's logical transaction alone does
-    # not protect those writes from committing before a caller rollback.
+    """Open the SQLite transaction before the first write.
+
+    ``sqlite3`` opens one for DML but not for SAVEPOINT, so a write behind a
+    savepoint would commit before the caller's rollback.
+    """
     connection = session.connection()
-    if (
-        connection.dialect.name == "sqlite"
-        and not connection.connection.driver_connection.in_transaction
-    ):
+    if connection.dialect.name != "sqlite":
+        return
+    driver = connection.connection.driver_connection
+    assert driver is not None
+    if not driver.in_transaction:
         # Read-dependent mutations can reserve the writer before taking a WAL
         # snapshot, avoiding an impossible read-to-write upgrade after a commit
         # on another connection. Existing caller transactions remain untouched.

@@ -6,7 +6,7 @@ description: Review a PrintStash branch, PR, or diff for repository standards an
 # Review PrintStash
 
 Use the Standards and Spec axes, spec discovery, and smell heuristics from
-[code-review](../code-review/SKILL.md). Apply both axes in the current
+`code-review`. Apply both axes in the current
 session. When the user explicitly requests subagents in this request, use
 read-only lanes through [coordinate-printstash](../coordinate-printstash/SKILL.md).
 Standards and Spec each get their own result even when one session runs them.
@@ -37,12 +37,19 @@ same. Identify who checks each changed cross-area boundary. Shared
 context can stay in one pass for a small change. Split the analysis when
 one pass cannot cover a large or complex contract in full.
 
+The extent of a change is everyone who relies on what changed, including
+code outside the diff that shares its assumption, row, event, or file.
+Name the one fact its safety depends on, such as "the row count says
+whether the write was saved", and prove it by running the real code as an
+affected caller would.
+
 ## 3. Verify the findings
 
 For every candidate, read the actual owner and relevant callers at the
 reviewed head. Cite the violated rule or acceptance criterion and provide
 the concrete path or observable consequence. Verify that it was introduced
-or exposed by this change. Use a focused test, documented contract, or
+or exposed by this change. When `PR gate` is green for the reviewed head, take
+its suites as passed and run only the check that proves or refutes a finding. Use a focused test, documented contract, or
 precise call trace to check the claimed behavior. Discard unsupported
 claims and record material coverage gaps.
 
@@ -78,5 +85,6 @@ Keep Standards and Spec separate. For each finding show severity,
 file and line, expected contract, actual consequence, and the proof needed
 or obtained. Show user decisions with one recommendation each. List
 follow-ups separately from defects in scope. Report reviewed head, areas
-covered, unresolved evidence, and tests actually run. Keep longer ledgers
-under `reports/`.
+covered, the safety fact with the run that proved it or `unproven`, other
+unresolved evidence, and tests actually run. Keep longer ledgers under
+`reports/`.

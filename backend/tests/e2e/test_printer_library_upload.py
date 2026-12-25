@@ -1,6 +1,7 @@
 """Library Revisions reach disposable printers and stay intact on remote deletion."""
 
 import pytest
+from fastapi.responses import JSONResponse
 from sqlmodel import Session
 
 from app.db.models import PrinterProvider
@@ -76,7 +77,8 @@ class TestDeleteRemoteFile:
         )
 
         deleted = await api.delete(
-            f"{path}/files/{target['id']}", headers=superuser_headers
+            f"{path}/files/{target['id']}",
+            headers={**superuser_headers, "If-Match": target["delete_etag"]},
         )
 
         assert deleted.status_code == 200, deleted.text
@@ -117,6 +119,59 @@ def bambu_cache(e2e_db, monkeypatch):
 
 
 class TestUploadFromLibrary:
+    @pytest.mark.asyncio
+    async def test_prusalink_keeps_commands_on_the_upload_volume(
+        self, api, superuser_headers, e2e_db
+    ):
+        controller, sim = create_prusalink(storage_path="/usb")
+        writes = []
+        switched = True
+
+        @controller.middleware("http")
+        async def change_volume(request, call_next):
+            path = request.url.path
+            if switched and writes and path == "/api/v1/storage":
+                return JSONResponse(
+                    {"storage_list": [{"path": "/local", "available": True}]}
+                )
+            if path.startswith("/api/v1/files/") and request.method != "GET":
+                writes.append((request.method, path))
+            return await call_next(request)
+
+        server = start_server(controller)
+        try:
+            printer = build_printer(
+                e2e_db,
+                provider=PrinterProvider.PRUSALINK,
+                prusalink_url=server.base_url,
+            )
+            revision = a_gcode_artifact(e2e_db, "volume-switch")
+            get_backend().write_bytes(content.gcode(), revision.path)
+            path = f"/api/v1/printers/{printer.id}"
+            sent = await api.post(
+                f"{path}/send",
+                headers=superuser_headers,
+                json={"file_id": revision.id, "start_print": True},
+            )
+            assert sent.status_code == 502, sent.text
+            assert not sim.is_active()
+            files = await api.get(f"{path}/files", headers=superuser_headers)
+            (uploaded,) = files.json()
+            name = uploaded["remote_filename"]
+            assert writes == [("PUT", f"/api/v1/files/usb/{name}")]
+            target = f"{path}/files/{uploaded['id']}"
+            headers = {**superuser_headers, "If-Match": uploaded["delete_etag"]}
+            refused = await api.delete(target, headers=headers)
+            assert refused.status_code == 409
+            assert len(writes) == 1
+            switched = False
+            deleted = await api.delete(target, headers=headers)
+            assert deleted.status_code == 200, deleted.text
+            assert writes[1:] == [("DELETE", f"/api/v1/files/usb/{name}")]
+            assert name not in {row["remote_filename"] for row in deleted.json()}
+        finally:
+            server.stop()
+
     @pytest.mark.asyncio
     async def test_upload_only_exposes_the_confirmed_file_without_starting_the_printer(
         self, api, superuser_headers, e2e_db

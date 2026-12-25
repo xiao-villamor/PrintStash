@@ -1,11 +1,11 @@
-/** Pricing templates expose reusable rates, with writes restricted to the administrator panel. */
+/** An estimate takes its margin and tax from any saved template, whichever page it is on. */
 import { useState } from "react";
-import { screen, within } from "@testing-library/react";
+import { screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
-import { PricingTemplatePicker, PricingTemplatesPanel } from "@/components/pricing-templates";
+import { PricingTemplatePicker } from "@/components/pricing-templates";
 import { pricingPageSize } from "@/lib/api/production-costing";
-import { json, memberSession, renderApp, type RouteTable } from "@/test-support/render";
+import { json, renderApp } from "@/test-support/render";
 import type { PricingRates, PricingTemplate } from "@/types/production-costing";
 
 const path = "/api/v1/pricing-templates";
@@ -15,13 +15,6 @@ const workshop: PricingTemplate = {
   margin_percent: 20,
   tax_percent: 7.5,
 };
-
-function renderPanel(rows: PricingTemplate[], writes: RouteTable = {}, admin = true) {
-  return renderApp(<PricingTemplatesPanel admin={admin} />, {
-    auth: admin ? undefined : memberSession(),
-    routes: { [`GET ${path}`]: () => json(rows), ...writes },
-  });
-}
 
 function Picker() {
   const [rates, setRates] = useState<PricingRates | null>(null);
@@ -36,72 +29,6 @@ function Picker() {
     </>
   );
 }
-
-describe("PricingTemplatesPanel", () => {
-  it("adds a named rate template to the list after saving", async () => {
-    const user = userEvent.setup();
-    const rows: PricingTemplate[] = [];
-    const panel = renderPanel(rows, {
-      [`POST ${path}`]: () => {
-        rows.push(workshop);
-        return json(workshop, 201);
-      },
-    });
-    const name = screen.getByRole("textbox", { name: "New template name" });
-    await user.type(name, " Workshop ");
-    const margin = screen.getByRole("spinbutton", { name: "Profit margin (%)" });
-    const tax = screen.getByRole("spinbutton", { name: "Tax (%)" });
-    await user.clear(margin);
-    await user.type(margin, "20");
-    await user.clear(tax);
-    await user.type(tax, "7.5");
-    await user.click(screen.getByRole("button", { name: "Save pricing template" }));
-
-    expect(await screen.findByText("Workshop")).toBeVisible();
-    expect(name).toHaveValue("");
-    expect(panel.requestsWithMethod("POST").map(({ body }) => JSON.parse(body))).toEqual([
-      { name: "Workshop", margin_percent: 20, tax_percent: 7.5 },
-    ]);
-  });
-
-  it("keeps a template when the confirmation is cancelled", async () => {
-    const user = userEvent.setup();
-    const panel = renderPanel([workshop]);
-    await user.click(await screen.findByRole("button", { name: "Delete Workshop" }));
-    const confirmation = screen.getByRole("dialog", { name: "Delete pricing template?" });
-    await user.click(within(confirmation).getByRole("button", { name: "Cancel" }));
-
-    expect(screen.getByText("Workshop")).toBeVisible();
-    expect(panel.requestsWithMethod("DELETE")).toHaveLength(0);
-  });
-
-  it("removes a template after confirmed deletion", async () => {
-    const user = userEvent.setup();
-    const rows = [workshop];
-    const panel = renderPanel(rows, {
-      [`DELETE ${path}/${workshop.id}`]: () => {
-        rows.pop();
-        return json(null, 204);
-      },
-    });
-    await user.click(await screen.findByRole("button", { name: "Delete Workshop" }));
-    const confirmation = screen.getByRole("dialog", { name: "Delete pricing template?" });
-    await user.click(within(confirmation).getByRole("button", { name: "Delete template" }));
-
-    expect(await screen.findByText("No pricing templates saved.")).toBeVisible();
-    expect(panel.requestsWithMethod("DELETE")).toEqual([
-      { method: "DELETE", url: `${path}/${workshop.id}`, body: "" },
-    ]);
-  });
-
-  it("renders existing rates in a member's read-only panel", async () => {
-    renderPanel([workshop], {}, false);
-
-    expect(await screen.findByText("Workshop")).toBeVisible();
-    expect(screen.queryByRole("button", { name: "Save pricing template" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Delete Workshop" })).toBeNull();
-  });
-});
 
 describe("PricingTemplatePicker", () => {
   it("applies the rates selected on the next page", async () => {

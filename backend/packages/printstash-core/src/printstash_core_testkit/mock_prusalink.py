@@ -86,6 +86,11 @@ def create_app(
     ]
     nonce = secrets.token_hex(16)
     app = FastAPI()
+    app.state.needs_attention = False
+
+    def _reported_state(state: str) -> str:
+        """PrusaLink on a Raspberry Pi shows ATTENTION instead of the print's state."""
+        return "ATTENTION" if app.state.needs_attention else state
 
     def _check_auth(
         request: Request, authorization: Optional[str], x_api_key: Optional[str]
@@ -145,14 +150,16 @@ def create_app(
         active = sim.is_active()
         body: dict[str, Any] = {
             "printer": {
-                "state": {
-                    "printing": "PRINTING",
-                    "paused": "PAUSED",
-                    "complete": "FINISHED",
-                    "cancelled": "STOPPED",
-                    "error": "ERROR",
-                    "standby": "IDLE",
-                }[sim.state],
+                "state": _reported_state(
+                    {
+                        "printing": "PRINTING",
+                        "paused": "PAUSED",
+                        "complete": "FINISHED",
+                        "cancelled": "STOPPED",
+                        "error": "ERROR",
+                        "standby": "IDLE",
+                    }[sim.state]
+                ),
                 "temp_bed": 60.0 if active else 25.0,
                 "target_bed": 60.0 if active else 0.0,
                 "temp_nozzle": 210.0 if active else 25.0,
@@ -195,7 +202,7 @@ def create_app(
             return Response(status_code=204)
         return {
             "id": 1,
-            "state": sim.state,
+            "state": _reported_state(sim.state),
             "progress": round(progress * 100, 2),
             "time_printing": round(sim.elapsed(), 2),
             "file": {

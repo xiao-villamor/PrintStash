@@ -136,6 +136,9 @@ class SystemConfig(SQLModel, table=True):
     oidc_redirect_uri: Optional[str] = Field(default=None, max_length=1024)
     oidc_allow_insecure_http: Optional[bool] = None
 
+    mcp_enabled: Optional[bool] = None
+    mcp_public_url: Optional[str] = Field(default=None, max_length=512)
+
     # S3 / R2 settings
     s3_bucket: Optional[str] = Field(default=None, max_length=256)
     s3_endpoint_url: Optional[str] = Field(default=None, max_length=512)

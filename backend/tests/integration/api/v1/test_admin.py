@@ -36,6 +36,7 @@ from app.modules.identity.auth import create_access_token
 from app.modules.printing import production_attempts
 from app.schemas.auth import UserUpdate
 from tests.factories import (
+    a_gcode_artifact,
     build_collection,
     build_file,
     build_inbox_item,
@@ -44,6 +45,7 @@ from tests.factories import (
     build_user,
     store_owned_bytes,
 )
+from tests.factories.library_scale import build_library_at_scale
 from tests.factories.printers import build_print_job
 
 
@@ -485,6 +487,93 @@ class TestDeactivateUser:
         assert sorted(outcomes) == [200, 400]
         with Session(engine) as session:
             assert admin_api._active_superuser_count(session) == 1  # noqa: SLF001
+
+
+class TestRevisionLifecycle:
+    @pytest.mark.parametrize("repeat", [False, True], ids=["live", "already-trashed"])
+    def test_repairs_a_missing_recommendation(self, client, db_session, repeat):
+        headers = _headers(build_user(db_session, superuser=True))
+        model = build_model(db_session)
+        previous = build_file(db_session, model, trashed=True, recommended=True)
+        other = build_file(db_session, model)
+        newest = build_file(db_session, model)
+        target = previous if repeat else other
+
+        removed = client.delete(f"/api/v1/admin/files/{target.id}", headers=headers)
+
+        assert removed.status_code == 204, removed.text
+        fresh = client.get(f"/api/v1/models/{model.id}", headers=headers)
+        assert fresh.status_code == 200, fresh.text
+        assert [
+            row["id"] for row in fresh.json()["files"] if row["is_recommended"]
+        ] == [newest.id]
+
+    def test_promotes_the_newest_live_revision(self, client, db_session):
+        headers = _headers(build_user(db_session, superuser=True))
+        model = build_model(db_session)
+        chosen = build_file(db_session, model, recommended=True)
+        newest = build_file(db_session, model, version=7)
+        older = build_file(db_session, model, version=4)
+        build_file(db_session, model, version=8, trashed=True)
+        build_file(db_session, model, version=9, filename="preview.stl")
+        neighbour = build_file(db_session, build_model(db_session), recommended=True)
+
+        for _ in range(2):
+            removed = client.delete(f"/api/v1/admin/files/{chosen.id}", headers=headers)
+            assert removed.status_code == 204, removed.text
+            fresh = client.get(f"/api/v1/models/{model.id}", headers=headers)
+            assert fresh.status_code == 200, fresh.text
+            assert {
+                row["id"]: row["is_recommended"]
+                for row in fresh.json()["files"]
+                if row["file_type"] == "gcode"
+            } == {older.id: False, newest.id: True}
+        db_session.refresh(chosen)
+        assert chosen.deleted_at is not None
+        assert chosen.is_recommended is False
+        db_session.refresh(neighbour)
+        assert neighbour.is_recommended is True
+
+    def test_restores_the_only_revision(self, client, db_session):
+        headers = _headers(build_user(db_session, superuser=True))
+        model = build_model(db_session)
+        only = build_file(db_session, model, recommended=True)
+        path = f"/api/v1/models/{model.id}"
+        removed = client.delete(f"{path}/files/{only.id}/revision", headers=headers)
+        assert removed.status_code == 200, removed.text
+        assert removed.json()["files"] == []
+
+        for _ in range(2):
+            restored = client.post(
+                f"/api/v1/admin/files/{only.id}/restore", headers=headers
+            )
+            assert restored.status_code == 200, restored.text
+            fresh = client.get(path, headers=headers)
+            assert fresh.status_code == 200, fresh.text
+            assert [
+                (row["id"], row["is_recommended"]) for row in fresh.json()["files"]
+            ] == [(only.id, True)]
+
+    def test_discards_a_stale_recommendation_on_restore(self, client, db_session):
+        headers = _headers(build_user(db_session, superuser=True))
+        model = build_model(db_session)
+        chosen = build_file(db_session, model, recommended=True)
+        previous = build_file(db_session, model, trashed=True)
+        previous.is_recommended = True
+        db_session.add(previous)
+        db_session.commit()
+
+        restored = client.post(
+            f"/api/v1/admin/files/{previous.id}/restore", headers=headers
+        )
+
+        assert restored.status_code == 200, restored.text
+        fresh = client.get(f"/api/v1/models/{model.id}", headers=headers)
+        assert fresh.status_code == 200, fresh.text
+        assert {row["id"]: row["is_recommended"] for row in fresh.json()["files"]} == {
+            chosen.id: True,
+            previous.id: False,
+        }
 
 
 class TestAdminDeleteResource:
@@ -982,6 +1071,23 @@ class TestRunGc:
         assert resp.json()["rows"] == 0
         assert db_session.get(Model, model.id) is not None
 
+    def test_active_plan_lists_items_by_ascending_id(
+        self, client: TestClient, db_session: Session
+    ) -> None:
+        headers = _headers(build_user(db_session, "gc-order", superuser=True))
+        build_library_at_scale(db_session, collections=1, models=198)
+        expired = utcnow() - timedelta(days=365)
+        build_model(db_session, "First", trashed=expired)
+        build_model(db_session, "Second", trashed=expired)
+        created = client.post("/api/v1/admin/gc", headers=headers)
+        assert created.status_code == 200, created.text
+
+        recovered = client.get("/api/v1/admin/gc", headers=headers)
+
+        assert recovered.status_code == 200, recovered.text
+        first, second = recovered.json()["items"]
+        assert first["id"] < second["id"]
+
     def test_active_plan_can_be_recovered_after_a_page_reload(
         self, client: TestClient, db_session: Session
     ) -> None:
@@ -1051,11 +1157,13 @@ class TestRunGc:
         persisted = client.get(f"/api/v1/admin/gc/{run.id}", headers=_headers(admin))
         assert persisted.status_code == 200, persisted.text
         assert persisted.json()["digest"] == created["digest"]
-        monkeypatch.setattr(
-            admin_api.gc_planner,
-            "approve_plan",
-            lambda _session, run_id, digest, actor_id: run,
-        )
+        approver = build_user(db_session, "gc-approver", superuser=True)
+
+        def approve_plan(_session, run_id, digest, actor_id):
+            assert actor_id == approver.id
+            return run
+
+        monkeypatch.setattr(admin_api.gc_planner, "approve_plan", approve_plan)
         monkeypatch.setattr(
             admin_api.gc_planner,
             "abort_plan",
@@ -1069,7 +1177,7 @@ class TestRunGc:
 
         approved = client.post(
             f"/api/v1/admin/gc/{run.id}/approve",
-            headers=_headers(admin),
+            headers=_headers(approver),
             json={"digest": run.digest},
         )
         aborted = client.post(
@@ -1148,6 +1256,60 @@ class TestReservationDeletion:
         saved_job = db_session.get_one(PrintJob, job_id)
         assert saved_job.deleted_at is None
         assert saved_job.printer_id == printer_id
+
+    @pytest.mark.parametrize("hard", [False, True], ids=["hidden", "purged"])
+    def test_a_removed_job_frees_its_printer(self, client, db_session, hard):
+        from app.db.models import PrinterDispatchLease
+
+        admin = build_user(db_session, "admin-job-removal", superuser=True)
+        printer = build_printer(db_session)
+        job = build_print_job(
+            db_session,
+            a_gcode_artifact(db_session, "Removed plate"),
+            printer=printer,
+            state=PrintJobState.PRINTING,
+        )
+        db_session.add(PrinterDispatchLease(printer_id=printer.id, job_id=job.id))
+        db_session.commit()
+        printer_id = printer.id
+
+        response = client.delete(
+            f"/api/v1/admin/print_jobs/{job.id}",
+            params={"hard": hard},
+            headers=_headers(admin),
+        )
+
+        assert response.status_code == 204, response.text
+        db_session.expire_all()
+        assert db_session.get(PrinterDispatchLease, printer_id) is None
+
+    @pytest.mark.parametrize("hard", [False, True], ids=["hidden", "purged"])
+    def test_a_job_being_uploaded_stays(self, client, db_session, hard):
+        from app.db.models import PrinterDispatchLease, PrintJob
+
+        admin = build_user(db_session, "admin-upload-removal", superuser=True)
+        printer = build_printer(db_session)
+        job = build_print_job(
+            db_session,
+            a_gcode_artifact(db_session, "Uploading plate"),
+            printer=printer,
+            state=PrintJobState.UPLOADING,
+        )
+        db_session.add(PrinterDispatchLease(printer_id=printer.id, job_id=job.id))
+        db_session.commit()
+        job_id, printer_id = job.id, printer.id
+
+        response = client.delete(
+            f"/api/v1/admin/print_jobs/{job_id}",
+            params={"hard": hard},
+            headers=_headers(admin),
+        )
+
+        assert response.status_code == 409, response.text
+        assert response.json()["detail"] == "storage_cleanup_blocked"
+        db_session.expire_all()
+        assert db_session.get_one(PrintJob, job_id).deleted_at is None
+        assert db_session.get(PrinterDispatchLease, printer_id) is not None
 
     @pytest.mark.parametrize("expired_batch", [False, True])
     def test_reports_stock_conflict_on_model_purge(

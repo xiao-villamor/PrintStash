@@ -16,6 +16,7 @@ from sqlmodel import Session, col, select
 
 from app.core.logging import get_logger
 from app.core.time import utcnow
+from app.db.affected import affected
 from app.db.models import OwnedStorageObject, StorageDeleteIntent, StorageObjectState
 from app.db.publication import require_clean_publication_transaction
 from app.modules.storage.remote_io import RemoteIO
@@ -397,8 +398,8 @@ def _active_publications(
             OwnedStorageObject.backend == backend,
             OwnedStorageObject.namespace == namespace,
             _exact_key(session, OwnedStorageObject.key, key),
-            (OwnedStorageObject.provider_ref == provider_ref)
-            | OwnedStorageObject.provider_ref.is_(None),
+            (col(OwnedStorageObject.provider_ref) == provider_ref)
+            | col(OwnedStorageObject.provider_ref).is_(None),
             OwnedStorageObject.state != StorageObjectState.RETIRING,
         )
         .execution_options(populate_existing=True)
@@ -535,8 +536,8 @@ def _live_creation_owner(
             OwnedStorageObject.namespace == receipt.namespace,
             OwnedStorageObject.key == receipt.key,
             (
-                (OwnedStorageObject.provider_ref == receipt.provider_ref)
-                | OwnedStorageObject.provider_ref.is_(None)
+                (col(OwnedStorageObject.provider_ref) == receipt.provider_ref)
+                | col(OwnedStorageObject.provider_ref).is_(None)
             )
             if receipt.backend == "local"
             else OwnedStorageObject.provider_ref == receipt.provider_ref,
@@ -665,32 +666,6 @@ def abandon_publication(session: Session, candidate: PendingPublication) -> bool
             candidate.receipt,
             object_kind=candidate.object_kind,
             sha256=candidate.sha256,
-        )
-        _commit_if_independent(writer, independent)
-        return True
-
-
-def abandon_verified_publication(
-    session: Session, candidate: VerifiedPublication
-) -> bool:
-    """Revoke an unadopted legacy replacement before any restoration I/O.
-
-    A committed physical owner wins. Otherwise the durable exact outbox prevents
-    late adoption of this receipt while the intentional replacement API restores
-    its preceding bytes. An independently restored generation gets its own proof.
-    """
-    with _publication_session(session) as (writer, independent):
-        receipt = candidate.receipt
-        lock_publication_locator(
-            writer,
-            backend=receipt.backend,
-            namespace=receipt.namespace,
-            key=receipt.key,
-        )
-        if _live_creation_owner(writer, receipt) is not None:
-            return False
-        _queue_retired_receipt(
-            writer, receipt, object_kind=candidate.object_kind, sha256=candidate.sha256
         )
         _commit_if_independent(writer, independent)
         return True
@@ -911,7 +886,7 @@ def prepare_file(
             if move:
                 _release_staged_copy(source, key)
         elif move:
-            receipt = backend.move_in(source, key)
+            receipt = backend.move_in(source, key, expected_sha256=digest)
         else:
             with source.open("rb") as handle:
                 receipt = backend.create_stream(handle, key)
@@ -1076,20 +1051,21 @@ def sweep_orphaned_publications(
             select(OwnedStorageObject)
             .where(
                 (
-                    (OwnedStorageObject.state == StorageObjectState.PENDING)
-                    & (OwnedStorageObject.created_at < cutoff)
+                    (col(OwnedStorageObject.state) == StorageObjectState.PENDING)
+                    & (col(OwnedStorageObject.created_at) < cutoff)
                 )
                 | (
-                    (OwnedStorageObject.state == StorageObjectState.RETIRING)
-                    & OwnedStorageObject.token.is_(None)
+                    (col(OwnedStorageObject.state) == StorageObjectState.RETIRING)
+                    & col(OwnedStorageObject.token).is_(None)
                     & (
-                        (OwnedStorageObject.next_recovery_at.is_(None))
-                        | (OwnedStorageObject.next_recovery_at <= current)
+                        (col(OwnedStorageObject.next_recovery_at).is_(None))
+                        | (col(OwnedStorageObject.next_recovery_at) <= current)
                     )
                 ),  # noqa: E711
             )
             .order_by(
-                OwnedStorageObject.next_recovery_at.asc(), OwnedStorageObject.id.asc()
+                col(OwnedStorageObject.next_recovery_at).asc(),
+                col(OwnedStorageObject.id).asc(),
             )
             .limit(limit)
         ).all()
@@ -1244,7 +1220,9 @@ def sweep_orphaned_publications(
         process_storage_delete_intents(limit=max(limit, len(queued)), backend=backend)
         with _publication_session(session) as (reader, _):
             intents = reader.exec(
-                select(StorageDeleteIntent).where(StorageDeleteIntent.id.in_(queued))
+                select(StorageDeleteIntent).where(
+                    col(StorageDeleteIntent.id).in_(queued)
+                )
             ).all()
             reclaimed += sum(intent.status == "completed" for intent in intents)
             blocked += sum(intent.status == "blocked" for intent in intents)
@@ -1292,7 +1270,7 @@ def record_creation(
                 OwnedStorageObject.namespace == receipt.namespace,
                 _exact_key(session, OwnedStorageObject.key, receipt.key),
             )
-            .order_by(OwnedStorageObject.id)
+            .order_by(col(OwnedStorageObject.id))
             .execution_options(populate_existing=True)
         ).all()
         intents = session.exec(
@@ -1301,8 +1279,8 @@ def record_creation(
                 StorageDeleteIntent.namespace == receipt.namespace,
                 _exact_key(session, StorageDeleteIntent.key, receipt.key),
                 (
-                    (StorageDeleteIntent.provider_ref == effective_ref)
-                    | StorageDeleteIntent.provider_ref.is_(None)
+                    (col(StorageDeleteIntent.provider_ref) == effective_ref)
+                    | col(StorageDeleteIntent.provider_ref).is_(None)
                     | (effective_ref is None)
                 )
                 if receipt.backend == "local"
@@ -1382,13 +1360,14 @@ def record_creation(
                     raise UnsafeStorageDeleteError(
                         "storage_reservation_receipt_mismatch"
                     )
-                changed = session.execute(
+                changed = affected(
+                    session,
                     update(OwnedStorageObject)
                     .where(
-                        OwnedStorageObject.id == active.id,
-                        OwnedStorageObject.publication_generation
+                        col(OwnedStorageObject.id) == active.id,
+                        col(OwnedStorageObject.publication_generation)
                         == active.publication_generation,
-                        OwnedStorageObject.state == StorageObjectState.PENDING,
+                        col(OwnedStorageObject.state) == StorageObjectState.PENDING,
                     )
                     .values(
                         state=StorageObjectState.COMMITTED,
@@ -1405,9 +1384,9 @@ def record_creation(
                         committed_at=utcnow(),
                         last_error=None,
                     )
-                    .execution_options(synchronize_session=False)
+                    .execution_options(synchronize_session=False),
                 )
-                if changed.rowcount != 1:
+                if changed != 1:
                     raise RuntimeError("storage_reservation_retired")
                 session.refresh(active)
                 return active

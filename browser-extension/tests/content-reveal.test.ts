@@ -51,6 +51,28 @@ describe("revealContent", () => {
     expect(animate.mock.calls[0]?.[0]).toEqual([{ opacity: 0.8 }, { opacity: 1 }]);
   });
 
+  it("does not fade inside content that is already fading", () => {
+    const outer = document.createElement("main");
+    Object.assign(outer, { getAnimations: () => [{ id: "printstash-content-reveal" }] });
+    document.body.replaceChildren(outer);
+    outer.append(element);
+    revealContent(element);
+    expect(animate).not.toHaveBeenCalled();
+  });
+
+  it("takes over the fades inside it", () => {
+    const inner = { id: "printstash-content-reveal", cancel: vi.fn() };
+    const unrelated = { id: "", cancel: vi.fn() };
+    Object.assign(element, {
+      getAnimations: (options?: GetAnimationsOptions) =>
+        options?.subtree ? [inner, unrelated] : [],
+    });
+    revealContent(element);
+    expect(inner.cancel).toHaveBeenCalledOnce();
+    expect(unrelated.cancel).not.toHaveBeenCalled();
+    expect(animate).toHaveBeenCalledOnce();
+  });
+
   it("does nothing with reduced motion", () => {
     vi.stubGlobal("matchMedia", (query: string) => ({ matches: query.includes("reduce") }));
     revealContent(element);

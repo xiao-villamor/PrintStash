@@ -11,7 +11,7 @@ from sqlmodel import Session, col, select
 from app.core.conditional_edits import parse_if_match
 from app.core.errors import ErrorKind, OperationError
 from app.db.models import ExternalLibrary, User
-from app.modules.administration import runtime_config
+from app.db.setup_state import external_libraries_enabled
 from app.schemas.editing import EditingBase, EditPrecondition
 
 
@@ -72,5 +72,5 @@ def claim_source(
         if base is not None and source_base(connection).edit_epoch != base.edit_epoch:
             raise OperationError("edit_conflict", kind=ErrorKind.PRECONDITION_FAILED)
         _require_authority(session, actor)
-        if not runtime_config.external_libraries_enabled(session):
+        if not external_libraries_enabled(session):
             raise OperationError("feature_disabled", kind=ErrorKind.NOT_FOUND)

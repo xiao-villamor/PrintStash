@@ -4,6 +4,7 @@ import { useCollectionsPane } from "@/lib/collections-pane-context";
 
 import {
   BarChart3,
+  Compass,
   ExternalLink,
   Layers,
   LogOut,
@@ -62,6 +63,7 @@ export function WorkspaceMenu({
   const similar = { href: "/library/similar", text: t("similarity.title"), icon: Layers };
   const trash = { href: "/settings?section=trash", text: uiText("settings.trash"), icon: Trash2 };
   const statistics = { href: "/statistics", text: t("nav.statistics"), icon: BarChart3 };
+  const guide = { href: "/getting-started", text: t("nav.gettingStarted"), icon: Compass };
   const settings = { href: "/settings", text: t("nav.settings"), icon: Settings };
   const materials = { href: "/materials", text: t("nav.materials"), icon: FilamentSpool };
   const items = mobile
@@ -237,6 +239,7 @@ export function WorkspaceMenu({
       <div role="separator" className="mx-0.5 my-1 border-t border-border" />
       <div className={cn(mobile && "workspace-tools grid", mobile && isAdmin && "grid-cols-2")}>
         {userId !== null && <WorkspaceMcpMenu userId={userId} onNavigate={onNavigate} />}
+        {isAdmin && <div className="grid col-span-full">{destination(guide, false)}</div>}
         {mobile && isAdmin && destination(trash, false)}
         <a
           href="https://www.printstash.org/docs/"

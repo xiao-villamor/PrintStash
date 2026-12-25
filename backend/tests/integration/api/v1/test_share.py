@@ -207,6 +207,40 @@ class TestPublicModelView:
 
         assert client.get(f"/api/v1/share/{created['token']}").status_code == 404
 
+    def test_refuses_a_share_with_a_damaged_selection(
+        self, client: TestClient, db_session: Session, auth_headers: dict[str, str]
+    ) -> None:
+        model = _make_model(db_session, slug="unreadable", hash_="a" * 64)
+        excluded = _make_file(
+            db_session, model, filename="private.gcode", ftype="gcode"
+        )
+        chosen = _make_file(
+            db_session, model, filename="public.gcode", ftype="gcode", version=2
+        )
+        created = _create_share(
+            client, auth_headers, model.id, revision_file_ids=[chosen.id]
+        )
+        link = db_session.get(ShareLink, created["id"])
+        assert link is not None
+        link.selected_file_ids_json = "["
+        db_session.add(link)
+        db_session.commit()
+        path = f"/api/v1/share/{created['token']}"
+
+        for endpoint in (path, f"{path}/files/{excluded.id}/gcode"):
+            refused = client.get(endpoint)
+            assert refused.status_code == 404
+            assert refused.json() == {"detail": "not_found"}
+        db_session.refresh(link)
+        assert link.access_count == 0
+        listed = client.get(f"/api/v1/models/{model.id}/shares", headers=auth_headers)
+        assert listed.status_code == 200
+        assert listed.json()[0]["is_active"] is False
+        assert listed.json()[0]["revision_file_ids"] == []
+        revoked = client.delete(f"/api/v1/shares/{created['id']}", headers=auth_headers)
+        assert revoked.status_code == 200
+        assert revoked.json()["revoked_at"] is not None
+
     def test_rejects_an_expired_token(
         self, client: TestClient, db_session: Session, auth_headers: dict[str, str]
     ) -> None:
@@ -704,6 +738,105 @@ class TestCreateShare:
 
 
 class TestListShares:
+    @pytest.mark.parametrize(
+        ("params", "size"),
+        [
+            pytest.param({}, 100, id="default"),
+            pytest.param({"limit": 200}, 200, id="maximum"),
+        ],
+    )
+    def test_bounds_the_first_page(
+        self, client, auth_headers, make_model, make_share_link, params, size
+    ) -> None:
+        model = make_model()
+        ids = [make_share_link(model, token=f"link-{i}").id for i in range(size + 1)]
+
+        response = client.get(
+            f"/api/v1/models/{model.id}/shares", headers=auth_headers, params=params
+        )
+
+        assert response.status_code == 200, response.text
+        assert [row["id"] for row in response.json()] == ids[:0:-1]
+
+    def test_viewer_can_page_to_an_expired_link(
+        self,
+        client,
+        db_session,
+        make_user,
+        headers_for,
+        make_collection,
+        make_model,
+        make_share_link,
+    ) -> None:
+        collection = make_collection()
+        viewer = make_user("share-viewer")
+        grant_collection_role(db_session, viewer, collection, CollectionRole.VIEW)
+        model = make_model(collection=collection)
+        make_share_link(model, token="oldest")
+        expired = make_share_link(model, token="expired", expired=True)
+        pivot = make_share_link(model, token="pivot")
+
+        response = client.get(
+            f"/api/v1/models/{model.id}/shares",
+            headers=headers_for(viewer),
+            params={"before_id": pivot.id, "limit": 1},
+        )
+
+        assert response.status_code == 200, response.text
+        (row,) = response.json()
+        assert row["id"] == expired.id
+        assert row["is_active"] is False
+        assert {"token", "token_hash", "url"}.isdisjoint(row)
+
+    def test_foreign_pivot_looks_unknown(
+        self, client, auth_headers, make_model, make_share_link
+    ) -> None:
+        model = make_model()
+        make_share_link(model, token="local")
+        foreign = make_share_link(make_model(), token="foreign")
+        url = f"/api/v1/models/{model.id}/shares"
+
+        other = client.get(url, headers=auth_headers, params={"before_id": foreign.id})
+        missing = client.get(url, headers=auth_headers, params={"before_id": 2**63 - 1})
+
+        assert other.status_code == missing.status_code == 200
+        assert other.json() == missing.json() == []
+
+    def test_requires_view_before_resolving_the_pivot(
+        self, client, make_model, make_collection, make_user, headers_for
+    ) -> None:
+        model = make_model(collection=make_collection())
+
+        response = client.get(
+            f"/api/v1/models/{model.id}/shares",
+            headers=headers_for(make_user("outsider")),
+            params={"before_id": 1},
+        )
+
+        assert response.status_code == 403, response.text
+
+    @pytest.mark.parametrize(
+        "params",
+        [
+            pytest.param({"limit": 0}, id="zero-limit"),
+            pytest.param({"limit": 201}, id="oversized-limit"),
+            pytest.param({"limit": "abc"}, id="malformed-limit"),
+            pytest.param({"before_id": 0}, id="zero-pivot"),
+            pytest.param({"before_id": 2**63}, id="oversized-pivot"),
+            pytest.param({"before_id": "abc"}, id="malformed-pivot"),
+        ],
+    )
+    def test_rejects_invalid_page_parameters(
+        self, client, auth_headers, make_model, params
+    ) -> None:
+        model = make_model()
+
+        response = client.get(
+            f"/api/v1/models/{model.id}/shares", headers=auth_headers, params=params
+        )
+
+        assert response.status_code == 422, response.text
+
     def test_lists_a_models_links(
         self, client: TestClient, db_session: Session, auth_headers: dict[str, str]
     ) -> None:

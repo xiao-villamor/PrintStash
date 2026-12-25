@@ -21,8 +21,9 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlmodel import Session
 
+from app.core.config import _overlay
 from app.core.time import utcnow
-from app.db.models import Model
+from app.db.models import CollectionRole, Model
 from app.modules.backups.gc_planner import run_scheduled_gc
 from app.modules.storage import storage_deletion
 from app.modules.storage.storage_backend.contracts import (
@@ -33,9 +34,14 @@ from app.modules.storage.storage_backend.runtime import get_backend
 from app.modules.storage.storage_deletion import enqueue_owned_key
 from app.modules.storage.storage_ownership import UnsafeStorageDeleteError
 from tests.factories import (
+    bearer,
+    build_collection,
     build_file,
     build_model,
     build_stored_file,
+    build_user,
+    grant_collection_role,
+    publish_source_cover,
     store_owned_bytes,
 )
 
@@ -93,6 +99,54 @@ class TestDeleteModel:
 
 
 class TestRestoreModel:
+    def test_returns_to_the_root_when_its_collection_was_deleted(
+        self, client: TestClient, db_session: Session, auth_headers
+    ) -> None:
+        shelf = build_collection(db_session, "Shelf")
+        model = build_model(db_session, "Bracket", collection=shelf)
+        for path in (f"models/{model.id}", f"collections/{shelf.id}"):
+            deleted = client.delete(f"/api/v1/{path}", headers=auth_headers)
+            assert deleted.status_code == 204, deleted.text
+
+        response = client.post(
+            f"/api/v1/models/{model.id}/restore", headers=auth_headers
+        )
+
+        assert response.status_code == 200, response.text
+        assert response.json()["collection_id"] is None
+
+    def test_returns_to_its_collection_when_that_was_restored_first(
+        self, client: TestClient, db_session: Session, auth_headers
+    ) -> None:
+        shelf = build_collection(db_session, "Shelf")
+        model = build_model(db_session, "Bracket", collection=shelf)
+        client.delete(f"/api/v1/models/{model.id}", headers=auth_headers)
+        client.delete(f"/api/v1/collections/{shelf.id}", headers=auth_headers)
+        client.post(f"/api/v1/collections/{shelf.id}/restore", headers=auth_headers)
+
+        response = client.post(
+            f"/api/v1/models/{model.id}/restore", headers=auth_headers
+        )
+
+        assert response.json()["collection_id"] == shelf.id
+
+    def test_keeps_the_root_for_administrators_when_the_collection_was_deleted(
+        self, client: TestClient, db_session: Session
+    ) -> None:
+        editor = build_user(db_session, "editor")
+        shelf = build_collection(db_session, "Shelf", trashed=True)
+        grant_collection_role(db_session, editor, shelf, CollectionRole.EDIT)
+        model = build_model(db_session, "Bracket", collection=shelf, trashed=True)
+
+        response = client.post(
+            f"/api/v1/models/{model.id}/restore", headers=bearer(editor)
+        )
+
+        assert response.status_code == 403, response.text
+        assert response.json()["detail"] == "root_collection_admin_required"
+        db_session.refresh(model)
+        assert (model.deleted_at is None, model.collection_id) == (False, shelf.id)
+
     def test_brings_a_trashed_model_back(
         self, client: TestClient, db_session: Session, auth_headers, make_model
     ) -> None:
@@ -526,12 +580,26 @@ class TestPurgeExpiredTrash:
         assert paths["new"].exists()
         assert backend.read_bytes(unrelated) == b"other cleanup"
 
+    def test_keeps_a_model_one_day_inside_its_retention(
+        self,
+        client: TestClient,
+        auth_headers,
+        make_model,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        model = make_model("Nearly expired", deleted_at=utcnow() - timedelta(days=44))
+        monkeypatch.setitem(_overlay, "trash_retention_days", 45)
+
+        response = client.delete("/api/v1/models/trash/expired", headers=auth_headers)
+
+        assert response.status_code == 200, response.text
+        assert model.id not in response.json()["purged_model_ids"]
+
 
 class TestGalleryPurge:
     def test_purges_all_owned_gallery_images(
         self, client, auth_headers, db_session, make_model, make_provenance_source
     ):
-        from app.modules.library import source_covers
         from app.modules.storage.storage_backend.runtime import get_backend
         from tests.factories.content import png
 
@@ -539,7 +607,7 @@ class TestGalleryPurge:
         source = make_provenance_source(model)
         gallery = []
         for position in range(3):
-            write = source_covers.put(
+            cover = publish_source_cover(
                 db_session,
                 get_backend(),
                 provenance_source_id=source.id,
@@ -549,7 +617,7 @@ class TestGalleryPurge:
                 position=position,
             )
             db_session.commit()
-            path = get_backend().direct_path(write.cover.storage_key)
+            path = get_backend().direct_path(cover.storage_key)
             assert path is not None
             assert path.stat().st_size > 0
             gallery.append(path)

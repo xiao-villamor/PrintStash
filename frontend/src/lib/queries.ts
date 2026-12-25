@@ -57,6 +57,7 @@ import type { EditingBase } from "@/types/editing";
 import type {
   CollectionLookupRead,
   CollectionPage,
+  CollectionReadmeRead,
   CollectionRole,
   FleetSummary,
   FleetSpoolLevels,
@@ -137,12 +138,12 @@ export function useQueryApi(): QueryApi {
 }
 
 function collectionReadmeOptions(api: QueryApi, collectionId: number | null) {
-  return queryOptions<string | null>({
+  return queryOptions<CollectionReadmeRead>({
     queryKey: queryKeys.collectionReadme(collectionId),
     queryFn:
       collectionId === null
         ? skipToken
-        : async ({ signal }) => (await api.getCollectionReadme(collectionId, { signal })).readme,
+        : ({ signal }) => api.getCollectionReadme(collectionId, { signal }),
   });
 }
 
@@ -345,7 +346,6 @@ export function useFleetSpoolLevels(options?: { enabled?: boolean }) {
   });
 }
 
-// Migrated option owners retain this injected facade until the M10 caller cutover.
 export function usePrinterProfiles() {
   const api = useQueryApi();
   return useQuery(printerProfilesOptions(api.listPrinterProfiles));

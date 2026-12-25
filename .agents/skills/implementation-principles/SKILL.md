@@ -5,7 +5,7 @@ description: Apply PrintStash implementation principles when planning, placing, 
 
 # Implementation principles
 
-Read [codebase-design](../codebase-design/SKILL.md) for depth, leverage,
+Read `codebase-design` for depth, leverage,
 locality, and seam design. Use [CONTEXT.md](../../../CONTEXT.md) to name
 domain concepts and [codebase-architecture](../codebase-architecture/SKILL.md)
 to find their owners. The accepted product contract governs intended behavior.
@@ -139,9 +139,10 @@ binding belongs where mutation occurs, with evaluation order and side effects
 intact. Direct control flow makes sequencing easier to check than nested
 conditionals, callbacks, or aliases named for evaluation order.
 
-Explain an invariant or ordering constraint where the owner enforces it.
-Record a durable trade-off where maintainers can recover the alternatives and
-why the choice fits. Follow [settle-printstash](../settle-printstash/SKILL.md)
+Express an invariant or ordering constraint in names, types and tests. A new
+prose comment fails the [comment ratchet](../../../CONTRIBUTING.md#code-comments)
+in CI, so record a non-obvious trade-off, its alternatives and why the choice
+fits in an ADR. Follow [settle-printstash](../settle-printstash/SKILL.md)
 when the result changes a maintained contract.
 
 ## Completion

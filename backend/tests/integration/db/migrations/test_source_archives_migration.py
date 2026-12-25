@@ -39,9 +39,12 @@ def database(request, tmp_path):
         if request.param == "postgresql"
         else f"sqlite:///{tmp_path / 'source-archives.sqlite'}"
     )
-    run_migrations(url)
     config = _alembic_config(url)
-    command.downgrade(config, PREVIOUS)
+    if request.param == "postgresql":
+        run_migrations(url)
+        command.downgrade(config, PREVIOUS)
+    else:
+        command.upgrade(config, PREVIOUS)
     engine = create_engine(normalize_database_url(url))
     with engine.begin() as connection:
         connection.execute(_INSERT, {"identity": "0" * 32})

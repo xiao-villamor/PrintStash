@@ -8,10 +8,8 @@ from pathlib import PurePosixPath
 from sqlmodel import Session, select
 
 from app.db.models import ArtifactUploadSession, CaptureUploadSlot, Model, StagingLease
-from app.modules.ingestion.artifact_uploads.native_parts import (
-    NativeMultipartUploadAdapter,
-)
 from app.modules.storage.migration_identity import namespace_ref
+from app.modules.storage.native_upload_receipts import completion_receipt
 from app.modules.storage.storage_backend.contracts import StorageBackend
 from app.modules.storage.storage_utils import ownership_snapshot
 
@@ -111,7 +109,7 @@ def census(
     for upload in session.exec(select(ArtifactUploadSession)).all():
         # Incomplete multipart uploads have no addressable object; their owner
         # and old epoch remain retained, so neither census nor cleanup adopts it.
-        receipt = NativeMultipartUploadAdapter.completion_receipt(upload)
+        receipt = completion_receipt(upload)
         if (
             receipt
             and source.storage_target

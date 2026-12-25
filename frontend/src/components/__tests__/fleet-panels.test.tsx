@@ -117,7 +117,6 @@ function makePrinter(overrides: Partial<PrinterRead> = {}): PrinterRead {
       can_measure_consumption: true,
       can_import_history: true,
       accepted_print_formats: ["gcode_text"],
-      support_level: "stable",
       support_notes: [],
       unsupported_actions: [],
     },
@@ -649,6 +648,17 @@ describe("FleetQueuePanel", () => {
     await waitFor(() => expect(retryJob).toHaveBeenCalledWith(9));
   });
 
+  it("offers the bed release before a retry", async () => {
+    renderQueuePanel({
+      jobs: [makeJob({ id: 9, state: "failed", retryable: true, operator_gate_state: "pending" })],
+    });
+
+    await userEvent.click(screen.getByRole("button", { name: "Recent" }));
+
+    expect(screen.getByRole("button", { name: "Release" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
+  });
+
   it("resolves a stale active job as failed after confirmation", async () => {
     resolveJob.mockResolvedValue(makeJob({ id: 11, state: "failed" }));
     renderQueuePanel({
@@ -714,6 +724,74 @@ describe("FleetQueuePanel", () => {
 
     await waitFor(() => expect(dialog).not.toBeInTheDocument());
     expect(screen.getByText("Print outcome unknown")).toBeVisible();
+  });
+
+  describe("a job restored from a backup", () => {
+    const restored = makeJob({
+      id: 16,
+      hold_reason: "restored_from_backup",
+      remote_filename: "restored.gcode",
+    });
+    const access = { role: "print", can_view: true, can_control: false, can_admin: false } as const;
+
+    it("releases only the chosen job", async () => {
+      decideOperatorGate.mockResolvedValue(makeJob({ id: 16 }));
+      renderQueuePanel({
+        printers: [makePrinter({ access: { ...access, can_print: true } })],
+        jobs: [
+          restored,
+          makeJob({ ...restored, id: 17, queue_position: 2, remote_filename: "other.gcode" }),
+        ],
+      });
+
+      expect(
+        screen.getAllByText(
+          "Restored from a backup. Check that it has not printed yet, then release it.",
+        ),
+      ).toHaveLength(2);
+      await userEvent.click(screen.getByRole("button", { name: "Release restored.gcode" }));
+
+      await waitFor(() => expect(decideOperatorGate).toHaveBeenCalledWith(16, "release"));
+      expect(decideOperatorGate).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+      {
+        label: "the printer without print access",
+        job: restored,
+        printer: makePrinter({ access: { ...access, role: "view", can_print: false } }),
+      },
+      {
+        label: "an unassigned job as a member",
+        job: { ...restored, printer_id: null },
+        printer: makePrinter(),
+      },
+      {
+        label: "a job held for another reason",
+        job: { ...restored, hold_reason: "feed_slot_empty" },
+        printer: makePrinter(),
+      },
+    ])("offers no release for $label", ({ job, printer }) => {
+      renderQueuePanel({ printers: [printer], jobs: [job] });
+
+      expect(screen.getByText("restored.gcode")).toBeVisible();
+      expect(screen.queryByRole("button", { name: "Release restored.gcode" })).toBeNull();
+    });
+
+    it("lets an administrator release an unassigned job", async () => {
+      renderApp(<FleetQueuePanel printers={[]} deps={queueDeps} />, {
+        auth: adminSession({ verified: true }),
+        routes: {
+          "GET /api/v1/fleet/queue": json([{ ...restored, printer_id: null }]),
+          "GET /api/v1/fleet/summary": json(makeSummary()),
+          "GET /api/v1/spoolman": json(aSpoolmanStatus({ enabled: false })),
+        },
+      });
+
+      await userEvent.click(await screen.findByRole("button", { name: "Release restored.gcode" }));
+
+      await waitFor(() => expect(decideOperatorGate).toHaveBeenCalledWith(16, "release"));
+    });
   });
 
   it("hides stale-job recovery without printer control access", () => {

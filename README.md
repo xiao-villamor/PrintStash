@@ -11,7 +11,6 @@ A self-hosted 3D printing workspace. Keep models from local folders, NAS, and S3
 [![Docker on GHCR](https://img.shields.io/badge/Docker-GHCR-414b5b?style=flat&labelColor=252c36&logo=docker&logoColor=white)](https://github.com/xiao-villamor/PrintStash/pkgs/container/printstash)
 [![License: Elastic-2.0](https://img.shields.io/badge/License-Elastic--2.0-414b5b?style=flat&labelColor=252c36)](./LICENSE)
 [![Core: stable](https://img.shields.io/badge/Core-Stable-225b48?style=flat&labelColor=252c36)](#project-status--roadmap)
-[![Integrations: beta](https://img.shields.io/badge/Integrations-Beta-714b27?style=flat&labelColor=252c36)](#printer-compatibility)
 
 [**Quick Start**](#quick-start) · [**Documentation**](https://www.printstash.org/en/docs/) · [**Releases**](https://github.com/xiao-villamor/PrintStash/releases) · [**Contributing**](#contributing)
 
@@ -80,17 +79,17 @@ automatic routing; unknown material state does not.
 status, upload/start, and pause/resume/cancel. Uploads use plain-text G-code
 unless noted.
 
-| Integration | Status | Capabilities and limits |
+| Integration | Printers | Capabilities and limits |
 | --- | --- | --- |
-| **Moonraker / Klipper** | Stable | Remote files, matching print history, measured filament use |
-| **Elegoo Neptune 4 / Pro / Plus / Max** | Via Moonraker | Dedicated setup preset |
-| **Bambu LAN** | Beta | Syncs G-code and 3MF files under `/cache`. External-job file recovery depends on the cache; remote deletion is unavailable |
-| **PrusaLink** | Beta | Local FDM; remote files and validated `.bgcode` upload. No Prusa Connect |
-| **OctoPrint / OctoPi** | Beta | Remote files |
-| **Elegoo Centauri Carbon / Carbon 2** | Beta | No file listing or history import. Carbon 2 upload unconfirmed on hardware |
+| **Moonraker / Klipper** | Any Klipper printer whose Moonraker API is reachable, such as Voron, RatRig and QIDI | Remote files, print history, measured filament use |
+| **Elegoo Neptune 4** | Neptune 4, Pro, Plus and Max | Connects through Moonraker with its own setup preset |
+| **Bambu LAN** | Bambu Lab printers in LAN Only and Developer Mode | Choose AMS feeds on A1, A1 mini, P1P, P1S, X1C and X1E. Syncs G-code and 3MF files under `/cache`. External-job file recovery depends on the cache; remote deletion is unavailable |
+| **PrusaLink** | Prusa printers running PrusaLink, such as MK4, XL, MINI and Core One | Remote files and validated `.bgcode` upload. No Prusa Connect or SLA |
+| **OctoPrint / OctoPi** | Any printer connected to OctoPrint, including Marlin printers such as the Ender 3 and Prusa MK3 | Remote files; history from each file's latest run |
+| **Elegoo Centauri** | Centauri Carbon and Carbon 2 | Upload and print history. No file listing. Carbon 2 upload unconfirmed on hardware |
 
-Hardware validation is limited, especially for beta integrations; automated tests
-are not printer certification. Check the [printer guide](https://www.printstash.org/en/docs/guides/printers/)
+Automated tests run against emulators and are not printer certification, so
+supervise the first print on a new printer or firmware. Check the [printer guide](https://www.printstash.org/en/docs/guides/printers/)
 for setup, firmware limits, and unsupported actions.
 
 ## Documentation
@@ -117,9 +116,8 @@ Statistics and added read-only Library sources. See the
 published images.
 
 **Stable today:** the library, G-code revisions with known-good tagging, backups and restore,
-and the one-container Docker deploy on SQLite. **Beta:** the printer integrations marked Beta
-in [Printer Compatibility](#printer-compatibility), meaning Bambu LAN, PrusaLink, OctoPrint and
-the Elegoo Centauri Carbon models.
+and the one-container Docker deploy on SQLite. Available printer actions depend on the
+integration; see [Printer Compatibility](#printer-compatibility).
 
 **Planning an upgrade to 0.17.1?** Verify a backup and upgrade all API and
 worker processes together. See the [0.17.1 upgrade instructions](UPGRADE.md#0171-notes);

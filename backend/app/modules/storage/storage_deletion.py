@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import hashlib
 from collections import Counter
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from itertools import batched
+from typing import Literal
 
+from sqlalchemy import ColumnElement, update
 from sqlmodel import Session, and_, col, or_, select
 
 from app.core.logging import get_logger
@@ -36,6 +39,10 @@ from app.modules.storage.storage_receipts import (
 
 logger = get_logger(__name__)
 _DELETE_BATCH_SIZE = 100
+_BACKUP_S3_BACKEND = "backup-s3"
+_BACKUP_OPENDAL_PREFIX = "backup-opendal-"
+
+type BackupReceiptReclaimer = Callable[[CreationReceipt], ReceiptReclaimResult]
 
 
 @dataclass(frozen=True)
@@ -45,7 +52,9 @@ class DeleteIntentResult:
     blocked: int = 0
 
 
-def cleanup_status(result: DeleteIntentResult) -> str:
+def cleanup_status(
+    result: DeleteIntentResult,
+) -> Literal["completed", "pending", "blocked", "partial"]:
     """Return the durable outcome of an exact-delete batch for API callers."""
     if result.blocked:
         return "blocked" if not result.completed and not result.pending else "partial"
@@ -55,19 +64,7 @@ def cleanup_status(result: DeleteIntentResult) -> str:
 
 
 def intent_receipt(row: StorageDeleteIntent) -> CreationReceipt:
-    return CreationReceipt(
-        key=row.key,
-        size=row.size_bytes,
-        token=row.token,
-        backend=row.backend,
-        namespace=row.namespace,
-        etag=row.etag,
-        version_id=row.version_id,
-        device=row.device,
-        inode=row.inode,
-        ctime_ns=row.ctime_ns,
-        provider_ref=row.provider_ref,
-    )
+    return owned_receipt(row)
 
 
 def _content_sha256(backend: StorageBackend, key: str) -> str | None:
@@ -283,9 +280,11 @@ def prepare_owned_key_deletion(
                         raise UnsafeStorageDeleteError("storage_hash_unavailable")
                     continue
                 info = backend.object_info(receipt.key)
-                matches = info is not None and info.size == receipt.size
-                if matches and receipt.etag is not None:
-                    matches = info.etag == receipt.etag
+                matches = (
+                    info is not None
+                    and info.size == receipt.size
+                    and (receipt.etag is None or info.etag == receipt.etag)
+                )
                 if matches:
                     digest = _content_sha256(backend, receipt.key)
                     if digest is None:
@@ -439,21 +438,85 @@ def _mark_retry(intent: StorageDeleteIntent, exc: Exception) -> None:
     intent.updated_at = utcnow()
 
 
+def _is_backup_receipt(intent: StorageDeleteIntent) -> bool:
+    return intent.backend == _BACKUP_S3_BACKEND or intent.backend.startswith(
+        _BACKUP_OPENDAL_PREFIX
+    )
+
+
+def _addressed_to_backup_storage() -> ColumnElement[bool]:
+    return or_(
+        col(StorageDeleteIntent.backend) == _BACKUP_S3_BACKEND,
+        col(StorageDeleteIntent.backend).startswith(
+            _BACKUP_OPENDAL_PREFIX, autoescape=True
+        ),
+    )
+
+
+def _misrouted_backup_block() -> ColumnElement[bool]:
+    """Backup rows that 0.15.0 to 0.17.1 compared with the Vault's own storage.
+
+    The code alone is a genuine refusal on a Vault object. On a backup row no
+    provider was asked: the backups' owner refuses with other codes.
+    """
+    return and_(
+        _addressed_to_backup_storage(),
+        col(StorageDeleteIntent.status) == "blocked",
+        col(StorageDeleteIntent.last_error) == "storage_backend_mismatch",
+    )
+
+
+def misrouted_backup_intents(session: Session) -> list[StorageDeleteIntent]:
+    """Read the backup deletions stopped by mistake, without changing them."""
+    return list(
+        session.exec(
+            select(StorageDeleteIntent)
+            .where(_misrouted_backup_block())
+            .order_by(col(StorageDeleteIntent.id))
+        ).all()
+    )
+
+
+def reopen_misrouted_backup_intent(session: Session, intent_id: int) -> bool:
+    """Return one deletion stopped by mistake to the outbox, evidence untouched.
+
+    The caller proves the evidence and the destination first, and owns the
+    transaction. Any other row, or one another caller reopened, is left alone.
+    """
+    reopened = session.execute(
+        update(StorageDeleteIntent)
+        .where(col(StorageDeleteIntent.id) == intent_id, _misrouted_backup_block())
+        .values(
+            status="pending",
+            last_error=None,
+            quarantine_state="none",
+            next_attempt_at=None,
+            updated_at=utcnow(),
+        )
+        .returning(col(StorageDeleteIntent.id))
+    )
+    return reopened.first() is not None
+
+
 def process_storage_delete_intents(
     *,
     limit: int = _DELETE_BATCH_SIZE,
     allow_unverified: bool = False,
     backend: StorageBackend | None = None,
     intent_ids: tuple[int, ...] | None = None,
+    reclaim_backup: BackupReceiptReclaimer | None = None,
 ) -> DeleteIntentResult:
     """Consume intents, using only the policy persisted on each row.
+
+    Backup receipts share this outbox but live behind their own credentials, so
+    only a caller that supplies ``reclaim_backup`` consumes them. Every other
+    drain leaves them untouched for the hourly pass of the backups' owner.
 
     ``allow_unverified`` is retained as a compatibility keyword for older
     callers, but cannot change the outcome of an already-authorized intent.
     """
     del allow_unverified
     completed = pending = blocked = 0
-    explicit_backend = backend is not None
     if backend is None:
         backend = get_backend()
     now = utcnow()
@@ -461,9 +524,9 @@ def process_storage_delete_intents(
         statement = select(StorageDeleteIntent).where(
             or_(
                 and_(
-                    StorageDeleteIntent.status.in_(["pending", "retry"]),
-                    (StorageDeleteIntent.next_attempt_at == None)  # noqa: E711
-                    | (StorageDeleteIntent.next_attempt_at <= now),
+                    col(StorageDeleteIntent.status).in_(["pending", "retry"]),
+                    (col(StorageDeleteIntent.next_attempt_at) == None)  # noqa: E711
+                    | (col(StorageDeleteIntent.next_attempt_at) <= now),
                 ),
                 # Older releases retained already-authorized Guarded objects
                 # without asking the adapter whether safe reclamation is possible.
@@ -476,16 +539,15 @@ def process_storage_delete_intents(
             )
         )
         if intent_ids is not None:
-            statement = statement.where(StorageDeleteIntent.id.in_(intent_ids))
+            statement = statement.where(col(StorageDeleteIntent.id).in_(intent_ids))
+        if reclaim_backup is None:
+            statement = statement.where(~_addressed_to_backup_storage())
         intents = session.exec(
-            statement.order_by(StorageDeleteIntent.id.asc()).limit(limit)
+            statement.order_by(col(StorageDeleteIntent.id).asc()).limit(limit)
         ).all()
         for intent in intents:
-            backup_owner = not explicit_backend and (
-                intent.backend == "backup-s3"
-                or intent.backend.startswith("backup-opendal-")
-            )
-            if not backup_owner:
+            reclaim = reclaim_backup if _is_backup_receipt(intent) else None
+            if reclaim is None:
                 if intent.backend != getattr(backend, "backend_name", intent.backend):
                     intent.status = "blocked"
                     intent.last_error = "storage_backend_mismatch"
@@ -558,12 +620,8 @@ def process_storage_delete_intents(
                 session.add(intent)
                 session.commit()
                 receipt = intent_receipt(intent)
-                if backup_owner:
-                    from app.modules.backups.backup.receipt_cleanup import (
-                        reclaim_receipt,
-                    )
-
-                    outcome = reclaim_receipt(receipt)
+                if reclaim is not None:
+                    outcome = reclaim(receipt)
                 else:
                     if intent.authorization_mode == StorageTier.GUARDED.value:
                         assert intent.sha256 is not None

@@ -6,7 +6,7 @@ from datetime import timedelta
 import pytest
 from sqlmodel import Session, select
 
-from app.core.errors import OperationError
+from app.core.errors import ErrorKind, OperationError
 from app.db.models import CollectionRole, FileType, SimilarityRun
 from app.modules.similarity import configuration, runs
 
@@ -19,6 +19,36 @@ def administrator(db_session, make_user):
 
 
 class TestRuns:
+    @pytest.mark.parametrize("ids", ["{}", "null", "["])
+    def test_rejects_malformed_stored_ids(
+        self, db_session, administrator, make_similarity_run, ids
+    ):
+        run = make_similarity_run(administrator, scope_ids_json=ids)
+        with pytest.raises(OperationError, match="similarity_scope_invalid"):
+            runs.require(db_session, administrator, run.id)
+
+    @pytest.mark.parametrize("ids", ['["1"]', "[true]", "[0]", "[9223372036854775808]"])
+    def test_rejects_malformed_query_ids(
+        self, db_session, administrator, make_similarity_run, ids
+    ):
+        run = make_similarity_run(administrator, scope="models", scope_ids_json=ids)
+        with pytest.raises(OperationError, match="similarity_scope_invalid"):
+            runs.source_query(db_session, run, administrator)
+
+    def test_rejects_unknown_stored_scope(
+        self, db_session, administrator, make_similarity_run
+    ):
+        run = make_similarity_run(administrator, scope="unknown")
+        with pytest.raises(OperationError, match="similarity_scope_invalid"):
+            runs.require(db_session, administrator, run.id)
+
+    def test_rejects_unknown_source_query_scope(
+        self, db_session, administrator, make_similarity_run
+    ):
+        run = make_similarity_run(administrator, scope="unknown")
+        with pytest.raises(OperationError, match="similarity_scope_invalid"):
+            runs.source_query(db_session, run, administrator)
+
     def test_claims_one_run_per_normalized_scope(
         self, db_session, administrator, make_model
     ):
@@ -35,6 +65,50 @@ class TestRuns:
             )
         assert json.loads(started.scope_ids_json) == [first.id, second.id]
         assert len(db_session.exec(select(SimilarityRun)).all()) == 1
+
+    def test_starts_again_when_active_run_finishes_during_reuse(
+        self, db_session, administrator, make_model, make_similarity_run, monkeypatch
+    ):
+        model = make_model()
+        active = make_similarity_run(administrator, model_ids=(model.id,))
+        original = runs.start
+
+        def finish_after_conflict(session, actor, **scope):
+            try:
+                return original(session, actor, **scope)
+            except OperationError:
+                active.state, active.active_scope_key = "completed", None
+                session.add(active)
+                session.commit()
+                raise
+
+        monkeypatch.setattr(runs, "start", finish_after_conflict)
+
+        run = runs.start_or_reuse(
+            db_session, administrator, scope="models", ids=[model.id]
+        )
+
+        assert run.id != active.id
+        assert run.state == "queued"
+
+    def test_reports_conflict_when_active_run_never_settles(
+        self, db_session, administrator, monkeypatch
+    ):
+        attempts = []
+
+        def conflict(session, actor, **scope):
+            attempts.append(scope)
+            raise OperationError("similarity_run_active", kind=ErrorKind.CONFLICT)
+
+        monkeypatch.setattr(runs, "start", conflict)
+
+        with pytest.raises(OperationError, match="similarity_run_active"):
+            runs.start_or_reuse(db_session, administrator)
+        assert len(attempts) == runs.REUSE_ATTEMPTS
+
+    def test_reuse_reports_disabled_analysis(self, db_session, make_user):
+        with pytest.raises(OperationError, match="similarity_disabled"):
+            runs.start_or_reuse(db_session, make_user(superuser=True))
 
     def test_resumes_committed_checkpoint(self, db_session, administrator):
         started = runs.start(db_session, administrator)
@@ -187,6 +261,29 @@ class TestRuns:
 
 
 class TestCollectionScopes:
+    @pytest.mark.parametrize("include_live", [False, True])
+    def test_stops_when_a_selected_collection_disappears(
+        self,
+        db_session,
+        administrator,
+        make_collection,
+        make_model,
+        make_file,
+        make_similarity_run,
+        include_live,
+    ):
+        other = make_collection(path="unrelated")
+        make_file(make_model(collection=other), file_type=FileType.STL)
+        ids = [other.id + 1]
+        if include_live:
+            ids.append(other.id)
+        run = make_similarity_run(
+            administrator, scope="collections", scope_ids_json=json.dumps(ids)
+        )
+        with pytest.raises(OperationError, match="similarity_scope_unavailable"):
+            source = runs.source_query(db_session, run, administrator)
+            assert not db_session.exec(source).all()
+
     def test_includes_descendants_without_sql_wildcard_leakage(
         self, db_session, administrator, make_collection, make_model, make_file
     ):

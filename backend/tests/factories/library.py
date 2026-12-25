@@ -53,7 +53,7 @@ from app.db.models import (
     Tag,
     User,
 )
-from app.modules.library.volume_metadata import apply_volume
+from app.db.volume_metadata import apply_volume
 from tests.factories._support import nth, reject_aliases, save, unique_hash
 
 

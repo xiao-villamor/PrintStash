@@ -1,19 +1,26 @@
-"""How the engine opens its own SQLite file.
+"""How the engine opens its own SQLite file, and how its step call type-checks.
 
 DBOS leaves that file in rollback-journal mode with full synchronisation, so
 every queue poll and checkpoint excluded every other and forced a journal to
 disk. The engine opens it the way the application opens its own database.
+
+The step call is checked against the DBOS signatures this checkout installs.
+Its options used to be an untyped mapping behind an ignore, so a misspelled
+option or a changed DBOS signature reached a running Job before anyone saw it.
 """
 
 from __future__ import annotations
 
 import sqlite3
+import subprocess
+import sys
 
 import pytest
 
 from app.core.config import _overlay
 from app.modules.work.catalog import WorkCatalog, default_lanes
 from app.runtime.engine.dbos_engine import DbosJobEngine, _sqlite_system_connection
+from tests.paths import BACKEND_DIR
 
 
 class TestSqliteSystemConnection:
@@ -98,3 +105,115 @@ class TestSqliteSystemConnection:
         )
 
         assert "db_engine_kwargs" not in engine._config()
+
+
+STEP_CALLS = """\
+from typing import assert_type
+
+from dbos import DBOS
+
+from app.modules.work.contracts import NO_RETRY, RetryPolicy, StepRunner
+from app.runtime.engine.dbos_engine import _DbosRunner
+from app.runtime.engine.inline import _Runner
+
+runner = _DbosRunner()
+
+
+def measure() -> int:
+    return 7
+
+
+def scale(value: int) -> int:
+    return value
+
+
+"""
+
+
+class TestStepSignature:
+    @staticmethod
+    def _check(tmp_path, call: str) -> subprocess.CompletedProcess[str]:
+        source = tmp_path / "step_call.py"
+        source.write_text(f"{STEP_CALLS}{call}\n")
+        return subprocess.run(
+            [sys.executable, "scripts/check_ty.py", str(source)],
+            cwd=BACKEND_DIR,
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+
+    @pytest.mark.parametrize("runner_type", ["StepRunner", "_Runner", "_DbosRunner"])
+    def test_job_admission_preserves_an_absent_result(self, tmp_path, runner_type):
+        result = self._check(
+            tmp_path,
+            f"""
+def begin() -> dict[str, str] | None:
+    return None
+
+
+def execute(steps: {runner_type}) -> None:
+    assert_type(steps.run("begin", begin, NO_RETRY), dict[str, str] | None)
+""",
+        )
+
+        assert result.returncode == 0, result.stdout + result.stderr
+
+    @pytest.mark.parametrize(
+        "call",
+        [
+            pytest.param(
+                'assert_type(runner.run("measure", measure, NO_RETRY), int)',
+                id="single-attempt",
+            ),
+            pytest.param(
+                'assert_type(runner.run("measure", measure, '
+                "RetryPolicy(max_attempts=3, retry_on=(OSError,))), int)",
+                id="retried",
+            ),
+            pytest.param(
+                'assert_type(DBOS.run_step({"name": "measure"}, measure), int)',
+                id="dbos",
+            ),
+        ],
+    )
+    def test_a_step_keeps_the_type_its_callback_returns(self, tmp_path, call):
+        result = self._check(tmp_path, call)
+
+        assert result.returncode == 0, result.stdout + result.stderr
+
+    @pytest.mark.parametrize(
+        ("call", "rule"),
+        [
+            pytest.param(
+                'label: str = runner.run("measure", measure, NO_RETRY)',
+                "invalid-assignment",
+                id="result-used-as-another-type",
+            ),
+            pytest.param(
+                'runner.run("scale", scale, NO_RETRY)',
+                "invalid-argument-type",
+                id="callback-needing-an-argument",
+            ),
+            pytest.param(
+                'runner.run("measure", measure(), NO_RETRY)',
+                "invalid-argument-type",
+                id="callback-already-called",
+            ),
+            pytest.param(
+                'DBOS.run_step({"name": "measure", "max_attempts": "3"}, measure)',
+                "invalid-argument-type",
+                id="option-of-another-type",
+            ),
+            pytest.param(
+                'DBOS.run_step({"name": "measure", "attempts": 3}, measure)',
+                "unknown-typed-dict-constructor-key",
+                id="unknown-option",
+            ),
+        ],
+    )
+    def test_an_incompatible_step_call_is_a_type_error(self, tmp_path, call, rule):
+        result = self._check(tmp_path, call)
+
+        assert result.returncode == 1, result.stdout + result.stderr
+        assert f"error[{rule}]" in result.stdout

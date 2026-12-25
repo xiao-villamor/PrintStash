@@ -18,6 +18,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
+from pydantic import SecretStr
 from sqlmodel import select
 from starlette.requests import Request as StarletteRequest
 
@@ -46,7 +47,12 @@ from app.modules.storage.storage_backend.contracts import (
     StorageConfigurationError,
 )
 from app.runtime.realtime import InProcessBus
-from tests.factories import build_model, build_printer, build_user
+from tests.factories import (
+    build_model,
+    build_printer,
+    build_user,
+    leave_unadopted_cover,
+)
 
 
 @pytest.fixture
@@ -185,7 +191,7 @@ class TestStorageComposition:
         self, _local_storage: None, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """An unresolved restore binds read/recovery access without startup I/O."""
-        from app.modules.ingestion import inbox
+        from app.modules.ingestion.inbox import recovery
 
         events: list[str] = []
 
@@ -212,7 +218,7 @@ class TestStorageComposition:
             lambda value: events.append("bind") or value,
         )
         monkeypatch.setattr(
-            inbox,
+            recovery,
             "reconcile_storage_publications",
             lambda: events.append("unexpected-publication-reconcile") or 1,
         )
@@ -228,7 +234,7 @@ class TestStorageComposition:
     def test_storage_composition_runs_publication_recovery_after_binding(
         self, _local_storage: None, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        from app.modules.ingestion import inbox
+        from app.modules.ingestion.inbox import recovery
 
         events: list[str] = []
 
@@ -254,7 +260,7 @@ class TestStorageComposition:
             lambda value: events.append("bind") or value,
         )
         monkeypatch.setattr(
-            inbox,
+            recovery,
             "reconcile_storage_publications",
             lambda: events.append("recover") or 1,
         )
@@ -265,7 +271,7 @@ class TestStorageComposition:
     def test_storage_composition_recovers_cover_published_before_restart_binding(
         self, _local_storage: None, db_session
     ) -> None:
-        from app.modules.library import source_covers
+        """An earlier release that crashed before its receipt commit left this cover."""
         from app.modules.storage.storage_backend.local import LocalStorageBackend
         from app.modules.storage.storage_backend.runtime import get_backend
 
@@ -284,20 +290,12 @@ class TestStorageComposition:
         db_session.add(source)
         db_session.commit()
 
-        # The fixture has a local backend bound for service setup. Simulate a
-        # process crash after publication and before the caller's receipt commit.
         storage_runtime.bind_backend(LocalStorageBackend())
         image = BytesIO()
         Image.new("RGB", (1, 1), "navy").save(image, format="PNG")
-        result = source_covers.put(
-            db_session,
-            get_backend(),
-            provenance_source_id=source.id,
-            actor_id=None,
-            data=image.getvalue(),
-            content_type="image/png",
+        publication = leave_unadopted_cover(
+            db_session, get_backend(), source, data=image.getvalue()
         )
-        db_session.rollback()
         assert db_session.exec(select(StagingLease)).all()
 
         storage_runtime._backend = None
@@ -305,7 +303,7 @@ class TestStorageComposition:
         assert db_session.exec(select(StagingLease)).all() == []
         assert (
             db_session.exec(select(OwnedStorageObject)).one().key
-            == result.cover.storage_key
+            == publication.receipt.key
         )
 
     def test_startup_reconciles_completed_capture_slot_after_storage_binding(
@@ -318,7 +316,8 @@ class TestStorageComposition:
         depend on background-task shutdown completing.
         """
         from app.db.session import get_session_factory
-        from app.modules.ingestion import inbox, staging_leases
+        from app.modules.ingestion import staging_leases
+        from app.modules.ingestion.inbox import recovery
         from app.modules.storage.storage_backend.local import LocalStorageBackend
 
         owner = build_user(db_session, "startup-capture-owner")
@@ -397,7 +396,7 @@ class TestStorageComposition:
             return 0
 
         monkeypatch.setattr(
-            inbox, "reconcile_interrupted_items", record_interrupted_reconcile
+            recovery, "reconcile_interrupted_items", record_interrupted_reconcile
         )
         storage_runtime._backend = None
 
@@ -654,7 +653,7 @@ class TestLifespan:
     ) -> None:
         """A lost SFTP root leaves diagnostics reachable and storage fail-closed."""
         from app.modules.administration import runtime_config
-        from app.modules.ingestion import inbox
+        from app.modules.ingestion.inbox import recovery
         from app.modules.storage import storage_opendal
         from app.modules.storage.storage_backend.runtime import get_backend
 
@@ -690,9 +689,11 @@ class TestLifespan:
             raise AssertionError("storage recovery must wait for provider recovery")
 
         monkeypatch.setattr(
-            inbox, "reconcile_storage_publications", _unexpected_recovery
+            recovery, "reconcile_storage_publications", _unexpected_recovery
         )
-        monkeypatch.setattr(inbox, "reconcile_interrupted_items", _unexpected_recovery)
+        monkeypatch.setattr(
+            recovery, "reconcile_interrupted_items", _unexpected_recovery
+        )
 
         runtime_config.update_storage_provider(
             db_session,
@@ -826,6 +827,37 @@ class TestLifespan:
             pass
 
         assert (work_bootstrap.current(), work_engine.launched) == (None, False)
+
+    def test_lifespan_folds_the_analytics_log_on_shutdown(
+        self,
+        _local_storage: None,
+        db_session,
+        monkeypatch: pytest.MonkeyPatch,
+        tmp_path: Path,
+        work_engine,
+    ) -> None:
+        from app.main import app
+        from app.modules.administration import runtime_config
+        from app.modules.analytics.duckdb_projection import connect
+
+        monkeypatch.setattr(
+            runtime_config, "ensure_storage_identity", _fixed_storage_identity
+        )
+        monkeypatch.setitem(_overlay, "data_root", tmp_path)
+        monkeypatch.setitem(
+            _overlay, "analytics_url", SecretStr("duckdb:///analytics.duckdb")
+        )
+        path = tmp_path / "analytics.duckdb"
+        log = tmp_path / "analytics.duckdb.wal"
+
+        with TestClient(app):
+            with connect(path) as stored:
+                stored.execute("CREATE TABLE example AS SELECT 7 AS value")
+            assert log.exists()
+
+        assert not log.exists()
+        with connect(path) as stored:
+            assert stored.execute("SELECT value FROM example").fetchone() == (7,)
 
     def test_lifespan_holds_background_work_while_a_restore_is_unresolved(
         self, _local_storage: None, db_session, monkeypatch: pytest.MonkeyPatch

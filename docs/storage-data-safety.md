@@ -51,7 +51,11 @@ in Trash or a live folder beside it has the same name.
 Deleting a collection never leaves a live document inside it. A plain delete is
 refused while a live document is filed in the collection or under it. Deleting
 a folder with its contents moves its Models and documents to Trash, detached
-from the folder, so each one restores separately to the library root.
+from the folder, so each one restores separately to the library root. A Model or
+document already in Trash when its folder was deleted also restores to the root,
+unless the folder was restored first. An earlier version could restore one into
+the deleted folder. If that folder cannot be purged, a superuser can move the
+item to Trash and restore it again.
 
 A purge removes the collection and its deleted subfolders, deepest first. It
 clears the destination of finished or dismissed Pending Imports and moves
@@ -78,6 +82,15 @@ file is removed only while its size and the SHA-256 checked at upload still
 match, through the same quarantine. A remote adapter without that quarantine
 retains the uploaded files as blocked cleanup. A refused cleanup keeps the
 Pending Import, returns `staging_cleanup_failed`, and logs its reason.
+
+The staging quarantine, scratch folders for downloads and archives, and the
+compute runtime folder under `/data` are private to the PrintStash user (mode
+`0700`). Some datasets give new folders group access through an inherited
+ACL, such as a TrueNAS SCALE dataset with an NFSv4 ACL. PrintStash sets these
+folders back to `0700` itself. A dataset with `aclmode=restricted` refuses
+that change. Then the cleanup or import stops and the log names the folder and
+its mode. Set the dataset's ACL mode to `passthrough`, or remove the
+inheritable `group@` entry from the staging folder.
 
 Older guarded intents blocked solely because physical deletion was unsupported
 are retried on the next cleanup or storage verification with the same recorded

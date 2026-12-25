@@ -6,7 +6,7 @@ import type { EditingBase } from "@/types/editing";
 import { PageFailure } from "@/components/page-failure";
 import { deleteLibraryMultipart, useMultipartPublication } from "@/features/library/multipart";
 import { getSessionVersion, requireSessionVersion } from "@/lib/session-transport";
-import { ApiError } from "@/lib/errors";
+import { ApiError, isUnknownOutcome } from "@/lib/errors";
 import { uiText } from "@/lib/locale";
 import { useUiLocale } from "@/lib/i18n";
 
@@ -66,7 +66,7 @@ import type {
 } from "@/types";
 import { toast } from "@/lib/toast";
 import { cn } from "@/lib/utils";
-import { queryKeys } from "@/lib/query-client";
+import { libraryWrite, savedEntry } from "@/lib/library-changes";
 
 import "./library-items.css";
 import { Count, Cover } from "@/components/multipart-model-presentation";
@@ -980,9 +980,9 @@ function MultipartDetail({ id }: { id: number }) {
     setGuideBusy(true);
     setSaveError(null);
     try {
-      const guide = await uploadDocument(file, model.collection_id, undefined, {
-        multipartModelId: model.id,
-      });
+      const guide = await libraryWrite(queryClient, { kind: "documents" }, () =>
+        uploadDocument(file, model.collection_id, undefined, { multipartModelId: model.id }),
+      );
       if (!isCurrent()) return;
       const add = (base: MultipartModelRead) => ({
         ...base,
@@ -1002,7 +1002,7 @@ function MultipartDetail({ id }: { id: number }) {
     if (!model || !canEdit || guideBusy || !isCurrent()) return;
     setGuideBusy(true);
     try {
-      await deleteDocument(guideId);
+      await libraryWrite(queryClient, { kind: "documents" }, () => deleteDocument(guideId));
       if (!isCurrent()) return;
       const remove = (base: MultipartModelRead) => ({
         ...base,
@@ -1019,18 +1019,6 @@ function MultipartDetail({ id }: { id: number }) {
     } finally {
       if (isCurrent()) setGuideBusy(false);
     }
-  }
-  function refreshRelated() {
-    if (!isCurrent()) return;
-    // A detail receipt is authoritative. Refresh the other projections without
-    // starting another detail GET that can replace that acknowledgement.
-    void queryClient.invalidateQueries({
-      queryKey: queryKeys.multipartModels,
-      predicate: (query) => query.queryKey[1] !== id,
-    });
-    void queryClient.invalidateQueries({ queryKey: queryKeys.tags });
-    void queryClient.invalidateQueries({ queryKey: queryKeys.collections });
-    void queryClient.resetQueries({ queryKey: queryKeys.outliner });
   }
   async function applySavedCover(saved: MultipartModelRead, baseVersion: EditingBase) {
     if (!(await publish(saved)) || !isCurrent()) return false;
@@ -1049,7 +1037,6 @@ function MultipartDetail({ id }: { id: number }) {
           }
         : current,
     );
-    refreshRelated();
     return true;
   }
   function editFailed(
@@ -1059,12 +1046,7 @@ function MultipartDetail({ id }: { id: number }) {
     if (cause instanceof ApiError && cause.status === 412) {
       setEditProblem("conflict");
       setReviewed(null);
-    } else if (
-      !(cause instanceof ApiError) ||
-      cause.status === 0 ||
-      cause.status === 408 ||
-      cause.status >= 500
-    ) {
+    } else if (isUnknownOutcome(cause)) {
       setEditProblem("unconfirmed");
       setReviewed(null);
     } else {
@@ -1079,10 +1061,11 @@ function MultipartDetail({ id }: { id: number }) {
     setCoverIntent(command);
     setSaveError(null);
     try {
-      const saved =
+      const saved = await libraryWrite(queryClient, savedEntry(queryClient, "multipart"), () =>
         command.kind === "upload"
-          ? await uploadMultipartModelCover(model.id, command.file, version)
-          : await deleteMultipartModelCover(model.id, version);
+          ? uploadMultipartModelCover(model.id, command.file, version)
+          : deleteMultipartModelCover(model.id, version),
+      );
       if (!(await applySavedCover(saved, version))) return;
       setCoverIntent(null);
       setReviewed(null);
@@ -1116,30 +1099,31 @@ function MultipartDetail({ id }: { id: number }) {
     setBusy(true);
     setSaveError(null);
     try {
-      const saved = await saveMultipartModel(
-        model.id,
-        {
-          name: model.name,
-          description: model.description ?? null,
-          collection_id: model.collection_id,
-          cover_model_id:
-            model.cover_model_id !== null && usedIds.has(model.cover_model_id)
-              ? model.cover_model_id
-              : null,
-          cover_image_url: model.cover_image_url,
-          parts: model.parts.map((part) => ({
-            name: part.name.trim(),
-            quantity: part.quantity,
-            choices: part.models.map((member) => {
-              return { model_id: member.id, choice_id: member.choice_id ?? undefined };
-            }),
-          })),
-        },
-        version,
+      const saved = await libraryWrite(queryClient, savedEntry(queryClient, "multipart"), () =>
+        saveMultipartModel(
+          model.id,
+          {
+            name: model.name,
+            description: model.description ?? null,
+            collection_id: model.collection_id,
+            cover_model_id:
+              model.cover_model_id !== null && usedIds.has(model.cover_model_id)
+                ? model.cover_model_id
+                : null,
+            cover_image_url: model.cover_image_url,
+            parts: model.parts.map((part) => ({
+              name: part.name.trim(),
+              quantity: part.quantity,
+              choices: part.models.map((member) => {
+                return { model_id: member.id, choice_id: member.choice_id ?? undefined };
+              }),
+            })),
+          },
+          version,
+        ),
       );
       requireSessionVersion(session);
       if (!(await publish(saved)) || !isCurrent()) return;
-      refreshRelated();
       setReviewed(null);
       setEditProblem(null);
       setDraft(null);
@@ -1204,7 +1188,9 @@ function MultipartDetail({ id }: { id: number }) {
   async function saveTags(nextTags: string[], signal: AbortSignal, version = model) {
     if (!model || !canEdit || !isCurrent() || signal.aborted || version === null)
       throw new DOMException("Editor retired", "AbortError");
-    const saved = await replaceMultipartModelTags(model.id, nextTags, version);
+    const saved = await libraryWrite(queryClient, savedEntry(queryClient, "multipart"), () =>
+      replaceMultipartModelTags(model.id, nextTags, version),
+    );
     if (!(await publish(saved, signal)) || !isCurrent()) return;
     setDraft((current) =>
       current
@@ -1220,7 +1206,6 @@ function MultipartDetail({ id }: { id: number }) {
           }
         : current,
     );
-    refreshRelated();
     toast.success(t("multipart.tagsSaved"));
   }
   async function reviewTags(signal: AbortSignal): Promise<TagsReview> {
@@ -1232,7 +1217,6 @@ function MultipartDetail({ id }: { id: number }) {
       adopt: async (commandSignal) => {
         if (!(await publish(latest, commandSignal)) || !isCurrent()) return;
         setDraft((current) => (current ? { ...current, tags: latest.tags } : current));
-        refreshRelated();
       },
     };
   }

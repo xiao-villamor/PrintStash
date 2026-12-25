@@ -250,6 +250,20 @@ class TestCreateEndpoint:
             == "test-api-key"
         )
 
+    def test_rejects_an_omitted_embedding_dimension(self, client, auth_headers):
+        proposal = PROPOSAL.copy()
+        del proposal["native_dimension"]
+
+        response = client.post(
+            "/api/v1/config/ai-search/endpoints", json=proposal, headers=auth_headers
+        )
+
+        assert response.status_code == 422, response.text
+        assert response.json() == {
+            "detail": "request_validation_failed",
+            "errors": [{"type": "value_error", "loc": ["body"]}],
+        }
+
     def test_rejects_wrong_canary_dimension(
         self, client, auth_headers, embedding_endpoint, db_session
     ):

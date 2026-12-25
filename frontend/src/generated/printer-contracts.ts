@@ -43,9 +43,9 @@ export const SHARED_PRINTER_CONTRACT = {
         "material_state",
         "print_history"
       ],
-      "supportLevel": "stable",
       "supportNotes": [],
       "requiresReadyBeforeSend": false,
+      "refusesStartOverPrint": false,
       "acceptedPrintFormats": [
         "gcode_text"
       ],
@@ -81,12 +81,11 @@ export const SHARED_PRINTER_CONTRACT = {
         "list_files",
         "material_state"
       ],
-      "supportLevel": "beta",
       "supportNotes": [
-        "Bambu LAN upload and explicit start are beta features.",
         "File deletion, raw G-code controls, and measured filament consumption are unavailable."
       ],
       "requiresReadyBeforeSend": true,
+      "refusesStartOverPrint": false,
       "acceptedPrintFormats": [
         "gcode_text"
       ],
@@ -123,12 +122,11 @@ export const SHARED_PRINTER_CONTRACT = {
         "delete_file",
         "server_info"
       ],
-      "supportLevel": "beta",
       "supportNotes": [
-        "PrusaLink local FDM support is beta pending broader hardware validation.",
         "Raw G-code controls and measured filament consumption are unavailable."
       ],
       "requiresReadyBeforeSend": false,
+      "refusesStartOverPrint": true,
       "acceptedPrintFormats": [
         "gcode_text",
         "bgcode_binary"
@@ -180,7 +178,6 @@ export const SHARED_PRINTER_CONTRACT = {
         "server_info",
         "print_history"
       ],
-      "supportLevel": "beta",
       "supportNotes": [
         "Centauri Carbon uses local SDCP; Carbon 2 uses local authenticated MQTT.",
         "Upload runs over plain HTTP, independent of the SDCP/MQTT control channel.",
@@ -188,6 +185,7 @@ export const SHARED_PRINTER_CONTRACT = {
         "File inventory and deletion remain unavailable."
       ],
       "requiresReadyBeforeSend": false,
+      "refusesStartOverPrint": false,
       "acceptedPrintFormats": [
         "gcode_text"
       ],
@@ -234,13 +232,12 @@ export const SHARED_PRINTER_CONTRACT = {
         "server_info",
         "print_history"
       ],
-      "supportLevel": "beta",
       "supportNotes": [
-        "OctoPrint support is beta pending broader hardware validation.",
         "Raw G-code controls and measured filament consumption are unavailable.",
         "Print history keeps only the latest run of each file, and counts a cancel as a failure."
       ],
       "requiresReadyBeforeSend": false,
+      "refusesStartOverPrint": true,
       "acceptedPrintFormats": [
         "gcode_text"
       ],
@@ -279,35 +276,35 @@ export const SHARED_PRINTER_CONTRACT = {
       "value": "prusalink",
       "provider": "prusalink",
       "variant": null,
-      "label": "PrusaLink (beta)",
+      "label": "PrusaLink",
       "description": "Local Prusa FDM connection."
     },
     {
       "value": "octoprint",
       "provider": "octoprint",
       "variant": null,
-      "label": "OctoPrint (beta)",
+      "label": "OctoPrint",
       "description": "Local OctoPrint/OctoPi instance using an API key."
     },
     {
       "value": "elegoo_centauri_carbon",
       "provider": "elegoo_centauri",
       "variant": "elegoo_centauri_carbon",
-      "label": "Elegoo Centauri Carbon (beta)",
-      "description": "Local SDCP monitoring and controls; file upload is not available."
+      "label": "Elegoo Centauri Carbon",
+      "description": "Local SDCP monitoring, controls and file upload."
     },
     {
       "value": "elegoo_centauri_carbon_2",
       "provider": "elegoo_centauri",
       "variant": "elegoo_centauri_carbon_2",
-      "label": "Elegoo Centauri Carbon 2 (beta)",
+      "label": "Elegoo Centauri Carbon 2",
       "description": "Local MQTT monitoring and controls; enable LAN Only on printer first."
     },
     {
       "value": "bambu_lan",
       "provider": "bambu_lan",
       "variant": null,
-      "label": "Bambu LAN (beta)",
+      "label": "Bambu LAN",
       "description": "Local-network connection using serial and access code."
     }
   ]

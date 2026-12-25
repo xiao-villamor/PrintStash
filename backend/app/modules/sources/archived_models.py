@@ -29,8 +29,9 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from itertools import batched
 from pathlib import Path, PurePosixPath
+from typing import Protocol
 
-from sqlalchemy import delete, func, update
+from sqlalchemy import ColumnElement, delete, exists, func, update
 from sqlmodel import Session, col, select
 
 from app.core.cancellation import checkpoint
@@ -46,6 +47,7 @@ from app.db.models import (
     SourceArchive,
 )
 from app.db.scopes import live
+from app.db.stored_ids import stored_id
 from app.modules.ingestion.archive_formats import named_format
 from app.modules.ingestion.archive_walk import (
     ArchiveContents,
@@ -89,7 +91,18 @@ class ArchiveSignature:
     etag: str | None = None
 
 
-def indexed_at(row: SourceArchive | None, signature: ArchiveSignature) -> bool:
+class IndexedSignature(Protocol):
+    """The signature an archive's models were last indexed at, if they were."""
+
+    @property
+    def indexed_size(self) -> int | None: ...
+    @property
+    def indexed_mtime(self) -> float | None: ...
+    @property
+    def indexed_etag(self) -> str | None: ...
+
+
+def indexed_at(row: IndexedSignature | None, signature: ArchiveSignature) -> bool:
     """Whether the archive's models were indexed at exactly this signature.
 
     A signature with neither an mtime nor an ETag proves nothing, so such an
@@ -196,15 +209,24 @@ def indexed_archives(
     return archives
 
 
-def archived_file_ids(session: Session, library_id: int) -> set[int]:
-    """The ids of a source's Files that are models inside its archives."""
-    return set(
-        session.exec(
-            select(ArchiveMember.file_id).where(
-                col(ArchiveMember.library_id) == library_id
-            )
-        ).all()
+def indexed_archive_keys(
+    session: Session, library_id: int, *, under: str | None = None
+) -> frozenset[str]:
+    """The keys :func:`indexed_archives` would answer, without their models."""
+    query = (
+        select(ArchiveMember.archive_key)
+        .join(File, col(File.id) == col(ArchiveMember.file_id))
+        .where(col(ArchiveMember.library_id) == library_id, live(File))
+        .distinct()
     )
+    if under:
+        query = query.where(col(ArchiveMember.archive_key).startswith(f"{under}/"))
+    return frozenset(session.exec(query).all())
+
+
+def is_archived() -> ColumnElement[bool]:
+    """Whether a File is a model inside an archive (reconciled per archive)."""
+    return exists().where(col(ArchiveMember.file_id) == col(File.id))
 
 
 @dataclass(frozen=True)
@@ -258,7 +280,7 @@ def apply_reading(
     outcome: ArchiveOutcome,
 ) -> None:
     """Make the archive's indexed models what this reading of it found."""
-    library_id = int(library.id)  # type: ignore[arg-type]
+    library_id = stored_id(library)
     archive_row = _archive_row(session, library_id, archive_key)
     existing = indexed_archives(session, library_id, archive_keys=[archive_key])
     files = existing[archive_key].files if archive_key in existing else {}
@@ -333,7 +355,7 @@ def apply_reading(
     for path, layer, reason in skips:
         session.add(
             ArchiveIndexSkip(
-                archive_id=int(archive_row.id),  # type: ignore[arg-type]
+                archive_id=stored_id(archive_row),
                 path=path,
                 layer=layer,
                 reason=reason,
@@ -383,7 +405,7 @@ def _index_member(
             design=SourceDesign(member.sha256),
             destination=ExternalArchived(
                 uri,
-                int(library.id),  # type: ignore[arg-type]
+                stored_id(library),
                 source_key=key,
                 verified_at=utcnow(),
                 source_mtime=signature.mtime,
@@ -434,7 +456,7 @@ def move_archive(
     does; a Model follows into the collection of its new folder. The caller
     then applies the archive's reading at its new key.
     """
-    library_id = int(library.id)  # type: ignore[arg-type]
+    library_id = stored_id(library)
     start = len(old_key)
     for old_view, row in indexed.files.items():
         new_view = new_key + old_view[start:]
@@ -492,7 +514,9 @@ def forget_index(session: Session, library_id: int) -> None:
         col(SourceArchive.library_id) == library_id
     )
     session.execute(
-        delete(ArchiveIndexSkip).where(col(ArchiveIndexSkip.archive_id).in_(archive_ids))
+        delete(ArchiveIndexSkip).where(
+            col(ArchiveIndexSkip.archive_id).in_(archive_ids)
+        )
     )
     session.execute(
         update(SourceArchive)

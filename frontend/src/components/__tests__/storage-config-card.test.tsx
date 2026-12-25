@@ -302,6 +302,67 @@ describe("StorageConfigCard", () => {
       expect(await screen.findByText(/Storage root enrolled/i)).toBeVisible();
     });
 
+    it("asks for the restart that a confirmed root still needs", async () => {
+      renderCard({
+        storageHealth: {
+          ok: true,
+          write_state: "restart_pending",
+          provider: "local",
+          tier: "unguarded",
+          diagnostics: { root_bindings: {} },
+        },
+      });
+
+      expect(await screen.findByText("Restart PrintStash to allow uploads")).toBeVisible();
+      expect(screen.queryByRole("button", { name: "Review and enroll" })).toBeNull();
+    });
+
+    it("reads the storage state again after a root is confirmed", async () => {
+      const app = renderCard({
+        storageHealth: {
+          ok: false,
+          provider: "local",
+          tier: "guarded",
+          diagnostics: { root_bindings: { data: "binding_missing" } },
+        },
+        routes: {
+          "POST /api/v1/config/storage-roots/enroll": json({
+            enrolled: true,
+            role: "data",
+            restart_required: true,
+          }),
+        },
+      });
+      app.client.setQueryData(["settings-system", "health"], {});
+      app.client.setQueryData(["storage", "write-state", 1], "roots_unconfirmed");
+
+      await userEvent.click(await screen.findByRole("button", { name: "Review and enroll" }));
+      await userEvent.click(
+        within(screen.getByRole("dialog")).getByRole("button", { name: "Enroll root" }),
+      );
+      await screen.findByText(/Storage root enrolled/i);
+
+      const stale = (key: unknown[]) => app.client.getQueryState(key)?.isInvalidated;
+      expect(stale(["settings-system", "health"])).toBe(true);
+      expect(stale(["storage", "write-state", 1])).toBe(true);
+    });
+
+    it("asks to check the mount when a folder loses its marker while running", async () => {
+      renderCard({
+        storageHealth: {
+          ok: false,
+          write_state: "blocked",
+          provider: "local",
+          tier: "guarded",
+          diagnostics: { root_bindings: { data: "binding_missing" } },
+        },
+      });
+
+      expect(await screen.findByText("Storage root identity problem")).toBeVisible();
+      expect(screen.getByText(/binding_missing/)).toHaveTextContent("/data/files");
+      expect(screen.queryByRole("button", { name: "Review and enroll" })).toBeNull();
+    });
+
     it("does not offer enrollment when the root binding mismatches", async () => {
       renderCard({
         storageHealth: {
@@ -673,7 +734,9 @@ describe("Configured Vault migration entry", () => {
     expect(safety?.firstElementChild).toHaveClass("text-success");
     expect(screen.getByText("/data/files")).toBeVisible();
     expect(screen.getByText("/data/thumbs")).toBeVisible();
-    expect(screen.queryByText("Verified on local filesystems with working hardlinks.")).toBeNull();
+    expect(
+      screen.queryByText("PrintStash can confirm that every file it saves here is complete."),
+    ).toBeNull();
   });
   it("shows configured local paths when the provider has no path overrides", async () => {
     renderCard({
@@ -1080,9 +1143,9 @@ describe("Storage configuration ownership", () => {
       },
     );
     await screen.findByText("/data/files");
-    await userEvent.click(await screen.findByRole("button", { name: "Switch Vault storage" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Switch to the new place" }));
     await userEvent.click(
-      within(screen.getByRole("dialog")).getByRole("button", { name: "Switch Vault storage" }),
+      within(screen.getByRole("dialog")).getByRole("button", { name: "Switch to the new place" }),
     );
     expect(await screen.findByText("/active/files", { exact: true })).toBeVisible();
     expect(screen.queryByText("/data/files", { exact: true })).toBeNull();

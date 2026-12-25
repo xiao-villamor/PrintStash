@@ -3,7 +3,9 @@
 from typing import Annotated, Literal, TypedDict
 
 from printstash_core.mesh.similarity.verification import EvidenceClass
-from pydantic import BaseModel, Field, NaiveDatetime, with_config
+from pydantic import BaseModel, Field, with_config
+
+from app.schemas.instants import StoredUtcInstant
 
 
 class SimilarityModelRef(BaseModel):
@@ -67,8 +69,8 @@ class SimilarityObservation(BaseModel):
     contained_side: Literal["a", "b"] | None
     multiplicity_a: int
     multiplicity_b: int
-    created_at: NaiveDatetime
-    updated_at: NaiveDatetime
+    created_at: StoredUtcInstant
+    updated_at: StoredUtcInstant
     evidence: SimilarityEvidence
     source_a: SimilaritySource | None
     source_b: SimilaritySource | None
@@ -93,9 +95,9 @@ class SimilarityCandidateRead(BaseModel):
     reviewer_id: int | None
     reconsidered_candidate_id: int | None
     version: int
-    created_at: NaiveDatetime
-    updated_at: NaiveDatetime
-    reviewed_at: NaiveDatetime | None
+    created_at: StoredUtcInstant
+    updated_at: StoredUtcInstant
+    reviewed_at: StoredUtcInstant | None
     summary: SimilarityEvidence
     allowed_actions: list[
         Literal["confirm_evidence", "create_multipart", "reject", "later", "reopen"]
@@ -110,3 +112,133 @@ class SimilarityCandidateDetail(SimilarityCandidateRead):
 class SimilarityCandidatePage(BaseModel):
     items: list[SimilarityCandidateRead]
     next_cursor: str | None
+
+
+@with_config(extra="allow")
+class SimilarityCounters(TypedDict, total=False):
+    """Work counted so far. A phase that has not reported omits its counters."""
+
+    ready: int
+    partial: int
+    unsupported: int
+    failed: int
+    cached: int
+    stale: int
+    artifacts_processed: int
+    shortlisted: int
+    skipped_by_budget: int
+    candidates: int
+    verified: int
+    observations: int
+    verification_cached: int
+    verification_failed: int
+    rejected_by_cloud: int
+    implied_by_whole: int
+    embedded: int
+    embedding_cached: int
+    embedding_stale: int
+    embedding_failed: int
+
+
+@with_config(extra="allow")
+class SimilarityCheckpoint(TypedDict, total=False):
+    """Run progress. Other keys are resume positions, not a stable contract."""
+
+    embedding_failure_code: str
+
+
+class SimilarityRunRead(BaseModel):
+    id: int
+    actor_id: int | None
+    scope: Literal["library", "collections", "models", "sources"]
+    scope_ids: list[int]
+    algorithm_version: str
+    state: Literal[
+        "queued", "running", "cancelling", "cancelled", "completed", "failed"
+    ]
+    phase: Literal["fingerprint", "embeddings", "candidates"]
+    checkpoint: SimilarityCheckpoint
+    counters: SimilarityCounters
+    cutoff: StoredUtcInstant
+    cancel_requested: bool
+    failure_code: str | None
+    trigger: Literal["manual", "schedule", "ingest"]
+    peak_rss_bytes: int | None
+    created_at: StoredUtcInstant
+    started_at: StoredUtcInstant | None
+    finished_at: StoredUtcInstant | None
+
+
+class SimilarityQueryResult(SimilarityCandidatePage):
+    run: SimilarityRunRead
+
+
+class SimilarityRunPage(BaseModel):
+    items: list[SimilarityRunRead]
+    next_cursor: int | None
+
+
+class SimilaritySelectionRead(BaseModel):
+    minimum_confidence: float
+    class_overrides: dict[EvidenceClass, float]
+
+
+class SimilaritySettingsRead(SimilaritySelectionRead):
+    enabled: bool
+    fingerprint_on_ingest: bool
+    triangle_cap: int
+    sample_points: int
+    voxel_resolution: Literal[64]
+    max_candidates: int
+    page_size: int
+    schedule_hours: int
+    embeddings_enabled: bool
+
+
+class SimilarityCapabilities(BaseModel):
+    multipart_resolution: bool
+    step: bool
+    local_embeddings: bool
+    text_to_shape: bool
+    embedding_reason: str | None
+
+
+class SimilarityStatusRead(BaseModel):
+    """Installation state. Only an administrator receives ``settings``."""
+
+    enabled: bool
+    embeddings_enabled: bool
+    algorithm_version: str
+    capabilities: SimilarityCapabilities
+    pending_fingerprints: int
+    selection: SimilaritySelectionRead
+    settings: SimilaritySettingsRead | None
+
+
+class SimilaritySelectionPreview(BaseModel):
+    """Reviewable pairs per class. A class without any pair is omitted."""
+
+    total: int
+    by_class: dict[EvidenceClass, int]
+
+
+class SimilarityDecisionResult(BaseModel):
+    decision_id: int
+    resolution_kind: Literal["evidence_only", "multipart"] | None
+    target_id: int | None
+    candidate: SimilarityCandidateDetail
+
+
+class SemanticNeighbor(BaseModel):
+    model: SimilarityModelRef
+    score: float
+    evidence_kind: Literal["semantic"]
+
+
+class SemanticNeighbors(BaseModel):
+    items: list[SemanticNeighbor]
+    evidence_kind: Literal["semantic"]
+    space_id: int
+    index_state: Literal["ready", "empty", "missing_model_vectors"]
+    scanned: int
+    truncated: bool

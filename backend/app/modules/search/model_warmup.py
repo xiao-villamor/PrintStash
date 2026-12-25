@@ -5,7 +5,7 @@ import threading
 from collections import OrderedDict
 
 from printstash_core.inference import EmbeddingError, EmbeddingSpace, InferenceContext
-from sqlmodel import select
+from sqlmodel import col, select
 
 from app.core.config import settings
 from app.db.models import EmbeddingSpace as StoredSpace
@@ -41,15 +41,20 @@ class ModelWarmup:
         with self.sessions.scoped_session() as session:
             rows = session.exec(
                 select(StoredSpace)
-                .join(IndexGeneration, IndexGeneration.space_id == StoredSpace.id)
+                .join(
+                    IndexGeneration,
+                    col(IndexGeneration.space_id) == col(StoredSpace.id),
+                )
                 .where(
                     IndexGeneration.state == "active",
                     StoredSpace.provider == "onnx_cpu",
-                    StoredSpace.profile.in_(
+                    col(StoredSpace.profile).in_(
                         ("semantic_text", "thumbnail", "multiview", "point_cloud")
                     ),
                 )
-                .order_by((StoredSpace.profile != "semantic_text"), IndexGeneration.id)
+                .order_by(
+                    col(StoredSpace.profile) != "semantic_text", col(IndexGeneration.id)
+                )
                 .limit(4)
             ).all()
             models = {}

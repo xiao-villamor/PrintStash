@@ -259,3 +259,26 @@ class TestReconcileArtifactUploads:
         assert upload.state == ArtifactUploadState.VERIFYING
         assert upload.error_code == "artifact_upload_verification_interrupted"
         assert upload.retryable is True
+
+    def test_an_ingesting_upload_without_a_job_can_be_retried(
+        self, db_session: Session, make_user, make_artifact_upload, tmp_path
+    ) -> None:
+        use_local_storage(tmp_path)
+        upload = make_artifact_upload(
+            make_user("lost-job-owner"),
+            state=ArtifactUploadState.INGESTING,
+            job_id=None,
+            expires_at=utcnow() + timedelta(hours=1),
+        )
+        directory = settings.incoming_dir / "artifact-uploads" / upload.id
+        directory.mkdir(parents=True)
+        staged = directory / "00000000.chunk"
+        staged.write_bytes(b"part")
+
+        reconcile_artifact_uploads(SQLiteSessionFactory(db_session.get_bind()))
+
+        db_session.expire_all()
+        assert upload.state == ArtifactUploadState.FAILED
+        assert upload.error_code == "artifact_upload_ingestion_interrupted"
+        assert upload.retryable is True
+        assert staged.read_bytes() == b"part"

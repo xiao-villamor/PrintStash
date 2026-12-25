@@ -150,12 +150,12 @@ export function SettingsNotice({
   );
 }
 
-/** Aligned status text: monochrome, a warning dot or red text for failures. */
+/** Aligned status text: the dot says live, waiting or wrong; only a failure colours the text. */
 export function SettingsStatus({
   tone,
   children,
 }: {
-  tone?: "warning" | "danger";
+  tone?: "success" | "waiting" | "warning" | "danger";
   children: React.ReactNode;
 }) {
   return (
@@ -322,6 +322,7 @@ export function SettingsSegmented<T extends string>({
   options,
   onChange,
   disabled = false,
+  fill = false,
 }: {
   label: string;
   /** Undefined while the saved value is still loading: no option is selected. */
@@ -329,12 +330,16 @@ export function SettingsSegmented<T extends string>({
   options: readonly { value: T; label: string }[];
   onChange: (value: T) => void;
   disabled?: boolean;
+  fill?: boolean;
 }) {
   return (
     <div
       role="radiogroup"
       aria-label={label}
-      className="settings-segmented inline-flex max-w-full flex-wrap gap-0.5 rounded-md border border-border bg-card p-0.5"
+      className={cn(
+        "settings-segmented max-w-full flex-wrap gap-0.5 rounded-md border border-border bg-card p-0.5",
+        fill ? "flex" : "inline-flex",
+      )}
     >
       {options.map((option) => {
         const selected = option.value === value;
@@ -351,6 +356,7 @@ export function SettingsSegmented<T extends string>({
               selected
                 ? "bg-accent text-accent-foreground"
                 : "text-muted-foreground hover:text-foreground",
+              fill && "flex-1",
             )}
           >
             {option.label}

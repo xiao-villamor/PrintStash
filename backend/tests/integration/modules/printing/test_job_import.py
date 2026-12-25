@@ -47,7 +47,12 @@ from app.db.session import (
 from app.db.url import normalize_database_url
 from app.modules.administration import runtime_config
 from app.modules.analytics.monthly_prints import monthly_printer_totals
-from app.modules.printing import failure_categories, job_import, print_spools
+from app.modules.printing import (
+    failure_categories,
+    job_import,
+    print_spools,
+    production_attempts,
+)
 from app.modules.printing.moonraker import MoonrakerClient, MoonrakerError
 from app.modules.printing.unattributed import ensure_unattributed_artifact
 from app.schemas.production_costing import JobCostRates
@@ -485,15 +490,12 @@ class TestUnattributedCapture:
             (captured.id, gcode.id)
         ]
 
-    def test_attached_completion_promotes_the_revision(
+    def test_attached_completion_leaves_the_revision_unmarked(
         self, db_session, gcode, printer, captured
     ):
         _import(db_session, gcode, printer, [_run()])
 
-        assert (
-            db_session.get_one(File, gcode.id).revision_status
-            == FileRevisionStatus.KNOWN_GOOD
-        )
+        assert db_session.get_one(File, gcode.id).revision_status is None
 
 
 class TestStatistics:
@@ -812,6 +814,144 @@ class TestRecordedRunCompletion:
         assert db_session.get_one(PrintJob, cancelled.id).state is (
             PrintJobState.CANCELLED
         )
+
+
+class TestKnownGood:
+    """Only a print PrintStash sent marks its revision, however its end is learnt."""
+
+    @pytest.fixture
+    def open_job(self, gcode, printer, make_print_job):
+        def _open(**fields) -> PrintJob:
+            return make_print_job(
+                gcode,
+                printer=printer,
+                **{
+                    "state": PrintJobState.PRINTING,
+                    "source": "vault",
+                    "started_at": _instant(FIRST_START + 3),
+                    **fields,
+                },
+            )
+
+        return _open
+
+    @pytest.mark.parametrize(
+        "fields",
+        [
+            pytest.param({}, id="history-read-first"),
+            pytest.param(
+                {
+                    "state": PrintJobState.FAILED,
+                    "error": "dispatch_outcome_unknown",
+                    "started_at": None,
+                    "start_requested_at": _instant(FIRST_START - 1),
+                    "finished_at": _instant(FIRST_START + 30),
+                },
+                id="reply-lost",
+            ),
+            pytest.param(
+                {
+                    "state": PrintJobState.FAILED,
+                    "error": "provider_job_disappeared",
+                    "finished_at": _instant(FIRST_START + 300),
+                },
+                id="vanished",
+            ),
+        ],
+    )
+    def test_a_print_that_history_completes_marks_its_revision(
+        self, db_session, gcode, printer, open_job, fields
+    ):
+        job = open_job(**fields)
+
+        _sync(db_session, printer, [_provider_run()])
+
+        assert db_session.get_one(PrintJob, job.id).state is PrintJobState.COMPLETED
+        assert (
+            db_session.get_one(File, gcode.id).revision_status
+            is FileRevisionStatus.KNOWN_GOOD
+        )
+
+    def test_the_first_try_of_a_job_sent_again_marks_its_revision(
+        self, db_session, gcode, printer, open_job
+    ):
+        job = open_job(
+            state=PrintJobState.FAILED,
+            error="provider_job_disappeared",
+            finished_at=_instant(FIRST_START + 300),
+        )
+        production_attempts.retire_for_retry(db_session, job)
+        job.state = PrintJobState.QUEUED
+        db_session.commit()
+
+        _sync(db_session, printer, [_provider_run()])
+
+        assert db_session.get_one(PrintJob, job.id).state is PrintJobState.QUEUED
+        assert (
+            db_session.get_one(File, gcode.id).revision_status
+            is FileRevisionStatus.KNOWN_GOOD
+        )
+
+    @pytest.mark.parametrize(
+        "outcome", [RunOutcome.FAILED, RunOutcome.CANCELLED], ids=lambda o: o.value
+    )
+    def test_a_print_that_ended_badly_marks_nothing(
+        self, db_session, gcode, printer, open_job, outcome
+    ):
+        open_job()
+
+        _sync(db_session, printer, [_provider_run(outcome=outcome)])
+
+        assert db_session.get_one(File, gcode.id).revision_status is None
+
+    def test_a_disabled_setting_marks_nothing(
+        self, db_session, gcode, printer, open_job
+    ):
+        runtime_config.set_auto_mark_known_good(db_session, False)
+        db_session.commit()
+        open_job()
+
+        _sync(db_session, printer, [_provider_run()])
+
+        assert db_session.get_one(File, gcode.id).revision_status is None
+
+    def test_an_operators_verdict_stays(self, db_session, gcode, printer, open_job):
+        gcode.revision_status = FileRevisionStatus.FAILED
+        db_session.add(gcode)
+        db_session.commit()
+        open_job()
+
+        _sync(db_session, printer, [_provider_run()])
+
+        assert (
+            db_session.get_one(File, gcode.id).revision_status
+            is FileRevisionStatus.FAILED
+        )
+
+    def test_a_print_already_recorded_as_completed_is_not_judged_again(
+        self, db_session, gcode, printer, open_job
+    ):
+        open_job(state=PrintJobState.COMPLETED, finished_at=_instant(FIRST_END))
+
+        [result] = _sync(db_session, printer, [_provider_run(energy_kwh=0.3)])
+
+        assert result.updated is True
+        assert db_session.get_one(File, gcode.id).revision_status is None
+
+    def test_a_print_started_outside_printstash_marks_nothing(
+        self, db_session, gcode, printer, open_job
+    ):
+        open_job(source="external")
+
+        _sync(db_session, printer, [_provider_run()])
+
+        assert db_session.get_one(File, gcode.id).revision_status is None
+
+    def test_a_print_only_history_knows_marks_nothing(self, db_session, gcode, printer):
+        [result] = _sync(db_session, printer, [_provider_run()])
+
+        assert (result.imported, result.file_id) == (True, gcode.id)
+        assert db_session.get_one(File, gcode.id).revision_status is None
 
 
 class TestSelectedDispatchHistory:

@@ -18,6 +18,7 @@ from app.db.models import (
 )
 from app.modules.derivatives import policy, previews, producers, records, repair
 from app.modules.derivatives.kinds import GROUPS, subject_key
+from app.modules.derivatives.regeneration import regenerate_derivatives
 from app.modules.derivatives.source import DerivativeSource
 from app.modules.work import service
 from app.modules.work.jobs import jobs
@@ -466,7 +467,7 @@ class TestManualActions:
         from app.db.models import DerivativeGroupRegeneration
 
         make_system_config(derivatives_mesh_enabled=False)
-        service.regenerate_derivatives(
+        regenerate_derivatives(
             DerivativeKind.THUMBNAIL,
             mode=RegenerateMode.ALL,
             actor=make_user(superuser=True),
@@ -485,7 +486,7 @@ class TestManualActions:
             derivatives_mesh_enabled=False, derivatives_gcode_enabled=False
         )
         with pytest.raises(OperationError, match="derivative_group_disabled"):
-            service.regenerate_derivatives(
+            regenerate_derivatives(
                 DerivativeKind.THUMBNAIL,
                 mode=RegenerateMode.ALL,
                 actor=make_user(superuser=True),
@@ -537,30 +538,6 @@ class TestRecovery:
         run_pass(JobKind.DERIVATIVES_MESH)
         assert jobs.get(job.id).state is JobState.CANCELLED
         assert db_session.exec(select(ArtifactDerivative)).all() == []
-
-    def test_overview_omits_disabled_actionable_failures(
-        self,
-        db_session,
-        make_system_config,
-        make_model,
-        make_file,
-        make_derivative,
-        make_job,
-    ):
-        make_system_config(derivatives_mesh_enabled=False)
-        artifact = make_file(make_model(), filename="failed.stl")
-        make_derivative(
-            artifact, DerivativeKind.THUMBNAIL, state=DerivativeState.FAILED
-        )
-        history = make_job(
-            kind=JobKind.DERIVATIVES_MESH,
-            state=JobState.FAILED,
-            status_json='{"error":"render_failed","retryable":true}',
-        )
-        result = service.overview()
-        assert result.failed_derivatives == 0
-        assert result.failed_jobs == []
-        assert jobs.get(history.id).error == "render_failed"
 
 
 class TestRepairBacklog:

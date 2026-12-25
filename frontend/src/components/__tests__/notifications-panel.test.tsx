@@ -164,6 +164,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.unstubAllEnvs();
   vi.unstubAllGlobals();
 });
 
@@ -245,6 +246,17 @@ describe("NotificationsPanel", () => {
       pending.resolve(aChannel());
       await pending.promise;
     });
+  });
+
+  it("reads a delivery time without an offset as UTC", async () => {
+    vi.stubEnv("TZ", "America/Los_Angeles");
+    renderPanel({
+      listNotificationDeliveries: vi
+        .fn<NotificationsPanelDeps["listNotificationDeliveries"]>()
+        .mockResolvedValue([aDelivery({ created_at: "2026-12-24T03:38:55.123456" })]),
+    });
+
+    expect(await screen.findByText("Dec 23, 2026, 7:38 PM")).toBeVisible();
   });
 
   it("reports unavailable delivery history separately", async () => {

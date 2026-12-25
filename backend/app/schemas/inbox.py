@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from datetime import datetime
 from typing import Any, Literal
 
 from pydantic import (
@@ -13,12 +12,14 @@ from pydantic import (
 )
 
 from app.db.models import (
+    InboxGrouping,
     InboxImportIntent,
     InboxItemCompletion,
     InboxItemState,
     InboxReviewReason,
     InboxSourceKind,
 )
+from app.schemas.instants import UtcInstant
 
 
 class CaptureFieldDraft(BaseModel):
@@ -127,6 +128,7 @@ class InboxItemUpdate(BaseModel):
     collection_id: int | None = Field(default=None, gt=0)
     tags: list[str] | None = Field(default=None, max_length=100)
     selected_ids: list[str] | None = Field(default=None, max_length=500)
+    grouping: InboxGrouping | None = None
 
 
 class InboxImportRequest(BaseModel):
@@ -165,8 +167,8 @@ class InboxItemResultRead(BaseModel):
     provenance_source_id: int | None = None
     error_code: str | None = None
     retryable: bool
-    created_at: datetime
-    updated_at: datetime
+    created_at: UtcInstant
+    updated_at: UtcInstant
 
 
 class CaptureManifestFileRead(BaseModel):
@@ -243,6 +245,7 @@ class InboxItemRead(BaseModel):
     thumbnail_url: str | None = None
     state: InboxItemState
     on_ready: InboxImportIntent
+    grouping: InboxGrouping
     review_reason: InboxReviewReason | None = None
     manifest: InboxManifestRead = Field(default_factory=LegacyInboxManifestRead)
     target_collection_id: int | None = None
@@ -252,13 +255,14 @@ class InboxItemRead(BaseModel):
     data_unreadable: bool = False
     job_id: str | None = None
     resulting_model_id: int | None = None
+    resulting_multipart_model_id: int | None = None
     results: list[InboxItemResultRead] = Field(default_factory=list)
     error_code: str | None = None
     retryable: bool
     attempt_count: int
-    created_at: datetime
-    updated_at: datetime
-    completed_at: datetime | None = None
+    created_at: UtcInstant
+    updated_at: UtcInstant
+    completed_at: UtcInstant | None = None
     completion: InboxItemCompletion | None = None
 
 
@@ -268,7 +272,7 @@ class CaptureUploadSlotsRead(BaseModel):
 
 
 class CaptureRecoveryRead(CaptureUploadSlotsRead):
-    expires_at: datetime | None
+    expires_at: UtcInstant | None
     recoverable: bool
 
 
@@ -276,8 +280,11 @@ class CaptureSourceStatusRead(BaseModel):
     id: int
     state: InboxItemState
     completion: InboxItemCompletion | None
-    updated_at: datetime
+    updated_at: UtcInstant
     resulting_model_id: int | None = None
+    resulting_multipart_model_id: int | None = None
+    collection_name: str | None
+    imported_models: int
 
 
 class CaptureStatusRead(BaseModel):
@@ -286,8 +293,11 @@ class CaptureStatusRead(BaseModel):
     review_reason: InboxReviewReason | None
     error_code: str | None
     resulting_model_id: int | None
+    resulting_multipart_model_id: int | None
     collection_name: str | None
     completion: InboxItemCompletion | None
+    imported_files: int
+    imported_models: int
 
 
 class CaptureCapabilitiesRead(BaseModel):
@@ -303,6 +313,7 @@ class CaptureCapabilitiesRead(BaseModel):
     # Slots accept a file in parts, so a proxy's request-size limit is no ceiling.
     upload_parts: bool
     import_intent: bool = True
+    grouping: bool = True
     owner_user_id: int
 
 
@@ -322,6 +333,7 @@ class CaptureSessionCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     on_ready: InboxImportIntent | None = None
+    grouping: InboxGrouping | None = None
     import_again: bool = False
 
     gallery: list[CaptureImageIntent] | None = Field(
@@ -353,4 +365,4 @@ class InboxAttentionRead(BaseModel):
     id: int
     display_title: str | None
     state: Literal[InboxItemState.REVIEW, InboxItemState.FAILED]
-    updated_at: datetime
+    updated_at: UtcInstant

@@ -45,8 +45,16 @@ Build from a checkout with Docker Buildx (the API and frontend both come from
 that checkout; no published PrintStash base image is required):
 
 ```bash
-docker buildx bake -f docker-bake.hcl unified --load
+docker buildx bake
 PRINTSTASH_IMAGE=printstash PRINTSTASH_VERSION=local docker compose up -d
+```
+
+[docker-bake.hcl](../docker-bake.hcl) declares every image. `docker buildx bake
+--list=targets` shows them and `--list=variables` shows what you can set. To
+build all four for your own registry and push them:
+
+```bash
+REGISTRY=registry.example.com/printstash TAG=1.2.3 docker buildx bake publish --push
 ```
 
 The **GHCR Release Images** workflow publishes native AMD64 and ARM64 images
@@ -64,9 +72,16 @@ It publishes `nightly` plus a `nightly-<commit>` tag for each image without
 changing `latest`.
 For the single-container deployment, set `PRINTSTASH_VERSION=nightly` in `.env`.
 Pin `nightly-<commit>` to test a specific build after later nightly runs.
-Pull-request CI validates the application without building container images.
-The publication workflow builds all four images once per native architecture,
+A pull request that changes the frontend also builds the web image. The API
+images are built only for a release, a manual publication or Deep CI.
+The publication workflow builds every image once per native architecture,
 smokes each digest, then promotes only the tested digests to shared tags.
+
+The **Image layers** workflow compiles DuckDB, OpenDAL, SQLite and the Rust
+kernels on `main` when one of them changes, and saves them to the
+`printstash-cache` package. The publication workflows download them. Make that
+package public too if other machines should read it without signing in. For a
+local build of a fork, set `CACHE` to the fork's own package.
 
 On a fork, enable Actions before running the manual workflow. After the first
 publish, open the `printstash` package's settings and change visibility to
@@ -362,9 +377,9 @@ These defaults apply when the setting is omitted.
 | `VAULT_SETUP_MODE` | `disabled` in the API; `trusted_network` in Compose | How an unconfigured installation gets its first administrator. `trusted_network`: browser registration from the local network. `environment`: created at startup from `VAULT_SETUP_ADMIN_*`; the browser cannot register. `disabled`: no first-run path; use it for an internet-facing installation once set up. Contradicting combinations (credentials without `environment`, or `environment` without valid credentials) keep setup closed and the setup page names the variables to fix. |
 | `VAULT_SETUP_ALLOWED_HOSTS` | Empty | Extra comma-separated hostnames allowed for initial registration. Localhost, private addresses, `.local`, `.localhost`, and `.home.arpa` are already allowed. Tailscale names (`*.ts.net`) and `100.x` addresses must be listed here. |
 | `VAULT_ANALYTICS_URL` | `duckdb:///analytics/prints.duckdb` in the image and basic Compose, empty in advanced Compose and from-source installs | Enable the local projection with a DuckDB file inside `VAULT_DATA_ROOT`. Use one process with `VAULT_PROCESS_ROLE=all` and `VAULT_API_RUNS_JOBS=true`. From-source installs also need `uv sync --extra analytics`. Leave the URL empty for shared deployments. Inspect projection status in `/api/v1/health/details`. DuckDB publishes its x86-64 builds for x86-64-v3 CPUs (Haswell or newer); the amd64 image also carries a build for older CPUs and selects it at startup. A from-source install on an older CPU pauses analytics with the reason `unsupported_cpu`. Statistics uses the current DuckDB projection and reads the transactional vault while the projection is disabled, pending, or unavailable. |
-| `VAULT_ANALYTICS_TELEMETRY_ENABLED` | `true` in basic Compose, `false` elsewhere | Record printer telemetry into the DuckDB projection. An administrator can override it in first-run setup (**Record printer telemetry**) or under **Settings → Maintenance → Printer telemetry sampling**. |
+| `VAULT_ANALYTICS_TELEMETRY_ENABLED` | `true` in basic Compose, `false` elsewhere | Record printer telemetry into the DuckDB projection. An administrator can override it in first-run setup (**Save printer readings**) or under **Settings → Maintenance → Printer readings**. |
 | `VAULT_ANALYTICS_TELEMETRY_INTERVAL` | `30s` | How often each printer with live status is sampled: `5s`, `15s`, `30s` or `60s`. Each sample is one background Job and one row per printer, so a longer interval stores less and does less idle work. Charts never offer a step shorter than the interval. Overridden by the Settings choice. |
-| `VAULT_ANALYTICS_TELEMETRY_RETENTION` | `90d` | Default retention for printer telemetry. Use `forever` or a duration between `1d` and `3650d`. An administrator can override or restore the default under **Settings → Maintenance → Printer telemetry retention**. Shortening deletes expired readings in the background. |
+| `VAULT_ANALYTICS_TELEMETRY_RETENTION` | `90d` | Default retention for printer telemetry. Use `forever` or a duration between `1d` and `3650d`. An administrator can override or restore the default under **Settings → Maintenance → How long to keep printer readings**. Shortening deletes expired readings in the background. |
 | `VAULT_SETUP_ADMIN_USERNAME` | Empty | With `VAULT_SETUP_MODE=environment`, creates the first administrator at startup when the installation has no owner. The administrator then signs in and chooses storage. Used once: it never changes an existing account. See [first use](first-run.md#an-administrator-from-the-deployment). |
 | `VAULT_SETUP_ADMIN_PASSWORD` | Empty | Password for that administrator, at least 8 characters. Required in `environment` mode. Changing it later does not change the account's password. |
 | `VAULT_SETUP_ADMIN_EMAIL` | Empty | Optional email for that administrator. |
@@ -395,9 +410,11 @@ on the API for your provider:
 
 ### Remote MCP
 
-Set `VAULT_MCP_PUBLIC_URL` to the exact HTTPS URL of your vault ending in
-`/mcp`, for example `https://vault.example.com/mcp`. Leave it empty to disable
-remote MCP. PrintStash serves both the MCP resource and its OAuth authorization
+An administrator turns remote MCP on or off under **Settings → API &
+assistants → Let assistants connect**, without a restart. To start with it on,
+set `VAULT_MCP_PUBLIC_URL` to the exact HTTPS URL of your vault ending in
+`/mcp`, for example `https://vault.example.com/mcp`. The variable applies until
+someone saves a choice in Settings. PrintStash serves both the MCP resource and its OAuth authorization
 server. People can approve access with their PrintStash password or the vault's
 optional single sign-on.
 
@@ -466,7 +483,7 @@ cannot shorten a wait for a file to sync.
 ### Background work
 
 The image's SQLite notification adapter is on by default. The image build
-applies an exact-source-checked patch to the locked DBOS 3.7.0 SDK and sets
+applies an exact-source-checked patch to the locked DBOS 3.9.0 SDK and sets
 `VAULT_JOBS_SQLITE_QUEUE_NOTIFICATIONS=true`; startup verifies the patch's
 manifest and adapter hash, and an incompatible or missing patch refuses to
 start. A build with `--build-arg PRINTSTASH_DBOS_NOTIFICATIONS=false` keeps the
@@ -495,7 +512,7 @@ to 2% of a core.
 | `VAULT_PROCESS_ROLE` | `all` | `all` runs HTTP and every background Job; `api` serves the complete HTTP application with optional [workers](#background-work-and-workers). |
 | `VAULT_API_RUNS_JOBS` | `true` | With `api`, whether the API also runs Jobs; `false` leaves them to the workers. |
 | `VAULT_SHARED_STORAGE` | `false` | Confirms that all processes use the same volumes and file locks. Required for [shared deployments](#stateless-backend). |
-| `VAULT_MAX_RENDER_JOBS` | one per usable CPU, no more than fit the native memory pool (640 MiB each), 1–8 | Native mesh job slots across processes sharing a local data root. Usable CPUs include the container's CPU limit (`--cpus`, `cpus:`), with positive fractional quotas rounded up to whole CPUs; the pool is `VAULT_MESH_MEMORY_BUDGET_FRACTION` of the detected memory limit. Full-pool memory claims run alone; other claims may overlap within the same budget. It is also the default number of similarity pairs verified at once (one slot shortlisting), unless `VAULT_JOBS_SIMILARITY_CONCURRENCY` is set. An explicit value also limits local AI inference in each process, which otherwise runs one per two CPUs (1–4). Set `1` to render strictly one at a time. Settings → Background work → Worker settings → *Models processed at once* overrides it from the UI, up to what the pool fits, and applies at once; separate worker processes apply it when they restart. |
+| `VAULT_MAX_RENDER_JOBS` | one per usable CPU, no more than fit the native memory pool (640 MiB each), 1–8 | Native mesh job slots across processes sharing a local data root. Usable CPUs include the container's CPU limit (`--cpus`, `cpus:`), with positive fractional quotas rounded up to whole CPUs; the pool is `VAULT_MESH_MEMORY_BUDGET_FRACTION` of the detected memory limit. Full-pool memory claims run alone; other claims may overlap within the same budget. It is also the default number of similarity pairs verified at once (one slot shortlisting), unless `VAULT_JOBS_SIMILARITY_CONCURRENCY` is set. An explicit value also limits local AI inference in each process, which otherwise runs one per two CPUs (1–4). Set `1` to render strictly one at a time. Settings → Background work → Speed → *Models processed at once* overrides it from the UI, up to what the pool fits, and applies at once; separate worker processes apply it when they restart. |
 | `VAULT_JOBS_INGEST_CONCURRENCY` | `2` | Uploads and imports committed at once. |
 | `VAULT_JOBS_PERIODIC_CONCURRENCY` | `1` | Short scheduled upkeep at once: printer telemetry samples and summaries, and background-work housekeeping. They have their own lane, `periodic`, so a long library scan, backup or audit on the `maintenance` lane does not hold them back. |
 
@@ -530,13 +547,19 @@ requests and WebSockets. If configuring `FORWARDED_ALLOW_IPS`, trust only your
 controlled proxy peers; see [Known limitations](./known-limitations.md).
 
 The bundled nginx gzips static files and a short list of Library reads: the card
-pages, filter counts, a Model's details, the collection tree and tags. It leaves
-every other API response uncompressed. Compressing a response that holds a secret
+pages and their G-code revisions, the list behind **Select all matching items**,
+filter counts, a Model's details, the collection tree and tags. It leaves every
+other API response uncompressed. Compressing a response that holds a secret
 next to text an attacker can choose lets them guess the secret from response
 sizes (the BREACH attack). Those reads name no secret, and the session cookie is
 `SameSite=Strict`, so another site cannot send them as a signed-in user. If your
 reverse proxy compresses too, apply the same rule and leave the rest of `/api/`
 alone.
+
+That list also holds a printer's job history, the print queue, the fleet summary
+and the Models in the Library sidebar. The Jobs list and **Background work** are
+not on it: a failed import can quote the address it was given. See
+[how a response joins the list](adr/0022-compressed-api-reads.md).
 
 For an internet-facing installation, also set your own `VAULT_JWT_SECRET`
 (`openssl rand -hex 32`) and `VAULT_SETUP_MODE: "disabled"` once setup is
@@ -697,7 +720,9 @@ managed files. The filesystem must support cross-host POSIX file locking
 (`flock`) and atomic rename. The storage flag declares that guarantee.
 
 Open camera streams, WebSockets and printer connections last for the life of
-the connection. Reconnect and refresh after a disconnect. Supervisors reclaim
+the connection. WebSockets confirm their access against the database every two
+seconds, so a sign-out or a removed grant in one process ends them in all.
+Reconnect and refresh after a disconnect. Supervisors reclaim
 released subscriptions on reconciliation. Fleet ignores observations older
 than two minutes or from an earlier printer configuration.
 
@@ -738,7 +763,7 @@ processing enabled. Changing the angle selection
 regenerates existing view sets in the background. Single-thumbnail mode hides
 existing extra views without deleting them.
 
-A saved Boolean overrides the environment; **Use deployment default** clears it.
+A saved Boolean overrides the environment; **Use the server's default** clears it.
 The controls persist in the application database and take effect in running API
 and worker processes without restarting. Configure matching deployment defaults
 on every process. The advanced Compose file shares these variables with workers.

@@ -111,12 +111,39 @@ class TestActiveTickets:
 
 
 class TestPrivateOwnerElection:
-    def test_refuses_a_nonprivate_compute_root(self, tmp_path):
+    def test_refuses_a_compute_root_it_cannot_make_private(self, tmp_path, monkeypatch):
+        import os
+
         from app.runtime.compute.broker import serve
 
         tmp_path.chmod(0o777)
+        monkeypatch.setattr(os, "fchmod", lambda fd, mode: None)
         with pytest.raises(ValueError, match="compute_private_directory_required"):
             serve(tmp_path)
+
+    def test_refuses_a_compute_root_reached_through_a_symlink(self, tmp_path):
+        from app.runtime.compute.broker import serve
+
+        (tmp_path / "target").mkdir(mode=0o700)
+        (tmp_path / "root").symlink_to(tmp_path / "target", target_is_directory=True)
+        with pytest.raises(ValueError, match="compute_private_directory_required"):
+            serve(tmp_path / "root")
+
+    def test_restricts_a_root_that_inherited_group_access(
+        self, tmp_path, inherited_group_access
+    ):
+        import fcntl
+        from unittest.mock import Mock
+
+        from app.runtime.compute.broker import serve
+
+        root = tmp_path / "runtime" / "compute"
+        root.mkdir(parents=True)
+        factory = Mock()
+        with (root / "owner.lock").open("a+b") as owner:
+            fcntl.flock(owner, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            assert serve(root, dispatcher_factory=factory) is None
+        assert root.stat().st_mode & 0o777 == 0o700
 
     def test_preserves_an_existing_elected_owner(self, tmp_path):
         import fcntl
@@ -129,3 +156,45 @@ class TestPrivateOwnerElection:
             fcntl.flock(owner, fcntl.LOCK_EX | fcntl.LOCK_NB)
             assert serve(tmp_path, dispatcher_factory=factory) is None
         factory.assert_not_called()
+
+    @pytest.mark.parametrize("stale", [False, True])
+    def test_hides_socket_until_listening(self, tmp_path, monkeypatch, stale):
+        import socket
+
+        from app.core.config import _overlay
+        from app.runtime.compute.broker import serve
+
+        monkeypatch.setitem(_overlay, "compute_mode", "cpu")
+        root = tmp_path / "compute"
+        if stale:
+            root.mkdir(mode=0o700)
+            with socket.socket(socket.AF_UNIX) as abandoned:
+                abandoned.bind(str(root / "startup.sock"))
+        published = []
+
+        def fail_listen(server, backlog):
+            published.append((root / "broker.sock").exists())
+            raise OSError("listener unavailable")
+
+        monkeypatch.setattr(socket.socket, "listen", fail_listen)
+        with pytest.raises(OSError, match="listener unavailable"):
+            serve(root)
+
+        assert published == [False]
+        assert not list(root.glob("*.sock"))
+
+    def test_preserves_unrelated_file_at_staging_path(self, tmp_path, monkeypatch):
+        import errno
+
+        from app.core.config import _overlay
+        from app.runtime.compute.broker import serve
+
+        monkeypatch.setitem(_overlay, "compute_mode", "cpu")
+        staging = tmp_path / "startup.sock"
+        staging.write_bytes(b"unrelated")
+
+        with pytest.raises(OSError) as exc:
+            serve(tmp_path)
+
+        assert exc.value.errno == errno.EADDRINUSE
+        assert staging.read_bytes() == b"unrelated"

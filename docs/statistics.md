@@ -240,6 +240,23 @@ A catalog report (`GET /api/v1/analytics/metrics/{metric}`) also returns
 `labels`: the current names of the printers, Models and collections its rows
 group by, keyed by id.
 
+`top_models`, `printed_revisions`, `unprinted_models` and `collection_totals`
+have one row per Model or collection, so a large library makes a large answer.
+Add `limit` (1 to 100) to read only the first rows, sorted before the cut:
+
+- `sort_by` is `name` or one of the metric's measures. It defaults to the
+  measure the metric ranks by: completed prints, or `revisions` for
+  `printed_revisions`. `unprinted_models` sorts by name only.
+- `direction` is `asc` or `desc`. By default measures start at the largest and
+  names at A.
+- Equal rows keep id order. A missing reading comes last either way, and so do
+  prints outside any collection and Models that no longer exist.
+- Rows whose ranked measure is zero are left out.
+- `ranking` describes every row, not only the ones returned: `groups` counts
+  them, and `total` and `largest` are the sum and maximum of the ranked measure.
+
+Without `limit` the answer holds every row and `ranking` is `null`.
+
 The API is `GET`/`POST /api/v1/analytics/dashboards` and
 `PATCH`/`DELETE /api/v1/analytics/dashboards/{id}`. The Overview is
 `GET`/`PUT /api/v1/analytics/dashboards/overview`, which answers with its

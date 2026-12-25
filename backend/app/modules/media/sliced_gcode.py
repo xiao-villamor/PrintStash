@@ -2,31 +2,26 @@
 
 from __future__ import annotations
 
-import json
 import tempfile
-from collections.abc import Iterator
-from contextlib import contextmanager
+from collections.abc import Generator
+from contextlib import closing, contextmanager
 from pathlib import Path
 
 from sqlmodel import Session, col, select
 
 from app.core.errors import ErrorKind, OperationError
 from app.db.models import (
-    DerivativeKind,
-    DerivativeState,
     File,
     FilePlate,
     FilePlateMaterialRequirement,
     FileType,
 )
-from app.modules.derivatives import records
 from app.modules.media.three_mf_preview import (
     EmbeddedGcodeError,
+    iter_plate_gcode,
     list_embedded_gcode_plates,
-    read_embedded_gcode_path,
 )
 from app.modules.storage.artifact_content import ArtifactContentError, resolve
-from app.schemas.plates import GcodePlateMetadataRead
 
 
 def is_sliced_filename(filename: str) -> bool:
@@ -62,26 +57,16 @@ def selected_plate(file: File, plate_index: int | None) -> int | None:
 
 
 @contextmanager
-def plate_toolpath(source: Path, plate_index: int) -> Iterator[Path]:
+def plate_toolpath(source: Path, plate_index: int) -> Generator[Path]:
     """Expose bounded, validated plate bytes for the existing text G-code transport."""
-    embedded = read_embedded_gcode_path(source, plate_index=plate_index)
     with tempfile.TemporaryDirectory(prefix="printstash-plate-") as directory:
-        path = Path(directory) / embedded.filename
-        path.write_bytes(embedded.content)
+        path = Path(directory) / f"plate_{plate_index:d}.gcode"
+        with (
+            path.open("wb") as target,
+            closing(iter_plate_gcode(source, plate_index)) as chunks,
+        ):
+            target.writelines(chunks)
         yield path
-
-
-def plate_metadata(session: Session, file: File) -> list[GcodePlateMetadataRead]:
-    """Return plate estimates from the current published metadata derivative."""
-    row = records.rows_for(session, file).get(DerivativeKind.METADATA)
-    if row is None or row.state is not DerivativeState.READY:
-        return []
-    output = json.loads(row.output_json)
-    # Pre-existing 3MF metadata producers may not publish sliced plate details.
-    return [
-        GcodePlateMetadataRead.model_validate(item)
-        for item in output.get("plate_metadata", [])
-    ]
 
 
 def plate_filament_rows(session: Session, file_ids: set[int]):

@@ -7,7 +7,7 @@ from printstash_core.inference import EmbeddingError
 from printstash_core.inference.chat import ChatInput
 from printstash_core.inference.context import InferenceContext
 from pydantic import ValidationError
-from sqlmodel import select
+from sqlmodel import Session, col, select
 
 from app.core.time import utcnow
 from app.db.models import Collection, File, Metadata, ModelTagLink, Printer, Tag, User
@@ -39,26 +39,30 @@ def choices(session, user):
     collections = session.exec(
         select(Collection.id, Collection.name, Collection.path)
         .where(
-            Collection.id.in_(
+            col(Collection.id).in_(
                 select(visible.c.id).where(visible.c.kind == "collection")
             )
         )
-        .order_by(Collection.id)
+        .order_by(col(Collection.id))
         .limit(64)
     ).all()
     ids = structured.model_ids(session, user, None)
     tags = session.exec(
         select(Tag.slug)
-        .join(ModelTagLink, ModelTagLink.tag_id == Tag.id)
-        .where(ModelTagLink.model_id.in_(ids))
+        .join(ModelTagLink, col(ModelTagLink.tag_id) == col(Tag.id))
+        .where(col(ModelTagLink.model_id).in_(ids))
         .distinct()
         .order_by(Tag.slug)
         .limit(64)
     ).all()
     materials = session.exec(
         select(Metadata.material_type)
-        .join(File, File.id == Metadata.file_id)
-        .where(live(File), File.model_id.in_(ids), Metadata.material_type.is_not(None))
+        .join(File, col(File.id) == col(Metadata.file_id))
+        .where(
+            live(File),
+            col(File.model_id).in_(ids),
+            col(Metadata.material_type).is_not(None),
+        )
         .distinct()
         .order_by(Metadata.material_type)
         .limit(64)
@@ -67,7 +71,7 @@ def choices(session, user):
         session.exec(
             select(Printer.id, Printer.name)
             .where(live(Printer))
-            .order_by(Printer.id)
+            .order_by(col(Printer.id))
             .limit(64)
         ).all()
         if user.is_superuser
@@ -197,6 +201,23 @@ def normalize(value, options, now, timezone):
     )
 
 
+def _permitted_user(
+    session: Session, user_id: int, auth_version: int, endpoint_id: int, timezone: str
+) -> User | None:
+    actor = session.get(User, user_id, populate_existing=True)
+    if actor is None or not actor.is_active or actor.auth_version != auth_version:
+        return None
+    current = preferences.read(session, actor)
+    if (
+        not current.available
+        or not current.nl_filters_enabled
+        or current.effective_timezone != timezone
+        or configuration.settings(session).chat_endpoint_id != endpoint_id
+    ):
+        return None
+    return actor
+
+
 def parse(session, user, query, *, provider_factory=chat_provider):
     from jsonschema.exceptions import ValidationError as SchemaError
 
@@ -210,12 +231,22 @@ def parse(session, user, query, *, provider_factory=chat_provider):
         or not query.strip()
     ):
         return fallback
+    user_id, auth_version = user.id, user.auth_version
+    endpoint_id = configuration.settings(session).chat_endpoint_id
+    unavailable = fallback.model_copy(update={"reason": "search_parse_unavailable"})
+    if endpoint_id is None:
+        return unavailable
     if not _slots.acquire(blocking=False):
         return fallback.model_copy(update={"reason": "search_parse_busy"})
     try:
-        config = configuration.settings(session)
-        provider = provider_factory(session, config.chat_endpoint_id)
-        options = choices(session, user)
+        session.rollback()
+        actor = _permitted_user(
+            session, user_id, auth_version, endpoint_id, preference.effective_timezone
+        )
+        if actor is None:
+            return unavailable
+        provider = provider_factory(session, endpoint_id)
+        options = choices(session, actor)
         now = utcnow()
         text = json.dumps(
             {
@@ -230,11 +261,6 @@ def parse(session, user, query, *, provider_factory=chat_provider):
         # Never silently truncate a choice list while validating against more choices.
         if len(text) > min(12000, provider.endpoint.max_input_characters):
             return fallback.model_copy(update={"reason": "search_parse_context_limit"})
-        user_id, auth_version, endpoint_id = (
-            user.id,
-            user.auth_version,
-            config.chat_endpoint_id,
-        )
         request = ChatInput(
             instruction=INSTRUCTION,
             text=text,
@@ -249,17 +275,11 @@ def parse(session, user, query, *, provider_factory=chat_provider):
             ),
         )
         session.expire_all()
-        actor = session.get(User, user_id, populate_existing=True)
-        if actor is None or not actor.is_active or actor.auth_version != auth_version:
-            return fallback.model_copy(update={"reason": "search_parse_unavailable"})
-        current = preferences.read(session, actor)
-        if (
-            not current.available
-            or not current.nl_filters_enabled
-            or current.effective_timezone != preference.effective_timezone
-            or configuration.settings(session).chat_endpoint_id != endpoint_id
-        ):
-            return fallback.model_copy(update={"reason": "search_parse_unavailable"})
+        actor = _permitted_user(
+            session, user_id, auth_version, endpoint_id, preference.effective_timezone
+        )
+        if actor is None:
+            return unavailable
         return normalize(
             result.value, choices(session, actor), now, preference.effective_timezone
         )

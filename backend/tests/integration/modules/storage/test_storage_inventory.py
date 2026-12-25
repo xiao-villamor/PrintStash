@@ -18,6 +18,7 @@ from app.db.models import (
 from app.modules.storage.storage_backend.runtime import get_backend
 from app.modules.storage.storage_inventory import (
     capacity_activity,
+    collection_drilldown,
     history,
     inventory,
     logical_drilldown,
@@ -387,20 +388,66 @@ class TestInventory:
         categories = history(db_session, current.target_ref)[0]["categories"]
         assert categories["live_originals"] == 11
 
-    def test_hides_inaccessible_model_drilldowns(
+    def test_counts_only_live_artifacts_in_inherited_scope(
+        self, db_session, make_user, make_collection, grant_role, make_model, make_file
+    ):
+        reader = make_user(superuser=False)
+        parent = make_collection("Root")
+        child = make_collection("Child", parent=parent)
+        grant_role(reader, parent)
+        model = make_model(collection=child)
+        make_file(model, size_bytes=20)
+        make_file(model, size_bytes=10, external=True)
+        make_file(model, size_bytes=40, trashed=True)
+        make_file(make_model(collection=child, trashed=True), size_bytes=80)
+
+        collections = collection_drilldown(db_session, reader)
+        models = logical_drilldown(db_session, reader, collection_id=child.id)
+
+        assert collections == [
+            {
+                "collection_id": child.id,
+                "name": child.name,
+                "logical_bytes": 30,
+                "external_bytes": 10,
+                "model_count": 1,
+            }
+        ]
+        assert models == [
+            {"model_id": model.id, "name": model.name, "logical_bytes": 30}
+        ]
+
+    def test_includes_uncollected_models_for_superusers(
         self, db_session, make_user, make_model, make_file
     ):
+        admin = make_user(superuser=True)
+        model = make_model()
+        make_file(model, size_bytes=50)
+        make_file(make_model(trashed=True), size_bytes=100)
+
+        rows = logical_drilldown(db_session, admin, collection_id=0)
+
+        assert rows == [{"model_id": model.id, "name": model.name, "logical_bytes": 50}]
+
+    def test_hides_inaccessible_model_drilldowns(
+        self, db_session, make_user, make_collection, make_model, make_file
+    ):
         user = make_user(superuser=False)
+        private = make_collection()
+        make_file(make_model(collection=private), size_bytes=500)
         make_file(make_model(), size_bytes=400)
+
         assert logical_drilldown(db_session, user) == []
+        assert logical_drilldown(db_session, user, collection_id=private.id) == []
+        assert collection_drilldown(db_session, user) == []
 
     def test_cleanup_reclaims_verified_expired_staging(
         self, db_session, make_user, make_inbox_item, tmp_path
     ):
         import hashlib
 
+        from app.modules.ingestion.staging_cleanup import cleanup_expired_staging
         from app.modules.ingestion.staging_leases import create_review_lease
-        from app.modules.storage.storage_inventory import cleanup_expired_staging
 
         user = make_user(superuser=True)
         item = make_inbox_item(user)
@@ -418,6 +465,7 @@ class TestInventory:
         db_session.commit()
         assert inventory(db_session).temporary_bytes == 11
         result = cleanup_expired_staging(db_session, user)
+        assert result["leases_removed"] == 1
         assert result["files_removed"] == 1
         assert result["inventory"].temporary_bytes == 0
         assert not staged.exists()

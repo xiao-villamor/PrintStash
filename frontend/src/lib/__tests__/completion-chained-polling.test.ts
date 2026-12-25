@@ -12,6 +12,7 @@
  * stop must abort the in-flight request *and* stop scheduling — a chain that
  * keeps going after stop is a leak that outlives the component.
  */
+// @vitest-environment node
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 

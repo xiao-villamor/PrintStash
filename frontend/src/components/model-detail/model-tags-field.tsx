@@ -6,9 +6,11 @@ import { Check, Pencil, Plus, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
+import { useQueryClient } from "@tanstack/react-query";
+import { libraryWrite } from "@/lib/library-changes";
 import { captureEditingBase, requireEditingReceipt } from "@/lib/api/editing";
 import { batchTagModels, getModel } from "@/lib/api/models";
-import { ApiError } from "@/lib/errors";
+import { ApiError, isUnknownOutcome } from "@/lib/errors";
 import { useUiLocale } from "@/lib/i18n";
 import { uiText } from "@/lib/locale";
 import { getSessionVersion } from "@/lib/session-transport";
@@ -28,6 +30,16 @@ interface ConfirmedTags {
 
 type TagProblem = "conflict" | "unconfirmed" | "rejected";
 
+function missing(from: string[], without: string[]): string[] {
+  const names = new Set(without.map(normalized));
+  return from.filter((name) => !names.has(normalized(name)));
+}
+
+function replayed(latest: string[], before: string[], mine: string[]): string[] {
+  const kept = missing(latest, missing(before, mine));
+  return [...kept, ...missing(missing(mine, before), latest)];
+}
+
 /**
  * Model tags edited in place from an anchored panel. Every add or remove is
  * saved at once; changes made while a save is in flight are coalesced into the
@@ -45,6 +57,7 @@ export function ModelTagsField({
   onSaved: (tags: string[], base: EditingBase) => void;
 }) {
   useUiLocale();
+  const client = useQueryClient();
   const inputId = useId();
   const statusId = useId();
   const [open, setOpen] = useState(false);
@@ -69,22 +82,25 @@ export function ModelTagsField({
     };
   }, []);
 
-  // Another writer published a newer Model while nothing here is pending: adopt it.
   const modelKey = `${model.edit_epoch}:${model.edit_version}:${model.tags.join("\u0000")}`;
-  const [seenModelKey, setSeenModelKey] = useState(modelKey);
-  if (modelKey !== seenModelKey) {
-    setSeenModelKey(modelKey);
-    if (
-      !inFlight.current &&
-      problem === null &&
-      model.edit_epoch === confirmed.current.base.edit_epoch &&
-      model.edit_version >= confirmed.current.base.edit_version
-    ) {
-      confirmed.current = { tags: [...model.tags], base: captureEditingBase(model) };
-      desiredRef.current = [...model.tags];
-      setDesired([...model.tags]);
-    }
+  const [adoptedModelKey, setAdoptedModelKey] = useState(modelKey);
+  if (
+    modelKey !== adoptedModelKey &&
+    !inFlight.current &&
+    model.edit_epoch === confirmed.current.base.edit_epoch &&
+    model.edit_version >= confirmed.current.base.edit_version
+  ) {
+    setAdoptedModelKey(modelKey);
+    const next = replayed(model.tags, confirmed.current.tags, desiredRef.current);
+    confirmed.current = { tags: [...model.tags], base: captureEditingBase(model) };
+    desiredRef.current = next;
+    setDesired(next);
   }
+
+  const unsavedAdditions = missing(desired, model.tags);
+  const unsavedRemovals = missing(model.tags, desired);
+  if (!open && problem !== null && !unsavedAdditions.length && !unsavedRemovals.length)
+    setProblem(null);
 
   useEffect(() => {
     if (!open) return;
@@ -101,14 +117,12 @@ export function ModelTagsField({
       for (;;) {
         const current = confirmed.current;
         const target = desiredRef.current;
-        const have = new Set(current.tags.map(normalized));
-        const want = new Set(target.map(normalized));
-        const add = target.filter((name) => !have.has(normalized(name)));
-        const remove = current.tags.filter((name) => !want.has(normalized(name)));
+        const add = missing(target, current.tags);
+        const remove = missing(current.tags, target);
         if (add.length === 0 && remove.length === 0) return;
-        const result = await batchTagModels([model.id], add, remove, {
-          [model.id]: current.base,
-        });
+        const result = await libraryWrite(client, "published", () =>
+          batchTagModels([model.id], add, remove, { [model.id]: current.base }),
+        );
         if (session !== getSessionVersion()) return;
         if (
           result.failed.some(
@@ -129,13 +143,7 @@ export function ModelTagsField({
     } catch (error) {
       if (!mounted.current || session !== getSessionVersion()) return;
       if (error instanceof ApiError && error.status === 412) setProblem("conflict");
-      else if (
-        !(error instanceof ApiError) ||
-        error.status === 0 ||
-        error.status === 408 ||
-        error.status >= 500
-      )
-        setProblem("unconfirmed");
+      else if (isUnknownOutcome(error)) setProblem("unconfirmed");
       else setProblem("rejected");
     } finally {
       inFlight.current = false;
@@ -147,6 +155,7 @@ export function ModelTagsField({
     desiredRef.current = next;
     setDesired(next);
     if (problem === null) void sync();
+    else if (problem !== "conflict") retry();
   }
 
   /**
@@ -155,29 +164,24 @@ export function ModelTagsField({
    * concurrent writer's tags survive; otherwise the newest tags replace the draft.
    */
   async function reloadLatest(keepMine: boolean) {
+    if (inFlight.current) return;
+    inFlight.current = true;
     setReviewing(true);
     try {
       const latest = await getModel(model.id);
       if (!mounted.current) return;
-      const before = new Set(confirmed.current.tags.map(normalized));
-      const mine = new Set(desiredRef.current.map(normalized));
-      const added = desiredRef.current.filter((name) => !before.has(normalized(name)));
-      const removed = new Set([...before].filter((name) => !mine.has(name)));
+      const next = keepMine
+        ? replayed(latest.tags, confirmed.current.tags, desiredRef.current)
+        : [...latest.tags];
       confirmed.current = { tags: [...latest.tags], base: captureEditingBase(latest) };
       onSaved([...latest.tags], captureEditingBase(latest));
-      const next = keepMine
-        ? [
-            ...latest.tags.filter((name) => !removed.has(normalized(name))),
-            ...added.filter(
-              (name) => !latest.tags.some((tag) => normalized(tag) === normalized(name)),
-            ),
-          ]
-        : [...latest.tags];
       desiredRef.current = next;
       setDesired(next);
       setProblem(null);
+      inFlight.current = false;
       if (keepMine) void sync();
     } catch {
+      inFlight.current = false;
       if (mounted.current) setProblem("unconfirmed");
     } finally {
       if (mounted.current) setReviewing(false);
@@ -230,8 +234,7 @@ export function ModelTagsField({
     onCommitInput: () => add(exact?.name ?? query),
   });
 
-  const shown = open || problem !== null || saving ? desired : model.tags;
-  const label = shown.length
+  const label = model.tags.length
     ? uiText("Edit tags for {value1}", { value1: model.name })
     : uiText("Add tags to {value1}", { value1: model.name });
 
@@ -243,13 +246,39 @@ export function ModelTagsField({
         : problem === "rejected"
           ? uiText("modelDetail.tagsNotSaved")
           : null;
+  const notSaved = problemText && (
+    <div
+      role="alert"
+      className="w-full space-y-2 rounded-lg border border-border bg-muted p-2 text-sm"
+    >
+      <p>{problemText}</p>
+      {unsavedAdditions.length > 0 && (
+        <p className="wrap-anywhere">
+          {uiText("Add tags: {value1}", { value1: unsavedAdditions.join(", ") })}
+        </p>
+      )}
+      {unsavedRemovals.length > 0 && (
+        <p className="wrap-anywhere">
+          {uiText("Remove tags: {value1}", { value1: unsavedRemovals.join(", ") })}
+        </p>
+      )}
+      <div className="flex flex-wrap gap-2">
+        <Button variant="outline" size="sm" loading={reviewing} onClick={retry}>
+          {uiText("Retry")}
+        </Button>
+        <Button size="sm" variant="outline" disabled={reviewing} onClick={discard}>
+          {uiText("modelDetail.discardTagChanges")}
+        </Button>
+      </div>
+    </div>
+  );
 
   return (
     <div className="flex flex-wrap items-center gap-1.5">
-      {!canEdit && shown.length === 0 && (
+      {!canEdit && model.tags.length === 0 && (
         <span className="text-sm text-muted-foreground">{uiText("None")}</span>
       )}
-      {shown.map((tag) => (
+      {model.tags.map((tag) => (
         <span
           className="min-w-0 wrap-anywhere bg-muted px-2 py-1 text-sm text-foreground"
           key={normalized(tag)}
@@ -279,11 +308,11 @@ export function ModelTagsField({
               aria-expanded={open}
               aria-label={label}
               title={label}
-              className={` gap-1.5 rounded-md border border-dotted border-muted-foreground/70 px-2 text-muted-foreground hover:border-foreground hover:text-foreground ${shown.length ? "w-8 px-0" : ""}`}
+              className={` gap-1.5 rounded-md border border-dotted border-muted-foreground/70 px-2 text-muted-foreground hover:border-foreground hover:text-foreground ${model.tags.length ? "w-8 px-0" : ""}`}
               onClick={() => setOpen((value) => !value)}
             >
               <Pencil className="size-3.5" aria-hidden />
-              {shown.length === 0 && <span className="text-sm">{uiText("Add tags")}</span>}
+              {model.tags.length === 0 && <span className="text-sm">{uiText("Add tags")}</span>}
             </Button>
           }
         >
@@ -403,25 +432,11 @@ export function ModelTagsField({
             ) : (
               <p className="text-sm text-muted-foreground">{uiText("No tags assigned yet.")}</p>
             )}
-            {problemText && (
-              <div
-                role="alert"
-                className="space-y-2 rounded-lg border border-border bg-muted p-2 text-sm"
-              >
-                <p>{problemText}</p>
-                <div className="flex flex-wrap gap-2">
-                  <Button variant="outline" size="sm" loading={reviewing} onClick={retry}>
-                    {uiText("Retry")}
-                  </Button>
-                  <Button size="sm" variant="outline" disabled={reviewing} onClick={discard}>
-                    {uiText("modelDetail.discardTagChanges")}
-                  </Button>
-                </div>
-              </div>
-            )}
+            {notSaved}
           </div>
         </DropdownMenu>
       )}
+      {!open && notSaved}
     </div>
   );
 }

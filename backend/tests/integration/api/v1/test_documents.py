@@ -16,10 +16,12 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import io
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 import httpx
+import printstash_core.time
 import pytest
 from fastapi import HTTPException, UploadFile
 from fastapi.testclient import TestClient
@@ -36,6 +38,7 @@ from tests._env import use_local_storage
 from tests.factories import (
     bearer,
     build_collection,
+    build_document,
     build_model,
     build_multipart_model,
     build_user,
@@ -207,7 +210,88 @@ class TestListDocuments:
         assert client.get("/api/v1/documents").status_code == 401
 
 
+class TestItemForScope:
+    def test_refuses_a_document_without_a_stored_id(self, db_session: Session) -> None:
+        doc = build_document(db_session)
+        db_session.expunge(doc)
+        doc.id = None
+
+        with pytest.raises(RuntimeError, match="Document has no stored id"):
+            documents_router._item_for_scope(doc, None, None, CollectionRole.ADMIN)
+
+    def test_converts_an_explicit_offset_to_utc(self, db_session: Session) -> None:
+        doc = build_document(db_session)
+        doc.updated_at = datetime.fromisoformat("2026-03-01T14:00:00.123456+02:00")
+
+        item = documents_router._item_for_scope(doc, None, None, CollectionRole.ADMIN)
+
+        assert item.updated_at.utcoffset() == timedelta(0)
+        assert item.updated_at == datetime(2026, 3, 1, 12, 0, 0, 123456, UTC)
+
+
+_VALID_NAMES = [
+    pytest.param("x", id="min"),
+    pytest.param("New Name", id="internal-space"),
+    pytest.param(" " + "x" * 253 + " ", id="max"),
+]
+_INVALID_NAMES = [
+    pytest.param("", id="empty"),
+    pytest.param("   ", id="spaces"),
+    pytest.param("\t", id="tab"),
+    pytest.param("\u00a0\u2003", id="unicode-space"),
+    pytest.param("x" * 255 + " ", id="over-limit-before-trimming"),
+]
+
+
 class TestCreateDocument:
+    @pytest.mark.parametrize("name", _INVALID_NAMES)
+    def test_rejects_invalid_name_without_creating_a_document(
+        self,
+        client: TestClient,
+        db_session: Session,
+        admin_headers: dict[str, str],
+        name: str,
+    ) -> None:
+        response = client.post(
+            "/api/v1/documents",
+            json={"name": name, "body": "draft"},
+            headers=admin_headers,
+        )
+
+        assert response.status_code == 422, response.text
+        assert db_session.exec(select(Document)).all() == []
+
+    @pytest.mark.parametrize("name", _VALID_NAMES)
+    def test_accepts_name_at_length_limit(self, markdown_doc, name: str) -> None:
+        assert markdown_doc(name)["name"] == name.strip()
+
+    def test_preserves_the_utc_instant_on_readback(
+        self,
+        client: TestClient,
+        admin_headers: dict[str, str],
+        markdown_doc,
+        monkeypatch,
+    ) -> None:
+        instant = datetime(2026, 3, 1, 12, 0, 0, 123456, UTC)
+
+        class FixedClock:
+            @staticmethod
+            def now(tz):
+                return instant.astimezone(tz)
+
+        monkeypatch.setattr(printstash_core.time, "datetime", FixedClock)
+
+        created = markdown_doc()
+        response = client.get("/api/v1/documents", headers=admin_headers)
+
+        assert response.status_code == 200, response.text
+        [listed] = response.json()
+        assert listed["id"] == created["id"]
+        timestamps = [created["updated_at"], listed["updated_at"]]
+        parsed = [datetime.fromisoformat(value) for value in timestamps]
+        assert parsed == [instant, instant]
+        assert [value.utcoffset() for value in parsed] == [timedelta(0), timedelta(0)]
+
     def test_returns_the_created_markdown_document(
         self, client: TestClient, db_session: Session, admin_headers: dict[str, str]
     ) -> None:
@@ -268,6 +352,21 @@ class TestCreateDocument:
         assert response.status_code == 404, response.text
         assert response.json()["detail"] == "collection_not_found"
 
+    def test_reports_a_trashed_collection_as_not_found(
+        self, client: TestClient, db_session: Session, admin_headers: dict[str, str]
+    ) -> None:
+        collection = build_collection(db_session, "Discarded", trashed=True)
+
+        response = client.post(
+            "/api/v1/documents",
+            json={"name": "Guide", "collection_id": collection.id, "body": "x"},
+            headers=admin_headers,
+        )
+
+        assert response.status_code == 404, response.text
+        assert response.json()["detail"] == "collection_not_found"
+        assert db_session.exec(select(Document)).all() == []
+
     def test_requires_edit_on_the_collection(
         self, client: TestClient, db_session: Session
     ) -> None:
@@ -284,7 +383,178 @@ class TestCreateDocument:
         assert response.status_code == 403, response.text
 
 
+class TestRepeatedCreateRequest:
+    """A client that lost the answer asks again under the same Idempotency-Key."""
+
+    KEY = {"Idempotency-Key": "0a" * 16}
+    PAYLOAD = {"name": "Guide", "collection_id": None, "body": "Oil the parts"}
+
+    def test_replays_the_historical_fingerprint_for_a_padded_name(
+        self, client: TestClient, db_session: Session, admin_headers: dict[str, str]
+    ) -> None:
+        headers = admin_headers | self.KEY
+        payload = self.PAYLOAD | {"name": "  Guide  "}
+        historical_json = (
+            b'{"name":"  Guide  ","collection_id":null,"multipart_model_id":null,'
+            b'"model_id":null,"body":"Oil the parts"}'
+        )
+        first = client.post("/api/v1/documents", json=payload, headers=headers)
+        assert first.status_code == 201, first.text
+        assert first.json()["name"] == "Guide"
+        doc = db_session.get_one(Document, first.json()["id"])
+        assert (
+            doc.create_request_fingerprint
+            == hashlib.sha256(historical_json).hexdigest()
+        )
+
+        repeated = client.post("/api/v1/documents", json=payload, headers=headers)
+        assert repeated.status_code == 201, repeated.text
+        assert repeated.json() == first.json()
+
+        trimmed = client.post("/api/v1/documents", json=self.PAYLOAD, headers=headers)
+        assert trimmed.status_code == 409, trimmed.text
+        assert trimmed.json()["detail"] == "document_request_conflict"
+        assert len(db_session.exec(select(Document)).all()) == 1
+
+    def test_returns_the_document_it_already_created(
+        self, client: TestClient, db_session: Session, admin_headers: dict[str, str]
+    ) -> None:
+        headers = admin_headers | self.KEY
+
+        first = client.post("/api/v1/documents", json=self.PAYLOAD, headers=headers)
+        repeated = client.post("/api/v1/documents", json=self.PAYLOAD, headers=headers)
+
+        assert first.status_code == repeated.status_code == 201, repeated.text
+        assert repeated.json() == first.json()
+        assert len(db_session.exec(select(Document)).all()) == 1
+
+    def test_returns_what_a_colleague_has_written_since(
+        self, client: TestClient, admin_headers: dict[str, str]
+    ) -> None:
+        headers = admin_headers | self.KEY
+        first = client.post("/api/v1/documents", json=self.PAYLOAD, headers=headers)
+        client.put(
+            f"/api/v1/documents/{first.json()['id']}",
+            json={"body": "Oil and glue"},
+            headers=admin_headers,
+        )
+
+        repeated = client.post("/api/v1/documents", json=self.PAYLOAD, headers=headers)
+
+        assert repeated.status_code == 201, repeated.text
+        assert repeated.json()["id"] == first.json()["id"]
+        assert repeated.json()["body"] == "Oil and glue"
+
+    @pytest.mark.parametrize(
+        "headers",
+        [
+            pytest.param([{}, {}], id="no-key"),
+            pytest.param([KEY, {"Idempotency-Key": "0b" * 16}], id="another-key"),
+        ],
+    )
+    def test_creates_another_document_for_another_request(
+        self,
+        client: TestClient,
+        db_session: Session,
+        admin_headers: dict[str, str],
+        headers: list[dict[str, str]],
+    ) -> None:
+        for extra in headers:
+            response = client.post(
+                "/api/v1/documents", json=self.PAYLOAD, headers=admin_headers | extra
+            )
+            assert response.status_code == 201, response.text
+
+        assert len(db_session.exec(select(Document)).all()) == 2
+
+    def test_keeps_the_requests_of_two_people_apart(
+        self, client: TestClient, db_session: Session, admin_headers: dict[str, str]
+    ) -> None:
+        other = build_user(db_session, "second-admin", superuser=True)
+        first = client.post(
+            "/api/v1/documents", json=self.PAYLOAD, headers=admin_headers | self.KEY
+        )
+
+        second = client.post(
+            "/api/v1/documents", json=self.PAYLOAD, headers=bearer(other) | self.KEY
+        )
+
+        assert second.status_code == 201, second.text
+        assert second.json()["id"] != first.json()["id"]
+
+    def test_refuses_other_content_under_a_used_key(
+        self, client: TestClient, db_session: Session, admin_headers: dict[str, str]
+    ) -> None:
+        headers = admin_headers | self.KEY
+        client.post("/api/v1/documents", json=self.PAYLOAD, headers=headers)
+
+        changed = client.post(
+            "/api/v1/documents", json=self.PAYLOAD | {"body": "New"}, headers=headers
+        )
+
+        assert changed.status_code == 409, changed.text
+        assert changed.json()["detail"] == "document_request_conflict"
+        assert len(db_session.exec(select(Document)).all()) == 1
+
+    def test_does_not_return_a_document_that_is_in_the_trash(
+        self, client: TestClient, admin_headers: dict[str, str]
+    ) -> None:
+        headers = admin_headers | self.KEY
+        first = client.post("/api/v1/documents", json=self.PAYLOAD, headers=headers)
+        client.delete(f"/api/v1/documents/{first.json()['id']}", headers=admin_headers)
+
+        repeated = client.post("/api/v1/documents", json=self.PAYLOAD, headers=headers)
+
+        assert repeated.status_code == 409, repeated.text
+        assert repeated.json()["detail"] == "document_request_conflict"
+
+    def test_requires_edit_where_the_document_is_now(
+        self, client: TestClient, db_session: Session
+    ) -> None:
+        reachable = build_collection(db_session, "Reachable")
+        locked = build_collection(db_session, "Locked away")
+        author = build_user(db_session, "guide-author")
+        _grant(db_session, author, reachable.id, CollectionRole.EDIT)
+        headers = bearer(author) | self.KEY
+        payload = self.PAYLOAD | {"collection_id": reachable.id}
+        first = client.post("/api/v1/documents", json=payload, headers=headers)
+        document = db_session.get_one(Document, first.json()["id"])
+        document.collection_id = locked.id
+        db_session.add(document)
+        db_session.commit()
+
+        repeated = client.post("/api/v1/documents", json=payload, headers=headers)
+
+        assert repeated.status_code == 403, repeated.text
+
+    def test_rejects_a_key_that_is_no_identifier(
+        self, client: TestClient, db_session: Session, admin_headers: dict[str, str]
+    ) -> None:
+        response = client.post(
+            "/api/v1/documents",
+            json=self.PAYLOAD,
+            headers=admin_headers | {"Idempotency-Key": "again"},
+        )
+
+        assert response.status_code == 422, response.text
+        assert db_session.exec(select(Document)).all() == []
+
+
 class TestUploadDocument:
+    def test_rejects_blank_binary_document_name(
+        self, client: TestClient, db_session: Session, admin_headers: dict[str, str]
+    ) -> None:
+        response = client.post(
+            "/api/v1/documents/upload",
+            data={"name": " \t\u2003"},
+            files={"file": ("manual.pdf", PDF_BYTES, "application/pdf")},
+            headers=admin_headers,
+        )
+
+        assert response.status_code == 400, response.text
+        assert response.json()["detail"] == "document_name_invalid"
+        assert db_session.exec(select(Document)).all() == []
+
     def test_linked_guide_inherits_its_multipart_models_collection(
         self, client: TestClient, db_session: Session, admin_headers: dict[str, str]
     ) -> None:
@@ -594,32 +864,61 @@ class TestGetDocument:
 
 
 class TestUpdateDocument:
+    @pytest.mark.parametrize("name", _INVALID_NAMES)
+    def test_rejects_invalid_rename_without_modifying_the_document(
+        self, client: TestClient, admin_headers: dict[str, str], markdown_doc, name: str
+    ) -> None:
+        doc = markdown_doc("Original", body="before")
+        path = f"/api/v1/documents/{doc['id']}"
+        before = client.get(path, headers=admin_headers)
+        assert before.status_code == 200, before.text
+
+        response = client.put(
+            path,
+            json={"name": name, "body": "after"},
+            headers=admin_headers | {"If-Match": before.headers["ETag"]},
+        )
+
+        assert response.status_code == 422, response.text
+        after = client.get(path, headers=admin_headers)
+        assert after.status_code == 200, after.text
+        assert after.headers["ETag"] == before.headers["ETag"]
+        assert after.json() == before.json()
+
+    @pytest.mark.parametrize("fields", [{}, {"name": None}], ids=["omitted", "null"])
     def test_edits_the_body(
-        self, client: TestClient, admin_headers: dict[str, str], markdown_doc
+        self,
+        client: TestClient,
+        admin_headers: dict[str, str],
+        markdown_doc,
+        fields: dict[str, None],
     ) -> None:
         doc = markdown_doc("Editable", body="before")
 
         response = client.put(
             f"/api/v1/documents/{doc['id']}",
-            json={"body": "after"},
+            json={"body": "after", **fields},
             headers=admin_headers,
         )
 
         assert response.status_code == 200, response.text
         assert response.json()["body"] == "after"
+        assert response.json()["name"] == "Editable"
 
+    @pytest.mark.parametrize("name", _VALID_NAMES)
     def test_renames_without_touching_the_body(
-        self, client: TestClient, admin_headers: dict[str, str], markdown_doc
+        self, client: TestClient, admin_headers: dict[str, str], markdown_doc, name: str
     ) -> None:
         doc = markdown_doc("Old Name", body="keep")
 
         response = client.put(
             f"/api/v1/documents/{doc['id']}",
-            json={"name": "New Name"},
+            json={"name": name},
             headers=admin_headers,
         )
 
-        assert response.json()["name"] == "New Name"
+        assert response.status_code == 200, response.text
+        assert response.json()["name"] == name.strip()
         assert response.json()["body"] == "keep"
 
     def test_refuses_a_body_on_a_binary_document(
@@ -775,6 +1074,26 @@ class TestRestoreDocument:
 
         assert response.status_code == 404, response.text
         assert response.json()["detail"] == "document_not_found"
+
+    def test_returns_to_the_root_when_its_collection_was_deleted(
+        self, client: TestClient, db_session: Session, admin_headers: dict[str, str]
+    ) -> None:
+        collection = taxonomy.resolve_or_create_collection(db_session, "Manuals")
+        doc = client.post(
+            "/api/v1/documents",
+            json={"name": "Guide", "collection_id": collection.id, "body": "x"},
+            headers=admin_headers,
+        ).json()
+        for path in (f"documents/{doc['id']}", f"collections/{collection.id}"):
+            deleted = client.delete(f"/api/v1/{path}", headers=admin_headers)
+            assert deleted.status_code == 204, deleted.text
+
+        restored = client.post(
+            f"/api/v1/documents/{doc['id']}/restore", headers=admin_headers
+        )
+
+        assert restored.status_code == 200, restored.text
+        assert restored.json()["collection_id"] is None
 
     def test_requires_edit_on_the_collection(
         self, client: TestClient, db_session: Session, admin_headers: dict[str, str]

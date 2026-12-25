@@ -18,6 +18,11 @@ import {
   createBackupViaApi,
   seedExpiredStaging,
   uploadGcodeModel,
+  apiKeyRow,
+  backupRow,
+  chooseBackupAction,
+  createApiKey,
+  revokeApiKey,
 } from "./util";
 import { aSimilarityCandidate } from "../../src/test-support/similarity";
 import { anArtifactCache } from "../../src/test-support/factories";
@@ -357,27 +362,27 @@ test.describe("settings", () => {
       return route.fulfill({ json: cacheExample });
     });
     await page.goto("/settings?section=storage", { waitUntil: "domcontentloaded" });
-    const move = page.getByRole("region", { name: "Move Vault storage" });
-    const cache = page.getByRole("heading", { name: "Remote file cache" });
+    const move = page.getByRole("region", { name: "Move your files to another place" });
+    const cache = page.getByRole("heading", { name: "Local copies of remote files" });
     const cacheTabs = page
       .getByRole("tablist")
-      .filter({ has: page.getByRole("tab", { name: "Cache limits" }) });
+      .filter({ has: page.getByRole("tab", { name: "Limits" }) });
     const insightsCard = page
-      .getByRole("heading", { name: "Storage insights" })
+      .getByRole("heading", { name: "Space in use" })
       .locator('xpath=ancestor::*[contains(@class,"overflow-hidden")][1]');
-    await page.getByRole("button", { name: "Plan migration" }).click();
+    await page.getByRole("button", { name: "Plan the move" }).click();
     await expect(move).toBeVisible({
       timeout: 45_000,
     });
     await expect(page.locator(".settings-storage-summary dd")).toHaveCount(4);
-    await expect(move.getByRole("heading", { name: "Destination storage" })).toBeVisible();
+    await expect(move.getByRole("heading", { name: "New place" })).toBeVisible();
     await page.getByRole("tab", { name: "Usage", exact: true }).click();
     await expect(page.getByText("Files stored here")).toBeVisible({ timeout: 45_000 });
     await expect(page.getByText("Temporary files").locator("xpath=..")).toContainText("0 MB");
     await expect(page.getByRole("region", { name: "What uses space" })).toContainText("635 MB");
-    await expect(page.getByRole("img", { name: "Recorded owned storage over time" })).toBeVisible();
+    await expect(page.getByRole("img", { name: "Space used over time" })).toBeVisible();
     await expect(page.getByRole("region", { name: "Free up space" })).toContainText("69.3 MB");
-    await page.getByRole("tab", { name: "Remote cache", exact: true }).click();
+    await page.getByRole("tab", { name: "Local copies", exact: true }).click();
     await expect(cache).toBeVisible();
     for (const viewport of [
       { width: 1920, height: 1080 },
@@ -398,7 +403,7 @@ test.describe("settings", () => {
       await page.screenshot({ path: testInfo.outputPath(`storage-connection-${width}.png`) });
 
       await page.getByRole("tab", { name: "Usage", exact: true }).click();
-      await page.getByRole("heading", { name: "Storage insights" }).scrollIntoViewIfNeeded();
+      await page.getByRole("heading", { name: "Space in use" }).scrollIntoViewIfNeeded();
       await insightsCard.screenshot({ path: testInfo.outputPath(`storage-summary-${width}.png`) });
       if (width === 390) {
         await page.getByRole("region", { name: "What uses space" }).scrollIntoViewIfNeeded();
@@ -409,7 +414,7 @@ test.describe("settings", () => {
       await expect(page.getByRole("region", { name: "Recent storage activity" })).toContainText(
         "backup",
       );
-      await page.getByRole("heading", { name: "Storage insights" }).scrollIntoViewIfNeeded();
+      await page.getByRole("heading", { name: "Space in use" }).scrollIntoViewIfNeeded();
       await insightsCard.screenshot({ path: testInfo.outputPath(`storage-details-${width}.png`) });
       if (width === 390) {
         await page.getByRole("heading", { name: "Files by type" }).scrollIntoViewIfNeeded();
@@ -426,8 +431,8 @@ test.describe("settings", () => {
       await move.screenshot({ path: testInfo.outputPath(`move-s3-${width}.png`) });
       await move.getByRole("button", { name: "This machine" }).click();
 
-      await page.getByRole("tab", { name: "Remote cache", exact: true }).click();
-      await expect(page.getByRole("switch", { name: "Enable remote Artifact cache" })).toBeVisible({
+      await page.getByRole("tab", { name: "Local copies", exact: true }).click();
+      await expect(page.getByRole("switch", { name: "Keep local copies" })).toBeVisible({
         timeout: 30_000,
       });
       await cacheTabs.getByRole("tab", { name: "Overview" }).click();
@@ -435,19 +440,19 @@ test.describe("settings", () => {
       await cache.scrollIntoViewIfNeeded();
       await page.screenshot({ path: testInfo.outputPath(`cache-overview-${width}.png`) });
       await cacheTabs.getByRole("tab", { name: "Activity" }).click();
-      await page.getByRole("heading", { name: "Remote file cache" }).scrollIntoViewIfNeeded();
+      await page
+        .getByRole("heading", { name: "Local copies of remote files" })
+        .scrollIntoViewIfNeeded();
       const cacheActivity = page.getByRole("tabpanel", { name: "Activity", exact: true });
       await expect(cacheActivity).toBeVisible();
       await cacheActivity.screenshot({ path: testInfo.outputPath(`cache-activity-${width}.png`) });
-      await cacheTabs.getByRole("tab", { name: "Cache limits" }).click();
-      await expect(page.getByRole("spinbutton", { name: "Maximum cache size (GB)" })).toHaveValue(
-        "10",
-      );
+      await cacheTabs.getByRole("tab", { name: "Limits" }).click();
+      await expect(page.getByRole("spinbutton", { name: "Use at most (GB)" })).toHaveValue("10");
       await cache.scrollIntoViewIfNeeded();
       await page.screenshot({ path: testInfo.outputPath(`cache-limits-${width}.png`) });
       if (width === 390) {
         const cacheSafetyNote = page.getByText(
-          "Files in use stay available until their active reads finish. Clearing does not remove your Artifacts.",
+          "Copies in use are deleted when nothing needs them. Your original files stay.",
         );
         await cacheSafetyNote.scrollIntoViewIfNeeded();
         await expect(cacheSafetyNote).toBeVisible();
@@ -565,7 +570,7 @@ test.describe("settings", () => {
       await page.setViewportSize({ width, height: 900 });
       await page.goto("/settings?section=storage", { waitUntil: "domcontentloaded" });
       await page.getByRole("tab", { name: "Usage", exact: true }).click();
-      await expect(page.getByRole("heading", { name: "Storage insights" })).toBeVisible({
+      await expect(page.getByRole("heading", { name: "Space in use" })).toBeVisible({
         timeout: 45_000,
       });
       await expect(page.getByRole("button", { name: /Uncollected/ })).toBeVisible({
@@ -761,7 +766,7 @@ test.describe("settings", () => {
       await expect(form).toBeVisible({ timeout: 45_000 });
       await expect(full).toBeVisible({ timeout: 45_000 });
       const backupCard = page.getByRole("group", { name: "Check a backup", exact: true });
-      await expect(backupCard.getByRole("button", { name: "Verify" })).toBeVisible();
+      await expect(backupCard.getByRole("button", { name: "Check" })).toBeVisible();
       await expect(page.getByRole("heading", { name: "Similar models" })).toHaveCount(0);
       await page.getByRole("heading", { name: "Check your files now" }).scrollIntoViewIfNeeded();
       await page.screenshot({
@@ -774,7 +779,7 @@ test.describe("settings", () => {
       await expect(form.getByLabel("Time zone")).toBeVisible();
       await form.scrollIntoViewIfNeeded();
       await form.screenshot({ path: testInfo.outputPath(`maintenance-schedule-${width}.png`) });
-      await expect(form.getByLabel("Start delay maximum (seconds)")).toBeVisible();
+      await expect(form.getByLabel("Start up to this many seconds later")).toBeVisible();
       await form.screenshot({ path: testInfo.outputPath(`maintenance-advanced-${width}.png`) });
       await full.getByRole("switch", { name: "Full check Run automatically" }).click();
       await expect(full.getByLabel("Frequency")).toBeVisible();
@@ -983,28 +988,13 @@ test.describe("settings", () => {
 
   test("create and revoke an API key", async ({ page }) => {
     const keyName = `e2e-key-${Date.now()}`;
-    await page.goto("/settings");
-    await page.getByRole("button", { name: "Users & Access" }).click();
+    await createApiKey(page, keyName);
+    await expect(apiKeyRow(page, keyName)).toBeVisible();
 
-    // The key-name field is the input next to the Generate button (pre-filled).
-    const keyField = page.getByLabel("Key name");
-    await keyField.fill(keyName);
-    await page.getByRole("button", { name: "Generate" }).click();
-
-    // One-time secret is shown, and the key appears in the active list.
-    await expect(page.getByText("It will only be shown once.")).toBeVisible();
-    await expect(page.getByText(keyName)).toBeVisible();
-
-    await page.getByRole("button", { name: "Dismiss this secret", exact: true }).click();
-    const key = page.getByRole("group", { name: `API key: ${keyName}`, exact: true });
-    await key.getByRole("button", { name: "Revoke API key", exact: true }).click();
-    await page
-      .getByRole("dialog", { name: "Revoke this API key?", exact: true })
-      .getByRole("button", { name: "Revoke API key", exact: true })
-      .click();
-    await expect(key).toHaveCount(0);
+    await revokeApiKey(page, keyName);
     await page.reload();
-    await expect(key).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Create key", exact: true })).toBeEnabled();
+    await expect(apiKeyRow(page, keyName)).toHaveCount(0);
   });
 
   test("edits a metric from its sample value on the model card", async ({ page }, testInfo) => {
@@ -1096,16 +1086,20 @@ test.describe("settings", () => {
       page.waitForResponse(
         (r) => r.url().endsWith("/api/v1/backups") && r.request().method() === "POST",
       ),
-      page.getByRole("button", { name: "Backup now" }).click(),
+      page.getByRole("button", { name: "Back up now" }).click(),
     ]);
     const metadata = await backupFromAccepted(page, created);
     await expect(page.getByText(/Backup created/)).toBeVisible();
 
-    // The new backup shows up in the Restore-backup list with a Download action.
-    const backupRow = page.locator("div.grid").filter({ hasText: metadata.backup_id }).last();
-    await expect(backupRow.getByRole("button", { name: "Download" })).toBeVisible();
+    const row = backupRow(page, metadata);
+    await expect(row.getByRole("button", { name: "Restore", exact: true })).toBeVisible();
+    await chooseBackupAction(row, "Details");
+    const details = page.getByRole("dialog").filter({ hasText: metadata.backup_id });
+    await expect(details).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(details).toHaveCount(0);
 
-    await backupRow.getByRole("button", { name: "Delete backup" }).click();
+    await chooseBackupAction(row, "Delete backup");
     const deleted = page.waitForResponse(
       (response) =>
         response.url().includes(`/api/v1/backups/${metadata.backup_id}?`) &&
@@ -1116,7 +1110,10 @@ test.describe("settings", () => {
       .getByRole("button", { name: "Delete backup" })
       .click();
     expect((await deleted).ok()).toBeTruthy();
-    await expect(page.getByText(metadata.backup_id)).toHaveCount(0);
+    const remaining = await (await page.request.get("/api/v1/backups")).json();
+    expect(remaining).not.toContainEqual(
+      expect.objectContaining({ backup_id: metadata.backup_id }),
+    );
   });
 
   test("configure automatic backups with independent destinations", async ({ page }) => {
@@ -1147,8 +1144,10 @@ test.describe("settings", () => {
       expect(seeded.status()).toBe(200);
       await page.goto("/settings?section=backup");
       await expect(page.getByLabel(`Use ${connectionName} for manual backups`)).toBeVisible();
-      await page.getByLabel("Enable automatic backups").click();
-      await page.getByLabel("Daily time (UTC)").fill("04:30");
+      await page.getByRole("switch", { name: "Back up every day", exact: true }).click();
+      const daily = new Date();
+      daily.setHours(4, 30, 0, 0);
+      await page.getByLabel("Time", { exact: true }).fill("04:30");
       await page.getByLabel("Use local storage for manual backups").click();
       await page.getByLabel(`Use ${connectionName} for automatic backups`).click();
 
@@ -1162,7 +1161,7 @@ test.describe("settings", () => {
             response.url().endsWith(`/api/v1/storage-connections/${connection.id}`) &&
             response.request().method() === "PATCH",
         ),
-        page.getByRole("button", { name: "Save backup settings" }).click(),
+        page.getByRole("button", { name: "Save changes", exact: true }).click(),
       ]);
 
       expect(policyResponse.status()).toBe(200);
@@ -1180,7 +1179,7 @@ test.describe("settings", () => {
       const connections = await connectionsResponse.json();
       const saved = connections.find((item: { id: number }) => item.id === connection.id);
       expect(config.automatic_backups_enabled).toBe(true);
-      expect(config.automatic_backup_time_utc).toBe("04:30");
+      expect(config.automatic_backup_time_utc).toBe(daily.toISOString().slice(11, 16));
       expect(config.manual_local_backup_enabled).toBe(false);
       expect(config.automatic_local_backup_enabled).toBe(true);
       expect(saved.manual_backup_enabled).toBe(true);
@@ -1378,7 +1377,7 @@ test.describe("settings", () => {
       (response) =>
         response.url().endsWith("/api/v1/backups") && response.request().method() === "POST",
     );
-    await page.getByRole("button", { name: "Backup now" }).click();
+    await page.getByRole("button", { name: "Back up now" }).click();
     const metadata = await backupFromAccepted(page, await created);
     expect(metadata.source_ref).toBeTruthy();
     await expect(page.getByText(/Backup created/)).toBeVisible();
@@ -1390,7 +1389,7 @@ test.describe("settings", () => {
         request.url().includes("/download?") &&
         new URL(request.url()).searchParams.get("source_ref") === metadata.source_ref,
     );
-    await page.getByRole("button", { name: "Download" }).first().click();
+    await chooseBackupAction(backupRow(page, metadata), "Download");
     await download;
   });
 
@@ -1415,17 +1414,11 @@ test.describe("settings", () => {
     // System card: live health + storage backend from the real backend.
     await expect(page.getByText("Database", { exact: true })).toBeVisible();
     await expect(page.getByText("Connected", { exact: true })).toBeVisible();
-    await expect(page.getByText("Storage backend", { exact: true })).toBeVisible();
-    await expect(
-      page.getByRole("group", { name: "System", exact: true }).getByText("Local", { exact: true }),
-    ).toBeVisible();
+    const system = page.getByRole("group", { name: "System", exact: true });
+    await expect(system.getByText(/^Local\b/)).toBeVisible();
     // Stat cards render counts.
     await expect(page.getByText("Models", { exact: true })).toBeVisible();
-    await expect(
-      page
-        .getByRole("group", { name: "System", exact: true })
-        .getByText("Collections", { exact: true }),
-    ).toBeVisible();
+    await expect(system.getByText(/\d+ collections?, \d+ tags?/)).toBeVisible();
   });
 
   test("restart returns the supervised API to a healthy state", async ({ page }) => {
@@ -1641,8 +1634,8 @@ test.describe("settings", () => {
     await expect(form).toBeVisible({ timeout: 45_000 });
     if ((await enabled.getAttribute("aria-checked")) !== "true") await enabled.click();
     await form.getByLabel("Frequency").selectOption("monthly");
-    await form.getByLabel("Issue notification threshold").selectOption("critical");
-    await form.getByLabel("Overdue after (minutes)").fill("45");
+    await form.getByLabel("Alert me about").selectOption("critical");
+    await form.getByLabel("Call it overdue after (minutes)").fill("45");
     const paused = form.getByRole("switch", { name: "Paused" });
     if ((await paused.getAttribute("aria-checked")) !== "true") await paused.click();
     await Promise.all([
@@ -1667,11 +1660,11 @@ test.describe("settings", () => {
       "true",
     );
     await expect(form.getByLabel("Frequency")).toHaveValue("monthly");
-    await expect(form.getByLabel("Issue notification threshold")).toHaveValue("critical");
-    await expect(form.getByLabel("Overdue after (minutes)")).toHaveValue("45");
+    await expect(form.getByLabel("Alert me about")).toHaveValue("critical");
+    await expect(form.getByLabel("Call it overdue after (minutes)")).toHaveValue("45");
     await form.getByLabel("Frequency").selectOption("weekly");
-    await form.getByLabel("Issue notification threshold").selectOption("warning");
-    await form.getByLabel("Overdue after (minutes)").fill("120");
+    await form.getByLabel("Alert me about").selectOption("warning");
+    await form.getByLabel("Call it overdue after (minutes)").fill("120");
     // Restore the safe default in the shared backend after proving persistence.
     await enabled.click();
     await Promise.all([
@@ -1690,30 +1683,28 @@ test.describe("settings", () => {
     try {
       await page.goto("/settings?section=storage");
       await page.getByRole("tab", { name: "Usage", exact: true }).click();
-      await expect(page.getByRole("heading", { name: "Storage insights" })).toBeVisible();
+      await expect(page.getByRole("heading", { name: "Space in use" })).toBeVisible();
       const [measurement] = await Promise.all([
         page.waitForResponse(
           (response) =>
             response.url().endsWith("/api/v1/storage/inventory/sample") &&
             response.request().method() === "POST",
         ),
-        page.getByRole("button", { name: "Refresh measurement" }).click(),
+        page.getByRole("button", { name: "Measure again" }).click(),
       ]);
       expect(measurement.status()).toBe(200);
       await page.getByText("Measurement details").click();
-      await expect(
-        page.getByText(/Provider measurement:.*Capacity evidence is known/),
-      ).toBeVisible();
+      await expect(page.getByText(/Last measured/)).toBeVisible();
       expect(existsSync(staged.path)).toBe(true);
-      await page.getByRole("button", { name: "Clean up expired staging", exact: true }).click();
+      await page
+        .getByRole("button", { name: "Delete expired temporary files", exact: true })
+        .click();
       const dialog = page.getByRole("dialog");
-      await expect(dialog).toContainText("Uncertain files are retained");
+      await expect(dialog).toContainText("If PrintStash is not sure about a file, it keeps it");
       // Opening the confirmation must not remove bytes.
       expect(existsSync(staged.path)).toBe(true);
-      await dialog.getByRole("button", { name: "Clean up", exact: true }).click();
-      await expect(
-        page.getByRole("status").filter({ hasText: "expired leases cleared" }),
-      ).toBeVisible();
+      await dialog.getByRole("button", { name: "Delete", exact: true }).click();
+      await expect(page.getByRole("status").filter({ hasText: "deleted." })).toBeVisible();
       await expect.poll(() => existsSync(staged.path)).toBe(false);
     } finally {
       const dismissed = await page.request.delete(`/api/v1/inbox/${staged.itemId}`);
@@ -1722,15 +1713,15 @@ test.describe("settings", () => {
   });
 });
 
-test.describe("Printer telemetry sampling", () => {
+test.describe("Printer readings", () => {
   test("the setup step's choice is what Settings shows after a reload", async ({ page }) => {
     const endpoint = "/api/v1/analytics/telemetry/sampling";
     const original = await (await page.request.get(endpoint)).json();
     try {
       await page.goto("/setup-telemetry");
-      await expect(page.getByRole("heading", { name: "Record printer telemetry" })).toBeVisible();
+      await expect(page.getByRole("heading", { name: "Save printer readings" })).toBeVisible();
       // The real-backend suite runs without analytics, so telemetry starts off.
-      const record = page.getByRole("switch", { name: "Record printer telemetry" });
+      const record = page.getByRole("switch", { name: "Save printer readings" });
       await expect(record).toHaveAttribute("aria-checked", "false");
       await expect(page.getByRole("radio", { name: /^60 seconds/ })).toBeDisabled();
       await record.click();
@@ -1740,16 +1731,16 @@ test.describe("Printer telemetry sampling", () => {
 
       await page.goto("/settings?section=maintenance");
       await collapseNavigationSidebar(page);
-      const card = page.getByRole("group", { name: "Printer telemetry sampling" });
+      const card = page.getByRole("group", { name: "Printer readings" });
       await expect(card.getByRole("radio", { name: /^60 seconds/ })).toBeChecked();
-      await expect(card.getByText("Current setting from: Settings")).toBeVisible();
+      await expect(card.getByText("Set in: Settings")).toBeVisible();
 
-      await card.getByRole("switch", { name: "Record printer telemetry" }).click();
+      await card.getByRole("switch", { name: "Save printer readings" }).click();
       await expect(card.getByRole("radio", { name: /^60 seconds/ })).toBeDisabled();
       await card.getByRole("button", { name: "Save", exact: true }).click();
       await expect(card.getByRole("button", { name: "Save", exact: true })).toBeDisabled();
       await page.reload();
-      await expect(card.getByRole("switch", { name: "Record printer telemetry" })).toHaveAttribute(
+      await expect(card.getByRole("switch", { name: "Save printer readings" })).toHaveAttribute(
         "aria-checked",
         "false",
       );
@@ -1767,7 +1758,7 @@ test.describe("Printer telemetry sampling", () => {
   });
 });
 
-test.describe("Printer telemetry retention", () => {
+test.describe("How long to keep printer readings", () => {
   test("confirms a shorter telemetry retention period before persisting it", async ({ page }) => {
     const endpoint = "/api/v1/analytics/telemetry/retention";
     const original = await (await page.request.get(endpoint)).json();
@@ -1775,13 +1766,13 @@ test.describe("Printer telemetry retention", () => {
       await page.goto("/settings?section=maintenance");
       await collapseNavigationSidebar(page);
 
-      const card = page.getByRole("group", { name: "Printer telemetry retention" });
+      const card = page.getByRole("group", { name: "How long to keep printer readings" });
       const selection = card.getByRole("combobox", { name: /Keep readings for/ });
       await selection.selectOption("days");
       await card.getByRole("spinbutton", { name: "days" }).fill("30");
       await card.getByRole("button", { name: "Save", exact: true }).click();
 
-      const dialog = page.getByRole("dialog", { name: "Shorten telemetry retention?" });
+      const dialog = page.getByRole("dialog", { name: "Keep readings for less time?" });
       await expect(dialog).toBeVisible();
       await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
       expect((await (await page.request.get(endpoint)).json()).selection).toEqual(
@@ -1789,7 +1780,7 @@ test.describe("Printer telemetry retention", () => {
       );
 
       await card.getByRole("button", { name: "Save", exact: true }).click();
-      await dialog.getByRole("button", { name: "Shorten retention", exact: true }).click();
+      await dialog.getByRole("button", { name: "Delete older readings", exact: true }).click();
       await expect(card.getByRole("status")).toContainText("30 days");
       await page.reload();
       await expect(card.getByRole("status")).toContainText("30 days");

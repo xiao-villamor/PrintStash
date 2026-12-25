@@ -32,7 +32,7 @@ export function WorkspaceMcpMenu({
         : claude
           ? uiText("Prefill with your public MCP URL")
           : uiText("Setup guide"),
-      href: connection.isPending ? undefined : (claude ?? `${MCP_GUIDE}#claude-web`),
+      href: connection.isPending ? undefined : (claude ?? `${MCP_GUIDE}#claude-on-the-web`),
     },
     { label: uiText("ChatGPT"), hint: uiText("Manual setup"), href: CHATGPT_MCP_GUIDE },
     { label: uiText("Other AI assistants"), href: MCP_GUIDE, dividerBefore: true },

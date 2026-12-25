@@ -3,13 +3,15 @@
 import hashlib
 import io
 from dataclasses import dataclass
+from pathlib import Path
 
 import boto3
 import pytest
 from botocore.stub import Stubber
 
-from app.modules.backups.backup import contracts, targets
+from app.modules.backups.backup import contracts, creation, targets
 from tests.factories import build_owned_storage_object
+from tests.integration._backup_harness import seed_model_with_blob
 
 
 @dataclass
@@ -49,6 +51,13 @@ class RemoteArchive:
 
 
 @pytest.fixture
+def archive_bytes(backup_env) -> bytes:
+    """One real archive of a vault holding one model."""
+    seed_model_with_blob(backup_env, name="Uploaded", content=b"solid uploaded\n")
+    return Path(creation.create_backup().path).read_bytes()
+
+
+@pytest.fixture
 def remote_archive(backup_env, monkeypatch):
     """Real SQL ownership; boto validates every conditional SDK request."""
     client = boto3.client(
@@ -58,10 +67,10 @@ def remote_archive(backup_env, monkeypatch):
         aws_access_key_id="test-access",
         aws_secret_access_key="test-secret",
     )
-    target = targets._BackupS3Target(
+    target = targets.BackupS3Target(
         client, "archive-bucket", "signature", "provider-ref"
     )
-    monkeypatch.setattr(targets, "_get_backup_s3_target", lambda: target)
+    monkeypatch.setattr(targets, "configured_s3_target", lambda: target)
     with Stubber(client) as stub:
 
         def create(payload=b"an archive body", **changes):

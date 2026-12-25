@@ -18,7 +18,7 @@ from app.db.models.energy_alerts import (
     EnergyIdleInterval,
 )
 from app.db.session import get_session_factory
-from app.modules.printing import printer_hub
+from app.modules.printing import printer_hub, run_reconciliation
 from app.modules.printing.energy import alerts
 from app.modules.printing.printer_hub import PrinterHub
 from app.modules.printing.printer_provider import PrinterProviderClient
@@ -80,6 +80,7 @@ def clock(monkeypatch: pytest.MonkeyPatch) -> Clock:
     clock = Clock()
     monkeypatch.setattr(printer_hub, "time", clock)
     monkeypatch.setattr(printer_hub, "utcnow", clock.utcnow)
+    monkeypatch.setattr(run_reconciliation, "utcnow", clock.utcnow)
     return clock
 
 

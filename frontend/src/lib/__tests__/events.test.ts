@@ -8,7 +8,9 @@
  * reconnect re-follows every Model a view still shows, because the server
  * forgot the old connection's subscriptions. A frame it does not understand is
  * ignored rather than guessed at; a newer server may send kinds this build
- * predates.
+ * predates. The server also closes the socket once the access behind it was
+ * revoked; asking for the next ticket is what tells an ended session from a
+ * smaller one.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -293,6 +295,17 @@ describe("followModel", () => {
     expect(socket.sent()).toEqual([JSON.stringify({ subscribe: "model:3" })]);
   });
 
+  it("hears only its own Model change", async () => {
+    const heard = vi.fn<(notice: EventNotice) => void>();
+    follow(3, heard);
+    const socket = await connected();
+
+    socket.frame(JSON.stringify({ type: "model", model_id: 4 }));
+    socket.frame(JSON.stringify({ type: "model", model_id: 3 }));
+
+    expect(heard.mock.calls).toEqual([[{ type: "model", model_id: 3 }]]);
+  });
+
   it("hears only its own Model's derivatives", async () => {
     const heard = vi.fn<(notice: EventNotice) => void>();
     follow(3, heard);
@@ -444,6 +457,46 @@ describe("the default connection", () => {
     await vi.advanceTimersByTimeAsync(1_000);
 
     expect(FakeWebSocket.last).not.toBe(first);
+  });
+
+  describe("closed by the server after a revocation", () => {
+    async function closedByServer(): Promise<FakeWebSocket> {
+      subscribe(vi.fn<(notice: EventNotice) => void>());
+      await vi.advanceTimersByTimeAsync(0);
+      const ws = FakeWebSocket.last!;
+      ws.onopen?.();
+      ws.onclose?.();
+      return ws;
+    }
+
+    it("signs out after one refused ticket when the session has ended", async () => {
+      const { isLoggedIn } = await import("@/lib/auth-store");
+      const ws = await closedByServer();
+      const refused = vi.fn<(url: string) => Promise<Response>>(
+        async () =>
+          new Response(JSON.stringify({ detail: "not_authenticated" }), {
+            status: 401,
+            headers: { "content-type": "application/json" },
+          }),
+      );
+      vi.stubGlobal("fetch", refused);
+
+      await vi.advanceTimersByTimeAsync(120_000);
+
+      expect(refused.mock.calls.map(([url]) => url)).toEqual(["/api/v1/events/ticket"]);
+      expect(isLoggedIn()).toBe(false);
+      expect(FakeWebSocket.last).toBe(ws);
+    });
+
+    it("stays signed in when only part of the access was withdrawn", async () => {
+      const { isLoggedIn } = await import("@/lib/auth-store");
+      const ws = await closedByServer();
+
+      await vi.advanceTimersByTimeAsync(1_000);
+
+      expect(FakeWebSocket.last).not.toBe(ws);
+      expect(isLoggedIn()).toBe(true);
+    });
   });
 });
 

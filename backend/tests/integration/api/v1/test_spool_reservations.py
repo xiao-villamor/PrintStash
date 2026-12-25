@@ -334,6 +334,66 @@ def _enqueue(client, headers, artifact, printer, target):
 
 
 class TestReservationPreview:
+    def test_rechecks_the_routed_printer_after_observing_stock(
+        self,
+        client,
+        auth_headers,
+        db_session,
+        prepared_artifact,
+        inventory,
+        monkeypatch,
+    ):
+        import asyncio
+
+        from app.db.models import (
+            PrinterDispatchLease,
+            PrinterProvider,
+            PrintJob,
+            PrintJobState,
+        )
+        from app.modules.printing import printer_jobs, printer_provider
+        from app.modules.storage.storage_backend.runtime import get_backend
+        from tests.factories import build_printer
+        from tests.fakes.ready_printer import ReadyPrinter
+
+        target, _ = inventory
+        build_printer(db_session, provider=PrinterProvider.OCTOPRINT)
+        printer = build_printer(db_session)
+        registry = printer_provider.PrinterProviderRegistry(
+            {PrinterProvider.MOONRAKER: printer_provider.MoonrakerProvider}
+        )
+        monkeypatch.setattr(client.app.state, "printer_provider_registry", registry)
+        get_backend().write_bytes(b"G28\n", prepared_artifact.path)
+        draft = _draft(prepared_artifact, printer, target)
+        draft.update(strategy="least_busy", printer_id=None)
+
+        preview = client.post(ROOT + "/preview", headers=auth_headers, json=draft)
+        assert preview.status_code == 200, preview.text
+        assert preview.json()["printer_id"] == printer.id
+        assert preview.json()["state"] == "fits"
+        queued = client.post(
+            "/api/v1/fleet/queue",
+            headers=auth_headers,
+            json={
+                key: value
+                for key, value in draft.items()
+                if key not in {"mode", "quantity"}
+            },
+        )
+        assert queued.status_code == 201, queued.text
+        assert queued.json()["printer_id"] == printer.id
+        job_id = queued.json()["id"]
+
+        build = ReadyPrinter(registry)
+        assert asyncio.run(printer_jobs.dispatch_next(build)) == job_id
+        db_session.expire_all()
+        saved = db_session.get_one(PrintJob, job_id)
+        assert build.contacted == [printer.id]
+        assert saved.state == PrintJobState.STARTED
+        assert saved.printer_id == printer.id
+        build.client.start.assert_awaited_once_with(saved.remote_filename)
+        assert not db_session.exec(select(PrinterDispatchLease)).all()
+
     def test_preview_counts_copies_in_order(
         self, client, auth_headers, prepared_artifact, make_printer, inventory
     ):

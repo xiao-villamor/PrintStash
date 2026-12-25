@@ -6,12 +6,14 @@ from dataclasses import asdict
 from datetime import datetime, timedelta
 
 from printstash_core.printers import ProviderRun
-from sqlalchemy import delete, func, update
-from sqlmodel import Session, col, select
+from sqlalchemy import ColumnElement, func
+from sqlalchemy.orm import aliased
+from sqlmodel import Session, col, delete, select, update
 
 from app.core.errors import ErrorKind, OperationError
 from app.core.time import ensure_utc
 from app.db.models import (
+    AnalyticsFactKind,
     Printer,
     PrinterProvider,
     PrintJob,
@@ -27,9 +29,11 @@ from app.db.models.production_attempts import (
     ProductionAttempt,
     ProductionAttemptSource,
 )
-from app.db.models.types import DISPATCH_OUTCOME_UNKNOWN
+from app.db.models.types import DISPATCH_OUTCOME_UNKNOWN, PROVIDER_JOB_DISAPPEARED
+from app.db.scopes import trashed
 from app.db.transactions import begin_write
 from app.modules.administration.audit import insert_audited_rows
+from app.modules.analytics.outbox import record_cost_changes
 from app.modules.printing import spool_receipts, spool_reservations
 from app.modules.printing.energy import sampling
 from app.modules.printing.expenses import jobs as settlement_jobs
@@ -89,6 +93,7 @@ def record(
         .execution_options(populate_existing=True)
     ).one_or_none()
     first_observation = attempt is None
+    previous_facts = _costed_run(attempt)
     previous_state = attempt.state if attempt is not None else None
     previous_material = attempt.gcode_material_evidence if attempt is not None else None
     if attempt is None:
@@ -119,6 +124,10 @@ def record(
         end_observed=end_observed if end_observed is not None else first_observation,
     )
     _set_window(attempt)
+    if _costed_run(attempt) != previous_facts:
+        session.flush()
+        assert attempt.id is not None
+        record_cost_changes(session, AnalyticsFactKind.COST_ATTEMPT, [attempt.id])
     if (
         first_observation
         and attempt.source is not ProductionAttemptSource.PRINTER_HISTORY
@@ -140,6 +149,19 @@ def record(
             session, job, production_attempt_id=attempt.id, receipt_id=receipt_id
         )
     return attempt
+
+
+def _costed_run(attempt: ProductionAttempt | None) -> tuple[object, ...] | None:
+    """What cost reports show of a finished run besides its receipt."""
+    if attempt is None or attempt.state not in TERMINAL or attempt.finished_at is None:
+        return None
+    return (
+        attempt.state,
+        attempt.started_at,
+        attempt.finished_at,
+        attempt.printer_id,
+        attempt.model_id,
+    )
 
 
 def _new_attempt(
@@ -321,7 +343,7 @@ def reconcile_history(
 ) -> bool:
     """Recover late provider facts without reopening a reused job or its cost."""
     fields = attempt.model_dump()
-    if attempt.error == "provider_job_disappeared":
+    if attempt.error == PROVIDER_JOB_DISAPPEARED:
         attempt.state = state
         attempt.error = None
         if state is PrintJobState.COMPLETED:
@@ -421,13 +443,13 @@ def retire_for_retry(session: Session, job: PrintJob) -> None:
     job.cost = None
     job.production_rates = None
     job.production_cost = None
-    session.execute(
+    session.exec(
         delete(PrintJobSpool).where(
             col(PrintJobSpool.print_job_id) == job.id,
             col(PrintJobSpool.role) == PrintSpoolRole.REPORTED,
         )
     )
-    session.execute(
+    session.exec(
         update(PrintJobFeedAssignment)
         .where(col(PrintJobFeedAssignment.job_id) == job.id)
         .values(
@@ -447,12 +469,14 @@ def replays_retired_run(
     *,
     terminal: bool,
 ) -> bool:
-    """Recognize a late live report even after its PrintJob has been requeued."""
+    """Recognize a late live report after its PrintJob was requeued or removed."""
     if started_at is None and not terminal:
         return False
+    retired = ~col(ProductionAttempt.is_current)
+    if run_id is not None and started_at is not None:
+        retired |= finished_outside_history()
     query = select(col(ProductionAttempt.id)).where(
-        col(ProductionAttempt.printer_id) == printer_id,
-        ~col(ProductionAttempt.is_current),
+        col(ProductionAttempt.printer_id) == printer_id, retired
     )
     if run_id is None or started_at is None:
         query = query.where(col(ProductionAttempt.remote_filename) == filename)
@@ -473,7 +497,47 @@ def replays_retired_run(
                 start - tolerance, start + tolerance
             )
         )
+    if run_id is not None and started_at is not None:
+        provider = col(ProductionAttempt.provider)
+        named = query.where(provider.in_(tuple(PrinterProvider)))
+        legacy = query.where(provider.is_(None))
+        return session.exec(select(named.union_all(legacy).exists())).one()
     return session.exec(query.limit(1)).first() is not None
+
+
+def finished_outside_history() -> ColumnElement[bool]:
+    """Finished executions whose PrintJob was purged or deleted from history."""
+    job = aliased(PrintJob)
+    deleted = (
+        select(job.id).where(job.id == ProductionAttempt.job_id, trashed(job)).exists()
+    )
+    return col(ProductionAttempt.state).in_(TERMINAL) & (
+        col(ProductionAttempt.job_id).is_(None) | deleted
+    )
+
+
+def last_run_outside_history(
+    session: Session, printer_id: int
+) -> ProductionAttempt | None:
+    """The printer's last finished execution, when no PrintJob shows it any more."""
+    last = (
+        select(col(ProductionAttempt.id))
+        .where(
+            ProductionAttempt.printer_id == printer_id,
+            col(ProductionAttempt.state).in_(TERMINAL),
+            col(ProductionAttempt.finished_at).is_not(None),
+        )
+        .order_by(
+            col(ProductionAttempt.finished_at).desc(), col(ProductionAttempt.id).desc()
+        )
+        .limit(1)
+        .scalar_subquery()
+    )
+    return session.exec(
+        select(ProductionAttempt).where(
+            ProductionAttempt.id == last, finished_outside_history()
+        )
+    ).one_or_none()
 
 
 def historical_attempt(

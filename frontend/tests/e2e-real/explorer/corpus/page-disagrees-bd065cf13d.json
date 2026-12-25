@@ -1,0 +1,68 @@
+{
+  "id": "page-disagrees-bd065cf13d",
+  "status": "fixed",
+  "class": "product",
+  "priority": "medium",
+  "note": "The answer to a tag gets lost, although it was saved. The page still has the old version, so the next tag is refused, and the page goes on showing it. The same defect as in page-disagrees-f6f1512ed1, reached without anybody refusing the tag on purpose. Fixed: the page lists the saved tags only, and names what could not be saved beside them. It also takes over what a lost answer had saved, so the next tag is saved.",
+  "failure": "page-disagrees | tags at /models/# | shows the tag of the last step",
+  "commit": "19325f04d8eb25d1e16c110de291a65d0416a86c",
+  "changed": false,
+  "seed": 929292,
+  "generator": {
+    "name": "seeded",
+    "version": "1"
+  },
+  "startState": "stocked",
+  "sequence": [
+    {
+      "act": "delete-collection",
+      "collection": "tools",
+      "trouble": "slow"
+    },
+    {
+      "act": "open-model",
+      "model": "anvil"
+    },
+    {
+      "act": "tag",
+      "model": "anvil",
+      "tags": [],
+      "tag": "petg",
+      "trouble": "answer-lost"
+    },
+    {
+      "act": "tag",
+      "model": "anvil",
+      "tags": ["petg"],
+      "tag": "spare",
+      "trouble": "slow"
+    }
+  ],
+  "minimal": [
+    {
+      "act": "open-model",
+      "model": "anvil"
+    },
+    {
+      "act": "tag",
+      "model": "anvil",
+      "tags": [],
+      "tag": "petg",
+      "trouble": "answer-lost"
+    },
+    {
+      "act": "tag",
+      "model": "anvil",
+      "tags": ["petg"],
+      "tag": "spare"
+    }
+  ],
+  "discrepancies": [
+    {
+      "kind": "page-disagrees",
+      "subject": "tags at /models/1?return=[hidden]",
+      "expected": "petg",
+      "found": "petg, spare"
+    }
+  ]
+}

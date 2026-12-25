@@ -147,13 +147,10 @@ find. Keep captures and observations in the task's private `reports/` folder.
 
 ## Rest checks that must always pass
 
-At 1920×1080 (the user's real resolution) on the views below, `rest` has zero
-`clipped-at-rest` and zero `grid-overflow`:
-
-- mixed: `/?c=printstash-data%2Fprintstash-data&type=all&sort=date-desc&cid=2`
-- folder with collections: `/?type=all&sort=date-desc&c=printstash-data%2Fprintstash-data%2Forganization&cid=8`
-- leaf: `/?c=printstash-data%2Fprintstash-data%2Forganization%2Fgridfinity%2Fmodern-case%2F4x4x6&type=all&sort=date-desc&cid=15`
-- many models, one row: `/?type=all&sort=date-desc&c=printstash-data%2Fprintstash-data%2Frandom%2Frocky&cid=25`
+At 1920×1080 the `rest` scenario has zero `clipped-at-rest` and zero
+`grid-overflow` on four kinds of view in the library you test with: a folder that
+mixes collections and Models, a folder of collections only, a leaf folder, and a
+folder whose Models fill one row.
 
 ## Extending the tool
 

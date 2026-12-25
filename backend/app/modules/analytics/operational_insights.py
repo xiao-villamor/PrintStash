@@ -24,14 +24,15 @@ from app.db.models import (
     PrintJobState,
 )
 from app.db.scopes import live
-from app.modules.administration.runtime_config import spoolman_enabled
+from app.db.setup_state import spoolman_enabled
 from app.modules.analytics.insight_catalog import (
     FLEET_IDLE_SECONDS,
     FLEET_QUEUE_WAIT_MINUTES,
     SPOOL_JOB_LIMIT,
 )
 from app.modules.analytics.telemetry import TelemetryPrinterState
-from app.modules.media.sliced_gcode import is_container, plate_metadata
+from app.modules.derivatives.sliced_reads import plate_metadata
+from app.modules.media.sliced_gcode import is_container
 from app.modules.printing.spoolman import SpoolmanError, get_spoolman_client
 from app.modules.work.async_steps import run_async
 

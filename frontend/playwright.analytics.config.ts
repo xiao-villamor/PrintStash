@@ -15,6 +15,7 @@ export default defineConfig({
             ...server.env,
             VAULT_ANALYTICS_URL: "duckdb:///analytics.duckdb",
             VAULT_ANALYTICS_TELEMETRY_ENABLED: "true",
+            VAULT_ANALYTICS_TELEMETRY_INTERVAL: "5s",
           },
         }
       : server.command.includes("start-mock-printer.sh")

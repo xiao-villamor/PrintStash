@@ -15,6 +15,7 @@ from sqlalchemy.orm import lazyload
 from sqlmodel import Session, col, select
 
 from app.db.models import File, FileType, Model
+from app.db.scopes import live
 from app.modules.storage.storage_backend.contracts import (
     StorageBackend,
     StorageCollisionError,
@@ -169,7 +170,7 @@ def represent_active_version(session: Session, model: Model) -> None:
         .where(
             File.design_version_id == model.active_design_version_id,
             col(File.thumbnail_path).is_not(None),
-            col(File.deleted_at).is_(None),
+            live(File),
         )
         .order_by(col(File.id).asc())
     ).all()

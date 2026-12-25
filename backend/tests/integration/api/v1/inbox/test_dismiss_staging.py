@@ -46,7 +46,9 @@ from app.db.models import (
     StagingLease,
     User,
 )
-from app.modules.ingestion import inbox
+from app.modules.ingestion.inbox import capture_sessions, capture_slots, intake
+from app.modules.ingestion.staging_leases import capture_slot_staging_path
+from app.modules.storage.storage_backend.runtime import get_backend
 from app.modules.storage.storage_deletion import process_storage_delete_intents
 from tests.factories import build_file, build_model
 from tests.integration.api.v1.inbox.conftest import CANONICAL_URL, slot_payload
@@ -61,7 +63,7 @@ def staging(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 def _browser_capture(session: Session, owner: User) -> InboxItem:
     """A staged browser upload: real bytes on disk, with a lease over them."""
-    return inbox.create_browser_upload(
+    return intake.create_browser_upload(
         session,
         owner,
         source_url=CANONICAL_URL,
@@ -89,10 +91,10 @@ class TestUploadSlotCapture:
         self, client: TestClient, db_session: Session, make_user, headers_for
     ) -> None:
         owner = make_user("dismiss-uploaded-capture")
-        row, slots = inbox.create_capture_upload_slots(
+        row, slots = capture_sessions.create_capture_upload_slots(
             db_session, owner, slot_payload()
         )
-        inbox.upload_capture_slot(
+        capture_slots.upload_capture_slot(
             db_session,
             slots[0],
             stream=BytesIO(b"slot-owned"),
@@ -114,10 +116,10 @@ class TestUploadSlotCapture:
         # The slot is the reservation the extension uploaded against; leaving it
         # behind is a row pointing at a capture nobody can reach any more.
         owner = make_user("dismiss-uploaded-slot")
-        row, slots = inbox.create_capture_upload_slots(
+        row, slots = capture_sessions.create_capture_upload_slots(
             db_session, owner, slot_payload()
         )
-        slot = inbox.upload_capture_slot(
+        slot = capture_slots.upload_capture_slot(
             db_session,
             slots[0],
             stream=BytesIO(b"slot-owned"),
@@ -142,10 +144,10 @@ class TestUploadSlotCapture:
         nothing will ever collect — it is only visible as storage that grows.
         """
         owner = make_user("dismiss-uploaded-blob")
-        row, slots = inbox.create_capture_upload_slots(
+        row, slots = capture_sessions.create_capture_upload_slots(
             db_session, owner, slot_payload()
         )
-        slot = inbox.upload_capture_slot(
+        slot = capture_slots.upload_capture_slot(
             db_session,
             slots[0],
             stream=BytesIO(b"slot-owned"),
@@ -160,17 +162,17 @@ class TestUploadSlotCapture:
         client.delete(f"/api/v1/inbox/{row.id}", headers=headers_for(owner))
 
         assert process_storage_delete_intents().completed == 1
-        assert not inbox.get_backend().exists(storage_key)
+        assert not get_backend().exists(storage_key)
 
     def test_keeps_the_model_the_capture_already_imported(
         self, client: TestClient, db_session: Session, make_user, headers_for
     ) -> None:
         # The queue is a to-do list; dismissing an entry is not a delete.
         owner = make_user("dismiss-uploaded-keeps-model")
-        row, slots = inbox.create_capture_upload_slots(
+        row, slots = capture_sessions.create_capture_upload_slots(
             db_session, owner, slot_payload()
         )
-        inbox.upload_capture_slot(
+        capture_slots.upload_capture_slot(
             db_session,
             slots[0],
             stream=BytesIO(b"slot-owned"),
@@ -450,3 +452,46 @@ class TestAmbiguousJobLeases:
         assert retained.state == InboxItemState.FAILED
         assert retained.job_id == job.id
         assert retained.staging_key is None
+
+
+class TestStagingOnAnInheritingAclDataset:
+    """TrueNAS NFSv4 datasets turn PrintStash's private directories into 0770.
+
+    An inheritable `group@` entry overrides the mode `mkdir` asks for, so the
+    staging quarantine came out group-accessible and every dismissal of a
+    capture with staged bytes failed with `409 staging_cleanup_failed` (#836).
+    """
+
+    def test_deletes_a_capture_with_a_partial_upload(
+        self,
+        client: TestClient,
+        db_session: Session,
+        user_headers,
+        inherited_group_access,
+    ) -> None:
+        headers = user_headers("dismiss-acl-dataset")
+        partial = b"0123456789abcdef"
+        created = client.post(
+            "/api/v1/inbox/capture-upload-slots",
+            headers=headers,
+            json=slot_payload(partial).model_dump(mode="json"),
+        )
+        assert created.status_code == 201, created.text
+        item_id = created.json()["item"]["id"]
+        [slot] = created.json()["slots"]
+        part = client.put(
+            f"/api/v1/inbox/capture-upload-slots/{slot['id']}/parts/0",
+            headers={**headers, "content-type": "application/octet-stream"},
+            content=partial[:8],
+        )
+        assert part.status_code == 200, part.text
+        spool = capture_slot_staging_path(slot["id"])
+        assert spool.parent.stat().st_mode & 0o777 == 0o770
+
+        response = client.delete(f"/api/v1/inbox/{item_id}", headers=headers)
+
+        assert response.status_code == 204, response.text
+        assert not spool.exists()
+        db_session.expire_all()
+        assert db_session.get(InboxItem, item_id).state == InboxItemState.DISMISSED
+        assert _leases_for_item(db_session, item_id) == []

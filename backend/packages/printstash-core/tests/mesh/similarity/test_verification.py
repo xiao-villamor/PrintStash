@@ -18,6 +18,36 @@ from printstash_core.mesh.similarity.verification import verify_meshes
 
 
 class TestVerifyMeshes:
+    @pytest.mark.parametrize(
+        ("iou", "surface_distance", "result"),
+        [
+            (None, 0.001, None),
+            (0.9, 0.001, None),
+            (0.93, 0.001, ("sampled", 0.93)),
+            (0.94, 0.001, ("surface", 0.8 + 0.19 * 0.94)),
+            (1, 0.001, ("surface", 0.99)),
+            (1, 0.004, ("sampled", 0.95)),
+            (1.001, 0.001, None),
+        ],
+    )
+    def test_bounds_approximate_confidence(self, iou, surface_distance, result):
+        assert (
+            verification.approximate_match(
+                voxel_iou=iou,
+                sampled_chamfer=0.01,
+                sampled_hausdorff=0.04,
+                sampled_surface_chamfer=surface_distance,
+                sampled_surface_hausdorff=0.01,
+            )
+            == result
+        )
+
+    @pytest.mark.parametrize("scale", [1.0, 2.0])
+    def test_classifies_ambiguous_reflections_conservatively(self, scale):
+        assert verification.exact_classification(
+            scale, mirrored=True, mirror_ambiguous=True
+        ) == ("remeshed", 0.99)
+
     @pytest.mark.parametrize("stretch", [1, 1.002], ids=["exact", "near-shape"])
     def test_holds_one_proximity_index_at_a_time(self, tetra, stretch, monkeypatch):
         vertices, faces = tetra
@@ -201,9 +231,10 @@ class TestVerifyMeshes:
         assert 0.9 < result.confidence < 1
 
     def test_recognizes_small_topology_repair(self, tetra, subdivide):
+        source_vertices, source_faces = tetra
         vertices, faces = subdivide(*tetra, levels=3)
         # A single microfacet is missing from an otherwise equivalent shell.
-        result = verify_meshes(*tetra, vertices, faces[:-1])
+        result = verify_meshes(source_vertices, source_faces, vertices, faces[:-1])
 
         assert result.evidence_class == "repaired"
         assert not result.exact_equivalence
@@ -212,7 +243,7 @@ class TestVerifyMeshes:
     def test_near_shape_does_not_become_identity(self, tetra, factor):
         vertices, faces = tetra
 
-        result = verify_meshes(*tetra, vertices * [1, 1, factor], faces)
+        result = verify_meshes(vertices, faces, vertices * [1, 1, factor], faces)
 
         assert result.evidence_class == "similar_shape"
         assert result.confidence < 1
@@ -232,7 +263,9 @@ class TestVerifyMeshes:
     def test_does_not_infer_mirror_history_from_surface_triangulation(self, cube):
         vertices, faces = cube
 
-        result = verify_meshes(*cube, vertices * [-1, 1, 1], faces, sample_points=256)
+        result = verify_meshes(
+            vertices, faces, vertices * [-1, 1, 1], faces, sample_points=256
+        )
 
         assert result.mirror_ambiguous
         assert result.evidence_class == "remeshed"

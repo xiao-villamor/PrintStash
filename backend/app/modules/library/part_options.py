@@ -7,7 +7,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from sqlalchemy import func
-from sqlmodel import Session, delete, select
+from sqlmodel import Session, col, delete, select
 
 from app.db.models import (
     File,
@@ -66,9 +66,9 @@ def read_for_model(
 ) -> list[PartGroupRead]:
     rows = session.exec(
         select(PartGroup, PartOption)
-        .join(PartOption, PartOption.part_group_id == PartGroup.id)
+        .join(PartOption, col(PartOption.part_group_id) == col(PartGroup.id))
         .where(PartGroup.model_id == model_id)
-        .order_by(PartGroup.sort_order.asc(), PartOption.sort_order.asc())  # type: ignore[attr-defined]
+        .order_by(col(PartGroup.sort_order).asc(), col(PartOption.sort_order).asc())
     ).all()
     legacy_file_ids = {
         option.file_id for _group, option in rows if option.file_id is not None
@@ -76,7 +76,7 @@ def read_for_model(
     legacy_files = {
         row.id: row
         for row in (
-            session.exec(select(File).where(File.id.in_(legacy_file_ids))).all()
+            session.exec(select(File).where(col(File.id).in_(legacy_file_ids))).all()
             if legacy_file_ids
             else []
         )
@@ -92,7 +92,7 @@ def read_for_model(
         row.id: row
         for row in (
             session.exec(
-                select(Model).where(Model.id.in_(option_model_ids), live(Model))
+                select(Model).where(col(Model.id).in_(option_model_ids), live(Model))
             ).all()
             if option_model_ids
             else []
@@ -101,9 +101,9 @@ def read_for_model(
     file_counts: dict[int, tuple[int, int]] = defaultdict(lambda: (0, 0))
     if option_model_ids:
         for member_id, file_type, count in session.exec(
-            select(File.model_id, File.file_type, func.count(File.id))
-            .where(File.model_id.in_(option_model_ids), live(File))  # type: ignore[union-attr]
-            .group_by(File.model_id, File.file_type)
+            select(File.model_id, File.file_type, func.count(col(File.id)))
+            .where(col(File.model_id).in_(option_model_ids), live(File))
+            .group_by(col(File.model_id), col(File.file_type))
         ).all():
             source_count, gcode_count = file_counts[int(member_id)]
             if file_type == FileType.GCODE:
@@ -170,7 +170,7 @@ def _remove_option(session: Session, option: PartOption | None) -> None:
     siblings = session.exec(
         select(PartOption)
         .where(PartOption.part_group_id == group.id, PartOption.id != option.id)
-        .order_by(PartOption.sort_order.asc())  # type: ignore[attr-defined]
+        .order_by(col(PartOption.sort_order).asc())
     ).all()
     if len(siblings) < 1:
         session.delete(group)
@@ -207,8 +207,8 @@ def _member_graph(
 ) -> dict[int, set[int]]:
     stmt = (
         select(PartGroup.model_id, PartOption.model_id)
-        .join(PartOption, PartOption.part_group_id == PartGroup.id)
-        .where(PartOption.model_id.is_not(None))
+        .join(PartOption, col(PartOption.part_group_id) == col(PartGroup.id))
+        .where(col(PartOption.model_id).is_not(None))
     )
     if replacing_model_id is not None:
         stmt = stmt.where(PartGroup.model_id != replacing_model_id)
@@ -289,7 +289,7 @@ def replace_for_model(
     files = (
         session.exec(
             select(File).where(
-                File.id.in_(file_ids), File.model_id == model_id, live(File)
+                col(File.id).in_(file_ids), File.model_id == model_id, live(File)
             )
         ).all()
         if file_ids
@@ -301,7 +301,9 @@ def replace_for_model(
         raise PartOptionsError("part_option_artifact_not_source")
 
     member_models = (
-        session.exec(select(Model).where(Model.id.in_(model_ids), live(Model))).all()
+        session.exec(
+            select(Model).where(col(Model.id).in_(model_ids), live(Model))
+        ).all()
         if model_ids
         else []
     )
@@ -310,9 +312,9 @@ def replace_for_model(
     conflicts = (
         session.exec(
             select(PartOption.model_id)
-            .join(PartGroup, PartGroup.id == PartOption.part_group_id)
+            .join(PartGroup, col(PartGroup.id) == col(PartOption.part_group_id))
             .where(
-                PartOption.model_id.in_(model_ids),  # type: ignore[union-attr]
+                col(PartOption.model_id).in_(model_ids),
                 PartGroup.model_id != model_id,
             )
         ).all()
@@ -326,9 +328,9 @@ def replace_for_model(
 
     existing_group_ids = select(PartGroup.id).where(PartGroup.model_id == model_id)
     session.exec(
-        delete(PartOption).where(PartOption.part_group_id.in_(existing_group_ids))
+        delete(PartOption).where(col(PartOption.part_group_id).in_(existing_group_ids))
     )
-    session.exec(delete(PartGroup).where(PartGroup.model_id == model_id))
+    session.exec(delete(PartGroup).where(col(PartGroup.model_id) == model_id))
     session.flush()
 
     for group_order, (group_name, group_key, options) in enumerate(normalized):

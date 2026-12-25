@@ -943,6 +943,28 @@ class TestIndexProcessor:
 
 
 class TestClaim:
+    def test_breaks_activity_ties_by_generation_id(
+        self, db_session, generation_setup, make_embedding_space, make_index_generation
+    ):
+        space = make_embedding_space(modality="text", profile="semantic_text")
+        activity = utcnow()
+        active = make_index_generation(
+            space, version_token="a" * 32, last_activity_at=activity
+        )
+        make_index_generation(
+            space,
+            active=False,
+            state="building",
+            building_profile_key="text/semantic_text",
+            version_token="b" * 32,
+            last_activity_at=activity,
+        )
+
+        leased = indexing.claim(db_session)
+
+        assert leased is not None
+        assert leased[0] == active.id
+
     def test_reclaims_an_expired_worker_lease(self, db_session, generation_setup):
         actor, endpoint = generation_setup
         proposal = generations.prepare(
@@ -962,6 +984,11 @@ class TestClaim:
 
         assert second[0] == first[0] == proposal.id
         assert second[1] != first[1]
+
+        indexing.release(db_session, *first)
+        db_session.refresh(row)
+        assert row.lease_token == second[1]
+        assert row.lease_expires_at is not None
 
     def test_preserves_a_live_worker_lease(self, db_session, generation_setup):
         actor, endpoint = generation_setup

@@ -2,7 +2,7 @@ import { splitUnit } from "@/lib/statistics-readings";
 
 /**
  * The chart grammar every PrintStash chart shares, in Statistics, cost reports
- * and on the printer: one faint horizontal guide colour, 11px mono tick labels
+ * and on the printer: one dotted horizontal guide colour, 11px mono tick labels
  * with the unit in the caption, 2px lines, a dashed hover rule over lines and a
  * faint column over bars, and a dot ringed in the card colour on the hovered
  * reading. Components in `@/components/ui/chart` draw the fill, key and hover
@@ -13,7 +13,11 @@ export const CHART_TICK = {
   fontSize: 12,
   fill: "var(--muted-foreground)",
 } as const;
-export const CHART_GRID = { vertical: false, stroke: "var(--chart-grid)" } as const;
+export const CHART_GRID = {
+  vertical: false,
+  stroke: "var(--chart-grid)",
+  strokeDasharray: "2 4",
+} as const;
 export const CHART_LINE_CURSOR = {
   stroke: "var(--muted-foreground)",
   strokeWidth: 1,

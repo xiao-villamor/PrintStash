@@ -6,7 +6,8 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Callable, Literal, Optional
+from types import ModuleType
+from typing import TYPE_CHECKING, Callable, Literal, Optional
 
 from printstash_core.mesh import rasterizer as _core
 from printstash_core.mesh.floor_grid import floor_grid_painter
@@ -73,16 +74,18 @@ def _cpu_kernels(*, studio: bool) -> Iterator[_core.Rasteriser]:
         yield native_camera.StudioRasteriser()
 
 
-def _select_view_rotation(verts: Any, _np: Any, *, reference: bool = False) -> Any:
+def _select_view_rotation(
+    verts: _core.FloatArray, _np: ModuleType, *, reference: bool = False
+) -> _core.FloatArray:
     return _core._select_view_rotation(verts, reference=reference)
 
 
-def _front_rotation_for_thin_axis(thin_axis: int, _np: Any) -> Any:
+def _front_rotation_for_thin_axis(thin_axis: int, _np: ModuleType) -> _core.FloatArray:
     return _core._front_rotation_for_thin_axis(thin_axis)
 
 
 def render_thumbnail(
-    load_mesh: Callable[[Path], Any],
+    load_mesh: Callable[[Path], RenderableMesh],
     path: Path,
     width: int = 640,
     height: int = 480,
@@ -93,7 +96,7 @@ def render_thumbnail(
 
 
 def render_mesh_thumbnail(
-    mesh: Any,
+    mesh: RenderableMesh | None,
     name: str,
     width: int = 640,
     height: int = 480,

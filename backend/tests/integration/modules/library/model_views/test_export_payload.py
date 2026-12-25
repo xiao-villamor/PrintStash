@@ -36,6 +36,7 @@ from printstash_core.mesh.measurements import (
 from sqlmodel import Session, select
 
 import app.modules.library.model_views.exports as models_exports
+from app.core.time import utcnow
 from app.db.models import (
     SENTINEL_MODEL_HASH,
     ArtifactProvenanceLink,
@@ -402,6 +403,149 @@ class TestExportPayload:
         assert bounds[0] == bounds[1], max(
             sql_statements.statements, key=lambda s: s.bound_parameters
         )
+
+
+class TestExportOrder:
+    def test_orders_models_by_name(self, db_session, make_user, make_model) -> None:
+        for name in ("Vase", "Bracket", "Hinge"):
+            make_model(name)
+
+        payload = models_exports.export_payload(db_session, make_user(superuser=True))
+
+        assert [row["name"] for row in payload["models"]] == [
+            "Bracket",
+            "Hinge",
+            "Vase",
+        ]
+
+    def test_breaks_model_name_ties_by_ascending_id(
+        self, db_session, make_user, make_model, sql_statements
+    ) -> None:
+        user = make_user(superuser=True)
+        make_model("Hinge", id=30)
+        make_model("Vase", id=10)
+        make_model("Hinge", id=20)
+
+        with sql_statements.recording():
+            payload = models_exports.export_payload(db_session, user)
+
+        assert [row["id"] for row in payload["models"]] == [20, 30, 10]
+        assert any(
+            "ORDER BY models.name ASC, models.id ASC" in statement.sql
+            for statement in sql_statements.statements
+        )
+
+    def test_numbers_only_the_live_gcode_revisions(
+        self, db_session, make_user, make_model, make_file
+    ) -> None:
+        model = make_model()
+        make_file(model, file_type=FileType.GCODE, filename="third.gcode", version=9)
+        make_file(model, file_type=FileType.STL, filename="mesh.stl", version=2)
+        make_file(model, file_type=FileType.GCODE, filename="first.gcode", version=1)
+        make_file(
+            model,
+            file_type=FileType.GCODE,
+            filename="trashed.gcode",
+            version=3,
+            trashed=True,
+        )
+
+        payload = models_exports.export_payload(db_session, make_user(superuser=True))
+
+        assert [
+            (file["original_filename"], file["gcode_revision_number"])
+            for file in payload["models"][0]["files"]
+        ] == [("first.gcode", 1), ("mesh.stl", None), ("third.gcode", 2)]
+
+    def test_lists_a_files_live_tags_by_name(
+        self, db_session, make_user, make_model, make_file, make_tag, tag_file
+    ) -> None:
+        file = make_file(make_model())
+        for tag in (
+            make_tag("supported"),
+            make_tag("draft"),
+            make_tag("retired", deleted_at=utcnow()),
+        ):
+            tag_file(file, tag)
+
+        payload = models_exports.export_payload(db_session, make_user(superuser=True))
+
+        assert payload["models"][0]["files"][0]["tags"] == ["draft", "supported"]
+
+
+class TestExportScope:
+    def test_omits_a_trashed_model(self, db_session, make_user, make_model) -> None:
+        make_model("Trashed", trashed=True)
+
+        payload = models_exports.export_payload(db_session, make_user(superuser=True))
+
+        assert (payload["models"], payload["counts"]) == ([], {"models": 0, "files": 0})
+
+    def test_exports_a_model_with_nothing_attached(
+        self, db_session, make_user, make_model
+    ) -> None:
+        make_model("Loose")
+
+        payload = models_exports.export_payload(db_session, make_user(superuser=True))
+
+        [row] = payload["models"]
+        assert (row["collection"], row["collection_id"], row["tags"], row["files"]) == (
+            None,
+            None,
+            [],
+            [],
+        )
+
+    def test_reads_only_the_models_when_none_is_accessible(
+        self, db_session, make_user, make_model, sql_statements
+    ) -> None:
+        make_model("Unreachable")
+        outsider = make_user()
+
+        with sql_statements.recording():
+            models_exports.export_payload(db_session, outsider)
+
+        assert not any(
+            table in statement.sql
+            for statement in sql_statements.statements
+            for table in ("FROM files", "FROM model_provenance_sources", "FROM tags")
+        )
+
+
+class TestExportSourceImages:
+    def test_lists_the_gallery_of_a_source_by_position(
+        self, db_session, make_user, make_model, make_provenance_source, make_cover
+    ) -> None:
+        model = make_model()
+        source = make_provenance_source(model)
+        for position in (2, 0):
+            make_cover(
+                source,
+                position=position,
+                size_bytes=100 + position,
+                updated_at=COVER_UPDATED_AT,
+            )
+
+        payload = models_exports.export_payload(db_session, make_user(superuser=True))
+
+        [exported] = payload["models"][0]["provenance"]["sources"]
+        content = f"/api/v1/models/{model.id}/provenance/{source.id}/cover/content"
+        assert [
+            (image["position"], image["content_api_ref"], image["size_bytes"])
+            for image in exported["images"]
+        ] == [(0, f"{content}?position=0", 100), (2, f"{content}?position=2", 102)]
+        assert exported["cover"]["size_bytes"] == 100
+
+    def test_reports_no_cover_for_a_source_with_only_later_images(
+        self, db_session, make_user, make_model, make_provenance_source, make_cover
+    ) -> None:
+        make_cover(make_provenance_source(make_model()), position=1)
+
+        payload = models_exports.export_payload(db_session, make_user(superuser=True))
+
+        [exported] = payload["models"][0]["provenance"]["sources"]
+        assert exported["cover"] is None
+        assert [image["position"] for image in exported["images"]] == [1]
 
 
 class TestExportVolumeEvidence:

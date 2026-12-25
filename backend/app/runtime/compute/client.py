@@ -18,6 +18,7 @@ from uuid import uuid4
 
 from app.core.cancellation import checkpoint as cancellation_checkpoint
 from app.core.native_settings import settings
+from app.core.private_directory import PrivateDirectoryError, open_private_directory
 
 from .contracts import (
     Capability,
@@ -144,12 +145,10 @@ def _connect(
     if len(os.fsencode(address)) >= 104:
         raise ComputeUnavailable(Reason.BROKER_UNAVAILABLE)
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
-    if (
-        root.is_symlink()
-        or root.stat().st_uid != os.getuid()
-        or root.stat().st_mode & 0o077
-    ):
-        raise ComputeUnavailable(Reason.BROKER_UNAVAILABLE)
+    try:
+        os.close(open_private_directory(root, owner_uid=os.getuid()))
+    except PrivateDirectoryError as exc:
+        raise ComputeUnavailable(Reason.BROKER_UNAVAILABLE) from exc
 
     def checked(connection):
         try:

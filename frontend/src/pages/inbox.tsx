@@ -1,6 +1,6 @@
 import { FieldErrors } from "@/components/ui/field-errors";
 import { useFormValidation } from "@/lib/form-validation";
-import { inboxFiles, inboxProviderLabel, inboxCanImport } from "./inbox-summary";
+import { inboxFiles, inboxProviderLabel, inboxCanImport, inboxResultPath } from "./inbox-summary";
 import { ProtectedThumbnail } from "@/components/protected-thumbnail";
 import { Checkbox } from "@/components/ui/checkbox";
 import { useId, useMemo, useRef, useState, type FormEvent } from "react";
@@ -95,6 +95,7 @@ function ImportList({
         const provider = inboxProviderLabel(item) || t("inbox.sourcePreparing");
         const fileCount = inboxFiles(item).length;
         const StateIcon = stateIcon(item);
+        const resultPath = inboxResultPath(item);
         return (
           <li
             key={item.id}
@@ -195,12 +196,15 @@ function ImportList({
                     {t("inbox.retry")}
                   </Button>
                 )}
-                {item.state === "completed" &&
+                {resultPath &&
                 item.completion !== "partial" &&
-                item.results.length <= 1 &&
-                item.resulting_model_id ? (
+                (item.results.length <= 1 || item.resulting_multipart_model_id !== null) ? (
                   <Button size="xs" variant="outline" asChild>
-                    <Link href={`/models/${item.resulting_model_id}`}>{t("inbox.openModel")}</Link>
+                    <Link href={resultPath}>
+                      {item.resulting_multipart_model_id === null
+                        ? t("inbox.openModel")
+                        : t("inbox.openMultipart")}
+                    </Link>
                   </Button>
                 ) : (
                   <Button size="xs" variant="outline" asChild>

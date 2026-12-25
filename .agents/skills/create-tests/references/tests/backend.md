@@ -39,9 +39,8 @@ backend/tests/
   `tests/containers.py` — see *Real services* below), `slow` (large real files,
   long simulations). All markers are registered in `pyproject.toml`;
   `--strict-markers` is on.
-- **Lanes** (`./scripts/test.sh`): `fast` = `tests/unit tests/integration -m
-  "not slow"` · `contract` · `e2e` · `full` = everything. CI runs `full` with the
-  coverage gate.
+- **Lanes**: `./scripts/test.sh --help` lists them. PR CI runs `pr`; `fast` is the
+  local default.
 - Every directory is a package (`__init__.py`) so same-basename files in
   different tiers coexist.
 - **Never compute a path from `__file__`.** `Path(__file__).resolve().parents[2]`
@@ -71,26 +70,27 @@ between left a model that rendered but had no print time or cost.
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 from sqlmodel import Session, select
 
 from app.db.models import File, FileType, Metadata, Model
-from app.services import ingestion
+from app.modules.ingestion import ingestion
 
 FROZEN_NOW = "2026-01-01T00:00:00Z"
 BLOB_HASH = "b" * 64
 
 
 @pytest.fixture
-def model(db_session: Session) -> Model: ...        # shared by ≥2 tests
+def staged(tmp_path: Path) -> Path: ...             # shared by ≥2 tests
 
 
-def _persist(db_session: Session, model: Model, **overrides): ...  # builder
-
-
-class TestPersistArtifact:                          # ↔ ingestion.persist_artifact (integration/modules/ingestion/test_ingestion.py)
-    def test_persists_a_file_row_with_its_metadata_in_one_commit(self, db_session, model, staged):
-        file_row = ingestion.persist_artifact(db_session, model=model, staged_path=staged, ...)
+class TestPersistArtifact:                          # ↔ ingestion.persist_artifact
+    def test_persists_a_file_row_with_its_metadata_in_one_commit(self, db_session, make_model, staged):
+        file_row = ingestion.persist_artifact(
+            db_session, ingestion.ArtifactCommand(model=make_model(), staged_path=staged, ...)
+        )
 
         md = db_session.exec(select(Metadata).where(Metadata.file_id == file_row.id)).one()
         assert md.estimated_time_s == 120
@@ -103,8 +103,7 @@ class TestCanonicalPath:                            # next unit in the module
 ```
 
 - Groups are `class Test<Unit>` in the order the production module defines
-  the units; flat functions are fine for a module with a single public
-  function.
+  the units.
 - Fixtures are typed and return concrete rows; `db_session` participates so
   the row is committed and refreshed.
 - Waiting is never `time.sleep` in `unit/` or `integration/`; drive the entrypoint. In `e2e/`,
@@ -136,19 +135,18 @@ def storage(request, tmp_path): ...
   case; otherwise list the meaningful pairs explicitly.
 - Registry-derived lists over hand-copied ones; the test then guards the
   registry.
-- `pytest.param(marks=pytest.mark.xfail)` is not a way to keep a red case
-  quiet — the case is a `❌` row with an issue.
 
 ## Fixtures you get for free (`tests/conftest.py`)
 
 | Fixture | Gives you | Use for |
 | --- | --- | --- |
 | `db_session` | a `Session` on the shared in-memory SQLite engine (production pragmas, `foreign_keys=ON`) | every in-process service/query test |
-| `client` | `TestClient(app)` with hub, provider registry, `LocalTaskQueue` attached | every router test |
+| `client` | `TestClient(app)` with hub and provider registry attached | every router test |
 | `auth_headers` | bearer header for a fresh superuser with `admin` scope | admin happy paths only — it proves nothing about the 403 half of a contract |
 | `user_headers` | headers for a fresh **non**-superuser, at the scope you name | every RBAC and scope row; two identities means two calls |
 | `make_user` + `headers_for` | the user row *and* its headers | when the test also grants that user a role |
 | `app`, `hub` | the FastAPI app / a `PrinterHub` on `InProcessBus` | direct hub/service driving |
+| `work_engine` | the inline Job engine over the application's Job Definitions | Jobs and Work Sources |
 | `threaded_hub_db` | swaps in the shared-cache engine so real `asyncio.to_thread` writes can race the test's reads | tests that run the *real* polling loop |
 | `tmp_path` (autouse chdir) | cwd is a throwaway dir | anything writing relative paths |
 
@@ -161,22 +159,8 @@ reset to `_patch_engine` in the same PR** — otherwise it leaks under
 
 ## Building rows: the `make_*` fixtures
 
-`tests/integration/conftest.py` exposes a session-bound builder for every table a
-test needs — `make_model`, `make_file`, `make_printer`, `make_collection`,
-`make_inbox_item`, `make_external_library`, and the rest — plus promoted
-scenarios (`a_model_with_gcode`, `a_printer_with_a_queue`). They are the arrange
-step: **never construct a row inline, and never add a module-local `_make_*`
-helper.** `uv run pytest --fixtures -q tests/integration` lists them;
-`tests/factories/__init__.py` is the inventory.
-
-Their keywords name *state*, not columns — `trashed=`, `provider=`,
-`recommended=`, `scanning=`, `uploaded=` — because each encoding is one a
-hand-built row gets wrong in a way that **inserts cleanly and is then invisible
-to the code under test**, so the test passes against a path it never reached.
-
-Changing a production entity means changing its builder, protocol and fixture in
-the same PR. Rules, the maintenance table and the PR checklist:
-[fixtures.md](fixtures.md).
+`tests/integration/conftest.py` exposes a session-bound builder for every table.
+[fixtures.md](fixtures.md) has the rules for using and changing them.
 
 `tests/unit/conftest.py` and `tests/integration/conftest.py` install a
 **socket guard**: any real network connection raises. A test that needs a
@@ -190,6 +174,14 @@ handlers and worker threads get their own connections), `api` (async
 for Discord/ntfy/webhook/Telegram targets, `flaky_webhook_url(key)`),
 `superuser_headers`. Drive `notifications.dispatch_due()`, hub methods, and
 scan functions directly — background loops are deliberately not started.
+
+A test that needs the vault as a file starts it with `create_vault_database(path)`
+from `tests/_vault_database.py`: a copy of a new installation, schema and revision
+included. `create_all` alone leaves no revision, so every restore then pays a full
+schema comparison no installation pays. A migration test takes its starting database
+from `command.upgrade(config, "<revision>")` or `sqlite_at_revision`, which copy a
+prefix the run shares. Reach an old revision through `head` only on PostgreSQL, or
+when the downgrade is what the test proves.
 
 ## Configuration in tests
 
@@ -252,8 +244,8 @@ to `ERROR`). When the fault you need has no flag, add one to the fake — that's
 a contract-fake improvement, not a test hack.
 
 A new provider: add its credentials row to `FULL_CREDENTIALS` in the
-conformance pack (`integration/modules/printing/printer_provider/test_conformance.py`;
-it fails until you do), write `integration/modules/printing/test_<provider>.py` for
+conformance pack (`unit/modules/printing/printer_provider/test_provider_conformance.py`;
+it fails until you do), write `unit/modules/printing/test_<provider>.py` for
 normalisation, `contract/modules/printing/test_<provider>.py` against its emulator,
 and one `e2e/` flow. Update `docs/provider-support.md` for the
 support level you actually proved.
@@ -282,33 +274,16 @@ command and the readiness check are written once, so a local run and a CI run ar
 the same run.
 
 **No Docker is an error, not a skip.** If a selected test carries one of these
-markers and no daemon is reachable, `pytest_collection_finish` stops the
-session with a message naming the prerequisite. This is the rule the whole
-arrangement exists for: the previous setup passed locally with 21 tests quietly
-absent, and those 21 were the dialect-sensitive SQL, the migration path
-self-hosters upgrade through, and the S3 storage and backup destinations. A run
-that verified none of that must not look like a run that did. Selecting a subset
-that needs neither service (`./scripts/test.sh fast`, or any single unit file) is
-unaffected — the check only fires for markers a *selected* test carries. It runs
-after `-m`, `-k` and `--deselect`, and it reads real markers
-(`get_closest_marker`), never `item.keywords`, where a parameter id such as
-`[postgres]` would count as one. `tests/repo/test_resource_check.py` holds it to
-that.
-
-Containers start lazily, on the first selected test that needs one, and stop once
-at session end. A run that touches neither starts nothing.
+markers and no daemon is reachable, the session stops with a message naming the
+prerequisite. A selection that needs neither service is unaffected, and starts
+nothing. Containers start on the first test that needs one and stop once at
+session end. `tests/repo/test_resource_check.py` holds the check to that.
 
 **Writing one of these tests.** Carry the marker (or live in
 `integration/postgres/`, which gets it from the directory) and read the endpoint
 through `postgres_url()` / `s3_endpoint()` **inside a fixture or test body** —
 never as a module-level constant. A module-level read happens at import, before
 the resolver has started anything.
-
-**What is deliberately not converted.** `scripts/test_minio_migration.sh`
-rehearses a compose-level migration an operator performs by hand, and its value is
-that it runs the same commands they would; wrapping it in a Python container API
-would make it a different procedure from the one it documents. The production and
-manual-testing compose stacks are likewise not test infrastructure.
 
 Add a `postgres` case when a change introduces a query, index, constraint, or
 migration whose behaviour can differ from SQLite (JSON operators, `ON CONFLICT`,
@@ -329,100 +304,24 @@ that we expect it.
 
 ## Coverage
 
-`./scripts/test.sh coverage` — `full` under branch coverage, then the gate. Two
-pytest invocations, on purpose: the gate reads `coverage.json`, and that file is
-only written once the run it measures has finished, so a gate collected into the
-measured run could only ever judge the *previous* run's numbers. That is how a
-coverage check passes on a report predating the change it was meant to judge.
-The gate carries `pytest.mark.coverage_gate` and every other lane deselects it.
-
-Three outputs, use all three:
-
-- **term-missing** in the terminal — `1234, 1240-1243` are uncovered statements;
-  `146->136` and `142->exit` are partial branches, the arrow naming the jump that
-  never happened.
-- **`.coverage-html/index.html`** — per line and per branch, clickable, and the
-  only readable way into a module with many partials.
-- **`coverage.json`** — what the gate reads. Also the fastest way to answer "which
-  modules are worst?" without scrolling 130 rows of terminal output.
-
-`branch = true` is set in `[tool.coverage.run]`, which is what makes the numbers
-mean anything: under line coverage an `if x:` whose false path never runs counts
-as covered. The same suite reads **95.07% by lines and 93.35% with branches** —
-612 conditions that only ever went one way. `concurrency = ["thread",
-"multiprocessing"]` and `parallel = true` are there because the suite runs under
-xdist and the app uses worker threads; without them coverage loses the lines
-executed off the main thread, which reads as a gap in exactly the code that is
-hardest to test.
-
-### The gate: `tests/repo/test_coverage_floors.py`
-
-Not `--cov-fail-under`, which can only check the aggregate — and at 21,000
-statements the aggregate is blunt enough that a 900-line service can fall from
-95% to 70% and move the total by half a percent. Every module below 90% got
-there that way. The gate is therefore:
-
-- **`TOTAL_FLOOR`** — the aggregate. Fall below it and the run fails;
-  clear it by more than `TOTAL_SLACK` and the run reports a maintenance notice.
-- **`MODULE_FLOOR = 90`** — every module on its own.
-- **`PINNED_BELOW_FLOOR`** — the debt: modules that were already under the floor,
-  each pinned at what it measures so it cannot slide further. `MAX_PINNED` caps
-  the list, so new debt cannot accumulate. A module that reaches
-  `MODULE_FLOOR` is reported for pin removal and cap maintenance.
-- **`test_covers_the_whole_application_package`** — a module that no test imports
-  appears in no report, and an absent row reads as 100% rather than the 0% it is.
-
-If your change touches a pinned module, clearing its debt is in scope. Adding a
-new pin is not: the answer to a module under the floor is the test.
-
-`# pragma: no cover` is close to retired. It used to hide the `s3` paths, which
-now run in every `full` because the container starts itself — removing seven of
-them uncovered 413 statements that the gate had been counting as tested. Do not
-add one without a sentence in the PR saying what makes the code unreachable from
-a test, and never to skip a hard case.
-
-### printstash-core
-
-Its own lane, because the package installs and tests independently of the
-backend and that independence is the point: `cd packages/printstash-core &&
-./scripts/test.sh coverage`. Same two-pass shape, same gate file, floors set much
-higher — 1,444 tests against 3,346 statements with no database, no sockets and
-nothing to stand in for, so `MODULE_FLOOR` is 96 and there is no debt list. When
-something lands under the floor here, there is no input it cannot be handed
-directly; write the test.
+[Coverage floors](../../../run-tests/references/running-tests.md#coverage-regression-floors)
+has the commands, the reports and the rules for pins. The floor test runs after the
+suite it measures, under the `coverage_gate` marker that every other lane
+deselects. A module that no test imports fails
+`test_covers_the_whole_application_package`.
 
 ## Lint and types
 
-`uv run ruff check app/ tests/` and `uv run ruff format app/ tests/` apply to
-tests too; `uv run pyright` covers `app/`. Type your helpers
+`uv run ruff check app/ tests/` applies to tests too. Type your helpers
 (`-> dict[str, str]`), keep `from __future__ import annotations` at the top,
 and import inside a test body only when the import has side effects the
 docstring explains.
 
-## One trap worth knowing: `SQLModel.metadata` is shared, mutable state
+## `SQLModel.metadata` is shared, mutable state
 
-Not a rule, a scar. `app/db/models/library.py` has a foreign-key cycle (`files.model_id ->
-models.id`, `models.thumbnail_file_id -> files.id`). SQLAlchemy breaks it per
-dialect, and on one that supports `ALTER TABLE ... ADD CONSTRAINT` it lifts those
-constraints out of `CREATE TABLE` and sets `ForeignKeyConstraint._create_rule` to
-stop them rendering inline.
-
-That attribute lives on the **metadata**, not the engine. So one `create_all`
-against PostgreSQL changes what every later `create_all` in the process emits — and
-SQLite, which cannot ALTER, just loses the constraints. `files` goes from three
-inline foreign keys to none.
-
-It surfaced as a flake with no plausible cause: `tests/e2e` green on its own,
-`tests/e2e tests/integration/postgres` failing two runs in five, always the same
-backup-restore test, always `OrphanSchemaError`. Nothing was wrong with either test,
-and which tests shared an xdist worker decided whether it happened.
-
-The general shape, which will happen again with something else: **a test that
-configures a process-wide singleton has to put it back.** The engine, the session
-factory, the storage backend and the rate limiters are all handled by autouse
-fixtures in `tests/conftest.py` for exactly this reason; `SQLModel.metadata` was the
-one nobody had noticed was in that category. When you add a test that touches a real
-PostgreSQL, a real container, or anything else the rest of the suite shares, ask what
-it leaves behind — and if the answer is "nothing", prove it with a `tests/repo/`
-tripwire rather than a comment. `tests/repo/test_schema_ddl.py` is that tripwire for
-this one.
+`app/db/models/library.py` has a foreign-key cycle (`files.model_id -> models.id`,
+`models.thumbnail_file_id -> files.id`). One `create_all` against PostgreSQL marks
+those constraints on the **metadata**, so every later SQLite `create_all` in the
+process drops them. `tests/conftest.py` restores the rendering and
+`tests/repo/test_schema_ddl.py` guards it. A test that touches anything else the
+process shares puts it back, and proves it with a `tests/repo/` guard.

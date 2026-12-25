@@ -130,18 +130,51 @@ def _entrypoint_layout() -> Iterator[Path]:
             )
 
 
-def _source_metadata(
-    root: Path,
-) -> tuple[tuple[int, int, int], tuple[int, int, int], bytes]:
-    library = root / "library"
-    artifact = library / "part.stl"
-    directory_stat = library.stat()
-    artifact_stat = artifact.stat()
-    return (
-        (directory_stat.st_uid, directory_stat.st_gid, directory_stat.st_ctime_ns),
-        (artifact_stat.st_uid, artifact_stat.st_gid, artifact_stat.st_ctime_ns),
-        artifact.read_bytes(),
+OBSERVE = """
+import json, sys
+from pathlib import Path
+
+def state(path):
+    info = path.stat()
+    content = path.read_bytes().hex() if path.is_file() else None
+    return [info.st_uid, info.st_gid, info.st_ino, info.st_mtime_ns, info.st_ctime_ns, content]
+
+print(json.dumps({name: state(Path("/observed", name)) for name in sys.argv[1:]}))
+"""
+
+
+def _observe(root: Path, *names: str) -> dict[str, list[int | str | None]]:
+    """Ownership, times and bytes, read as root.
+
+    The entrypoint closes the data roots to every other identity, so the user
+    running this test can no longer read them from the host.
+    """
+    result = subprocess.run(
+        [
+            "docker",
+            "run",
+            "--rm",
+            "--network",
+            "none",
+            "--mount",
+            f"type=bind,src={root},dst=/observed,readonly",
+            "--entrypoint",
+            "/app/.venv/bin/python",
+            IMAGE,
+            "-c",
+            OBSERVE,
+            *names,
+        ],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=True,
     )
+    return json.loads(result.stdout)
+
+
+def _source_metadata(root: Path) -> dict[str, list[int | str | None]]:
+    return _observe(root, "library", "library/part.stl")
 
 
 def _tree_state(root: Path) -> dict[str, tuple[int, int, int]]:
@@ -308,12 +341,12 @@ class TestRuntimeImageEntrypoint(unittest.TestCase):
             mounts = ["--mount", f"type=bind,src={root},dst=/data"]
             first = self._run(mounts)
             self.assertEqual(first.returncode, 0, first.stderr)
-            before = artifact.stat()
+            before = _observe(root, "files/part.stl")
 
             second = self._run(mounts)
 
             self.assertEqual(second.returncode, 0, second.stderr)
-            self.assertEqual(artifact.stat(), before)
+            self.assertEqual(_observe(root, "files/part.stl"), before)
 
     def test_a_read_only_managed_root_stops_before_migration(self) -> None:
         with _entrypoint_layout() as root:
@@ -862,6 +895,12 @@ class TestRuntimeImageBackup(unittest.TestCase):
             params={"source_ref": meta["source_ref"]},
         )
         self.assertEqual(restored.status_code, 200, restored.text)
+        signed_in = api.post(
+            "/api/v1/auth/login",
+            json={"username": "image-owner", "password": "ImageContractPassword123"},
+        )
+        self.assertEqual(signed_in.status_code, 200, signed_in.text)
+        api.headers["Authorization"] = f"Bearer {signed_in.json()['access_token']}"
         downloaded = api.get(f"/api/v1/files/{file_id}/download")
         self.assertEqual(downloaded.status_code, 200, downloaded.text)
         self.assertEqual(downloaded.content, payload)

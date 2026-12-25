@@ -29,14 +29,23 @@ runs inside `batch_alter_table`, which reflects the existing table and needs the
 name to match what is actually in the file. `SQLModel.metadata.naming_convention`
 makes the name deterministic for anything declared from now on; these tests are
 what keep it that way, and what catch a model that predates it.
+
+**Every table's indexes are created in the order of their names.** SQLAlchemy keeps
+them in a set, so `create_all` would order them by memory address and two processes
+could build different schemas from the same models. SQLite breaks a tie between two
+equally rated indexes by that order: on SQLite 3.45 one order made the Workshop
+overview read every failed job.
 """
 
 from __future__ import annotations
+
+from collections.abc import Callable, Iterable
 
 import pytest
 from sqlalchemy import (
     CheckConstraint,
     ForeignKeyConstraint,
+    Index,
     PrimaryKeyConstraint,
     UniqueConstraint,
     create_engine,
@@ -44,6 +53,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.schema import ColumnCollectionConstraint, Constraint, CreateTable
+from sqlalchemy.util import OrderedSet
 from sqlmodel import SQLModel
 
 import app.db.models  # noqa: F401 - registers every table on SQLModel.metadata
@@ -255,3 +265,48 @@ class TestConstraintNaming:
             "these index names carry neither schema prefix, so they read as "
             f"dialect-generated and cannot be dropped predictably: {misnamed}"
         )
+
+
+def _by_name(indexes: Iterable[Index]) -> list[Index]:
+    return sorted(indexes, key=lambda index: str(index.name))
+
+
+def _by_name_reversed(indexes: Iterable[Index]) -> list[Index]:
+    return _by_name(indexes)[::-1]
+
+
+class TestIndexOrder:
+    @pytest.fixture
+    def created_schema(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> Callable[[Callable[[Iterable[Index]], list[Index]]], list[tuple[str, str]]]:
+        """Build the schema while every index set iterates in the order given."""
+
+        def create(
+            order: Callable[[Iterable[Index]], list[Index]],
+        ) -> list[tuple[str, str]]:
+            for table in SQLModel.metadata.tables.values():
+                monkeypatch.setattr(table, "indexes", OrderedSet(order(table.indexes)))
+            engine = create_engine("sqlite://")
+            try:
+                SQLModel.metadata.create_all(engine)
+                with engine.connect() as connection:
+                    rows = connection.exec_driver_sql(
+                        "SELECT tbl_name, name FROM sqlite_schema"
+                        " WHERE type = 'index' AND sql IS NOT NULL ORDER BY rowid"
+                    )
+                    return [(table, index) for table, index in rows]
+            finally:
+                engine.dispose()
+
+        return create
+
+    def test_does_not_depend_on_the_order_of_the_set(self, created_schema) -> None:
+        assert created_schema(_by_name) == created_schema(_by_name_reversed)
+
+    def test_follows_the_index_names_within_a_table(self, created_schema) -> None:
+        created = created_schema(_by_name_reversed)
+
+        print_jobs = [index for table, index in created if table == "print_jobs"]
+        assert len(print_jobs) > 1
+        assert print_jobs == sorted(print_jobs)

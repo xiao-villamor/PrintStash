@@ -1,24 +1,24 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Iterable, Mapping
+from collections.abc import Collection, Iterable
 from dataclasses import dataclass
 from dataclasses import field as dataclass_field
 from datetime import datetime
 from hashlib import sha256
-from math import isfinite
 from typing import Literal
 from uuid import UUID
 
 from printstash_core.gcode import declared_print_artifact_format
 from printstash_core.printers import PrintArtifactFormat
-from sqlalchemy import ColumnElement, and_, case, func, or_, true, update
+from sqlalchemy import ColumnElement, NotNullable, and_, case, func, or_, update
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, col, select
 
 from app.core.config import settings
 from app.core.errors import ErrorKind, OperationError
-from app.core.time import utcnow
+from app.core.time import ensure_utc, utcnow
+from app.db.affected import affected
 from app.db.models import (
     ArtifactMaterialRequirement,
     CollectionRole,
@@ -54,7 +54,6 @@ from app.db.models import (
 from app.db.models.printing import (
     ACTIVE_PRINT_STATE_PREDICATE,
     ACTIVE_PRINT_STATES,
-    FAILED_PRINT_STATE_PREDICATE,
     PENDING_RELEASE_PREDICATE,
 )
 from app.db.scopes import live
@@ -71,17 +70,21 @@ from app.modules.printing import (
     materials,
     print_spools,
     production_attempts,
+    restored_jobs,
     spool_reservations,
 )
-from app.modules.printing.energy import bindings as energy_bindings
 from app.modules.printing.failure_categories import clear_failure_category
 from app.modules.printing.feed_fit import Feed, FeedFit, Need, fit_requirements
+from app.modules.printing.plate_reading import PlateReading
 from app.modules.printing.printer_files import build_traceable_remote_filename
-from app.modules.printing.printer_provider import capabilities_for_provider
+from app.modules.printing.printer_provider import (
+    CapabilityLookup,
+    capabilities_for_provider,
+    routing_capabilities,
+)
 from app.modules.printing.production_costing import finish_job_cost
 from app.schemas.fleet import (
     BatchCreate,
-    FleetPrinterTelemetry,
     MaintenanceLogCreate,
     MaintenanceLogUpdate,
     MaintenanceWindowCreate,
@@ -98,8 +101,7 @@ class FleetError(Exception):
         self.code = code
 
 
-_ACTIVE_STATES = frozenset(ACTIVE_PRINT_STATES)
-_RESOLVABLE_STATES = _ACTIVE_STATES - {PrintJobState.QUEUED}
+_RESOLVABLE_STATES = frozenset(ACTIVE_PRINT_STATES) - {PrintJobState.QUEUED}
 _PRINTER_EXECUTING_STATES = {PrinterStatus.PRINTING, PrinterStatus.PAUSED}
 
 
@@ -122,9 +124,40 @@ class RoutingSnapshot:
     )
 
 
+def _occupies_its_printer(now: datetime) -> ColumnElement[bool]:
+    """A job the printer has been given, whatever its last status says.
+
+    A direct send has no queue claim, and its lease ends when the printer
+    acknowledges the start. Until the first progress report arrives the printer
+    still looks ready. A start that never shows up stops counting once a report
+    could no longer be matched to it, so it cannot reserve the printer forever.
+    """
+    state = col(PrintJob.state)
+    return or_(
+        state == PrintJobState.UPLOADING,
+        and_(
+            state == PrintJobState.STARTED,
+            col(PrintJob.start_confirmed_at)
+            >= now - dispatch_leases.START_OBSERVATION_MAX_AGE,
+        ),
+        and_(
+            col(PrintJob.dispatch_claimed_at).is_not(None),
+            state.in_(_RESOLVABLE_STATES),
+        ),
+    )
+
+
 def build_routing_snapshot(
-    session: Session, file_ids: set[int] | None = None
+    session: Session,
+    file_ids: set[int] | None = None,
+    *,
+    refused: Collection[int] = (),
 ) -> RoutingSnapshot:
+    """Read the fleet for routing.
+
+    ``refused`` names printers that just refused a start, before their recorded
+    status says why. They receive nothing, like one being dispatched to.
+    """
     now = utcnow()
     printer_rows = session.exec(
         select(Printer, PrinterDispatchLease.job_id)
@@ -133,60 +166,39 @@ def build_routing_snapshot(
             col(PrinterDispatchLease.printer_id) == col(Printer.id),
         )
         .where(live(Printer))
-        .order_by(Printer.id)
+        .order_by(col(Printer.id))
     ).all()
     printers = tuple(printer for printer, _ in printer_rows)
     printer_ids = {int(row.id) for row in printers if row.id is not None}
-    maintenance_ids = (
-        {
-            int(printer_id)
-            for printer_id in session.exec(
-                select(PrinterMaintenanceWindow.printer_id).where(
-                    PrinterMaintenanceWindow.printer_id.in_(printer_ids),  # type: ignore[union-attr]
-                    live(PrinterMaintenanceWindow),
-                    PrinterMaintenanceWindow.starts_at <= now,
-                    PrinterMaintenanceWindow.ends_at > now,
-                )
-            ).all()
-        }
-        if printer_ids
-        else set()
-    )
+    maintenance_ids = active_maintenance_ids(session, printer_ids, now)
     workload = session.exec(
         select(
             PrintJob.printer_id,
-            func.count(PrintJob.id),
-            func.max(
-                case(
-                    (
-                        (PrintJob.dispatch_claimed_at.is_not(None))
-                        & PrintJob.state.in_(_RESOLVABLE_STATES),
-                        1,
-                    ),
-                    else_=0,
-                )
-            ),
+            func.count(col(PrintJob.id)),
+            func.max(case((_occupies_its_printer(now), 1), else_=0)),
         )
         .where(
-            PrintJob.printer_id.in_(printer_ids),
-            PrintJob.state.in_(_ACTIVE_STATES),
+            col(PrintJob.printer_id).in_(printer_ids),
+            ACTIVE_PRINT_STATE_PREDICATE,
             live(PrintJob),
         )
-        .group_by(PrintJob.printer_id)
+        .group_by(col(PrintJob.printer_id))
     ).all()
     counts = {int(pid): count for pid, count, _ in workload if pid is not None}
     dispatching_ids = frozenset(
         int(pid) for pid, _, busy in workload if pid is not None and busy
     )
     dispatching_ids = dispatching_ids.union(
-        int(printer.id) for printer, lease_job in printer_rows if lease_job is not None
+        int(printer.id)
+        for printer, lease_job in printer_rows
+        if lease_job is not None and printer.id is not None
     )
     pending_release_ids = {
         int(printer_id)
         for printer_id in session.exec(
             select(PrintJob.printer_id).where(
-                PrintJob.printer_id.in_(printer_ids),  # type: ignore[union-attr]
-                PrintJob.operator_gate_state == OperatorGateState.PENDING,
+                col(PrintJob.printer_id).in_(printer_ids),
+                PENDING_RELEASE_PREDICATE,
                 live(PrintJob),
             )
         ).all()
@@ -213,8 +225,8 @@ def build_routing_snapshot(
     has_sliced = False
     if file_ids:
         for file_id, filename in session.exec(
-            select(File.id, File.original_filename).where(
-                File.id.in_(file_ids),  # type: ignore[union-attr]
+            select(NotNullable(col(File.id)), File.original_filename).where(
+                col(File.id).in_(file_ids),
                 live(File),
             )
         ).all():
@@ -243,9 +255,9 @@ def build_routing_snapshot(
     return RoutingSnapshot(
         requirements_by_plate=requirements_by_plate,
         printers=printers,
-        active_maintenance_ids=frozenset(maintenance_ids),
+        active_maintenance_ids=maintenance_ids,
         active_counts=counts,
-        dispatching_printer_ids=dispatching_ids,
+        dispatching_printer_ids=dispatching_ids.union(refused),
         pending_release_ids=frozenset(pending_release_ids),
         slots_by_printer={key: tuple(value) for key, value in slots_by_printer.items()},
         tools_by_printer={key: tuple(value) for key, value in tools_by_printer.items()},
@@ -257,47 +269,43 @@ def build_routing_snapshot(
     )
 
 
+def active_maintenance_ids(
+    session: Session, printer_ids: Collection[int], now: datetime
+) -> frozenset[int]:
+    if not printer_ids:
+        return frozenset()
+    query = (
+        select(PrinterMaintenanceWindow.printer_id)
+        .distinct()
+        .where(
+            col(PrinterMaintenanceWindow.printer_id).in_(printer_ids),
+            live(PrinterMaintenanceWindow),
+            PrinterMaintenanceWindow.starts_at <= now,
+            PrinterMaintenanceWindow.ends_at > now,
+        )
+    )
+    return frozenset(session.exec(query))
+
+
 def _active_maintenance(session: Session, printer_id: int) -> bool:
-    now = utcnow()
-    return (
-        session.exec(
-            select(PrinterMaintenanceWindow).where(
-                PrinterMaintenanceWindow.printer_id == printer_id,
-                live(PrinterMaintenanceWindow),
-                PrinterMaintenanceWindow.starts_at <= now,
-                PrinterMaintenanceWindow.ends_at > now,
-            )
-        ).first()
-        is not None
-    )
+    return printer_id in active_maintenance_ids(session, (printer_id,), utcnow())
 
 
-def _eligible(
-    session: Session,
-    printer: Printer,
-    snapshot: RoutingSnapshot | None = None,
-) -> bool:
-    caps = capabilities_for_provider(printer.provider)
-    maintained = (
-        int(printer.id or 0) in snapshot.active_maintenance_ids
-        if snapshot is not None
-        else _active_maintenance(session, printer.id or 0)
-    )
+def _idle(session: Session, printer: Printer, snapshot: RoutingSnapshot | None) -> bool:
+    if printer.drain_mode or printer.status != PrinterStatus.READY:
+        return False
+    printer_id = printer.id
+    if printer_id is None or printer.deleted_at is not None:
+        return False
+    if snapshot is None:
+        return (
+            not _active_maintenance(session, printer_id)
+            and session.get(PrinterDispatchLease, printer_id) is None
+        )
     return (
-        printer.deleted_at is None
-        and not printer.drain_mode
-        and printer.status == PrinterStatus.READY
-        and caps.can_upload
-        and caps.can_start
-        and (
-            printer.id not in snapshot.dispatching_printer_ids
-            if snapshot is not None
-            else session.get(PrinterDispatchLease, printer.id) is None
-        )
-        and not maintained
-        and (
-            snapshot is None or int(printer.id or 0) not in snapshot.pending_release_ids
-        )
+        printer_id not in snapshot.dispatching_printer_ids
+        and printer_id not in snapshot.active_maintenance_ids
+        and printer_id not in snapshot.pending_release_ids
     )
 
 
@@ -331,25 +339,26 @@ def effective_physical_slots(
     ]
 
 
-def _fleet_power(
-    snapshot: energy_bindings.PowerSnapshot | None,
-) -> dict[str, object] | None:
-    if snapshot is None:
-        return None
-    return {
-        "connection_name": snapshot.connection_name,
-        "health": snapshot.health,
-        "watts": None if snapshot.milliwatts is None else snapshot.milliwatts / 1000,
-        "observed_at": snapshot.observed_at,
+def effective_tools(printer: Printer, rows: Iterable[PrinterTool]) -> list[PrinterTool]:
+    """The tools to believe: a current provider report replaces the manual entry."""
+    provider_current = (
+        printer.provider_material_sync_enabled
+        and printer.status not in {PrinterStatus.UNKNOWN, PrinterStatus.OFFLINE}
+    )
+    known = [
+        row
+        for row in rows
+        if row.source == MaterialSource.MANUAL
+        or (provider_current and row.observed_at is not None)
+    ]
+    provider_keys = {
+        row.tool_key for row in known if row.source != MaterialSource.MANUAL
     }
-
-
-def _fill_percent(value: float | None) -> float | None:
-    # AMS trays report -1 when the fill level is unknown; omit any value outside
-    # a real percentage instead of passing a sentinel to the fleet card.
-    if value is None or not 0 <= value <= 100:
-        return None
-    return value
+    return [
+        row
+        for row in known
+        if row.source != MaterialSource.MANUAL or row.tool_key not in provider_keys
+    ]
 
 
 def _compatibility_rank(
@@ -414,31 +423,9 @@ def _compatibility_rank(
         return 1
     if nozzle is not None:
         tool_rows = snapshot.tools_by_printer.get(int(printer.id), ())
-        provider_tool_keys = {
-            row.tool_key
-            for row in tool_rows
-            if row.source != MaterialSource.MANUAL
-            and printer.provider_material_sync_enabled
-            and row.observed_at is not None
-            and printer.status not in {PrinterStatus.UNKNOWN, PrinterStatus.OFFLINE}
-        }
-        effective_tools = [
-            row
-            for row in tool_rows
-            if (
-                row.source == MaterialSource.MANUAL
-                and row.tool_key not in provider_tool_keys
-            )
-            or (
-                row.source != MaterialSource.MANUAL
-                and printer.provider_material_sync_enabled
-                and row.observed_at is not None
-                and printer.status not in {PrinterStatus.UNKNOWN, PrinterStatus.OFFLINE}
-            )
-        ]
         nozzles = [
             row.nozzle_diameter_mm
-            for row in effective_tools
+            for row in effective_tools(printer, tool_rows)
             if row.nozzle_diameter_mm is not None
         ]
         if not nozzles:
@@ -482,9 +469,9 @@ def _active_counts(session: Session) -> dict[int, int]:
     return {
         int(printer_id): int(count)
         for printer_id, count in session.exec(
-            select(PrintJob.printer_id, func.count(PrintJob.id))
-            .where(PrintJob.state.in_(_ACTIVE_STATES), live(PrintJob))
-            .group_by(PrintJob.printer_id)
+            select(PrintJob.printer_id, func.count(col(PrintJob.id)))
+            .where(ACTIVE_PRINT_STATE_PREDICATE, live(PrintJob))
+            .group_by(col(PrintJob.printer_id))
         ).all()
         if printer_id is not None
     }
@@ -497,22 +484,12 @@ def _artifact_format(
 ) -> PrintArtifactFormat | None:
     if file_id is None:
         return None
-    if snapshot is not None:
-        snapshotted = snapshot.artifact_formats_by_file.get(file_id)
-        if snapshotted is not None:
-            return snapshotted
+    if snapshot is not None and file_id in snapshot.artifact_formats_by_file:
+        return snapshot.artifact_formats_by_file[file_id]
     artifact = session.get(File, file_id)
     if artifact is None or artifact.deleted_at is not None:
         return None
     return declared_print_artifact_format(artifact.original_filename)
-
-
-def _accepts_artifact(
-    printer: Printer, artifact_format: PrintArtifactFormat | None
-) -> bool:
-    return artifact_format is None or capabilities_for_provider(
-        printer.provider
-    ).accepts_format(artifact_format)
 
 
 def choose_printer(
@@ -528,17 +505,34 @@ def choose_printer(
     target_group: str | None = None,
     compatibility_policy: CompatibilityPolicy = CompatibilityPolicy.SAFE,
     check_manual_compatibility: bool = True,
+    capabilities: CapabilityLookup = capabilities_for_provider,
 ) -> tuple[Printer | None, str | None]:
-    printers = list(
-        snapshot.printers
-        if snapshot is not None
-        else session.exec(
-            select(Printer).where(live(Printer)).order_by(Printer.id)
+    if snapshot is None:
+        printers = session.exec(
+            select(Printer).where(live(Printer)).order_by(col(Printer.id))
         ).all()
-    )
+    else:
+        printers = snapshot.printers
     if target_group is not None:
         printers = [row for row in printers if row.group == target_group]
     artifact_format = _artifact_format(session, file_id, snapshot)
+
+    support = {
+        provider: routing_capabilities(capabilities, provider)
+        for provider in {row.provider for row in printers}
+    }
+
+    def accepts(printer: Printer) -> bool:
+        caps = support[printer.provider]
+        if caps is None:
+            raise FleetError("unknown_provider")
+        return artifact_format is None or caps.accepts_format(artifact_format)
+
+    def ready(printer: Printer) -> bool:
+        caps = support[printer.provider]
+        if caps is None or not caps.can_upload or not caps.can_start:
+            return False
+        return _idle(session, printer, snapshot)
 
     def feed_reason(printer: Printer) -> str | None:
         if (
@@ -577,9 +571,10 @@ def choose_printer(
         )
         if printer is None:
             raise FleetError("printer_not_found")
-        if not _accepts_artifact(printer, artifact_format):
+        if not accepts(printer):
             raise FleetError("artifact_format_not_supported")
-        if _eligible(session, printer, snapshot) and (reason := feed_reason(printer)):
+        available = ready(printer)
+        if available and (reason := feed_reason(printer)):
             return printer, reason
         if (
             check_manual_compatibility
@@ -587,15 +582,12 @@ def choose_printer(
             and _compatibility_rank(printer, file_id, snapshot, plate_index) == 2
         ):
             return printer, materials.CONFIRMATION_REQUIRED
-        return (
-            printer,
-            None if _eligible(session, printer, snapshot) else "printer_unavailable",
-        )
+        return printer, None if available else "printer_unavailable"
     if strategy == RoutingStrategy.DEFAULT:
         printer = next((row for row in printers if row.is_default), None)
         if printer is None:
             return None, "default_printer_missing"
-        if not _accepts_artifact(printer, artifact_format):
+        if not accepts(printer):
             return None, "no_format_compatible_printer"
         if (
             _compatibility_rank(printer, file_id, snapshot, plate_index) == 2
@@ -604,15 +596,13 @@ def choose_printer(
             return None, "no_material_compatible_printer"
         return (
             printer,
-            feed_reason(printer)
-            if _eligible(session, printer, snapshot)
-            else "default_printer_unavailable",
+            feed_reason(printer) if ready(printer) else "default_printer_unavailable",
         )
 
-    eligible = [row for row in printers if _eligible(session, row, snapshot)]
+    eligible = [row for row in printers if ready(row)]
     if not eligible:
         return None, "no_eligible_printer"
-    eligible = [row for row in eligible if _accepts_artifact(row, artifact_format)]
+    eligible = [row for row in eligible if accepts(row)]
     if not eligible:
         return None, "no_format_compatible_printer"
     if compatibility_policy == CompatibilityPolicy.SAFE:
@@ -651,17 +641,15 @@ def _queued_request(session: Session, key: str, fingerprint: str) -> PrintJob | 
 
 
 def _queue_request_identity(
-    payload: QueueJobCreate, current_user: User, request_id: UUID
+    payload: QueueJobCreate | BatchCreate, current_user: User, request_id: UUID
 ) -> tuple[str, str]:
     key = sha256(f"{current_user.id}:{request_id}".encode()).hexdigest()
+    omit = {"compatibility_confirmation"}
     # Preserve fingerprints written by clients that supplied no target.
-    omit = set()
     if not payload.feed_assignment:
         omit.add("feed_assignment")
     if payload.spool_selection_target is None:
         omit.add("spool_selection_target")
-    if payload.compatibility_confirmation is None:
-        omit.add("compatibility_confirmation")
     return key, sha256(payload.model_dump_json(exclude=omit).encode()).hexdigest()
 
 
@@ -675,13 +663,31 @@ def queue_replay(
     )
 
 
+def batch_replay(
+    session: Session, payload: BatchCreate, actor: User, request_id: UUID | None
+) -> tuple[PrintBatch, list[PrintJob]] | None:
+    """The batch this exact request already created, if its reply was lost."""
+    if request_id is None:
+        return None
+    first = _queued_request(
+        session, *_queue_request_identity(payload, actor, request_id)
+    )
+    if first is None:
+        return None
+    assert first.batch_id is not None
+    batch = session.get_one(PrintBatch, first.batch_id)
+    jobs = session.exec(
+        select(PrintJob)
+        .where(PrintJob.batch_id == batch.id, live(PrintJob))
+        .order_by(col(PrintJob.copy_index))
+    ).all()
+    return batch, list(jobs)
+
+
 @dataclass(frozen=True)
-class StockAdmission:
+class StockAdmission(PlateReading):
     actor: spool_reservations.StockActor
     observation: spool_reservations.StockObservation
-    file_id: int
-    file_hash: str
-    plate_index: int | None
 
 
 async def observe_admission(
@@ -716,18 +722,12 @@ async def observe_admission(
     print_spools.check_plan(session, file_id, plan, plate)
     session.rollback()
     return StockAdmission(
-        authority,
-        await spool_reservations.observe(authority, selection_target),
         file_id,
         artifact_hash,
         plate,
+        actor=authority,
+        observation=await spool_reservations.observe(authority, selection_target),
     )
-
-
-def admitted_plate(stock: StockAdmission, artifact: File) -> int | None:
-    if stock.file_id != artifact.id or stock.file_hash != artifact.sha256:
-        raise OperationError("edit_conflict", kind=ErrorKind.PRECONDITION_FAILED)
-    return stock.plate_index
 
 
 def lock_admission(
@@ -792,6 +792,23 @@ def _require_live_artifact(session: Session, actor: User, artifact: File) -> Non
     )
 
 
+def _plate_to_queue(
+    session: Session,
+    actor: User,
+    artifact: File,
+    payload: QueueJobCreate | BatchCreate,
+    reading: PlateReading | None,
+) -> int | None:
+    if reading is None:
+        return selected_plate(artifact, payload.plate_index)
+    if payload.printer_id is not None:
+        printer_rbac.require_printer_role(
+            session, actor, payload.printer_id, PrinterRole.PRINT
+        )
+    _require_live_artifact(session, actor, artifact)
+    return reading.plate_of(artifact)
+
+
 def _require_bound_manual_confirmation(
     session: Session,
     file_id: int,
@@ -808,6 +825,15 @@ def _require_bound_manual_confirmation(
         raise FleetError(exc.code) from exc
 
 
+def _queue_tail(session: Session) -> int:
+    position = session.exec(
+        select(func.max(col(PrintJob.queue_position))).where(
+            PrintJob.state == PrintJobState.QUEUED, live(PrintJob)
+        )
+    ).one()
+    return position if position is not None else 0
+
+
 def enqueue_job(
     session: Session,
     payload: QueueJobCreate,
@@ -815,6 +841,8 @@ def enqueue_job(
     *,
     request_id: UUID | None = None,
     stock: StockAdmission | None = None,
+    capabilities: CapabilityLookup = capabilities_for_provider,
+    plate: PlateReading | None = None,
 ) -> PrintJob:
     key = fingerprint = None
     if request_id is not None:
@@ -839,14 +867,11 @@ def enqueue_job(
     )
     if artifact is None or artifact.deleted_at is not None:
         raise FleetError("file_not_found")
+    assert artifact.id is not None
     if artifact.file_type != FileType.GCODE:
         raise FleetError("file_not_gcode")
-    if selection is not None:
-        _require_live_artifact(session, current_user, artifact)
-    plate_index = (
-        admitted_plate(stock, artifact)
-        if stock is not None
-        else selected_plate(artifact, payload.plate_index)
+    plate_index = _plate_to_queue(
+        session, current_user, artifact, payload, stock or plate
     )
     print_spools.check_plan(session, int(artifact.id), plan, plate_index)
     snapshot = build_routing_snapshot(session, {int(artifact.id)})
@@ -854,6 +879,7 @@ def enqueue_job(
         session,
         payload.strategy,
         payload.printer_id,
+        capabilities=capabilities,
         snapshot=snapshot,
         file_id=int(artifact.id),
         plate_index=plate_index,
@@ -889,12 +915,7 @@ def enqueue_job(
         )
     except OperationError as exc:
         raise FleetError(exc.code) from exc
-    queued = session.exec(
-        select(PrintJob).where(
-            PrintJob.state == PrintJobState.QUEUED,
-            live(PrintJob),
-        )
-    ).all()
+    position = _queue_tail(session)
     override = confirmation is not None or (
         selection is None
         and payload.compatibility_policy == CompatibilityPolicy.ALLOW_MISMATCH
@@ -914,7 +935,7 @@ def enqueue_job(
         plate_index=plate_index,
         state=PrintJobState.QUEUED,
         routing_strategy=payload.strategy,
-        queue_position=max((row.queue_position for row in queued), default=0) + 1,
+        queue_position=position + 1,
         blocked_reason=blocked_reason,
         priority=payload.priority,
         target_group=payload.target_group,
@@ -965,8 +986,18 @@ def create_batch(
     current_user: User,
     *,
     commit: bool = True,
+    request_id: UUID | None = None,
     stock: StockAdmission | None = None,
+    capabilities: CapabilityLookup = capabilities_for_provider,
+    plate: PlateReading | None = None,
 ) -> tuple[PrintBatch, list[PrintJob]]:
+    """Queue every copy or none. The first copy carries the request's identity."""
+    key = fingerprint = None
+    if request_id is not None:
+        replayed = batch_replay(session, payload, current_user, request_id)
+        if replayed is not None:
+            return replayed
+        key, fingerprint = _queue_request_identity(payload, current_user, request_id)
     if payload.quantity > settings.fleet_batch_max_quantity:
         raise FleetError("batch_quantity_exceeds_limit")
     requested_plan = print_spools.plan_from_legacy(
@@ -990,14 +1021,11 @@ def create_batch(
     )
     if artifact is None or artifact.deleted_at is not None:
         raise FleetError("file_not_found")
+    assert artifact.id is not None
     if artifact.file_type != FileType.GCODE:
         raise FleetError("file_not_gcode")
-    if selection is not None:
-        _require_live_artifact(session, current_user, artifact)
-    plate_index = (
-        admitted_plate(stock, artifact)
-        if stock is not None
-        else selected_plate(artifact, payload.plate_index)
+    plate_index = _plate_to_queue(
+        session, current_user, artifact, payload, stock or plate
     )
     now = utcnow()
     batch = PrintBatch(
@@ -1017,13 +1045,7 @@ def create_batch(
     session.add(batch)
     session.flush()
     snapshot = build_routing_snapshot(session, {int(artifact.id)})
-    queued = session.exec(
-        select(PrintJob).where(
-            PrintJob.state == PrintJobState.QUEUED,
-            live(PrintJob),
-        )
-    ).all()
-    position = max((row.queue_position for row in queued), default=0)
+    position = _queue_tail(session)
     jobs: list[PrintJob] = []
     confirmation = None
     for copy_index in range(1, payload.quantity + 1):
@@ -1031,6 +1053,7 @@ def create_batch(
             session,
             payload.strategy,
             payload.printer_id,
+            capabilities=capabilities,
             snapshot=snapshot,
             file_id=int(artifact.id),
             plate_index=plate_index,
@@ -1097,6 +1120,8 @@ def create_batch(
             compatibility_policy=payload.compatibility_policy,
             blocked_reason=blocked,
             requested_by=current_user.id,
+            enqueue_request_key=key if copy_index == 1 else None,
+            enqueue_request_fingerprint=fingerprint if copy_index == 1 else None,
             material_override_by=current_user.id if override else None,
             material_override_at=now if override else None,
             created_by=current_user.id,
@@ -1105,7 +1130,14 @@ def create_batch(
             updated_at=now,
         )
         session.add(job)
-        session.flush()
+        try:
+            session.flush()
+        except IntegrityError:
+            session.rollback()
+            replayed = batch_replay(session, payload, current_user, request_id)
+            if replayed is None:
+                raise
+            return replayed
         print_spools.stage_plan(session, job, plan, selection_target=selection)
         if payload.feed_assignment:
             assert current_user.id is not None
@@ -1152,6 +1184,10 @@ def operator_decision(
     job = session.get(PrintJob, job_id)
     if job is None or job.deleted_at is not None:
         raise FleetError("queue_job_not_found")
+    if action == "release" and restored_jobs.release(session, job, current_user):
+        session.commit()
+        session.refresh(job)
+        return job
     if job.operator_gate_state != OperatorGateState.PENDING:
         raise FleetError("operator_decision_not_pending")
     if job.printer_id is None:
@@ -1178,85 +1214,6 @@ def operator_decision(
     session.commit()
     session.refresh(job)
     return job
-
-
-def list_queue(session: Session) -> list[PrintJob]:
-    return list_queue_page(session)
-
-
-def _visible_jobs(
-    printer_ids: set[int], include_unassigned_queue: bool
-) -> ColumnElement[bool]:
-    assigned = col(PrintJob.printer_id).in_(printer_ids)
-    if include_unassigned_queue:
-        return or_(
-            assigned,
-            and_(
-                col(PrintJob.printer_id).is_(None),
-                col(PrintJob.state) == PrintJobState.QUEUED,
-            ),
-        )
-    return assigned
-
-
-def queue_order():
-    """Fleet display order within the assigned queue and ordinary list."""
-    return (
-        case(
-            (col(PrintJob.priority) == JobPriority.RUSH, 0),
-            (col(PrintJob.priority) == JobPriority.NORMAL, 1),
-            else_=2,
-        ),
-        col(PrintJob.queue_position),
-        col(PrintJob.created_at),
-        col(PrintJob.id),
-    )
-
-
-def list_queue_page(
-    session: Session,
-    *,
-    history_limit: int = 20,
-    history_offset: int = 0,
-    visible_printer_ids: set[int] | None = None,
-    include_unassigned_queue: bool = False,
-) -> list[PrintJob]:
-    if visible_printer_ids == set() and not include_unassigned_queue:
-        return []
-    visibility = (
-        _visible_jobs(visible_printer_ids, include_unassigned_queue)
-        if visible_printer_ids is not None
-        else True
-    )
-    active = list(
-        session.exec(
-            select(PrintJob)
-            .where(ACTIVE_PRINT_STATE_PREDICATE, live(PrintJob), visibility)
-            .order_by(*queue_order())
-        ).all()
-    )
-    terminal = list(
-        session.exec(
-            select(PrintJob)
-            .where(
-                PrintJob.state.notin_(_ACTIVE_STATES),  # type: ignore[union-attr]
-                live(PrintJob),
-                # Unassigned Jobs are visible only while queued, so the
-                # terminal page can use its printer index without an OR.
-                col(PrintJob.printer_id).in_(visible_printer_ids)
-                if visible_printer_ids is not None
-                else True,
-            )
-            .order_by(
-                PrintJob.finished_at.desc(),  # type: ignore[union-attr]
-                PrintJob.created_at.desc(),  # type: ignore[attr-defined]
-                PrintJob.id.desc(),  # type: ignore[union-attr]
-            )
-            .offset(history_offset)
-            .limit(history_limit)
-        ).all()
-    )
-    return [*active, *terminal]
 
 
 def _lock_queue_mutation(
@@ -1301,6 +1258,8 @@ def update_queue_job(
     job_id: int,
     payload: QueueJobUpdate,
     current_user: User,
+    *,
+    capabilities: CapabilityLookup = capabilities_for_provider,
 ) -> PrintJob:
     begin_write(session, immediate=True)
     implicit_printer_id = None
@@ -1324,20 +1283,22 @@ def update_queue_job(
         destination_priority=payload.priority,
     )
     if (
-        payload.expected_updated_at and job.updated_at != payload.expected_updated_at
+        payload.expected_updated_at is not None
+        and ensure_utc(job.updated_at) != payload.expected_updated_at
     ) or (implicit_printer_id is not None and job.printer_id != implicit_printer_id):
         raise FleetError("queue_job_changed")
-    claim = session.execute(
+    claimed = affected(
+        session,
         update(PrintJob)
         .where(
-            PrintJob.id == job_id,
-            PrintJob.state == PrintJobState.QUEUED,
-            PrintJob.updated_at == job.updated_at,
+            col(PrintJob.id) == job_id,
+            col(PrintJob.state) == PrintJobState.QUEUED,
+            col(PrintJob.updated_at) == job.updated_at,
             live(PrintJob),
         )
-        .values(updated_at=job.updated_at)
+        .values(updated_at=job.updated_at),
     )
-    if claim.rowcount != 1:
+    if claimed != 1:
         raise FleetError("queue_job_changed")
     original_route = (job.routing_strategy, job.printer_id, job.target_group)
     bound = job.spool_selection_target is not None
@@ -1349,6 +1310,7 @@ def update_queue_job(
             session,
             strategy,
             payload.printer_id,
+            capabilities=capabilities,
             snapshot=build_routing_snapshot(session, {job.file_id}),
             file_id=job.file_id,
             plate_index=job.plate_index,
@@ -1449,7 +1411,7 @@ def update_queue_job(
         job.target_group,
     ) and (feed_assignments.selections_for_jobs(session, {job_id}).get(job_id)):
         feed_assignments.replace(session, job, [], current_user.id)
-        job.hold_reason = FeedHoldReason.REQUIRED
+        feed_assignments.set_hold(job, FeedHoldReason.REQUIRED)
     job.updated_by = current_user.id
     job.updated_at = utcnow()
     session.add(job)
@@ -1503,7 +1465,14 @@ def resolve_active_job(
     resolution: Literal["cancelled", "failed"],
     current_user: User,
 ) -> PrintJob:
-    """Close stale PrintStash history without sending a printer command."""
+    """Close stale PrintStash history without sending a printer command.
+
+    An admitted start whose answer is missing cannot be closed here, because an
+    idle status can precede it and closing would free the printer. The answer,
+    or the expiry of its reservation, moves the job on: ``resolve_dispatch``
+    then asks what the printer did. A printer that was deleted has nothing left
+    to protect and reports nothing more, so its jobs can always be closed.
+    """
     begin_write(session, immediate=True)
     current = session.get(PrintJob, job_id)
     if (
@@ -1520,22 +1489,28 @@ def resolve_active_job(
     printer = (
         session.get(Printer, job.printer_id) if job.printer_id is not None else None
     )
+    if printer is not None and printer.deleted_at is not None:
+        printer = None
     if printer is not None and printer.status in _PRINTER_EXECUTING_STATES:
         raise FleetError("printer_still_active")
 
+    uploading = job.state == PrintJobState.UPLOADING
+    start_sent = job.start_requested_at is not None
+    if uploading and start_sent and printer is not None:
+        raise FleetError("start_unanswered")
     bound_upload = (
-        job.spool_selection_target is not None and job.state == PrintJobState.UPLOADING
+        uploading and not start_sent and job.spool_selection_target is not None
     )
-    if bound_upload and job.start_requested_at is not None:
-        # An idle snapshot can precede publication of the admitted command.
-        raise FleetError("queue_job_not_resolvable")
     dispatch_leases.lock_stock_settlement(session, [job])
     now = utcnow()
+    reached_the_printer = job.state is not PrintJobState.UPLOADING
     job.state = (
         PrintJobState.CANCELLED if resolution == "cancelled" else PrintJobState.FAILED
     )
     job.error = "operator_marked_failed" if resolution == "failed" else None
     job.finished_at = now
+    if reached_the_printer:
+        dispatch_leases.hold_bed(job, printer)
     if bound_upload:
         dispatch_leases.release_unstarted(session, job)
     else:
@@ -1569,6 +1544,10 @@ def resolve_dispatch(
     if not dispatch_leases.settle_unknown(session, job, resolution, actor_id=user.id):
         raise FleetError("queue_job_not_resolvable")
     if resolution is DispatchResolution.PRINTED:
+        printer = (
+            session.get(Printer, job.printer_id) if job.printer_id is not None else None
+        )
+        dispatch_leases.hold_bed(job, printer)
         finish_job_cost(job)
         attempt = production_attempts.record(
             session, job, observed=True, end_observed=False
@@ -1585,7 +1564,13 @@ def resolve_dispatch(
     return job
 
 
-def retry_queue_job(session: Session, job_id: int, current_user: User) -> PrintJob:
+def retry_queue_job(
+    session: Session,
+    job_id: int,
+    current_user: User,
+    *,
+    capabilities: CapabilityLookup = capabilities_for_provider,
+) -> PrintJob:
     begin_write(session, immediate=True)
     job = production_attempts.lock_job(session, job_id)
     if job is None or job.deleted_at is not None:
@@ -1601,6 +1586,8 @@ def retry_queue_job(session: Session, job_id: int, current_user: User) -> PrintJ
         raise FleetError("build_reprint_requires_new_job")
     if job.state != PrintJobState.FAILED or not job.retryable:
         raise FleetError("queue_job_not_retryable")
+    if job.operator_gate_state is OperatorGateState.PENDING:
+        raise FleetError("operator_release_required")
     requested_printer_id = (
         job.printer_id if job.routing_strategy == RoutingStrategy.MANUAL else None
     )
@@ -1608,6 +1595,7 @@ def retry_queue_job(session: Session, job_id: int, current_user: User) -> PrintJ
         session,
         job.routing_strategy,
         requested_printer_id,
+        capabilities=capabilities,
         snapshot=build_routing_snapshot(session, {job.file_id}),
         file_id=job.file_id,
         plate_index=job.plate_index,
@@ -1635,6 +1623,7 @@ def retry_queue_job(session: Session, job_id: int, current_user: User) -> PrintJ
     job.printer_id = printer.id if printer else None
     job.printer_name = printer.name if printer else None
     job.blocked_reason = blocked
+    job.operator_gate_state = OperatorGateState.NOT_REQUIRED
     job.state = PrintJobState.QUEUED
     job.error = None
     job.retryable = False
@@ -1738,7 +1727,10 @@ def list_maintenance_windows(
                 PrinterMaintenanceWindow.printer_id == printer_id,
                 live(PrinterMaintenanceWindow),
             )
-            .order_by(PrinterMaintenanceWindow.starts_at)
+            .order_by(
+                col(PrinterMaintenanceWindow.starts_at),
+                col(PrinterMaintenanceWindow.id),
+            )
         ).all()
     )
 
@@ -1753,8 +1745,8 @@ def update_maintenance_window(
     row = session.get(PrinterMaintenanceWindow, window_id)
     if row is None or row.printer_id != printer_id or row.deleted_at is not None:
         raise FleetError("maintenance_window_not_found")
-    starts_at = payload.starts_at or row.starts_at
-    ends_at = payload.ends_at or row.ends_at
+    starts_at = payload.starts_at or ensure_utc(row.starts_at)
+    ends_at = payload.ends_at or ensure_utc(row.ends_at)
     if ends_at <= starts_at:
         raise FleetError("maintenance_window_invalid")
     row.starts_at = starts_at
@@ -1817,7 +1809,10 @@ def list_maintenance_log(
                 PrinterMaintenanceLog.printer_id == printer_id,
                 live(PrinterMaintenanceLog),
             )
-            .order_by(PrinterMaintenanceLog.performed_at.desc())
+            .order_by(
+                col(PrinterMaintenanceLog.performed_at).desc(),
+                col(PrinterMaintenanceLog.id).desc(),
+            )
         ).all()
     )
 
@@ -1864,281 +1859,3 @@ def delete_maintenance_log(
     row.updated_at = utcnow()
     session.add(row)
     session.commit()
-
-
-def _observed_number(value: object) -> float | None:
-    if (
-        isinstance(value, (int, float))
-        and not isinstance(value, bool)
-        and isfinite(value)
-    ):
-        return float(value)
-    return None
-
-
-def _fleet_telemetry(
-    status: PrinterStatus, snapshot: Mapping[str, Mapping[str, object]] | None
-) -> FleetPrinterTelemetry | None:
-    if (
-        snapshot is None
-        or status is PrinterStatus.OFFLINE
-        or snapshot.get("webhooks", {}).get("state") == "shutdown"
-    ):
-        return None
-
-    nozzle = _observed_number(snapshot.get("extruder", {}).get("temperature"))
-    bed = _observed_number(snapshot.get("heater_bed", {}).get("temperature"))
-    fan = _observed_number(snapshot.get("fan", {}).get("speed"))
-    if fan is not None and not 0 <= fan <= 1:
-        fan = None
-    if nozzle is None and bed is None and fan is None:
-        return None
-    return FleetPrinterTelemetry(nozzle_c=nozzle, bed_c=bed, part_fan_speed=fan)
-
-
-def fleet_summary(
-    session: Session,
-    printer_ids: set[int] | None = None,
-    *,
-    snapshots: Mapping[int, Mapping[str, Mapping[str, object]]] | None = None,
-    include_unassigned_queue: bool = False,
-) -> dict[str, object]:
-    cached_snapshots = snapshots if snapshots is not None else {}
-    printer_stmt = select(Printer).where(live(Printer))
-    # Terminal history is nearly all of print_jobs, and of it the summary only
-    # counts failures. Read the live working set instead: queued and running
-    # jobs, and jobs awaiting an operator's release whatever state they
-    # reached, each through its own partial index.
-    job_stmt = select(PrintJob).where(
-        live(PrintJob),
-        or_(ACTIVE_PRINT_STATE_PREDICATE, PENDING_RELEASE_PREDICATE),
-    )
-    window_stmt = select(PrinterMaintenanceWindow).where(live(PrinterMaintenanceWindow))
-    if printer_ids is not None:
-        printer_stmt = printer_stmt.where(Printer.id.in_(printer_ids))  # type: ignore[union-attr]
-        job_stmt = job_stmt.where(_visible_jobs(printer_ids, include_unassigned_queue))
-        window_stmt = window_stmt.where(
-            PrinterMaintenanceWindow.printer_id.in_(printer_ids)  # type: ignore[union-attr]
-        )
-    printers = list(session.exec(printer_stmt).all()) if printer_ids != set() else []
-    reads_jobs = printer_ids != set() or include_unassigned_queue
-    jobs = list(session.exec(job_stmt).all()) if reads_jobs else []
-    # An unassigned job is visible only while queued, so a failure is visible
-    # exactly when its printer is, and the count reads the live-failures index
-    # alone.
-    failed_jobs = (
-        session.exec(
-            select(func.count())
-            .select_from(PrintJob)
-            .where(
-                FAILED_PRINT_STATE_PREDICATE,
-                live(PrintJob),
-                col(PrintJob.printer_id).in_(printer_ids)
-                if printer_ids is not None
-                else true(),
-            )
-        ).one()
-        if reads_jobs
-        else 0
-    )
-    jobs_by_printer: dict[int | None, list[PrintJob]] = {}
-    for row in jobs:
-        jobs_by_printer.setdefault(row.printer_id, []).append(row)
-    now = utcnow()
-    maintenance_printers = {
-        row.printer_id
-        for row in session.exec(
-            window_stmt.where(
-                PrinterMaintenanceWindow.starts_at <= now,
-                PrinterMaintenanceWindow.ends_at > now,
-            )
-        ).all()
-    }
-    active_states = {
-        PrintJobState.UPLOADING,
-        PrintJobState.STARTED,
-        PrintJobState.PRINTING,
-        PrintJobState.PAUSED,
-    }
-    ids = {int(row.id) for row in printers if row.id is not None}
-    slots = (
-        list(
-            session.exec(
-                select(PrinterMaterialSlot).where(
-                    PrinterMaterialSlot.printer_id.in_(ids)  # type: ignore[union-attr]
-                )
-            ).all()
-        )
-        if ids
-        else []
-    )
-    tools = (
-        list(
-            session.exec(
-                select(PrinterTool).where(
-                    PrinterTool.printer_id.in_(ids)  # type: ignore[union-attr]
-                )
-            ).all()
-        )
-        if ids
-        else []
-    )
-    power = energy_bindings.power_snapshots(session, ids)
-    priority_rank = {JobPriority.RUSH: 0, JobPriority.NORMAL: 1, JobPriority.LOW: 2}
-    board: list[dict[str, object]] = []
-    for printer in printers:
-        printer_id = int(printer.id or 0)
-        snapshot = cached_snapshots.get(printer_id)
-        stats = snapshot.get("print_stats", {}) if snapshot is not None else {}
-        reported_filename = stats.get("filename")
-        running_filename = (
-            reported_filename
-            if printer.status in {PrinterStatus.PRINTING, PrinterStatus.PAUSED}
-            and stats.get("state") in ("printing", "paused", "running")
-            and isinstance(reported_filename, str)
-            and reported_filename.strip()
-            else None
-        )
-        printer_jobs = jobs_by_printer.get(printer_id, [])
-        current = max(
-            (row for row in printer_jobs if row.state in active_states),
-            key=lambda row: (
-                row.remote_filename == running_filename,
-                row.updated_at,
-                row.id or 0,
-            ),
-            default=None,
-        )
-        live_progress = (
-            _observed_number(snapshot.get("virtual_sdcard", {}).get("progress"))
-            if snapshot and running_filename
-            else None
-        )
-        if live_progress is not None and not 0 <= live_progress <= 1:
-            live_progress = None
-        minutes = (
-            _observed_number(stats.get("remaining_minutes"))
-            if running_filename
-            else None
-        )
-        queued = sorted(
-            (row for row in printer_jobs if row.state == PrintJobState.QUEUED),
-            key=lambda row: (
-                priority_rank.get(row.priority, 1),
-                row.queue_position,
-                row.created_at,
-                row.id or 0,
-            ),
-        )
-        next_job = queued[0] if queued else None
-        effective_slots = effective_physical_slots(
-            printer, (row for row in slots if row.printer_id == printer_id)
-        )
-        loaded_slots = [
-            row for row in effective_slots if row.state == MaterialSlotState.LOADED
-        ]
-        printer_tools = [row for row in tools if row.printer_id == printer_id]
-        provider_tool_keys = {
-            row.tool_key
-            for row in printer_tools
-            if row.source != MaterialSource.MANUAL
-            and printer.provider_material_sync_enabled
-            and row.observed_at is not None
-            and printer.status not in {PrinterStatus.UNKNOWN, PrinterStatus.OFFLINE}
-        }
-        effective_tools = [
-            row
-            for row in printer_tools
-            if (
-                row.source == MaterialSource.MANUAL
-                and row.tool_key not in provider_tool_keys
-            )
-            or (
-                row.source != MaterialSource.MANUAL
-                and printer.provider_material_sync_enabled
-                and row.observed_at is not None
-                and printer.status not in {PrinterStatus.UNKNOWN, PrinterStatus.OFFLINE}
-            )
-        ]
-        known_nozzle = next(
-            (
-                row.nozzle_diameter_mm
-                for row in effective_tools
-                if row.nozzle_diameter_mm is not None
-            ),
-            None,
-        )
-        board.append(
-            {
-                "printer_id": printer_id,
-                "name": printer.name,
-                "status": printer.status.value,
-                "progress": live_progress
-                if live_progress is not None
-                else (
-                    current.progress
-                    if current
-                    and (
-                        not running_filename
-                        or current.remote_filename == running_filename
-                    )
-                    else None
-                ),
-                "remaining_minutes": int(minutes)
-                if minutes is not None and minutes >= 0 and minutes.is_integer()
-                else None,
-                "group": printer.group,
-                "loaded_slots": [
-                    " · ".join(
-                        value
-                        for value in (row.label, row.material_type, row.color_hex)
-                        if value
-                    )
-                    for row in loaded_slots
-                ],
-                "loaded_material_slots": [
-                    {
-                        "slot_key": row.slot_key,
-                        "label": row.label,
-                        "material_type": row.material_type,
-                        "material_brand": row.material_brand,
-                        "spool_filament_id": row.spool_filament_id,
-                        "color_hex": row.color_hex,
-                        "spool_id": row.spool_id,
-                        "spool_name": row.spool_name,
-                        "remain_percent": _fill_percent(row.remain_percent),
-                    }
-                    for row in loaded_slots
-                ],
-                "telemetry": _fleet_telemetry(printer.status, snapshot),
-                "power": _fleet_power(power.get(printer_id)),
-                "nozzle_diameter_mm": known_nozzle,
-                "current_job_id": current.id if current else None,
-                "current_job_name": running_filename
-                if running_filename is not None
-                else (current.remote_filename if current else None),
-                "current_priority": current.priority if current else None,
-                "next_job_id": next_job.id if next_job else None,
-                "next_job_name": next_job.remote_filename if next_job else None,
-                "next_priority": next_job.priority if next_job else None,
-                "drain_mode": printer.drain_mode,
-                "maintenance": printer_id in maintenance_printers,
-                "pending_operator_release": any(
-                    row.operator_gate_state == OperatorGateState.PENDING
-                    for row in printer_jobs
-                ),
-            }
-        )
-    return {
-        "total_printers": len(printers),
-        "queued_jobs": sum(row.state == PrintJobState.QUEUED for row in jobs),
-        "active_jobs": sum(row.state in active_states for row in jobs),
-        "draining_printers": sum(row.drain_mode for row in printers),
-        "maintenance_printers": len(maintenance_printers),
-        "attention_jobs": failed_jobs
-        + sum(
-            row.state == PrintJobState.QUEUED and row.blocked_reason is not None
-            for row in jobs
-        ),
-        "printers": board,
-    }

@@ -1,5 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
-import { previousCaptures, captureHistoryLabel, rememberCapture } from "../source-history.ts";
+import {
+  captureHistoryLabel,
+  captureHistoryUrl,
+  previousCaptures,
+  rememberCapture,
+} from "../source-history.ts";
 
 it("does not restore history after a late read", async () => {
   const transfer = new AbortController();
@@ -34,6 +39,35 @@ describe("previous publication captures", () => {
       "https://makerworld.com/es/models/1-part",
     );
     expect(captureHistoryLabel(rows[0])).toBe("Partially imported");
+  });
+  it("reads the Multipart Model an import made and drops an invalid one", async () => {
+    const row = { id: 1, state: "completed", completion: "complete", resulting_model_id: 4 };
+    const rows = await previousCaptures(
+      "https://vault.test",
+      "test-device",
+      "https://makerworld.com/models/1-part",
+      async () =>
+        Response.json([
+          { ...row, resulting_multipart_model_id: 8 },
+          { ...row, resulting_multipart_model_id: "8/../admin" },
+        ]),
+    );
+    expect(rows).toEqual([{ ...row, resulting_multipart_model_id: 8 }, row]);
+  });
+  it.each([
+    ["the Multipart Model", "complete", 8, "/multipart-models/8"],
+    ["the Model when nothing was grouped", "complete", null, "/models/4"],
+    ["the review of a partial import", "partial", 8, "/inbox/1"],
+  ] as const)("opens %s", (_label, completion, multipart, path) => {
+    expect(
+      captureHistoryUrl("https://vault.test", {
+        id: 1,
+        state: "completed",
+        completion,
+        resulting_model_id: 4,
+        resulting_multipart_model_id: multipart,
+      }),
+    ).toBe(`https://vault.test${path}`);
   });
   it("does not present an unavailable query as no duplicates", async () => {
     await expect(
