@@ -29,11 +29,9 @@ export interface GraphNode {
 export interface GraphEdge {
   childRow: number;
   parentRow: number;
-  /** The child's lane, the lane the edge travels down, and the parent's lane. */
   fromLane: number;
   viaLane: number;
   toLane: number;
-  /** A second or later parent: drawn as a merge. */
   merge: boolean;
 }
 
@@ -82,7 +80,6 @@ export function layoutDesignGraph(versions: readonly DesignVersionRead[]): Desig
     parents.forEach((parent, position) => {
       let via: number;
       if (position === 0) {
-        // The first parent continues this lane; lanes meet again at the parent.
         via = lane;
         lanes[lane] = parent.id;
       } else {

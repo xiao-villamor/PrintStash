@@ -237,11 +237,6 @@ def _model_tag_names(session: Session, model_ids: list[int]) -> dict[int, list[s
     }
 
 
-# A library card shows its Model's active Design Version: its geometry, its
-# recommended Revision and its slicer estimates. Other versions stay in the
-# Model's history and never leak into the card. The page's active version ids
-# are bound as a parameter rather than joined from ``models``: a join lets the
-# planner scan the whole library through the active-version index.
 _ACTIVE_FILES = col(File.design_version_id).in_(
     bindparam("version_ids", expanding=True)
 )
@@ -259,8 +254,6 @@ def _list_related_queries():
             ModelStar.user_id == bindparam("user_id"),
             col(ModelStar.model_id).in_(bindparam("model_ids", expanding=True)),
         ),
-        # The card's file count and the G-code it can print: the active
-        # Design Version's only.
         select(
             File.model_id,
             func.count(col(File.id)),

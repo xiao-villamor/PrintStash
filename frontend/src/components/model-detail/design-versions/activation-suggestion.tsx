@@ -6,7 +6,6 @@ import { versionName, versionTag } from "./version-format";
 
 const KEPT = (modelId: number) => `printstash.designVersions.kept.${modelId}`;
 
-/** The suggestion this viewer chose to keep the active version over, if any. */
 function keptSuggestion(modelId: number): number | null {
   try {
     const stored = Number(localStorage.getItem(KEPT(modelId)));
@@ -19,9 +18,7 @@ function keptSuggestion(modelId: number): number | null {
 function keepSuggestion(modelId: number, versionId: number) {
   try {
     localStorage.setItem(KEPT(modelId), String(versionId));
-  } catch {
-    // Without storage the suggestion simply returns on the next visit.
-  }
+  } catch {}
 }
 
 /**

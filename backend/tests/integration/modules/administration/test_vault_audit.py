@@ -2054,8 +2054,6 @@ class TestRestoreRecommended:
 
         for row in (kept, v1_newer, v2_only):
             db_session.refresh(row)
-        # v1 already had its one recommendation; only v2 gains one, from its
-        # own G-code, never from v1's newer file.
         assert (kept.is_recommended, v1_newer.is_recommended) == (True, False)
         assert v2_only.is_recommended is True
 

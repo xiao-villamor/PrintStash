@@ -258,8 +258,6 @@ def create(session: Session, user: User, payload: BuildCreate) -> MultipartBuild
             (choice["model_id"] for choice in choices if choice["name"] is not None),
             None,
         )
-        # A build starts from each member's active Design Version, the
-        # design the library shows; another version is an explicit choice.
         recommended = (
             session.exec(
                 select(File)

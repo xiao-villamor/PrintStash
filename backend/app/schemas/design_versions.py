@@ -41,15 +41,12 @@ class DesignVersionRead(BaseModel):
     created_by_name: Optional[str] = None
     archived_at: Optional[datetime] = None
     is_active: bool
-    # In recorded order. A parent may lie outside the returned page.
     parents: list[DesignVersionParentRead] = Field(default_factory=list)
     file_count: int = 0
     gcode_count: int = 0
-    # The oldest live geometry file, the one the version was published with.
     primary_file_id: Optional[int] = None
     recommended_file_id: Optional[int] = None
     prints: DesignVersionPrintsRead = Field(default_factory=DesignVersionPrintsRead)
-    # Slicer estimates of the recommended Revision; None when it has none.
     estimated_filament_g: Optional[float] = None
     estimated_time_s: Optional[int] = None
     dimensions: Optional[DesignVersionDimensionsRead] = None
@@ -66,7 +63,6 @@ class DesignVersionPage(BaseModel):
 
 
 class DesignVersionActivate(BaseModel):
-    # The active version the caller saw; a concurrent activation is refused.
     expected_active_version_id: int = Field(ge=1)
 
 

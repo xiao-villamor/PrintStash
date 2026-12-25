@@ -430,16 +430,11 @@ def resolve_or_create_model(
         session.add(model)
         try:
             session.flush()
-            # The source identity commits with the Model: no other writer can
-            # see the Model without knowing which bytes it was created from.
             record_model_source(session, model)
             content_changed(session, "model", (row.id for row in (model,)))
             session.commit()
         except IntegrityError:
             # Another upload of the same bytes won the race between the SELECT
-            # above and this INSERT (Model.hash and the identity are unique).
-            # Dedup onto theirs rather than failing the second uploader's
-            # request.
             session.rollback()
             existing = model_for_source(session, dedup_hash)
             if existing is None:
@@ -551,8 +546,6 @@ class ArtifactCommand:
     original_filename: str
     file_type: FileType
     blob_hash: str
-    # The Design Version the Artifact joins; resolved in the recording
-    # transaction, so a new version never exists without its primary file.
     design: DesignTarget
     destination: Destination = VaultDestination()
     revision: Revision = Revision()
@@ -783,8 +776,6 @@ def _record(
     )
     assert design_version.id is not None
     if command.file_type == FileType.GCODE:
-        # A recommendation is scoped to one Design Version: each version keeps
-        # its own known-good Revision and none borrows another version's.
         recommended_rows = session.exec(
             select(File).where(
                 File.design_version_id == design_version.id,
@@ -802,7 +793,6 @@ def _record(
             if recommended_rows:
                 session.flush()
         else:
-            # A version's first live G-code claims the recommendation marker.
             is_recommended = (
                 revision.auto_recommend_first_gcode and not recommended_rows
             )
@@ -1190,8 +1180,6 @@ class StagedArtifact:
     # Without it the commit hashes the file.
     received_sha256: str | None = None
     on_reserved: Callable[[], None] | None = None
-    # The Design Version a slicer attached the G-code to, when the intake
-    # proved which one; otherwise the source identity decides.
     design_version_id: int | None = None
 
 

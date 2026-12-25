@@ -1,17 +1,7 @@
-/**
- * Which part of one version is compared with which part of the other.
- *
- * A version may hold several meshes. Parts pair by name with the version
- * marks people add stripped ("bracket_v2.stl" and "bracket v3.3mf" are one
- * part), then a single leftover on each side pairs as a renamed part. Anything
- * else stays unpaired and says so: a part is never compared with a different
- * one because of upload order.
- */
 import { inspectorMeshFiles } from "@/components/inspector-preview-source";
 import type { FileRead } from "@/types";
 
 export interface PartPair {
-  /** Stable across renders: both file ids. */
   key: string;
   reference: FileRead | null;
   compare: FileRead | null;

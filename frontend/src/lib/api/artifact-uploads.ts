@@ -53,7 +53,6 @@ export interface ArtifactUploadCreate {
   tags?: string;
   source_hash?: string;
   target_library_id?: number;
-  /** A "design_version" upload: the parents of the version it creates. */
   parent_version_ids?: number[];
   version_label?: string;
   version_notes?: string;

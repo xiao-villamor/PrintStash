@@ -12,8 +12,6 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 
-# Combining a handful of designs is the realistic upper end; a bound keeps one
-# request from writing an unbounded edge list.
 MAX_PARENTS = 8
 
 

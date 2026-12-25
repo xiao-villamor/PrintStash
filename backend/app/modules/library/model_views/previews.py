@@ -85,7 +85,6 @@ def _ranked_files(model_ids: BindParameter, meshless_ids, versions):
         )
         .where(
             col(File.model_id).in_(model_ids),
-            # Only the Design Version the preview stands for.
             col(File.design_version_id).in_(versions),
             col(File.file_type).in_(MESH_TYPES),
             col(File.id).not_in(meshless_ids),

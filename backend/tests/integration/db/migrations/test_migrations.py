@@ -1168,7 +1168,6 @@ class TestUpgrade:
             index["name"]: index for index in inspector.get_indexes("files")
         }
         assert bool(file_indexes["uq_files_model_version"]["unique"]) is True
-        # One recommended live G-code Revision per Design Version (#801).
         recommended = file_indexes["uq_files_live_recommended_gcode_version"]
         assert bool(recommended["unique"]) is True
         assert recommended["column_names"] == ["design_version_id"]

@@ -26,7 +26,6 @@ class RevisionSnapshot:
     version: int
     file_type: str
     is_recommended: bool
-    # Recommendation is scoped to one Design Version; promotion never crosses it.
     design_version_id: int
 
 

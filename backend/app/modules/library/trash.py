@@ -1475,8 +1475,6 @@ def hard_delete_model(
     # ModelTagLink rows. Doing both makes the ORM's cascade try to delete rows
     # this manual DELETE already removed -> StaleDataError on commit (purging any
     # *tagged* model, including the expired-trash cron, would 500).
-    # The Model's design history goes with it. Clear the active pointer first:
-    # it references a version of this Model until the very end.
     model.active_design_version_id = None
     session.add(model)
     session.flush()

@@ -1,7 +1,3 @@
-/**
- * The work of one geometry comparison worker, apart from the worker itself so
- * a test can drive the real protocol in-process.
- */
 import { Matrix4 } from "three";
 import type { GeometryDiffReply, GeometryDiffRequest } from "./geometry-diff-protocol";
 import { alignMesh } from "./mesh-alignment";
@@ -19,15 +15,12 @@ import {
 import { refineSoup, refinementEdge } from "./mesh-refine";
 import { weldCorners, type WeldedCorners } from "./mesh-weld";
 
-/** Readings closer than this are the same surface: a micron, far under any tolerance. */
 const FLOOR_MM = 0.002;
-/** Splitting long edges stops here, so a huge flat part cannot grow without bound. */
 const REFINE_BUDGET = 600_000;
 
 interface Prepared {
   surface: MeshSurface;
   soup: Float32Array;
-  /** Area of each triangle of `soup`. */
   areas: Float32Array;
   welded: WeldedCorners;
   limits: DistanceLimits;
@@ -45,7 +38,6 @@ export function geometryDiffEngine(
       if (!isSoup(request.surface) || !isSoup(request.points))
         throw new Error("geometry_diff_mesh_invalid");
       const surface = meshSurface(request.surface);
-      // The surface stays exact; only the measured mesh gains readings.
       const soup = refineSoup(request.points, refinementEdge(request.points, REFINE_BUDGET));
       const welded = weldCorners(soup);
       const cap = Math.max(1, boundsDiagonal(request.surface) / 4);
@@ -82,7 +74,6 @@ export function geometryDiffEngine(
     const distances = new Float32Array(welded.corners.length);
     for (let corner = 0; corner < distances.length; corner += 1)
       distances[corner] = atPoints[welded.corners[corner]];
-    // Every tolerance is read here, once, so the page never walks the readings.
     const reading = readDeviations(distances, areas);
     reply({ type: "measured", distances, ...reading }, [distances.buffer, reading.outside.buffer]);
   }
@@ -98,7 +89,6 @@ export function geometryDiffEngine(
   };
 }
 
-/** Whole triangles of finite coordinates; anything else is refused before measuring. */
 function isSoup(positions: Float32Array): boolean {
   return positions.length > 0 && positions.length % 9 === 0 && positions.every(Number.isFinite);
 }

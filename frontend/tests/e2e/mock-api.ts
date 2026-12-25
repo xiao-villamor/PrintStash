@@ -98,7 +98,6 @@ const metadata: MetadataRead = {
   triangle_count: null,
 };
 
-/** The single Design Version every mocked Model file belongs to. */
 function designVersions(): DesignVersionPage {
   return {
     model_id: 1,
@@ -150,7 +149,6 @@ const model = {
   thumbnail_url: "/api/v1/files/1/thumbnail",
   // Cover only: specs that browse generated views supply their own set.
   previews: NO_PREVIEWS,
-  // Every Model has a Design Version; its files carry design_version_id 1.
   active_design_version_id: 1,
   design_version_count: 1,
   created_at: "2026-05-31T10:46:55.658492",

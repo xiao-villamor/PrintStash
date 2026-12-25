@@ -258,8 +258,6 @@ class ShareLink(SQLModel, table=True):
     selected_file_ids_json: Optional[str] = Field(
         default=None, sa_column=Column(Text, nullable=True)
     )
-    # The one Design Version this link shows. A later version, even once
-    # activated, never appears on an existing link.
     design_version_id: Optional[int] = Field(
         default=None,
         sa_column=Column(

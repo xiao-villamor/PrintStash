@@ -245,9 +245,6 @@ class File(SQLModel, table=True):
     __table_args__ = (
         Index("uq_files_model_version", "model_id", "version", unique=True),
         Index("ix_files_model_deleted_type", "model_id", "deleted_at", "file_type"),
-        # A Design Version's live Artifacts. Matching both the version and the
-        # live predicate keeps SQLite on this index without statistics, where
-        # a lone version index loses to ix_files_deleted_at and walks the vault.
         Index(
             "ix_files_version_deleted_type",
             "design_version_id",
@@ -264,8 +261,6 @@ class File(SQLModel, table=True):
             "project_conversion_requested_at",
             "id",
         ),
-        # Recommendation is scoped to a Design Version: each version with live
-        # G-code has exactly one recommended Revision.
         Index(
             "uq_files_live_recommended_gcode_version",
             "design_version_id",
@@ -286,8 +281,6 @@ class File(SQLModel, table=True):
 
     id: Optional[int] = Field(default=None, primary_key=True)
     model_id: int = Field(foreign_key="models.id", index=True)
-    # The Design Version this Artifact belongs to. Never changes: activation
-    # moves the Model's pointer, not its Artifacts.
     design_version_id: int = Field(sa_column=Column(Integer, nullable=False))
 
     # PATH_MAX: the longest path a local filesystem lets us open (#633).
@@ -622,7 +615,6 @@ class Model(SQLModel, table=True):
             "updated_at",
             "id",
         ),
-        # The active version must be one of this Model's own versions.
         ForeignKeyConstraint(
             ["id", "active_design_version_id"],
             ["design_versions.model_id", "design_versions.id"],
@@ -631,8 +623,6 @@ class Model(SQLModel, table=True):
         ),
     )
 
-    # Explicit: the composite active-version foreign key includes this column,
-    # which would otherwise switch off its generated value.
     id: Optional[int] = Field(
         default=None, primary_key=True, sa_column_kwargs={"autoincrement": True}
     )
@@ -650,14 +640,10 @@ class Model(SQLModel, table=True):
         default=1,
         sa_column=Column(Integer, nullable=False, server_default="1"),
     )
-    # Design Version numbers, allocated the same way as Artifact versions.
     next_design_version_number: int = Field(
         default=1,
         sa_column=Column(Integer, nullable=False, server_default="1"),
     )
-    # The design used for normal browsing and default printing. Set to the
-    # first version when it is created and changed only by explicit activation;
-    # NULL only while the Model has no Artifact yet.
     active_design_version_id: Optional[int] = Field(
         default=None, sa_column=Column(Integer, nullable=True, index=True)
     )

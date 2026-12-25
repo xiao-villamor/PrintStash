@@ -38,8 +38,6 @@ class PortableArtifact(BaseModel):
     is_recommended: bool = False
     metadata: dict[str, Any] = PydanticField(default_factory=dict)
     tags: list[str] = PydanticField(default_factory=list)
-    # The exported Design Version holding the Artifact; absent in archives
-    # written before Design Versions existed.
     design_version_source_id: int | None = None
 
 
@@ -55,7 +53,6 @@ class PortableDesignVersion(BaseModel):
     origin: Literal["created", "migrated"] = "created"
     archived: bool = False
     parent_source_ids: list[int] = PydanticField(default_factory=list, max_length=8)
-    # Source digests the version owns, so a reimport recognises its geometry.
     source_hashes: list[str] = PydanticField(default_factory=list, max_length=64)
 
 
@@ -118,8 +115,6 @@ class PortableModel(BaseModel):
     tags: list[str] = PydanticField(default_factory=list)
     starred: bool = False
     artifacts: list[PortableArtifact] = PydanticField(default_factory=list)
-    # None for an archive written before Design Versions existed: its
-    # Artifacts become one version, as the upgrade migration does.
     design_versions: list[PortableDesignVersion] | None = None
     active_design_version_source_id: int | None = None
     part_groups: list[PortablePartGroup] | None = PydanticField(
@@ -143,8 +138,6 @@ class PortableModel(BaseModel):
                 raise ValueError("design versions must be unique")
             if len(set(version.parent_source_ids)) != len(version.parent_source_ids):
                 raise ValueError("design version parents must be unique")
-            # Parents are earlier versions of the same Model, so the history
-            # stays acyclic whatever order the archive lists it in.
             if any(parent not in numbers for parent in version.parent_source_ids):
                 raise ValueError("design version parents must be earlier versions")
             for digest in version.source_hashes:

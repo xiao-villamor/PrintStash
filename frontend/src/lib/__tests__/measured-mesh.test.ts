@@ -23,7 +23,6 @@ describe("MeasuredMesh and MeshReadings", () => {
     expect(mesh.positions).toBe(positions);
     expect(readings.distances).toBe(distances);
     expect(readings.outside).toBe(outside);
-    // What React's development build lists of a prop: its own enumerable values.
     for (const held of [mesh, readings])
       expect(Object.values(held).filter((value) => ArrayBuffer.isView(value))).toEqual([]);
   });

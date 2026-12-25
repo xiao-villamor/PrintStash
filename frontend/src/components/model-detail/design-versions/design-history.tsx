@@ -28,12 +28,7 @@ import { VersionStateChip } from "./version-state-chip";
 const ROW = 56;
 const LANE = 22;
 const GRAPH_PADDING = 16;
-/**
- * The graph never grows past this, however many branches are open: lanes
- * draw closer together instead, so each version keeps room for its name.
- */
 const GRAPH_MAX_WIDTH = 128;
-/** A longer history scrolls within itself; half a row shows there is more. */
 const VISIBLE_ROWS = 7.5;
 const LANE_STROKES = ["stroke-chart-1", "stroke-chart-3", "stroke-chart-2", "stroke-chart-4"];
 const LANE_FILLS = ["fill-chart-1", "fill-chart-3", "fill-chart-2", "fill-chart-4"];
@@ -57,7 +52,6 @@ function rowY(row: number) {
   return ROW / 2 + row * ROW;
 }
 
-/** Edges travel down their lane and bend only within the first and last row. */
 function edgePath(edge: DesignGraph["edges"][number], geometry: GraphGeometry) {
   const x1 = laneX(edge.fromLane, geometry);
   const xv = laneX(edge.viaLane, geometry);
@@ -90,7 +84,6 @@ function HistoryGraph({
   selectedId: number | null;
 }) {
   const { width } = geometry;
-  // Closely packed lanes take a finer line so neighbours stay apart.
   const stroke = geometry.gap < 12 ? 1.5 : 2;
   const height = graph.nodes.length * ROW;
   return (
@@ -213,7 +206,6 @@ export function DesignHistory({
   onActivate?: (version: DesignVersionRead) => void;
   onCompare: (left: DesignVersionRead, right: DesignVersionRead) => void;
   onViewGcode: () => void;
-  /** Offered only to an editor, for a version nothing depends on. */
   onRemove?: (version: DesignVersionRead) => void;
 }) {
   const [view, setView] = useState<"graph" | "list">("graph");
@@ -221,15 +213,11 @@ export function DesignHistory({
   const geometry = graphGeometry(graph.lanes);
   const tips = useMemo(() => branchTips(versions), [versions]);
   const indent = view === "graph" ? geometry.width + 8 : 8;
-  // Every tag as wide as the longest, so names line up from v9 to v10.
   const digits = String(Math.max(...versions.map((version) => version.number))).length;
   const tagWidth = `calc(${digits + 1}ch + 0.75rem)`;
   const region = useRef<HTMLDivElement>(null);
   const selectedRow = graph.nodes.findIndex((node) => node.version.id === selected.id);
   useEffect(() => {
-    // Bring a version chosen elsewhere (the header, a link) into the
-    // history's own view, centred between its children and its parents,
-    // without moving the page around it. A row already in view stays put.
     const element = region.current;
     if (!element || selectedRow < 0) return;
     const top = selectedRow * ROW;
@@ -295,7 +283,6 @@ export function DesignHistory({
               />
             ))}
           </ol>
-          {/* After the rows, so it paints over a hovered or selected row's fill. */}
           {view === "graph" && (
             <HistoryGraph graph={graph} geometry={geometry} selectedId={selected.id} />
           )}
@@ -312,8 +299,6 @@ export function DesignHistory({
             <p className="whitespace-pre-wrap text-sm text-muted-foreground">{selected.notes}</p>
           )}
           <VersionFacts version={selected} />
-          {/* Only what this version can do now: a version without G-code has
-              nothing to view, so no disabled button stands in for it. */}
           <div className="flex flex-wrap gap-2">
             {activatable ? (
               <Button type="button" onClick={() => onActivate(selected)}>

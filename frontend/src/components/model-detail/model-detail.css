@@ -558,7 +558,6 @@
   letter-spacing: -0.015em;
 }
 @container model-detail (width < 72rem) or (height < 32rem) {
-  /* Edit details, under More, includes the name. Keep inline rename for F2. */
   .model-detail-heading .library-collection-title > button {
     display: none;
   }

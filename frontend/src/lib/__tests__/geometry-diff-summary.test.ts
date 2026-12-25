@@ -29,13 +29,11 @@ describe("deviationColor", () => {
   });
 });
 
-/** The sRGB byte the GPU decodes back to `linear`. */
 function encoded(linear: number) {
   const value = linear <= 0.0031308 ? linear * 12.92 : 1.055 * linear ** (1 / 2.4) - 0.055;
   return Math.round(value * 255);
 }
 
-/** The texel a distance falls in, as the texture's transform reads it. */
 function texelOf(distance: number, range: number) {
   return Math.floor((0.5 + distance / (2 * range)) * RAMP_TEXELS);
 }
@@ -58,7 +56,6 @@ describe("deviationRamp", () => {
   });
 
   it("keeps an exact match unchanged however broad the range", () => {
-    // Each texel spans 0.2 mm here, ten times the tolerance.
     const ramp = deviationRamp(0.02, 400, palette, false);
     const same = palette.same.map((channel) => encoded(channel));
     expect(rgb(ramp, texelOf(0, 400))).toEqual(same);
@@ -70,7 +67,6 @@ describe("deviationRamp", () => {
     const ramp = deviationRamp(0.1, 2, palette, true);
     const texel = texelOf(1.9, 2);
     const middle = ((texel + 0.5) / RAMP_TEXELS - 0.5) * 4;
-    // Outside the new version, the reference shows what was removed.
     expect(rgb(ramp, texel)).toEqual(
       deviationColor(-middle, 0.1, 2, palette).map((channel) => encoded(channel)),
     );
@@ -82,7 +78,6 @@ describe("linearRgb", () => {
   it("decodes a CSS colour to the linear channels the scale mixes in", () => {
     expect(linearRgb("#ffffff")).toEqual([1, 1, 1]);
     expect(linearRgb("#000000")).toEqual([0, 0, 0]);
-    // sRGB 0.5 is about 0.214 of the light.
     for (const channel of linearRgb("#808080")) expect(channel).toBeCloseTo(0.2159, 4);
     const [red, green, blue] = linearRgb("#a4742d");
     expect(red).toBeCloseTo(0.3712, 3);
@@ -101,7 +96,6 @@ describe("linearRgb", () => {
   });
 });
 
-/** A mesh as the workers report it: two triangles of the given areas. */
 function mesh(areas: [number, number], volume: number) {
   return new MeasuredMesh(new Float32Array(18), {
     bounds: { min: [0, 0, 0], max: [1, 1, 1] },
@@ -134,7 +128,6 @@ describe("summarizeDeviation", () => {
     );
     expect(summary.maxAdded).toBeCloseTo(0.5);
     expect(summary.maxRemoved).toBeCloseTo(2.5);
-    // The second triangle of each side changed: (2 + 3) of 8.
     expect(summary.changedFraction).toBeCloseTo(5 / 8);
     expect(summary.addedBeyond).toBe(false);
     expect(summary).toMatchObject({ referenceVolume: 100, compareVolume: 120, range: 0.5 });

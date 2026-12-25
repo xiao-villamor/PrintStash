@@ -1,42 +1,25 @@
-/**
- * What a measured comparison says at the tolerance a person chose, and the
- * colour scale the map is drawn with.
- *
- * The workers read every tolerance once (`deviation-levels`), so everything
- * here is a lookup or a few thousand texels: nothing walks the mesh again.
- * Distances are in the meshes' units, millimetres for every Artifact the
- * viewer reads.
- */
 import type { DeviationTolerance } from "./deviation-levels";
 import type { MeasuredMesh, MeshReadings } from "./measured-mesh";
 
 export interface MeasuredPair {
   reference: MeasuredMesh;
   compare: MeasuredMesh;
-  /** Readings at or beyond this distance are only known to be at least it. */
   cap: number;
 }
 
 export interface MeshDeviations {
-  /** The compare mesh read against the reference: where material was added or moved. */
   compare: MeshReadings;
-  /** The reference read against the compare mesh: where material was taken away. */
   reference: MeshReadings;
 }
 
 export interface DeviationSummary {
-  /** Share of both surfaces, by area, further apart than the tolerance. */
   changedFraction: number;
-  /** Furthest the compare version reaches outside the reference. */
   maxAdded: number;
-  /** Furthest the reference reaches outside the compare version. */
   maxRemoved: number;
-  /** A maximum at the search cap is only known to be at least that. */
   addedBeyond: boolean;
   removedBeyond: boolean;
   referenceVolume: number;
   compareVolume: number;
-  /** End of the colour scale, read from the compare version, shared by both sides. */
   range: number;
 }
 
@@ -86,7 +69,6 @@ export interface DeviationPalette {
   removed: Rgb;
 }
 
-/** A reading just past the tolerance already shows this much of its colour. */
 const FIRST_STEP = 0.35;
 
 /**
@@ -150,9 +132,7 @@ export function deviationRamp(
   return target;
 }
 
-/** A linear channel, 0–1, as an sRGB-encoded byte. */
 function srgbByte(linear: number): number {
   const encoded = linear <= 0.0031308 ? linear * 12.92 : 1.055 * linear ** (1 / 2.4) - 0.055;
-  // A typed byte array truncates: half a step rounds to the nearest byte.
   return encoded * 255 + 0.5;
 }

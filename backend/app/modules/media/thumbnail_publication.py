@@ -138,8 +138,6 @@ def should_represent_model(session: Session, model: Model, file_row: File) -> bo
     newest live mesh when it has one, and otherwise keeps the first thumbnail
     it got. A re-derivation of the current representative always refreshes it.
     """
-    # The library shows the active Design Version; another version's file
-    # never represents the Model.
     if file_row.design_version_id != model.active_design_version_id:
         return False
     if model.thumbnail_file_id is None or model.thumbnail_file_id == file_row.id:

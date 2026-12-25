@@ -98,8 +98,6 @@ def _apply_structured_filters(stmt, filters: ModelFilters):
         stmt = stmt.where(of_type.correlate(Model).exists())
 
     if filters.revision_status:
-        # Readiness is the active Design Version's: a Revision of another
-        # version is never what the card or quick print would use.
         stmt = stmt.where(
             select(File.id)
             .where(

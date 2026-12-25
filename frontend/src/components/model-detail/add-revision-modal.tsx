@@ -34,7 +34,6 @@ export function AddGcodeRevisionModal({
   onUploaded,
 }: {
   modelId: number;
-  /** The Design Version the Revision is sliced from; its numbering is per version. */
   designVersion?: { id: number; name: string };
   modelName?: string;
   currentRecommendedRevision?: number;

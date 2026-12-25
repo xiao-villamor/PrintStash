@@ -80,7 +80,6 @@ def _facets(session: Session, user: User, filters: ModelFilters) -> ModelFacetsR
             col(File.file_type),
             col(File.revision_status),
             col(File.is_external),
-            # Readiness counts only the active Design Version's Revisions.
             (col(File.design_version_id) == filtered.c.active_design_version_id).label(
                 "in_active_version"
             ),

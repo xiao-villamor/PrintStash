@@ -1,13 +1,3 @@
-/**
- * What changed in the geometry between two Design Versions.
- *
- * Each part is measured in both directions on the meshes the 3D preview
- * reads, off the page. The map colours the compare version by how far it
- * stands outside (added) or inside (removed) the reference, and shows the
- * reference surface it no longer covers. Every figure names its unit and
- * tolerance; a part on one side only, or with identical geometry, says so
- * instead of measuring.
- */
 import { Loader2, Scan } from "lucide-react";
 import {
   lazy,
@@ -57,7 +47,6 @@ const GeometryDiffViewer = lazy(() =>
  */
 export interface GeometryDiffSeams {
   createWorker?: GeometryDiffWorkerFactory;
-  /** Reads one part's triangles for its children. */
   MeshReader?: ComponentType<MeshReaderProps>;
   Scene?: ComponentType<GeometryDiffViewerProps>;
 }
@@ -77,7 +66,6 @@ function PartMeshReader({ file, children }: MeshReaderProps) {
 }
 
 const DEFAULT_TOLERANCE: DeviationTolerance = 0.1;
-/** Above this share of changed surface, the parts probably stand apart. */
 const MISPLACED_FRACTION = 0.5;
 
 function millimetres(value: number): string {
@@ -121,7 +109,6 @@ export function GeometryDiffPanel({
   files: readonly FileRead[];
   reference: DesignVersionRead;
   compare: DesignVersionRead;
-  /** Defaults to the version tags, for two versions of one Model. */
   names?: DiffNames;
   seams?: GeometryDiffSeams;
 }) {
@@ -137,8 +124,6 @@ export function GeometryDiffPanel({
       aria-label={uiText("designVersions.viewGeometry")}
       className="flex min-w-0 shrink-0 flex-col overflow-hidden rounded-lg border border-outline-variant bg-surface-container-lowest"
     >
-      {/* The versions are named by Compare's pickers; a part needs naming
-          only when a version has several. */}
       {pairs.length > 1 && (
         <header className="flex flex-wrap items-center gap-3 px-4 py-3">
           <label className="flex items-center gap-2 text-sm">
@@ -186,7 +171,6 @@ export function GeometryDiffPanel({
   );
 }
 
-/** The same bytes, or the same whole-file geometric fingerprint. */
 function sameGeometry(reference: FileRead, compare: FileRead): boolean {
   return (
     reference.sha256 === compare.sha256 ||
@@ -209,7 +193,6 @@ interface PartProps {
   seams: GeometryDiffSeams;
 }
 
-/** Large parts wait to be asked for, like the 3D preview does. */
 function PartGate(props: PartProps) {
   const size = props.reference.size_bytes + props.compare.size_bytes;
   const automatic =
@@ -292,7 +275,6 @@ function workingLabel(diff: GeometryDiff, props: PartProps): string {
   });
 }
 
-/** Turn and shift of an alignment, for the sentence that reports it. */
 function describePlacement(matrix: number[]) {
   const [m00, , , , , m11, , , , , m22] = matrix;
   const cosine = Math.min(1, Math.max(-1, (m00 + m11 + m22 - 1) / 2));
@@ -311,8 +293,6 @@ function Measured({
   compareSoup: Float32Array<ArrayBuffer>;
 }) {
   const [placement, setPlacement] = useState<GeometryPlacement>("original");
-  // A person's choice of placement stands; until then a part that reads as
-  // changed almost everywhere is aligned for them, and the panel says so.
   const [placementChosen, setPlacementChosen] = useState(false);
   const [view, setView] = useState<GeometryDiffView>("deviation");
   const [tolerance, setTolerance] = useState<DeviationTolerance>(DEFAULT_TOLERANCE);
@@ -324,11 +304,9 @@ function Measured({
   );
   const diff = useGeometryDiff(referenceSoup, compareSoup, placement, props.seams.createWorker);
   const Scene = props.seams.Scene ?? GeometryDiffViewer;
-  // The last finished reading stays on screen while another is measured.
   const [shown, setShown] = useState<Extract<GeometryDiff, { state: "ready" }> | null>(null);
   if (diff.state === "ready" && shown !== diff) setShown(diff);
 
-  // A lookup: the workers read every tolerance when they measured.
   const summary = shown && summarizeDeviation(shown.pair, shown.deviations, tolerance);
   const misplaced =
     shown !== null &&
@@ -535,7 +513,6 @@ function Measured({
   );
 }
 
-/** What the placement switch did, or why it is worth turning on. */
 function alignmentSentence(
   shown: MeasuredDiff | null,
   placement: GeometryPlacement,
@@ -555,7 +532,6 @@ function alignmentSentence(
             distance: formatNumber(distance, { maximumFractionDigits: 1 }),
             angle: formatNumber(angle, { maximumFractionDigits: 0 }),
           }),
-          // A fit within a hundredth of a millimetre is exact for printing.
           shown.residual >= 0.01
             ? uiText("designVersions.alignedResidual", {
                 residual: formatNumber(shown.residual, { maximumFractionDigits: 2 }),
@@ -586,7 +562,6 @@ function Figure({
   );
 }
 
-/** Removed on the left, added on the right, whatever the reading direction. */
 function Legend({ tolerance, range }: { tolerance: number; range: number }) {
   const value = (amount: number) => formatNumber(amount, { maximumFractionDigits: 2 });
   return (

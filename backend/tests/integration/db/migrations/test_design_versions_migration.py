@@ -27,7 +27,6 @@ from tests.factories.migration_rows import seed_schema_row
 PREVIOUS = "a96a05c3abcb"
 REVISION = "6095e19284ad"
 
-# (model id, label) for each shape a library can be in before the upgrade.
 SINGLE, MULTI, GCODE_ONLY, TRASHED, EMPTY = 1, 2, 3, 4, 5
 
 
@@ -49,7 +48,6 @@ def _seed(connection) -> None:
             deleted_at=datetime(2026, 1, 2) if trashed else None,
         )
     files = (
-        # id, model, type, filename, recommended
         (1, SINGLE, "STL", "single.stl", False),
         (2, SINGLE, "GCODE", "single.gcode", True),
         (3, MULTI, "STL", "body.stl", False),
@@ -145,7 +143,6 @@ class TestDesignVersionsMigration:
                     _scalar(connection, "SELECT count(*) FROM design_version_parents")
                     == 0
                 )
-                # Every Artifact joined its own Model's v1, trashed ones too.
                 assert (
                     _scalar(
                         connection,
@@ -167,11 +164,9 @@ class TestDesignVersionsMigration:
                     ).all()
                 )
                 assert next_numbers[SINGLE] == 2 and next_numbers[EMPTY] == 1
-                # Recommendations are untouched and still one per version.
                 assert connection.execute(
                     text("SELECT id FROM files WHERE is_recommended ORDER BY id")
                 ).scalars().all() == [2, 6, 7]
-                # Each Model's creation key resolves to it.
                 owners = connection.execute(
                     text(
                         "SELECT sha256, model_id, design_version_id "
@@ -180,7 +175,6 @@ class TestDesignVersionsMigration:
                 ).all()
                 assert [row.model_id for row in owners] == [1, 2, 3, 4, 5]
                 assert owners[EMPTY - 1].design_version_id is None
-                # A link shows what it showed: its Model's single version.
                 links = dict(
                     connection.execute(
                         text("SELECT id, design_version_id FROM share_links")
@@ -212,8 +206,6 @@ class TestDesignVersionsMigration:
         engine = create_engine(normalize_database_url(populated_url))
         try:
             with engine.begin() as connection:
-                # A second version with its own recommended G-code, the state
-                # the older schema cannot hold.
                 connection.execute(
                     text(
                         "INSERT INTO design_versions "
@@ -242,7 +234,6 @@ class TestDesignVersionsMigration:
                 )
             command.downgrade(config, PREVIOUS)
             with engine.connect() as connection:
-                # The active version's recommendation survives the way down.
                 assert connection.execute(
                     text("SELECT id FROM files WHERE is_recommended ORDER BY id")
                 ).scalars().all() == [2, 6, 7]

@@ -116,7 +116,6 @@ class TestVerificationCache:
         first, _ = verified_pair
         artifact = db_session.get(File, first.file_id)
         target = make_model()
-        # An Artifact belongs to a version of its own Model, so it moves with one.
         artifact.design_version_id = design_version_id_for(db_session, target)
         artifact.model_id = target.id
         db_session.add(artifact)

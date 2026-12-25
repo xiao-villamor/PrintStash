@@ -41,10 +41,7 @@ from .base import SQLModel
 class DesignVersionOrigin(StrEnum):
     """How a Design Version came to exist."""
 
-    # Recorded by PrintStash when its geometry was added.
     CREATED = "created"
-    # Reconstructed from the Artifacts a Model held before Design Versions
-    # existed. It may combine several source files; no ancestry is implied.
     MIGRATED = "migrated"
 
 
@@ -54,7 +51,6 @@ class DesignVersion(SQLModel, table=True):
     __tablename__ = "design_versions"
     __table_args__ = (
         UniqueConstraint("model_id", "number", name="uq_design_versions_model_number"),
-        # Target of the composite foreign keys that keep references in one Model.
         UniqueConstraint("model_id", "id", name="uq_design_versions_model_id"),
         CheckConstraint("number >= 1", name="number_positive"),
         enum_check("origin", DesignVersionOrigin),
@@ -66,8 +62,6 @@ class DesignVersion(SQLModel, table=True):
             Integer, ForeignKey("models.id", ondelete="CASCADE"), nullable=False
         )
     )
-    # Allocated from ``models.next_design_version_number``; never reused and
-    # never the Artifact ``files.version``, which counts stored files.
     number: int
     label: Optional[str] = Field(default=None, max_length=128)
     notes: Optional[str] = Field(default=None, sa_column=Column(Text, nullable=True))

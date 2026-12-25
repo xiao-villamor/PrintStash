@@ -154,14 +154,11 @@ def wipe(session: Session) -> None:
                 )
         session.exec(delete(PrintJob).where(PrintJob.model_id.in_(ids)))
         session.exec(delete(ModelTagLink).where(ModelTagLink.model_id.in_(ids)))
-        # The thumbnail pointer references a file about to go.
         for m in models:
             m.thumbnail_file_id = None
             session.add(m)
         session.flush()
         session.exec(delete(File).where(File.model_id.in_(ids)))
-        # A bulk delete: the tag links are already gone, so the ORM must not
-        # try to remove them again. The schema cascades the version history.
         session.exec(delete(Model).where(Model.id.in_(ids)))
     for table, field in ((Printer, "notes"), (FilamentProfile, "notes"), (PrinterProfile, "notes")):
         for row in session.exec(select(table).where(getattr(table, field) == _DEMO_MARKER)).all():
@@ -169,7 +166,6 @@ def wipe(session: Session) -> None:
     demo_collections = session.exec(
         select(Collection).where(Collection.readme == _DEMO_MARKER)
     ).all()
-    # Children before their parents.
     for c in sorted(demo_collections, key=lambda c: c.path.count("/"), reverse=True):
         session.delete(c)
         session.flush()
@@ -276,8 +272,6 @@ def seed(session: Session) -> None:
         session.commit()
         session.refresh(m)
         assert m.id is not None
-        # Every Artifact belongs to a Design Version; the first one makes v1
-        # active, as an upload would.
         record_model_source(session, m)
         v1 = place_artifact(session, m.id, SourceDesign(m.hash), FileType.STL)
 
@@ -296,8 +290,6 @@ def seed(session: Session) -> None:
         session.add(mesh)
         files.append(mesh)
 
-        # files.version counts a Model's stored files, so the mesh keeps 1.
-        # A version recommends at most one Revision.
         recommended = False
         for version in range(1, rng.randint(2, 4)):
             status = rng.choice(
@@ -416,9 +408,6 @@ def seed(session: Session) -> None:
 
 def main(argv: list[str]) -> None:
     with get_session_factory().session() as session:
-        # A standalone process has no composition root: load the stored
-        # configuration (it names the installation the storage roots are
-        # bound to) and bind storage, as startup does.
         apply_overlay(session)
         init_backend()
         wipe(session)  # idempotent: re-seeding replaces the previous demo set

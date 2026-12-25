@@ -1,12 +1,3 @@
-/**
- * What one mesh's readings amount to at every tolerance a person can choose,
- * worked out once where they are measured.
- *
- * The tolerances are a short closed list, so a worker reads them all in one
- * pass over the readings. Choosing another tolerance on the page then looks
- * an entry up: it never walks the mesh again.
- */
-
 /** Tolerances a person can choose, in millimetres, smallest first. */
 export const DEVIATION_TOLERANCES = [0.02, 0.05, 0.1, 0.2, 0.5, 1] as const;
 export type DeviationTolerance = (typeof DEVIATION_TOLERANCES)[number];
@@ -17,11 +8,8 @@ export function isDeviationTolerance(value: number): value is DeviationTolerance
 
 /** What one mesh reads at one tolerance. */
 export interface DeviationLevel {
-  /** Area of the triangles with any corner further than the tolerance. */
   changedArea: number;
-  /** End of the colour scale, in millimetres. */
   range: number;
-  /** Corners at the start of `MeshReadings.outside` whose triangles stand outside the other mesh beyond the tolerance. */
   outsideCorners: number;
 }
 
@@ -29,7 +17,6 @@ export interface DeviationReading {
   furthestOutside: number;
   furthestInside: number;
   levels: DeviationLevel[];
-  /** See `MeshReadings.outside`. */
   outside: Uint32Array<ArrayBuffer>;
 }
 
@@ -44,7 +31,6 @@ export function readDeviations(distances: Float32Array, areas: Float32Array): De
   const triangles = areas.length;
   if (distances.length !== triangles * 3) throw new Error("deviation_readings_mismatched");
   const changedArea = new Float64Array(tolerances.length);
-  // How many tolerances each triangle stands outside of, and how many triangles share each count.
   const outsideClass = new Uint8Array(triangles);
   const perClass = new Uint32Array(tolerances.length + 1);
   let furthestOutside = 0;
@@ -68,7 +54,6 @@ export function readDeviations(distances: Float32Array, areas: Float32Array): De
     outsideClass[triangle] = outsideOf;
     perClass[outsideOf] += 1;
   }
-  // Furthest class first, so each tolerance's triangles are a prefix.
   const start = new Uint32Array(tolerances.length + 1);
   let placed = 0;
   for (let outsideOf = tolerances.length; outsideOf >= 1; outsideOf -= 1) {
@@ -88,7 +73,6 @@ export function readDeviations(distances: Float32Array, areas: Float32Array): De
   const ranges = deviationRanges(distances);
   let outsideTriangles = placed;
   const levels = tolerances.map((_, level) => {
-    // Triangles outside this tolerance stand outside every larger one too.
     if (level > 0) outsideTriangles -= perClass[level];
     return {
       changedArea: changedArea[level],

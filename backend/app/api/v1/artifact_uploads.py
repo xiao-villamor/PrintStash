@@ -166,7 +166,6 @@ def _validate_purpose_file(request: ArtifactUploadCreate) -> None:
             request.filename
         )
     elif request.purpose == "design_version":
-        # A version is founded by geometry; sliced output joins one as a Revision.
         from app.modules.media.sliced_gcode import is_sliced_filename
 
         allowed = suffix in ingest_background.MESH_SUFFIXES and not is_sliced_filename(

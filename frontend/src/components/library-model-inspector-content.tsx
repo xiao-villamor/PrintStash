@@ -77,7 +77,6 @@ export function InspectorContent({
   const administrator = !!user?.is_superuser;
   const printersQuery = usePrinters({ enabled: administrator });
   const printers = printersQuery.data ?? [];
-  // The inspector prints the active Design Version, never another version's G-code.
   const files = normalizeRecommendedGcodeFiles(
     [...versionFiles(model.files, model.active_design_version_id)].sort(
       (a, b) => a.version - b.version,

@@ -169,9 +169,6 @@ def run_verified_upload_ingestion(
                     design_version_id=file_row.design_version_id,
                 )
         except OperationError as exc:
-            # The request no longer fits the Model (a permission was revoked,
-            # a parent archived, the geometry claimed meanwhile): retrying
-            # cannot change the answer.
             job_context.finish(JobOutcome.FAILED, error=exc.code, retryable=False)
         except Exception:
             job_context.finish(

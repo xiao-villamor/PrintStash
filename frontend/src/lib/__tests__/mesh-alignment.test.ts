@@ -66,13 +66,10 @@ describe("alignMesh", () => {
   });
 
   it("turns a symmetric part by half its period onto itself", () => {
-    // A cross repeats every quarter turn; turned by an eighth, every quarter
-    // turn of it is exactly halfway between two fits.
     const cross = joinSoups(boxSoup([-20, -4, 0], [20, 4, 6]), boxSoup([-4, -20, 0], [4, 20, 6]));
     const turned = moveSoup(cross, new Matrix4().makeRotationZ(Math.PI / 4));
     const { matrix, residual } = alignMesh(meshSurface(cross), turned);
     expect(residual).toBeLessThan(0.01);
-    // Of its equivalent fits, the least turn: an eighth back, not five.
     const m = matrix;
     expect(Math.acos((m[0] + m[5] + m[10] - 1) / 2)).toBeCloseTo(Math.PI / 4, 3);
   });

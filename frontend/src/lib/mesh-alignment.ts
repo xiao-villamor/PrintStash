@@ -1,51 +1,18 @@
-/**
- * The rigid placement that lays one mesh onto another.
- *
- * Design files usually keep their coordinates between versions, so the
- * deviation map measures them where they stand. A version re-exported around
- * another origin, or turned to print on another face, measures as changed
- * everywhere; aligning it first shows what changed in the design itself.
- *
- * The search is point-to-plane ICP. It starts from the original placement,
- * from the 24 quarter-turn orientations about the area centroids, and from
- * turns about each axis in 10° steps, the way a part is turned on the bed.
- * That step divides neither a quarter turn nor the usual tooth or rib
- * counts, so no start sits exactly halfway between two fits of a symmetric
- * part, where every pull cancels.
- *
- * The coarse pass uses every match: a gear half a tooth out matches on its
- * faces, hub and bore, and only its flanks pull it round. The best few are
- * then refined leaving out the worst fifth of the matches at every step, so
- * a feature that really changed does not drag the rest of the part out of
- * place. Among fits equally good, the one turning least wins: the original
- * placement when it fits, so a symmetric part is never turned for nothing,
- * and otherwise the smallest of a symmetric part's equivalent turns. Scale
- * is never changed: a part printed at another size is a change in the design.
- */
 import { Matrix4, Vector3 } from "three";
 import { surfaceNormal, type MeshSurface } from "./mesh-deviation";
 
 export interface MeshAlignment {
-  /** Column-major 4×4, taking the moving mesh into the surface's frame. */
   matrix: number[];
-  /** Root mean square of the kept matches after alignment, in mesh units. */
   residual: number;
 }
 
-/** Share of the matches each refining step keeps, nearest first. */
 const TRIM = 0.8;
 const BED_TURN_STEP = Math.PI / 18;
-/**
- * Fits this close are equally good: within a share of the best residual plus
- * millimetres, so two near-perfect fits tie however small both are. The
- * earlier passes stop short of converging, so they allow more.
- */
 const SCREEN_TIE = { relative: 0.25, absolute: 0.05 };
 const COARSE_TIE = { relative: 0.1, absolute: 0.01 };
 const FINAL_TIE = { relative: 0.005, absolute: 1e-4 };
 const SCREEN_SAMPLES = 150;
 const SCREEN_STEPS = 4;
-/** Starts that survive the screen into the coarse pass. */
 const SCREENED = 6;
 const COARSE_SAMPLES = 600;
 const FINE_SAMPLES = 2_500;
@@ -103,7 +70,6 @@ export function quarterTurns(): Matrix4[] {
   ];
   for (const permutation of permutations) {
     for (let signs = 0; signs < 8; signs += 1) {
-      // Row-major entries; row r has its one ±1 in column permutation[r].
       const entries = Array.from({ length: 16 }, () => 0);
       entries[15] = 1;
       for (let row = 0; row < 3; row += 1)
@@ -115,14 +81,12 @@ export function quarterTurns(): Matrix4[] {
   return turns;
 }
 
-/** How far a placement turns, in radians. */
 function turnAngle(matrix: Matrix4): number {
   const m = matrix.elements;
   return Math.acos(Math.min(1, Math.max(-1, (m[0] + m[5] + m[10] - 1) / 2)));
 }
 
 interface Candidate extends Fit {
-  /** 0 for the original placement. */
   order: number;
 }
 
@@ -130,11 +94,6 @@ function byResidual(a: Candidate, b: Candidate): number {
   return a.residual - b.residual || a.order - b.order;
 }
 
-/**
- * Best fit first, except that fits tied with the best come in order of how
- * little they turn: the least turn reads as the intended one, and the
- * original placement, turned by nothing, wins its ties.
- */
 function rank(candidates: Candidate[], tie: { relative: number; absolute: number }): Candidate[] {
   const sorted = [...candidates].sort(byResidual);
   const limit = sorted[0].residual * (1 + tie.relative) + tie.absolute;
@@ -145,7 +104,6 @@ function rank(candidates: Candidate[], tie: { relative: number; absolute: number
   return [...tied, ...sorted.filter((candidate) => candidate.residual > limit)];
 }
 
-/** The best `count` of a ranking, with the original placement always among them. */
 function withOriginal(ranked: Candidate[], count: number): Candidate[] {
   const best = ranked.slice(0, count);
   if (!best.some((candidate) => candidate.order === 0))
@@ -231,10 +189,6 @@ function refine(
   return { matrix, residual: rms(kept(matches(surface, samples, matrix), trim)) };
 }
 
-/**
- * One linearised point-to-plane step about the matches' centroid, where the
- * rotation and translation are least coupled.
- */
 function pointToPlaneStep(used: Match[]): { matrix: Matrix4; angle: number; shift: number } | null {
   if (used.length < 6) return null;
   const center = new Vector3();
@@ -261,7 +215,6 @@ function pointToPlaneStep(used: Match[]): { matrix: Matrix4; angle: number; shif
     angle > 0
       ? new Matrix4().makeRotationAxis(rotation.clone().divideScalar(angle), angle)
       : new Matrix4();
-  // x' = R(x - c) + c + t
   const matrix = new Matrix4()
     .makeTranslation(center.x + shift.x, center.y + shift.y, center.z + shift.z)
     .multiply(turn)
@@ -325,7 +278,6 @@ export function samplePoints(positions: Float32Array, count: number, seed: numbe
   if (total === 0) return new Float32Array(0);
   let state = seed >>> 0 || 1;
   const random = () => {
-    // xorshift32: deterministic, fast and plenty for spreading samples.
     state ^= state << 13;
     state ^= state >>> 17;
     state ^= state << 5;

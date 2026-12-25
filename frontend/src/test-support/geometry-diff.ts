@@ -1,4 +1,3 @@
-/** The geometry comparison engine behind the worker interface, in-process for tests, and what React would see of its results. */
 import type { GeometryDiffViewerProps } from "@/components/model-detail/design-versions/geometry-diff-viewer";
 import type { GeometryDiffWorker, GeometryDiffWorkerFactory } from "@/lib/geometry-diff-client";
 import { geometryDiffEngine } from "@/lib/geometry-diff-engine";

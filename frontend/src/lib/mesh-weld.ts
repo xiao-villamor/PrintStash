@@ -10,9 +10,7 @@
  */
 
 export interface WeldedCorners {
-  /** Distinct points, xyz. */
   points: Float32Array<ArrayBuffer>;
-  /** For every corner of the soup, the index of its point. */
   corners: Uint32Array<ArrayBuffer>;
 }
 
@@ -67,7 +65,6 @@ export function weldCorners(positions: Float32Array): WeldedCorners {
   return { points, corners };
 }
 
-/** Zero and negative zero are the same coordinate. */
 function canonical(value: number): number {
   return value === NEGATIVE_ZERO ? 0 : value;
 }

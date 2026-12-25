@@ -35,7 +35,6 @@ describe("refineSoup", () => {
   it("splits a shared edge at the same point from both sides, leaving no cracks", () => {
     const refined = refineSoup(boxSoup([0, 0, 0], [30, 10, 5]), 2);
     const { points, corners } = weldCorners(refined);
-    // A closed mesh without cracks uses every edge exactly twice.
     const edges = new Map<string, number>();
     for (let corner = 0; corner < corners.length; corner += 3)
       for (const [a, b] of [

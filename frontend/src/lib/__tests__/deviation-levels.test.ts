@@ -12,7 +12,6 @@ import {
   readDeviations,
 } from "@/lib/deviation-levels";
 
-/** One reading per corner, three corners per triangle. */
 function corners(...triangles: [number, number, number][]) {
   return new Float32Array(triangles.flat());
 }
@@ -20,12 +19,7 @@ function corners(...triangles: [number, number, number][]) {
 const at = (tolerance: number) => DEVIATION_TOLERANCES.findIndex((each) => each === tolerance);
 
 describe("readDeviations", () => {
-  const distances = corners(
-    [0, 0, 0], // unchanged
-    [0, 0.3, 0], // outside by 0.3
-    [0, -0.7, 0], // inside by 0.7
-    [2, 0, 0.06], // outside by 2
-  );
+  const distances = corners([0, 0, 0], [0, 0.3, 0], [0, -0.7, 0], [2, 0, 0.06]);
   const areas = new Float32Array([1, 2, 4, 8]);
   const reading = readDeviations(distances, areas);
 
@@ -44,7 +38,6 @@ describe("readDeviations", () => {
   });
 
   it("lists the triangles outside, furthest first, so each tolerance is a prefix", () => {
-    // Triangle 3 stands out beyond every tolerance, triangle 1 up to 0.2 mm.
     expect([...reading.outside]).toEqual([9, 10, 11, 3, 4, 5]);
     expect(reading.levels[at(0.02)].outsideCorners).toBe(6);
     expect(reading.levels[at(0.2)].outsideCorners).toBe(6);
@@ -86,7 +79,6 @@ describe("deviation scale", () => {
 
   it("reads the scale of every tolerance from the same readings", () => {
     const ranges = deviationRanges(new Float32Array([0.04, -0.25, 0.25, 0.75]));
-    // Nothing beyond 1 mm: that scale falls back to four times the tolerance.
     expect(ranges.map((range) => Number(range.toFixed(6)))).toEqual([0.8, 0.8, 0.8, 0.8, 1, 4]);
   });
 

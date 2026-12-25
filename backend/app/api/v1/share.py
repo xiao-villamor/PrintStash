@@ -90,7 +90,6 @@ def get_shared_model(
     if model is None:
         raise HTTPException(status_code=404, detail="not_found")
     root = f"/api/v1/share/{token}"
-    # The preview stands for the pinned Design Version, never the active one.
     shared_thumbnail = share.shared_thumbnail_file_id(session, link, model)
     pinned = _PinnedCover(
         id=model.id,

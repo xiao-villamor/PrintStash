@@ -58,7 +58,6 @@ class TestWipe:
 class TestMain:
     def test_binds_storage_before_seeding(self, db_session: Session) -> None:
         bound = get_bound_backend()
-        # A standalone process starts with no storage bound.
         storage_runtime._backend = None
         try:
             main(["seed_demo.py"])

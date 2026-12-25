@@ -130,7 +130,6 @@ def build_model(
     overrides.setdefault("slug", f"model-{index}")
     overrides.setdefault("hash", f"{index:064d}")
     model = save(session, Model(name=name, **overrides))
-    # Ingestion records the creation key with the Model; v1 binds it later.
     save(session, DesignSourceHash(sha256=model.hash, model_id=model.id))
     return model
 

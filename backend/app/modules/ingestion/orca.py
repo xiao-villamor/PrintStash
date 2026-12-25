@@ -38,7 +38,6 @@ class OrcaContextError(ValueError):
 class SourceResolution:
     status: str
     model: Model | None = None
-    # The Design Versions holding a live source file with that name.
     design_version_ids: tuple[int, ...] = ()
 
 

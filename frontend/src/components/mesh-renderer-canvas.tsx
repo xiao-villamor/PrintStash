@@ -1,11 +1,3 @@
-/**
- * The canvas every mesh scene draws in, with its renderer and its recovery.
- *
- * The preferred renderer is tried first. When it cannot start, or its device
- * is lost, the canvas starts again on WebGL once and says why through
- * `data-renderer-fallback`. A scene that cannot render at all shows the
- * shared failure instead of an empty frame.
- */
 import React, { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Canvas } from "@react-three/fiber";
 import { AlertTriangle } from "lucide-react";
@@ -75,7 +67,6 @@ function RendererCanvas({
   const [renderer, setRenderer] = useState<MeshRenderer | null>(null);
   useEffect(
     () => () => {
-      // StrictMode replays effects while the same canvas remains mounted.
       if (canvas.current === null || canvas.current.isConnected) return;
       controller.abort();
       void adapter.current?.dispose().catch((error: Error) => {

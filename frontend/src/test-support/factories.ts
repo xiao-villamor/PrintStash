@@ -425,7 +425,6 @@ export function aModel(
     files: [],
     starred: false,
     derivatives_revision: "0",
-    // One Design Version, as every Model with files has after the upgrade.
     active_design_version_id: 1,
     design_version_count: 1,
     similarity: { open_candidates: 0, confirmed: 0 },

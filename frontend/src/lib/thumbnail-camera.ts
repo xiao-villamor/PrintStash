@@ -148,7 +148,6 @@ export function frameBoxTightly(
 ): void {
   const half = size.clone().multiplyScalar(0.5);
   const corner = new THREE.Vector3();
-  // A corner behind or beside the camera projects meaninglessly: start outside the box.
   const outside = half.length() * 1.1;
   if (camera.position.length() < outside) camera.position.setLength(outside);
   for (let pass = 0; pass < 12; pass += 1) {

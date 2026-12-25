@@ -89,7 +89,6 @@ export function NewVersionDialog({
       const result = await preflightDesignVersion(modelId, hash, nextParents);
       if (token === checkToken.current) setReview({ state: "done", result });
     } catch {
-      // The server checks again when the upload is applied.
       if (token === checkToken.current) setReview({ state: "unavailable" });
     }
   }

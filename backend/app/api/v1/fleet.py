@@ -219,7 +219,6 @@ def get_print_options(
     if printer is None or printer.deleted_at is not None:
         raise HTTPException(status_code=404, detail="printer_not_found")
     if design_version_id is not None:
-        # An explicit print may name any version, archived ones included.
         design_versions.version_of(session, model_id, design_version_id)
     return print_options.print_options(
         session,

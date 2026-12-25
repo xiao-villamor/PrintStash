@@ -51,7 +51,6 @@ from app.modules.media.thumbnail_publication import represent_active_version
 from app.runtime.maintenance import guarded_destructive_operation
 from app.schemas.design_versions import DesignVersionPreflightRead
 
-# Sliced output is printed, not designed: it can join a version, never found one.
 SLICED_TYPES = frozenset({FileType.GCODE, FileType.RESIN})
 
 
@@ -301,7 +300,6 @@ def _create_first(session: Session, model_id: int, sha256: str) -> DesignVersion
                 sha256=sha256, model_id=model_id, design_version_id=version.id
             )
         )
-    # A link shared before the Model had any Artifact shows its first design.
     session.execute(
         update(ShareLink)  # pyright: ignore[reportCallIssue]
         .where(
@@ -420,8 +418,6 @@ def activate(
         if version.archived_at is not None:
             raise OperationError("design_version_archived", kind=ErrorKind.CONFLICT)
         if model.active_design_version_id == version_id:
-            # Nothing to write: release the writer reserved above rather than
-            # holding it for the rest of the request.
             session.rollback()
             return model
         claimed = session.execute(
@@ -441,7 +437,6 @@ def activate(
         represent_active_version(session, model)
         content_changed(session, "model", [model_id])
         session.commit()
-    # The core UPDATE bypasses the ORM audit hook; record the switch itself.
     audit.record(
         session,
         action="model.design_version.activate",
@@ -527,7 +522,6 @@ def remove_version(
             ),
         ):
             raise OperationError("design_version_has_children", kind=ErrorKind.CONFLICT)
-        # Live and trashed alike: a trashed Revision can still be restored.
         files = list(
             session.exec(select(File).where(File.design_version_id == version_id))
         )
@@ -743,7 +737,6 @@ def import_history(
             elif owner.model_id == model_id and owner.design_version_id is None:
                 owner.design_version_id = version.id
                 session.add(owner)
-            # A digest another Model owns stays with that Model.
         mapped[row["source_id"]] = version.id
         session.flush()
     if model.active_design_version_id is None and mapped:

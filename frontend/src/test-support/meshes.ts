@@ -1,4 +1,3 @@
-/** Triangle soups for the geometry comparison tests, wound outward. */
 import { Matrix4, Vector3 } from "three";
 
 type Point = readonly [number, number, number];
@@ -64,7 +63,6 @@ export function bracketSoup(): Float32Array<ArrayBuffer> {
   );
 }
 
-/** A triangle wound to face `out`. */
 function facing(points: Point[], out: Point): number[] {
   const [p, q, r] = points.map((point) => new Vector3(...point));
   const normal = new Vector3().subVectors(q, p).cross(new Vector3().subVectors(r, p));
@@ -79,7 +77,6 @@ function facing(points: Point[], out: Point): number[] {
  */
 export function teeSoup(rib: number): Float32Array<ArrayBuffer> {
   const top = 2 + rib;
-  // The profile in x and z, counter-clockwise seen from +y.
   const profile: [number, number][] =
     rib > 0
       ? [
@@ -111,7 +108,6 @@ export function teeSoup(rib: number): Float32Array<ArrayBuffer> {
     const b1: Point = [bx, 10, bz];
     values.push(...facing([a0, b0, b1], out), ...facing([a0, b1, a1], out));
   }
-  // Caps as rectangles that meet corner to corner, so no edge has a T-junction.
   const caps: [number, number, number, number][] = [
     [0, 0, 8, 2],
     [8, 0, 12, 2],

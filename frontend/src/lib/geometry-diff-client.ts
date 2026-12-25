@@ -1,13 +1,3 @@
-/**
- * Compare two meshes in two workers, one per direction.
- *
- * The compare mesh is measured against the reference to show where material
- * was added or moved; the reference is measured against the compare mesh to
- * find what was taken away, which the first direction cannot see (a removed
- * fin leaves a flat face that sits right on the old surface). Each worker
- * builds the index of its surface once. Aligning runs in the forward worker;
- * the backward one measures with the inverse placement.
- */
 import { Matrix4 } from "three";
 import type { GeometryDiffReply, GeometryDiffRequest } from "./geometry-diff-protocol";
 import type { MeasuredPair, MeshDeviations } from "./geometry-diff-summary";
@@ -27,7 +17,6 @@ export const createGeometryDiffWorker: GeometryDiffWorkerFactory = () =>
 
 export interface GeometryDiffSession {
   prepared: Promise<MeasuredPair>;
-  /** The placement laying the compare mesh onto the reference, column-major. */
   align(): Promise<{ matrix: number[]; residual: number }>;
   measure(
     matrix: number[] | null,
@@ -38,7 +27,6 @@ export interface GeometryDiffSession {
 
 type Terminal = Exclude<GeometryDiffReply, { type: "progress" }>;
 
-/** One worker answering its requests in order. */
 function channel(worker: GeometryDiffWorker, onProgress: (done: number, total: number) => void) {
   const waiting: { resolve: (reply: Terminal) => void; reject: (error: Error) => void }[] = [];
   let failure: Error | null = null;
@@ -119,7 +107,6 @@ export function openGeometryDiff(
     progress.backward = [done, total];
     report();
   });
-  // Each worker receives its own copy: the page keeps both meshes to draw them.
   const prepared = Promise.all([
     forward.request({ type: "prepare", surface: reference, points: compare }),
     backward.request({ type: "prepare", surface: compare, points: reference }),
@@ -128,7 +115,6 @@ export function openGeometryDiff(
     reference: asMesh(toCompare),
     cap: Math.min(capOf(toReference), capOf(toCompare)),
   }));
-  // Closing before anyone awaited the preparation is not an unhandled failure.
   prepared.catch(() => {});
   return {
     prepared,

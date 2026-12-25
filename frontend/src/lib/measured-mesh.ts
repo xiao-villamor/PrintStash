@@ -1,13 +1,3 @@
-/**
- * What a geometry comparison hands the page: each mesh as measured and its
- * readings, with every buffer out of sight.
- *
- * React's development build lists each enumerable value of a changed prop,
- * typed arrays element by element, to label its performance track. Passed as
- * props, a few million readings held every control for seconds. Private
- * fields are not enumerable, so these objects pass through props at no cost
- * in either build.
- */
 import {
   DEVIATION_TOLERANCES,
   type DeviationLevel,
@@ -25,9 +15,7 @@ export interface MeshBounds {
 export class MeasuredMesh {
   readonly #positions: Float32Array<ArrayBuffer>;
   readonly bounds: MeshBounds;
-  /** Surface area, in square millimetres. */
   readonly area: number;
-  /** Enclosed volume, in cubic millimetres. */
   readonly volume: number;
 
   constructor(
@@ -40,7 +28,6 @@ export class MeasuredMesh {
     this.volume = facts.volume;
   }
 
-  /** Triangle soup, xyz per corner. */
   get positions(): Float32Array<ArrayBuffer> {
     return this.#positions;
   }
@@ -50,11 +37,8 @@ export class MeasuredMesh {
 export class MeshReadings {
   readonly #distances: Float32Array<ArrayBuffer>;
   readonly #outside: Uint32Array<ArrayBuffer>;
-  /** Furthest any corner stands outside the other mesh. */
   readonly furthestOutside: number;
-  /** Furthest any corner sits inside the other mesh, as a positive distance. */
   readonly furthestInside: number;
-  /** One entry per tolerance, in the order of `DEVIATION_TOLERANCES`. */
   readonly levels: readonly DeviationLevel[];
 
   constructor(
@@ -71,15 +55,10 @@ export class MeshReadings {
     this.levels = facts.levels;
   }
 
-  /** Signed distance at every corner: positive outside the other mesh, negative inside. */
   get distances(): Float32Array<ArrayBuffer> {
     return this.#distances;
   }
 
-  /**
-   * Corner indices of the triangles standing outside the other mesh, furthest
-   * first: those beyond a tolerance are a prefix, `outsideCorners` long.
-   */
   get outside(): Uint32Array<ArrayBuffer> {
     return this.#outside;
   }

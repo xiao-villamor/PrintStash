@@ -227,7 +227,6 @@ class TestPointAt:
         db_session.refresh(model)
         assert model.thumbnail_file_id == gcode.id
 
-
     def test_an_inactive_versions_mesh_never_represents_the_model(
         self, db_session: Session, make_model: MakeModel, make_file: MakeFile
     ) -> None:
@@ -236,7 +235,6 @@ class TestPointAt:
         v1 = db_session.get(DesignVersion, active.design_version_id)
         assert v1 is not None
         v2 = build_design_version(db_session, model, parents=(v1,))
-        # Newer and a mesh, but the library still shows v1.
         upcoming = make_file(model, file_type=FileType.STL, design_version=v2)
         point_at(db_session, active, "thumbs/v1.webp")
 
@@ -269,6 +267,7 @@ class TestPointAt:
 
         db_session.refresh(model)
         assert model.thumbnail_file_id == gcode.id
+
 
 class TestPublicationEnrollment:
     def test_same_thumbnail_can_retry_after_enrollment(

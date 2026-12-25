@@ -1,16 +1,3 @@
-/**
- * A triangle soup with no edge longer than a limit, for measuring.
- *
- * A deviation is read at the corners and blended across each triangle. CAD
- * exports draw a flat face with a few long triangles, so a change at one end
- * of a face would colour all of it. Splitting every edge longer than the
- * limit at its midpoint keeps a reading at least every `maxEdge`.
- *
- * The split is conforming: a long edge is split wherever it appears, at the
- * same float32 midpoint whichever way round its triangles name it, so the
- * refined soup has no cracks and its shared corners still weld.
- */
-
 const STACK_TRIANGLES = 256;
 
 /** The edge limit for a soup: a hundredth of its size, coarser when the result would exceed `budget` triangles. */
@@ -34,7 +21,6 @@ export function refinementEdge(positions: Float32Array, budget: number): number 
     area += Math.hypot(aby * acz - abz * acy, abz * acx - abx * acz, abx * acy - aby * acx) / 2;
   }
   const diagonal = Math.hypot(upper[0] - lower[0], upper[1] - lower[1], upper[2] - lower[2]);
-  // A right triangle with legs `edge` covers edge²/2 of the surface.
   return Math.max(diagonal / 100, Math.sqrt((2 * area) / Math.max(budget, 1)), 1e-6);
 }
 
@@ -62,14 +48,10 @@ export function refineSoup(positions: Float32Array, maxEdge: number): Float32Arr
       const bc = squared(stack, top + 3, top + 6);
       const ca = squared(stack, top + 6, top);
       const longest = Math.max(ab, bc, ca);
-      // A full stack emits as is: only a degenerate sliver gets this deep.
-      // `!(>)` also emits a triangle whose lengths are NaN instead of splitting it forever.
       if (!(longest > limit) || depth + 2 > STACK_TRIANGLES) {
         emit(top);
         continue;
       }
-      // Corners: a at top, b at top+3, c at top+6. Split the longest edge at m
-      // and keep the winding: ab → (a,m,c)(m,b,c); bc → (a,b,m)(a,m,c); ca → (a,b,m)(m,b,c).
       const edge = longest === ab ? 0 : longest === bc ? 1 : 2;
       const from = top + edge * 3;
       const to = top + ((edge + 1) % 3) * 3;

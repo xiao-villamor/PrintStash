@@ -89,7 +89,6 @@ class TestMultipartBuilds:
         model = make_model("Bracket")
         v1 = build_design_version(db_session, model)
         v2 = build_design_version(db_session, model, parents=(v1,))
-        # The newer version's G-code is written first, so it has the lower id.
         build_file(
             db_session, model, design_version=v2, filename="v2.gcode", recommended=True
         )

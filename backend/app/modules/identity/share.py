@@ -310,8 +310,6 @@ def shared_thumbnail_file_id(
 def _file_allowed(
     link: ShareLink, file_row: File, selected_ids: list[int] | None = None
 ) -> bool:
-    # Only the pinned Design Version is shared; a link without one (created
-    # for a Model that had no Artifact yet) shares no Artifact.
     if (
         link.design_version_id is None
         or file_row.design_version_id != link.design_version_id

@@ -145,8 +145,6 @@ import { Localized } from "@/components/ui/localized";
 const GcodePreview = lazy(() =>
   import("./gcode-preview").then((m) => ({ default: m.GcodePreview })),
 );
-// The history, comparison (two 3D previews) and version dialogs open on
-// demand, so none of them belongs in the Model page's startup code.
 const VersionCompare = lazy(() =>
   import("./design-versions/version-compare").then((m) => ({ default: m.VersionCompare })),
 );
@@ -174,7 +172,6 @@ const NewVersionDialog = lazy(() =>
   })),
 );
 
-/** Says which version cards and quick print use while another one is shown. */
 function InactiveVersionNote({
   selected,
   active,
@@ -511,8 +508,6 @@ function ModelDetailPresentation({
   );
   const activeVersion =
     designVersions.find((version) => version.id === model.active_design_version_id) ?? null;
-  // Until the history arrives the active version stands in, so the page never
-  // shows, previews or prints another version's files.
   const shownVersionId = selectedVersion?.id ?? model.active_design_version_id;
   const filesInVersion = versionFiles(model.files, shownVersionId);
   const multipleVersions = designVersions.length > 1;
@@ -945,7 +940,6 @@ function ModelDetailPresentation({
               }}
               onCreated={async () => {
                 const previous = new Set(designVersions.map((version) => version.id));
-                // The Model read and its history refresh together; the active version is unchanged.
                 await queryClient.invalidateQueries({ queryKey: queryKeys.model(model.id) });
                 const page = queryClient.getQueryData<DesignVersionPage>(
                   designVersionsKey(model.id),
@@ -1214,12 +1208,9 @@ function ModelDetailPresentation({
                 <div
                   className={cn(
                     "min-w-0",
-                    // The version selector sits beside the title, not at the far edge.
                     !(selectedVersion && multipleVersions && !renaming) && "flex-1",
                   )}
                 >
-                  {/* Favorite marks the Model itself, so it stays with its name
-                      rather than among the commands. */}
                   <div className="flex min-w-0 items-center gap-1">
                     <InlineTitleEditor
                       title={model.name}
@@ -1403,7 +1394,6 @@ function ModelDetailPresentation({
               type="button"
               role="menuitem"
               onClick={() => {
-                // The item unmounts with the menu: let the dialog return focus to More.
                 actionsOpener.current?.focus({ preventScroll: true });
                 setActionsOpen(false);
                 enterEdit();
@@ -1482,7 +1472,6 @@ function ModelDetailPresentation({
             />
           </Suspense>
         )}
-        {/* Comparing keeps the detail mounted, so closing returns to the same view. */}
         <div
           ref={detailLayout}
           className="model-detail-layout flex-1 min-h-0"

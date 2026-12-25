@@ -21,7 +21,6 @@ import type { DesignVersionRead, FileRead } from "@/types";
 import { GeometryDiffPanel, type MeshReaderProps } from "../geometry-diff";
 import type { GeometryDiffViewerProps } from "../geometry-diff-viewer";
 
-/** Each part's triangles, as the 3D preview's reads would deliver them. */
 const meshes = new Map<number, MeshSource>();
 
 function MeshReader({ file, children }: MeshReaderProps) {
@@ -30,7 +29,6 @@ function MeshReader({ file, children }: MeshReaderProps) {
   return children(source);
 }
 
-/** Whether any corner reads beyond the tolerance outside (ochre) or inside (blue) the other mesh. */
 function hues(readings: MeshReadings, tolerance: number, mirrored = false) {
   let outside = false;
   let inside = false;
@@ -38,15 +36,12 @@ function hues(readings: MeshReadings, tolerance: number, mirrored = false) {
     if (value > tolerance) outside = true;
     else if (value < -tolerance) inside = true;
   }
-  // The reference reads the other way round: outside the new version is removed.
   const [blue, ochre] = mirrored ? [outside, inside] : [inside, outside];
   return `blue ${blue ? "some" : "none"}, ochre ${ochre ? "some" : "none"}`;
 }
 
-/** Every set of props the scene was drawn with, latest last. */
 const drawn: GeometryDiffViewerProps[] = [];
 
-// WebGL does not run in jsdom: the scene reports what it was asked to draw.
 function Scene(props: GeometryDiffViewerProps) {
   drawn.push(props);
   const { deviations, tolerance, view } = props;
@@ -166,7 +161,6 @@ afterEach(() => {
   drawn.length = 0;
 });
 
-// The real engine measures in process, a few seconds a pair on a busy runner.
 describe("GeometryDiffPanel", { timeout: 20_000 }, () => {
   it("measures the paired parts in millimetres", async () => {
     meshes.set(100, ready(100, bracket));
@@ -213,7 +207,6 @@ describe("GeometryDiffPanel", { timeout: 20_000 }, () => {
     expect(await screen.findByText("No differences beyond ±0.5 mm.")).toBeVisible();
     expect(await figure("Most added")).toHaveTextContent("—");
     expect(log.filter((type) => type === "measure")).toHaveLength(measured);
-    // Only the scale changes: the scene keeps the same meshes and readings.
     const after = drawn.at(-1)!;
     expect(after.tolerance).toBe(0.5);
     expect(after.pair).toBe(before.pair);
@@ -229,8 +222,6 @@ describe("GeometryDiffPanel", { timeout: 20_000 }, () => {
     await user.selectOptions(screen.getByRole("combobox", { name: /^Tolerance/ }), "0.02");
     await user.click(screen.getByRole("radio", { name: "Side by side" }));
 
-    // React's development build lists changed props element by element; a
-    // comparison's buffers there held each control for seconds.
     expect(drawn.length).toBeGreaterThan(2);
     for (const props of drawn) expect(buffersReactWouldList(props)).toEqual([]);
   });
@@ -278,7 +269,6 @@ describe("GeometryDiffPanel", { timeout: 20_000 }, () => {
     ).toBeVisible();
     await user.click(screen.getByRole("switch", { name: "Align parts" }));
     expect(await screen.findByText(/Moved 64(\.\d)? mm/)).toBeVisible();
-    // A person's choice stands: the suggestion does not turn alignment back on.
     expect(screen.queryByText(/aligned for you/)).toBeNull();
 
     expect(log.filter((type) => type === "measure")).toHaveLength(measured);

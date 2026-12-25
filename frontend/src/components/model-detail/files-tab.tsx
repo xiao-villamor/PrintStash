@@ -286,7 +286,6 @@ export function FilesTab({
                           )}
                         </p>
                         <p className="text-xs text-muted-foreground">
-                          {/* No storage number here: "v…" names a Design Version. */}
                           {f.file_type.toUpperCase()} · {formatBytes(f.size_bytes)} ·{" "}
                           {new Date(f.uploaded_at).toLocaleDateString(locale)}
                         </p>

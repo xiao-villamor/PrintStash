@@ -48,9 +48,7 @@ function copyReached(text: string): Promise<boolean> {
 type ShareDialogProps = {
   modelId: number;
   modelName?: string;
-  /** The files of the shared Design Version only. */
   files: readonly FileRead[];
-  /** The version the link pins; omitted, the server pins the active one. */
   designVersion?: { id: number; name: string };
   open: boolean;
   onClose: () => void;

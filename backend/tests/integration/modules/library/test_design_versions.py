@@ -926,7 +926,6 @@ class TestHistoryReadScaling:
                 event.remove(engine, "before_cursor_execute", record)
             counts.append(len(statements))
 
-        # Batched by page, never one read per version.
         assert counts[0] == counts[1], counts
 
 

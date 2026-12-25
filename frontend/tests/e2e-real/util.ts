@@ -401,7 +401,6 @@ export async function openModelPage(page: Page, name: string): Promise<void> {
   await expect(page).toHaveURL(/\/models\/\d+(?:\?|$)/);
 }
 
-// The detail header keeps Compare and New version visible; the rest are in its menu.
 export function modelActionItem(page: Page, name: "Share" | "Edit details" | "Delete model") {
   return page.getByRole("menuitem", { name, exact: true });
 }

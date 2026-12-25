@@ -185,7 +185,6 @@ describe("Design Versions on the Model page", () => {
   });
 
   it("leaves room for each version's name however many branches are open", async () => {
-    // Twelve versions branch from v1, so twelve lanes are open at once.
     const branches = Array.from({ length: 12 }, (_, index) =>
       aVersion(index + 2, { parents: [{ id: 10, number: 1 }] }),
     );
@@ -258,7 +257,6 @@ describe("Design Versions on the Model page", () => {
   });
 
   it("marks the newest version of each branch instead of every untested one", async () => {
-    // v2 and v3 both branch from v1; v4 continues v2.
     const branched = [
       aVersion(1, { label: "Original design" }),
       aVersion(2, { gcode_count: 0, recommended_file_id: null }),
@@ -307,7 +305,6 @@ describe("Design Versions on the Model page", () => {
     const user = userEvent.setup();
     renderDetail({ at: "/models/1?tab=files&version=2" });
 
-    // v2 has G-code, prints and a later version based on it; v1 is active.
     await screen.findByRole("region", { name: "v2 · Lightweight braces" });
     expect(screen.queryByRole("button", { name: /^Remove/ })).toBeNull();
     await user.click(screen.getByRole("button", { name: /Original design/ }));
@@ -427,7 +424,6 @@ describe("Design Versions on the Model page", () => {
     expect(within(summary).getByText("Slicer estimate").nextSibling).toHaveTextContent(
       "No G-code yet",
     );
-    // Nothing to view, so no disabled button stands in for it.
     expect(within(summary).queryByRole("button", { name: "View G-code" })).toBeNull();
   });
 
@@ -559,7 +555,6 @@ describe("Design Versions on the Model page", () => {
 
     await user.click(within(views).getByRole("tab", { name: "Geometry changes" }));
     expect(await within(compare).findByRole("region", { name: "Geometry changes" })).toBeVisible();
-    // The facts table stays for both versions, without its own viewers.
     expect(within(compare).getByRole("row", { name: /^Prints/ })).toBeVisible();
     expect(within(compare).queryByRole("row", { name: /^3D preview/ })).toBeNull();
 

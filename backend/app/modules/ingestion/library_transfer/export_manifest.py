@@ -89,7 +89,6 @@ class _ModelRelations:
     collection_tags: dict[int, list[str]]
     file_tags: dict[int, list[str]]
     starred: set[int]
-    # None for a v1 archive, which predates Design Versions.
     histories: dict[int, list[dict[str, Any]]] | None
 
 

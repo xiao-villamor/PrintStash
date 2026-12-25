@@ -15,7 +15,6 @@ import { printOutcome, slicerEstimate, versionName, versionTag } from "./version
 const STLViewer = lazy(() =>
   import("@/components/stl-viewer").then((module) => ({ default: module.STLViewer })),
 );
-// three-mesh-bvh and the comparison workers load only when the view opens.
 const loadGeometryDiff = () => import("./geometry-diff");
 const GeometryDiffPanel = lazy(() =>
   loadGeometryDiff().then((module) => ({ default: module.GeometryDiffPanel })),
@@ -104,10 +103,6 @@ function Preview({
   );
 }
 
-/**
- * Two versions read across one table: each row is one fact for both, in
- * words when a version has nothing to show. The previews share one camera.
- */
 function FactsTable({
   pair,
   preview,
@@ -247,10 +242,7 @@ export function VersionCompare({
   const camera = useMemo(() => createComparisonCamera(), []);
   const [view, setView] = useState<CompareView>("side");
   const heading = useRef<HTMLHeadingElement>(null);
-  // Comparing replaces the detail, so the reader starts at its heading.
   useLayoutEffect(() => heading.current?.focus({ preventScroll: true }), []);
-  // The geometry view's code is fetched while the previews load, so choosing
-  // it starts measuring instead of downloading.
   useEffect(() => {
     const idle = window.requestIdleCallback?.(() => void loadGeometryDiff()) ?? null;
     return () => {

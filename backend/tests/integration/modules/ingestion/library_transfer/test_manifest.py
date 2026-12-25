@@ -365,7 +365,6 @@ class TestPortableDesignHistory:
     @pytest.mark.parametrize(
         "history",
         [
-            # A parent that is not an earlier version would make a cycle.
             [
                 {"source_id": 1, "number": 1, "parent_source_ids": [2]},
                 {"source_id": 2, "number": 2, "parent_source_ids": []},

@@ -1,12 +1,3 @@
-/**
- * The deviations between two meshes, measured off the page.
- *
- * A pair of meshes opens one comparison: two workers, each holding the index
- * of its surface. Each placement is measured once per pair in the same
- * workers and kept, so going back to one shows it again at once; the
- * alignment is searched once per pair. Leaving the pair or the page
- * terminates both workers, mid-measurement included.
- */
 import { useEffect, useRef, useState } from "react";
 import {
   openGeometryDiff,
@@ -20,9 +11,7 @@ export type GeometryPlacement = "original" | "aligned";
 export interface MeasuredDiff {
   pair: MeasuredPair;
   deviations: MeshDeviations;
-  /** Moves the compare mesh into the reference's frame; null where it stands. */
   matrix: number[] | null;
-  /** Root mean square of the aligned fit; null where it stands. */
   residual: number | null;
 }
 
@@ -40,7 +29,6 @@ interface Opened {
   compare: Float32Array;
   createWorker: GeometryDiffWorkerFactory | undefined;
   session: GeometryDiffSession;
-  /** One reading per placement, kept while the pair is open. */
   readings: Map<GeometryPlacement, Promise<Placed>>;
 }
 
@@ -57,9 +45,7 @@ export function useGeometryDiff(
   placement: GeometryPlacement,
   createWorker?: GeometryDiffWorkerFactory,
 ): GeometryDiff {
-  // The workers outlive a placement change and end with the pair or the page.
   const opened = useRef<Opened | null>(null);
-  // Progress of the reading under way, for whichever placement waits on it.
   const progressed = useRef<((progress: number) => void) | null>(null);
   useEffect(
     () => () => {
@@ -108,7 +94,6 @@ export function useGeometryDiff(
       if (reading === undefined) {
         reading = measureAt();
         comparison.readings.set(placement, reading);
-        // A failed reading is not kept: asking again measures again.
         reading.catch(() => comparison.readings.delete(placement));
       }
       progressed.current = (progress) => show({ state: "working", step: "measuring", progress });

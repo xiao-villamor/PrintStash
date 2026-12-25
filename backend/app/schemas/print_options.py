@@ -34,8 +34,6 @@ class PrintOption(BaseModel):
 
 class PrintOptionsRead(BaseModel):
     model_id: int
-    # The Design Version whose Revisions were ranked; None for a Model
-    # without versions, which has none.
     design_version_id: int | None
     printer_id: int
     printer_status: PrinterStatus

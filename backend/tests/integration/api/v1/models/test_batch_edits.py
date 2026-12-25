@@ -511,8 +511,6 @@ class TestBatchAudit:
 
         edit(MOVE, moved, at_root, collection="Destination")
 
-        # The first request may also give the internal external-print Model its
-        # Design Version; only the moved Models are under test.
         rows = [
             row
             for row in _audited(db_session, "update", "models")

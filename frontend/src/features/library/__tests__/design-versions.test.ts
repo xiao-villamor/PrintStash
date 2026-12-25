@@ -57,7 +57,6 @@ describe("layoutDesignGraph", () => {
   });
 
   it("gives a branch its own lane until the merge", () => {
-    // v3 and v4 branch from v2; v5 merges them; v6 continues from v5.
     const graph = layoutDesignGraph([
       aVersion(1),
       aVersion(2, [1]),
@@ -74,7 +73,6 @@ describe("layoutDesignGraph", () => {
     expect(lane(4)).toBe(1);
     const merge = graph.edges.find((edge) => edge.merge);
     expect(merge).toMatchObject({ childRow: 1, parentRow: 2, fromLane: 0, viaLane: 1, toLane: 1 });
-    // Both branches converge on v2.
     expect(graph.edges.filter((edge) => edge.parentRow === 4)).toHaveLength(2);
   });
 
@@ -142,7 +140,6 @@ describe("cardRevisions", () => {
 
 describe("branchTips", () => {
   it("names the newest version of each branch", () => {
-    // v2 and v3 branch from v1; v4 merges them; v5 branches from v1 again.
     const versions = [
       aVersion(1),
       aVersion(2, [1]),

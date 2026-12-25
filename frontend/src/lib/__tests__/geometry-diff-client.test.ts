@@ -11,7 +11,6 @@ import { summarizeDeviation } from "@/lib/geometry-diff-summary";
 import { inProcessWorkers } from "@/test-support/geometry-diff";
 import { boxSoup, bracketSoup, joinSoups, moveSoup, teeSoup } from "@/test-support/meshes";
 
-// The real engine measures in process, a few seconds a pair on a busy runner.
 describe("openGeometryDiff", { timeout: 20_000 }, () => {
   const bracket = bracketSoup();
   const longer = joinSoups(bracket, boxSoup([0, 25, 0], [10, 29, 5]));
@@ -32,7 +31,6 @@ describe("openGeometryDiff", { timeout: 20_000 }, () => {
     expect(pair.compare.bounds).toEqual({ min: [0, 0, 0], max: [30, 29, 8] });
     expect(deviations.compare.distances).toHaveLength(pair.compare.positions.length / 3);
     expect(deviations.reference.distances).toHaveLength(pair.reference.positions.length / 3);
-    // The worker already read the removed side at every tolerance: none here.
     expect(deviations.reference.at(0.1).outsideCorners).toBe(0);
     session.dispose();
     reversed.dispose();

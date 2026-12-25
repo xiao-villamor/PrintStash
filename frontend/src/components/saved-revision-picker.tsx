@@ -53,8 +53,7 @@ export function SavedRevisionPicker({
   });
   const revisions = browsed.isError
     ? []
-    : // The active Design Version's Revisions; numbering restarts in each version.
-      browsed.data
+    : browsed.data
       ? versionFiles(browsed.data.files, browsed.data.active_design_version_id).filter(
           (file) => file.file_type === "gcode",
         )

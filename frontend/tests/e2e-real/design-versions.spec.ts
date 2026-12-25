@@ -39,7 +39,6 @@ async function modelRead(page: Page, modelId: number) {
   }>;
 }
 
-/** An ASCII STL of a closed box, so both versions have a volume to measure. */
 function boxStl(name: string, [x0, y0, z0]: number[], [x1, y1, z1]: number[]): string {
   const v = [
     [x0, y0, z0],
@@ -100,7 +99,6 @@ async function activate(page: Page, tag: string) {
 test.describe("design versions", () => {
   test("new versions stay inactive until one is explicitly activated", async ({ page }) => {
     const name = `e2e-dv-${Date.now()}`;
-    // v1: geometry with a recommended G-code Revision.
     await uploadModel(page, name, { mesh: true, gcode: true });
     const href = await modelCard(page, name).getAttribute("href");
     const modelId = Number(href?.match(/^\/models\/(\d+)/)?.[1]);
@@ -108,7 +106,6 @@ test.describe("design versions", () => {
     const [v1] = await history(page, modelId);
     expect(v1).toMatchObject({ number: 1, is_active: true, gcode_count: 1 });
 
-    // v2 from new geometry; v1 stays active.
     await page.goto(`/models/${modelId}?tab=files`);
     await newVersion(page, `${name}-v2`, "Lighter braces");
     await expect(page).toHaveURL(/version=2/);
@@ -117,7 +114,6 @@ test.describe("design versions", () => {
     const v2 = versions.find((version) => version.number === 2)!;
     expect(v2).toMatchObject({ is_active: false, gcode_count: 0, parents: [{ number: 1 }] });
 
-    // A G-code Revision on v2 joins v2, not v1.
     await page.getByRole("tab", { name: /^Print(?: \d+)?$/ }).click();
     await expect(page.getByRole("heading", { name: "v2 · Lighter braces" })).toBeVisible();
     await page.getByRole("button", { name: "Add revision", exact: true }).first().click();
@@ -137,7 +133,6 @@ test.describe("design versions", () => {
     expect(v2Gcode[0].is_recommended).toBe(true);
     expect(afterGcode.active_design_version_id).toBe(v1.id);
 
-    // A branch from v1.
     await page.getByRole("combobox", { name: "Design version" }).selectOption(String(v1.id));
     await page.getByRole("tab", { name: /^Files(?: \d+)?$/ }).click();
     await newVersion(page, `${name}-v3`, "Wider opening");
@@ -149,14 +144,12 @@ test.describe("design versions", () => {
       page.getByRole("list", { name: "Design history" }).getByRole("button"),
     ).toHaveCount(3);
 
-    // Compare v1 with v2 side by side.
     await page.getByRole("combobox", { name: "Design version" }).selectOption(String(v2.id));
     await page.getByRole("button", { name: "Compare", exact: true }).click();
     const compare = page.getByRole("region", { name: "Compare versions" });
     await expect(compare.getByRole("combobox", { name: "Reference" })).toHaveValue(String(v1.id));
     await expect(compare.getByRole("combobox", { name: "Compare" })).toHaveValue(String(v2.id));
 
-    // Activate v2 from the comparison; the choice survives a reload.
     await compare.getByRole("button", { name: "Activate v2", exact: true }).click();
     const confirm = page.getByRole("dialog", { name: "Activate v2?" });
     await confirm.getByRole("button", { name: "Activate v2", exact: true }).click();
@@ -165,13 +158,11 @@ test.describe("design versions", () => {
     await page.reload();
     await expect(page.getByRole("button", { name: "Show the active version, v2" })).toBeVisible();
 
-    // Quick print now resolves v2's recommended G-code; v1's is untouched.
     const active = await modelRead(page, modelId);
     expect(active.active_design_version_id).toBe(v2.id);
     versions = await history(page, modelId);
     expect(versions.find((version) => version.is_active)?.recommended_file_id).toBe(v2Gcode[0].id);
 
-    // Reactivate v1 explicitly.
     await page.goto(`/models/${modelId}?tab=files&version=1`);
     await activate(page, "v1");
     expect((await modelRead(page, modelId)).active_design_version_id).toBe(v1.id);
@@ -185,7 +176,6 @@ test.describe("design versions", () => {
     const modelId = Number(href?.match(/^\/models\/(\d+)/)?.[1]);
     expect(modelId).toBeGreaterThan(0);
 
-    // Another part's geometry uploaded as v2 of this Model by mistake.
     await page.goto(`/models/${modelId}?tab=files`);
     await newVersion(page, wrong, "Wrong part");
     await expect(page).toHaveURL(/version=2/);
@@ -197,7 +187,6 @@ test.describe("design versions", () => {
     await expect(page).not.toHaveURL(/version=/);
     expect((await history(page, modelId)).map((version) => version.number)).toEqual([1]);
 
-    // The released file now founds the Model it belongs to.
     await uploadModel(page, wrong, { mesh: true, gcode: false });
     const other = await modelCard(page, wrong).getAttribute("href");
     expect(Number(other?.match(/^\/models\/(\d+)/)?.[1])).not.toBe(modelId);
@@ -217,7 +206,6 @@ test.describe("design versions", () => {
     const modelId = Number(href?.match(/^\/models\/(\d+)/)?.[1]);
     expect(modelId).toBeGreaterThan(0);
 
-    // v2 is the same box, 4 mm longer.
     await page.goto(`/models/${modelId}?tab=files`);
     await newVersion(page, `${name}-v2`, "Longer", boxStl(`${name}-v2`, [0, 0, 0], [20, 14, 5]));
     await page.getByRole("button", { name: "Compare", exact: true }).click();
@@ -232,10 +220,8 @@ test.describe("design versions", () => {
     await expect(geometry.getByRole("figure", { name: "Deviation scale" })).toBeVisible();
     await expect(geometry.locator("[data-diff-rendered]")).toHaveCount(1, { timeout: 30_000 });
 
-    // The map colours the added end ochre, through the scale the GPU reads.
     const viewer = geometry.getByLabel("Geometry comparison");
     expect(await ochrePixels(page, await viewer.screenshot())).toBeGreaterThan(100);
-    // Another tolerance reads the same measurement again: the 4 mm still shows.
     await geometry.getByRole("combobox", { name: /^Tolerance/ }).selectOption("1");
     await expect(geometry.getByText("Beyond ±1 mm")).toBeVisible();
     await expect(figure("Most added")).toHaveText("+4 mm");
@@ -243,7 +229,6 @@ test.describe("design versions", () => {
       .poll(async () => ochrePixels(page, await viewer.screenshot()), { timeout: 10_000 })
       .toBeGreaterThan(100);
 
-    // Side by side draws each version in its own viewer, both coloured.
     await geometry.getByRole("radio", { name: "Side by side" }).click();
     await expect(geometry.getByLabel("Geometry of v1")).toBeVisible();
     await expect(geometry.getByLabel("Geometry of v2")).toBeVisible();
@@ -256,7 +241,6 @@ test.describe("design versions", () => {
   });
 });
 
-/** Pixels leaning to the deviation map's added hue in a screenshot. */
 async function ochrePixels(page: Page, png: Buffer): Promise<number> {
   return page.evaluate(
     async (source) => {

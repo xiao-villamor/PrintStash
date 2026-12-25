@@ -1,21 +1,9 @@
-/**
- * How far each point of one mesh lies from the surface of another, signed.
- *
- * A positive distance is outside the other surface and a negative one inside
- * it, judged by the face normal of the nearest triangle: the reading the
- * deviation map colours as material added or removed. Distances under `floor`
- * stop the search early and read as zero; the smallest tolerance a person can
- * choose is far above it. Points with no surface within `cap` are told inside
- * from outside by ray parity and read as `±cap`, so one stray feature cannot
- * make every other query search the whole mesh.
- */
 import { BufferAttribute, BufferGeometry, DoubleSide, Matrix4, Ray, Vector3 } from "three";
 import { MeshBVH, type HitPointInfo } from "three-mesh-bvh";
 import type { MeshBounds } from "./measured-mesh";
 
 export interface MeshSurface {
   bvh: MeshBVH;
-  /** The triangle index the BVH reordered; `faceIndex` reads through it. */
   index: ArrayLike<number>;
   positions: Float32Array;
 }
@@ -82,30 +70,20 @@ export function signedDistances(
 
 export function signedDistance(surface: MeshSurface, at: Vector3, limits: DistanceLimits): number {
   const found = surface.bvh.closestPointToPoint(at, hit, limits.floor, limits.cap);
-  // The search skips boxes beyond the cap but may still return a triangle past
-  // it from a box that reached inside; either way the reading is the cap.
   if (found === null || found.distance >= limits.cap)
     return isInside(surface, at) ? -limits.cap : limits.cap;
   if (found.distance <= limits.floor) return 0;
   offset.subVectors(at, found.point);
   surfaceNormal(surface, found.faceIndex, normal);
   const cosine = offset.dot(normal) / found.distance;
-  // Off a triangle's interior the nearest point sits on an edge or corner the
-  // triangle shares, and the offset may run along its face instead of across
-  // it: a face of the old solid buried beside a new rib lies in the plane of
-  // the face next to the rib. The normal only tells the side when the offset
-  // runs along it; otherwise ray parity decides.
   if (Math.abs(cosine) < FACE_COSINE)
     return isInside(surface, at) ? -found.distance : found.distance;
   return cosine < 0 ? -found.distance : found.distance;
 }
 
-/** Above this, the offset runs along the face normal (within about 25°). */
 const FACE_COSINE = 0.9;
 
 const ray = new Ray();
-// Skewed off the axes: a ray along an axis runs straight through the shared
-// diagonal of an axis-aligned face and counts it twice.
 const AXES = [
   new Vector3(1, 0.0137, 0.0071).normalize(),
   new Vector3(-0.0093, 1, 0.0119).normalize(),

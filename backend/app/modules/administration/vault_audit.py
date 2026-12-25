@@ -571,8 +571,6 @@ def _check_database(session: Session, run: VaultAuditRun) -> None:
                 details={"model_id": model.id},
             )
             continue
-        # The recommendation invariant holds per Design Version: each
-        # version with live G-code has exactly one recommended Revision.
         gcode_by_version: dict[int, list[File]] = {}
         for item in files:
             if item.file_type == FileType.GCODE:
