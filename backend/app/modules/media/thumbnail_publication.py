@@ -11,6 +11,7 @@ from __future__ import annotations
 import hashlib
 from dataclasses import dataclass
 
+from sqlalchemy import case
 from sqlalchemy.orm import lazyload
 from sqlmodel import Session, col, select
 
@@ -163,19 +164,24 @@ def represent_active_version(session: Session, model: Model) -> None:
     thumbnail, otherwise the oldest file that has one. A version whose
     thumbnails are not derived yet leaves the Model without one until they are.
     """
-    candidates = session.exec(
-        select(File)
+    is_mesh = col(File.file_type).in_(MESH_TYPES)
+    chosen = session.exec(
+        select(File.id, File.thumbnail_path)
         .where(
             File.design_version_id == model.active_design_version_id,
             col(File.thumbnail_path).is_not(None),
             live(File),
         )
-        .order_by(col(File.id).asc())
-    ).all()
-    meshes = [row for row in candidates if row.file_type in MESH_TYPES]
-    chosen = meshes[-1] if meshes else (candidates[0] if candidates else None)
-    model.thumbnail_file_id = None if chosen is None else chosen.id
-    model.thumbnail_path = None if chosen is None else chosen.thumbnail_path
+        .order_by(
+            case((is_mesh, 0), else_=1),
+            case((is_mesh, col(File.id))).desc(),
+            col(File.id).asc(),
+        )
+        .limit(1)
+    ).first()
+    model.thumbnail_file_id, model.thumbnail_path = (
+        (None, None) if chosen is None else chosen
+    )
     session.add(model)
 
 

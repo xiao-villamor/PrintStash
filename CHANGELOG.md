@@ -282,7 +282,7 @@
 
 ### Performance
 
-- **Design Versions.** Comparing meshes is faster on flat faces and uses fewer temporary objects when splitting long edges. The bundled proxy compresses long design histories for faster downloads.
+- **Design Versions.** Comparing meshes is faster on flat faces and uses fewer temporary objects when splitting long edges. The bundled proxy compresses long design histories for faster downloads. Activating a version with many Revisions uses less memory to choose its thumbnail.
 - **G-code preview.** When you select an earlier layer, the viewer skips drawing extrusions above it. This saves the most work near the start of a large print.
 - **Trash.** Creating a preview is faster when many Models have expired. PrintStash counts every eligible item but checks file sizes and storage keys only for Models it reaches while filling the batch.
 - **Filters with thousands of tags.** Opening Tags in the Library filter picker, searching it and clearing the search no longer freeze the page. The picker draws only the values around the visible part of a long list. Every tag is still there when you scroll or use the keyboard. The browser's own page search finds only the drawn values, so use the picker's search box. The list loads when you point to **Filters**, focus it or open it, so the Library itself has less to download. On a phone, a category now starts at its first value after you scroll down to reach it.
