@@ -23,7 +23,10 @@ import { Printer3D } from "@/components/ui/printer-3d";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
-import { LibraryFilterChoice } from "@/components/library-filter-choice";
+import {
+  LibraryFilterChoiceList,
+  type FilterChoice,
+} from "@/components/library-filter-choice-list";
 import { PrintHistoryFields } from "@/components/print-history-fields";
 import {
   structuredLibraryFilterLabel,
@@ -53,13 +56,7 @@ type Category =
   | "favorites"
   | "uploaded"
   | "history";
-type Choice = {
-  value: string;
-  label: string;
-  checked: boolean;
-  count?: number;
-  select: (checked: boolean) => void;
-};
+type FilterGroup = { id: Category; label: string; choices: FilterChoice[] };
 const ICONS = {
   material_type: Palette,
   file_type: FileBox,
@@ -120,12 +117,13 @@ export function LibraryFilterPicker({
   const [category, setCategory] = useState<Category | null>(null);
   const input = useRef<HTMLInputElement>(null);
   const closeButton = useRef<HTMLButtonElement>(null);
+  const results = useRef<HTMLDivElement>(null);
   const touch = useMediaQuery("(pointer: coarse)");
   // Keep the choices visible until a touch user actually requests the keyboard.
   const focusTarget = touch ? closeButton : input;
   const needle = query.trim().toLocaleLowerCase();
   const matches = (label: string) => label.toLocaleLowerCase().includes(needle);
-  const groups: { id: Category; label: string; choices: Choice[] }[] = facetsOrder.map((key) => {
+  const groups: FilterGroup[] = facetsOrder.map((key) => {
     const selected =
       key === "printed"
         ? filters.printed == null
@@ -424,7 +422,7 @@ export function LibraryFilterPicker({
           className="h-9 pl-8 text-sm"
         />
       </div>
-      <div className="min-h-0 max-h-[45dvh] overflow-y-auto px-1.5 pb-2">
+      <div ref={results} className="min-h-0 max-h-[45dvh] overflow-y-auto px-1.5 pb-2">
         {visible.length === 0 && (
           <p role="status" className="px-3 py-5 text-sm text-muted-foreground">
             {t("library.filters.noMatches")}
@@ -492,15 +490,9 @@ export function LibraryFilterPicker({
                   </div>
                 ) : (
                   <>
-                    {group.choices.map((choice) => (
-                      <LibraryFilterChoice
-                        key={choice.value}
-                        label={choice.label}
-                        count={choice.count}
-                        checked={choice.checked}
-                        onChange={choice.select}
-                      />
-                    ))}
+                    {group.choices.length > 0 && (
+                      <LibraryFilterChoiceList choices={group.choices} scrollRef={results} />
+                    )}
                     {group.choices.length === 0 && !loading && !error && (
                       <p role="status" className="px-2 py-3 text-xs text-muted-foreground">
                         {t("library.filters.noValues")}
