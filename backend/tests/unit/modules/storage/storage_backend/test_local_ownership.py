@@ -9,6 +9,7 @@ from __future__ import annotations
 import contextlib
 import errno
 import hashlib
+import io
 import os
 from dataclasses import replace
 from pathlib import Path
@@ -1221,7 +1222,67 @@ class TestLocalRootSafetyBranches:
             )
 
 
+def _limit_proof_reads(
+    monkeypatch: pytest.MonkeyPatch, payload: Path, *, interrupt: bool = False
+) -> None:
+    real_open = Path.open
+
+    class ProofReader(io.BufferedReader):
+        def check_read(self, size: int | None) -> None:
+            assert size is not None and 0 < size <= 1024 * 1024
+            if interrupt and self.tell():
+                raise OSError("interrupted proof")
+
+        def read(self, size: int | None = -1, /) -> bytes:
+            self.check_read(size)
+            return super().read(size)
+
+        def readinto(self, buffer, /) -> int:
+            self.check_read(len(buffer))
+            return super().readinto(buffer)
+
+    def open_file(path: Path, mode: str = "r", *args, **kwargs):
+        if path == payload and mode == "rb":
+            return ProofReader(io.FileIO(path, "rb"))
+        return real_open(path, mode, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", open_file)
+
+
 class TestLegacyRootEnrollmentBranches:
+    @pytest.fixture
+    def legacy_proof(self, tmp_path: Path) -> tuple[Path, int, str]:
+        payload = tmp_path / "legacy.stl"
+        content = bytes(1024 * 1024) + b"tail"
+        payload.write_bytes(content)
+        return payload, len(content), hashlib.sha256(content).hexdigest().upper()
+
+    def test_enrolls_with_bounded_reads(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        legacy_proof: tuple[Path, int, str],
+    ) -> None:
+        _limit_proof_reads(monkeypatch, legacy_proof[0])
+
+        assert enroll_legacy_local_root(
+            tmp_path, role="data", installation="install", proofs=[legacy_proof]
+        )
+        assert (tmp_path / ".printstash-storage-root.json").is_file()
+
+    def test_refuses_interrupted_proof(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        legacy_proof: tuple[Path, int, str],
+    ) -> None:
+        _limit_proof_reads(monkeypatch, legacy_proof[0], interrupt=True)
+
+        assert not enroll_legacy_local_root(
+            tmp_path, role="data", installation="install", proofs=[legacy_proof]
+        )
+        assert not (tmp_path / ".printstash-storage-root.json").exists()
+
     def test_rejects_a_root_that_is_not_present(self, tmp_path: Path) -> None:
         assert not enroll_legacy_local_root(
             tmp_path / "missing", role="data", installation="install", proofs=[]
