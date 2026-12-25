@@ -36,8 +36,9 @@ from dbos import (
 )
 from dbos import error as dbos_error
 from sqlalchemy import bindparam, create_engine, inspect, text
-from sqlalchemy.engine import Engine, make_url
+from sqlalchemy.engine import Engine, Row, make_url
 from sqlalchemy.schema import DropSchema
+from sqlalchemy.sql import TextClause
 
 from app.core.config import settings
 from app.core.logging import get_logger
@@ -109,7 +110,7 @@ _client_pool: ThreadPoolExecutor | None = None
 _client_pool_lock = threading.Lock()
 
 
-def _off_loop(fn: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
+def _off_loop[**P, T](fn: Callable[P, T], /, *args: P.args, **kwargs: P.kwargs) -> T:
     global _client_pool
     with _client_pool_lock:
         if _client_pool is None:
@@ -119,7 +120,7 @@ def _off_loop(fn: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
     return _client_pool.submit(fn, *args, **kwargs).result()
 
 
-def _detached(fn: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
+def _detached[**P, T](fn: Callable[P, T], /, *args: P.args, **kwargs: P.kwargs) -> T:
     """Call the DBOS client API as a caller outside any workflow would.
 
     Two callers need this. A route handler nudges from the event loop's
@@ -757,11 +758,13 @@ class DbosJobEngine(JobEngine):
             return create_engine(self.url, creator=_sqlite_system_connection(self.url))
         return create_engine(self.url, connect_args={"connect_timeout": 5})
 
-    def _read_status(self, statement: Any, parameters: dict[str, str]) -> list[Any]:
+    def _read_status(
+        self, statement: TextClause, parameters: dict[str, str]
+    ) -> list[Row[*tuple[Any, ...]]]:
         if self._status_db is None:
             raise RuntimeError("engine_not_launched")
         with self._status_db.connect() as connection:
-            return list(connection.execute(statement, parameters).tuples())
+            return list(connection.execute(statement, parameters))
 
     def _queue(self, lane: LaneName) -> Queue:
         """The lane's queue, waiting out a launch that has not registered it yet."""
