@@ -311,8 +311,6 @@ def imports(
                 for body in child.bodies:
                     body.resolve(child.aliases)
 
-            # Collect uses across branches before resolving a named closure.
-            # Defaults above still see the bindings at definition time.
             if binding is not None and self.depth and self.class_parent is None:
                 closure = Closure(visit_body)
                 self.closures[binding] = closure
