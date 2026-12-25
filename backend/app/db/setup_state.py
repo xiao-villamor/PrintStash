@@ -11,9 +11,6 @@ def is_configured(session: Session) -> bool:
     Both checks matter: if the DB is wiped but a stale ``system_config`` row
     survives somehow, we still surface the wizard.
     """
-    # This is a read-only predicate. In particular, first-run setup calls it
-    # before validating/provisioning a remote root; creating the singleton here
-    # would leave durable config behind when provisioning fails.
     config = session.get(SystemConfig, 1)
     if config is None or config.configured_at is None:
         return False
