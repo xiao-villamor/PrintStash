@@ -4,6 +4,7 @@
  * the wrong path segment, a folder would appear under another folder's name; if
  * a shared ancestor were built twice, one folder would show up as two.
  */
+// @vitest-environment node
 
 import { setLocale } from "@/lib/locale";
 import { describe, expect, it } from "vitest";

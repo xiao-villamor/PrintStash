@@ -1,4 +1,5 @@
 /** Manual choices agree with the point limits on the UTC axis. */
+// @vitest-environment node
 
 import { describe, expect, it } from "vitest";
 import { supportsTelemetryStep } from "@/features/printers/telemetry-options";

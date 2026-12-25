@@ -1,4 +1,5 @@
 /** Display formats follow the selected application locale, not browser defaults. */
+// @vitest-environment node
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   formatBytes,

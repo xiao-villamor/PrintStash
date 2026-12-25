@@ -1,4 +1,5 @@
 /** A command that is not understood must say so, and never leave the answer of another run. */
+// @vitest-environment node
 import { EventEmitter } from "node:events";
 import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

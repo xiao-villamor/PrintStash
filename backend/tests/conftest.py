@@ -17,7 +17,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import event
-from sqlalchemy.engine import Engine
+from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.pool import NullPool, StaticPool
 from sqlmodel import Session, SQLModel, create_engine, select
 
@@ -55,7 +55,12 @@ from app.db.session import (  # noqa: E402
     override_session_factory,
 )
 from app.modules.printing.printer_hub import PrinterHub  # noqa: E402
-from tests import _column_lengths, _sqlite_durability, containers  # noqa: E402
+from tests import (  # noqa: E402
+    _column_lengths,
+    _password_cost,
+    _sqlite_durability,
+    containers,
+)
 from tests._bounds import (  # noqa: E402
     bounded_websocket_receive as bounded_websocket_receive,
 )
@@ -64,6 +69,9 @@ from tests._bounds import (  # noqa: E402
 )
 from tests._scratch_capacity import preflight_scratch  # noqa: E402
 from tests._statements import StatementLog  # noqa: E402
+from tests._workers import (  # noqa: E402
+    pytest_xdist_auto_num_workers as pytest_xdist_auto_num_workers,
+)
 from tests._writer_collisions import COLLISIONS  # noqa: E402
 from tests.fixtures.native_extension import (  # noqa: E402
     native_extension_dir as native_extension_dir,
@@ -194,6 +202,7 @@ TEST_DATA_DIR.mkdir(exist_ok=True)
 # SQLite engine in the run refuses a write PostgreSQL would reject.
 _column_lengths.install()
 _sqlite_durability.install()
+_password_cost.install()
 COLLISIONS.install()
 
 TEST_DB_URL = "sqlite:///:memory:"
@@ -273,6 +282,20 @@ def _all_table_names() -> list[str]:
     return list(SQLModel.metadata.tables)
 
 
+def _tables_with_rows(connection: Connection) -> list[str]:
+    """The tables a test left something in: a handful, out of almost two hundred.
+
+    One question costs less than one ``DELETE`` per table, and every test asks it.
+    The reset repeats it: a deleted row fires the same triggers as a real purge, and
+    some of them write to a table already emptied.
+    """
+    probes = " UNION ALL ".join(
+        f"SELECT '{table}' WHERE EXISTS (SELECT 1 FROM {table})"
+        for table in _all_table_names()
+    )
+    return list(connection.exec_driver_sql(probes).scalars())
+
+
 def _truncate_all(engine: Engine = _test_engine) -> None:
     """Wipe every table between tests, leaving foreign keys enforced afterwards.
 
@@ -301,11 +324,9 @@ def _truncate_all(engine: Engine = _test_engine) -> None:
             for name in managed_names(conn):
                 if re.fullmatch(r"(?:vec|code)_gen_[1-9][0-9]*", name):
                     conn.exec_driver_sql(f"DROP TABLE {name}")
-            # Deleting PrintJobs fires the same capture trigger as a real purge.
-            for table in sorted(
-                _all_table_names(), key=lambda name: name == "analytics_changes"
-            ):
-                conn.exec_driver_sql(f"DELETE FROM {table}")
+            while used := _tables_with_rows(conn):
+                for table in used:
+                    conn.exec_driver_sql(f"DELETE FROM {table}")
         finally:
             conn.exec_driver_sql("PRAGMA foreign_keys=ON")
     # Re-create sentinel rows.
@@ -331,8 +352,7 @@ def _ensure_test_sentinels(engine: Engine = _test_engine) -> None:
                 name="__external__", slug="__external__", hash=SENTINEL_MODEL_HASH
             )
             session.add(sm)
-            session.commit()
-            session.refresh(sm)
+            session.flush()
         sf = session.exec(select(File).where(File.sha256 == SENTINEL_FILE_HASH)).first()
         if sf is None:
             sf = File(
@@ -345,7 +365,7 @@ def _ensure_test_sentinels(engine: Engine = _test_engine) -> None:
                 sha256=SENTINEL_FILE_HASH,
             )
             session.add(sf)
-            session.commit()
+        session.commit()
 
 
 def _reset_test_storage() -> None:

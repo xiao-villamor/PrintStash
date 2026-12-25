@@ -2,6 +2,7 @@
  * Published assets share the UI mark. Small theme-aware favicons use the
  * silhouette alone so the diagonal gap remains distinct at tab size.
  */
+// @vitest-environment node
 
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";

@@ -37,6 +37,7 @@ def _load() -> ModuleType:
 
 
 selection = _load()
+NOTHING_PROVEN = {"run": None, "targets": []}
 
 
 @cache
@@ -428,7 +429,12 @@ class TestSelection:
         )
 
     @pytest.mark.parametrize(
-        "path", [".github/workflows/ci.yml", "scripts/ci_selection.py"]
+        "path",
+        [
+            ".github/workflows/ci.yml",
+            "scripts/ci_selection.py",
+            "scripts/ci_proven.py",
+        ],
     )
     def test_a_change_to_the_selection_runs_everything(self, path: str) -> None:
         assert _left_out(path) == set()
@@ -502,6 +508,7 @@ class TestCommand:
             "jobs": ["backend"],
             "workflows": False,
             "backend": [{"suite": "repository"}],
+            "proven": NOTHING_PROVEN,
         }
 
     @pytest.mark.parametrize(
@@ -546,6 +553,53 @@ class TestCommand:
         assert written["backend"] == [
             {"suite": suite} for suite in selection.BACKEND_SUITES
         ]
+
+    def test_a_push_leaves_out_what_its_pull_request_proved(self, repository: Path):
+        proven = {"run": "https://run", "targets": ["backend:unit", "installations"]}
+
+        result = _run(repository, "--event", "push", "--proven", json.dumps(proven))
+
+        assert result.returncode == 0, result.stderr
+        written = _outputs(repository)
+        assert set(selection.JOBS) - set(written["jobs"]) == {"installations"}
+        assert set(selection.BACKEND_SUITES) - {
+            row["suite"] for row in written["backend"]
+        } == {"unit"}
+        assert written["proven"] == proven
+
+    def test_a_push_always_runs_the_repository_checks(self, repository: Path):
+        proven = {"run": "https://run", "targets": sorted(selection.EVERYTHING)}
+
+        _run(repository, "--event", "push", "--proven", json.dumps(proven))
+
+        written = _outputs(repository)
+        assert written["jobs"] == ["backend"]
+        assert [row["suite"] for row in written["backend"]] == ["repository"]
+
+    @pytest.mark.parametrize("event", ["pull_request", "merge_group"])
+    def test_only_a_push_accepts_a_proof(self, repository: Path, event: str):
+        proven = {"run": "https://run", "targets": ["installations"]}
+        arguments = ("--event", event, "--into", "feat/base", "--base", "HEAD^1")
+
+        _run(repository, *arguments, "--proven", json.dumps(proven))
+
+        written = _outputs(repository)
+        assert written["jobs"] == list(selection.JOBS)
+        assert written["proven"] == NOTHING_PROVEN
+
+    @pytest.mark.parametrize(
+        "proven",
+        [
+            {"run": "https://run", "targets": ["unknown"]},
+            {"run": None, "targets": ["installations"]},
+        ],
+        ids=["unknown-target", "no-run"],
+    )
+    def test_refuses_an_unusable_proof(self, repository: Path, proven: dict):
+        result = _run(repository, "--event", "push", "--proven", json.dumps(proven))
+
+        assert result.returncode != 0
+        assert not (repository / "output").exists()
 
     def test_a_pull_request_into_another_branch_runs_everything(
         self, repository: Path

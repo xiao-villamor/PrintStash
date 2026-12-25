@@ -3,6 +3,7 @@
  * mistake a shared name prefix ("house" / "house2") for ancestry, and the
  * entrances stay horizontal or opacity-only so reading-position anchors hold.
  */
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 
 import { FOLDER_MOVE_CLASS, folderMove } from "../folder-transition";

@@ -1,4 +1,5 @@
 /** Part readiness: what a multipart part still needs, read from the Models it links. */
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 
 import { partReadiness, printablePartCount } from "@/lib/multipart-model-presentation";

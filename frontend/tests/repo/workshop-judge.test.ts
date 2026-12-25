@@ -3,6 +3,7 @@
  * twice or that is made of other bytes costs material and may hurt a machine, so each of these
  * must be reported, and a healthy queue that takes its time must not.
  */
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { artifact } from "../e2e-real/explorer/files";
 import { given } from "../e2e-real/explorer/printing/stock";

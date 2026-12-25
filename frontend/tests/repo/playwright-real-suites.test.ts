@@ -2,6 +2,7 @@
 // needs. The general real suite scans all of tests/e2e-real, so it must ignore
 // each of those folders, or their specs run against the wrong backend and their
 // failed sign-ins spend the shared login limit of the tests around them.
+// @vitest-environment node
 import { readFileSync, readdirSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 

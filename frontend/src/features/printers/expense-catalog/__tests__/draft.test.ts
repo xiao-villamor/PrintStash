@@ -1,4 +1,5 @@
 /** An expense draft keeps catalog references and manual lines, and saves only valid amounts. */
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import {
   expenseDraft,

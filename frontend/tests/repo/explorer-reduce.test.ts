@@ -3,6 +3,7 @@
  * failure every time, and never a different failure that was easier to reach. A fake product
  * stands in for the browser, so that each rule is checked without one.
  */
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { Bare, Place, Step } from "../e2e-real/explorer/domains";
 import { artifact } from "../e2e-real/explorer/files";

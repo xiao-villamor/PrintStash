@@ -2,6 +2,7 @@
  * A killed run cannot clean up. The next one must say what is left and how to remove it, and
  * must never point at an installation that somebody is still using.
  */
+// @vitest-environment node
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
 import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";

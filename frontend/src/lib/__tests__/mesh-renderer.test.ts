@@ -1,4 +1,5 @@
 /** Backend eligibility and readback layout preserve the browser compatibility path. */
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { initializeGpuRenderer, normalizeCaptureRows, selectMeshBackend } from "../mesh-renderer";
 

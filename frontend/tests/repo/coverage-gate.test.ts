@@ -1,4 +1,5 @@
 /** Coverage floors reject regressions while reporting gains for maintenance. */
+// @vitest-environment node
 import { spawnSync } from "node:child_process";
 import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

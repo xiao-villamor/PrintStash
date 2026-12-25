@@ -1,4 +1,5 @@
 /** Canonical URLs preserve normalized saved filters without model output or parse intent. */
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { historyFilters, readSearchFilters, writeSearchFilters } from "@/lib/search-filters";
 

@@ -2,6 +2,7 @@
  * Whether two discrepancies are the same failure decides what the reducer may throw away. Too
  * strict and it cannot shorten anything. Too loose and it gives back another defect.
  */
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { Bare, Step } from "../e2e-real/explorer/domains";
 import type { Finding } from "../e2e-real/explorer/journey";

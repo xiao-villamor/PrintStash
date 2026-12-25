@@ -1,4 +1,5 @@
 /** A screen starts a preview's compact mesh before the viewer renders, and the viewer reuses it. */
+// @vitest-environment node
 import { describe, expect, it, vi } from "vitest";
 import { preloadMeshPreview } from "@/components/stl-viewer-preload";
 import type { DerivedBlob } from "@/lib/api/request";

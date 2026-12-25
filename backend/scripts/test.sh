@@ -48,6 +48,10 @@ Anything after the lane goes to pytest, so a path or `-k` still works:
   ./scripts/test.sh fast tests/unit/modules/media/test_gcode_parser.py
   ./scripts/test.sh full -k "trash and not slow" -x
 
+A parallel lane starts as many workers as the selection and the host allow: none
+for one file, and fewer while other work keeps the host busy. CI takes every core.
+Add `-n 4` to choose the count yourself.
+
 Coverage is measured with branches on, so a guard clause whose false path never
 runs counts as half-covered rather than covered. Read the gap three ways:
 

@@ -14,6 +14,7 @@
  * catches the other direction: a supported provider with no setup option is a
  * printer nobody can add, with nothing anywhere saying so.
  */
+// @vitest-environment node
 
 import { describe, expect, it } from "vitest";
 

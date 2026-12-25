@@ -1,4 +1,5 @@
 /** The observer's own model of the user's Library. If it is wrong, every verdict is. */
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import {
   advance,

@@ -1,4 +1,5 @@
 /** Query keys nest under their resource, which is what invalidation matches on. */
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 
 import { queryKeys } from "@/lib/query-client";

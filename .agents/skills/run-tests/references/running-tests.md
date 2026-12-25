@@ -35,6 +35,10 @@ tests ran. Treat the change as unverified and run `pnpm exec vitest run
 <test-file>` with a concrete path. Use explicit paths when the selection
 is too broad or misses an affected test.
 
+Pass one file or a few to a backend lane without `-n`. The lane then runs in one
+process or a few workers, and leaves the other cores to the sessions beside yours.
+`-n auto` on a direct `pytest` call does the same.
+
 Expand from the first assertion according to what can break.
 
 - For a shared contract, test the producer and affected consumers. For example,
@@ -56,8 +60,11 @@ coverage floors.
 
 `RULES` in [`scripts/ci_selection.py`](../../../../scripts/ci_selection.py) maps every
 tracked path to the jobs that can read it. The first matching rule decides, and a path
-without a rule runs everything. A push to `main`, a merge group and a manual run always
-run everything. To see what a change selects:
+without a rule runs everything. A merge group and a manual run always run everything.
+A push to `main` runs everything except the jobs its own pull request already passed on
+the same tree, which [`scripts/ci_proven.py`](../../../../scripts/ci_proven.py) finds.
+Updating the branch with `main` before the squash is what makes the trees equal. To see
+what a change selects:
 
 ```bash
 python3 scripts/ci_selection.py --explain backend/app/main.py docs/roadmap.md

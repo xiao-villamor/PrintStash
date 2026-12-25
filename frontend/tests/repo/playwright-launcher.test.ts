@@ -1,4 +1,5 @@
 /** The real launcher must never reset a foreign installation or seed a borrowed service. */
+// @vitest-environment node
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import {

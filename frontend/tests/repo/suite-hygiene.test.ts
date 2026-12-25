@@ -25,6 +25,7 @@
  * of a name that legitimately needs "and" produces duplicated setup in two tests
  * that assert halves of one behaviour. The cap may only fall.
  */
+// @vitest-environment node
 import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";

@@ -1,4 +1,5 @@
 /** Project readers distinguish malformed input from analysis resource limits. */
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { derivativeFailureCause } from "../derivative-failures";
 

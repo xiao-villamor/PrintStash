@@ -1,4 +1,5 @@
 /** Tables sort by any column, either way, with gaps kept at the bottom. */
+// @vitest-environment node
 import { setLocale } from "@/lib/locale";
 import { describe, expect, it } from "vitest";
 

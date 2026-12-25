@@ -23,18 +23,32 @@ jobs:
     name: Select jobs
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
     outputs:
       jobs: ${{ steps.select.outputs.jobs }}
       backend: ${{ steps.select.outputs.backend }}
       workflows: ${{ steps.select.outputs.workflows }}
+      proven: ${{ steps.select.outputs.proven }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 2
+      - name: Find what the pull request of a push already proved
+        id: proven
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          proven=$(python3 scripts/ci_proven.py --event "$GITHUB_EVENT_NAME")
+          echo "proven=$proven" >> "$GITHUB_OUTPUT"
       - name: Compare the change with the declared map
         id: select
-        run: python3 scripts/ci_selection.py --event "$GITHUB_EVENT_NAME" --into "$GITHUB_BASE_REF" --base HEAD^1
+        env:
+          PROVEN: ${{ steps.proven.outputs.proven }}
+        run: python3 scripts/ci_selection.py --event "$GITHUB_EVENT_NAME" --into "$GITHUB_BASE_REF" --base HEAD^1 --proven "$PROVEN"
 
   backend:
     name: Backend quick (${{ matrix.suite }})
@@ -61,6 +75,17 @@ jobs:
         with:
           python-version: "3.14.10"
       - run: uv sync --extra dev --extra full --frozen
+      - name: Name the native module of these sources
+        id: native
+        run: |
+          key=$(python -m tests.native_build)
+          echo "key=$key" >> "$GITHUB_OUTPUT"
+      - name: Take the native module main already built
+        id: native-module
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/printstash/native-tests
+          key: native-tests-${{ steps.native.outputs.key }}
       - name: Check new code comments
         if: matrix.suite == 'repository'
         working-directory: .
@@ -155,6 +180,14 @@ jobs:
           targets=$(python3 ../scripts/ci_selection.py --backend-paths "$SUITE")
           mapfile -t paths <<< "$targets"
           ./scripts/test.sh pr "${paths[@]}" -q --durations=20 --critical-suite="$SUITE"
+      - name: Keep the native module for pull requests
+        if: >-
+          github.ref == 'refs/heads/main' && matrix.suite == 'unit'
+          && steps.native-module.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/printstash/native-tests
+          key: native-tests-${{ steps.native.outputs.key }}
 
   printer-core:
     name: Printer core quick
@@ -594,6 +627,9 @@ jobs:
             | (.select.outputs.jobs | fromjson) as $selected
             | (.select.outputs.backend | fromjson) as $matrix
             | ($matrix | map(.suite) | sort) as $rows
+            | (.select.outputs.proven | fromjson) as $proven
+            | ($proven.targets | map(select(startswith("backend:") | not))) as $proven_jobs
+            | ($proven.targets | map(select(startswith("backend:")) | ltrimstr("backend:"))) as $proven_suites
             | .select.result == "success"
             and ($matrix | type == "array" and all(.[]; keys == ["suite"]))
             and (.select.outputs.workflows == "true"
@@ -603,7 +639,8 @@ jobs:
             and $selected - $all == []
             and $rows - $suites == [] and ($rows | unique) == $rows
             and ($rows | index("repository")) != null
-            and ($event == "pull_request" or ($all - $selected == [] and $rows == $suites))
+            and ($proven.targets == [] or ($event == "push" and ($proven.run | type) == "string"))
+            and ($event == "pull_request" or ($all - $selected - $proven_jobs == [] and $suites - $rows - $proven_suites == []))
             and all($all[] as $job | {job: $job, result: .[$job].result};
               .result == (if .job | IN($selected[]) then "success" else "skipped" end))
           ' <<< "$NEEDS_JSON"
