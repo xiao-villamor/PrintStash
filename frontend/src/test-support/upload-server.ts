@@ -29,7 +29,6 @@ export class UploadServer {
     private readonly lifetimeMs = 24 * HOUR,
   ) {}
 
-  /** Lose the nth request of a step, then refuse the next `refusals` requests of any kind. */
   lose(step: UploadStep, lost: Outage["lost"], { at = 1, refusals = 0 } = {}): this {
     this.outages.push({ step, at, lost, refusals });
     return this;

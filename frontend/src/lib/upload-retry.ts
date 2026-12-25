@@ -13,16 +13,13 @@ export interface UploadRetryOptions {
   signal: AbortSignal;
   onWaiting: () => void;
   pause?: UploadPause;
-  /** How long after creation the server still accepts this upload. */
   expiresAfterMs?: number;
 }
 
 export interface UploadRetry {
-  /** Repeat an idempotent request until the server answers it. */
   run<T>(request: (signal: AbortSignal) => Promise<T>): Promise<T>;
   partLost(cause: unknown): Promise<void>;
   partAccepted(): void;
-  /** Wait for another request that is still working on the same upload. */
   contended(cause: unknown): Promise<void>;
 }
 

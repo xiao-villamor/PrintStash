@@ -204,7 +204,6 @@ async function sendPart(
   );
 }
 
-/** Send what the plan still misses; false when a part was lost and a fresh plan is needed. */
 async function sendMissingParts(transfer: Transfer, plan: ArtifactUploadPlan): Promise<boolean> {
   const { file, digest, request, retry, progress } = transfer;
   const uploaded = new Set(plan.uploaded_parts.map((part) => part.index));
@@ -245,7 +244,6 @@ const canContinue = (session: ArtifactUploadStatus): boolean =>
     ? session.retryable
     : session.state !== "aborted" && session.state !== "expired";
 
-/** What another request already did with this upload, or null while it can still go on. */
 async function settledElsewhere(
   { sessionId, api, retry }: Transfer,
   conflict: ApiError,
@@ -392,7 +390,6 @@ export async function resumeArtifactUpload(
 export interface CancelOptions {
   api?: ArtifactUploadApi;
   pause?: UploadPause;
-  /** The server cannot be told yet; the request is repeated until it answers. */
   onWaiting?: () => void;
 }
 
