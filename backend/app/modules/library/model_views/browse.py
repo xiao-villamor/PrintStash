@@ -344,6 +344,19 @@ def _multipart_statement(session: Session, user: User, filters: ModelFilters, vi
     return stmt
 
 
+_MAX_STATUS_CANDIDATES = 64
+
+
+def _rare_revision_status(session: Session, filters: ModelFilters) -> bool:
+    probe = (
+        select_rows(File.id)
+        .where(col(File.revision_status).in_(filters.revision_status))
+        .offset(_MAX_STATUS_CANDIDATES)
+        .limit(1)
+    )
+    return session.exec(probe).first() is None
+
+
 def _entries(session: Session, user: User, query: BrowseQuery) -> BrowseEntries:
     filters = query.filters()
     visible = _visible_collections(session, user)
@@ -353,6 +366,7 @@ def _entries(session: Session, user: User, query: BrowseQuery) -> BrowseEntries:
         and filters == ModelFilters(revision_status=filters.revision_status)
         and query.view is LibraryView.ALL
         and not isinstance(query, BrowseSelectionQuery)
+        and _rare_revision_status(session, filters)
     )
     models, rank = filtered_with_rank(
         session, user, filters, visible=visible, status_first=status_first
@@ -382,16 +396,8 @@ def _entries(session: Session, user: User, query: BrowseQuery) -> BrowseEntries:
         ordered=groups,
         value=group_value,
     )
-    date_scan = None
-    if status_first and order is CardOrder.DATE:
-        date_scan, _ = filtered_with_rank(session, user, filters, visible=visible)
     model_cards = Cards(
-        BrowseKind.MODEL,
-        Model,
-        matching=models,
-        ordered=ordered,
-        value=value,
-        date_scan=date_scan,
+        BrowseKind.MODEL, Model, matching=models, ordered=ordered, value=value
     )
     one_folder = ModelFilters(
         collection=filters.collection if filters.direct else None,

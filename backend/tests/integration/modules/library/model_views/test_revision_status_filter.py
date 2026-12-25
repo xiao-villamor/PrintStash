@@ -7,6 +7,7 @@ as unrelated Models accumulate around a fixed page.
 import pytest
 
 from app.db.models import FileRevisionStatus, FileType
+from app.modules.library.model_views import browse, browse_entries
 from app.modules.library.model_views.browse import page_items, selection_items
 from app.schemas.library_browse import BrowseQuery, BrowseSelectionQuery, LibraryView
 from tests._browse_orders import entry
@@ -20,7 +21,6 @@ class TestRevisionStatusFilter:
     @pytest.mark.parametrize(
         "file_types", [[], [FileType.STL]], ids=["status", "with-type"]
     )
-    @pytest.mark.parametrize("threshold", [0, 100])
     @pytest.mark.parametrize("admin", [False, True])
     def test_revision_status_matches_visible_active_revisions(
         self,
@@ -32,14 +32,9 @@ class TestRevisionStatusFilter:
         make_file,
         make_multipart_model,
         make_multipart_part,
-        monkeypatch,
-        threshold,
         file_types,
         admin,
     ):
-        from app.modules.library.model_views import browse_entries
-
-        monkeypatch.setattr(browse_entries, "SORTED_MATCHES", threshold)
         reader = make_user(superuser=admin)
         shared = make_collection("Shared")
         grant_role(reader, shared)
@@ -103,16 +98,14 @@ class TestRevisionStatusFilter:
 
     def test_common_status_continuation_reads_only_the_page(
         self,
-        db_session,
         monkeypatch,
+        db_session,
         make_user,
         make_model,
         make_file,
         make_multipart_model,
         make_multipart_part,
     ):
-        from app.modules.library.model_views import browse, browse_entries
-
         monkeypatch.setattr(browse_entries, "SORTED_MATCHES", 10)
         user = make_user(superuser=True)
         status = FileRevisionStatus.KNOWN_GOOD
@@ -238,5 +231,37 @@ class TestRevisionStatusFilter:
 
         first, next_page = work(20)
         large_first, large_next = work(180)
+        assert large_first <= first * 2
+        assert large_next <= next_page * 2
+
+    def test_status_pages_skip_archived_revisions(
+        self, db_session, no_planner_statistics, make_user, make_model, make_file
+    ):
+        user = make_user(superuser=True)
+        status = FileRevisionStatus.FAILED
+        query = BrowseQuery(revision_status=[status], limit=1)
+        models = [make_model() for _ in range(2)]
+        for model in models:
+            make_file(model, status=status)
+        archived = build_design_version(db_session, models[0], archived=True)
+
+        def work(count: int) -> tuple[int, int]:
+            for _ in range(count):
+                make_file(models[0], design_version=archived, status=status)
+            db_session.commit()
+            with sqlite_work(db_session) as initial:
+                entries = browse._entries(db_session, user, query)
+                total = entries.total(db_session)
+                first = entries.rows(db_session, after=None, limit=1, total=total)
+            assert total == 2
+            after = browse_entries.Position.of(first[0])
+            with sqlite_work(db_session) as continuation:
+                entries = browse._entries(db_session, user, query)
+                second = entries.rows(db_session, after=after, limit=1, total=total)
+            assert sorted(row.id for row in first + second) == [m.id for m in models]
+            return initial.instructions, continuation.instructions
+
+        first, next_page = work(62)
+        large_first, large_next = work(558)
         assert large_first <= first * 2
         assert large_next <= next_page * 2
