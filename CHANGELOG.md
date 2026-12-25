@@ -268,6 +268,7 @@
 - **Similar Models.** Scans reuse prepared geometry for fingerprints and views. The bundled CPU extension computes geometry hashes in small blocks, skips hidden faces when shading fingerprint views and speeds up surface comparisons. Existing fingerprints and review decisions remain valid.
 - **Model imports.** The bundled CPU extension speeds up STL volume checks and smooths thumbnail surfaces in small groups of neighboring faces. Measuring closed meshes skips unused mass calculations. CPU thumbnail rendering skips corner normals for hidden faces and uses less temporary memory when shading the final image.
 - A collapsed sidebar loads the collection tree when you first open it. Settings loads library totals only on Overview.
+- **Printer pictures.** The drawing shown for a printer without its own picture is 39 KB instead of 872 KB, and the browser keeps it. Before, Printers and each printer page downloaded it again on every visit.
 - Printer pages keep form fields and job history stable during temperature updates. Configuration and diagnostics load when you open their tabs.
 
 ## 0.17.1
