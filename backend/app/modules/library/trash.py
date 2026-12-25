@@ -20,6 +20,7 @@ from sqlmodel import Session, col, delete, select
 from app.core.config import settings
 from app.core.logging import get_logger
 from app.core.time import utcnow
+from app.db import revision_choices
 from app.db.models import (
     ArtifactDerivative,
     ArtifactMaterialRequirement,
@@ -75,7 +76,6 @@ from app.modules.analytics.outbox import invalidate_costs
 from app.modules.library import (
     collection_covers,
     part_options,
-    revision_choices,
     source_tombstones,
 )
 from app.modules.library.restore_destination import restore_destination

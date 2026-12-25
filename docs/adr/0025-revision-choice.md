@@ -7,7 +7,7 @@ the loss of the last one.
 
 [Revision edits](../../backend/app/modules/library/commands.py) and
 [deletions](../../backend/app/modules/library/revisions.py) use the
-[same Model lock](../../backend/app/modules/library/revision_choices.py)
+[same Model lock](../../backend/app/db/revision_choices.py)
 before deciding which Revision to recommend. PostgreSQL locks the Model row
 with `FOR UPDATE`. SQLite ignores that clause. An update that assigns the
 Model its existing ID reserves the SQLite writer even when a transaction

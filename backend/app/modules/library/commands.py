@@ -16,6 +16,7 @@ from sqlmodel import Session, col, delete, select
 import app.modules.library.revision_labels as models_revision_labels
 from app.core.errors import ErrorKind, OperationError
 from app.core.time import utcnow
+from app.db import revision_choices
 from app.db.models import (
     Collection,
     CollectionRole,
@@ -33,7 +34,7 @@ from app.db.scopes import live
 from app.db.stored_ids import stored_id
 from app.db.transactions import begin_write, rollback_on_failure
 from app.modules.identity import rbac
-from app.modules.library import revision_choices, taxonomy
+from app.modules.library import taxonomy
 from app.modules.library.edit_preconditions import (
     EditPrecondition,
     claim_models,

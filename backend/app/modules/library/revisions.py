@@ -18,11 +18,11 @@ from printstash_core.library import (
 from sqlmodel import Session, select
 
 from app.core.time import utcnow
+from app.db import revision_choices
 from app.db.models import CollectionRole, File, FileType, Model, User
 from app.db.projections import content_changed
 from app.db.scopes import live, trashed
 from app.modules.identity import rbac
-from app.modules.library import revision_choices
 from app.modules.library.source_tombstones import record_source_tombstones
 from app.modules.library.trash import (
     fence_revision_capture,

@@ -19,6 +19,7 @@ import app.modules.backups.backup.verification as backup_verification
 from app.core.errors import ErrorKind, OperationError
 from app.core.logging import get_logger
 from app.core.time import ensure_utc, utcnow
+from app.db import revision_choices
 from app.db.models import (
     ACTIVE_JOB_STATES,
     SENTINEL_MODEL_HASH,
@@ -49,7 +50,6 @@ from app.db.transactions import begin_write, rollback_on_failure
 from app.modules.administration import audit
 from app.modules.administration.vault_audit_results import finding_details
 from app.modules.backups.backup.contracts import BackupOwnershipVerification
-from app.modules.library import revision_choices
 from app.modules.storage.storage_backend.contracts import StorageBackend
 from app.modules.storage.storage_backend.runtime import get_backend
 from app.modules.storage.storage_utils import OwnedBlob, ownership_snapshot
