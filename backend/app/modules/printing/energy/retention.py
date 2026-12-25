@@ -12,7 +12,7 @@ from sqlalchemy import func, or_
 from sqlmodel import Session, col, select
 
 from app.core.time import ensure_utc
-from app.db.models import PrintJob
+from app.db.models import AnalyticsFactKind, PrintJob
 from app.db.models.attempt_receipts import (
     AttemptReceipt,
     AttemptSettlement,
@@ -33,7 +33,7 @@ from app.db.models.energy_rollups import (
 )
 from app.db.models.production_attempts import ProductionAttempt
 from app.db.transactions import begin_write
-from app.modules.analytics.outbox import invalidate_costs
+from app.modules.analytics.outbox import record_cost_changes
 from app.modules.printing.production_attempts import ACTIVE, TERMINAL, lock_printer
 
 from . import attribution as engine
@@ -365,6 +365,7 @@ class _Rollups:
         self.session = session
         self.hour_cutoff = hour_cutoff
         self.cache: dict[tuple[int, _Bucket], EnergyRollup] = {}
+        self.changed_bindings: set[int] = set()
 
     def add(self, binding_id: int, segment: engine.Segment) -> bool:
         contributions = _contributions(segment, self.hour_cutoff)
@@ -395,6 +396,7 @@ class _Rollups:
             for field, value in totals.items():
                 setattr(row, field, value)
             self.session.add(row)
+        self.changed_bindings.add(binding_id)
         return True
 
 
@@ -516,7 +518,9 @@ def _series(
     return spent
 
 
-def _prune(session: Session, now: datetime, limit: int) -> tuple[int, int, int]:
+def _prune(
+    session: Session, rollups: _Rollups, now: datetime, limit: int
+) -> tuple[int, int, int]:
     hours = session.exec(
         select(EnergyRollup)
         .where(
@@ -556,6 +560,7 @@ def _prune(session: Session, now: datetime, limit: int) -> tuple[int, int, int]:
         .limit(limit)
         .with_for_update(skip_locked=True)
     ).all()
+    rollups.changed_bindings.update(row.binding_id for row in hours)
     for row in (*hours, *probes, *idle):
         session.delete(row)
     return len(hours), len(probes), len(idle)
@@ -619,7 +624,6 @@ def compact(session: Session, *, now: datetime, limit: int = 5000) -> dict[str, 
             counts["hours_deleted"],
             counts["probes_deleted"],
             counts["idle_intervals_deleted"],
-        ) = _prune(session, moment, budget)
-    if counts["readings_deleted"] or counts["hours_deleted"]:
-        invalidate_costs(session)
+        ) = _prune(session, rollups, moment, budget)
+    record_cost_changes(session, AnalyticsFactKind.COST_METER, rollups.changed_bindings)
     return counts

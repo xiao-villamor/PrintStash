@@ -23,6 +23,7 @@ from app.modules.analytics.cost_projection import (
     cost_tables_match,
     has_cost_layout,
     publish_cost_tables,
+    replace_cost_owners,
     stage_cost_tables,
 )
 from app.modules.analytics.generation import INSUFFICIENT_PROJECTION_SPACE
@@ -39,6 +40,7 @@ from app.modules.analytics.monthly_prints import (
     MonthlyPrinterTotals,
     read_monthly_printer_totals,
 )
+from app.modules.analytics.outbox import CostChanges
 from app.modules.analytics.outcomes import (
     duck_affected_combos,
     duck_build_outcomes,
@@ -319,8 +321,13 @@ def projection_matches(session: Session, path: Path) -> bool:
     return legacy_matches and _compare_cost_projection(session, path, publish=False)
 
 
-def refresh_cost_projection(session: Session, path: Path) -> bool:
+def refresh_cost_projection(
+    session: Session, path: Path, changes: CostChanges | None = None
+) -> bool:
     """Reconcile the cost facts after commit, returning whether they changed.
+
+    Named changes replace only those records' rows. Without them, or without
+    installed cost tables, every fact is read again.
 
     The analytics scheduler or another serialized maintenance caller must
     supply a clean SQL session and the active, enabled DuckDB projection.
@@ -328,10 +335,16 @@ def refresh_cost_projection(session: Session, path: Path) -> bool:
     if not path.is_file():
         raise RuntimeError("analytics_cost_requires_active_projection")
     _require_projection_space(path)
-    return not _compare_cost_projection(session, path, publish=True)
+    return not _compare_cost_projection(session, path, publish=True, changes=changes)
 
 
-def _compare_cost_projection(session: Session, path: Path, *, publish: bool) -> bool:
+def _compare_cost_projection(
+    session: Session,
+    path: Path,
+    *,
+    publish: bool,
+    changes: CostChanges | None = None,
+) -> bool:
     with (
         _cost_writer_lock,
         committed_cost_snapshot(session),
@@ -342,11 +355,14 @@ def _compare_cost_projection(session: Session, path: Path, *, publish: bool) -> 
             if publish and not _table_exists(analytics, "print_job"):
                 raise RuntimeError("analytics_cost_requires_active_projection")
             has_layout = has_cost_layout(analytics)
-            if publish or has_layout:
-                stage_cost_tables(session, analytics, temporary=not publish)
-            matches = has_layout and cost_tables_match(analytics)
-            if publish and not matches:
-                publish_cost_tables(analytics)
+            if publish and has_layout and changes is not None:
+                matches = not replace_cost_owners(session, analytics, changes)
+            else:
+                if publish or has_layout:
+                    stage_cost_tables(session, analytics, temporary=not publish)
+                matches = has_layout and cost_tables_match(analytics)
+                if publish and not matches:
+                    publish_cost_tables(analytics)
         except BaseException:
             analytics.rollback()
             raise

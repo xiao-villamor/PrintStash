@@ -73,6 +73,7 @@ from app.db.projections import content_changed
 from app.db.scopes import live, trashed
 from app.db.session import get_session_factory
 from app.db.transactions import begin_write
+from app.modules.analytics.outbox import invalidate_costs
 from app.modules.library import collection_covers, part_options
 from app.modules.library.restore_destination import restore_destination
 from app.modules.printing import (
@@ -1099,6 +1100,7 @@ def hard_delete_printer(session: Session, printer: Printer) -> None:
     ):
         session.exec(delete(child).where(col(child.printer_id) == printer.id))
     session.delete(printer)
+    invalidate_costs(session)
 
 
 def _document_has_storage(document: Document) -> bool:

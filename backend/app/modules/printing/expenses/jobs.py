@@ -9,12 +9,13 @@ from sqlalchemy.orm import QueryableAttribute, load_only
 from sqlmodel import Session, col, select
 
 from app.core.time import ensure_utc, utcnow
-from app.db.models import ACTIVE_JOB_STATES, Job, JobKind, LaneName
+from app.db.models import ACTIVE_JOB_STATES, AnalyticsFactKind, Job, JobKind, LaneName
 from app.db.models.attempt_receipts import AttemptSettlement, ReceiptState
 from app.db.models.energy import EnergyBinding
 from app.db.models.production_attempts import TERMINAL, ProductionAttempt
 from app.db.session import get_session_factory
 from app.db.transactions import begin_write
+from app.modules.analytics.outbox import record_cost_changes
 from app.modules.printing.expenses import attempt_receipts
 from app.modules.work.contracts import JobContext, JobDefinition, Step, WorkItem
 from app.modules.work.submission import nudge_after_commit
@@ -96,6 +97,7 @@ def request_history(session: Session, attempt_ids: set[int]) -> None:
 
     from sqlalchemy import insert, update
 
+    record_cost_changes(session, AnalyticsFactKind.COST_ATTEMPT, attempt_ids)
     now = utcnow()
     for batch in batched(sorted(attempt_ids), 500, strict=False):
         present = set(
