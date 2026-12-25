@@ -95,7 +95,14 @@ class TestRevisionStatusFilter:
         assert work(analyze=statistics == "fresh") <= small * 2
 
     def test_common_status_continuation_reads_only_the_page(
-        self, db_session, monkeypatch, make_user, make_model, make_file
+        self,
+        db_session,
+        monkeypatch,
+        make_user,
+        make_model,
+        make_file,
+        make_multipart_model,
+        make_multipart_part,
     ):
         from app.modules.library.model_views import browse, browse_entries
 
@@ -103,6 +110,11 @@ class TestRevisionStatusFilter:
         user = make_user(superuser=True)
         status = FileRevisionStatus.KNOWN_GOOD
         query = BrowseQuery(revision_status=[status], limit=5)
+
+        member = make_model()
+        make_file(member, status=status)
+        group = make_multipart_model()
+        build_multipart_model_choice(db_session, make_multipart_part(group), member)
 
         def work(count: int) -> int:
             for _ in range(count):

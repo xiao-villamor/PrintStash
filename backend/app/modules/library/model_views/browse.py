@@ -230,7 +230,20 @@ def _visible_collections(session: Session, user: User):
     return rbac.accessible_collection_ids_stmt(session, user)
 
 
-def _multipart_statement(session: Session, user: User, filters: ModelFilters, visible):
+def _revision_scan(session: Session, user: User, filters: ModelFilters, visible):
+    candidates = filters.model_copy(update={"revision_status": []})
+    models, _ = filtered_with_rank(session, user, candidates, visible=visible)
+    return models.where(revision_status_match(filters, by_model=True)), candidates
+
+
+def _multipart_statement(
+    session: Session,
+    user: User,
+    filters: ModelFilters,
+    visible,
+    *,
+    date_scan: bool = False,
+):
     """Matching sets. ``BrowseEntries`` checks an administrator's folders."""
     folder = col(MultipartModel.collection_id)
     stmt = select(MultipartModel).where(live(MultipartModel))
@@ -310,9 +323,14 @@ def _multipart_statement(session: Session, user: User, filters: ModelFilters, vi
         }
     )
     if member_filters != ModelFilters():
-        members, _rank = filtered_with_rank(
-            session, user, member_filters, visible=visible
-        )
+        if date_scan:
+            members, member_filters = _revision_scan(
+                session, user, member_filters, visible
+            )
+        else:
+            members, _rank = filtered_with_rank(
+                session, user, member_filters, visible=visible
+            )
         if user.is_superuser:
             members = members.where(rbac.in_live_folder(col(Model.collection_id)))
         chosen = select(col(MultipartModelChoice.multipart_model_id)).where(
@@ -366,29 +384,27 @@ def _entries(session: Session, user: User, query: BrowseQuery) -> BrowseEntries:
             literal(None), value.type if value.type is not None else Float
         )
     groups = _multipart_statement(session, user, filters, visible)
+    model_scan = group_scan = None
+    if order is CardOrder.DATE and filters.revision_status:
+        model_scan, _ = _revision_scan(session, user, filters, visible)
+        group_scan = _multipart_statement(
+            session, user, filters, visible, date_scan=True
+        )
     group_cards = Cards(
         BrowseKind.MULTIPART,
         MultipartModel,
         matching=groups,
         ordered=groups,
         value=group_value,
+        date_scan=group_scan,
     )
-    date_scan = None
-    if order is CardOrder.DATE and filters.revision_status:
-        candidates, _ = filtered_with_rank(
-            session,
-            user,
-            filters.model_copy(update={"revision_status": []}),
-            visible=visible,
-        )
-        date_scan = candidates.where(revision_status_match(filters, by_model=True))
     model_cards = Cards(
         BrowseKind.MODEL,
         Model,
         matching=models,
         ordered=ordered,
         value=value,
-        date_scan=date_scan,
+        date_scan=model_scan,
     )
     one_folder = ModelFilters(
         collection=filters.collection if filters.direct else None,

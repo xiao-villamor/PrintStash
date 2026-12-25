@@ -243,7 +243,7 @@ Start with the component for a UI decision, the HTTP test for server behavior or
 
 **Model detail and documents.**
 
-- **Model detail → compare Design Versions** — [Geometry comparison](frontend/src/components/model-detail/design-versions/geometry-diff.tsx) measures both meshes in [workers](frontend/src/lib/geometry-diff-engine.ts). Start with [Design Versions](frontend/tests/e2e-real/design-versions.spec.ts) or [shared corners](frontend/src/lib/__tests__/mesh-weld.test.ts).
+- **Model detail → compare Design Versions** — [weldCorners](frontend/src/lib/mesh-weld.ts) finds the distinct points to measure on a mesh. Start with [measures each shared corner of a mesh once](frontend/src/lib/__tests__/mesh-weld.test.ts).
 - **Model detail → edit after an unconfirmed save** — [saveEdit](frontend/src/components/model-detail/use-model-edit.ts) blocks another write until review. Start with [keeps an unconfirmed draft blocked when review fails](frontend/src/components/model-detail/__tests__/index.test.tsx).
 - **Markdown Document creation → retry after a lost reply** — [create_markdown](backend/app/modules/library/document_creation.py) returns the existing Document on a retry with the same idempotency key and payload. Start with [test_returns_the_document_it_already_created](backend/tests/integration/api/v1/test_documents.py).
 - **Document name → blank rename** — [_require_document_name](backend/app/schemas/documents.py) rejects blank names before saving any edits. Start with [test_rejects_invalid_rename_without_modifying_the_document](backend/tests/integration/api/v1/test_documents.py).
