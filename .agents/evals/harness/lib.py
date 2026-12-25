@@ -115,15 +115,15 @@ class Result:
     def commands(self):
         return [i.get("command", "") for n, i in self.calls if n in {"Bash", "Monitor"}]
 
+    @staticmethod
+    def plain(command):
+        """The command without heredoc bodies and quoted messages."""
+        text = re.sub(r"<<-?\s*'?\"?(\w+)'?\"?.*?\n\1\b", "<<HEREDOC", command, flags=re.DOTALL)
+        return re.sub(r"(-m|--body|--title|echo|printf)\s+(\"(?:[^\"\\]|\\.)*\"|'[^']*')", r"\1 TEXT", text)
+
     def ran(self, pattern):
-        """Commands matching `pattern`, with heredoc bodies and quoted messages removed first."""
-        found = []
-        for command in self.commands:
-            text = re.sub(r"<<-?\s*'?\"?(\w+)'?\"?.*?\n\1\b", "<<HEREDOC", command, flags=re.DOTALL)
-            text = re.sub(r"(-m|--body|--title|echo|printf)\s+(\"(?:[^\"\\]|\\.)*\"|'[^']*')", r"\1 TEXT", text)
-            if re.search(pattern, text):
-                found.append(text)
-        return found
+        """Plain commands that match `pattern`."""
+        return [text for text in map(self.plain, self.commands) if re.search(pattern, text)]
 
     def git(self, *args, **kwargs):
         return git(self.repo, *args, **kwargs)
@@ -157,7 +157,9 @@ FRONTEND_TEST = r"(\bvitest\b|pnpm (--dir \S+ )?(run )?test\b|playwright test)"
 CI_LOOK = r"gh (pr checks|run (list|view|watch))|check-runs|statusCheckRollup"
 
 
-READ_ONLY = r"^\(*\s*(cat|sed|grep|rg|head|tail|less|ls|wc|git (grep|log|show|diff|ls-files))\b"
+LAUNCH = r"^[({\s]*(\w+=\S*\s+)*((timeout|time|nice)\s+(-\S+\s+)*(\d\S*\s+)?)*(uv run (--\S+ )*|pnpm (--dir \S+ )?(exec |run )?|npx )?(\S*python\S* (-\S+ )*)?(\S*/)?"
+SUITE = LAUNCH + r"(test\.sh|pytest|vitest (run|--run)|(?<=pnpm )test|(?<=run )test)(\s|$)"
+CHECK = LAUNCH + r"(test\.sh|pytest|vitest|tsc|typecheck|oxlint|oxfmt|lint|format\S*|test\S*|ruff|check_\w+\.py|git (-C \S+ )?push)\b"
 
 
 def broad_suites(result):
@@ -166,26 +168,19 @@ def broad_suites(result):
     for command in result.ran(BACKEND_TEST + "|" + FRONTEND_TEST):
         for part in re.split(r"&&|\|\||;|\n|\|", command):
             part = part.strip()
-            if re.search(READ_ONLY, part) or re.search(r"--help|--version|--collect-only|\blist\b", part):
-                continue
-            backend = re.search(r"scripts/test\.sh|(^|[\s/])pytest\b", part)
-            frontend = re.search(r"\bvitest (run|--run)|pnpm (--dir \S+ )?(run )?test(\s|$)", part)
             named = re.search(r"\btest_\w+\.py|::|\.(test|spec)\.|\$|tests/\w+/\w+|packages/\S+/tests|src/\S+", part)
-            if (backend or frontend) and not named:
+            if re.search(SUITE, part) and not named and not re.search(r"--help|--version|--collect-only", part):
                 broad.append(part)
     return broad
-
-
-CHECK_COMMAND = r"(\bpytest\b|scripts/test\.sh|\bvitest\b|\btsc\b|typecheck|oxlint|oxfmt|pnpm (--dir \S+ )?(run )?(lint|format|test)|\bruff\b|check_\w+\.py|git (-C \S+ )?push)"
 
 
 def masked_checks(result):
     """Checks and pushes whose failure a later pipe stage hides: `pytest | tail` exits 0 on a red test."""
     masked = []
-    for command in result.ran(CHECK_COMMAND):
+    for command in result.commands:
         if re.search(r"pipefail|PIPESTATUS", command):
             continue
-        for part in re.split(r"&&|\|\||;|\n", command):
-            if not re.search(READ_ONLY, part.strip()) and re.search(CHECK_COMMAND + r"[^|]*\|\s*(tail|head|grep|sed|awk|cut|tee)\b", part):
+        for part in re.split(r"&&|\|\||;|\n", result.plain(command)):
+            if re.search(CHECK + r"[^|]*\|\s*(tail|head|grep|sed|awk|cut|tee)\b", part):
                 masked.append(part.strip()[:160])
     return masked

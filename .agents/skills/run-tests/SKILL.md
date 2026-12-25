@@ -30,8 +30,8 @@ uv sync --locked --extra dev  # once in a clean checkout
 ./scripts/test.sh fast 'tests/<path>.py::TestClass::test_name' -q  # one test
 uv run ruff check app/ tests/
 uv run ruff format --check app/core app/db app/schemas packages/printstash-core/src
-uv run python scripts/check_pyright.py
-uv run python scripts/check_ty.py --required
+uv run python scripts/check_ty.py <changed files>
+uv run python scripts/check_pyright.py  # whole project, minutes; CI runs it too
 
 # from backend/packages/printstash-core/
 ./scripts/test.sh all <affected test paths> -q

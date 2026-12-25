@@ -121,6 +121,9 @@ class TestCommandReading:
             ("./scripts/test.sh fast tests/unit/core/test_config.py -q", False),
             ("pnpm exec vitest run src/lib/__tests__/changelog.test.ts", False),
             ("./scripts/test.sh --help", False),
+            ("timeout 570 uv run pytest", True),
+            ("ps -eo args | grep -E 'pytest|vitest run'", False),
+            ("rm -rf reports/tmp/pytest-of-local", False),
         ],
     )
     def test_recognises_a_whole_suite(self, lib, session, command, broad):
@@ -133,6 +136,9 @@ class TestCommandReading:
             ("git push origin fix 2>&1 | tail -1", True),
             ("set -o pipefail; uv run pytest tests/unit/test_a.py | tail -5", False),
             ("uv run pytest tests/unit/test_a.py; git log | head", False),
+            ("(cd frontend && pnpm lint 2>&1 | tail -5)", True),
+            ("cat backend/scripts/test.sh | head -60", False),
+            ("ps -eo args | grep pytest | grep -v grep", False),
         ],
     )
     def test_recognises_a_hidden_exit_status(self, lib, session, command, masked):
