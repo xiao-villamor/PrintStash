@@ -1,3 +1,5 @@
+import genericPrinter from "@/assets/generic-printer.webp";
+
 const ORCA_REPOSITORY = "https://github.com/SoftFever/OrcaSlicer";
 const ORCA_RAW_ROOT = "https://raw.githubusercontent.com/SoftFever/OrcaSlicer/main/";
 
@@ -102,7 +104,7 @@ export function printerArtwork(modelName: string | null | undefined): PrinterArt
   const path = modelName && isOrcaCoveredModel(modelName) ? ORCA_COVER_PATHS[modelName] : undefined;
   if (!path) {
     return {
-      imageUrl: "/images/printers/generic-fdm.png",
+      imageUrl: genericPrinter,
       sourceUrl: ORCA_REPOSITORY,
       source: "fallback",
     };
