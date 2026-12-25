@@ -6,6 +6,7 @@ import hashlib
 import json
 import re
 import struct
+from dataclasses import dataclass
 from urllib.parse import urlencode
 
 from printstash_core.inference import EmbeddingError, EmbeddingInput
@@ -13,10 +14,10 @@ from printstash_core.search.fusion import RankedLeg, fuse
 from printstash_core.search.lexical import query_terms
 from printstash_core.search.passages import SearchSubject, SubjectType
 from sqlalchemy.exc import DBAPIError
-from sqlmodel import Session, select
+from sqlmodel import Session, col, select
 
 from app.core.errors import ErrorKind, OperationError
-from app.db.models import File, SearchPassage, User
+from app.db.models import Collection, File, SearchPassage, User
 from app.modules.library.model_views.listing import read_items_by_ids
 from app.modules.library.model_views.pagination import ordered_ids
 from app.modules.search import (
@@ -39,6 +40,11 @@ from app.schemas.models import ModelFilters, ModelSort
 from app.schemas.search import SearchEvidence, SearchResponse, SearchResult
 
 MAX_CANDIDATES = 2048
+_SUBJECT_PAGES = {
+    SubjectType.MODEL: "/models",
+    SubjectType.DOCUMENT: "/documents",
+    SubjectType.MULTIPART_MODEL: "/multipart-models",
+}
 
 
 def evidence(passage: SearchPassage, query: str) -> SearchEvidence:
@@ -70,6 +76,41 @@ def evidence(passage: SearchPassage, query: str) -> SearchEvidence:
         else []
     )
     return SearchEvidence(field=field, text=excerpt, ranges=ranges)
+
+
+@dataclass(frozen=True)
+class ResultTarget:
+    name: str
+    href: str
+
+
+def _result_targets(
+    session: Session, subjects: list[SearchSubject]
+) -> dict[SearchSubject, ResultTarget]:
+    """Name and link one page of results with a single read per Subject type."""
+    ids: dict[SubjectType, list[int]] = {}
+    for subject in subjects:
+        ids.setdefault(subject.subject_type, []).append(subject.subject_id)
+    targets = {}
+    for kind, subject_ids in ids.items():
+        if kind is SubjectType.COLLECTION:
+            for id, name, path in session.exec(
+                select(Collection.id, Collection.name, Collection.path).where(
+                    col(Collection.id).in_(subject_ids)
+                )
+            ).all():
+                targets[SearchSubject(kind, id)] = ResultTarget(
+                    name, "/?" + urlencode({"c": path})
+                )
+            continue
+        table = SUBJECT_MODELS[kind]
+        for id, name in session.exec(
+            select(table.id, table.name).where(col(table.id).in_(subject_ids))
+        ).all():
+            targets[SearchSubject(kind, id)] = ResultTarget(
+                name, f"{_SUBJECT_PAGES[kind]}/{id}"
+            )
+    return targets
 
 
 def search(
@@ -139,7 +180,7 @@ def search(
                 if leg.name in legs
                 and (image is None or leg.space.profile in visual_sources.PROFILES)
             )
-        except (ValueError, TypeError):
+        except ValueError, TypeError:
             degraded.append("search_semantic_unavailable")
     if image is not None and not active:
         degraded.append("search_visual_unavailable")
@@ -406,27 +447,22 @@ def search(
         if match.subject.subject_type is SubjectType.MODEL
     ]
     model_views = {row.id: row for row in read_items_by_ids(session, user, model_ids)}
+    targets = _result_targets(session, [match.subject for match in selected])
     items = []
     for match in selected:
         subject = match.subject
         kind = subject.subject_type
-        row = session.get(SUBJECT_MODELS[kind], subject.subject_id)
-        if row is None or (
+        target = targets.get(subject)
+        if target is None or (
             kind is SubjectType.MODEL and subject.subject_id not in model_views
         ):
             continue
-        href = {
-            SubjectType.MODEL: f"/models/{subject.subject_id}",
-            SubjectType.COLLECTION: "/?" + urlencode({"c": getattr(row, "path", "")}),
-            SubjectType.DOCUMENT: f"/documents/{subject.subject_id}",
-            SubjectType.MULTIPART_MODEL: f"/multipart-models/{subject.subject_id}",
-        }[kind]
         items.append(
             SearchResult(
                 subject_type=kind,
                 subject_id=subject.subject_id,
-                name=row.name,
-                href=href,
+                name=target.name,
+                href=target.href,
                 evidence=[
                     SearchEvidence(leg=name, field="filters", text="")
                     if name == "filters"

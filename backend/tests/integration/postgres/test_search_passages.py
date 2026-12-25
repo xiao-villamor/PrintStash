@@ -253,6 +253,37 @@ class TestSearchPassages:
                 expected.id
             ]
 
+    def test_finds_the_same_nearby_words_as_sqlite(self, passage_engine, db_session):
+        from sqlalchemy import insert
+
+        from app.db.models import SearchLexicalTerm
+        from app.modules.search.vocabulary import nearby_terms
+
+        engine, config = passage_engine
+        command.upgrade(config, "head")
+        words = [
+            "bracket",
+            "brackets",
+            "brackét",
+            "brackish",
+            "12399",
+            "1239a",
+            "azote",
+            "azute",
+            "кронштейн",
+            "кронштейны",
+            "三角支架座",
+            "三角支撑座",
+        ]
+        rows = [{"term": word, "document_frequency": 1} for word in words]
+        with Session(engine) as session:
+            for target in (session, db_session):
+                target.execute(insert(SearchLexicalTerm.__table__), rows)
+            for token in ("bracket", "12399", "azote", "кронштейн", "三角支架座"):
+                found = nearby_terms(session, token)
+                assert len(found) > 1
+                assert sorted(found) == sorted(nearby_terms(db_session, token))
+
     def test_retrieves_functional_metadata_with_indexed_conjunctions(
         self, passage_engine
     ):

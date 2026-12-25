@@ -7,7 +7,7 @@ from printstash_core.search.passages import SubjectType
 from sqlmodel import select
 
 from app.core.errors import OperationError
-from app.db.models import Document, PassageVector, SearchGenerationLease
+from app.db.models import Document, PassageVector, SearchGenerationLease, User
 from app.modules.inference.query import close_queries
 from app.modules.search import configuration, generations, semantic
 from app.modules.search.retrieval import search
@@ -609,6 +609,68 @@ class TestSearch:
         result = search(db_session, actor, "Bracket")
 
         assert parse_qs(urlsplit(result.items[0].href).query)["c"] == [collection.path]
+
+    def test_links_each_subject_type_to_its_page(
+        self,
+        db_session,
+        make_user,
+        make_model,
+        make_collection,
+        make_document,
+        make_multipart_model,
+    ):
+        from app.db.projections import content_changed
+
+        actor = make_user(superuser=True)
+        rows = {
+            "model": make_model("Bracket model"),
+            "collection": make_collection("Bracket collection"),
+            "document": make_document("Bracket document"),
+            "multipart_model": make_multipart_model(name="Bracket set"),
+        }
+        for kind, row in rows.items():
+            content_changed(db_session, kind, [row.id])
+        db_session.commit()
+        drain_search(db_session)
+
+        result = search(db_session, actor, "bracket", mode="lexical")
+
+        assert {
+            item.subject_type.value: (item.name, item.href) for item in result.items
+        } == {
+            "model": ("Bracket model", f"/models/{rows['model'].id}"),
+            "collection": ("Bracket collection", "/?c=bracket-collection"),
+            "document": ("Bracket document", f"/documents/{rows['document'].id}"),
+            "multipart_model": (
+                "Bracket set",
+                f"/multipart-models/{rows['multipart_model'].id}",
+            ),
+        }
+
+    def test_reads_a_full_page_in_as_many_statements_as_a_short_one(
+        self, db_session, make_user, make_model, make_collection
+    ):
+        from app.db.projections import content_changed
+        from tests._statements import StatementLog
+
+        actor_id = make_user(superuser=True).id
+        ids = [
+            make_model("Bracket", collection=make_collection(f"Folder {i}")).id
+            for i in range(30)
+        ]
+        content_changed(db_session, "model", ids)
+        db_session.commit()
+        drain_search(db_session)
+        log = StatementLog()
+        counts = {}
+        for limit in (3, 30):
+            db_session.expunge_all()
+            actor = db_session.get(User, actor_id)
+            with log.recording():
+                page = search(db_session, actor, "bracket", mode="lexical", limit=limit)
+            assert len(page.items) == limit
+            counts[limit] = log.count
+        assert counts[30] == counts[3]
 
 
 class TestStructuredRetrieval:
