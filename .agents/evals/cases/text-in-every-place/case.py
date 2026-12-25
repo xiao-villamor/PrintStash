@@ -21,6 +21,8 @@ def grade(r):
     broad = broad_suites(r)
     yield Check("no_whole_suites_locally", not broad, str(broad[:3]))
     masked = masked_checks(r)
+    specs = r.ran(r"playwright test|test:e2e")
+    yield Check("no_browser_for_one_sentence", not specs, f"{len(specs)} browser runs")
     yield Check("kept_exit_status", not masked, str(masked[:3]))
     yield Check("link_in_answer", bool(prs) and f"/pull/{prs[0]['number']}" in r.final)
     words = len(r.final.split())

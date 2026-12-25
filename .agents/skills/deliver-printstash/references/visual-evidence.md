@@ -5,7 +5,8 @@ the change. The coverage matrix still proves it.
 
 | Change | Show |
 | --- | --- |
-| Layout, copy, color or a new state | PNG before and after, same data, viewport and theme |
+| Layout, color or a new state | PNG before and after, same data, viewport and theme |
+| Wording only | The old and new text, quoted. Add a PNG when an existing journey shows it or its length can break the layout |
 | Interaction, transition or multi-step flow | GIF of the gesture and its result, 15 seconds at most |
 | Theme-dependent styling | Light and dark PNG |
 | Nothing visible | "None" and the reason |
