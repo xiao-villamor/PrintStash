@@ -59,7 +59,7 @@ def _declarations(
         for file in folder.rglob("*"):
             if file.name.startswith("test_") and file.suffix == ".py":
                 pattern = _PYTHON
-            elif file.name.endswith((".test.ts", ".test.tsx", ".spec.ts")):
+            elif file.name.endswith((".test.ts", ".test.tsx", ".spec.ts", ".e2e.ts")):
                 pattern = _WEB
             else:
                 continue

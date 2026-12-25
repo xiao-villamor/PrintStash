@@ -13,6 +13,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 
+from printstash_core.printers.models import telemetry_counter, telemetry_diameter
 from sqlalchemy import ColumnElement, or_, update
 from sqlmodel import Session, col, select
 
@@ -48,11 +49,12 @@ from app.modules.printing import (
 from app.modules.printing.expenses import jobs as settlement_jobs
 from app.modules.printing.jobs import wake_dispatch_after_commit
 from app.modules.printing.printer_reports import (
+    BAMBU_COUNTER_FIELDS,
     BAMBU_ID_FIELDS,
     NO_ACTIVE_JOB_STATES,
     bambu_identity,
+    reported_duration,
     reported_float,
-    reported_int,
     reported_text,
 )
 from app.modules.printing.run_matching import (
@@ -274,11 +276,24 @@ def _reconcile_report(
     )
 
 
+def _indexed_candidates(
+    printer_id: int, identity: ColumnElement[bool]
+) -> ColumnElement[bool]:
+    """Look up identity before SQLite can choose a full printer history scan."""
+    identifiers = (
+        select(PrintJob.id, PrintJob.printer_id)
+        .where(identity)
+        .cte()
+        .prefix_with("MATERIALIZED", dialect="sqlite")
+    )
+    return col(PrintJob.id).in_(
+        select(identifiers.c.id).where(identifiers.c.printer_id == printer_id)
+    )
+
+
 def _report_candidates(report: RunReport) -> ColumnElement[bool]:
-    """Include every filename or provider identity the matcher can follow."""
+    """Include the filenames and typed Bambu identities the matcher can follow."""
     matches = [col(PrintJob.remote_filename) == report.filename]
-    if report.run.run_id is not None and report.run.started_at is not None:
-        matches.append(col(PrintJob.provider_job_id) == report.run.run_id)
     if report.identity:
         matches.extend(
             col(getattr(PrintJob, field)) == value
@@ -308,16 +323,40 @@ def _match_report(
             cached_job, report, has_start_intent
         ):
             return Matched(cached_job)
-    rows = session.exec(
+    eligible = (
         select(PrintJob)
         .where(
-            PrintJob.printer_id == report.printer_id,
             col(PrintJob.state) != PrintJobState.QUEUED,
             col(PrintJob.hold_reason).is_(None),
             live(PrintJob),
-            _report_candidates(report),
         )
         .order_by(col(PrintJob.created_at).desc(), col(PrintJob.id).desc())
+    )
+    if report.run.run_id is not None:
+        identity = col(PrintJob.provider_job_id) == report.run.run_id
+        named = session.exec(
+            eligible.where(_indexed_candidates(report.printer_id, identity))
+        ).all()
+        job = run_matching.match_named_run(
+            report,
+            named,
+            has_start_intent,
+            unanswered=_unanswered_start(session, report.printer_id, named),
+        )
+        if job is not None:
+            return Matched(job)
+    elif report.identity.keys() == {"external_task_id"}:
+        identity = col(PrintJob.external_task_id) == report.identity["external_task_id"]
+        named = session.exec(
+            eligible.where(_indexed_candidates(report.printer_id, identity))
+        ).all()
+        job = run_matching.match_typed_identity(report, named)
+        if job is not None:
+            return Matched(job)
+    rows = session.exec(
+        eligible.where(
+            PrintJob.printer_id == report.printer_id, _report_candidates(report)
+        )
     ).all()
     now = utcnow()
     job = run_matching.match_typed_identity(report, rows)
@@ -676,14 +715,10 @@ def _fill_reported_fields(job: PrintJob, print_stats: dict[str, object]) -> bool
             )
         },
         **{
-            name: reported_int(print_stats.get(name))
-            for name in (
-                "external_plate_index",
-                "external_current_layer",
-                "external_total_layers",
-            )
+            name: telemetry_counter(print_stats.get(name))
+            for name in BAMBU_COUNTER_FIELDS
         },
-        "external_nozzle_diameter": reported_float(
+        "external_nozzle_diameter": telemetry_diameter(
             print_stats.get("external_nozzle_diameter")
         ),
     }
@@ -793,13 +828,13 @@ def _capture_job_measurements(
     *,
     preserve_started_measurements: bool,
 ) -> bool:
-    duration = reported_float(print_stats.get("total_duration"))
+    duration = reported_duration(print_stats.get("total_duration"))
     if duration is None:
-        duration = reported_float(print_stats.get("print_duration"))
+        duration = reported_duration(print_stats.get("print_duration"))
     sample = print_stats.get("filament_used")
     used_mm = reported_float(sample) if not isinstance(sample, bool) else None
     changed = False
-    if duration is not None and math.isfinite(duration) and duration >= 0:
+    if duration is not None:
         seconds = int(duration)
         if preserve_started_measurements and job.actual_duration_s is not None:
             seconds = max(seconds, job.actual_duration_s)

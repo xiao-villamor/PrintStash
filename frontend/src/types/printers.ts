@@ -345,8 +345,9 @@ export interface PrinterSnapshot {
     print_duration?: number;
     total_duration?: number;
     remaining_minutes?: number | null;
-    external_current_layer?: number;
-    external_total_layers?: number;
+    external_plate_index?: number | null;
+    external_current_layer?: number | null;
+    external_total_layers?: number | null;
     message?: string;
   };
   virtual_sdcard?: {

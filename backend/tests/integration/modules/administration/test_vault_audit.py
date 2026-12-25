@@ -659,6 +659,24 @@ class TestReadRun:
             0,
         )
 
+    def test_orders_findings_by_descending_severity_then_ascending_id(
+        self, db_session: Session, make_user, make_audit_run, make_audit_finding
+    ) -> None:
+        run = make_audit_run(make_user())
+        critical = make_audit_finding(run, severity=VaultAuditSeverity.CRITICAL)
+        first = make_audit_finding(run)
+        info = make_audit_finding(run, severity=VaultAuditSeverity.INFO)
+        second = make_audit_finding(run)
+
+        result = vault_audit.read_run(db_session, run)
+
+        assert [finding.id for finding in result.findings] == [
+            first.id,
+            second.id,
+            info.id,
+            critical.id,
+        ]
+
     def test_counts_the_same_way_without_the_findings(
         self, db_session: Session
     ) -> None:

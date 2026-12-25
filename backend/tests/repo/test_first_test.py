@@ -638,21 +638,22 @@ class TestCandidateSearch:
         (manifest_root / "scripts/find_tests.py").write_bytes(finder.read_bytes())
         return manifest_root
 
-    def test_includes_extension_tests_among_reading_candidates(self, project):
+    @pytest.mark.parametrize("suffix", ["test.ts", "e2e.ts"])
+    def test_includes_extension_tests_among_reading_candidates(self, project, suffix):
         root = project / "browser-extension/tests"
         root.mkdir(parents=True)
-        path = root / "site-settings.test.ts"
+        path = root / f"site-settings.{suffix}"
         path.write_text(
             'it("keeps the enabled indicator", () => {});\n'
             'it.skip("resets the enabled indicator", () => {});\n'
         )
-        (root / "site-settings-copy.test.ts").symlink_to(path)
+        (root / f"site-settings-copy.{suffix}").symlink_to(path)
 
         result = lookup(project, "--find", "site settings indicator")
 
         assert result.returncode == 0, result.stderr
         assert result.stdout.splitlines() == [
-            "browser-extension/tests/site-settings.test.ts:1  keeps the enabled indicator"
+            f"browser-extension/tests/site-settings.{suffix}:1  keeps the enabled indicator"
         ]
 
     def test_suggests_unmapped_assertions(self, project):

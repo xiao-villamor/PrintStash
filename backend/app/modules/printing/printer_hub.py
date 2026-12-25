@@ -44,6 +44,7 @@ from app.modules.printing.external_artifacts import capture_external_artifact
 from app.modules.printing.material_reports import record_material_report
 from app.modules.printing.printer_provider import PrinterProviderClient, ProviderError
 from app.modules.printing.printer_reports import (
+    BAMBU_COUNTER_FIELDS,
     LIVE_RUN_KEYS,
     MOONRAKER_MEASUREMENTS,
     NO_ACTIVE_JOB_STATES,
@@ -120,16 +121,33 @@ def _merge_frame(
     if provider is PrinterProvider.BAMBU_LAN and "print_stats" in changes:
         previous = snapshot.get("print_stats", {})
         incoming = changes["print_stats"]
+        display_update = (
+            previous.get("external_gcode_file")
+            and not incoming.get("external_gcode_file")
+            and incoming.get("filename") is not None
+            and incoming["filename"] == incoming.get("external_display_name")
+        )
         started = (
             incoming.get("state") in ("printing", "paused")
             and previous.get("state") in NO_ACTIVE_JOB_STATES | TERMINAL_REPORT_STATES
         )
-        if started or any(
+        changed = any(
             key in incoming
             and previous.get(key) is not None
             and incoming[key] != previous[key]
             for key in LIVE_RUN_KEYS
-        ):
+            if key != "filename" or not display_update
+        )
+        if display_update and not (started or changed):
+            changes["print_stats"] = {
+                key: value for key, value in incoming.items() if key != "filename"
+            }
+        if started or changed:
+            cleared = (*BAMBU_COUNTER_FIELDS, "external_nozzle_diameter")
+            changes["print_stats"] = {
+                **{field: None for field in cleared if field in previous},
+                **incoming,
+            }
             changes["virtual_sdcard"] = {
                 "progress": None,
                 **changes.get("virtual_sdcard", {}),

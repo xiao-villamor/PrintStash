@@ -257,7 +257,7 @@ predict runtime conditions such as an unavailable service.
 
 For an unmapped scenario, run `python3 scripts/first_test.py --find` with
 two or more descriptive words. It ranks up to five file and line references
-from pytest, Vitest and Playwright by the words in test names and paths.
+from pytest, Vitest, Playwright and WebdriverIO by the words in test names and paths.
 Read the assertions before choosing a test. Static discovery can miss
 generated cases and cannot establish whether a test passed. Unmatched
 lookups can also suggest locations on stderr while retaining exit code 2.

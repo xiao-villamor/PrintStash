@@ -82,6 +82,8 @@ from tests.factories import (
     build_printer,
 )
 from tests.factories.printers import record_observation
+from tests.fakes.mock_bambu import make_mqtt_factory
+from tests.fakes.print_sim import PrintSim
 from tests.integration.modules.printing._hub_sessions import run_session
 
 _ACTIVE_SPOOL = {
@@ -458,6 +460,114 @@ class TestPrinterHubHandleStatus:
         assert hub.snapshots[printer.id]["virtual_sdcard"]["progress"] == expected
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("task", ["A", None])
+    async def test_preserves_bambu_layers_across_a_display_name_delta(
+        self, make_printer, hub, task
+    ):
+        printer = make_printer(provider=PrinterProvider.BAMBU_LAN)
+        client = BambuLanProvider("printer.invalid", "TEST-SERIAL", "test-code")
+        initial = client._normalize_status(
+            {
+                "print": {
+                    "task_id": "A",
+                    "gcode_file": "cube.gcode",
+                    "layer_num": 8,
+                    "total_layer_num": 120,
+                    "mc_percent": 20,
+                }
+            }
+        )
+        await hub._handle_status(printer.id, initial, provider=printer.provider)
+        sink = AsyncMock()
+        await hub.attach(printer.id, sink)
+        update = client._normalize_status(
+            {"print": {"task_id": task, "subtask_name": "Cube"}}
+        )
+        await hub._handle_status(printer.id, update, provider=printer.provider)
+
+        snapshot = hub.snapshots[printer.id]
+        stats = snapshot["print_stats"]
+        assert stats["external_current_layer"] == 8
+        assert stats["external_total_layers"] == 120
+        assert stats["filename"] == "cube.gcode"
+        assert stats["external_display_name"] == "Cube"
+        assert snapshot["virtual_sdcard"]["progress"] == 0.2
+        delta = sink.await_args.args[0]["data"]["print_stats"]
+        assert "external_current_layer" not in delta
+        assert "external_total_layers" not in delta
+
+    @pytest.mark.asyncio
+    async def test_preserves_the_layer_when_a_wire_fraction_rounds_to_an_integer(
+        self, make_printer, hub
+    ):
+        printer = make_printer(provider=PrinterProvider.BAMBU_LAN)
+        for reading in (b"8", b"1.0000000000000000000001"):
+            payload = (
+                b'{"print":{"gcode_state":"RUNNING","gcode_file":"cube.gcode",'
+                b'"task_id":"A","plate_num":2.0,"layer_num":' + reading + b"}}"
+            )
+            factory, _ = make_mqtt_factory(
+                PrintSim(total_mm=1000, total_seconds=10, print_seconds=1),
+                pushall_report=payload,
+            )
+            client = BambuLanProvider(
+                "printer.invalid",
+                "TEST-SERIAL",
+                "test-code",
+                mqtt_client_factory=factory,
+            )
+            status = (await client.query_status())["result"]["status"]
+            await hub._handle_status(printer.id, status, provider=printer.provider)
+
+        assert hub.snapshots[printer.id]["print_stats"]["external_current_layer"] == 8
+        with get_session_factory().session() as session:
+            job = session.exec(
+                select(PrintJob).where(PrintJob.printer_id == printer.id)
+            ).one()
+            assert job.external_current_layer == 8
+            assert job.external_plate_index == 2
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "task,counters,expected",
+        [
+            ("old", {}, (4, 33, 40)),
+            ("next", {}, (None, None, None)),
+            ("next", {"external_current_layer": 0}, (None, 0, None)),
+        ],
+    )
+    async def test_persists_bambu_counters_only_for_their_run(
+        self, make_printer, hub, task, counters, expected
+    ):
+        printer = make_printer(provider=PrinterProvider.BAMBU_LAN)
+        hub.snapshots[printer.id] = {
+            "print_stats": {
+                "state": "printing",
+                "filename": "part.gcode",
+                "external_task_id": "old",
+                "external_plate_index": 4,
+                "external_current_layer": 33,
+                "external_total_layers": 40,
+                "external_nozzle_diameter": 0.4,
+            }
+        }
+        incoming = {
+            "print_stats": {"state": "printing", "external_task_id": task, **counters}
+        }
+        await hub._handle_status(printer.id, incoming, provider=printer.provider)
+        with get_session_factory().session() as session:
+            job = session.exec(
+                select(PrintJob).where(PrintJob.printer_id == printer.id)
+            ).one()
+            assert job.external_task_id == task
+            assert job.external_nozzle_diameter == (0.4 if task == "old" else None)
+            assert (
+                job.external_plate_index,
+                job.external_current_layer,
+                job.external_total_layers,
+            ) == expected
+
+    @pytest.mark.asyncio
     @pytest.mark.parametrize(
         ("state", "fields"),
         [
@@ -518,13 +628,46 @@ class TestPrinterHubHandleStatus:
         assert "print_stats" not in snap
         assert "virtual_sdcard" in snap
 
-    @pytest.mark.parametrize("value", ["bad", object()], ids=["string", "object"])
-    def test_reported_int_is_none_for_a_value_that_is_not_a_number(
-        self, value: object
+    @pytest.mark.parametrize(
+        "value",
+        ["bad", object(), True, -1, 0.5, 2**31, float("inf"), 10**80],
+        ids=[
+            "string",
+            "object",
+            "bool",
+            "negative",
+            "fraction",
+            "overflow",
+            "inf",
+            "large",
+        ],
+    )
+    def test_malformed_counters_preserve_the_recorded_plate(
+        self, hub, db_session, make_printer, make_print_job, a_gcode_artifact, value
     ) -> None:
-        assert printer_reports.reported_int(value) is None
+        printer = make_printer(provider=PrinterProvider.BAMBU_LAN)
+        job = make_print_job(
+            a_gcode_artifact("Cube"),
+            printer=printer,
+            remote_filename="cube.gcode",
+            state=PrintJobState.PRINTING,
+            external_task_id="task-42",
+            external_plate_index=4,
+        )
+        hub._sync_active_job_db(
+            printer.id,
+            "paused",
+            "cube.gcode",
+            0.25,
+            {"external_task_id": "task-42", "external_plate_index": value},
+        )
+        db_session.refresh(job)
+        assert job.state == PrintJobState.PAUSED
+        assert job.external_plate_index == 4
 
-    @pytest.mark.parametrize("value", ["bad", object()], ids=["string", "object"])
+    @pytest.mark.parametrize(
+        "value", ["bad", object(), 10**400], ids=["string", "object", "overflow"]
+    )
     def test_reported_float_is_none_for_a_value_that_is_not_a_number(
         self, value: object
     ) -> None:
@@ -914,6 +1057,50 @@ class TestPrinterHubSyncActiveJob:
             assert job.source == "external"
             assert job.state == PrintJobState.PRINTING
             assert job.artifact_evidence == "metadata_only"
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "reading,expected",
+        [
+            ("4", 4),
+            (0, 0),
+            (True, None),
+            (float("inf"), None),
+            (10**21, None),
+            (2**31, None),
+            (2.5, None),
+            (-1, None),
+        ],
+    )
+    async def test_stores_only_valid_bambu_counters(
+        self, make_printer, hub, reading, expected
+    ) -> None:
+        printer = make_printer(provider=PrinterProvider.BAMBU_LAN)
+        report = {
+            "gcode_state": "RUNNING",
+            "gcode_file": "cube.gcode",
+            "task_id": "job-1",
+            "plate_num": reading,
+            "layer_num": reading,
+            "total_layer_num": 120,
+        }
+        factory, _ = make_mqtt_factory(
+            PrintSim(total_mm=1000, total_seconds=10, print_seconds=1),
+            pushall_report={"print": report},
+        )
+        client = BambuLanProvider(
+            "printer.invalid", "TEST-SERIAL", "test-code", mqtt_client_factory=factory
+        )
+        status = (await client.query_status())["result"]["status"]
+        await hub._handle_status(printer.id, status, provider=printer.provider)
+        with get_session_factory().session() as session:
+            job = session.exec(
+                select(PrintJob).where(PrintJob.printer_id == printer.id)
+            ).one()
+            assert job.external_plate_index == expected
+            assert job.external_current_layer == expected
+            assert job.external_total_layers == 120
+            assert job.external_task_id == "job-1"
 
     def test_external_bambu_job_preserves_reported_identity(
         self, printer: Printer, hub

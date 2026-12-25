@@ -36,6 +36,8 @@ from .models import (
     ProviderId,
     StartRefusal,
     progress_fraction,
+    telemetry_counter,
+    telemetry_diameter,
     telemetry_number,
 )
 
@@ -46,8 +48,31 @@ _TEMPERATURE_FIELDS = {
     "extruder": {"temperature": "nozzle_temper", "target": "nozzle_target_temper"},
     "heater_bed": {"temperature": "bed_temper", "target": "bed_target_temper"},
 }
+_PRINT_COUNTERS = {
+    "plate_num": "external_plate_index",
+    "layer_num": "external_current_layer",
+    "total_layer_num": "external_total_layers",
+}
 _PART_FAN_FIELD = "cooling_fan_speed"
 _TEXT_GCODE = (".gcode", ".g", ".gco")
+
+
+def _decode_message(payload: bytes) -> object:
+    """Preserve decimal counter tokens when binary rounding could hide a fraction."""
+    text = payload.decode("utf-8")
+    body = json.loads(text)
+    report = body.get("print") if isinstance(body, dict) else None
+    if isinstance(report, dict):
+        rounded = [
+            key
+            for key in _PRINT_COUNTERS
+            if isinstance(value := report.get(key), float) and value.is_integer()
+        ]
+        if rounded:
+            exact = json.loads(text, parse_float=str)["print"]
+            for key in rounded:
+                report[key] = exact[key]
+    return body
 
 
 def _cache_component(name: str) -> bool:
@@ -346,7 +371,7 @@ class BambuClient:
 
         def on_message(_client: Any, _userdata: Any, message: Any) -> None:
             try:
-                body = json.loads(message.payload.decode("utf-8"))
+                body = _decode_message(message.payload)
             except UnicodeDecodeError, ValueError:
                 return
             if (
@@ -837,8 +862,6 @@ class BambuClient:
             "project_id": "external_project_id",
             "profile_id": "external_profile_id",
             "gcode_file": "external_gcode_file",
-            "plate_num": "external_plate_index",
-            "nozzle_diameter": "external_nozzle_diameter",
         }
         for source, target in metadata_fields.items():
             value = print_report.get(source)
@@ -850,13 +873,20 @@ class BambuClient:
         started = telemetry_number(print_report.get("gcode_start_time"))
         if started is not None and started > 0 and started.is_integer():
             print_stats["run_started_at"] = int(started)
-        for source, target in (
-            ("layer_num", "external_current_layer"),
-            ("total_layer_num", "external_total_layers"),
-        ):
-            count = telemetry_number(print_report.get(source))
-            if count is not None and count >= 0 and count.is_integer():
-                print_stats[target] = int(count)
+        for source, target in _PRINT_COUNTERS.items():
+            count = telemetry_counter(print_report.get(source))
+            if count is not None:
+                print_stats[target] = count
+        nozzle_diameter = telemetry_diameter(print_report.get("nozzle_diameter"))
+        if nozzle_diameter is not None:
+            print_stats["external_nozzle_diameter"] = nozzle_diameter
+            status["material_tools"] = [
+                {
+                    "tool_key": "tool0",
+                    "label": "Tool 0",
+                    "nozzle_diameter_mm": nozzle_diameter,
+                }
+            ]
         if print_stats:
             status["print_stats"] = print_stats
         if isinstance(print_report, dict) and (
@@ -888,19 +918,6 @@ class BambuClient:
                 status["bambu_rfid"] = fresh_rfid
         if self._material_slots:
             status["material_slots"] = list(self._material_slots.values())
-        nozzle = print_report.get("nozzle_diameter")
-        try:
-            nozzle_diameter = float(nozzle) if nozzle is not None else None
-        except TypeError, ValueError:
-            nozzle_diameter = None
-        if nozzle_diameter is not None and nozzle_diameter > 0:
-            status["material_tools"] = [
-                {
-                    "tool_key": "tool0",
-                    "label": "Tool 0",
-                    "nozzle_diameter_mm": nozzle_diameter,
-                }
-            ]
         return status
 
     def _update_external_inputs(self, inputs: object) -> None:
@@ -1290,7 +1307,7 @@ class BambuClient:
 
         def on_message(_client: Any, _userdata: Any, message: Any) -> None:
             try:
-                body = json.loads(message.payload.decode("utf-8"))
+                body = _decode_message(message.payload)
             except UnicodeDecodeError, ValueError:
                 return
             if not isinstance(body, dict) or not isinstance(body.get("print"), dict):

@@ -512,6 +512,36 @@ class TestTemperatureSnapshot:
 
 
 class TestMachineTelemetry:
+    @pytest.mark.parametrize(
+        "value, expected",
+        [
+            (0, 0),
+            ("4", 4),
+            (2**31 - 1, 2**31 - 1),
+            ("1.0000000000000000000001", None),
+            ("bad", None),
+            (object(), None),
+            (True, None),
+            (2**31, None),
+            (-1, None),
+            (0.25, None),
+            (float("inf"), None),
+        ],
+    )
+    def test_preserves_only_exact_print_counters(self, value, expected):
+        snapshot = PrinterSnapshot.from_legacy_payload(
+            {
+                "print_stats": {
+                    "external_plate_index": value,
+                    "external_current_layer": 0,
+                    "external_total_layers": value,
+                }
+            }
+        )
+        assert snapshot.print.external_plate_index == expected
+        assert snapshot.print.external_current_layer == 0
+        assert snapshot.print.external_total_layers == expected
+
     def test_normalizes_reported_control_telemetry_without_losing_false_or_zero(self):
         status = {
             "toolhead": {

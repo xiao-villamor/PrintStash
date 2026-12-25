@@ -630,7 +630,10 @@ Current behavior:
 - choose upload only, send and start, or queue. The Queue map connects each queued Revision to its routing rule and assigned printer. Drag its output port to another printer, or select the job and choose **Edit routing**, then **Save job**. Printer nodes show reported progress and time remaining during a print. Select a printer to inspect its current job and next job. Switch to **Table** for a list of printers and routing holds.
 - pause, resume, and cancel controls
 - record externally-started jobs with the task, subtask, project, profile,
-  plate, layer, nozzle, and G-code identity fields the printer actually reports
+  plate, layer, nozzle, and G-code identity fields the printer actually reports.
+  An invalid plate or layer counter leaves the last valid reading for that
+  print intact. A new print starts with its own readings. A nozzle diameter
+  must be a positive, finite number to appear in the tool and print details.
 - best-effort archive of an external G-code or project 3MF while it remains in
   the printer's FTPS cache; the history labels whether the exact artifact was
   archived or only printer-reported metadata is available

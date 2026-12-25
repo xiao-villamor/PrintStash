@@ -357,6 +357,106 @@ class TestImports:
 
         assert violations(imports(source, "app.modules.library.commands")) == set()
 
+    @pytest.mark.parametrize(
+        "use",
+        [
+            pytest.param("m = p if flag else q\nm._client()", id="assigned"),
+            pytest.param("(p if flag else q)._client()", id="direct"),
+            pytest.param("m = p or q\nm._client()", id="or"),
+            pytest.param("((flag and p) or q)._client()", id="nested"),
+        ],
+    )
+    def test_tracks_conditional_module_values(self, use):
+        source = f"from app.modules.storage import backend as p, capacity as q\n{use}"
+
+        dependencies = imports(source, "app.modules.library.commands")
+
+        assert {(d.target, d.kind) for d in dependencies if d.symbol == "_client"} == {
+            ("app.modules.storage.backend", "runtime"),
+            ("app.modules.storage.capacity", "runtime"),
+        }
+
+    @pytest.mark.parametrize(
+        ("use", "kind"),
+        [
+            pytest.param("m = flag and p\nm._client()", "runtime", id="and"),
+            pytest.param(
+                "def f(q): return (p if flag else q)._client()",
+                "deferred",
+                id="shadowed-parameter",
+            ),
+            pytest.param(
+                "(p if flag else consume(p := q))._client()",
+                "runtime",
+                id="separate-branches",
+            ),
+            pytest.param(
+                "(p or consume(p := q))._client()", "runtime", id="short-circuit"
+            ),
+        ],
+    )
+    def test_tracks_only_returned_module_values(self, use, kind):
+        source = f"from app.modules.storage import backend as p, capacity as q\n{use}"
+
+        dependencies = imports(source, "app.modules.library.commands")
+
+        assert {(d.target, d.kind) for d in dependencies if d.symbol == "_client"} == {
+            ("app.modules.storage.backend", kind)
+        }
+
+    @pytest.mark.parametrize(
+        "selection",
+        [
+            pytest.param(
+                "from app.modules.storage import backend as p\nm = p if TYPE_CHECKING else q",
+                id="bare",
+            ),
+            pytest.param(
+                "from app.modules.storage import backend as p\nm = p if typing.TYPE_CHECKING else q",
+                id="qualified",
+            ),
+            pytest.param(
+                "if TYPE_CHECKING:\n    from app.modules.storage import backend as p\nm = p or q",
+                id="type-only-operand",
+            ),
+        ],
+    )
+    def test_preserves_conditional_value_types(self, selection):
+        source = (
+            "from app.modules.storage import capacity as q\n"
+            f"{selection}\n"
+            "state: m._Ledger\n"
+            "m._client()"
+        )
+
+        dependencies = imports(source, "app.modules.library.commands")
+
+        assert {
+            (d.target, d.symbol, d.kind)
+            for d in dependencies
+            if d.symbol.startswith("_")
+        } == {
+            ("app.modules.storage.backend", "_Ledger", "type"),
+            ("app.modules.storage.capacity", "_Ledger", "runtime"),
+            ("app.modules.storage.capacity", "_client", "runtime"),
+        }
+
+    @pytest.mark.parametrize(
+        "use",
+        [
+            pytest.param(
+                "m = p if flag else q\nm = other()\nm._client()", id="rebound"
+            ),
+            pytest.param("(first() if p else second())._client()", id="test-only"),
+            pytest.param("(p if flag else q).public()", id="public"),
+            pytest.param("def f(p, q): return (p or q)._client()", id="shadowed"),
+        ],
+    )
+    def test_ignores_non_private_module_uses(self, use):
+        source = f"from app.modules.storage import backend as p, capacity as q\n{use}"
+
+        assert violations(imports(source, "app.modules.library.commands")) == set()
+
     def test_detects_private_type_after_guard(self):
         source = (
             "if TYPE_CHECKING:\n"
@@ -890,8 +990,9 @@ class TestMutualOwnerDependencies:
             ("derivatives", "library", "producers", "volume_metadata"),
             ("printing", "library", "costing", "multipart_models"),
             ("notifications", "administration", "notifications", "runtime_config"),
+            ("work", "ingestion", "jobs", "staging_leases"),
         ],
-        ids=["media", "analytics", "derivatives", "printing", "notifications"],
+        ids=["media", "analytics", "derivatives", "printing", "notifications", "work"],
     )
     def test_rejects_reverse_module_imports(
         self, tmp_path, wrapper, kind, provider, consumer, module, reference

@@ -2621,6 +2621,11 @@ describe("PrinterDetailPage", () => {
       await pushUpdate({ print_stats: { external_current_layer: 8 } });
 
       expect(within(job).getByText("8 / 120")).toBeVisible();
+
+      await pushUpdate({ print_stats: { external_current_layer: 0, external_total_layers: null } });
+
+      expect(within(job).queryByText("8 / 120")).not.toBeInTheDocument();
+      expect(within(job).queryByText("0 / 120")).not.toBeInTheDocument();
     });
 
     it("drops the previous Bambu job metrics when a new print starts", async () => {

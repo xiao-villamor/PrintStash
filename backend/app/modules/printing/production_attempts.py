@@ -6,9 +6,9 @@ from dataclasses import asdict
 from datetime import datetime, timedelta
 
 from printstash_core.printers import ProviderRun
-from sqlalchemy import ColumnElement, delete, func, update
+from sqlalchemy import ColumnElement, func
 from sqlalchemy.orm import aliased
-from sqlmodel import Session, col, select
+from sqlmodel import Session, col, delete, select, update
 
 from app.core.errors import ErrorKind, OperationError
 from app.core.time import ensure_utc
@@ -423,13 +423,13 @@ def retire_for_retry(session: Session, job: PrintJob) -> None:
     job.cost = None
     job.production_rates = None
     job.production_cost = None
-    session.execute(
+    session.exec(
         delete(PrintJobSpool).where(
             col(PrintJobSpool.print_job_id) == job.id,
             col(PrintJobSpool.role) == PrintSpoolRole.REPORTED,
         )
     )
-    session.execute(
+    session.exec(
         update(PrintJobFeedAssignment)
         .where(col(PrintJobFeedAssignment.job_id) == job.id)
         .values(
@@ -477,6 +477,11 @@ def replays_retired_run(
                 start - tolerance, start + tolerance
             )
         )
+    if run_id is not None and started_at is not None:
+        provider = col(ProductionAttempt.provider)
+        named = query.where(provider.in_(tuple(PrinterProvider)))
+        legacy = query.where(provider.is_(None))
+        return session.exec(select(named.union_all(legacy).exists())).one()
     return session.exec(query.limit(1)).first() is not None
 
 

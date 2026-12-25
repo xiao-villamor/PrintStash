@@ -19,6 +19,7 @@ from mcp.server.auth.provider import (
     AuthorizationCode,
     AuthorizationParams,
     AuthorizeError,
+    OAuthAuthorizationServerProvider,
     RefreshToken,
     RegistrationError,
     TokenError,
@@ -293,7 +294,9 @@ class MetadataClient(OAuthClientInformationFull):
         return super().validate_redirect_uri(redirect_uri)
 
 
-class PrintStashOAuth:
+class PrintStashOAuth(
+    OAuthAuthorizationServerProvider[UserCode, UserRefresh, AccessToken]
+):
     def __init__(self, resource: str) -> None:
         self.resource = resource
         self.issuer = resource.removesuffix("/mcp")
@@ -346,16 +349,18 @@ class PrintStashOAuth:
             else client
         )
 
-    async def register_client(self, client: OAuthClientInformationFull) -> None:
+    async def register_client(self, client_info: OAuthClientInformationFull) -> None:
         if (
-            not client.client_id
-            or not client.redirect_uris
-            or any(not _redirect_is_valid(str(uri)) for uri in client.redirect_uris)
+            not client_info.client_id
+            or not client_info.redirect_uris
+            or any(
+                not _redirect_is_valid(str(uri)) for uri in client_info.redirect_uris
+            )
         ):
             raise RegistrationError(
                 "invalid_redirect_uri", "Use an HTTPS or loopback redirect URI."
             )
-        await run_in_threadpool(self._register, client)
+        await run_in_threadpool(self._register, client_info)
 
     @staticmethod
     def _register(client: OAuthClientInformationFull) -> None:

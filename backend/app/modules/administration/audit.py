@@ -143,7 +143,7 @@ def _write_entries(session: SASession, rows: list[AuditLog]) -> None:
         # The generated audit IDs are never consumed. Execute one batch in
         # the caller's transaction, including during the ORM after_flush hook.
         session.connection().execute(
-            insert(AuditLog.__table__), [row.model_dump(exclude={"id"}) for row in rows]
+            insert(AuditLog), [row.model_dump(exclude={"id"}) for row in rows]
         )
 
 

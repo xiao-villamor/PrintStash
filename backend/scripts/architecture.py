@@ -47,6 +47,7 @@ ONE_WAY_OWNERS: Mapping[str, tuple[str, ...]] = {
     "app.modules.notifications": ("app.modules.administration",),
     "app.modules.printing": ("app.modules.library",),
     "app.modules.storage": ("app.modules.library", "app.modules.backups"),
+    "app.modules.work": ("app.modules.ingestion",),
     "app.core": ("app.api", "app.modules.library", "app.modules.storage"),
 }
 _KIND_STRENGTH = {"runtime": 0, "deferred": 1, "type": 2}
@@ -109,7 +110,13 @@ def imports(
 ) -> set[Dependency]:
     result: set[Dependency] = set()
 
-    type Aliases = dict[str, frozenset[tuple[str, bool]]]
+    type Bindings = frozenset[tuple[str, bool]]
+    type Aliases = dict[str, Bindings]
+
+    def merge_bindings(taken: Bindings, other: Bindings, type_only: bool) -> Bindings:
+        if type_only:
+            taken = frozenset((module, False) for module, _ in taken - other)
+        return taken | other
 
     def fixed_elements(node: ast.expr) -> list[ast.expr] | None:
         if isinstance(node, (ast.Tuple, ast.List)) and not any(
@@ -131,6 +138,7 @@ def imports(
 
         def __init__(self) -> None:
             self.aliases: Aliases = {}
+            self.conditional_values: dict[ast.IfExp | ast.BoolOp, Bindings] = {}
             self.class_parent: Aliases | None = None
             self.breaks: list[list[Aliases]] = []
             self.depth = 0
@@ -202,7 +210,9 @@ def imports(
         visit_AsyncFunctionDef = visit_FunctionDef
         visit_Lambda = visit_FunctionDef
 
-        def module_bindings(self, value: ast.expr) -> frozenset[tuple[str, bool]]:
+        def module_bindings(self, value: ast.expr) -> Bindings:
+            if isinstance(value, (ast.IfExp, ast.BoolOp)):
+                return self.conditional_values[value]
             if isinstance(value, ast.NamedExpr):
                 return self.module_bindings(value.value)
             if isinstance(value, ast.Name):
@@ -256,12 +266,23 @@ def imports(
 
         def visit_BoolOp(self, node: ast.BoolOp) -> None:
             exits = []
-            for value in node.values[:-1]:
+            modules: set[tuple[str, bool]] = set()
+            for value in node.values:
                 self.visit(value)
-                exits.append(self.aliases.copy())
-            self.visit(node.values[-1])
+                modules.update(self.module_bindings(value))
+                if value is not node.values[-1]:
+                    exits.append(self.aliases.copy())
+            self.conditional_values[node] = frozenset(modules)
             for bindings in exits:
                 self.merge_aliases(bindings)
+
+        def visit_branch(self, branch: list[ast.stmt] | ast.expr) -> Bindings:
+            if isinstance(branch, ast.expr):
+                self.visit(branch)
+                return self.module_bindings(branch)
+            for child in branch:
+                self.visit(child)
+            return frozenset()
 
         def visit_If(self, node: ast.If | ast.IfExp) -> None:
             self.visit(node.test)
@@ -273,13 +294,13 @@ def imports(
                 "typing.TYPE_CHECKING",
             }
             self.runtime = previous and not type_only
-            for child in node.body if isinstance(node, ast.If) else (node.body,):
-                self.visit(child)
+            body = self.visit_branch(node.body)
             taken = self.aliases
             self.runtime = previous
             self.aliases = outer
-            for child in node.orelse if isinstance(node, ast.If) else (node.orelse,):
-                self.visit(child)
+            other = self.visit_branch(node.orelse)
+            if isinstance(node, ast.IfExp):
+                self.conditional_values[node] = merge_bindings(body, other, type_only)
             self.merge_aliases(taken, type_only=type_only)
 
         visit_IfExp = visit_If
@@ -288,13 +309,9 @@ def imports(
             if taken == self.aliases:
                 return
             for key, bindings in taken.items():
-                if type_only:
-                    bindings = frozenset(
-                        (module, False)
-                        for module, _ in bindings - self.aliases.get(key, frozenset())
-                    )
-                if bindings:
-                    self.aliases[key] = self.aliases.get(key, frozenset()) | bindings
+                self.aliases[key] = merge_bindings(
+                    bindings, self.aliases.get(key, frozenset()), type_only
+                )
 
         def visit_Match(self, node: ast.Match) -> None:
             self.visit(node.subject)
@@ -451,6 +468,7 @@ def imports(
                 )
 
         def visit_Attribute(self, node: ast.Attribute) -> None:
+            self.generic_visit(node)
             parts = []
             value = node
             while isinstance(value, ast.Attribute):
@@ -473,7 +491,6 @@ def imports(
                             self.depth > 0,
                         )
                     )
-            self.generic_visit(node)
 
     Visitor().visit(ast.parse(source, filename))
     return result

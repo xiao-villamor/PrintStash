@@ -422,6 +422,23 @@ class TestUpdateConfig:
         assert config.oidc_enabled is True
         assert "oidc_enabled" not in _overlay
 
+    @pytest.mark.parametrize(
+        ("value", "expected"), [("", 0), ("17", 17)], ids=["empty", "numeric"]
+    )
+    def test_clearing_retention_reads_the_environment(
+        self,
+        db_session: Session,
+        monkeypatch: pytest.MonkeyPatch,
+        value: str,
+        expected: int,
+    ) -> None:
+        monkeypatch.setenv("VAULT_BACKUP_RETENTION_DAYS", value)
+        runtime_config.update_config(db_session, backup_retention_days=45)
+
+        runtime_config.update_config(db_session, backup_retention_days=-1)
+
+        assert _overlay["backup_retention_days"] == expected
+
     def test_update_config_uses_safe_integer_fallback_for_invalid_environment_value(
         self, db_session: Session, monkeypatch: pytest.MonkeyPatch
     ) -> None:

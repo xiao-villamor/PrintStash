@@ -20,6 +20,7 @@ tail, and retention never removes a Job that still owns staged bytes.
 
 from __future__ import annotations
 
+import hashlib
 import json
 from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
@@ -32,6 +33,7 @@ from app.core.config import _overlay, settings
 from app.core.metrics import jobs_terminal, stuck_jobs
 from app.core.time import ensure_utc, utcnow
 from app.db.models import Job, JobKind, JobState, StagingLease, User, WorkPriority
+from app.modules.ingestion.staging_leases import create_job_lease
 from app.modules.work.contracts import JobOutcome
 from app.modules.work.jobs import ActiveJobExists, JobStore
 from tests.factories import build_user
@@ -658,6 +660,45 @@ class TestListForUser:
 
         assert [job.job_id for job in listed] == [done[3].id, done[2].id]
 
+    def test_staging_summaries_recheck_identity_after_replacement(
+        self,
+        store: JobStore,
+        owner: User,
+        db_session: Session,
+        make_ingest_request,
+        tmp_path,
+    ) -> None:
+        request = make_ingest_request(owner, state=JobState.FAILED)
+        path = tmp_path / "input.stl"
+        data = b"staged"
+        path.write_bytes(data)
+        create_job_lease(
+            db_session,
+            job_id=request.job_id,
+            owner_user_id=request.owner_user_id,
+            path=path,
+            size_bytes=len(data),
+            sha256=hashlib.sha256(data).hexdigest(),
+        )
+        db_session.commit()
+        replacement = tmp_path / "replacement.stl"
+        replacement.write_bytes(data)
+
+        [original] = store.list_for_user(request.owner_user_id)
+        before = store.get(request.job_id)
+        replacement.replace(path)
+        [replaced] = store.list_for_user(request.owner_user_id)
+        after = store.get(request.job_id)
+
+        assert original.staging is not None
+        assert original.staging.discard_available
+        assert original.staging.retained_bytes == len(data)
+        assert before is not None and before.staging == original.staging
+        assert replaced.staging == original.staging.model_copy(
+            update={"discard_available": False}
+        )
+        assert after is not None and after.staging == replaced.staging
+
     def test_tied_tail_summaries_cover_exactly_the_listed_jobs(
         self, store: JobStore, owner: User, make_job
     ) -> None:
@@ -675,7 +716,7 @@ class TestListForUser:
             summarized.append(set(session.exec(selected).all()))
 
         with patch(
-            "app.modules.ingestion.staging_views.attach_summaries", side_effect=capture
+            "app.modules.work.staging_views.attach_summaries", side_effect=capture
         ):
             listed = store.list_for_user(owner.id, terminal_limit=2)  # type: ignore[arg-type]
 

@@ -751,7 +751,7 @@ class JobStore:
             row = session.get(Job, job_id)
             if row is None:
                 return None
-            from app.modules.ingestion.staging_views import attach_summaries
+            from .staging_views import attach_summaries
 
             status = status_of(row)
             attach_summaries(session, [status], select(Job.id).where(Job.id == job_id))
@@ -820,8 +820,8 @@ class JobStore:
             ordered = sorted(
                 rows.values(), key=lambda r: (r.updated_at, r.id), reverse=True
             )
-            from app.modules.ingestion.job_results import listed_result
-            from app.modules.ingestion.staging_views import attach_summaries
+            from .job_results import listed_result
+            from .staging_views import attach_summaries
 
             statuses = [status_of(row) for row in ordered]
             for status in statuses:
@@ -846,7 +846,8 @@ class JobStore:
         self, *, limit: int = 50, excluded_kinds: Sequence[JobKind] = ()
     ) -> list[WorkFailure]:
         from app.modules.derivatives.kinds import file_id_of, is_derivative
-        from app.modules.ingestion.staging_views import attach_summaries
+
+        from .staging_views import attach_summaries
 
         with get_session_factory().scoped_session() as session:
             query = (

@@ -230,6 +230,21 @@ class TestBookkeepingRows:
 
         assert self._audited(db_session, "staging_leases") == []
 
+    def test_rolling_back_a_rename_removes_its_audit_entry(
+        self, db_session, make_model
+    ) -> None:
+        install_audit_listeners()
+        model = make_model("Original")
+        db_session.commit()
+        transaction = db_session.begin_nested()
+        model.name = "Temporary"
+        db_session.flush()
+        assert "update" in {row.action for row in self._audited(db_session, "models")}
+
+        transaction.rollback()
+
+        assert [row.action for row in self._audited(db_session, "models")] == ["create"]
+
     def test_a_library_write_is_still_recorded(self, db_session) -> None:
         install_audit_listeners()
         model = build_model(db_session, name="Kept", slug="kept", hash="9" * 64)

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from decimal import Decimal, InvalidOperation
 from enum import StrEnum
 from math import isfinite
 from types import MappingProxyType
@@ -677,14 +678,16 @@ class PrinterSnapshot:
             external_artifact_path=_optional_str(
                 print_stats.get("external_artifact_path")
             ),
-            external_plate_index=_optional_int(print_stats.get("external_plate_index")),
-            external_current_layer=_optional_int(
+            external_plate_index=telemetry_counter(
+                print_stats.get("external_plate_index")
+            ),
+            external_current_layer=telemetry_counter(
                 print_stats.get("external_current_layer")
             ),
-            external_total_layers=_optional_int(
+            external_total_layers=telemetry_counter(
                 print_stats.get("external_total_layers")
             ),
-            external_nozzle_diameter=_optional_number(
+            external_nozzle_diameter=telemetry_diameter(
                 print_stats.get("external_nozzle_diameter")
             ),
             run_id=_optional_str(print_stats.get("run_id")),
@@ -896,6 +899,28 @@ def telemetry_number(value: object) -> float | None:
     except ValueError, OverflowError:
         return None
     return number if isfinite(number) else None
+
+
+def telemetry_diameter(value: object) -> float | None:
+    diameter = telemetry_number(value)
+    return diameter if diameter is not None and diameter > 0 else None
+
+
+def telemetry_counter(value: object) -> int | None:
+    """Plate and layer counters must fit a nonnegative signed 32-bit integer."""
+    if isinstance(value, bool) or not isinstance(value, (str, int, float)):
+        return None
+    if isinstance(value, str):
+        try:
+            number = Decimal(value)
+        except InvalidOperation:
+            return None
+        if not number.is_finite() or number != number.to_integral_value():
+            return None
+        return int(number) if 0 <= number < 2**31 else None
+    if isinstance(value, float) and not value.is_integer():
+        return None
+    return int(value) if 0 <= value < 2**31 else None
 
 
 def progress_fraction(value: object) -> float | None:

@@ -32,7 +32,7 @@ from app.modules.printing.printer_reports import (
     TERMINAL_REPORT_STATES,
     ReportedRun,
     bambu_identity,
-    reported_float,
+    reported_duration,
 )
 from app.modules.printing.start_evidence import (
     RunAge,
@@ -98,7 +98,7 @@ class RunReport:
             run=ReportedRun(None, run.started_at) if identity else run,
             identity=identity,
             cache_path=print_stats.get("external_gcode_file"),
-            total_duration=reported_float(print_stats.get("total_duration")),
+            total_duration=reported_duration(print_stats.get("total_duration")),
             observed_at=observed_at,
             pending_start=print_stats.get("_moonraker_pending_start"),
             pending_invalidated=print_stats.get("_moonraker_pending_invalidated")
@@ -436,8 +436,12 @@ def _recent_plain_start(
     return starting[0] if len(starting) == 1 else None
 
 
-def _named_run(
-    report: RunReport, rows: Sequence[PrintJob], has_start_intent: StartIntent
+def match_named_run(
+    report: RunReport,
+    rows: Sequence[PrintJob],
+    has_start_intent: StartIntent,
+    *,
+    unanswered: PrintJob | None,
 ) -> PrintJob | None:
     """The job that already carries the reported run ID."""
     run = report.run
@@ -447,7 +451,8 @@ def _named_run(
         (
             candidate
             for candidate in rows
-            if (
+            if candidate is not unanswered
+            and (
                 candidate.remote_filename == report.filename
                 or (
                     run.started_at is not None
@@ -712,7 +717,7 @@ def match_run(
     now: datetime,
     unanswered: PrintJob | None,
 ) -> MatchDecision:
-    """Match a report no typed identity settled, from the strongest evidence down.
+    """Match a report no typed identity or run ID settled.
 
     ``rows`` holds the printer's live, dispatched jobs, newest first.
     ``unanswered`` is the job that keeps the printer reserved because the
@@ -723,10 +728,6 @@ def match_run(
     )
     if job is None:
         job = _recent_plain_start(report, rows, now)
-    if job is None:
-        job = _named_run(
-            report, [row for row in rows if row is not unanswered], has_start_intent
-        )
     if job is not None:
         return Matched(job)
     candidates = [

@@ -128,9 +128,9 @@ def enroll_legacy_local_roots(session: Session) -> dict[str, bool]:
     candidate_files = session.exec(
         select(File)
         .where(File.is_external == False)  # noqa: E712
-        .where(File.sha256.is_not(None))
+        .where(col(File.sha256).is_not(None))
         .where(func.length(File.sha256) == 64)
-        .order_by(File.id)  # pyright: ignore[reportArgumentType]
+        .order_by(col(File.id))
         .limit(32)
     ).all()
     files = [
@@ -364,7 +364,7 @@ def _typed_environment_provider_config() -> dict[str, object]:
         if f"VAULT_{name.upper()}" in os.environ:
             return True
         try:
-            return name in settings._frozen.model_fields_set  # type: ignore[attr-defined]
+            return name in settings.frozen.model_fields_set
         except AttributeError:
             return value not in (None, "")
 
@@ -527,6 +527,8 @@ def _stored_provider_json(
             config.storage_provider_secret_json, code=_STORED_PROVIDER_INVALID
         )
     except ValueError as exc:
+        if config.storage_provider is None:
+            raise
         raise StoredProviderUnreadable(config.storage_provider) from exc
     return nonsecret, {str(k): str(v) for k, v in secrets_json.items() if v}
 
@@ -1032,10 +1034,12 @@ def update_config(
         if db_val is not None:
             pending_overlay[field_name] = db_val
         else:
-            fallback = _env_or_default(field_name)
+            fallback = _env_or_default(field_name) or 0
             try:
-                pending_overlay[field_name] = int(fallback or 0)
-            except ValueError, TypeError:
+                pending_overlay[field_name] = (
+                    int(fallback) if isinstance(fallback, (str, int)) else 30
+                )
+            except ValueError:
                 pending_overlay[field_name] = 30
 
     def _apply_bool(field_name: str, value: Optional[bool]) -> None:

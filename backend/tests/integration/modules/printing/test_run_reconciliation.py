@@ -19,7 +19,8 @@ from unittest.mock import AsyncMock
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import event
+from sqlalchemy import String, event
+from sqlalchemy import cast as sql_cast
 from sqlmodel import Session, col, select, update
 
 from app.core.time import utcnow
@@ -39,21 +40,26 @@ from app.db.models import (
 )
 from app.db.models.attempt_receipts import AttemptSettlement
 from app.db.session import get_session_factory
+from app.db.stored_ids import stored_id
 from app.modules.printing import (
     dispatch_leases,
     failure_categories,
     printer_hub,
     production_attempts,
+    run_reconciliation,
 )
 from app.modules.printing.printer_hub import PrinterHub
+from app.modules.printing.run_matching import Matched, RunReport
 from app.modules.storage.storage_backend.runtime import get_backend
 from tests.factories import build_stored_file
+from tests.factories.print_history_scale import build_print_history_at_scale
 from tests.factories.protocols import (
     AGcodeArtifact,
     MakeModel,
     MakePrinter,
     MakePrintJob,
 )
+from tests.fakes.sqlite_work import query_plans, sqlite_work
 
 FILE = "cube.gcode"
 
@@ -108,6 +114,95 @@ def running(a_gcode_artifact: AGcodeArtifact, make_print_job: MakePrintJob):
 
 
 class TestRestartedProcess:
+    @pytest.mark.parametrize("cached", [False, True])
+    def test_scopes_a_reused_run_id_to_its_original_print(
+        self, hub, make_printer, running, cached
+    ) -> None:
+        printer = make_printer()
+        other = make_printer()
+        started = utcnow() - timedelta(minutes=5)
+        target = running(printer, provider_job_id="A", provider_started_at=started)
+        stats = {"run_id": "A", "run_started_at": started.timestamp()}
+        if cached:
+            hub._sync_active_job_db(printer.id, "printing", FILE, 0.6, stats)
+        reused = running(
+            printer,
+            provider_job_id="A",
+            provider_started_at=started + timedelta(minutes=2),
+        )
+        foreign = running(other, provider_job_id="A", provider_started_at=started)
+
+        for _ in range(2):
+            hub._sync_active_job_db(printer.id, "complete", FILE, 1.0, stats)
+
+        assert {job.id: job.state for job in _recorded_on(printer)} == {
+            target.id: PrintJobState.COMPLETED,
+            reused.id: PrintJobState.PRINTING,
+        }
+        [untouched] = _recorded_on(other)
+        assert (untouched.id, untouched.state) == (foreign.id, PrintJobState.PRINTING)
+
+    @pytest.mark.usefixtures("no_planner_statistics")
+    @pytest.mark.parametrize("analyzed", [False, True])
+    @pytest.mark.parametrize(
+        "provider", [PrinterProvider.MOONRAKER, PrinterProvider.BAMBU_LAN]
+    )
+    def test_named_run_lookup_stays_flat_as_history_grows(
+        self, db_session, make_printer, make_model, running, analyzed, provider
+    ) -> None:
+        printer = make_printer(provider=provider)
+        started = utcnow() - timedelta(seconds=30)
+        if provider == PrinterProvider.BAMBU_LAN:
+            facts = {"external_task_id": "A"}
+            job = running(printer, **facts)
+        else:
+            facts = {"run_id": "A", "run_started_at": started.timestamp()}
+            job = running(printer, provider_job_id="A", provider_started_at=started)
+        expected = stored_id(job)
+        report = RunReport.from_print_stats(
+            facts,
+            printer_id=stored_id(printer),
+            provider=printer.provider,
+            state="complete",
+            filename=FILE,
+            observed_at=utcnow(),
+        )
+
+        def lookup(name: str, extra: int) -> tuple[int, list[str]]:
+            model_id = stored_id(make_model(name))
+            build_print_history_at_scale(
+                db_session,
+                model_ids=[model_id],
+                printer_ids=[report.printer_id],
+                prints=extra,
+                start=started - timedelta(days=2),
+                spacing=timedelta(seconds=1),
+            )
+            db_session.exec(
+                update(PrintJob)
+                .where(PrintJob.model_id == model_id)
+                .values(
+                    provider_job_id=sql_cast(col(PrintJob.id), String),
+                    external_task_id=sql_cast(col(PrintJob.id), String),
+                )
+            )
+            if analyzed:
+                db_session.connection().exec_driver_sql("ANALYZE")
+            db_session.commit()
+            db_session.expire_all()
+            with query_plans(db_session) as plans, sqlite_work(db_session) as work:
+                decision = run_reconciliation._match_report(
+                    db_session, run_reconciliation.RunMemory(), report
+                )
+            assert isinstance(decision, Matched)
+            assert decision.job.id == expected
+            return work.instructions, plans
+
+        small, _ = lookup("Initial", 100)
+        large, plans = lookup("Extended", 900)
+        assert large - small < 500, (small, large, plans)
+        assert large < 1500, (large, plans)
+
     @pytest.mark.parametrize("history_size", [10, 100])
     @pytest.mark.parametrize("evidence", ["filename", "moonraker-run", "bambu-task"])
     def test_loads_only_candidates_for_the_report(
@@ -189,6 +284,33 @@ class TestRestartedProcess:
 
 
 class TestReportedState:
+    @pytest.mark.parametrize(
+        "duration,expected",
+        [
+            (True, 27),
+            (-1, 27),
+            (2**31, 27),
+            ("1e400", 27),
+            (10**400, 27),
+            (0, 0),
+            (12.7, 12),
+        ],
+        ids=["boolean", "negative", "overflow", "infinity", "large", "zero", "seconds"],
+    )
+    def test_completion_survives_an_unusable_total_duration(
+        self, make_printer, running, hub, duration, expected
+    ):
+        printer = make_printer()
+        job = running(printer, provider_job_id="A")
+        stats = {"run_id": "A", "total_duration": duration, "print_duration": 27.1}
+
+        hub._sync_active_job_db(printer.id, "complete", FILE, 1.0, stats)
+
+        [recorded] = _recorded_on(printer)
+        assert recorded.id == job.id
+        assert recorded.state == PrintJobState.COMPLETED
+        assert recorded.actual_duration_s == expected
+
     def test_failed_ends_the_running_job(
         self, hub: PrinterHub, make_printer: MakePrinter, running
     ) -> None:
