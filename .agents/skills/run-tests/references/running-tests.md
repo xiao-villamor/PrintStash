@@ -60,8 +60,11 @@ coverage floors.
 
 `RULES` in [`scripts/ci_selection.py`](../../../../scripts/ci_selection.py) maps every
 tracked path to the jobs that can read it. The first matching rule decides, and a path
-without a rule runs everything. A push to `main`, a merge group and a manual run always
-run everything. To see what a change selects:
+without a rule runs everything. A merge group and a manual run always run everything.
+A push to `main` runs everything except the jobs its own pull request already passed on
+the same tree, which [`scripts/ci_proven.py`](../../../../scripts/ci_proven.py) finds.
+Updating the branch with `main` before the squash is what makes the trees equal. To see
+what a change selects:
 
 ```bash
 python3 scripts/ci_selection.py --explain backend/app/main.py docs/roadmap.md

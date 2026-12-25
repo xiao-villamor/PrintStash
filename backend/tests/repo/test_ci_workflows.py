@@ -526,13 +526,16 @@ class TestQuickGate:
                 assert jobs[name]["if"] == _selected(name)
 
     def test_selection_compares_the_change_with_its_base(self) -> None:
-        checkout, step = _workflow("ci.yml")["jobs"]["select"]["steps"]
+        checkout, proof, step = _workflow("ci.yml")["jobs"]["select"]["steps"]
 
         assert checkout["with"]["fetch-depth"] == 2
+        assert proof["id"] == "proven"
+        assert 'scripts/ci_proven.py --event "$GITHUB_EVENT_NAME"' in proof["run"]
+        assert step["env"] == {"PROVEN": "${{ steps.proven.outputs.proven }}"}
         assert step["id"] == "select"
         assert step["run"] == (
             'python3 scripts/ci_selection.py --event "$GITHUB_EVENT_NAME"'
-            ' --into "$GITHUB_BASE_REF" --base HEAD^1'
+            ' --into "$GITHUB_BASE_REF" --base HEAD^1 --proven "$PROVEN"'
         )
         assert not step.get("continue-on-error")
 
@@ -620,6 +623,44 @@ class TestQuickGate:
 
         assert not self._gate(needs, event=event)
 
+    @staticmethod
+    def _proven_needs(*targets: str, run: str | None = "https://run") -> dict:
+        """What GitHub reports when a push leaves out what its pull request proved."""
+        module = _selection()
+        proven = {"run": run, "targets": list(targets)}
+        outputs = module["outputs"](module["EVERYTHING"] - set(targets), proven)
+        selected = json.loads(outputs["jobs"])
+        return {
+            "select": {"result": "success", "outputs": outputs},
+            **{
+                job: {"result": "success" if job in selected else "skipped"}
+                for job in module["JOBS"]
+            },
+        }
+
+    def test_gate_accepts_a_push_its_pull_request_proved(self) -> None:
+        assert self._gate(
+            self._proven_needs("backend:unit", "installations"), event="push"
+        )
+
+    @pytest.mark.parametrize("event", ["pull_request", "merge_group"])
+    def test_gate_accepts_a_proof_only_for_a_push(self, event: str) -> None:
+        assert not self._gate(self._proven_needs("installations"), event=event)
+
+    def test_gate_rejects_a_proof_without_its_run(self) -> None:
+        needs = self._proven_needs("installations", run=None)
+
+        assert not self._gate(needs, event="push")
+
+    @pytest.mark.parametrize("missing", ["backend:unit", "installations"])
+    def test_gate_rejects_a_push_with_an_unproven_gap(self, missing: str) -> None:
+        needs = self._proven_needs("backend:unit", "installations")
+        proven = json.loads(needs["select"]["outputs"]["proven"])
+        proven["targets"].remove(missing)
+        needs["select"]["outputs"]["proven"] = json.dumps(proven)
+
+        assert not self._gate(needs, event="push")
+
     @pytest.mark.parametrize(
         "suites",
         [
@@ -652,8 +693,14 @@ class TestQuickGate:
     def test_pr_workflow_grants_a_read_only_token(self) -> None:
         workflow = _workflow("ci.yml")
         assert workflow["permissions"] == {"contents": "read"}
-        for job in workflow["jobs"].values():
-            assert "permissions" not in job
+        granted = {
+            name: job["permissions"]
+            for name, job in workflow["jobs"].items()
+            if "permissions" in job
+        }
+        assert granted == {
+            "select": {"actions": "read", "contents": "read", "pull-requests": "read"}
+        }
 
     def test_queues_main_runs_without_stopping_the_one_in_progress(self) -> None:
         concurrency = _workflow("ci.yml")["concurrency"]
