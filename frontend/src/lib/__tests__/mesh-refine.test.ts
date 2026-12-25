@@ -10,6 +10,49 @@ import { weldCorners } from "@/lib/mesh-weld";
 import { boxSoup } from "@/test-support/meshes";
 
 describe("refineSoup", () => {
+  it.each([
+    {
+      tie: "AB = BC = CA",
+      triangle: [
+        [0, 0, 0],
+        [2, 2, 0],
+        [0, 2, 2],
+      ],
+      expected: [
+        [1, 1, 0, 1, 2, 1, 0, 2, 2],
+        [1, 1, 0, 2, 2, 0, 1, 2, 1],
+        [0, 1, 1, 1, 1, 0, 0, 2, 2],
+        [0, 0, 0, 1, 1, 0, 0, 1, 1],
+      ],
+    },
+    {
+      tie: "BC = CA > AB",
+      triangle: [
+        [0, 0, 0],
+        [2, 0, 0],
+        [1, 2, 2],
+      ],
+      expected: [
+        [0.5, 1, 1, 1.5, 1, 1, 1, 2, 2],
+        [0, 0, 0, 1.5, 1, 1, 0.5, 1, 1],
+        [0, 0, 0, 2, 0, 0, 1.5, 1, 1],
+      ],
+    },
+  ])("preserves vertex order for $tie", ({ triangle, expected }) => {
+    const refined = refineSoup(new Float32Array(triangle.flat()), 2.5);
+    expect(new Uint32Array(refined.buffer)).toEqual(
+      new Uint32Array(new Float32Array(expected.flat()).buffer),
+    );
+  });
+
+  it("rounds each midpoint to Float32 before splitting again", () => {
+    const x = 2 ** 24;
+    const soup = new Float32Array([x, 0, 0, x + 6, 0, 0, x + 2, 1, 0]);
+    const refined = refineSoup(soup, 3.5);
+    expect(refined.length / 9).toBe(4);
+    expect(refined.slice(-9)).toEqual(new Float32Array([x, 0, 0, x + 2, 0, 0, x + 2, 1, 0]));
+  });
+
   it("splits long edges until none is longer than the limit", () => {
     const soup = boxSoup([0, 0, 0], [30, 10, 5]);
     const refined = refineSoup(soup, 2);
