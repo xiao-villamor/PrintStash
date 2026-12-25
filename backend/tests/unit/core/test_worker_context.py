@@ -94,7 +94,7 @@ class TestWorkerThreadContext:
 
         assert held.log == ["entered", "left"]
 
-    async def test_shares_context_variables_between_entering_and_leaving(self) -> None:
+    async def test_leaves_with_the_context_variables_it_entered_with(self) -> None:
         variable: ContextVar[str] = ContextVar("variable", default="unset")
         seen: list[str] = []
 
