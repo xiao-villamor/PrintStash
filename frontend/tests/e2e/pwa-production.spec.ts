@@ -1,5 +1,5 @@
 /** Verifies production worker delivery and private-cache isolation through real browser requests. */
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type BrowserContext, type Page } from "@playwright/test";
 import type { Server } from "node:http";
 
 import { resetMockApiState, startMockApi } from "./mock-api";
@@ -342,6 +342,45 @@ test.describe("production route recovery", () => {
     ).toBeVisible();
     expect(documents).toBe(3);
   });
+});
+
+async function stopServer(context: BrowserContext, status: 502 | null): Promise<() => void> {
+  let stopped = true;
+  await context.route(
+    (url) => url.pathname.startsWith("/api/"),
+    (route) => {
+      if (!stopped) return route.fallback();
+      if (status === null) return route.abort("connectionrefused");
+      return route.fulfill({ status, contentType: "text/html", body: "<h1>Bad Gateway</h1>" });
+    },
+  );
+  return () => {
+    stopped = false;
+  };
+}
+
+test.describe("production read recovery", () => {
+  test.use({ serviceWorkers: "block" });
+
+  for (const { outage, status } of [
+    { outage: "connections are refused", status: null },
+    { outage: "the proxy answers 502", status: 502 },
+  ] as const) {
+    test(`completes the Library after ${outage} while it loads`, async ({ page, context }) => {
+      const startServer = await stopServer(context, status);
+      const main = page.getByRole("main");
+      await page.goto("/");
+      await expect(main.getByText("Could not load Models.")).toBeVisible();
+      await expect(main.getByRole("button", { name: "Retry" }).first()).toBeVisible();
+
+      startServer();
+
+      await expect(
+        main.getByRole("link", { name: /skadis_kitchen-roll_screw/ }).first(),
+      ).toBeVisible({ timeout: 20_000 });
+      await expect(main.getByText("Could not load Models.")).toHaveCount(0);
+    });
+  }
 });
 
 test.describe("production startup recovery", () => {
