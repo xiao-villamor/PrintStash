@@ -56,6 +56,25 @@ describe("createToolpathLines", () => {
     dispose();
   });
 
+  it("restores the full draw after stepping through layers", () => {
+    const data = parseGcode(gcode, TEST_HEIGHT_RAMP);
+    const toolpath = createToolpathLines(data);
+    const geometry = toolpath.lines.geometry;
+    const firstLayerEnd = data.cumulativeVertices[1] / 2;
+    const lastLayerEnd = data.cumulativeVertices[2] / 2;
+
+    expect(geometry.instanceCount).toBe(3);
+    toolpath.showSegments(0, firstLayerEnd);
+    expect(geometry.instanceCount).toBe(2);
+    toolpath.showSegments(firstLayerEnd, lastLayerEnd);
+    expect(geometry.instanceCount).toBe(3);
+    toolpath.showSegments(0, 0);
+    expect(geometry.instanceCount).toBe(0);
+    toolpath.showSegments(0, lastLayerEnd);
+    expect(geometry.instanceCount).toBe(3);
+    toolpath.dispose();
+  });
+
   it("culls hidden features, with out-of-range layers, in the line shader", () => {
     const toolpath = createToolpathLines(parseGcode(gcode, TEST_HEIGHT_RAMP));
     const uniforms: Record<string, { value: unknown }> = {};
@@ -74,6 +93,34 @@ describe("createToolpathLines", () => {
     expect(shader.fragmentShader).toContain("tubeNormal");
     expect(shader.uniforms.hiddenFeatures!.value).toBe(0b100000);
     expect(shader.uniforms.segmentRange!.value).toMatchObject({ x: 1, y: 2 });
+    expect(toolpath.lines.geometry.instanceCount).toBe(2);
+    toolpath.dispose();
+  });
+
+  it.each([
+    [0, 1, 1],
+    [1, 1, 0],
+    [2, 1, 0],
+    [-2, -1, 0],
+    [-1, 2, 2],
+    [1, 4, 3],
+    [3, 4, 0],
+    [0, 1.5, 2],
+  ])("bounds the draw for [%s, %s)", (start, end, expected) => {
+    const toolpath = createToolpathLines(parseGcode(gcode, TEST_HEIGHT_RAMP));
+
+    toolpath.showSegments(start, end);
+
+    expect(toolpath.lines.geometry.instanceCount).toBe(expected);
+    toolpath.dispose();
+  });
+
+  it("keeps an empty toolpath empty", () => {
+    const toolpath = createToolpathLines(parseGcode("", TEST_HEIGHT_RAMP));
+
+    toolpath.showSegments(0, 1);
+
+    expect(toolpath.lines.geometry.instanceCount).toBe(0);
     toolpath.dispose();
   });
 });
