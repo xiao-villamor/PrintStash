@@ -21,7 +21,6 @@ class TestFailedJobs:
 
     def test_tied_failures_break_by_job_id_at_the_limit(self, make_job) -> None:
         tied = utcnow()
-        # Ascending ids, so insertion order cannot pass for the tiebreak.
         failed = [
             make_job(state=JobState.FAILED, updated_at=tied, id=f"job-failed-{index}")
             for index in range(4)

@@ -57,7 +57,6 @@ def failed_jobs(
             try:
                 targets[row.id] = kinds.file_id_of(row.subject_key)
             except ValueError:
-                # Failed legacy or malformed intents still belong in the list.
                 continue
         artifacts = (
             {
