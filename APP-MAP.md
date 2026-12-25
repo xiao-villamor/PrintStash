@@ -244,7 +244,7 @@ Start with the component for a UI decision, the HTTP test for server behavior or
 
 **Print result → spool.** [spool_consumption](backend/app/modules/printing/spool_consumption.py) claims each physical print once before Spoolman is told. [TestSpoolConsumption](backend/tests/integration/modules/printing/printer_hub/test_spool_consumption.py) checks that a print registered twice deducts once.
 
-**Upload → resume.** [ArtifactUpload plans](backend/app/modules/ingestion/artifact_uploads/manager.py) say which parts are missing, and [the client](frontend/src/lib/artifact-upload.ts) sends only those. When the connection drops it [waits](docs/adr/0013-upload-connection-loss.md) and reads a fresh plan. Start with [TestArtifactUploads](backend/tests/integration/api/v1/test_artifact_uploads.py) and [the client tests](frontend/src/lib/__tests__/artifact-upload.test.ts).
+**Upload → resume.** [ArtifactUpload plans](backend/app/modules/ingestion/artifact_uploads/manager.py) say which parts are missing, and [the client](frontend/src/lib/artifact-upload.ts) sends only those. When the connection drops it [waits](docs/adr/0021-upload-connection-loss.md) and reads a fresh plan. Start with [TestArtifactUploads](backend/tests/integration/api/v1/test_artifact_uploads.py) and [the client tests](frontend/src/lib/__tests__/artifact-upload.test.ts).
 
 **Mounted library → scan.** [find_moves](backend/app/modules/sources/external_library/mounted_files.py) recognises a file that changed its path, so its Model stays the same. Start with [TestScanLibrary](backend/tests/integration/modules/sources/external_library/test_scan_reconcile.py).
 
