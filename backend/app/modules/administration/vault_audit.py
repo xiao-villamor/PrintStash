@@ -1206,7 +1206,8 @@ def repair_finding(
         row = session.get(VaultAuditFinding, finding_id, populate_existing=True)
         if row is None or row.state == VaultAuditFindingState.RESOLVED:
             return row
-        if row.repair_action == "restore_recommended_revision":
+        reserve_writer = row.repair_action == "restore_recommended_revision"
+        if reserve_writer:
             begin_write(session, immediate=True)
             row = session.get(
                 VaultAuditFinding,
@@ -1214,9 +1215,15 @@ def repair_finding(
                 populate_existing=True,
                 with_for_update=True,
             )
-            if row is None or row.state == VaultAuditFindingState.RESOLVED:
-                return row
-        if not _apply_repair(session, row, user_id):
+        if (
+            row is None
+            or row.state == VaultAuditFindingState.RESOLVED
+            or not _apply_repair(session, row, user_id)
+        ):
+            if reserve_writer:
+                session.rollback()
+                if row is not None:
+                    session.refresh(row)
             return row
         row.state = VaultAuditFindingState.RESOLVED
         row.resolved_at = utcnow()

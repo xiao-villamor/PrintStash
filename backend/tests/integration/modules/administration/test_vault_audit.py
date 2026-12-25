@@ -1813,6 +1813,22 @@ def _repair_actors(session, finding_id):
 
 
 class TestRestoreRecommended:
+    @pytest.mark.usefixtures("threaded_hub_db")
+    def test_refused_repair_releases_the_writer(self, db_session, missing_choice):
+        actor_id, model_id, _, _, finding_id = missing_choice
+        model = db_session.get(Model, model_id)
+        model.deleted_at = utcnow()
+        db_session.commit()
+
+        result = vault_audit.repair_finding(db_session, finding_id, actor_id)
+
+        assert result.state == VaultAuditFindingState.OPEN
+        with Session(db_session.get_bind()) as writer:
+            connection = writer.connection()
+            connection.exec_driver_sql("PRAGMA busy_timeout=0")
+            connection.exec_driver_sql("BEGIN IMMEDIATE")
+            assert _repair_actors(writer, finding_id) == []
+
     @pytest.mark.parametrize("preload", [False, True])
     def test_keeps_the_choice_made_after_the_audit(
         self, db_session, missing_choice, preload
